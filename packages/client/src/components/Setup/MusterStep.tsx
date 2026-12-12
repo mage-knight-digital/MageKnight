@@ -6,10 +6,10 @@
  * left says who is choosing and lets anyone change their mind.
  */
 
-import { useMemo, useState } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import { HeroChoices, HeroIntro, SeatList } from "./HeroPicker";
-import { metaFor } from "./heroMeta";
+import { getHeroDisplayName } from "./heroMeta";
+import { seatName, useShownHero } from "./seats";
 
 interface MusterStepProps {
   readonly availableHeroes: readonly HeroId[];
@@ -38,22 +38,15 @@ export function MusterStep({
   onClearSeat,
   onNext,
 }: MusterStepProps) {
-  // Browsing and choosing are separate: pointing at a hero only introduces them.
-  const [previewHeroId, setPreviewHeroId] = useState<HeroId | null>(null);
-
-  // Otherwise introduce the active player's pick, or the first hero still free.
-  const defaultHeroId = useMemo<HeroId>(
-    () =>
-      seats[activeSeatIndex] ??
-      availableHeroes.find((hero) => !seats.includes(hero)) ??
-      availableHeroes[0]!,
-    [activeSeatIndex, seats, availableHeroes]
-  );
-  const shownHeroId = previewHeroId ?? defaultHeroId;
+  const { shownHeroId, setPointedHeroId, setFocusedHeroId } = useShownHero({
+    heroes: availableHeroes,
+    seats,
+    mySeatIndex: activeSeatIndex,
+  });
 
   const isOnlineCreator = onlineRoomSize !== undefined;
   const isShared = seats.length > 1;
-  const clearPreview = () => setPreviewHeroId(null);
+  const pointAway = () => setPointedHeroId(null);
 
   return (
     <div
@@ -61,21 +54,25 @@ export function MusterStep({
     >
       {isShared && (
         <SeatList
-          onPointAway={clearPreview}
+          onPointAway={pointAway}
           seats={seats.map((heroId, index) => {
             const isActive = index === activeSeatIndex;
             return {
-              name: `Player ${index + 1}`,
-              note: heroId ? metaFor(heroId).name : isActive ? "Choosing a hero" : "No hero yet",
+              name: seatName(index),
+              note: heroId
+                ? getHeroDisplayName(heroId)
+                : isActive
+                  ? "Choosing a hero"
+                  : "No hero yet",
               isActive,
               onSelect: () => {
-                clearPreview();
+                pointAway();
                 onSelectSeat(index);
               },
-              onPointAt: () => setPreviewHeroId(heroId),
+              onPointAt: () => setPointedHeroId(heroId),
               onClear: heroId
                 ? () => {
-                    clearPreview();
+                    pointAway();
                     onClearSeat(index);
                   }
                 : undefined,
@@ -90,10 +87,12 @@ export function MusterStep({
         heroes={availableHeroes}
         seats={seats}
         mySeatIndex={activeSeatIndex}
-        seatNote={(seat) => (isShared ? `Player ${seat + 1}` : null)}
+        seatNote={(seat) => (isShared ? seatName(seat) : null)}
         shownHeroId={shownHeroId}
+        disabled={isSubmitting}
         onPick={onAssignHero}
-        onPreview={setPreviewHeroId}
+        onPointAt={setPointedHeroId}
+        onFocusHero={setFocusedHeroId}
       />
 
       <div className="setup-party__next">
@@ -137,5 +136,5 @@ function statusText({
       : "Pick your hero. The others pick theirs when they join.";
   }
   if (allSelected) return "";
-  return isShared ? `Player ${activeSeatIndex + 1}, pick a hero.` : "Pick a hero to continue.";
+  return isShared ? `${seatName(activeSeatIndex)}, pick a hero.` : "Pick a hero to continue.";
 }

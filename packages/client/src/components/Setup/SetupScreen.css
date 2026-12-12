@@ -125,7 +125,9 @@
   cursor: pointer;
 }
 .setup-spine__step:disabled { cursor: default; }
-.setup-spine__step:not(:disabled):hover { color: var(--day-text); }
+.setup-spine__step:not(:disabled) { color: var(--day-text); }
+.setup-spine__step:not(:disabled, .is-active) > :last-child { text-decoration: underline var(--day-line); text-underline-offset: 0.3em; }
+.setup-spine__step:not(:disabled):hover { color: var(--day-accent); }
 .setup-spine__step.is-active { color: var(--day-accent); }
 .setup-spine__step:focus-visible { outline: 2px solid var(--day-accent); outline-offset: 2px; }
 .setup-spine__link { width: 1.4rem; height: 1px; background: var(--day-ground-lit); }
@@ -515,7 +517,8 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
   .setup-party__next .setup-button--ghost { flex-shrink: 0; }
   .setup-march__brief { padding-right: var(--day-gutter); }
   .setup-march .setup-heroes { place-items: center; padding: 0 1rem; }
-  .setup-march .setup-heroes__tile { --hex: min(100cqw / var(--across), 32vh / (var(--down) * var(--hex-ratio))); }
+  /* Never so small that the name and player number are cut off. */
+  .setup-march .setup-heroes__tile { --hex: min(100cqw / var(--across), max(6.5rem, 32vh / (var(--down) * var(--hex-ratio)))); }
   .setup-march .setup-adventure__map { order: 2; }
   .setup-menu {
     --menu-column: 100vw;

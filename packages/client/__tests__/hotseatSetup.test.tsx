@@ -13,6 +13,7 @@ import {
   HERO_BRAEVALAR,
   HERO_GOLDYX,
   HERO_KRANG,
+  HERO_TOVAK,
   HERO_WOLFHAWK,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_2P,
@@ -24,12 +25,16 @@ import {
 } from "@mage-knight/shared";
 import {
   SETUP_FILTER_HOTSEAT,
+  SETUP_FILTER_SOLO,
+  SETUP_MODE_CREATE_ONLINE,
   SetupScreen,
   createGameConfigForSetup,
   getSetupScenarioLaunchConfig,
+  type CreateOnlineRoomParams,
+  type SetupScenarioFilter,
 } from "../src/components/Setup/SetupScreen";
 import { HotseatPassScreen } from "../src/components/HotseatPassScreen";
-import { mountInDom } from "./helpers/domTestHarness";
+import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
 
 describe("hotseat setup", () => {
   it("emits hotseat config with stable engine player ids", () => {
@@ -139,26 +144,100 @@ describe("hotseat setup", () => {
   });
 });
 
-describe("hotseat party step", () => {
-  function mountPartyStep() {
-    const launched: GameConfig[] = [];
-    const dom = mountInDom(
+function setupControls(dom: MountedDom) {
+  const button = (label: string): HTMLButtonElement => {
+    const match = dom
+      .queryAll("button")
+      .find((el) => (el.getAttribute("aria-label") ?? el.textContent)?.startsWith(label));
+    if (!match) throw new Error(`No button starting with "${label}"`);
+    return match as HTMLButtonElement;
+  };
+  const click = (label: string) => act(() => button(label).click());
+  return { button, click };
+}
+
+function mountPartyStep(scenarioFilter: SetupScenarioFilter = SETUP_FILTER_HOTSEAT) {
+  const launched: GameConfig[] = [];
+  const dom = mountInDom(
+    <SetupScreen
+      scenarioFilter={scenarioFilter}
+      onComplete={(config) => launched.push(config)}
+    />
+  );
+  const controls = setupControls(dom);
+  controls.click("Take your seats");
+  return { dom, launched, ...controls };
+}
+
+describe("solo party step", () => {
+  it("launches with the hero picked last", () => {
+    const { dom, click, launched } = mountPartyStep(SETUP_FILTER_SOLO);
+    try {
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      click("March out");
+      expect(launched.map((config) => config.heroIds)).toEqual([[HERO_TOVAK]]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("goes back to the hero the keyboard is on when the pointer leaves another", () => {
+    const { dom, button } = mountPartyStep(SETUP_FILTER_SOLO);
+    const introduced = () => dom.query("h1")?.textContent;
+    const pointer = (type: "mouseover" | "mouseout", label: string) =>
+      act(() => {
+        const MouseEvent = dom.happyWindow.MouseEvent;
+        button(label).dispatchEvent(new MouseEvent(type, { bubbles: true }) as unknown as Event);
+      });
+    try {
+      act(() => button("Goldyx").focus());
+      expect(introduced()).toBe("Goldyx");
+      pointer("mouseover", "Tovak");
+      expect(introduced()).toBe("Tovak");
+      pointer("mouseout", "Tovak");
+      expect(introduced()).toBe("Goldyx");
+      act(() => button("Goldyx").blur());
+      expect(introduced()).toBe("Arythea");
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("creating an online room", () => {
+  it("holds the hero and the steps still until the room exists", () => {
+    const requested: CreateOnlineRoomParams[] = [];
+    const screen = (isCreatingRoom: boolean) => (
       <SetupScreen
-        scenarioFilter={SETUP_FILTER_HOTSEAT}
-        onComplete={(config) => launched.push(config)}
+        mode={SETUP_MODE_CREATE_ONLINE}
+        isCreatingRoom={isCreatingRoom}
+        onCreateOnlineRoom={(params) => void requested.push(params)}
       />
     );
-    const button = (label: string): HTMLButtonElement => {
-      const match = dom
-        .queryAll("button")
-        .find((el) => (el.getAttribute("aria-label") ?? el.textContent)?.startsWith(label));
-      if (!match) throw new Error(`No button starting with "${label}"`);
-      return match as HTMLButtonElement;
-    };
-    const click = (label: string) => act(() => button(label).click());
-    click("Take your seats");
-    return { dom, button, click, launched };
-  }
+    const dom = mountInDom(screen(false));
+    const { button, click } = setupControls(dom);
+    try {
+      click("Choose your hero");
+      click("Goldyx");
+      click("Create room");
+      expect(requested.map((params) => params.heroId)).toEqual([HERO_GOLDYX]);
+
+      dom.render(screen(true));
+      expect(button("Tovak").disabled).toBe(true);
+      expect(button("IAdventure").disabled).toBe(true);
+
+      dom.render(screen(false));
+      expect(button("Tovak").disabled).toBe(false);
+      expect(button("IAdventure").disabled).toBe(false);
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("hotseat party step", () => {
 
   it("lets the last player switch hero once every seat is filled", () => {
     const { dom, click, launched } = mountPartyStep();

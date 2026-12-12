@@ -13,7 +13,8 @@ import type { ConnectionStatus, LobbyState } from "../../rust";
 import { buildShareableGameUrl } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";
 import { HeroChoices, SeatList } from "./HeroPicker";
-import { getHeroDisplayName, getScenarioDisplayTitle } from "./heroMeta";
+import { getScenarioDisplayTitle } from "./heroMeta";
+import { onlineSeatNote, onlineSeatRows } from "./seats";
 
 interface LobbyScreenProps {
   readonly lobby: LobbyState;
@@ -126,20 +127,7 @@ export function LobbyScreen({
       </header>
 
       <main className="setup-beat setup-beat--enter setup-party setup-party--shared setup-lobby">
-        <SeatList
-          seats={lobby.slots.map((slot, index) => {
-            const isMine = index === mySlotIndex;
-            return {
-              name: isMine ? `Player ${index + 1} (you)` : `Player ${index + 1}`,
-              note: slot.heroId
-                ? getHeroDisplayName(slot.heroId)
-                : slot.playerId
-                  ? "Choosing a hero"
-                  : "Open seat",
-              isActive: isMine,
-            };
-          })}
-        />
+        <SeatList seats={onlineSeatRows(lobby.slots, mySlotIndex)} />
 
         <section className="setup-feature">
           <div role="status">
@@ -183,7 +171,7 @@ export function LobbyScreen({
           heroes={getAvailableHeroes([])}
           seats={lobby.slots.map((slot) => slot.heroId)}
           mySeatIndex={mySlotIndex}
-          seatNote={(seat) => (seat === mySlotIndex ? "You" : `Player ${seat + 1}`)}
+          seatNote={(seat) => onlineSeatNote(seat, mySlotIndex)}
           disabled={!isConnected}
           onPick={onSelectHero}
         />

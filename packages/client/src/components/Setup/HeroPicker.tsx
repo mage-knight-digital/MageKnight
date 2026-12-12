@@ -7,6 +7,7 @@ import type { HeroId } from "@mage-knight/shared";
 import { getManaIconUrl } from "../../assets/assetPaths";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import { MANA_LABEL, metaFor, openingSentences } from "./heroMeta";
+import type { SeatRow } from "./seats";
 
 const LORE_LENGTH = 420;
 
@@ -26,16 +27,6 @@ export function HeroIntro({ heroId }: { readonly heroId: HeroId }) {
       </p>
     </section>
   );
-}
-
-export interface SeatRow {
-  readonly name: string;
-  readonly note: string;
-  readonly isActive: boolean;
-  /** Leave out for seats that only show who is there. */
-  readonly onSelect?: () => void;
-  readonly onPointAt?: () => void;
-  readonly onClear?: () => void;
 }
 
 interface SeatListProps {
@@ -101,7 +92,10 @@ interface HeroChoicesProps {
   readonly shownHeroId?: HeroId;
   readonly disabled?: boolean;
   readonly onPick: (heroId: HeroId) => void;
-  readonly onPreview?: (heroId: HeroId | null) => void;
+  /** The hero under the pointer, or null once it has left. */
+  readonly onPointAt?: (heroId: HeroId | null) => void;
+  /** The hero the keyboard is on, or null once it has moved away. */
+  readonly onFocusHero?: (heroId: HeroId | null) => void;
 }
 
 export function HeroChoices({
@@ -112,7 +106,8 @@ export function HeroChoices({
   shownHeroId,
   disabled = false,
   onPick,
-  onPreview,
+  onPointAt,
+  onFocusHero,
 }: HeroChoicesProps) {
   return (
     <HeroTile
@@ -139,10 +134,13 @@ export function HeroChoices({
             onClick={() => {
               if (!isTaken) onPick(heroId);
             }}
-            onMouseEnter={() => onPreview?.(heroId)}
-            onMouseLeave={() => onPreview?.(null)}
-            onFocus={() => onPreview?.(heroId)}
-            onBlur={() => onPreview?.(null)}
+            onMouseEnter={() => onPointAt?.(heroId)}
+            onMouseLeave={() => onPointAt?.(null)}
+            onFocus={(event) => {
+              // A click focuses the hero too, but the pointer already speaks for it.
+              if (event.currentTarget.matches(":focus-visible")) onFocusHero?.(heroId);
+            }}
+            onBlur={() => onFocusHero?.(null)}
           >
             <HeroHexFace heroId={heroId} note={isSeated ? seatNote(seat) : null} />
           </button>

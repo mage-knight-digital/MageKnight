@@ -32,7 +32,8 @@ interface SetupSpineProps {
   readonly scenarioTitle: string;
   readonly steps?: readonly SetupSpineStep[];
   readonly subtitle?: string;
-  readonly disableBackToMenu?: boolean;
+  /** Keeps the player here while something they started is still under way. */
+  readonly isLocked?: boolean;
   readonly onGoToStep: (index: number) => void;
   readonly onBackToMenu?: () => void;
 }
@@ -43,7 +44,7 @@ export function SetupSpine({
   scenarioTitle,
   steps = SETUP_SPINE_STEPS,
   subtitle = "The Muster",
-  disableBackToMenu = false,
+  isLocked = false,
   onGoToStep,
   onBackToMenu,
 }: SetupSpineProps) {
@@ -58,7 +59,7 @@ export function SetupSpine({
         {steps.map((spineStep, index) => {
           const state =
             index === stepIndex ? "is-active" : index < stepIndex ? "is-done" : "";
-          const reachable = index <= maxStep;
+          const reachable = index <= maxStep && !isLocked;
           return (
             <div className="setup-spine__step-wrap" key={spineStep.key}>
               {index > 0 && (
@@ -71,11 +72,11 @@ export function SetupSpine({
                 type="button"
                 className={`setup-spine__step ${state}`}
                 disabled={!reachable}
-                onClick={() => reachable && onGoToStep(index)}
+                onClick={() => onGoToStep(index)}
                 aria-current={index === stepIndex ? "step" : undefined}
               >
-                <span className="setup-spine__numeral">{spineStep.numeral}</span>
-                <span className="setup-spine__label">{spineStep.label}</span>
+                <span>{spineStep.numeral}</span>
+                <span>{spineStep.label}</span>
               </button>
             </div>
           );
@@ -88,7 +89,7 @@ export function SetupSpine({
           <button
             type="button"
             className="setup-button setup-button--ghost"
-            disabled={disableBackToMenu}
+            disabled={isLocked}
             onClick={onBackToMenu}
           >
             Main Menu

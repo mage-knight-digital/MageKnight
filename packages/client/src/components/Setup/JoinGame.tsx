@@ -20,7 +20,8 @@ import {
 } from "../../rust";
 import { HeroChoices, HeroIntro, SeatList } from "./HeroPicker";
 import { MenuScene } from "./MenuScene";
-import { getHeroDisplayName, getScenarioDisplayTitle } from "./heroMeta";
+import { getScenarioDisplayTitle } from "./heroMeta";
+import { onlineSeatNote, onlineSeatRows, seatName, useShownHero } from "./seats";
 
 const LOBBY_POLL_INTERVAL_MS = 3000;
 
@@ -46,7 +47,6 @@ export function JoinGame({
   const [codeInput, setCodeInput] = useState(initialGameId ?? "");
   const [lobby, setLobby] = useState<LobbyState | null>(initialLobby);
   const [selectedHero, setSelectedHero] = useState<HeroId | null>(null);
-  const [previewHeroId, setPreviewHeroId] = useState<HeroId | null>(null);
   const [isLookingUp, setIsLookingUp] = useState(Boolean(initialParsedCode && !initialLobby));
   const [isJoining, setIsJoining] = useState(false);
   const [error, setError] = useState<string | null>(
@@ -54,6 +54,23 @@ export function JoinGame({
   );
   const selectedHeroRef = useRef<HeroId | null>(selectedHero);
   const mountedRef = useRef(true);
+
+  const availableHeroes = useMemo(() => getAvailableHeroes([]), []);
+  const mySeatIndex = lobby?.slots.findIndex((slot) => slot.playerId === null) ?? -1;
+  /** The room as it will look once this player has joined with the hero they picked. */
+  const slots = useMemo(
+    () =>
+      lobby?.slots.map((slot, index) =>
+        index === mySeatIndex ? { ...slot, heroId: selectedHero } : slot
+      ) ?? [],
+    [lobby, mySeatIndex, selectedHero]
+  );
+  const seats = useMemo(() => slots.map((slot) => slot.heroId), [slots]);
+  const { shownHeroId, setPointedHeroId, setFocusedHeroId } = useShownHero({
+    heroes: availableHeroes,
+    seats,
+    mySeatIndex,
+  });
 
   useEffect(() => {
     selectedHeroRef.current = selectedHero;
@@ -64,6 +81,16 @@ export function JoinGame({
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  /** Takes in a newer view of the room, and gives up a hero someone else now has. */
+  const updateLobby = useCallback((updated: LobbyState) => {
+    setLobby(updated);
+    const currentHero = selectedHeroRef.current;
+    if (currentHero && updated.slots.some((slot) => slot.heroId === currentHero)) {
+      setSelectedHero(null);
+      setError(formatOnlineError(ERR_HERO_ALREADY_TAKEN));
+    }
   }, []);
 
   const lookupRoom = useCallback(
@@ -80,7 +107,6 @@ export function JoinGame({
         const fetched = await fetchOnlineRoomLobby(serverUrl, parsedCode);
         setLobby(fetched);
         setSelectedHero(null);
-        setPreviewHeroId(null);
       } catch (err) {
         if (err instanceof OnlineRoomApiError) {
           setError(err.message);
@@ -106,7 +132,6 @@ export function JoinGame({
         if (cancelled) return;
         setLobby(fetched);
         setSelectedHero(null);
-        setPreviewHeroId(null);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -140,12 +165,7 @@ export function JoinGame({
       try {
         const updated = await fetchOnlineRoomLobby(serverUrl, activeLobbyId);
         if (cancelled) return;
-        setLobby(updated);
-        const currentHero = selectedHeroRef.current;
-        if (currentHero && updated.slots.some((slot) => slot.heroId === currentHero)) {
-          setSelectedHero(null);
-          setError(formatOnlineError(ERR_HERO_ALREADY_TAKEN));
-        }
+        updateLobby(updated);
       } catch {
         // Ignore transient poll errors while waiting to join.
       }
@@ -155,7 +175,7 @@ export function JoinGame({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [activeLobbyId, activeLobbyStatus, isJoining, serverUrl]);
+  }, [activeLobbyId, activeLobbyStatus, isJoining, serverUrl, updateLobby]);
 
   const handleCodeSubmit = useCallback(
     (event: FormEvent) => {
@@ -168,9 +188,10 @@ export function JoinGame({
   const handleResetToCodeEntry = useCallback(() => {
     setLobby(null);
     setSelectedHero(null);
-    setPreviewHeroId(null);
+    setPointedHeroId(null);
+    setFocusedHeroId(null);
     setError(null);
-  }, []);
+  }, [setFocusedHeroId, setPointedHeroId]);
 
   const handleJoinSubmit = useCallback(async () => {
     if (!lobby || !selectedHero || isJoining) return;
@@ -202,7 +223,7 @@ export function JoinGame({
       try {
         const refreshed = await fetchOnlineRoomLobby(serverUrl, lobby.gameId);
         if (!mountedRef.current) return;
-        setLobby(refreshed);
+        updateLobby(refreshed);
       } catch {
         // Keep current error message if refresh also fails.
       }
@@ -211,9 +232,7 @@ export function JoinGame({
         setIsJoining(false);
       }
     }
-  }, [isJoining, lobby, onJoined, selectedHero, serverUrl]);
-
-  const availableHeroes = useMemo(() => getAvailableHeroes([]), []);
+  }, [isJoining, lobby, onJoined, selectedHero, serverUrl, updateLobby]);
 
   // Stage 1: Room code / invite link entry (or loading direct link)
   if (!lobby) {
@@ -259,7 +278,6 @@ export function JoinGame({
     );
   }
 
-  const mySeatIndex = lobby.slots.findIndex((slot) => slot.playerId === null);
   const isStarted = lobby.status === LOBBY_STATUS_STARTED;
 
   if (isStarted || mySeatIndex < 0) {
@@ -293,15 +311,6 @@ export function JoinGame({
   }
 
   // Stage 2: Pick an available hero from the room's remaining options
-  const seats = lobby.slots.map((slot, index) =>
-    index === mySeatIndex ? selectedHero : slot.heroId
-  );
-  const shownHeroId =
-    previewHeroId ??
-    selectedHero ??
-    availableHeroes.find((heroId) => !seats.includes(heroId)) ??
-    availableHeroes[0]!;
-
   return (
     <div className="setup-screen">
       <header className="setup-spine">
@@ -328,21 +337,7 @@ export function JoinGame({
       </header>
 
       <main className="setup-beat setup-beat--enter setup-party setup-party--shared">
-        <SeatList
-          seats={lobby.slots.map((slot, index) => {
-            const isMine = index === mySeatIndex;
-            const heroId = seats[index];
-            return {
-              name: isMine ? `Player ${index + 1} (you)` : `Player ${index + 1}`,
-              note: heroId
-                ? getHeroDisplayName(heroId)
-                : slot.playerId || isMine
-                  ? "Choosing a hero"
-                  : "Open seat",
-              isActive: isMine,
-            };
-          })}
-        />
+        <SeatList seats={onlineSeatRows(slots, mySeatIndex)} />
 
         <HeroIntro heroId={shownHeroId} />
 
@@ -350,14 +345,15 @@ export function JoinGame({
           heroes={availableHeroes}
           seats={seats}
           mySeatIndex={mySeatIndex}
-          seatNote={(seat) => (seat === mySeatIndex ? "You" : `Player ${seat + 1}`)}
+          seatNote={(seat) => onlineSeatNote(seat, mySeatIndex)}
           shownHeroId={shownHeroId}
           disabled={isJoining}
           onPick={(heroId) => {
             setError(null);
             setSelectedHero(heroId);
           }}
-          onPreview={setPreviewHeroId}
+          onPointAt={setPointedHeroId}
+          onFocusHero={setFocusedHeroId}
         />
 
         <div className="setup-party__next">
@@ -368,7 +364,7 @@ export function JoinGame({
           )}
           <p className="setup-party__status" role="status">
             {selectedHero
-              ? `You'll join as Player ${mySeatIndex + 1}.`
+              ? `You'll join as ${seatName(mySeatIndex)}.`
               : "Pick a hero nobody has taken."}
           </p>
           <div className="setup-join__actions">

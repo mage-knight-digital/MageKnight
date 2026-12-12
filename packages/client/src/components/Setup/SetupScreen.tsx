@@ -552,7 +552,7 @@ export function SetupScreen({
         scenarioTitle={scenario.title}
         steps={stepOrder}
         subtitle={isOnlineCreate ? "Create Online Game" : "The Muster"}
-        disableBackToMenu={isCreatingRoom}
+        isLocked={isCreatingRoom}
         onGoToStep={goToStep}
         onBackToMenu={onBackToMenu}
       />

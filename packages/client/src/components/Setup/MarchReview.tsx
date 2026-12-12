@@ -11,6 +11,7 @@ import { HeroHexFace, HeroTile } from "./HeroTile";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
 import type { SetupScenarioOption } from "./SetupScreen";
+import { seatName } from "./seats";
 
 interface MarchReviewProps {
   readonly scenario: SetupScenarioOption;
@@ -60,7 +61,7 @@ export function MarchReview({
         label="Your party"
         renderHero={(heroId, index, style) => (
           <div key={heroId} className="setup-hex is-seated" style={style}>
-            <HeroHexFace heroId={heroId} note={party.length > 1 ? `Player ${index + 1}` : null} />
+            <HeroHexFace heroId={heroId} note={party.length > 1 ? seatName(index) : null} />
           </div>
         )}
       />

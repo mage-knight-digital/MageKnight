@@ -73,12 +73,7 @@ export function AdventureStep({
         {groups.map((group) => {
           const label = categoryLabels[group.category] ?? group.category;
           return (
-            <div
-              className="setup-adventure__group"
-              key={group.category}
-              role="group"
-              aria-label={label}
-            >
+            <div key={group.category} role="group" aria-label={label}>
               {groups.length > 1 && <p className="setup-adventure__group-label">{label}</p>}
               {group.items.map((option) => {
                 const isSelected = option.key === selectedScenarioKey;

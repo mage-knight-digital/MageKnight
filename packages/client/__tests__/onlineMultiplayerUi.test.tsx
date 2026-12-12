@@ -6,6 +6,7 @@ import {
   ERR_GAME_ALREADY_STARTED,
   ERR_GAME_FULL,
   ERR_GAME_NOT_FOUND,
+  ERR_HERO_ALREADY_TAKEN,
   ERR_HERO_NOT_AVAILABLE,
   LOBBY_STATUS_LOBBY,
   LOBBY_STATUS_STARTED,
@@ -289,6 +290,72 @@ describe("online setup & lobby UI rendering", () => {
     expect(html).toContain("Player 1");
     expect(html).toContain("Player 2 (you)");
     expect(html.match(/aria-disabled="true"/g)).toHaveLength(1);
+  });
+
+  describe("picking a hero to join with", () => {
+    const lobbyWith = (hostHero: LobbySlot["heroId"]): LobbyState => ({
+      gameId: "ABC123",
+      scenarioId: "full_conquest_2p",
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: hostHero, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    });
+    function mountJoin(hostHero: LobbySlot["heroId"]) {
+      const dom = mountInDom(
+        <JoinGame
+          serverUrl="ws://localhost:3030/ws"
+          initialLobby={lobbyWith(hostHero)}
+          onJoined={() => {}}
+          onBackToMenu={() => {}}
+        />
+      );
+      const button = (label: string) =>
+        dom.queryAll("button").find((b) => b.textContent?.startsWith(label)) as HTMLButtonElement;
+      const mySeat = () => dom.query('.setup-party__seats [aria-current="true"]')?.textContent;
+      return { dom, button, mySeat };
+    }
+
+    it("only lets a free hero join", () => {
+      const { dom, button, mySeat } = mountJoin("arythea");
+      try {
+        act(() => button("Arythea").click());
+        expect(button("Join game").disabled).toBe(true);
+        expect(mySeat()).toContain("Choosing a hero");
+
+        act(() => button("Goldyx").click());
+        expect(button("Join game").disabled).toBe(false);
+        expect(mySeat()).toContain("Goldyx");
+      } finally {
+        dom.unmount();
+      }
+    });
+
+    it("gives up a hero someone else took while joining failed", async () => {
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === "POST"
+          ? Response.json({ error: "Try again." }, { status: 503 })
+          : Response.json({ lobby: lobbyWith("goldyx") })) as typeof fetch;
+      const { dom, button, mySeat } = mountJoin("arythea");
+      try {
+        act(() => button("Goldyx").click());
+        await act(async () => {
+          button("Join game").click();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(mySeat()).toContain("Choosing a hero");
+        expect(button("Join game").disabled).toBe(true);
+        expect(dom.query('[role="alert"]')?.textContent).toBe(
+          formatOnlineError(ERR_HERO_ALREADY_TAKEN)
+        );
+      } finally {
+        globalThis.fetch = origFetch;
+        dom.unmount();
+      }
+    });
   });
 
   it("renders LobbyScreen with all player slots, waiting count, and copy link button", () => {
