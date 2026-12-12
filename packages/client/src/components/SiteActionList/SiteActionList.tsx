@@ -5,7 +5,7 @@
  * adds a key for each and the way to the site's rules.
  */
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { SiteActionInfo } from "../../rust/legalActionUtils";
 import { buildSiteActionItems, type SiteAction, type SiteActionItem } from "./siteActionItems";
 import "./SiteActionList.css";
@@ -16,6 +16,9 @@ const DETAILS: SiteActionItem = {
   shortcut: "D",
   siteAction: { kind: "openDetails" },
 };
+
+/** Pixels kept free between the list and the edge of the screen. */
+const SCREEN_MARGIN = 8;
 
 export interface SiteActionListProps {
   siteInfo: SiteActionInfo;
@@ -58,6 +61,16 @@ export function SiteActionList({ siteInfo, position, onAction, onClose }: SiteAc
     [items, onAction, onClose]
   );
 
+  // Centred on the hero, unless that would push an end of the list off the screen.
+  const listRef = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const halfHeight = list.offsetHeight / 2;
+    const lowest = window.innerHeight - halfHeight - SCREEN_MARGIN;
+    list.style.top = `${Math.max(halfHeight + SCREEN_MARGIN, Math.min(position.y, lowest))}px`;
+  }, [position.y, items]);
+
   useEffect(() => {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -67,6 +80,7 @@ export function SiteActionList({ siteInfo, position, onAction, onClose }: SiteAc
     <>
       <div className="site-action-list__backdrop" onClick={onClose} />
       <ul
+        ref={listRef}
         className="site-action-list"
         style={{ left: position.x, top: position.y }}
         onKeyDown={(event) => {

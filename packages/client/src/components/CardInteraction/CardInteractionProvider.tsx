@@ -23,6 +23,10 @@ import {
   CARD_INTERACTION_SELECT_CHOICE,
   CARD_INTERACTION_ENGINE_CHOICE_REQUIRED,
   CARD_INTERACTION_ACTION_COMPLETED,
+  CARD_INTERACTION_STATE_ACTION_SELECT,
+  CARD_INTERACTION_STATE_COMPLETING,
+  CARD_INTERACTION_STATE_EFFECT_CHOICE,
+  CARD_INTERACTION_STATE_MANA_SELECT,
 } from "./types";
 import { CardInteractionContext } from "./CardInteractionContext";
 import { MANA_BLACK, type ManaColor } from "@mage-knight/shared";
@@ -38,7 +42,7 @@ function cardInteractionReducer(
   switch (action.type) {
     case CARD_INTERACTION_OPEN_MENU: {
       return {
-        type: "action-select",
+        type: CARD_INTERACTION_STATE_ACTION_SELECT,
         cardId: action.cardId,
         cardIndex: action.cardIndex,
         snapshotEpoch: action.snapshotEpoch,
@@ -52,12 +56,12 @@ function cardInteractionReducer(
     }
 
     case CARD_INTERACTION_SELECT_BASIC: {
-      if (state.type !== "action-select") {
+      if (state.type !== CARD_INTERACTION_STATE_ACTION_SELECT) {
         console.warn("[CardInteraction] SELECT_BASIC in wrong state:", state.type);
         return state;
       }
       return {
-        type: "completing",
+        type: CARD_INTERACTION_STATE_COMPLETING,
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,
@@ -67,7 +71,7 @@ function cardInteractionReducer(
     }
 
     case CARD_INTERACTION_SELECT_POWERED: {
-      if (state.type !== "action-select") {
+      if (state.type !== CARD_INTERACTION_STATE_ACTION_SELECT) {
         console.warn("[CardInteraction] SELECT_POWERED in wrong state:", state.type);
         return state;
       }
@@ -78,7 +82,7 @@ function cardInteractionReducer(
       if (isSpell && action.blackSources && action.blackSources.length > 0) {
         // Spell: Start two-step mana selection with black mana first
         return {
-          type: "mana-select",
+          type: CARD_INTERACTION_STATE_MANA_SELECT,
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           snapshotEpoch: state.snapshotEpoch,
@@ -93,7 +97,7 @@ function cardInteractionReducer(
       if (action.availableSources.length === 0) {
         // No mana sources needed (shouldn't happen for powered, but handle gracefully)
         return {
-          type: "completing",
+          type: CARD_INTERACTION_STATE_COMPLETING,
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           snapshotEpoch: state.snapshotEpoch,
@@ -106,7 +110,7 @@ function cardInteractionReducer(
         // Single source for non-spell: auto-select and go to completing
         // The selected source will be passed via the action handler
         return {
-          type: "completing",
+          type: CARD_INTERACTION_STATE_COMPLETING,
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           snapshotEpoch: state.snapshotEpoch,
@@ -117,7 +121,7 @@ function cardInteractionReducer(
 
       // Multiple sources for action card: show mana selection
       return {
-        type: "mana-select",
+        type: CARD_INTERACTION_STATE_MANA_SELECT,
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,
@@ -129,12 +133,12 @@ function cardInteractionReducer(
     }
 
     case CARD_INTERACTION_SELECT_SIDEWAYS: {
-      if (state.type !== "action-select") {
+      if (state.type !== CARD_INTERACTION_STATE_ACTION_SELECT) {
         console.warn("[CardInteraction] SELECT_SIDEWAYS in wrong state:", state.type);
         return state;
       }
       return {
-        type: "completing",
+        type: CARD_INTERACTION_STATE_COMPLETING,
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,
@@ -144,7 +148,7 @@ function cardInteractionReducer(
     }
 
     case CARD_INTERACTION_SELECT_MANA_SOURCE: {
-      if (state.type !== "mana-select") {
+      if (state.type !== CARD_INTERACTION_STATE_MANA_SELECT) {
         console.warn("[CardInteraction] SELECT_MANA_SOURCE in wrong state:", state.type);
         return state;
       }
@@ -155,7 +159,7 @@ function cardInteractionReducer(
         // that has access to game state. For now we transition but expect
         // the component to update availableSources.
         return {
-          type: "mana-select",
+          type: CARD_INTERACTION_STATE_MANA_SELECT,
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           snapshotEpoch: state.snapshotEpoch,
@@ -170,7 +174,7 @@ function cardInteractionReducer(
 
       // Either spell color step or action card: complete the selection
       return {
-        type: "completing",
+        type: CARD_INTERACTION_STATE_COMPLETING,
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,
@@ -180,7 +184,7 @@ function cardInteractionReducer(
     }
 
     case CARD_INTERACTION_BACK_TO_ACTION_SELECT: {
-      if (state.type !== "mana-select") {
+      if (state.type !== CARD_INTERACTION_STATE_MANA_SELECT) {
         console.warn("[CardInteraction] BACK_TO_ACTION_SELECT in wrong state:", state.type);
         return state;
       }
@@ -188,7 +192,7 @@ function cardInteractionReducer(
       if (state.spellStep === "color") {
         // Spell color step: go back to black step
         return {
-          type: "mana-select",
+          type: CARD_INTERACTION_STATE_MANA_SELECT,
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           snapshotEpoch: state.snapshotEpoch,
@@ -202,7 +206,7 @@ function cardInteractionReducer(
 
       // Black step or action card: go back to action select
       return {
-        type: "action-select",
+        type: CARD_INTERACTION_STATE_ACTION_SELECT,
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,
@@ -212,29 +216,30 @@ function cardInteractionReducer(
     }
 
     case CARD_INTERACTION_SELECT_CHOICE: {
-      if (state.type !== "effect-choice") {
+      if (state.type !== CARD_INTERACTION_STATE_EFFECT_CHOICE) {
         console.warn("[CardInteraction] SELECT_CHOICE in wrong state:", state.type);
         return state;
       }
       // The answer may be another question (Improvisation asks twice), so the
       // card stays up until a newer snapshot says which.
       return {
-        type: "completing",
+        type: CARD_INTERACTION_STATE_COMPLETING,
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: action.snapshotEpoch,
         playability: state.playability,
         cardActions: state.cardActions,
+        isAnswer: true,
       };
     }
 
     case CARD_INTERACTION_ENGINE_CHOICE_REQUIRED: {
-      if (state.type !== "completing") {
+      if (state.type !== CARD_INTERACTION_STATE_COMPLETING) {
         console.warn("[CardInteraction] ENGINE_CHOICE_REQUIRED in wrong state:", state.type);
         return state;
       }
       return {
-        type: "effect-choice",
+        type: CARD_INTERACTION_STATE_EFFECT_CHOICE,
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,

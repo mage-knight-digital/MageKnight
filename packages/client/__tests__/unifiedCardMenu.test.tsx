@@ -8,6 +8,7 @@ import {
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { getHeldPlayedCardId } from "../src/components/CardInteraction/cardPlayAnswer";
 import {
   CardInteractionProvider,
   UnifiedCardMenu,
@@ -117,6 +118,9 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
       act(() => basicBtn?.click());
       expect(sent).toEqual([{ action: playBasic, epoch: 1 }]);
       expect(handle.state.type).toBe("completing");
+      // The engine has not taken it from the hand yet, so an earlier copy on the table stays there
+      expect(getHeldPlayedCardId(handle.state, 1)).toBeNull();
+      expect(getHeldPlayedCardId(handle.state, 2)).toBe(CARD_IMPROVISATION);
 
       // Epoch 2: first prompt (choose card to discard)
       const firstPending: ClientPendingInfo = {
@@ -131,8 +135,10 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
 
       // Answer first prompt -> SELECT_CHOICE transitions to completing with snapshotEpoch = 2
       dom.clickText("button", "Discard March");
-      expect(sent.at(-1)).toEqual({ action: choice0, epoch: undefined });
+      expect(sent.at(-1)).toEqual({ action: choice0, epoch: 2 });
       expect(handle.state.type).toBe("completing");
+      // Played by now, though its answer is still on the way
+      expect(getHeldPlayedCardId(handle.state, 2)).toBe(CARD_IMPROVISATION);
       if (handle.state.type === "completing") {
         expect(handle.state.snapshotEpoch).toBe(2);
       }
@@ -161,7 +167,7 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
 
       // Answer again and finish at epoch 5 with no pending -> returns to idle
       dom.clickText("button", "Discard Rage");
-      expect(sent.at(-1)).toEqual({ action: choice1, epoch: undefined });
+      expect(sent.at(-1)).toEqual({ action: choice1, epoch: 4 });
       expect(handle.state.type).toBe("completing");
 
       dom.render(renderScene(5, null, []));
@@ -268,11 +274,14 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
       allowSend = false;
       dom.clickText("button", "Red die");
       expect(handle.state.type).toBe("effect-choice");
+      // So does an Undo that could not be sent
+      dom.clickText("button", "Undo");
+      expect(handle.state.type).toBe("effect-choice");
       allowSend = true;
 
       // Finish this choice
       dom.clickText("button", "Red die");
-      expect(sent.at(-1)).toEqual({ action: pay0, epoch: undefined });
+      expect(sent.at(-1)).toEqual({ action: pay0, epoch: 11 });
       dom.render(renderScene(12, null, []));
       expect(handle.state.type).toBe("idle");
 
@@ -293,7 +302,7 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
       const plates = dom.queryAll("button.choice-plates__plate");
       expect(plates).toHaveLength(2);
       act(() => plates[1]?.click());
-      expect(sent.at(-1)).toEqual({ action: pay1, epoch: undefined });
+      expect(sent.at(-1)).toEqual({ action: pay1, epoch: 21 });
     } finally {
       dom.unmount();
       globalThis.setTimeout = origSetTimeout;

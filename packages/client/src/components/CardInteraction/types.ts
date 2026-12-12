@@ -17,8 +17,11 @@ import type {
 import type { CardId, ClientPendingInfo } from "../../rust/types";
 import type { CardActionGroup } from "../../rust/legalActionUtils";
 
+export const CARD_INTERACTION_STATE_IDLE = "idle" as const;
 export const CARD_INTERACTION_STATE_ACTION_SELECT = "action-select" as const;
 export const CARD_INTERACTION_STATE_MANA_SELECT = "mana-select" as const;
+export const CARD_INTERACTION_STATE_COMPLETING = "completing" as const;
+export const CARD_INTERACTION_STATE_EFFECT_CHOICE = "effect-choice" as const;
 
 /**
  * Pending info from the Rust engine's ClientPlayer.pending field.
@@ -49,14 +52,14 @@ interface CardInteractionBase {
  * Idle state - no interaction in progress.
  */
 interface CardInteractionIdle {
-  readonly type: "idle";
+  readonly type: typeof CARD_INTERACTION_STATE_IDLE;
 }
 
 /**
  * Action selection state - showing basic/powered/sideways options.
  */
 interface CardInteractionActionSelect extends CardInteractionBase {
-  readonly type: "action-select";
+  readonly type: typeof CARD_INTERACTION_STATE_ACTION_SELECT;
 }
 
 /**
@@ -69,7 +72,7 @@ interface CardInteractionActionSelect extends CardInteractionBase {
  * For action cards, spellStep is undefined (single selection).
  */
 interface CardInteractionManaSelect extends CardInteractionBase {
-  readonly type: "mana-select";
+  readonly type: typeof CARD_INTERACTION_STATE_MANA_SELECT;
   /** The color of mana being selected (spell color or action's required color) */
   readonly requiredColor: ManaColor;
   /** Available mana sources to choose from */
@@ -85,7 +88,7 @@ interface CardInteractionManaSelect extends CardInteractionBase {
  * This replaces ChoiceSelection overlay.
  */
 interface CardInteractionEffectChoice extends CardInteractionBase {
-  readonly type: "effect-choice";
+  readonly type: typeof CARD_INTERACTION_STATE_EFFECT_CHOICE;
   /** The pending choice from the Rust engine */
   readonly pendingChoice: RustPendingInfo;
 }
@@ -95,7 +98,9 @@ interface CardInteractionEffectChoice extends CardInteractionBase {
  * Short-lived transitional state.
  */
 interface CardInteractionCompleting extends CardInteractionBase {
-  readonly type: "completing";
+  readonly type: typeof CARD_INTERACTION_STATE_COMPLETING;
+  /** The card is already played, and what was sent answers a question it asked. */
+  readonly isAnswer?: true;
 }
 
 /**
@@ -245,10 +250,10 @@ export type CardInteractionAction =
 export function isActiveState(
   state: CardInteractionState
 ): state is Exclude<CardInteractionState, CardInteractionIdle> {
-  return state.type !== "idle";
+  return state.type !== CARD_INTERACTION_STATE_IDLE;
 }
 
 /**
  * Initial state - idle, no interaction.
  */
-export const INITIAL_STATE: CardInteractionState = { type: "idle" };
+export const INITIAL_STATE: CardInteractionState = { type: CARD_INTERACTION_STATE_IDLE };

@@ -5,7 +5,7 @@
  * right now has a gold plate under it saying what it costs.
  */
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatEntityName } from "@mage-knight/shared";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
@@ -67,6 +67,16 @@ function OfferTable({ onClose, initialTab = OFFER_PANE_UNITS }: Omit<OfferViewPr
   const [pane, setPane] = useState<OfferPane>(initialTab);
   useRegisterOverlay(true);
 
+  // The keyboard goes to the open tab, and back to where it was when the offers are put away.
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const before = document.activeElement;
+    tabsRef.current?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus({ preventScroll: true });
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+    };
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isEditableHotkeyTarget(event.target)) return;
@@ -93,7 +103,7 @@ function OfferTable({ onClose, initialTab = OFFER_PANE_UNITS }: Omit<OfferViewPr
   return (
     <div className="offer-view" role="dialog" aria-label="Offers">
       <button type="button" className="offer-view__away" onClick={onClose} aria-label="Back to the map" />
-      <div className="offer-view__tabs" role="group" aria-label="Offer">
+      <div ref={tabsRef} className="offer-view__tabs" role="group" aria-label="Offer">
         {OFFERS.map((offer) => (
           <button
             key={offer.pane}

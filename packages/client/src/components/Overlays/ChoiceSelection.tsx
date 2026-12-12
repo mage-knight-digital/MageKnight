@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useCardInteraction } from "../CardInteraction";
+import { CARD_INTERACTION_STATE_IDLE } from "../CardInteraction/types";
 import { extractChoiceOptions, hasAction } from "../../rust/legalActionUtils";
 import { ChoicePlates, getChoiceQuestion } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
@@ -23,7 +24,7 @@ export function ChoiceSelection() {
 
   const choiceOptions = useMemo(() => extractChoiceOptions(legalActions), [legalActions]);
   const canUndo = hasAction(legalActions, ACTION_UNDO);
-  const isAsking = choiceOptions.length > 0 && cardInteractionState.type === "idle";
+  const isAsking = choiceOptions.length > 0 && cardInteractionState.type === CARD_INTERACTION_STATE_IDLE;
 
   // One option and no way back leaves nothing to decide. With undo available
   // the player may still prefer to take the play back, so the plate stays.

@@ -21,6 +21,11 @@ import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { useOverlay } from "../../contexts/OverlayContext";
 import { useViewport } from "../../hooks/useViewport";
 import { useCardInteraction } from "../CardInteraction";
+import {
+  CARD_INTERACTION_STATE_COMPLETING,
+  CARD_INTERACTION_STATE_EFFECT_CHOICE,
+  CARD_INTERACTION_STATE_IDLE,
+} from "../CardInteraction/types";
 import { CARD_ASPECT, getCardStageRect } from "../CardInteraction/cardStageGeometry";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
@@ -34,6 +39,7 @@ import {
   getRestPoses,
   isPointOnCard,
   type CardPose,
+  type HandPlacement,
 } from "./handFan";
 
 const HOVER_DURATION_MS = CARD_FAN_HOVER.durationSec * 1000; // matches the card slide sound
@@ -102,12 +108,16 @@ export function PixiFloatingHand({
   const topIndexRef = useRef<number | null>(null);
   const prevViewModeRef = useRef<HandViewMode>(viewMode);
   const prevSelectedIndexRef = useRef<number | null>(null);
+  /** Where the hand lay when the staged card last took aim at the stage. */
+  const aimedFromRef = useRef<HandPlacement | null>(null);
   /** Set when the draw effect skips while a card is staged (e.g. viewport resize). */
   const needsRebuildAfterReturnRef = useRef(false);
   /** True while a cancelled card is animating back before a deferred geometry rebuild. */
   const isReturningRef = useRef(false);
   /** Height at which the currently retained card sprites were drawn. */
   const drawnCardHeightRef = useRef(0);
+  /** The hand those sprites show. It lags behind `hand` while new textures load. */
+  const drawnHandRef = useRef<readonly CardId[]>([]);
 
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const viewport = useViewport();
@@ -243,6 +253,7 @@ export function PixiFloatingHand({
       needsRebuildAfterReturnRef.current = false;
       isReturningRef.current = false;
       drawnCardHeightRef.current = card.height;
+      drawnHandRef.current = hand;
 
       for (const child of handContainer.removeChildren()) child.destroy({ children: true });
       cardContainersRef.current.clear();
@@ -313,7 +324,7 @@ export function PixiFloatingHand({
     }
 
     const isBeingPlayed =
-      cardInteractionState.type === "completing" || cardInteractionState.type === "effect-choice";
+      cardInteractionState.type === CARD_INTERACTION_STATE_COMPLETING || cardInteractionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE;
     if (!wasSelected || selectedIndex !== null || isBeingPlayed) return;
 
     stagedIndexRef.current = null;
@@ -359,9 +370,9 @@ export function PixiFloatingHand({
       setRebuildCount((count) => count + 1);
     };
 
-    if (cardInteractionState.type === "effect-choice") {
+    if (cardInteractionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) {
       poseCard(stagedIndex, { alpha: 0 }, CARD_HANDOVER_DURATION_MS, releaseStagedCard);
-    } else if (cardInteractionState.type === "idle" && selectedIndex === null) {
+    } else if (cardInteractionState.type === CARD_INTERACTION_STATE_IDLE && selectedIndex === null) {
       releaseStagedCard();
     }
   }, [cardInteractionState.type, selectedIndex, poseCard, hoverCard]);
@@ -373,12 +384,14 @@ export function PixiFloatingHand({
     if (!handContainer || handContainer.destroyed || !container || container.destroyed || !playableCards.has(index)) {
       return false;
     }
+    if (drawnHandRef.current[index] !== hand[index]) return false;
 
     if (isReturningRef.current) {
       isReturningRef.current = false;
       needsRebuildAfterReturnRef.current = true;
     }
     stagedIndexRef.current = index;
+    aimedFromRef.current = placement;
     const stage = getCardStageRect(viewport);
     const spriteHeight = drawnCardHeightRef.current || card.height;
 
@@ -401,14 +414,17 @@ export function PixiFloatingHand({
 
     onCardClick({ index });
     return true;
-  }, [playableCards, viewport, placement, card, restPoses, poseCard, onCardClick]);
+  }, [hand, playableCards, viewport, placement, card, restPoses, poseCard, onCardClick]);
 
   // Keep a staged card aligned with the DOM stage if the viewport resizes while it is held up.
   useEffect(() => {
     const stagedIndex = stagedIndexRef.current;
-    if (stagedIndex === null || cardInteractionState.type === "effect-choice") return;
+    if (stagedIndex === null || cardInteractionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) return;
+    // Opening the card's menu brings us here too, while it is still flying up.
+    if (aimedFromRef.current === placement) return;
     const container = cardContainersRef.current.get(stagedIndex);
     if (!container || container.destroyed) return;
+    aimedFromRef.current = placement;
     const stage = getCardStageRect(viewport);
     const spriteHeight = drawnCardHeightRef.current || card.height;
     animationManagerRef.current?.cancel(`hand-card-${stagedIndex}`);

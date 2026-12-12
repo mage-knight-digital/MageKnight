@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { act, type ReactNode } from "react";
 import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, type CardId } from "@mage-knight/shared";
 import { getChoicePicture } from "../src/components/ChoicePlates/choicePicture";
+import { OfferView } from "../src/components/OfferView";
 import { GladeWoundDecision } from "../src/components/Overlays/GladeWoundDecision";
 import { LongNightDecision } from "../src/components/Overlays/LongNightDecision";
 import { ManaStealDecision } from "../src/components/Overlays/ManaStealDecision";
@@ -225,5 +226,30 @@ describe("the symbol beside an answer", () => {
     expect(getChoicePicture("Attack 3 or Block 3")).toBeNull();
     expect(getChoicePicture("Pay a blue die and a gold die")).toBeNull();
     expect(getChoicePicture("Blue City")).toBeNull();
+  });
+});
+
+describe("the offers", () => {
+  it("take the keyboard to the open tab and give it back when they are put away", () => {
+    const state = createMinimalState({ players: [createMinimalPlayer()] });
+    const table = (isVisible: boolean) => (
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(state, [])}>
+          <button type="button" data-testid="opener">Offers</button>
+          <OfferView isVisible={isVisible} onClose={() => {}} />
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+    const dom = mountInDom(table(false));
+    try {
+      const opener = dom.query('[data-testid="opener"]');
+      act(() => opener?.focus());
+      dom.render(table(true));
+      expect(document.activeElement?.textContent).toBe("Units");
+      dom.render(table(false));
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      dom.unmount();
+    }
   });
 });

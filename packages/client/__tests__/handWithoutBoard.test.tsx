@@ -1,7 +1,7 @@
-import { expect, it, spyOn } from "bun:test";
+import { expect, it, mock, spyOn } from "bun:test";
 import { Assets, Container, Sprite, Texture } from "pixi.js";
 import { act } from "react";
-import { CARD_MARCH, type PlayableCard } from "@mage-knight/shared";
+import { CARD_MARCH, CARD_RAGE, type CardId, type PlayableCard } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
@@ -9,12 +9,15 @@ import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { PixiFloatingHand, type HandViewMode } from "../src/components/Hand/PixiFloatingHand";
+import { getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
 import { PixiPlayArea } from "../src/components/Hand/PixiPlayArea";
+import { PlayerHand } from "../src/components/Hand/PlayerHand";
 import { getPlayedCardHeight } from "../src/components/Hand/playedCards";
 import { CARD_FAN_BASE_SCALE } from "../src/utils/cardFanLayout";
 import { getTableMiddle } from "../src/utils/tableLayout";
 import { disposeAllTextures } from "../src/utils/pixiTextureLoader";
-import { createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
+import type { LegalAction } from "../src/rust/types";
+import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { createMockPixiApp, createPixiDomHarness, PixiTestBinder, stubAtlasFetch } from "./helpers/pixiDomHarness";
 
 const HAND = [CARD_MARCH];
@@ -267,6 +270,171 @@ it("rebuilds PixiFloatingHand after returning a staged card when viewport geomet
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(getCardSpriteHeight()).toBe(Math.round(600 * CARD_FAN_BASE_SCALE));
+  } finally {
+    disposeAllTextures();
+    fetchSpy.mockRestore();
+    assetsSpy.mockRestore();
+    app.destroy(true);
+    await harness.cleanup();
+  }
+});
+
+it("flies a card up to the stage instead of jumping there when its menu opens", async () => {
+  const harness = createPixiDomHarness({ width: 1280, height: 900 });
+  const fetchSpy = stubAtlasFetch();
+  const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
+  const { app, overlayLayer } = createMockPixiApp(1280, 900);
+  const playCard: LegalAction = { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } };
+  const context = createMockGameContext(
+    createMinimalState({ turnOrder: ["player_0"], players: [createMinimalPlayer({ hand: [CARD_MARCH] })] }),
+    [playCard]
+  );
+  const findCard = () => {
+    const hand = overlayLayer.children.find(({ label }) => label === "floating-hand") as Container;
+    return hand.children[0] as Container;
+  };
+
+  try {
+    await act(async () => {
+      harness.root.render(
+        <GameContext.Provider value={context}>
+          <AnimationDispatcherProvider>
+            <GameIntroProvider initialComplete>
+              <OverlayProvider>
+                <PixiAppProvider>
+                  <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+                    <CardInteractionProvider>
+                      <PlayerHand />
+                    </CardInteractionProvider>
+                  </PixiTestBinder>
+                </PixiAppProvider>
+              </OverlayProvider>
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        </GameContext.Provider>
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const inHand = { y: findCard().y, scale: findCard().scale.x };
+    await act(async () => harness.host.querySelector<HTMLButtonElement>('[data-card-id="march"]')?.click());
+    // Not a frame has passed yet, so the card is still where the hand held it.
+    expect(findCard().y).toBeCloseTo(inHand.y);
+    expect(findCard().scale.x).toBeCloseTo(inHand.scale);
+
+    const start = performance.now();
+    for (let step = 1; step <= 10; step++) app.ticker.update(start + step * 80);
+    const stage = getCardStageRect({ width: 1280, height: 900 });
+    expect(findCard().getBounds().height).toBeGreaterThanOrEqual(stage.height);
+  } finally {
+    disposeAllTextures();
+    fetchSpy.mockRestore();
+    assetsSpy.mockRestore();
+    app.destroy(true);
+    await harness.cleanup();
+  }
+});
+
+it("redraws a shrunken played card at the size it had when the window changes", async () => {
+  const harness = createPixiDomHarness({ width: 600, height: 1000 });
+  const fetchSpy = stubAtlasFetch();
+  const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
+  const { app, overlayLayer } = createMockPixiApp(600, 1000);
+  const cards = [{ key: `${CARD_MARCH}-0`, cardId: CARD_MARCH, isSideways: true, isPowered: false }];
+  const getShownHeight = () => {
+    const row = overlayLayer.children.find(({ label }) => label === "play-area") as Container;
+    const card = row.children[0] as Container;
+    const face = card.children.find((child) => child instanceof Sprite) as Sprite;
+    return face.height * card.scale.y;
+  };
+
+  try {
+    await act(async () => {
+      harness.root.render(
+        <PixiAppProvider>
+          <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+            <PixiPlayArea cards={cards} viewMode="ready" isVisible />
+          </PixiTestBinder>
+        </PixiAppProvider>
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const before = getShownHeight();
+    expect(before).toBeLessThan(getPlayedCardHeight({ width: 600, height: 1000 }));
+
+    await act(async () => {
+      Object.defineProperty(harness.dom, "innerHeight", { value: 800, configurable: true });
+      harness.dom.dispatchEvent(new harness.dom.Event("resize"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(getShownHeight()).toBeCloseTo(before);
+  } finally {
+    disposeAllTextures();
+    fetchSpy.mockRestore();
+    assetsSpy.mockRestore();
+    app.destroy(true);
+    await harness.cleanup();
+  }
+});
+
+it("does not pick up a card whose picture still belongs to the hand before", async () => {
+  const harness = createPixiDomHarness({ width: 1280, height: 900 });
+  const fetchSpy = stubAtlasFetch();
+  const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
+  const { app, overlayLayer } = createMockPixiApp(1280, 900);
+  const context = createMockGameContext(createMinimalState(), []);
+  const onCardClick = mock(() => {});
+  const playable = new Map<number, PlayableCard>([[0, {
+    cardId: CARD_RAGE,
+    name: "Rage",
+    canPlayBasic: true,
+    canPlayPowered: false,
+    basicEffectDescription: "",
+    poweredEffectDescription: "",
+    isSpell: false,
+    canPlaySideways: false,
+    sidewaysOptions: [],
+  }]]);
+  const renderHand = (hand: readonly CardId[]) =>
+    harness.root.render(
+      <GameContext.Provider value={context}>
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <OverlayProvider>
+              <PixiAppProvider>
+                <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+                  <CardInteractionProvider>
+                    <PixiFloatingHand
+                      hand={hand}
+                      playableCards={playable}
+                      selectedIndex={null}
+                      onCardClick={onCardClick}
+                      viewMode="ready"
+                    />
+                  </CardInteractionProvider>
+                </PixiTestBinder>
+              </PixiAppProvider>
+            </OverlayProvider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </GameContext.Provider>
+    );
+  const pickUpRage = () => harness.host.querySelector<HTMLButtonElement>('[data-card-id="rage"]')?.click();
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  try {
+    await act(async () => {
+      renderHand([CARD_MARCH]);
+      await settle();
+    });
+    // Rage is in the hand, but March is still drawn in its place.
+    act(() => renderHand([CARD_RAGE]));
+    act(pickUpRage);
+    expect(onCardClick).toHaveBeenCalledTimes(0);
+
+    await act(settle);
+    act(pickUpRage);
+    expect(onCardClick).toHaveBeenCalledTimes(1);
   } finally {
     disposeAllTextures();
     fetchSpy.mockRestore();

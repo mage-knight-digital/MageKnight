@@ -54,6 +54,9 @@ import {
   CARD_INTERACTION_SELECT_CHOICE,
   CARD_INTERACTION_SELECT_SIDEWAYS,
   CARD_INTERACTION_STATE_ACTION_SELECT,
+  CARD_INTERACTION_STATE_COMPLETING,
+  CARD_INTERACTION_STATE_EFFECT_CHOICE,
+  CARD_INTERACTION_STATE_IDLE,
   CARD_INTERACTION_STATE_MANA_SELECT,
 } from "./types";
 import "./UnifiedCardMenu.css";
@@ -116,7 +119,7 @@ export function UnifiedCardMenu() {
   const { state: interactionState, dispatch } = useCardInteraction();
   const viewport = useViewport();
 
-  useRegisterOverlay(interactionState.type !== "idle");
+  useRegisterOverlay(interactionState.type !== CARD_INTERACTION_STATE_IDLE);
 
   const canUndo = hasAction(legalActions, ACTION_UNDO);
   const choiceOptions = useMemo(() => extractChoiceOptions(legalActions), [legalActions]);
@@ -154,14 +157,14 @@ export function UnifiedCardMenu() {
 
   // If keyboard Undo or another update clears the pending choice while the card is held up, release it.
   useEffect(() => {
-    if (interactionState.type === "effect-choice" && (!player?.pending || choiceOptions.length === 0)) {
+    if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE && (!player?.pending || choiceOptions.length === 0)) {
       dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED });
     }
   }, [interactionState.type, player?.pending, choiceOptions.length, dispatch]);
 
   // A play the server never answers must not hold the hand hostage. Each new
   // completing epoch gets its own full timeout window.
-  const completingEpoch = interactionState.type === "completing" ? interactionState.snapshotEpoch : null;
+  const completingEpoch = interactionState.type === CARD_INTERACTION_STATE_COMPLETING ? interactionState.snapshotEpoch : null;
   useEffect(() => {
     if (completingEpoch === null) return;
     const timeout = setTimeout(() => dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED }), UNANSWERED_PLAY_MS);
@@ -169,20 +172,20 @@ export function UnifiedCardMenu() {
   }, [completingEpoch, dispatch]);
 
   const handleUndo = useCallback(() => {
-    sendAction(ACTION_UNDO);
+    if (sendAction(ACTION_UNDO, epoch) === false) return;
     dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED });
-  }, [sendAction, dispatch]);
+  }, [sendAction, dispatch, epoch]);
 
   const handleCancel = useCallback(() => {
     if (interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT) {
       dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
-    } else if (interactionState.type === "effect-choice" && canUndo) {
+    } else if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE && canUndo) {
       handleUndo();
     }
   }, [interactionState.type, canUndo, dispatch, handleUndo]);
 
   useEffect(() => {
-    if (interactionState.type === "idle") return;
+    if (interactionState.type === CARD_INTERACTION_STATE_IDLE) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") handleCancel();
     };
@@ -213,14 +216,14 @@ export function UnifiedCardMenu() {
     (id: string) => {
       const option = choiceOptions.find((entry) => String(entry.choiceIndex) === id);
       if (!option) return;
-      if (sendAction(option.action) === false) return;
+      if (sendAction(option.action, epoch) === false) return;
       playSound("cardPlay");
       dispatch({ type: CARD_INTERACTION_SELECT_CHOICE, choiceIndex: option.choiceIndex, snapshotEpoch: epoch });
     },
     [choiceOptions, sendAction, dispatch, epoch]
   );
 
-  if (interactionState.type !== CARD_INTERACTION_STATE_ACTION_SELECT && interactionState.type !== "effect-choice") {
+  if (interactionState.type !== CARD_INTERACTION_STATE_ACTION_SELECT && interactionState.type !== CARD_INTERACTION_STATE_EFFECT_CHOICE) {
     return null;
   }
 
@@ -241,7 +244,7 @@ export function UnifiedCardMenu() {
       ? { left: aside.left, top: aside.top, maxWidth: aside.maxWidth, maxHeight: aside.maxHeight }
       : { left: aside.left, top: aside.top, width: aside.maxWidth, height: aside.maxHeight };
 
-  if (interactionState.type === "effect-choice") {
+  if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) {
     const pendingChoice = player?.pending ?? interactionState.pendingChoice;
     const answers = getAnswers(choiceOptions, pendingChoice.options);
     return (

@@ -10,6 +10,12 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useCardInteraction } from "../CardInteraction";
+import { getHeldPlayedCardId } from "../CardInteraction/cardPlayAnswer";
+import {
+  CARD_INTERACTION_STATE_COMPLETING,
+  CARD_INTERACTION_STATE_EFFECT_CHOICE,
+  CARD_INTERACTION_STATE_IDLE,
+} from "../CardInteraction/types";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import {
   groupCardActions,
@@ -93,6 +99,18 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     if (carouselPane === "units") setCarouselPane("cards");
   }
 
+  const showPane = useCallback(
+    (pane: CarouselPane) => {
+      onOfferViewChange?.(false);
+      setHandView("ready");
+      setCarouselPane(pane);
+      if (pane !== "units") {
+        setMenuState((prev) => (prev.type === "unit-action" ? NO_MENU_STATE : prev));
+      }
+    },
+    [onOfferViewChange]
+  );
+
   // Keyboard controls:
   // 1/2/3 = study the hand, hold it ready, put it away. 4 = look at the offers.
   // Q/W/E = tactics, cards, units. The offers use Q/W/E for themselves.
@@ -103,7 +121,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isEditableHotkeyTarget(e.target) || cardInteractionState.type !== "idle") return;
+      if (isEditableHotkeyTarget(e.target) || cardInteractionState.type !== CARD_INTERACTION_STATE_IDLE) return;
 
       if (matchesHotkey(e, ["1"], ["Digit1", "Numpad1"])) showHand("focus");
       else if (matchesHotkey(e, ["2"], ["Digit2", "Numpad2"])) showHand("ready");
@@ -111,14 +129,14 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
       else if (matchesHotkey(e, ["4"], ["Digit4", "Numpad4"])) onOfferViewChange?.(true);
       else if (isOfferViewVisible) return;
       else if (matchesHotkey(e, ["q"], ["KeyQ"])) {
-        if (needsTacticSelection) setCarouselPane("tactics");
-      } else if (matchesHotkey(e, ["w"], ["KeyW"])) setCarouselPane("cards");
-      else if (matchesHotkey(e, ["e"], ["KeyE"])) setCarouselPane("units");
+        if (needsTacticSelection) showPane("tactics");
+      } else if (matchesHotkey(e, ["w"], ["KeyW"])) showPane("cards");
+      else if (matchesHotkey(e, ["e"], ["KeyE"])) showPane("units");
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [needsTacticSelection, isOfferViewVisible, onOfferViewChange, cardInteractionState.type]);
+  }, [needsTacticSelection, isOfferViewVisible, onOfferViewChange, showPane, cardInteractionState.type]);
 
   // Derive card action groups from legalActions
   const cardActions = useMemo(
@@ -168,9 +186,9 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
       : [];
 
   const cardMenuShouldClose =
-    cardInteractionState.type === "idle" ||
-    cardInteractionState.type === "completing" ||
-    cardInteractionState.type === "effect-choice";
+    cardInteractionState.type === CARD_INTERACTION_STATE_IDLE ||
+    cardInteractionState.type === CARD_INTERACTION_STATE_COMPLETING ||
+    cardInteractionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE;
   const isUnitsPaneShown = carouselPane === "units" && !isOfferViewVisible && handView !== "board";
   if (menuState.type === "unit-action" && !isUnitsPaneShown) {
     setMenuState(NO_MENU_STATE);
@@ -230,10 +248,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     [isMyTurn]
   );
 
-  const heldCardId =
-    cardInteractionState.type === "completing" || cardInteractionState.type === "effect-choice"
-      ? cardInteractionState.cardId
-      : null;
+  const heldCardId = getHeldPlayedCardId(cardInteractionState, epoch);
   const playArea = player?.playArea;
   const playerId = player?.id;
   const playedCards = useMemo(
@@ -241,15 +256,6 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     [playArea, events, playerId]
   );
   const cardsOnTable = useMemo(() => withoutHeldCard(playedCards, heldCardId), [playedCards, heldCardId]);
-
-  const showPane = (pane: CarouselPane) => {
-    onOfferViewChange?.(false);
-    setHandView("ready");
-    setCarouselPane(pane);
-    if (pane !== "units") {
-      setMenuState((prev) => (prev.type === "unit-action" ? NO_MENU_STATE : prev));
-    }
-  };
 
   // Early return after all hooks
   if (!player || !state) {

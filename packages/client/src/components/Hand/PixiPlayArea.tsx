@@ -163,6 +163,8 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
             animationManager.cancel(`played-${card.key}`);
             container.position.copyFrom(existing.container.position);
             container.rotation = existing.container.rotation;
+            // Drawn at another height now, but it starts from the size it was shown at.
+            container.scale.set((existing.container.scale.x * existing.height) / height);
             existing.container.parent?.removeChild(existing.container);
             existing.container.destroy({ children: true });
           } else {

@@ -647,6 +647,33 @@ describe("overlay, mat, and layout regressions", () => {
     }
   });
 
+  it("keeps the whole site list on the screen when the hero stands near an edge", () => {
+    const listHeight = 200;
+    const list = (y: number) => (
+      <SiteActionList
+        siteInfo={extractSiteActions(["BeginInteraction"])}
+        position={{ x: 100, y }}
+        onAction={() => {}}
+        onClose={() => {}}
+      />
+    );
+    const dom = mountInDom(<div />);
+    Object.defineProperty(dom.happyWindow.HTMLElement.prototype, "offsetHeight", { value: listHeight, configurable: true });
+    const bottom = dom.happyWindow.innerHeight;
+    // The list is centred on its top, so this is where its middle lies.
+    const getMiddle = () => Number.parseFloat(dom.query(".site-action-list")?.style.top ?? "");
+    try {
+      dom.render(list(40));
+      expect(getMiddle()).toBeGreaterThanOrEqual(listHeight / 2);
+      dom.render(list(bottom - 10));
+      expect(getMiddle()).toBeLessThanOrEqual(bottom - listHeight / 2);
+      dom.render(list(bottom / 2));
+      expect(getMiddle()).toBe(bottom / 2);
+    } finally {
+      dom.unmount();
+    }
+  });
+
   it("stops focused-button Space in SiteActionList from reaching the window grid listener", () => {
     const windowSpaces = mock(() => {});
     const onClose = mock(() => {});

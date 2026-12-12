@@ -582,6 +582,18 @@ describe("PlayerHand unit click with updated playerUnits", () => {
           btn.textContent?.includes(label)
         );
 
+      // With the hand put away, W and E bring back what they name, as their tabs do
+      const pressKey = (key: string, code: string) =>
+        act(async () => {
+          harness.dom.window.dispatchEvent(new harness.dom.KeyboardEvent("keydown", { key, code, bubbles: true }));
+        });
+      for (const [key, code, label] of [["w", "KeyW", "Hand"], ["e", "KeyE", "Units"]] as const) {
+        await pressKey("3", "Digit3");
+        expect(findTab(label)?.getAttribute("aria-pressed")).toBe("false");
+        await pressKey(key, code);
+        expect(findTab(label)?.getAttribute("aria-pressed")).toBe("true");
+      }
+
       // Open Units tab and open the unit ability menu
       await act(async () => findTab("Units")?.click());
       const unitButton = harness.host.querySelector<HTMLButtonElement>('button[data-unit-instance-id="unit_0"]');
