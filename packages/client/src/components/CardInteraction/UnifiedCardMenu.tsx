@@ -39,7 +39,13 @@ import {
 import { buildCardPlayOptions, type CardPlayOption } from "./cardPlayOptions";
 import { resolvePlayAnswer } from "./cardPlayAnswer";
 import { selectCardPlay } from "./cardPlaySelection";
-import { CARD_ASPECT, getCardPanels, getCardStageRect, type CardPanel } from "./cardStageGeometry";
+import {
+  CARD_ASPECT,
+  getCardPanels,
+  getCardStageAsideLayout,
+  getCardStageRect,
+  type CardPanel,
+} from "./cardStageGeometry";
 import { useCardInteraction } from "./useCardInteraction";
 import {
   CARD_INTERACTION_ACTION_COMPLETED,
@@ -212,6 +218,18 @@ export function UnifiedCardMenu() {
   const { cardId } = interactionState;
   const cardName = formatCardName(cardId);
   const stage = getCardStageRect(viewport);
+  const aside = getCardStageAsideLayout(viewport, stage);
+  const asideClassName = [
+    "card-stage__beside",
+    aside.placement === "above" && "card-stage__beside--above",
+    aside.isNarrow && "card-stage__beside--narrow",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const asideStyle: CSSProperties =
+    aside.placement === "beside"
+      ? { left: aside.left, top: aside.top, maxWidth: aside.maxWidth, maxHeight: aside.maxHeight }
+      : { left: aside.left, top: aside.top, width: aside.maxWidth, height: aside.maxHeight };
 
   if (interactionState.type === "effect-choice") {
     const { pendingChoice } = interactionState;
@@ -221,7 +239,7 @@ export function UnifiedCardMenu() {
         <div className="card-stage__card" style={{ ...stage }}>
           <div className="card-stage__face" style={getCardSpriteStyle(cardId, stage.height) ?? undefined} />
         </div>
-        <div className="card-stage__beside" style={{ left: stage.left + stage.width, top: stage.top, height: stage.height }}>
+        <div className={asideClassName} style={asideStyle}>
           <ChoicePlates
             question={getChoiceQuestion(pendingChoice.label, answers)}
             plates={getDistinctAnswers(answers)}
@@ -237,7 +255,11 @@ export function UnifiedCardMenu() {
   const category = getCardCategory(cardId);
   const panels = getCardPanels(category);
   const printsEffects = category !== CARD_CATEGORY_WOUND;
-  const sidewaysWidth = Math.round(stage.height * SIDEWAYS_CARD_SHARE);
+  const baseSidewaysWidth = Math.round(stage.height * SIDEWAYS_CARD_SHARE);
+  const sidewaysWidth =
+    aside.placement === "above"
+      ? Math.min(baseSidewaysWidth, Math.max(80, Math.floor((aside.maxWidth - 16) / 2)))
+      : Math.min(baseSidewaysWidth, Math.max(80, aside.maxWidth - 24));
   const sidewaysHeight = Math.round(sidewaysWidth * CARD_ASPECT);
 
   return (
@@ -295,7 +317,7 @@ export function UnifiedCardMenu() {
       </div>
 
       {options.sideways.length > 0 && (
-        <div className="card-stage__beside" style={{ left: stage.left + stage.width, top: stage.top, height: stage.height }}>
+        <div className={asideClassName} style={asideStyle}>
           <div className="card-stage__sideways">
             <p className="card-stage__sideways-title">Or turn it sideways</p>
             {options.sideways.map((option) => {

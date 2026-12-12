@@ -104,6 +104,10 @@ export function PixiFloatingHand({
   const topIndexRef = useRef<number | null>(null);
   const prevViewModeRef = useRef<HandViewMode>(viewMode);
   const prevSelectedIndexRef = useRef<number | null>(null);
+  /** Set when the draw effect skips while a card is staged (e.g. viewport resize). */
+  const needsRebuildAfterReturnRef = useRef(false);
+  /** True while a cancelled card is animating back before a deferred geometry rebuild. */
+  const isReturningRef = useRef(false);
 
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const viewport = useViewport();
@@ -187,6 +191,8 @@ export function PixiFloatingHand({
       handContainer.destroy({ children: true });
       handContainerRef.current = null;
       cardContainers.clear();
+      needsRebuildAfterReturnRef.current = false;
+      isReturningRef.current = false;
     };
   }, [app, overlayLayer]);
 
@@ -223,9 +229,18 @@ export function PixiFloatingHand({
     let isStale = false;
 
     const drawCards = async () => {
+      if (stagedIndexRef.current !== null) {
+        needsRebuildAfterReturnRef.current = true;
+        return;
+      }
       const textures = await Promise.all(hand.map((cardId) => getCardTexture(cardId)));
+      if (isStale || handContainer.destroyed) return;
       // A staged card belongs to the stage until its play resolves.
-      if (isStale || handContainer.destroyed || stagedIndexRef.current !== null) return;
+      if (stagedIndexRef.current !== null) {
+        needsRebuildAfterReturnRef.current = true;
+        return;
+      }
+      needsRebuildAfterReturnRef.current = false;
 
       for (const child of handContainer.removeChildren()) child.destroy({ children: true });
       cardContainersRef.current.clear();
@@ -274,7 +289,7 @@ export function PixiFloatingHand({
 
   // Raise the hovered card and settle the rest.
   useEffect(() => {
-    if (stagedIndexRef.current !== null) return;
+    if (stagedIndexRef.current !== null || isReturningRef.current) return;
     cardContainersRef.current.forEach((container, index) => {
       container.zIndex = calculateZIndex(index, cardCount, topIndexRef.current);
       const pose = index === hoveredIndex ? raisedPoses[index] : restPoses[index];
@@ -285,7 +300,8 @@ export function PixiFloatingHand({
 
   // The stage gave the card back: return it to the fan and lift the rest of the hand.
   useEffect(() => {
-    const wasSelected = prevSelectedIndexRef.current !== null;
+    const returnedIndex = prevSelectedIndexRef.current;
+    const wasSelected = returnedIndex !== null;
     prevSelectedIndexRef.current = selectedIndex;
 
     const handContainer = handContainerRef.current;
@@ -299,8 +315,33 @@ export function PixiFloatingHand({
     if (!wasSelected || selectedIndex !== null || isBeingPlayed) return;
 
     stagedIndexRef.current = null;
+    const shouldRebuild = needsRebuildAfterReturnRef.current;
+    needsRebuildAfterReturnRef.current = false;
+    const triggerRebuild = shouldRebuild
+      ? () => {
+          isReturningRef.current = false;
+          setRebuildCount((count) => count + 1);
+        }
+      : undefined;
+    const returnedContainer = cardContainersRef.current.get(returnedIndex);
+    const canAttachOnReturn =
+      triggerRebuild !== undefined &&
+      returnedContainer !== undefined &&
+      !returnedContainer.destroyed &&
+      animationManagerRef.current !== null;
+    if (canAttachOnReturn) {
+      isReturningRef.current = true;
+    }
     hoverCard(null);
-    restPoses.forEach((pose, index) => poseCard(index, pose, CARD_RETURN_DURATION_MS));
+    let rebuildAttached = false;
+    restPoses.forEach((pose, index) => {
+      const onComplete = canAttachOnReturn && index === returnedIndex ? triggerRebuild : undefined;
+      if (onComplete) rebuildAttached = true;
+      poseCard(index, pose, CARD_RETURN_DURATION_MS, onComplete);
+    });
+    if (triggerRebuild && !rebuildAttached) {
+      triggerRebuild();
+    }
   }, [selectedIndex, restPoses, cardInteractionState.type, overlayLayer, poseCard, hoverCard]);
 
   // The card was played: hand it over to the stage, or redraw the hand without it.
@@ -310,6 +351,7 @@ export function PixiFloatingHand({
 
     const releaseStagedCard = () => {
       stagedIndexRef.current = null;
+      needsRebuildAfterReturnRef.current = false;
       topIndexRef.current = null;
       hoverCard(null);
       setRebuildCount((count) => count + 1);
@@ -328,6 +370,10 @@ export function PixiFloatingHand({
     const container = cardContainersRef.current.get(index);
     if (!handContainer || handContainer.destroyed || !container || !playableCards.has(index)) return;
 
+    if (isReturningRef.current) {
+      isReturningRef.current = false;
+      needsRebuildAfterReturnRef.current = true;
+    }
     stagedIndexRef.current = index;
     const bounds = container.getBounds();
     const stage = getCardStageRect(viewport);

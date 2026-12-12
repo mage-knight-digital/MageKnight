@@ -36,6 +36,12 @@
 }
 .choice-plates__list--wide { grid-template-columns: 1fr 1fr; }
 
+/* Two 13rem columns plus gap and panel padding need 28.6rem (~92vw at 31.1rem). */
+@media (max-width: 32rem) {
+  .choice-plates__list--wide { grid-template-columns: 1fr; }
+  .choice-plates__plate { min-width: 0; }
+}
+
 .choice-plates__plate {
   display: flex;
   align-items: center;

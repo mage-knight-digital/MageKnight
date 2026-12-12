@@ -171,8 +171,12 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     cardInteractionState.type === "idle" ||
     cardInteractionState.type === "completing" ||
     cardInteractionState.type === "effect-choice";
+  const isUnitsPaneShown = carouselPane === "units" && !isOfferViewVisible && handView !== "board";
+  if (menuState.type === "unit-action" && !isUnitsPaneShown) {
+    setMenuState(NO_MENU_STATE);
+  }
   const unitMenuIsStillAvailable =
-    menuState.type !== "unit-action" || activeUnitActivations.length > 0;
+    menuState.type !== "unit-action" || (isUnitsPaneShown && activeUnitActivations.length > 0);
   const activeMenuState: MenuState =
     (cardMenuShouldClose && menuState.type === "card-action") ||
     !unitMenuIsStillAvailable
@@ -243,6 +247,9 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     onOfferViewChange?.(false);
     setHandView("ready");
     setCarouselPane(pane);
+    if (pane !== "units") {
+      setMenuState((prev) => (prev.type === "unit-action" ? NO_MENU_STATE : prev));
+    }
   };
 
   // Early return after all hooks

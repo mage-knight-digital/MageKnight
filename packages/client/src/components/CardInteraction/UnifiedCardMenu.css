@@ -105,9 +105,36 @@
   display: flex;
   align-items: flex-start;
   padding-left: 1.5rem;
+  overflow-y: auto;
   pointer-events: none;
 }
-.card-stage__beside > * { pointer-events: auto; }
+.card-stage__beside > * {
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.card-stage__beside--above {
+  align-items: flex-start;
+  justify-content: center;
+  padding-left: 0;
+}
+.card-stage__beside--above > * { margin-top: auto; }
+.card-stage__beside--above .choice-plates { max-height: 100%; }
+.card-stage__beside--above .card-stage__sideways {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.6rem;
+}
+.card-stage__beside--above .card-stage__sideways-title {
+  width: 100%;
+  text-align: center;
+}
+
+.card-stage__beside--narrow .choice-plates { max-width: 100%; }
+.card-stage__beside--narrow .choice-plates__list--wide { grid-template-columns: 1fr; }
+.card-stage__beside--narrow .choice-plates__plate { min-width: 0; }
 
 .card-stage__sideways { display: flex; flex-direction: column; gap: 0.8rem; }
 .card-stage__sideways-title {

@@ -25,18 +25,56 @@ function keepTabInside(event: KeyboardEvent<HTMLDivElement>) {
   to?.focus();
 }
 
+function restoreFocusIfLost(container: HTMLDivElement): void {
+  if (!container.isConnected) return;
+  const active = container.ownerDocument.activeElement;
+  const isLostToDocument =
+    !active ||
+    active === container.ownerDocument.body ||
+    active === container.ownerDocument.documentElement ||
+    !active.isConnected;
+  const isDisabledInside =
+    active instanceof HTMLElement && active.hasAttribute("disabled") && container.contains(active);
+  if (isLostToDocument || isDisabledInside) {
+    container.focus({ preventScroll: true });
+  }
+}
+
 /** Spread the result on the outermost element. */
 export function useHeldKeyboard(): HeldKeyboard {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const container = ref.current;
     const before = document.activeElement;
     // The whole, not an answer, so that a key pressed too soon picks nothing.
-    ref.current?.focus({ preventScroll: true });
+    container?.focus({ preventScroll: true });
+
+    if (!container) return;
+
+    const ObserverCtor =
+      container.ownerDocument.defaultView?.MutationObserver ??
+      (typeof MutationObserver === "function" ? MutationObserver : null);
+    let observer: MutationObserver | null = null;
+    if (ObserverCtor) {
+      observer = new ObserverCtor(() => restoreFocusIfLost(container));
+      observer.observe(container, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["disabled"],
+      });
+    }
+
     return () => {
+      observer?.disconnect();
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
     };
   }, []);
+
+  useEffect(() => {
+    if (ref.current) restoreFocusIfLost(ref.current);
+  });
 
   return { ref, tabIndex: -1, onKeyDown: keepTabInside };
 }

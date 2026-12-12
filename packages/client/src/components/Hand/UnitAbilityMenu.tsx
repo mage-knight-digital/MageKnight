@@ -164,15 +164,21 @@ export function UnitAbilityMenu({
   // Handle clicking outside to close
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
+      const target = e.target;
+      if (target instanceof Node && menuRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest("button[data-unit-instance-id]")?.getAttribute("data-unit-instance-id") === unitInstanceId
+      ) {
+        return;
       }
+      onClose();
     };
 
     // Use capture phase so we get the event before it bubbles
     document.addEventListener("mousedown", handleClickOutside, true);
     return () => document.removeEventListener("mousedown", handleClickOutside, true);
-  }, [onClose]);
+  }, [onClose, unitInstanceId]);
 
   // Handle Escape key to close
   useEffect(() => {

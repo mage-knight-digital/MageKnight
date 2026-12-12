@@ -19,6 +19,7 @@
   border-radius: var(--radius-sm);
   box-shadow: var(--elev-3);
 }
+.hotkey-help__modal:focus { outline: none; }
 
 .hotkey-help__header {
   display: flex;

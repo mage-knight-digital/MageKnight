@@ -9,7 +9,29 @@ import { getTableMiddle } from "../../utils/tableLayout";
 
 const EVENT_CARD_PLAYED = "cardPlayed" as const;
 const EVENT_TURN_STARTED = "turnStarted" as const;
+const EVENT_TURN_ENDED = "turnEnded" as const;
+const EVENT_ROUND_ENDED = "roundEnded" as const;
+const EVENT_UNDONE = "undone" as const;
 const MODE_POWERED = "powered" as const;
+
+/** Standalone reversible non-card actions that push their own undo frame. */
+const OTHER_REVERSIBLE_EVENTS: ReadonlySet<string> = new Set([
+  "playerMoved",
+  "unitActivated",
+  "skillUsed",
+  "blockDeclared",
+  "attackResolved",
+  "damageAssigned",
+  "combatPhaseEnded",
+  "unitRecruited",
+  "siteInteractionStarted",
+  "siteInteractionCompleted",
+  "rested",
+  "restCompleted",
+  "subsetSelectionStarted",
+  "subsetSelectionConfirmed",
+  "actionTaken",
+]);
 
 const PLAYED_CARD_HEIGHT_SHARE = 0.13;
 /** Gaps and margins, as shares of a played card's height. */
@@ -37,32 +59,82 @@ export function countOwnTurns(events: readonly RustEvent[], playerId: string | u
   return events.filter((event) => event.type === EVENT_TURN_STARTED && event["player_id"] === playerId).length;
 }
 
+interface IndexedCardPlay {
+  readonly seq: number;
+  readonly event: CardPlayedEvent;
+}
+
+type UndoStackEntry =
+  | { readonly kind: "card"; readonly play: IndexedCardPlay }
+  | { readonly kind: "other" };
+
 /**
- * Pair every card in the play area with the latest event that played it. Undone
- * plays stay in the event list, so older events for the same card are skipped.
+ * Pair every card in the play area with its surviving play event. Turn
+ * boundaries reset the history and undone plays are popped before matching so
+ * taking back a second copy cannot overwrite an earlier copy's metadata.
  */
 export function getPlayedCards(
   playArea: readonly CardId[],
   events: readonly RustEvent[],
   playerId: string,
 ): PlayedCard[] {
-  const playsByCard = new Map<string, CardPlayedEvent[]>();
-  for (const event of events) {
-    if (!isCardPlayedEvent(event) || event.player_id !== playerId) continue;
-    const plays = playsByCard.get(event.card_id) ?? [];
-    plays.push(event);
-    playsByCard.set(event.card_id, plays);
+  const stack: UndoStackEntry[] = [];
+  const undoneByCard = new Map<string, IndexedCardPlay[]>();
+
+  events.forEach((event, seq) => {
+    if (
+      event.type === EVENT_ROUND_ENDED ||
+      ((event.type === EVENT_TURN_STARTED || event.type === EVENT_TURN_ENDED) && event["player_id"] === playerId)
+    ) {
+      stack.length = 0;
+      undoneByCard.clear();
+      return;
+    }
+    if (event["player_id"] !== playerId) return;
+
+    if (isCardPlayedEvent(event)) {
+      stack.push({ kind: "card", play: { seq, event } });
+    } else if (OTHER_REVERSIBLE_EVENTS.has(event.type)) {
+      stack.push({ kind: "other" });
+    } else if (event.type === EVENT_UNDONE) {
+      const popped = stack.pop();
+      if (popped?.kind === "card") {
+        const list = undoneByCard.get(popped.play.event.card_id) ?? [];
+        list.push(popped.play);
+        undoneByCard.set(popped.play.event.card_id, list);
+      }
+    }
+  });
+
+  const playsByCard = new Map<string, IndexedCardPlay[]>();
+  for (const entry of stack) {
+    if (entry.kind !== "card") continue;
+    const cardId = entry.play.event.card_id;
+    const plays = playsByCard.get(cardId) ?? [];
+    plays.push(entry.play);
+    playsByCard.set(cardId, plays);
   }
 
   const copies = new Map<string, number>();
   for (const cardId of playArea) copies.set(cardId, (copies.get(cardId) ?? 0) + 1);
 
+  const matchedByCard = new Map<string, CardPlayedEvent[]>();
+  for (const [cardId, needed] of copies) {
+    const surviving = [...(playsByCard.get(cardId) ?? [])];
+    const restorable = undoneByCard.get(cardId);
+    // If an interactive choice absorbed an undo, restore the most recently popped surviving play(s).
+    while (surviving.length < needed && restorable && restorable.length > 0) {
+      surviving.push(restorable.pop()!);
+    }
+    surviving.sort((a, b) => a.seq - b.seq);
+    matchedByCard.set(cardId, surviving.slice(-needed).map((entry) => entry.event));
+  }
+
   const seen = new Map<string, number>();
   return playArea.map((cardId) => {
     const copy = seen.get(cardId) ?? 0;
     seen.set(cardId, copy + 1);
-    const plays = playsByCard.get(cardId)?.slice(-(copies.get(cardId) ?? 0)) ?? [];
-    const play = plays[copy];
+    const play = matchedByCard.get(cardId)?.[copy];
     return {
       key: `${cardId}-${copy}`,
       cardId,

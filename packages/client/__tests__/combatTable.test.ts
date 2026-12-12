@@ -157,6 +157,21 @@ describe("enemies in a fight", () => {
     expect(centers[7]!.x + tokenRadius).toBeLessThanOrEqual(viewport.width);
     expect(centers[1]!.x - centers[0]!.x).toBeGreaterThan(plateWidth);
   });
+
+  it("keeps crowded enemy rows and plates inside narrow viewports", () => {
+    for (const viewport of [
+      { width: 768, height: 720 },
+      { width: 360, height: 720 },
+    ]) {
+      const { centers, plateWidth, tokenRadius } = getEnemyRow(viewport, 8);
+      expect(centers).toHaveLength(8);
+      expect(centers[0]!.x - tokenRadius).toBeGreaterThanOrEqual(0);
+      expect(centers[7]!.x + tokenRadius).toBeLessThanOrEqual(viewport.width);
+      expect(centers[0]!.x - plateWidth / 2).toBeGreaterThanOrEqual(0);
+      expect(centers[7]!.x + plateWidth / 2).toBeLessThanOrEqual(viewport.width);
+      expect(centers[1]!.x - centers[0]!.x).toBeGreaterThan(plateWidth);
+    }
+  });
 });
 
 describe("what your cards add up to in a fight", () => {

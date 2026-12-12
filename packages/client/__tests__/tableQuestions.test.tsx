@@ -18,6 +18,7 @@ import { getPieceHeight, PIECE_CARD, PIECE_GAP, PIECE_SKILL } from "../src/compo
 import { getPieceAspect } from "../src/components/PiecePicker/pieceFace";
 import { getRowCount } from "../src/components/PiecePicker/pieceLayout";
 import { TableQuestion } from "../src/components/TableQuestion";
+import { HotkeyHelp } from "../src/components/RoundBoard/HotkeyHelp";
 import { getFreeMoves } from "../src/components/TurnActions/FreeMoves";
 import type { ClientPendingInfo, ClientPlayer, LegalAction } from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
@@ -135,6 +136,41 @@ describe("a free Unit with every Command token in use", () => {
       table.unmount();
     }
   });
+
+  it("resets the leaving-Unit choice when a new reward decision starts", () => {
+    const swap: LegalAction = {
+      DisbandUnitForReward: { unit_instance_id: "unit_1", reward_unit_id: UNIT_PEASANTS },
+    };
+    const sendAction = mock((_action: LegalAction) => {});
+    const player = createMinimalPlayer({
+      units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
+      pending: pendingOf("site_reward_choice"),
+    });
+    const renderReward = (epoch: number, legalActions: LegalAction[]) => (
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(createMinimalState({ players: [player] }), legalActions, sendAction, { epoch })}
+        >
+          <RewardSelection />
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+
+    const dom = mountInDom(renderReward(1, [swap, "ForfeitUnitReward"]));
+    try {
+      const firstCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
+      act(() => firstCards[0]!.click());
+      expect((dom.queryAll("[data-card-id]")[1] as HTMLButtonElement).disabled).toBe(false);
+
+      // Next reward decision starts (even with the same pending kind and same disband option)
+      dom.render(renderReward(2, [{ ...swap }, "ForfeitUnitReward"]));
+      const nextCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
+      expect(nextCards[0]?.getAttribute("aria-pressed")).toBe("false");
+      expect(nextCards[1]?.disabled).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
 });
 
 describe("cards that ask for another card", () => {
@@ -244,5 +280,65 @@ describe("answering from the keyboard", () => {
     dom.render(table(false));
     expect(document.activeElement?.id).toBe("behind");
     dom.unmount();
+  });
+
+  it("restores focus inside the question when the focused answer leaves the DOM", async () => {
+    const step = (showFirst: boolean) => (
+      <OverlayProvider>
+        <button id="behind">End Turn</button>
+        <TableQuestion phase={showFirst ? "step1" : "step2"}>
+          {showFirst && <button id="first">Heal 1</button>}
+          <button id="last">Draw a card</button>
+        </TableQuestion>
+      </OverlayProvider>
+    );
+    const dom = mountInDom(step(true));
+    try {
+      dom.query("#first")?.focus();
+      expect(document.activeElement?.id).toBe("first");
+
+      dom.render(step(false));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const question = dom.query(".table-question");
+      expect(question?.contains(document.activeElement)).toBe(true);
+      expect(press(dom)).toBe(true);
+      expect(document.activeElement?.id).toBe("last");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("gives HotkeyHelp dialog semantics, traps Tab, and restores focus to Keys on close", () => {
+    const onClose = mock(() => {});
+    const renderHelp = (isOpen: boolean) => (
+      <div>
+        <button id="keys-trigger" type="button">Keys</button>
+        <HotkeyHelp isOpen={isOpen} onClose={onClose} />
+      </div>
+    );
+    const dom = mountInDom(renderHelp(false));
+    try {
+      dom.query("#keys-trigger")?.focus();
+      dom.render(renderHelp(true));
+
+      const dialog = dom.query('[role="dialog"]');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.getAttribute("aria-modal")).toBe("true");
+      expect(dialog?.getAttribute("aria-labelledby")).toBeTruthy();
+      expect(dialog?.contains(document.activeElement)).toBe(true);
+
+      expect(press(dom)).toBe(true);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Close");
+      expect(press(dom)).toBe(true);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Close");
+
+      dom.render(renderHelp(false));
+      expect(document.activeElement?.id).toBe("keys-trigger");
+    } finally {
+      dom.unmount();
+    }
   });
 });

@@ -2,7 +2,8 @@
  * HotkeyHelp - every key the table listens for.
  */
 
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useId } from "react";
+import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import "./HotkeyHelp.css";
 
 interface KeyGroup {
@@ -55,11 +56,12 @@ interface HotkeyHelpProps {
   onClose: () => void;
 }
 
-export function HotkeyHelp({ isOpen, onClose }: HotkeyHelpProps) {
+function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
+  const titleId = useId();
+  const heldKeyboard = useHeldKeyboard();
+
   // Close on Escape key
   useEffect(() => {
-    if (!isOpen) return;
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onClose();
@@ -68,15 +70,20 @@ export function HotkeyHelp({ isOpen, onClose }: HotkeyHelpProps) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
+  }, [onClose]);
 
   return (
     <div className="hotkey-help__overlay" onClick={onClose}>
-      <div className="hotkey-help__modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        {...heldKeyboard}
+        className="hotkey-help__modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="hotkey-help__header">
-          <h2 className="hotkey-help__title">Keys</h2>
+          <h2 id={titleId} className="hotkey-help__title">Keys</h2>
           <button type="button" className="hotkey-help__close" onClick={onClose} aria-label="Close">
             &times;
           </button>
@@ -100,4 +107,9 @@ export function HotkeyHelp({ isOpen, onClose }: HotkeyHelpProps) {
       </div>
     </div>
   );
+}
+
+export function HotkeyHelp({ isOpen, onClose }: HotkeyHelpProps) {
+  if (!isOpen) return null;
+  return <HotkeyHelpDialog onClose={onClose} />;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { getHandPlacement, getHandWidth, getRaisedPose, getRestPoses } from "../src/components/Hand/handFan";
-import { getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
+import { getCardStageAsideLayout, getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
 
 const VIEWPORT = { width: 1440, height: 900 };
 const CARD = { width: 161, height: 225 };
@@ -44,6 +44,35 @@ describe("card stage", () => {
       expect(stage.top).toBeGreaterThan(0);
       expect(stage.top + stage.height).toBeLessThanOrEqual(viewport.height);
       expect(Math.abs(stage.left + stage.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("places secondary stage controls beside on desktop and stacks them on narrow screens without overflow", () => {
+    for (const viewport of [
+      { width: 320, height: 800 },
+      { width: 500, height: 800 },
+      { width: 768, height: 720 },
+    ]) {
+      const stage = getCardStageRect(viewport);
+      const aside = getCardStageAsideLayout(viewport, stage);
+      expect(aside.placement).toBe("above");
+      expect(aside.left).toBeGreaterThanOrEqual(0);
+      expect(aside.left + aside.maxWidth).toBeLessThanOrEqual(viewport.width);
+      expect(aside.top).toBeGreaterThanOrEqual(0);
+      expect(aside.top + aside.maxHeight).toBeLessThanOrEqual(stage.top);
+    }
+
+    for (const viewport of [
+      { width: 1024, height: 768 },
+      { width: 1280, height: 720 },
+      VIEWPORT,
+    ]) {
+      const stage = getCardStageRect(viewport);
+      const aside = getCardStageAsideLayout(viewport, stage);
+      expect(aside.placement).toBe("beside");
+      expect(aside.left).toBeGreaterThanOrEqual(stage.left + stage.width);
+      expect(aside.left + aside.maxWidth).toBeLessThanOrEqual(viewport.width);
+      expect(aside.top + aside.maxHeight).toBeLessThanOrEqual(viewport.height);
     }
   });
 });

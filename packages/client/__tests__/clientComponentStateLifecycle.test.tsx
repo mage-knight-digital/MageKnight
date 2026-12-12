@@ -25,7 +25,7 @@ import {
 import { CinematicProvider } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
-import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { OverlayProvider, useOverlay } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { PixiHexGrid } from "../src/components/GameBoard/PixiHexGrid";
@@ -231,13 +231,76 @@ describe("choosing a tactic", () => {
       await act(async () => getCards()[1]!.click());
       await waitForPick();
       expect(sendAction).toHaveBeenCalledTimes(1);
-      expect(sendAction).toHaveBeenLastCalledWith(round1Actions[0]);
+      expect(sendAction).toHaveBeenLastCalledWith(round1Actions[0], 1);
 
       await act(async () => harness.root.render(renderRow(round2Actions)));
       await act(async () => getCards()[1]!.click());
       await waitForPick();
       expect(sendAction).toHaveBeenCalledTimes(2);
-      expect(sendAction).toHaveBeenLastCalledWith(round2Actions[1]);
+      expect(sendAction).toHaveBeenLastCalledWith(round2Actions[1], 1);
+    } finally {
+      fetchSpy.mockRestore();
+      await harness.cleanup();
+    }
+  });
+
+  it("captures the pick-time epoch and cancels stale sends if the snapshot changes before the delay fires", async () => {
+    const harness = createPixiDomHarness();
+    const fetchSpy = stubAtlasFetch();
+    const sendAction = mock((_action: LegalAction, _epoch?: number) => {});
+
+    let emitManaComplete: (() => void) | null = null;
+    function AnimationEmitterBridge() {
+      const { emit } = useAnimationDispatcher();
+      useEffect(() => {
+        emitManaComplete = () => emit("mana-source-complete");
+        return () => {
+          emitManaComplete = null;
+        };
+      }, [emit]);
+      return null;
+    }
+
+    const actions1: LegalAction[] = [{ SelectTactic: { tactic_id: TACTIC_EARLY_BIRD } }];
+    const actions2: LegalAction[] = [{ SelectTactic: { tactic_id: TACTIC_PLANNING } }];
+    const state = createMinimalState({
+      roundPhase: ROUND_PHASE_TACTICS_SELECTION,
+      turnOrder: ["player_0"],
+      players: [createMinimalPlayer()],
+    });
+    const renderRow = (legalActions: LegalAction[], epoch: number) => (
+      <GameContext.Provider value={createMockGameContext(state, legalActions, sendAction, { epoch })}>
+        <AnimationDispatcherProvider>
+          <GameIntroProvider>
+            <TacticRow viewMode="ready" isActive />
+            <AnimationEmitterBridge />
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </GameContext.Provider>
+    );
+    const getCards = () => [...document.querySelectorAll<HTMLButtonElement>(".tactic-row__card")];
+
+    try {
+      await act(async () => harness.root.render(renderRow(actions1, 7)));
+      await act(async () => emitManaComplete?.());
+
+      // Pick tactic at epoch 7, then immediately receive a new server snapshot at epoch 8
+      await act(async () => getCards()[0]!.click());
+      await act(async () => harness.root.render(renderRow(actions2, 8)));
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      });
+      // Stale pick from epoch 7 must NOT be sent
+      expect(sendAction).toHaveBeenCalledTimes(0);
+
+      // Picking from the current snapshot passes its captured epoch (8)
+      await act(async () => getCards()[0]!.click());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      });
+      expect(sendAction).toHaveBeenCalledTimes(1);
+      expect(sendAction).toHaveBeenLastCalledWith(actions2[0], 8);
     } finally {
       fetchSpy.mockRestore();
       await harness.cleanup();
@@ -442,6 +505,109 @@ describe("PlayerHand unit click with updated playerUnits", () => {
       // UnitAbilityMenu should render for Utem Swordsmen (the updated unit), not Peasants.
       expect(harness.host.querySelector(".unit-ability-menu")?.textContent).toContain("Utem Swordsmen");
       expect(harness.host.textContent).not.toContain("Peasants");
+    } finally {
+      disposeAllTextures();
+      assetsSpy.mockRestore();
+      fetchSpy.mockRestore();
+      app.destroy(true);
+      await harness.cleanup();
+    }
+  });
+
+  it("closes UnitAbilityMenu when clicking its unit button again and clears unit overlay when switching panes", async () => {
+    const harness = createPixiDomHarness();
+    const fetchSpy = stubAtlasFetch();
+    const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => createTestTexture());
+    const { app, overlayLayer } = createMockPixiApp();
+
+    function OverlayProbe() {
+      const { isOverlayActive } = useOverlay();
+      return <div data-testid="overlay-probe">{String(isOverlayActive)}</div>;
+    }
+
+    const legalActions: LegalAction[] = [
+      { ActivateUnit: { unit_instance_id: "unit_0", ability_index: 0 } },
+      { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } },
+    ];
+
+    try {
+      await act(async () => {
+        harness.root.render(
+          <GameContext.Provider
+            value={createMockGameContext(
+              createMinimalState({
+                turnOrder: ["player_0"],
+                players: [
+                  createMinimalPlayer({
+                    commandTokens: 2,
+                    hand: [CARD_MARCH],
+                    units: [
+                      {
+                        instanceId: "unit_0",
+                        unitId: UNIT_PEASANTS,
+                        level: 1,
+                        state: UNIT_STATE_READY,
+                        wounded: false,
+                        woundCount: 0,
+                      },
+                    ],
+                  }),
+                ],
+              }),
+              legalActions
+            )}
+          >
+            <AnimationDispatcherProvider>
+              <GameIntroProvider initialComplete>
+                <OverlayProvider>
+                  <OverlayProbe />
+                  <PixiAppProvider>
+                    <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+                      <CardInteractionProvider>
+                        <PlayerHand />
+                      </CardInteractionProvider>
+                    </PixiTestBinder>
+                  </PixiAppProvider>
+                </OverlayProvider>
+              </GameIntroProvider>
+            </AnimationDispatcherProvider>
+          </GameContext.Provider>
+        );
+        await Promise.resolve();
+      });
+
+      const findTab = (label: string) =>
+        [...harness.host.querySelectorAll<HTMLButtonElement>(".hero-mat__tab")].find((btn) =>
+          btn.textContent?.includes(label)
+        );
+
+      // Open Units tab and open the unit ability menu
+      await act(async () => findTab("Units")?.click());
+      const unitButton = harness.host.querySelector<HTMLButtonElement>('button[data-unit-instance-id="unit_0"]');
+      expect(unitButton).not.toBeNull();
+      await act(async () => unitButton?.click());
+      expect(harness.host.querySelector(".unit-ability-menu")).not.toBeNull();
+      expect(harness.host.querySelector('[data-testid="overlay-probe"]')?.textContent).toBe("true");
+
+      // Finding 8: Clicking the open unit button (mousedown followed by click) must close, not reopen
+      await act(async () => {
+        unitButton?.dispatchEvent(
+          new harness.dom.MouseEvent("mousedown", { bubbles: true }) as unknown as Event
+        );
+      });
+      await act(async () => {
+        unitButton?.click();
+      });
+      expect(harness.host.querySelector(".unit-ability-menu") === null).toBe(true);
+
+      // Reopen unit menu, then switch to Hand tab
+      await act(async () => unitButton?.click());
+      expect(harness.host.querySelector(".unit-ability-menu")).not.toBeNull();
+      expect(harness.host.querySelector('[data-testid="overlay-probe"]')?.textContent).toBe("true");
+
+      // Finding 6: Switching away from Units clears the unit overlay so Hand is interactive
+      await act(async () => findTab("Hand")?.click());
+      expect(harness.host.querySelector('[data-testid="overlay-probe"]')?.textContent).toBe("false");
     } finally {
       disposeAllTextures();
       assetsSpy.mockRestore();

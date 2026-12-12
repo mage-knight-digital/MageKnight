@@ -72,13 +72,20 @@ function drawCard(card: PlayedCard, height: number, texture: Sprite["texture"]):
   return container;
 }
 
+interface DrawnPlayedCard {
+  readonly container: Container;
+  readonly height: number;
+  readonly isPowered: boolean;
+  readonly manaColor?: BasicManaColor;
+}
+
 export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) {
   const { app, overlayLayer } = usePixiApp();
   const viewport = useViewport();
 
   const rowRef = useRef<Container | null>(null);
   const animationManagerRef = useRef<AnimationManager | null>(null);
-  const drawnCardsRef = useRef<Map<string, Container>>(new Map());
+  const drawnCardsRef = useRef<Map<string, DrawnPlayedCard>>(new Map());
   const isFirstDrawRef = useRef(true);
 
   useEffect(() => {
@@ -125,11 +132,11 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
 
       const drawnCards = drawnCardsRef.current;
       const currentKeys = new Set(cards.map((card) => card.key));
-      for (const [key, container] of drawnCards) {
+      for (const [key, entry] of drawnCards) {
         if (currentKeys.has(key)) continue;
         animationManager.cancel(`played-${key}`);
-        container.parent?.removeChild(container);
-        container.destroy({ children: true });
+        entry.container.parent?.removeChild(entry.container);
+        entry.container.destroy({ children: true });
         drawnCards.delete(key);
       }
 
@@ -145,12 +152,33 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
         if (!slot || !texture) return;
 
         const existing = drawnCards.get(card.key);
-        const container = existing ?? drawCard(card, height, texture);
-        if (!existing) {
+        const needsRedraw =
+          !existing ||
+          existing.height !== height ||
+          existing.isPowered !== card.isPowered ||
+          existing.manaColor !== card.manaColor;
+        let container: Container;
+        if (needsRedraw) {
+          container = drawCard(card, height, texture);
+          if (existing) {
+            animationManager.cancel(`played-${card.key}`);
+            container.position.copyFrom(existing.container.position);
+            container.rotation = existing.container.rotation;
+            existing.container.parent?.removeChild(existing.container);
+            existing.container.destroy({ children: true });
+          } else {
+            container.position.set(stage.left + stage.width / 2, stage.top + stage.height / 2);
+            container.scale.set(stage.height / height);
+          }
           row.addChild(container);
-          drawnCards.set(card.key, container);
-          container.position.set(stage.left + stage.width / 2, stage.top + stage.height / 2);
-          container.scale.set(stage.height / height);
+          drawnCards.set(card.key, {
+            container,
+            height,
+            isPowered: card.isPowered,
+            manaColor: card.manaColor,
+          });
+        } else {
+          container = existing.container;
         }
         row.setChildIndex(container, index);
 

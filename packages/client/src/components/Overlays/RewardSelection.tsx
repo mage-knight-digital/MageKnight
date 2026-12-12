@@ -59,10 +59,16 @@ function CardRewardPicker({ question, rewards, onTake }: {
   );
 }
 
+interface DisbandSelection {
+  readonly unitInstanceId: string;
+  readonly epoch: number;
+  readonly legalActions: readonly LegalAction[];
+}
+
 export function RewardSelection() {
-  const { sendAction, legalActions } = useGame();
+  const { sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
-  const [unitToDisband, setUnitToDisband] = useState<string | null>(null);
+  const [selection, setSelection] = useState<DisbandSelection | null>(null);
 
   const pending = player?.pending;
   if (!player || !pending) return null;
@@ -105,7 +111,11 @@ export function RewardSelection() {
   const leavingUnits = player.units.filter(({ instanceId }) =>
     disbandUnitOptions.some(({ unitInstanceId }) => unitInstanceId === instanceId)
   );
-  const leavingId = leavingUnits.find(({ instanceId }) => instanceId === unitToDisband)?.instanceId;
+  const selectedUnitId =
+    selection && selection.epoch === epoch && selection.legalActions === legalActions
+      ? selection.unitInstanceId
+      : null;
+  const leavingId = leavingUnits.find(({ instanceId }) => instanceId === selectedUnitId)?.instanceId;
   const offered = needsRoom
     ? Array.from(new Set(disbandUnitOptions.map(({ rewardUnitId }) => rewardUnitId)), (unitId) => ({
         unitId,
@@ -126,7 +136,7 @@ export function RewardSelection() {
         artId: unitId,
         name: nameUnit(unitId),
         isPicked: instanceId === leavingId,
-        onPick: () => setUnitToDisband(instanceId),
+        onPick: () => setSelection({ unitInstanceId: instanceId, epoch, legalActions }),
       })),
     });
   }
@@ -141,7 +151,12 @@ export function RewardSelection() {
         name: nameUnit(unitId),
         // Waits, dimmed, until you have said who leaves.
         isPicked: needsRoom ? false : undefined,
-        onPick: action ? () => sendAction(action) : undefined,
+        onPick: action
+          ? () => {
+              setSelection(null);
+              sendAction(action);
+            }
+          : undefined,
       })),
     });
   }
@@ -151,7 +166,15 @@ export function RewardSelection() {
       question="Recruit a Unit for free"
       note={needsRoom ? "All your Command tokens are in use." : undefined}
       groups={groups}
-      decline={forfeitUnitAction && { label: "Take no Unit", onClick: () => sendAction(forfeitUnitAction) }}
+      decline={
+        forfeitUnitAction && {
+          label: "Take no Unit",
+          onClick: () => {
+            setSelection(null);
+            sendAction(forfeitUnitAction);
+          },
+        }
+      }
     />
   );
 }

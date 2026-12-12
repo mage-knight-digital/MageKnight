@@ -1,7 +1,7 @@
 import { expect, it, spyOn } from "bun:test";
-import { Assets, Container, Texture } from "pixi.js";
+import { Assets, Container, Sprite, Texture } from "pixi.js";
 import { act } from "react";
-import { CARD_MARCH } from "@mage-knight/shared";
+import { CARD_MARCH, type PlayableCard } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
@@ -9,8 +9,12 @@ import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { PixiFloatingHand, type HandViewMode } from "../src/components/Hand/PixiFloatingHand";
+import { PixiPlayArea } from "../src/components/Hand/PixiPlayArea";
+import { getPlayedCardHeight } from "../src/components/Hand/playedCards";
+import { CARD_FAN_BASE_SCALE } from "../src/utils/cardFanLayout";
+import { disposeAllTextures } from "../src/utils/pixiTextureLoader";
 import { createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
-import { createMockPixiApp, createPixiDomHarness, PixiTestBinder } from "./helpers/pixiDomHarness";
+import { createMockPixiApp, createPixiDomHarness, PixiTestBinder, stubAtlasFetch } from "./helpers/pixiDomHarness";
 
 const HAND = [CARD_MARCH];
 const PLAYABLE_CARDS = new Map();
@@ -61,6 +65,145 @@ it("keeps the hand on screen when the board has torn down its canvas", async () 
 
     expect(harness.host.querySelector('[aria-label="Your hand"]')).not.toBeNull();
   } finally {
+    assetsSpy.mockRestore();
+    app.destroy(true);
+    await harness.cleanup();
+  }
+});
+
+it("resizes retained played cards in PixiPlayArea when viewport height changes", async () => {
+  const harness = createPixiDomHarness({ width: 1280, height: 900 });
+  const fetchSpy = stubAtlasFetch();
+  const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
+  const { app, overlayLayer } = createMockPixiApp(1280, 900);
+  const cards = [{ key: `${CARD_MARCH}-0`, cardId: CARD_MARCH, isSideways: false, isPowered: false }];
+
+  const getSpriteHeight = () => {
+    const row = overlayLayer.children.find(({ label }) => label === "play-area") as Container | undefined;
+    const cardContainer = row?.children[0] as Container | undefined;
+    const sprite = cardContainer?.children.find((child) => child instanceof Sprite) as Sprite | undefined;
+    return sprite?.height;
+  };
+
+  try {
+    await act(async () => {
+      harness.root.render(
+        <PixiAppProvider>
+          <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+            <PixiPlayArea cards={cards} viewMode="ready" isVisible />
+          </PixiTestBinder>
+        </PixiAppProvider>
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(getSpriteHeight()).toBe(getPlayedCardHeight({ width: 1280, height: 900 }));
+
+    await act(async () => {
+      Object.defineProperty(harness.dom, "innerHeight", { value: 600, configurable: true });
+      harness.dom.dispatchEvent(new harness.dom.Event("resize"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(getSpriteHeight()).toBe(getPlayedCardHeight({ width: 1280, height: 600 }));
+  } finally {
+    disposeAllTextures();
+    fetchSpy.mockRestore();
+    assetsSpy.mockRestore();
+    app.destroy(true);
+    await harness.cleanup();
+  }
+});
+
+it("rebuilds PixiFloatingHand after returning a staged card when viewport geometry changed while staged", async () => {
+  const harness = createPixiDomHarness({ width: 1280, height: 900 });
+  const fetchSpy = stubAtlasFetch();
+  const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
+  const { app, overlayLayer } = createMockPixiApp(1280, 900);
+  const context = createMockGameContext(createMinimalState(), []);
+  const playable = new Map<number, PlayableCard>([
+    [
+      0,
+      {
+        cardId: CARD_MARCH,
+        name: "March",
+        canPlayBasic: true,
+        canPlayPowered: false,
+        basicEffectDescription: "",
+        poweredEffectDescription: "",
+        isSpell: false,
+        canPlaySideways: false,
+        sidewaysOptions: [],
+      },
+    ],
+  ]);
+
+  const getCardSpriteHeight = () => {
+    const handContainer = overlayLayer.children.find(({ label }) => label === "floating-hand") as Container | undefined;
+    const cardContainer = handContainer?.children[0] as Container | undefined;
+    const sprite = cardContainer?.children.find((child) => child instanceof Sprite) as Sprite | undefined;
+    return sprite?.height;
+  };
+
+  const renderHand = (selectedIndex: number | null) =>
+    act(async () => {
+      harness.root.render(
+        <GameContext.Provider value={context}>
+          <AnimationDispatcherProvider>
+            <GameIntroProvider initialComplete>
+              <OverlayProvider>
+                <PixiAppProvider>
+                  <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+                    <CardInteractionProvider>
+                      <PixiFloatingHand
+                        hand={HAND}
+                        playableCards={playable}
+                        selectedIndex={selectedIndex}
+                        onCardClick={noop}
+                        viewMode="ready"
+                      />
+                    </CardInteractionProvider>
+                  </PixiTestBinder>
+                </PixiAppProvider>
+              </OverlayProvider>
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        </GameContext.Provider>
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+  try {
+    await renderHand(null);
+    expect(getCardSpriteHeight()).toBe(Math.round(900 * CARD_FAN_BASE_SCALE));
+
+    // Stage card 0 via its accessible pickup button
+    const pickupBtn = harness.host.querySelector<HTMLButtonElement>('[data-card-id="march"]');
+    expect(pickupBtn).not.toBeNull();
+    await act(async () => {
+      pickupBtn?.click();
+    });
+    await renderHand(0);
+
+    // Resize viewport while card 0 is staged — draw is skipped while staged
+    await act(async () => {
+      Object.defineProperty(harness.dom, "innerHeight", { value: 600, configurable: true });
+      harness.dom.dispatchEvent(new harness.dom.Event("resize"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(getCardSpriteHeight()).toBe(Math.round(900 * CARD_FAN_BASE_SCALE));
+
+    // Cancel staging — return animation completes and rebuilds hand at the new height
+    await renderHand(null);
+    await act(async () => {
+      const start = performance.now();
+      for (let step = 1; step <= 6; step++) {
+        app.ticker.update(start + step * 80);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(getCardSpriteHeight()).toBe(Math.round(600 * CARD_FAN_BASE_SCALE));
+  } finally {
+    disposeAllTextures();
+    fetchSpy.mockRestore();
     assetsSpy.mockRestore();
     app.destroy(true);
     await harness.cleanup();

@@ -3,7 +3,7 @@
   position: fixed;
   inset: 0;
   z-index: 1000; /* Above most UI, but below critical overlays */
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--scrim-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -12,15 +12,16 @@
 }
 
 .waiting-overlay__message {
-  font-size: 2rem;
-  font-weight: 600;
-  color: #ffffff;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+  font-family: var(--font-title);
+  font-size: 1.8rem;
+  font-weight: 400;
+  color: var(--text-primary);
   pointer-events: none;
-  padding: 2rem 3rem;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 1rem;
-  border: 2px solid rgba(255, 255, 255, 0.2);
+  padding: 1.1rem 1.8rem;
+  background: var(--table-ground);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--table-line);
+  box-shadow: var(--elev-3);
 }
 
 @keyframes waiting-overlay-fade-in {
@@ -29,5 +30,11 @@
   }
   to {
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting-overlay {
+    animation: none;
   }
 }

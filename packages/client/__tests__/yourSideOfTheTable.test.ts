@@ -14,6 +14,7 @@ const SMALL_LAPTOP = { width: 1024, height: 768 };
 
 const played = (card_id: string, mode: unknown, mana_color?: string, player_id = ME) =>
   ({ type: "cardPlayed", player_id, card_id, mode, mana_color }) as unknown as RustEvent;
+const undone = (player_id = ME) => ({ type: "undone", player_id }) as unknown as RustEvent;
 const turnStarted = (player_id: string) => ({ type: "turnStarted", player_id }) as unknown as RustEvent;
 
 describe("the cards in front of you", () => {
@@ -37,6 +38,38 @@ describe("the cards in front of you", () => {
       played(CARD_RAGE, "basic", undefined, SOMEONE_ELSE),
     ];
     expect(getPlayedCards([CARD_RAGE], events, ME)[0]).toMatchObject({ isPowered: true, manaColor: "red" });
+  });
+
+  it("excludes an undone powered play before matching a surviving normal copy", () => {
+    const events = [
+      played(CARD_RAGE, "basic"),
+      played(CARD_RAGE, "powered", "red"),
+      undone(ME),
+    ];
+    expect(getPlayedCards([CARD_RAGE], events, ME)[0]).toEqual({
+      key: `${CARD_RAGE}-0`,
+      cardId: CARD_RAGE,
+      isSideways: false,
+      isPowered: false,
+      manaColor: undefined,
+    });
+  });
+
+  it("keeps distinct metadata for two surviving copies, ignores undone non-card moves, and resets across turns", () => {
+    const moved = { type: "playerMoved", player_id: ME, from: { q: 0, r: 0 }, to: { q: 1, r: 0 } } as unknown as RustEvent;
+    const events = [
+      turnStarted(ME),
+      played(CARD_RAGE, "powered", "red"),
+      turnStarted(ME),
+      played(CARD_RAGE, "basic"),
+      moved,
+      undone(ME),
+      played(CARD_RAGE, "powered", "red"),
+    ];
+    expect(getPlayedCards([CARD_RAGE, CARD_RAGE], events, ME)).toEqual([
+      { key: `${CARD_RAGE}-0`, cardId: CARD_RAGE, isSideways: false, isPowered: false, manaColor: undefined },
+      { key: `${CARD_RAGE}-1`, cardId: CARD_RAGE, isSideways: false, isPowered: true, manaColor: "red" },
+    ]);
   });
 
   it("leaves out only the last copy of a card still held up", () => {

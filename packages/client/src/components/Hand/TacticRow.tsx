@@ -41,7 +41,7 @@ interface Pick {
 }
 
 export function TacticRow({ viewMode, isActive }: TacticRowProps) {
-  const { state, legalActions, sendAction } = useGame();
+  const { state, legalActions, epoch, sendAction } = useGame();
   const player = useMyPlayer();
   const viewport = useViewport();
   const { phase, shouldRevealUI } = useGameIntro();
@@ -51,8 +51,11 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
   const pickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => {
-    if (pickTimerRef.current) clearTimeout(pickTimerRef.current);
-  }, []);
+    if (pickTimerRef.current) {
+      clearTimeout(pickTimerRef.current);
+      pickTimerRef.current = null;
+    }
+  }, [options, epoch]);
 
   // The opening goes on once a tactic is picked, or when there is none to pick.
   const hasOptions = options.length > 0;
@@ -75,9 +78,14 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
 
   const handlePick = (option: TacticOption) => {
     if (picked) return;
+    const pickedEpoch = epoch;
     setPick({ options, tacticId: option.tacticId });
     playSound("cardPlay");
-    pickTimerRef.current = setTimeout(() => sendAction(option.action), PICK_MS);
+    if (pickTimerRef.current) clearTimeout(pickTimerRef.current);
+    pickTimerRef.current = setTimeout(() => {
+      pickTimerRef.current = null;
+      sendAction(option.action, pickedEpoch);
+    }, PICK_MS);
   };
 
   return (
