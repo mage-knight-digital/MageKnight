@@ -317,7 +317,7 @@ pub enum ChoiceResolution {
     CurseTarget {
         eligible_enemy_ids: Vec<String>,
     },
-    /// Curse step 2: choose Attack -2 or Armor -1.
+    /// Curse step 2: choose Attack -1 or Armor -1.
     CurseMode {
         enemy_instance_id: String,
         has_arcane_immunity: bool,

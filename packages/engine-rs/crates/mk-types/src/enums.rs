@@ -110,6 +110,18 @@ pub enum Element {
     ColdFire,
 }
 
+impl Element {
+    /// Canonical human-readable label for event and choice descriptions.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Physical => "Physical",
+            Self::Fire => "Fire",
+            Self::Ice => "Ice",
+            Self::ColdFire => "ColdFire",
+        }
+    }
+}
+
 // =============================================================================
 // Terrain
 // =============================================================================

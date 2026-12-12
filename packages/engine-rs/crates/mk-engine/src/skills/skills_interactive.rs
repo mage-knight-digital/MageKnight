@@ -10,6 +10,7 @@
 
 use mk_data::cards::CARD_WOUND;
 use mk_data::skills::{
+    NATURES_VENGEANCE_ATTACK_REDUCTION, NATURES_VENGEANCE_CENTER_ATTACK_BONUS,
     SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
     SKILL_KRANG_MASTER_OF_CHAOS, SKILL_TOVAK_MANA_OVERLOAD,
 };
@@ -83,7 +84,9 @@ pub(crate) fn place_skill_in_center(
             skill_id,
             ModifierDuration::Round,
             ModifierScope::OtherPlayers,
-            ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 },
+            ModifierEffect::NaturesVengeanceAttackBonus {
+                amount: NATURES_VENGEANCE_CENTER_ATTACK_BONUS as i32,
+            },
         );
     }
 }
@@ -372,18 +375,14 @@ pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx:
     let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
 
     // Attack -1 modifier
-    skills::push_skill_modifier(state, player_idx, &skill_id,
-        mk_types::modifier::ModifierDuration::Combat,
-        mk_types::modifier::ModifierScope::OneEnemy { enemy_id: enemy_instance_id.to_string() },
-        mk_types::modifier::ModifierEffect::EnemyStat {
-            stat: mk_types::modifier::EnemyStat::Attack,
-            amount: -1,
-            minimum: 0,
-            attack_index: None,
-            per_resistance: false,
-            fortified_amount: None,
-            exclude_resistance: None,
-        });
+    skills::push_enemy_attack_modifier(
+        state,
+        player_idx,
+        &skill_id,
+        enemy_instance_id,
+        -(NATURES_VENGEANCE_ATTACK_REDUCTION as i32),
+        None,
+    );
 
     // GrantEnemyAbility(Cumbersome) modifier
     skills::push_skill_modifier(state, player_idx, &skill_id,

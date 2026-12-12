@@ -123,7 +123,7 @@ mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
 - **client** (`packages/client/`): React UI with hex map, card display, action menus
 - **python-sdk** (`packages/python-sdk/`): RL training (PPO, REINFORCE), game viewer, tensorboard integration
 - **mage-dev** (`packages/mage-dev/`): Dev tooling for trace generation and debugging
-- **shared** (`packages/shared/`): TypeScript types shared between client and server (action types, event types, client state)
+- **shared** (`packages/shared/`): Static game data catalogs, hex/terrain utilities, Rust event narration, UI-facing types, and runtime constants consumed by `packages/client`
 
 ---
 

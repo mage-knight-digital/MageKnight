@@ -3,7 +3,7 @@ use mk_data::cards::{
     CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_SWIFTNESS,
     CARD_WOUND,
 };
-use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS};
+use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS};
 use mk_data::skills::{
     SKILL_ARYTHEA_BURNING_POWER, SKILL_ARYTHEA_DARK_FIRE_MAGIC, SKILL_ARYTHEA_DARK_NEGOTIATION,
     SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_HOT_SWORDSMANSHIP, SKILL_ARYTHEA_MOTIVATION,
@@ -13,15 +13,16 @@ use mk_data::skills::{
     SKILL_GOLDYX_MOTIVATION, SKILL_GOLDYX_POTION_MAKING, SKILL_GOLDYX_RED_CRYSTAL_CRAFT,
     SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT, SKILL_KRANG_ARCANE_DISGUISE,
     SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_BATTLE_HARDENED, SKILL_KRANG_CURSE,
-    SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_SHAMANIC_RITUAL,
-    SKILL_KRANG_SPIRIT_GUIDES, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_NOROWAS_BRIGHT_NEGOTIATION,
-    SKILL_NOROWAS_DAY_SHARPSHOOTING, SKILL_NOROWAS_FORWARD_MARCH, SKILL_NOROWAS_INSPIRATION,
-    SKILL_NOROWAS_LEADERSHIP, SKILL_NOROWAS_LEAVES_IN_THE_WIND, SKILL_NOROWAS_MOTIVATION,
-    SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS,
-    SKILL_TOVAK_COLD_SWORDSMANSHIP, SKILL_TOVAK_DOUBLE_TIME, SKILL_TOVAK_I_FEEL_NO_PAIN,
-    SKILL_TOVAK_MOTIVATION, SKILL_TOVAK_NIGHT_SHARPSHOOTING, SKILL_TOVAK_RESISTANCE_BREAK,
-    SKILL_TOVAK_SHIELD_MASTERY, SKILL_WOLFHAWK_DEADLY_AIM, SKILL_WOLFHAWK_DUELING,
-    SKILL_WOLFHAWK_HAWK_EYES, SKILL_WOLFHAWK_MOTIVATION, SKILL_WOLFHAWK_ON_HER_OWN,
+    SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
+    SKILL_KRANG_SHAMANIC_RITUAL, SKILL_KRANG_SPIRIT_GUIDES, SKILL_NOROWAS_BONDS_OF_LOYALTY,
+    SKILL_NOROWAS_BRIGHT_NEGOTIATION, SKILL_NOROWAS_DAY_SHARPSHOOTING,
+    SKILL_NOROWAS_FORWARD_MARCH, SKILL_NOROWAS_INSPIRATION, SKILL_NOROWAS_LEADERSHIP,
+    SKILL_NOROWAS_LEAVES_IN_THE_WIND, SKILL_NOROWAS_MOTIVATION, SKILL_NOROWAS_PRAYER_OF_WEATHER,
+    SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS, SKILL_TOVAK_COLD_SWORDSMANSHIP,
+    SKILL_TOVAK_DOUBLE_TIME, SKILL_TOVAK_I_FEEL_NO_PAIN, SKILL_TOVAK_MOTIVATION,
+    SKILL_TOVAK_NIGHT_SHARPSHOOTING, SKILL_TOVAK_RESISTANCE_BREAK, SKILL_TOVAK_SHIELD_MASTERY,
+    SKILL_WOLFHAWK_DEADLY_AIM, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_HAWK_EYES,
+    SKILL_WOLFHAWK_KNOW_YOUR_PREY, SKILL_WOLFHAWK_MOTIVATION, SKILL_WOLFHAWK_ON_HER_OWN,
     SKILL_WOLFHAWK_REFRESHING_BATH, SKILL_WOLFHAWK_REFRESHING_BREEZE, SKILL_WOLFHAWK_TAUNT,
 };
 use mk_data::units::UNIT_PEASANTS;
@@ -2088,25 +2089,49 @@ fn circlet_basic_polarization_second_use_skips_cleanly_when_no_options_remain() 
 
 #[test]
 fn circlet_basic_once_per_round_custom_skill_resolves_once_without_cooldown() {
+    const ENEMY_0: &str = "enemy_0";
+    const ENEMY_1: &str = "enemy_1";
 
-    let mut state = crate::setup::create_solo_game(42, Hero::Goldyx);
+    let mut state = crate::setup::create_solo_game(42, Hero::Wolfhawk);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
-    state.offers.common_skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
-    state.players[0].skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY)];
+    state.players[0].skills = vec![SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY)];
     state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
-    state.players[0].pure_mana = vec![
-        ManaToken {
-            color: ManaColor::Red,
-            source: ManaTokenSource::Effect,
-            cannot_power_spells: false,
-        },
-        ManaToken {
-            color: ManaColor::Blue,
-            source: ManaTokenSource::Effect,
-            cannot_power_spells: false,
-        },
-    ];
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        enemies: vec![
+            CombatEnemy {
+                instance_id: mk_types::ids::CombatInstanceId::from(ENEMY_0),
+                enemy_id: mk_types::ids::EnemyId::from(ENEMY_WOLF_RIDERS),
+                is_blocked: false,
+                is_defeated: false,
+                damage_assigned: false,
+                is_required_for_conquest: false,
+                summoned_by_instance_id: None,
+                is_summoner_hidden: false,
+                attacks_blocked: vec![false],
+                attacks_damage_assigned: vec![false],
+                attacks_cancelled: vec![false],
+                origin: CombatEnemyOrigin::default(),
+            },
+            CombatEnemy {
+                instance_id: mk_types::ids::CombatInstanceId::from(ENEMY_1),
+                enemy_id: mk_types::ids::EnemyId::from(ENEMY_WOLF_RIDERS),
+                is_blocked: false,
+                is_defeated: false,
+                damage_assigned: false,
+                is_required_for_conquest: false,
+                summoned_by_instance_id: None,
+                is_summoner_hidden: false,
+                attacks_blocked: vec![false],
+                attacks_damage_assigned: vec![false],
+                attacks_cancelled: vec![false],
+                origin: CombatEnemyOrigin::default(),
+            },
+        ],
+        ..CombatState::default()
+    }));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -2131,19 +2156,23 @@ fn circlet_basic_once_per_round_custom_skill_resolves_once_without_cooldown() {
     )
     .unwrap();
 
-    // Should install UniversalPowerMana choice attributed to Universal Power.
+    // Should install KnowYourPreyTarget choice attributed to Know Your Prey.
     match &state.players[0].pending.active {
         Some(ActivePending::Choice(pc)) => {
-            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(SKILL_GOLDYX_UNIVERSAL_POWER));
+            assert_eq!(
+                pc.skill_id.as_ref().map(SkillId::as_str),
+                Some(SKILL_WOLFHAWK_KNOW_YOUR_PREY)
+            );
             assert!(matches!(
                 pc.resolution,
-                mk_types::pending::ChoiceResolution::UniversalPowerMana { .. }
+                mk_types::pending::ChoiceResolution::KnowYourPreyTarget { .. }
             ));
         }
-        other => panic!("expected UniversalPowerMana choice, got {other:?}"),
+        other => panic!("expected KnowYourPreyTarget choice, got {other:?}"),
     }
 
-    // Resolve once (Red): because Universal Power is OncePerRound, it must NOT run a second time.
+    // Resolve once (enemy_0): Wolf Riders only has Swift so option auto-applies, and because
+    // Know Your Prey is OncePerRound, it must NOT run a second time.
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -2155,22 +2184,321 @@ fn circlet_basic_once_per_round_custom_skill_resolves_once_without_cooldown() {
     .unwrap();
 
     assert!(state.players[0].pending.active.is_none());
+    let kyp_mods = state
+        .active_modifiers
+        .iter()
+        .filter(|m| {
+            matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::AbilityNullifier {
+                    ability: Some(EnemyAbilityType::Swift),
+                    ..
+                }
+            )
+        })
+        .count();
     assert_eq!(
-        state.players[0].pure_mana.len(),
-        1,
-        "OncePerRound skill must only consume 1 mana token"
+        kyp_mods, 1,
+        "OncePerRound skill must only apply once via Circlet"
     );
     assert!(
         state.players[0].skill_cooldowns.used_this_round.is_empty(),
         "borrowing player's own OncePerRound skill must not mark used_this_round"
     );
-    assert!(
-        state.active_modifiers.iter().any(|m| matches!(
-            m.effect,
-            mk_types::modifier::ModifierEffect::SidewaysValue { new_value: 3, .. }
-        )),
-        "Universal Power modifiers should be applied"
-    );
+}
+
+#[test]
+fn circlet_basic_universal_power_runs_twice_and_skips_second_when_mana_exhausted() {
+    // 2 mana tokens: runs twice (choice on 1st, auto-consume on 2nd) without marking cooldown.
+    {
+        let mut state = crate::setup::create_solo_game(42, Hero::Goldyx);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.phase = GamePhase::Round;
+        state.source.dice.clear();
+        state.players[0].crystals = Crystals::default();
+        state.offers.common_skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
+        state.players[0].skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
+        state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+        state.players[0].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Blue,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+        ];
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+            epoch,
+        )
+        .unwrap();
+
+        // First repetition asks Red vs Blue; choosing Red triggers second repetition which
+        // auto-consumes the remaining Blue token.
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+
+        assert!(state.players[0].pending.active.is_none());
+        assert!(
+            state.players[0].pure_mana.is_empty(),
+            "OncePerTurn Universal Power must execute twice via Circlet and consume both tokens"
+        );
+        assert_eq!(
+            crate::card_play::get_effective_sideways_value(
+                &state,
+                0,
+                false,
+                DeedCardType::BasicAction,
+                Some(BasicManaColor::Red),
+            ),
+            4,
+            "First Universal Power execution (Red) must grant +4 to Red cards"
+        );
+        assert_eq!(
+            crate::card_play::get_effective_sideways_value(
+                &state,
+                0,
+                false,
+                DeedCardType::BasicAction,
+                Some(BasicManaColor::Blue),
+            ),
+            4,
+            "Second Universal Power execution (Blue) must grant +4 to Blue cards"
+        );
+        assert_eq!(
+            crate::card_play::get_effective_sideways_value(
+                &state,
+                0,
+                false,
+                DeedCardType::BasicAction,
+                Some(BasicManaColor::Green),
+            ),
+            3,
+            "Unmatched card color must receive base +3 sideways value"
+        );
+        assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+    }
+
+    // 1 mana token: executes once, cleanly skips the 2nd repetition.
+    {
+        let mut state = crate::setup::create_solo_game(42, Hero::Goldyx);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.phase = GamePhase::Round;
+        state.source.dice.clear();
+        state.players[0].crystals = Crystals::default();
+        state.offers.common_skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
+        state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+        state.players[0].pure_mana = vec![ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+            epoch,
+        )
+        .unwrap();
+
+        assert!(state.players[0].pending.active.is_none());
+        assert!(state.players[0].pure_mana.is_empty());
+        assert!(
+            state.active_modifiers.iter().any(|m| matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::SidewaysValue { new_value: 3, .. }
+            )),
+            "First Universal Power repetition should still apply"
+        );
+    }
+}
+
+#[test]
+fn circlet_basic_regenerate_runs_twice_and_skips_second_when_wound_exhausted() {
+    // 2 wounds + 2 mana tokens: runs twice and cures both wounds.
+    {
+        let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.phase = GamePhase::Round;
+        state.source.dice.clear();
+        state.players[0].crystals = Crystals::default();
+        state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_REGENERATE)];
+        state.players[0].hand = vec![
+            CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+        ];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        state.players[0].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Blue,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+        ];
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+            epoch,
+        )
+        .unwrap();
+
+        // Pick Red on 1st repetition -> 2nd repetition auto-consumes Blue and cures 2nd wound.
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+
+        assert!(state.players[0].pending.active.is_none());
+        assert!(state.players[0].pure_mana.is_empty());
+        assert!(
+            !state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "OncePerTurn Regenerate must execute twice via Circlet and cure both wounds"
+        );
+        assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+    }
+
+    // 1 wound + 2 mana tokens: cures 1 wound on first repetition and skips the second cleanly.
+    {
+        let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.phase = GamePhase::Round;
+        state.source.dice.clear();
+        state.players[0].crystals = Crystals::default();
+        state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_REGENERATE)];
+        state.players[0].hand = vec![
+            CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+            CardId::from(CARD_WOUND),
+        ];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+        state.players[0].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Blue,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+        ];
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+
+        assert!(state.players[0].pending.active.is_none());
+        assert!(
+            !state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "First repetition must cure the single wound"
+        );
+        assert_eq!(
+            state.players[0].pure_mana.len(),
+            1,
+            "Second repetition must be skipped cleanly when no wound remains"
+        );
+    }
 }
 
 #[test]
@@ -2241,7 +2569,7 @@ fn circlet_basic_multi_step_custom_skill_curse_runs_twice() {
     )
     .unwrap();
 
-    // First Curse: select enemy_0, then choose Attack -2 (index 0).
+    // First Curse: select enemy_0, then choose Attack -1 (index 0).
     assert!(matches!(
         &state.players[0].pending.active,
         Some(ActivePending::Choice(pc))

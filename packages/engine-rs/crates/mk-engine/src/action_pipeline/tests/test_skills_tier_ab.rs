@@ -15,8 +15,9 @@ use mk_data::skills::{
     SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_INVOCATION, SKILL_ARYTHEA_POLARIZATION,
     SKILL_ARYTHEA_POWER_OF_PAIN, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
     SKILL_BRAEVALAR_FERAL_ALLIES, SKILL_BRAEVALAR_FORKED_LIGHTNING,
-    SKILL_BRAEVALAR_LIGHTNING_STORM, SKILL_BRAEVALAR_SECRET_WAYS, SKILL_BRAEVALAR_SHAPESHIFT,
-    SKILL_BRAEVALAR_THUNDERSTORM, SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT,
+    SKILL_BRAEVALAR_LIGHTNING_STORM, SKILL_BRAEVALAR_REGENERATE, SKILL_BRAEVALAR_SECRET_WAYS,
+    SKILL_BRAEVALAR_SHAPESHIFT, SKILL_BRAEVALAR_THUNDERSTORM, SKILL_GOLDYX_UNIVERSAL_POWER,
+    SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT,
     SKILL_KRANG_CURSE, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
     SKILL_KRANG_SPIRIT_GUIDES, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
     SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
@@ -1044,13 +1045,13 @@ fn curse_attack_single_enemy() {
         epoch,
     ).unwrap();
 
-    // Prowlers: no AI, single attack → mode choice (Attack -2 or Armor -1)
+    // Prowlers: no AI, single attack → mode choice (Attack -1 or Armor -1)
     assert!(state.players[0].pending.has_active());
     if let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active {
-        assert_eq!(choice.options.len(), 2, "Should offer Attack -2 and Armor -1");
+        assert_eq!(choice.options.len(), 2, "Should offer Attack -1 and Armor -1");
     }
 
-    // Choose Attack -2 (index 0)
+    // Choose Attack -1 (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
@@ -1058,13 +1059,13 @@ fn curse_attack_single_enemy() {
         epoch,
     ).unwrap();
 
-    // Should have an EnemyStat modifier: Attack -2
+    // Should have an EnemyStat modifier: Attack -1
     let modifier = state.active_modifiers.iter().find(|m| matches!(
         &m.effect,
         mk_types::modifier::ModifierEffect::EnemyStat { stat, amount, .. }
-        if *stat == mk_types::modifier::EnemyStat::Attack && *amount == -2
+        if *stat == mk_types::modifier::EnemyStat::Attack && *amount == -1
     ));
-    assert!(modifier.is_some(), "Should have Attack -2 modifier");
+    assert!(modifier.is_some(), "Should have Attack -1 modifier");
 }
 
 #[test]
@@ -1115,17 +1116,17 @@ fn curse_armor_blocked_by_ai() {
         epoch,
     ).unwrap();
 
-    // AI enemy with single attack → auto-apply Attack -2 (only option)
+    // AI enemy with single attack → auto-apply Attack -1 (only option)
     // Should NOT have pending (auto-resolved)
     assert!(!state.players[0].pending.has_active(),
-        "AI enemy with single attack should auto-apply Attack -2");
+        "AI enemy with single attack should auto-apply Attack -1");
 
     let modifier = state.active_modifiers.iter().find(|m| matches!(
         &m.effect,
         mk_types::modifier::ModifierEffect::EnemyStat { stat, amount, .. }
-        if *stat == mk_types::modifier::EnemyStat::Attack && *amount == -2
+        if *stat == mk_types::modifier::EnemyStat::Attack && *amount == -1
     ));
-    assert!(modifier.is_some(), "Should have auto-applied Attack -2 modifier");
+    assert!(modifier.is_some(), "Should have auto-applied Attack -1 modifier");
 }
 
 #[test]
@@ -1144,10 +1145,10 @@ fn curse_multi_attack_index() {
         epoch,
     ).unwrap();
 
-    // Multi-attack, no AI → mode choice (Attack -2 or Armor -1)
+    // Multi-attack, no AI → mode choice (Attack -1 or Armor -1)
     assert!(state.players[0].pending.has_active());
 
-    // Choose Attack -2 (index 0)
+    // Choose Attack -1 (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
@@ -1170,13 +1171,13 @@ fn curse_multi_attack_index() {
         epoch,
     ).unwrap();
 
-    // Should have Attack -2 modifier with attack_index = Some(0)
+    // Should have Attack -1 modifier with attack_index = Some(0)
     let modifier = state.active_modifiers.iter().find(|m| matches!(
         &m.effect,
         mk_types::modifier::ModifierEffect::EnemyStat { stat, amount, attack_index, .. }
-        if *stat == mk_types::modifier::EnemyStat::Attack && *amount == -2 && *attack_index == Some(0)
+        if *stat == mk_types::modifier::EnemyStat::Attack && *amount == -1 && *attack_index == Some(0)
     ));
-    assert!(modifier.is_some(), "Should have Attack -2 with attack_index=0");
+    assert!(modifier.is_some(), "Should have Attack -1 with attack_index=0");
 }
 
 // =============================================================================
@@ -2312,10 +2313,12 @@ fn shapeshift_modifier_applied() {
 // ---- Know Your Prey: additional tests ----
 
 #[test]
-fn know_your_prey_turn_cooldown() {
+fn know_your_prey_round_cooldown() {
     let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_KNOW_YOUR_PREY, &[ENEMY_SKELETAL_WARRIORS]);
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_KNOW_YOUR_PREY);
-    assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
+    assert!(state.players[0].skill_cooldowns.used_this_round.iter()
+        .any(|s| s.as_str() == SKILL_WOLFHAWK_KNOW_YOUR_PREY));
+    assert!(!state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_WOLFHAWK_KNOW_YOUR_PREY));
 }
 
@@ -2791,5 +2794,406 @@ fn remove_ice_resistance_with_ice_attack() {
 
     // Ice resistance removed → 4 ice vs 4 armor → defeated
     assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+// =============================================================================
+// Issue #1399: Canonical token usage limits and Curse Attack -1
+// =============================================================================
+
+#[test]
+fn universal_power_resets_after_turn_within_same_round() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER);
+    state.source.dice.clear();
+    state.players[0].crystals = Crystals::default();
+    state.players[0].pure_mana = vec![ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }];
+
+    let use_skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &use_skill, epoch).unwrap();
+
+    assert!(
+        state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_GOLDYX_UNIVERSAL_POWER),
+        "Universal Power must record a per-turn cooldown"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .iter()
+            .any(|s| s.as_str() == SKILL_GOLDYX_UNIVERSAL_POWER),
+        "Universal Power must not record a per-round cooldown"
+    );
+
+    // Replenish mana: still blocked within the same turn.
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(
+        !enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&use_skill),
+        "Universal Power must remain blocked for the rest of the same turn"
+    );
+
+    // Reset turn within the same round and replenish mana: must re-enumerate and execute.
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(
+        enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&use_skill),
+        "Universal Power must re-enumerate on the next turn of the same round"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &use_skill, epoch).unwrap();
+    assert!(state.players[0].pure_mana.is_empty());
+}
+
+#[test]
+fn krang_regenerate_resets_after_turn_within_same_round() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_REGENERATE);
+    state.source.dice.clear();
+    state.players[0].crystals = Crystals::default();
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    state.players[0].pure_mana = vec![ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }];
+
+    let use_skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_REGENERATE),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &use_skill, epoch).unwrap();
+
+    assert!(
+        state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_REGENERATE),
+        "Krang Regenerate must record a per-turn cooldown"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_REGENERATE),
+        "Krang Regenerate must not record a per-round cooldown"
+    );
+
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(
+        !enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&use_skill),
+        "Krang Regenerate must stay blocked within the same turn"
+    );
+
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(
+        enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&use_skill),
+        "Krang Regenerate must re-enumerate after reset_player_turn()"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &use_skill, epoch).unwrap();
+    let remaining_wounds = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(remaining_wounds, 0, "Second turn Regenerate should cure second wound");
+}
+
+#[test]
+fn braevalar_regenerate_resets_after_turn_within_same_round() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_REGENERATE);
+    state.source.dice.clear();
+    state.players[0].crystals = Crystals::default();
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    state.players[0].pure_mana = vec![ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }];
+
+    let use_skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_BRAEVALAR_REGENERATE),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &use_skill, epoch).unwrap();
+
+    assert!(
+        state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_BRAEVALAR_REGENERATE),
+        "Braevalar Regenerate must record a per-turn cooldown"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .iter()
+            .any(|s| s.as_str() == SKILL_BRAEVALAR_REGENERATE),
+        "Braevalar Regenerate must not record a per-round cooldown"
+    );
+
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(
+        !enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&use_skill),
+        "Braevalar Regenerate must stay blocked within the same turn"
+    );
+
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(
+        enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&use_skill),
+        "Braevalar Regenerate must re-enumerate after reset_player_turn()"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &use_skill, epoch).unwrap();
+    let remaining_wounds = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(remaining_wounds, 0);
+    assert_eq!(state.players[0].hand.len(), 2, "Green mana bonus should draw both turns");
+}
+
+#[test]
+fn know_your_prey_stays_blocked_across_turns_until_round_reset() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_KNOW_YOUR_PREY);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_WOLF_RIDERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+
+    let use_skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &use_skill, epoch).unwrap();
+
+    assert!(
+        state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .iter()
+            .any(|s| s.as_str() == SKILL_WOLFHAWK_KNOW_YOUR_PREY),
+        "Know Your Prey must record a per-round cooldown"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_WOLFHAWK_KNOW_YOUR_PREY),
+        "Know Your Prey must not record a per-turn cooldown"
+    );
+
+    // Turn reset within the same round must NOT re-enable Know Your Prey.
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    assert!(
+        !enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&use_skill),
+        "Know Your Prey must remain blocked after reset_player_turn() in the same round"
+    );
+
+    // Round reset must clear the cooldown and re-enable Know Your Prey.
+    crate::end_turn::end_round(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    assert!(
+        enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&use_skill),
+        "Know Your Prey must re-enumerate after round reset"
+    );
+}
+
+#[test]
+fn curse_reduces_attack_by_one_across_all_paths_and_descriptions() {
+    let use_curse = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_CURSE),
+    };
+
+    // Path 1: single-attack non-AI (execute_curse_mode) + choice_description.
+    {
+        let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_CURSE);
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+
+        let epoch = state.action_epoch;
+        let use_result = apply_legal_action(&mut state, &mut undo, 0, &use_curse, epoch).unwrap();
+        assert!(
+            use_result.events.iter().any(|ev| matches!(
+                ev,
+                mk_types::events::GameEvent::SkillUsed {
+                    skill_id,
+                    effect_description: Some(desc),
+                    ..
+                } if skill_id.as_str() == SKILL_KRANG_CURSE
+                    && desc.contains("Attack -1")
+                    && desc.contains("Armor -1")
+            )),
+            "SkillUsed event should carry updated Curse Attack -1 / Armor -1 description"
+        );
+
+        let pending = state.players[0].pending.active.as_ref().expect("CurseMode pending");
+        assert_eq!(
+            crate::choice_description::describe_choice_option(pending, &state.players[0], &state, 0)
+                .as_deref(),
+            Some("Attack -1")
+        );
+        assert_eq!(
+            crate::choice_description::describe_choice_option(pending, &state.players[0], &state, 1)
+                .as_deref(),
+            Some("Armor -1")
+        );
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch)
+            .unwrap();
+
+        assert!(
+            state.active_modifiers.iter().any(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::EnemyStat {
+                    stat: mk_types::modifier::EnemyStat::Attack,
+                    amount: -1,
+                    attack_index: None,
+                    ..
+                }
+            )),
+            "Single-attack Curse must push EnemyStat::Attack amount -1"
+        );
+    }
+
+    // Path 2: Arcane Immune single-attack auto-apply (setup_curse_mode).
+    {
+        let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_CURSE);
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_SHADOW, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &use_curse, epoch).unwrap();
+        assert!(!state.players[0].pending.has_active());
+        assert!(
+            state.active_modifiers.iter().any(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::EnemyStat {
+                    stat: mk_types::modifier::EnemyStat::Attack,
+                    amount: -1,
+                    attack_index: None,
+                    ..
+                }
+            )),
+            "Arcane Immune auto-apply Curse must push EnemyStat::Attack amount -1"
+        );
+    }
+
+    // Path 3: multi-attack index selection (execute_curse_attack_index).
+    {
+        let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_CURSE);
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SKIRMISHERS, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &use_curse, epoch).unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch)
+            .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch)
+            .unwrap();
+
+        assert!(
+            state.active_modifiers.iter().any(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::EnemyStat {
+                    stat: mk_types::modifier::EnemyStat::Attack,
+                    amount: -1,
+                    attack_index: Some(0),
+                    ..
+                }
+            )),
+            "Multi-attack Curse must push EnemyStat::Attack amount -1 for attack_index=0"
+        );
+    }
 }
 
