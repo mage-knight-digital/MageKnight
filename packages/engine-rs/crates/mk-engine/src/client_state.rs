@@ -8,6 +8,7 @@ use mk_types::client_state::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
 use mk_types::pending::{ActivePending, SubsetSelectionKind, TomeOfAllSpellsPhase};
+use mk_types::state::*;
 
 pub const PENDING_PHASE_SELECT_CARD: &str = "select_card";
 pub const PENDING_PHASE_SELECT_SPELL: &str = "select_spell";
@@ -29,7 +30,6 @@ pub(crate) fn subset_selection_kind_label(kind: &SubsetSelectionKind) -> &'stati
         SubsetSelectionKind::RestWoundDiscard { .. } => SUBSET_KIND_REST_WOUND_DISCARD,
     }
 }
-use mk_types::state::*;
 
 /// Convert full game state to a client-visible view for a specific player.
 ///

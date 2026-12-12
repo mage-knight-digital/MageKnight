@@ -5,7 +5,6 @@
 //! merging, `event_buffer` draining, and the `ActionTaken` fallback behind a
 //! single `EventContext::capture` / `EventContext::finish` lifecycle.
 
-use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::events::{CardPlayMode, GameEvent};
 use mk_types::hex::HexCoord;
@@ -15,6 +14,7 @@ use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
 use mk_types::state::{Crystals, GameState, PlayerState};
 
 use crate::movement::player_site_type;
+use crate::scoring::count_player_wounds;
 
 use super::ApplyResult;
 
@@ -597,12 +597,6 @@ fn capture_action_events(
     }
 
     (pre_events, post_event)
-}
-
-fn count_player_wounds(player: &PlayerState) -> usize {
-    crate::scoring::owned_player_cards(player)
-        .filter(|c| c.as_str() == CARD_WOUND)
-        .count()
 }
 
 /// Unit roster entry captured around an action for event synthesis.

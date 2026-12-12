@@ -1416,11 +1416,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
 // Site passive effects
 // =============================================================================
 
-/// Helper: get the hex state at the player's position.
-fn player_hex(state: &GameState, player_idx: usize) -> Option<&HexState> {
-    let pos = state.players[player_idx].position?;
-    state.map.hexes.get(&pos.key())
-}
+use crate::movement::player_hex;
 
 /// Magical Glade: remove a wound at end of turn.
 ///

@@ -762,6 +762,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
         ];
 
         let mut undo = UndoStack::new();
+        let saved_state = serde_json::to_value(&state).expect("serialize saved state");
         undo.save(&state);
 
         assert_rejected_preserves_state_and_undo(
@@ -863,6 +864,10 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
         // Undo snapshot saved before all rejected attempts is still intact and usable
         assert_eq!(undo.depth(), 1);
         assert!(undo.restore_preserving_epoch(&mut state));
+        assert_eq!(
+            serde_json::to_value(&state).expect("serialize restored state"),
+            saved_state
+        );
     }
 
     // 2. InteractSite & HealUnitAtSite rejections keep undo stack intact

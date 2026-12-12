@@ -1184,17 +1184,48 @@ fn assault_other_player_keep_enemy_is_fortified() {
 #[test]
 fn pvp_blocked_when_owner_present() {
     let mut state = setup_other_player_keep(42);
+    let target = HexCoord::new(1, 0);
 
     // Place player_1 (Keep owner) on the Keep hex
     let p1_idx = state.players.iter().position(|p| p.id.as_str() == "player_1").unwrap();
-    state.players[p1_idx].position = Some(HexCoord::new(1, 0));
+    state.players[p1_idx].position = Some(target);
 
-    let result = crate::movement::execute_move(&mut state, 0, HexCoord::new(1, 0));
+    let start_pos = state.players[0].position;
+    let start_move_points = state.players[0].move_points;
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::Move { target: t, .. } if *t == target)),
+        "Move into owner-occupied Keep must not be enumerated while PvP is unsupported"
+    );
 
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target, cost: 2 },
+        epoch,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(state.players[0].position, start_pos);
+    assert_eq!(state.players[0].move_points, start_move_points);
+    assert_eq!(state.action_epoch, epoch);
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+
+    let result = crate::movement::execute_move(&mut state, 0, target);
     assert!(
         matches!(result, Err(crate::movement::MoveError::PvPNotSupported)),
         "Should return PvPNotSupported when Keep owner is present on hex"
     );
+    assert_eq!(state.players[0].position, start_pos);
+    assert_eq!(state.players[0].move_points, start_move_points);
 }
 
 // =========================================================================
