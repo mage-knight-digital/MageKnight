@@ -1,6 +1,7 @@
 //! Scoring and achievement types — configuration and results.
 //!
-//! Matches the TypeScript scoring system in `shared/src/scoring/types.ts`.
+//! Canonical scoring wire source exported via `ts-rs` to `packages/client/src/rust/generated/`,
+//! paired with runtime string constants in `packages/shared/src/scoring/constants.ts`.
 
 use std::collections::BTreeMap;
 
