@@ -57,8 +57,10 @@ describe("scenario map preview", () => {
         { q: -1, r: 3 },
         { q: -2, r: -1 },
       ].map(hexToPixel);
-      for (const { x, y } of tiles) {
-        expect(behindTheCoast).not.toContainEqual({ x, y });
+      for (const tile of tiles) {
+        for (const spot of behindTheCoast) {
+          expect(Math.hypot(tile.x - spot.x, tile.y - spot.y)).toBeGreaterThan(TILE_WIDTH / 2);
+        }
       }
     } finally {
       dom.unmount();

@@ -297,12 +297,20 @@ button.setup-choice:hover,
 
 .setup-march {
   grid-template-columns: clamp(22rem, 42vw, 48rem) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* Two rows of heroes need this much for their names; shorter windows scroll. */
+  grid-template-rows: auto minmax(13.5rem, 1fr) auto;
   grid-template-areas: "brief map" "heroes map" "actions map";
+  overflow-y: auto;
 }
 .setup-march__brief { grid-area: brief; display: grid; gap: clamp(0.75rem, 2vh, 1.25rem); padding: clamp(0.75rem, 4vh, 2.5rem) 0 clamp(0.75rem, 2.5vh, 1.5rem) var(--day-gutter); }
 .setup-march .setup-heroes { place-items: start; padding: 0 0 0 var(--day-gutter); }
-.setup-march__actions { grid-area: actions; display: flex; align-items: center; gap: 1rem; padding: clamp(0.75rem, 3vh, 1.5rem) 0 clamp(0.75rem, 3vh, 1.75rem) var(--day-gutter); }
+.setup-march__actions {
+  grid-area: actions; position: sticky; bottom: 0; z-index: 1;
+  display: flex; align-items: center; gap: 1rem;
+  padding: clamp(0.75rem, 3vh, 1.5rem) 0 clamp(0.75rem, 3vh, 1.75rem) var(--day-gutter);
+  background: var(--day-ground);
+}
+.setup-march__actions .setup-button { white-space: nowrap; }
 
 /* The tile takes the largest hex width that fits the space both ways. */
 .setup-heroes {
@@ -486,7 +494,8 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
   .setup-adventure__map image { animation: none; }
 }
 
-@media (max-width: 820px) {
+/* In em, so larger browser text stacks the columns before they crowd out the map. */
+@media (max-width: 51.25em) {
   .setup-spine { grid-template-columns: 1fr auto; row-gap: 0.25rem; }
   .setup-spine__steps,
   .setup-spine__room { grid-row: 2; grid-column: 1 / -1; justify-self: start; }
@@ -503,6 +512,10 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
   }
   .setup-party,
   .setup-march { display: flex; overflow-y: auto; }
+  /* Keeps the control the keyboard is on clear of the sticky button. */
+  .setup-adventure,
+  .setup-party,
+  .setup-march { scroll-padding-bottom: 7rem; }
   .setup-party .setup-feature { order: 2; padding-left: var(--day-gutter); }
   .setup-party__seats { flex-shrink: 0; display: grid; grid-template-columns: 1fr 1fr; padding: 0.25rem 0 0; }
   .setup-heroes { container-type: inline-size; flex-shrink: 0; padding: 0.75rem 1rem 0; order: 1; }

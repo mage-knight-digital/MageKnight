@@ -161,10 +161,15 @@ export function JoinGame({
     }
 
     let cancelled = false;
+    let lastAsked = 0;
+    let lastShown = 0;
     const interval = setInterval(async () => {
+      const asked = ++lastAsked;
       try {
         const updated = await fetchOnlineRoomLobby(serverUrl, activeLobbyId);
-        if (cancelled) return;
+        // A slow answer must not undo a newer one.
+        if (cancelled || asked < lastShown) return;
+        lastShown = asked;
         updateLobby(updated);
       } catch {
         // Ignore transient poll errors while waiting to join.
