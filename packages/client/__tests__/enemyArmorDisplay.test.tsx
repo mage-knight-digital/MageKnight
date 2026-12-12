@@ -176,8 +176,23 @@ describe("EnemyDetailPanel effective armor display", () => {
 
     const mounted = mountInDom(<EnemyDetailPanel enemy={wireEnemy} onClose={noop} />);
     try {
-      const armorContent = getArmorStatContent(mounted.happyWindow.document.body as unknown as Document["body"]);
+      const body = mounted.happyWindow.document.body as unknown as Document["body"];
+      const armorContent = getArmorStatContent(body);
       expect(armorContent.querySelector(".enemy-detail-stat-value")?.textContent?.trim()).toBe("6");
+
+      const attackStat = body.querySelector(".enemy-detail-stat--attacks");
+      expect(attackStat).not.toBeNull();
+      expect(attackStat?.querySelector(".enemy-detail-stat-label")?.textContent?.trim()).toBe("Attacks");
+
+      const attackValues = Array.from(
+        body.querySelectorAll(".enemy-detail-attack-group .enemy-detail-stat-value")
+      ).map((el) => el.textContent?.trim());
+      expect(attackValues).toEqual(["3×2", "2"]);
+
+      const elementLabels = Array.from(
+        body.querySelectorAll(".enemy-detail-element-badge")
+      ).map((el) => el.textContent?.trim());
+      expect(elementLabels).toEqual(["Fire", "Ice"]);
     } finally {
       mounted.unmount();
     }

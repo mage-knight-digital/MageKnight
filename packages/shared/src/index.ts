@@ -110,9 +110,6 @@ export * from "./scenarios.js";
 // Tactics
 export * from "./tactics.js";
 
-// Ruins tokens (Ancient Ruins yellow tokens)
-export * from "./ruinsTokens.js";
-
 // Hero types
 export * from "./hero.js";
 
