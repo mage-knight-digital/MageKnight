@@ -1321,7 +1321,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
 pub fn get_skill_description(id: &str) -> Option<String> {
     if id == SKILL_KRANG_CURSE {
         return Some(format!(
-            "Enemy Attack -{CURSE_ATTACK_REDUCTION} or Armor -{CURSE_ARMOR_REDUCTION} (min 1, not Arcane Immune)"
+            "Enemy Attack -{CURSE_ATTACK_REDUCTION} (min 0), or Armor -{CURSE_ARMOR_REDUCTION} (min 1, not Arcane Immune)"
         ));
     }
 
@@ -1329,7 +1329,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         // Custom-handler & passive skills
         SKILL_ARYTHEA_POWER_OF_PAIN => Some("Wounds playable sideways as 2"),
         SKILL_ARYTHEA_INVOCATION => {
-            Some("Discard a card for White/Green mana (or a Wound for Red/Black mana)")
+            Some("Discard a card for White/Green mana, or throw away a Wound for Red/Black mana")
         }
         SKILL_ARYTHEA_POLARIZATION => {
             Some("Convert 1 mana (token, crystal, or die) to its opposite color")
