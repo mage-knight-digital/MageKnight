@@ -44,6 +44,16 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         wound_pile_count: state.wound_pile_count,
         scenario_end_triggered: state.scenario_end_triggered,
         game_ended: state.game_ended,
+        winning_player_id: if state.game_ended {
+            state.winning_player_id.clone()
+        } else {
+            None
+        },
+        final_score_result: if state.game_ended {
+            state.final_score_result.clone()
+        } else {
+            None
+        },
         total_rounds: state.scenario_config.total_rounds,
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
     }
@@ -883,5 +893,66 @@ mod tests {
             json["map"]["hexes"]["5,5"]["shieldTokens"],
             serde_json::json!([p1.as_str(), p0.as_str(), p1.as_str()])
         );
+    }
+
+    #[test]
+    fn to_client_state_exposes_final_score_and_winner_only_after_game_end() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.scenario_config = mk_data::scenarios::full_conquest_2p();
+        let p0 = state.players[0].id.clone();
+
+        // Mid-game: winningPlayerId is null and finalScoreResult is omitted from JSON
+        let mid_client = to_client_state(&state, &p0);
+        assert!(!mid_client.game_ended);
+        assert!(mid_client.winning_player_id.is_none());
+        assert!(mid_client.final_score_result.is_none());
+        let mid_json = serde_json::to_value(&mid_client).unwrap();
+        assert_eq!(mid_json["winningPlayerId"], serde_json::Value::Null);
+        assert!(
+            mid_json.get("finalScoreResult").is_none(),
+            "finalScoreResult must be omitted while game is in progress"
+        );
+
+        // Sole winner at game end
+        state.players[0].fame = 25;
+        state.players[1].fame = 10;
+        let result = crate::scoring::calculate_final_scores(&state);
+        assert!(!result.is_tied);
+        state.game_ended = true;
+        state.phase = GamePhase::End;
+        state.winning_player_id = Some(p0.clone());
+        state.final_score_result = Some(result);
+
+        let win_client = to_client_state(&state, &p0);
+        assert_eq!(win_client.winning_player_id, Some(p0.clone()));
+        assert!(win_client.final_score_result.is_some());
+        let win_json = serde_json::to_value(&win_client).unwrap();
+        assert_eq!(win_json["winningPlayerId"], serde_json::json!(p0.as_str()));
+        let fsr = &win_json["finalScoreResult"];
+        assert_eq!(fsr["isTied"], serde_json::json!(false));
+        assert_eq!(fsr["objectiveCompleted"], serde_json::json!(false));
+        assert_eq!(fsr["config"]["baseScoreMode"], serde_json::json!("individual_fame"));
+        assert!(fsr["playerResults"].is_array());
+        let p0_score = &fsr["playerResults"][0];
+        assert_eq!(p0_score["playerId"], serde_json::json!(p0.as_str()));
+        assert_eq!(p0_score["baseScore"], serde_json::json!(25));
+        assert!(p0_score["totalScore"].is_i64());
+        assert_eq!(
+            p0_score["moduleResults"][0]["moduleType"],
+            serde_json::json!("city_conquest")
+        );
+
+        // Tied winners at game end -> winningPlayerId is null, isTied is true
+        state.players[1].fame = 25;
+        let tied_result = crate::scoring::calculate_final_scores(&state);
+        assert!(tied_result.is_tied);
+        state.winning_player_id = None;
+        state.final_score_result = Some(tied_result);
+
+        let tied_client = to_client_state(&state, &p0);
+        assert!(tied_client.winning_player_id.is_none());
+        let tied_json = serde_json::to_value(&tied_client).unwrap();
+        assert_eq!(tied_json["winningPlayerId"], serde_json::Value::Null);
+        assert_eq!(tied_json["finalScoreResult"]["isTied"], serde_json::json!(true));
     }
 }

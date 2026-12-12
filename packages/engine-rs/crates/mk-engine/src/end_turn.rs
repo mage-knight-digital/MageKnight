@@ -1001,6 +1001,33 @@ fn advance_past_dummy_turns(state: &mut GameState, next_turn_idx: &mut usize) {
     }
 }
 
+/// Consume one scenario final turn if `scenario_end_triggered` is active.
+/// Finalizes the game and returns `true` when the countdown reaches `0`.
+fn consume_final_turn(state: &mut GameState) -> bool {
+    if state.scenario_end_triggered {
+        if let Some(ref mut remaining) = state.final_turns_remaining {
+            *remaining = remaining.saturating_sub(1);
+            if *remaining == 0 {
+                finalize_game_end(state);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Finalize the current round and return the resulting `EndTurnResult`.
+fn finish_round(state: &mut GameState) -> EndTurnResult {
+    end_round(state);
+    if state.game_ended {
+        EndTurnResult::GameEnded
+    } else {
+        EndTurnResult::RoundEnded {
+            new_round: state.round,
+        }
+    }
+}
+
 /// Determine next player or trigger round end.
 fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bending: bool) -> EndTurnResult {
     let candidate = state.players[current_player_idx].id.clone();
@@ -1018,12 +1045,12 @@ fn advance_turn_with_round_end_candidates(
     let has_extra_turn =
         state.players[current_player_idx].tactic_state.extra_turn_pending || is_time_bending;
 
-    // If this was the very last final turn of the game (and the player does not have
-    // a pending extra turn from The Right Moment / Time Bending), end immediately before
-    // `check_round_end` can auto-announce End of Round when the player empties
+    // If this was the very last final turn of the game (and the player is not taking
+    // an immediate extra turn via The Right Moment / Time Bending), end immediately
+    // before `check_round_end` can auto-announce End of Round when the player empties
     // their hand + deck on their final turn (which would spuriously cancel the
     // +5 "End of Round not announced" time efficiency bonus).
-    if state.scenario_end_triggered && state.final_turns_remaining == Some(1) && !has_extra_turn {
+    if !has_extra_turn && state.scenario_end_triggered && state.final_turns_remaining == Some(1) {
         finalize_game_end(state);
         return EndTurnResult::GameEnded;
     }
@@ -1033,29 +1060,11 @@ fn advance_turn_with_round_end_candidates(
         check_round_end_for_participants(state, current_player_idx, round_end_candidates);
 
     if should_end_round {
-        end_round(state);
-        if state.game_ended {
-            return EndTurnResult::GameEnded;
-        }
-        return EndTurnResult::RoundEnded {
-            new_round: state.round,
-        };
+        return finish_round(state);
     }
 
-    // Final turns countdown (scenario end was triggered, e.g. city revealed).
-    // Each player's turn+extra-turn (The Right Moment / Time Bending) consumes a single
-    // final-turn step only once they finish all consecutive extra turns and hand off.
-    if state.scenario_end_triggered && !has_extra_turn {
-        if let Some(ref mut remaining) = state.final_turns_remaining {
-            *remaining = remaining.saturating_sub(1);
-            if *remaining == 0 {
-                finalize_game_end(state);
-                return EndTurnResult::GameEnded;
-            }
-        }
-    }
-
-    // Extra turn check (The Right Moment tactic)
+    // Extra turn check (The Right Moment tactic) — an immediate extra turn must not
+    // consume another player's final turn in `final_turns_remaining`.
     if state.players[current_player_idx].tactic_state.extra_turn_pending {
         state.players[current_player_idx].tactic_state.extra_turn_pending = false;
         state.turn_number += 1;
@@ -1066,7 +1075,8 @@ fn advance_turn_with_round_end_candidates(
         };
     }
 
-    // Time Bending extra turn: same player takes another turn
+    // Time Bending extra turn: same player takes another turn (also preserves
+    // `final_turns_remaining` so other players still get their final turns).
     if is_time_bending {
         state.turn_number += 1;
         // Expire center interactive skills before the extra turn (rules: "interactive
@@ -1081,6 +1091,11 @@ fn advance_turn_with_round_end_candidates(
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
+    }
+
+    // Final turns countdown (scenario end was triggered, e.g. city conquered / city revealed)
+    if consume_final_turn(state) {
+        return EndTurnResult::GameEnded;
     }
 
     // Advance through turn_order, auto-executing dummy player turns
@@ -1124,34 +1139,21 @@ fn advance_turn_with_round_end_candidates(
                     // 3. Return held Source dice, expire Turn modifiers, and reset turn state (no draw occurred)
                     cleanup_turn_without_draw(state, pidx);
 
-                    // 4. Remove from players_with_final_turn if present
+                    // 4. Remove from players_with_final_turn if present, consume one
+                    //    scenario final turn when scenario_end_triggered (FAQ S17: a flipped
+                    //    Round Order token forfeits the player's next turn, even their final turn),
+                    //    and end the announced round if skipping emptied players_with_final_turn.
                     state.players_with_final_turn.retain(|id| *id != skipped_id);
-
-                    // 5. FAQ S17: a flipped player loses their next turn, even a final turn after scenario end
-                    if state.scenario_end_triggered {
-                        if let Some(ref mut remaining) = state.final_turns_remaining {
-                            *remaining = remaining.saturating_sub(1);
-                            if *remaining == 0 {
-                                finalize_game_end(state);
-                                return EndTurnResult::GameEnded;
-                            }
-                        }
+                    if consume_final_turn(state) {
+                        return EndTurnResult::GameEnded;
                     }
-
-                    // 6. If EoR was announced and skipping this player exhausted all final turns, end round now
                     if state.end_of_round_announced_by.is_some()
                         && state.players_with_final_turn.is_empty()
                     {
-                        end_round(state);
-                        if state.game_ended {
-                            return EndTurnResult::GameEnded;
-                        }
-                        return EndTurnResult::RoundEnded {
-                            new_round: state.round,
-                        };
+                        return finish_round(state);
                     }
 
-                    // 7. Advance past this player, skip any dummies
+                    // 5. Advance past this player, skip any dummies
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
                     advance_past_dummy_turns(state, &mut next_turn_idx);
 

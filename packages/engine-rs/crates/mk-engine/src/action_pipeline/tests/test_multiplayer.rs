@@ -1566,12 +1566,13 @@ fn faq_s17_cooperative_city_conquest_skips_flipped_final_turns() {
     });
 
     assert!(state.scenario_end_triggered);
-    assert_eq!(state.final_turns_remaining, Some(3));
+    // Conquering turn + 1 final turn per player = 3 + 1 = 4.
+    assert_eq!(state.final_turns_remaining, Some(4));
     assert!(!state.game_ended);
 
     // Both participants complete Step 8 before final_turns_remaining counts down.
     apply_enumerated_for(&mut state, &mut undo, 0, |a| matches!(a, LegalAction::EndTurn));
-    assert_eq!(state.final_turns_remaining, Some(3));
+    assert_eq!(state.final_turns_remaining, Some(4));
     assert_eq!(
         crate::cooperative_assault::cooperative_end_turn_participant(&state),
         Some(1)
@@ -1582,15 +1583,24 @@ fn faq_s17_cooperative_city_conquest_skips_flipped_final_turns() {
     assert_eq!(state.current_player_index, 2);
     assert_eq!(
         state.final_turns_remaining,
-        Some(1),
-        "p0's conquering turn and p1's skipped final turn must both count down final_turns_remaining"
+        Some(2),
+        "p0's conquering turn (4->3) and p1's skipped final turn (3->2) must both count down final_turns_remaining"
     );
 
-    // p2 takes the sole remaining final turn -> game ends immediately (p0 gets no extra turn).
+    // p2 takes their final turn (2->1) -> advances to p0's final turn.
     state.players[2]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
     apply_enumerated_for(&mut state, &mut undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    assert!(!state.game_ended);
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.final_turns_remaining, Some(1));
+
+    // p0 takes their final turn (1->0) -> game ends immediately (p1 does not get a turn after p0).
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| matches!(a, LegalAction::EndTurn));
     assert!(state.game_ended);
     assert_eq!(state.final_turns_remaining, Some(0));
 }

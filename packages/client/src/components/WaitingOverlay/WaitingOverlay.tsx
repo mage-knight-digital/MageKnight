@@ -14,9 +14,9 @@ export function WaitingOverlay() {
   const isMyTurn = useIsMyTurn();
   const myPlayer = useMyPlayer();
 
-  // Don't show overlay if it's my turn, if I own an active pending choice, or if no state is loaded
+  // Don't show overlay if it's my turn, if I own an active pending choice, if no state is loaded, or if the game ended
   const hasOwnPending = myPlayer?.pending != null && legalActions.length > 0;
-  if (isMyTurn || hasOwnPending || !state) return null;
+  if (isMyTurn || hasOwnPending || !state || state.gameEnded) return null;
 
   // Find current player's hero name
   const currentPlayer = state.players.find(

@@ -232,6 +232,7 @@ export function createWireState(overrides: Partial<WireClientGameState> = {}): W
     woundPileCount: 16,
     scenarioEndTriggered: false,
     gameEnded: false,
+    winningPlayerId: null,
     totalRounds: 6,
     dummyPlayer: null,
     ...overrides,

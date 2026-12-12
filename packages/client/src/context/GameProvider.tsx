@@ -378,6 +378,7 @@ export function GameProvider(props: GameProviderProps) {
 
         if (
           isHotseat &&
+          !rawState.gameEnded &&
           stateRef.current != null &&
           incomingPlayerId !== visiblePlayerIdRef.current
         ) {
