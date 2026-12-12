@@ -4689,6 +4689,20 @@ fn scouts_peek_pile_ignores_summoned_matching_token_and_preserves_bonus() {
         .expect("DeclareBlock for summoned minotaur_1 should be legal");
     apply_legal_action(&mut state, &mut undo, 0, block_action, legal_blk.epoch).unwrap();
 
+    // Confirm the summoned Minotaur actually entered defeat settlement via Destroy.
+    let summoned_enemy = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| e.instance_id == summoned_instance_id)
+        .expect("summoned minotaur_1 should still be present in combat state");
+    assert!(
+        summoned_enemy.is_defeated,
+        "BurningShieldMode::Destroy must defeat the summoned minotaur_1"
+    );
+
     // Summoned defeat must award 0 fame AND must NOT consume the ScoutFameBonus for minotaur_1.
     assert_eq!(state.players[0].fame, 0);
     assert!(
