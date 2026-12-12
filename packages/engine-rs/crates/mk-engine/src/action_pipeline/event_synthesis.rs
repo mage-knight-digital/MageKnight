@@ -23,6 +23,8 @@ const INTERACTION_HEAL_UNIT: &str = "HealUnit";
 const INTERACTION_BUY_SPELL: &str = "BuySpell";
 const INTERACTION_LEARN_ADVANCED_ACTION: &str = "LearnAdvancedAction";
 const GAME_ENDED_REASON_GAME_OVER: &str = "game_over";
+/// Fallback kind emitted when a 1-target lazy `SubsetSelect` auto-confirms and clears
+/// `pending.active` before `EventContext::finish()` runs (preserves replay event shape).
 const SUBSET_KIND_FALLBACK: &str = "selection";
 
 /// Arm-level event finalized after action dispatch succeeds.
@@ -560,18 +562,15 @@ fn capture_action_events(
             post_event = Some(PostActionEvent::SubsetSelectFirst);
         }
         LegalAction::SubsetConfirm => {
-            let (kind_label, count) = match &state.players[player_idx].pending.active {
-                Some(ActivePending::SubsetSelection(ss)) => (
-                    crate::client_state::subset_selection_kind_label(&ss.kind).to_string(),
-                    ss.selected.len(),
-                ),
-                _ => (SUBSET_KIND_FALLBACK.to_string(), 0),
-            };
-            pre_events.push(GameEvent::SubsetSelectionConfirmed {
-                player_id: player_id.clone(),
-                kind: kind_label,
-                count,
-            });
+            if let Some(ActivePending::SubsetSelection(ss)) =
+                &state.players[player_idx].pending.active
+            {
+                pre_events.push(GameEvent::SubsetSelectionConfirmed {
+                    player_id: player_id.clone(),
+                    kind: crate::client_state::subset_selection_kind_label(&ss.kind).to_string(),
+                    count: ss.selected.len(),
+                });
+            }
         }
         LegalAction::BuySpell { card_id, .. } => {
             let site_type = player_site_type(state, player_idx).unwrap_or(SiteType::Monastery);
