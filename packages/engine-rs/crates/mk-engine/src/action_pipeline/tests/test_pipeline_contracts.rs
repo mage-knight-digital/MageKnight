@@ -503,7 +503,7 @@ fn reversible_card_unit_site_and_damage_actions_increment_undo_depth_by_one() {
         let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0]
             .units
-            .push(peasant(TEST_UNIT_INSTANCE, false));
+            .push(make_unit(TEST_UNIT_INSTANCE, UNIT_PEASANTS, 1, false));
         let mut undo = UndoStack::new();
         apply_enumerated(&mut state, &mut undo, |a| {
             matches!(a, LegalAction::ActivateUnit { .. })
@@ -517,7 +517,7 @@ fn reversible_card_unit_site_and_damage_actions_increment_undo_depth_by_one() {
         super::test_sites::place_player_on_site(&mut state, SiteType::Village);
         state.players[0]
             .units
-            .push(peasant(TEST_UNIT_INSTANCE, true));
+            .push(make_unit(TEST_UNIT_INSTANCE, UNIT_PEASANTS, 1, true));
         state.players[0].influence_points = 10;
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         let mut undo = UndoStack::new();
@@ -553,7 +553,7 @@ fn reversible_card_unit_site_and_damage_actions_increment_undo_depth_by_one() {
         state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
         state.players[0]
             .units
-            .push(peasant(TEST_UNIT_INSTANCE, false));
+            .push(make_unit(TEST_UNIT_INSTANCE, UNIT_PEASANTS, 1, false));
         let mut undo = UndoStack::new();
         let epoch = state.action_epoch;
         apply_legal_action(

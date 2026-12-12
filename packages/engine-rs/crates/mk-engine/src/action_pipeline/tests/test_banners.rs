@@ -1442,17 +1442,7 @@ const UNIT_INSTANCE_1: &str = "unit_1";
 const MOD_ONE_UNIT_ARMOR: &str = "mod_one_unit_armor";
 
 fn make_ready_unit(instance_id: &str, unit_id: &str, level: u8) -> PlayerUnit {
-    PlayerUnit {
-        instance_id: mk_types::ids::UnitInstanceId::from(instance_id),
-        unit_id: mk_types::ids::UnitId::from(unit_id),
-        level,
-        state: UnitState::Ready,
-        wounded: false,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: vec![],
-        mana_token: None,
-    }
+    make_unit(instance_id, unit_id, level, false)
 }
 
 fn push_mana_token(state: &mut GameState, player_idx: usize, color: ManaColor) {

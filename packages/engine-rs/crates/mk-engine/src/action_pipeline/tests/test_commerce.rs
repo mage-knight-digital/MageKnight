@@ -53,20 +53,6 @@ fn place_site(
     coord
 }
 
-fn make_unit(instance_id: &str, unit_id: &str, level: u8, wounded: bool) -> PlayerUnit {
-    PlayerUnit {
-        instance_id: UnitInstanceId::from(instance_id),
-        unit_id: UnitId::from(unit_id),
-        level,
-        state: UnitState::Ready,
-        wounded,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: Vec::new(),
-        mana_token: None,
-    }
-}
-
 fn commerce_actions(actions: &[LegalAction]) -> Vec<LegalAction> {
     actions
         .iter()
