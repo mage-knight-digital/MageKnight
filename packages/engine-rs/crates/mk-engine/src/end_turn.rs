@@ -866,6 +866,18 @@ fn consume_final_turn(state: &mut GameState) -> bool {
     false
 }
 
+/// Finalize the current round and return the resulting `EndTurnResult`.
+fn finish_round(state: &mut GameState) -> EndTurnResult {
+    end_round(state);
+    if state.game_ended {
+        EndTurnResult::GameEnded
+    } else {
+        EndTurnResult::RoundEnded {
+            new_round: state.round,
+        }
+    }
+}
+
 /// Determine next player or trigger round end.
 fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bending: bool) -> EndTurnResult {
     let has_extra_turn =
@@ -885,13 +897,7 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     let should_end_round = check_round_end(state, current_player_idx);
 
     if should_end_round {
-        end_round(state);
-        if state.game_ended {
-            return EndTurnResult::GameEnded;
-        }
-        return EndTurnResult::RoundEnded {
-            new_round: state.round,
-        };
+        return finish_round(state);
     }
 
     // Extra turn check (The Right Moment tactic) — an immediate extra turn must not
@@ -1003,13 +1009,7 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
                         && state.players.len() > 1
                         && state.players_with_final_turn.is_empty()
                     {
-                        end_round(state);
-                        if state.game_ended {
-                            return EndTurnResult::GameEnded;
-                        }
-                        return EndTurnResult::RoundEnded {
-                            new_round: state.round,
-                        };
+                        return finish_round(state);
                     }
 
                     // 5. Advance past this player, skip any dummies

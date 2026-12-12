@@ -46,12 +46,8 @@ export type {
 } from "./generated";
 
 // =============================================================================
-// Legacy ClientGameState / ClientPlayer extensions derived from generated wire types (until #1326)
+// Legacy ClientPlayer extensions derived from generated wire types (until #1326)
 // =============================================================================
-
-export type RustClientGameStateFields = Partial<
-  Pick<ClientGameState, "gameEnded" | "winningPlayerId" | "finalScoreResult">
->;
 
 export type RustClientUnitFields = Partial<
   Pick<ClientPlayerUnit, "level" | "woundCount">

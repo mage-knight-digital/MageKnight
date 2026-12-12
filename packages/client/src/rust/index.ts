@@ -9,7 +9,6 @@ export {
   type LobbySlot,
   type LobbyState,
   type PlayerScoreResult,
-  type RustClientGameStateFields,
   type RustClientPendingInfo,
   type ScoringModuleType,
   type ServerMessage,

@@ -790,6 +790,12 @@ pub(crate) fn open_map_col_bounds(shape: MapShape) -> Option<(i32, i32)> {
     }
 }
 
+/// Iterate valid staggered columns on `row` within `min_col..=max_col` on an Open map.
+fn open_row_cols(min_col: i32, max_col: i32, row: u32) -> impl Iterator<Item = i32> {
+    let r = row as i32;
+    (min_col..=max_col).filter(move |&col| col >= -r && col <= r && (r + col).rem_euclid(2) == 0)
+}
+
 /// Populate Open-map lattice slots for `start_row..=end_row` within `min_col..=max_col`.
 fn insert_open_slot_rows(
     slots: &mut BTreeMap<String, TileSlot>,
@@ -802,10 +808,7 @@ fn insert_open_slot_rows(
 
     for row in start_row..=end_row {
         let r = row as i32;
-        for col in min_col..=max_col {
-            if col < -r || col > r || (r + col).rem_euclid(2) != 0 {
-                continue;
-            }
+        for col in open_row_cols(min_col, max_col, row) {
             let i = -col;
             let j = (r + col) / 2;
             let coord = HexCoord::new(
@@ -832,12 +835,7 @@ fn generate_open_slots(
     max_col: i32,
     total_tiles: u32,
 ) -> BTreeMap<String, TileSlot> {
-    let row_col_count = |row: u32| -> u32 {
-        let r = row as i32;
-        (min_col..=max_col)
-            .filter(|&col| col >= -r && col <= r && (r + col).rem_euclid(2) == 0)
-            .count() as u32
-    };
+    let row_col_count = |row: u32| open_row_cols(min_col, max_col, row).count() as u32;
 
     let mut max_row = 0u32;
     let mut cumulative = row_col_count(0);

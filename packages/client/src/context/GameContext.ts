@@ -1,13 +1,13 @@
 import { createContext } from "react";
 import type {
-  ClientGameState,
+  ClientGameState as LegacyClientGameState,
   RustEvent,
 } from "@mage-knight/shared";
 import {
   RUST_EVENT_GAME_STARTED,
+  type ClientGameState as WireClientGameState,
   type ConnectionStatus,
   type LegalAction,
-  type RustClientGameStateFields,
   type SessionMode,
 } from "../rust";
 
@@ -27,7 +27,13 @@ export interface ActionLogEntry {
 }
 
 export interface GameContextValue {
-  state: (ClientGameState & RustClientGameStateFields) | null;
+  /** Legacy shared ClientGameState augmented with generated end-of-game wire fields (until #1326). */
+  state:
+    | (LegacyClientGameState &
+        Partial<
+          Pick<WireClientGameState, "gameEnded" | "winningPlayerId" | "finalScoreResult">
+        >)
+    | null;
   events: readonly RustEvent[];
   sendAction: (action: LegalAction, actionEpoch?: number) => void;
   myPlayerId: string;
