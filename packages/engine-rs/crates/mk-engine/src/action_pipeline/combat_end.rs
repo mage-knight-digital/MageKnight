@@ -347,7 +347,9 @@ fn resolve_site_conquest(
                                     mk_data::ruins_tokens::get_enemy_token_reward(enemy_token),
                                 );
                             }
-                            state.ruins_tokens.discard.push(ruins_token.token_id.clone());
+                            state
+                                .ruins_tokens
+                                .discard_token((), &ruins_token.token_id);
                         }
                         if let Some(ref mut site) = hex.site {
                             if !site.is_conquered {

@@ -787,7 +787,7 @@ pub(super) fn apply_altar_tribute(
     }
 
     // Discard token to ruins pile
-    state.ruins_tokens.discard.push(token_id);
+    state.ruins_tokens.discard_token((), &token_id);
 
     // Set flags
     state.players[player_idx]
