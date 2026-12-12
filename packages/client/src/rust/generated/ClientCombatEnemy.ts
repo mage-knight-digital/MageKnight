@@ -10,7 +10,11 @@ import type { ResistanceElement } from "./ResistanceElement";
 /**
  * Combat enemy with hydrated definition fields.
  */
-export type ClientCombatEnemy = { instanceId: CombatInstanceId, enemyId: EnemyId, name: string, color: EnemyColor, attack: number, attackElement: Element, armor: number, fame: number, resistances: Array<ResistanceElement>, abilities: Array<EnemyAbilityType>, 
+export type ClientCombatEnemy = { instanceId: CombatInstanceId, enemyId: EnemyId, name: string, color: EnemyColor, attack: number, attackElement: Element, armor: number, 
+/**
+ * Effective armor after active combat modifiers, city bonuses, Defend, Vampiric, and Elusive rules.
+ */
+effectiveArmor: number, fame: number, resistances: Array<ResistanceElement>, abilities: Array<EnemyAbilityType>, 
 /**
  * Multi-attack info (None for single-attack enemies).
  */
