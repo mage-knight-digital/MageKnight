@@ -5321,4 +5321,170 @@ mod tests {
             "EncounterOnly enemy with a token ID must differ from an untagged EncounterOnly enemy"
         );
     }
+
+    #[test]
+    fn transposition_key_distinguishes_partial_attack_damage_absorbed() {
+        use mk_data::enemies::ENEMY_IRONCLADS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        const ENEMY_INST: &str = "enemy_0";
+
+        let base = setup_combat_state(&[&format_enemy_token_id(ENEMY_IRONCLADS, 1)], vec![]);
+        let mut absorbed_3 = base.clone();
+        absorbed_3
+            .combat
+            .as_mut()
+            .unwrap()
+            .attack_damage_absorbed
+            .entry(ENEMY_INST.to_string())
+            .or_default()
+            .insert(0, 3);
+        let mut absorbed_6 = base.clone();
+        absorbed_6
+            .combat
+            .as_mut()
+            .unwrap()
+            .attack_damage_absorbed
+            .entry(ENEMY_INST.to_string())
+            .or_default()
+            .insert(0, 6);
+
+        assert_ne!(combat_transposition_key(&base), combat_transposition_key(&absorbed_3));
+        assert_ne!(combat_transposition_key(&absorbed_3), combat_transposition_key(&absorbed_6));
+    }
+
+    #[test]
+    fn search_combat_matches_unpruned_reference_with_split_damage_and_resistant_units() {
+        use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_IRONCLADS};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_data::units::{UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST, UNIT_PEASANTS};
+        use mk_types::enums::UnitState;
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        use mk_types::state::PlayerUnit;
+
+        const UNIT_GOLEMS: &str = "unit_golems";
+        const UNIT_PEAS: &str = "unit_peasants";
+        const UNIT_HERB: &str = "unit_herbalist";
+
+        // Ironclads (4 Physical Brutal = 8 damage) + Diggers (3 Physical).
+        // Units: Guardian Golems (Armor 3, Physical resist -> 2x3 = 6 or 0-wound 3 + lockout),
+        // Peasants (Armor 3), Herbalist (Armor 2). Start directly in AssignDamage with empty hand
+        // so both optimal and unpruned reference explore the full split-damage + lockout tree.
+        let mut state = setup_combat_state(
+            &[
+                &format_enemy_token_id(ENEMY_IRONCLADS, 1),
+                &format_enemy_token_id(ENEMY_DIGGERS, 1),
+            ],
+            vec![],
+        );
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        state.players[0].armor = 2;
+        for (inst, uid, level) in [
+            (UNIT_GOLEMS, UNIT_GUARDIAN_GOLEMS, 2),
+            (UNIT_PEAS, UNIT_PEASANTS, 1),
+            (UNIT_HERB, UNIT_HERBALIST, 1),
+        ] {
+            state.players[0].units.push(PlayerUnit {
+                instance_id: UnitInstanceId::from(inst),
+                unit_id: UnitId::from(uid),
+                level,
+                state: UnitState::Spent,
+                wounded: false,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+        }
+
+        let config = CombatSearchConfig {
+            node_limit: 50_000,
+            ..Default::default()
+        };
+        let pre = PreCombatSnapshot::from_state(&state);
+        let reference = search_combat_unpruned_reference(&state, &config);
+        let optimized = search_combat(&state, &config);
+
+        assert!(reference.complete, "unpruned reference search must complete");
+        assert!(optimized.complete, "optimized search must complete");
+        assert_eq!(
+            optimized.score, reference.score,
+            "search_combat score {} != unpruned reference score {}",
+            optimized.score, reference.score
+        );
+        assert_eq!(optimized.wounds_taken, reference.wounds_taken);
+        assert_eq!(optimized.units_newly_wounded, reference.units_newly_wounded);
+
+        let replayed = replay_combat(&state, &optimized.actions);
+        let replayed_score = CombatScore::evaluate(&pre, &replayed, &config.eval_weights);
+        assert_eq!(replayed_score.total, optimized.score);
+    }
+
+    #[test]
+    fn greedy_does_not_wastefully_wound_low_armor_unit_with_carryover() {
+        use mk_data::enemies::{ENEMY_CRYPT_WORM, ENEMY_WEREWOLF};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_data::units::UNIT_HERBALIST;
+        use mk_types::enums::UnitState;
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        use mk_types::state::PlayerUnit;
+
+        const UNIT_HERB: &str = "unit_herbalist";
+
+        // Case 1: Werewolf deals 7 Physical; Hero Armor 4.
+        // - Hero alone: ceil(7/4) = 2 wounds, 0 units wounded.
+        // - Herbalist (Armor 2) first: Herbalist wounded + 5 carryover -> ceil(5/4) = 2 hero wounds!
+        // Greedy must NOT wastefully wound Herbalist when carryover still yields 2 hero wounds.
+        let mut wasteful_state =
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_WEREWOLF, 1)], vec![]);
+        wasteful_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        wasteful_state.players[0].armor = 4;
+        wasteful_state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_HERB),
+            unit_id: UnitId::from(UNIT_HERBALIST),
+            level: 1,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let greedy_cfg = GreedyCombatConfig::default();
+        let wasteful_res = search_combat_greedy(&wasteful_state, &greedy_cfg).unwrap();
+        let wasteful_end = replay_combat(&wasteful_state, &wasteful_res.actions);
+        assert!(
+            !wasteful_end.players[0].units[0].wounded,
+            "Greedy must not wastefully wound Herbalist (Armor 2) on 7 dmg vs Hero Armor 4"
+        );
+        assert_eq!(wasteful_res.wounds_taken, 2);
+
+        // Case 2 (contrast): Crypt Worm deals 6 Physical; Hero Armor 4.
+        // - Hero alone: ceil(6/4) = 2 wounds.
+        // - Herbalist (Armor 2) first: Herbalist wounded (-40) + 4 carryover -> ceil(4/4) = 1 wound (-100)
+        //   saves 100 - 40 = +60 net score, so greedy SHOULD use Herbalist.
+        let mut helpful_state =
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_CRYPT_WORM, 1)], vec![]);
+        helpful_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        helpful_state.players[0].armor = 4;
+        helpful_state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_HERB),
+            unit_id: UnitId::from(UNIT_HERBALIST),
+            level: 1,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let helpful_res = search_combat_greedy(&helpful_state, &greedy_cfg).unwrap();
+        let helpful_end = replay_combat(&helpful_state, &helpful_res.actions);
+        assert!(
+            helpful_end.players[0].units[0].wounded,
+            "Greedy should wound Herbalist when carryover actually reduces hero wounds (6 -> 4 = 1 wound)"
+        );
+        assert_eq!(helpful_res.wounds_taken, 1);
+    }
 }

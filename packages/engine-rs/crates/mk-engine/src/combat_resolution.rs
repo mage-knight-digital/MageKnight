@@ -3115,4 +3115,163 @@ mod tests {
         assert_eq!(other_unit, vec![ResistanceElement::Fire]);
         assert!(!is_attack_resisted(Element::ColdFire, &other_unit));
     }
+
+    #[test]
+    fn calculate_unit_damage_rulebook_matrix() {
+        // 0 damage: no-op regardless of resistance or abilities.
+        assert_eq!(
+            calculate_unit_damage(0, Element::Physical, true, true, 3, false, false, &[ResistanceElement::Physical]),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: false,
+                unit_poisoned: false,
+                resistance_used: false,
+                damage_absorbed: 0,
+                remaining_damage: 0,
+            }
+        );
+
+        // Non-resistant: even 1 damage wounds a high-armor unit; 3 on armor 3 wounds with 0 left;
+        // 5 on armor 3 wounds with 2 left.
+        assert_eq!(
+            calculate_unit_damage(1, Element::Physical, false, false, 7, false, false, &[]),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: false,
+                resistance_used: false,
+                damage_absorbed: 1,
+                remaining_damage: 0,
+            }
+        );
+        assert_eq!(
+            calculate_unit_damage(3, Element::Physical, false, false, 3, false, false, &[]),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: false,
+                resistance_used: false,
+                damage_absorbed: 3,
+                remaining_damage: 0,
+            }
+        );
+        assert_eq!(
+            calculate_unit_damage(5, Element::Physical, false, false, 3, false, false, &[]),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: false,
+                resistance_used: false,
+                damage_absorbed: 3,
+                remaining_damage: 2,
+            }
+        );
+
+        // Resistant: 3 on armor 3 -> unwounded, 0 left; 4 on armor 3 -> wounded, 0 left;
+        // 7 on armor 3 -> wounded, 6 absorbed, 1 left.
+        let phys = [ResistanceElement::Physical];
+        assert_eq!(
+            calculate_unit_damage(3, Element::Physical, true, true, 3, false, false, &phys),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: false,
+                unit_poisoned: false,
+                resistance_used: true,
+                damage_absorbed: 3,
+                remaining_damage: 0,
+            }
+        );
+        assert_eq!(
+            calculate_unit_damage(4, Element::Physical, true, false, 3, false, false, &phys),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: true,
+                resistance_used: true,
+                damage_absorbed: 4,
+                remaining_damage: 0,
+            }
+        );
+        assert_eq!(
+            calculate_unit_damage(7, Element::Physical, false, true, 3, false, false, &phys),
+            UnitDamageResult {
+                unit_destroyed: true,
+                unit_wounded: false,
+                unit_poisoned: false,
+                resistance_used: true,
+                damage_absorbed: 6,
+                remaining_damage: 1,
+            }
+        );
+
+        // Already wounded or resistance already used -> cannot resist, subtracts armor once.
+        assert_eq!(
+            calculate_unit_damage(5, Element::Physical, false, false, 3, true, false, &phys),
+            UnitDamageResult {
+                unit_destroyed: true,
+                unit_wounded: false,
+                unit_poisoned: false,
+                resistance_used: false,
+                damage_absorbed: 3,
+                remaining_damage: 2,
+            }
+        );
+        assert_eq!(
+            calculate_unit_damage(5, Element::Physical, false, false, 3, false, true, &phys),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: false,
+                resistance_used: false,
+                damage_absorbed: 3,
+                remaining_damage: 2,
+            }
+        );
+
+        // Cold Fire requires both Fire and Ice resistance.
+        assert_eq!(
+            calculate_unit_damage(6, Element::ColdFire, false, false, 3, false, false, &[ResistanceElement::Fire]),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: false,
+                resistance_used: false,
+                damage_absorbed: 3,
+                remaining_damage: 3,
+            }
+        );
+        assert_eq!(
+            calculate_unit_damage(
+                6,
+                Element::ColdFire,
+                false,
+                false,
+                3,
+                false,
+                false,
+                &[ResistanceElement::Fire, ResistanceElement::Ice]
+            ),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: false,
+                resistance_used: true,
+                damage_absorbed: 6,
+                remaining_damage: 0,
+            }
+        );
+
+        // Zero armor edge case: wounds unit, absorbs 0, carries over full damage.
+        assert_eq!(
+            calculate_unit_damage(4, Element::Physical, false, false, 0, false, false, &phys),
+            UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: false,
+                resistance_used: true,
+                damage_absorbed: 0,
+                remaining_damage: 4,
+            }
+        );
+    }
 }

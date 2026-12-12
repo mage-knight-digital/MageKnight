@@ -5,21 +5,27 @@
 //! - Banner of Fortitude negates the wound/Poison/Paralyze but still carries over excess damage
 //! - EndCombatPhase is hidden and rejected while unassigned or partial damage remains
 
-use mk_data::cards::{CARD_BANNER_OF_FORTITUDE, CARD_WOUND};
+use mk_data::cards::{CARD_BANNER_OF_FORTITUDE, CARD_FORCE_OF_NATURE, CARD_MARCH, CARD_WOUND};
 use mk_data::enemies::{
-    ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_FREEZERS, ENEMY_GARGOYLE, ENEMY_IRONCLADS,
-    ENEMY_MEDUSA, ENEMY_MUMMY, ENEMY_PROWLERS, ENEMY_WEREWOLF,
+    ENEMY_AIR_ELEMENTAL, ENEMY_CORRUPTED_PRIESTS, ENEMY_CURSED_HAGS, ENEMY_DIGGERS,
+    ENEMY_FREEZERS, ENEMY_GARGOYLE, ENEMY_GIBBERING_GHOULS, ENEMY_HIGH_DRAGON, ENEMY_HYDRA,
+    ENEMY_IRONCLADS, ENEMY_LIGHTNING_DRAGON, ENEMY_MEDUSA, ENEMY_MUMMY, ENEMY_ORC_TRACKER,
+    ENEMY_PROWLERS, ENEMY_VAMPIRE, ENEMY_WEREWOLF,
 };
-use mk_data::units::{UNIT_DELPHANA_MASTERS, UNIT_GUARDIAN_GOLEMS, UNIT_PEASANTS};
+use mk_data::units::{
+    UNIT_ALTEM_MAGES, UNIT_DELPHANA_MASTERS, UNIT_FIRE_GOLEMS, UNIT_FIRE_MAGES,
+    UNIT_GUARDIAN_GOLEMS, UNIT_ICE_MAGES, UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_SORCERERS,
+};
 use mk_engine::{
     action_pipeline::apply_legal_action,
     combat::execute_enter_combat,
+    cooperative_assault::cooperative_damage_assignee,
     legal_actions::enumerate_legal_actions_with_undo,
-    setup::create_solo_game,
+    setup::{create_solo_game, create_two_player_game},
     undo::UndoStack,
 };
 use mk_types::{
-    enums::{CombatPhase, Hero, RoundPhase, TimeOfDay, UnitState},
+    enums::{CombatContext, CombatPhase, Element, Hero, ResistanceElement, RoundPhase, TimeOfDay, UnitState},
     events::GameEvent,
     ids::{CardId, EnemyTokenId, ModifierId, UnitId, UnitInstanceId},
     legal_action::LegalAction,
@@ -32,7 +38,12 @@ use mk_types::{
 const UNIT_0: &str = "unit_0";
 const UNIT_1: &str = "unit_1";
 const ENEMY_0: &str = "enemy_0";
+const ENEMY_1: &str = "enemy_1";
 const MOD_ATK_PLUS_1: &str = "test_atk_plus_1";
+const MOD_ATK_PLUS_4: &str = "test_atk_plus_4";
+const MOD_GRANT_ICE: &str = "test_grant_ice";
+const MOD_HERO_REDUCE: &str = "test_hero_reduce_2";
+const TAUNT_ABILITY_IDX: usize = 2;
 
 fn setup_assign_damage_combat(enemy_ids: &[&str]) -> (GameState, UndoStack) {
     let mut state = create_solo_game(42, Hero::Arythea);
@@ -636,5 +647,600 @@ fn early_end_combat_phase_rejected_with_unassigned_damage() {
     assert!(
         apply_action(&mut state, &mut undo, &LegalAction::EndCombatPhase).is_err(),
         "EndCombatPhase must be rejected when enemy damage has not been assigned"
+    );
+}
+
+#[test]
+fn banner_of_fortitude_preserves_banner_on_full_resist_and_negates_paralyze_with_carryover() {
+    // 1. Guardian Golems (Armor 3, Physical resist) + Fortitude taking 3 Physical (Diggers):
+    // fully resisted -> 0 wounds, banner stays unflipped, unit still locked out for combat.
+    {
+        let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_DIGGERS]);
+        push_unit(&mut state, UNIT_0, UNIT_GUARDIAN_GOLEMS);
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            is_used_this_round: false,
+        });
+
+        apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: UnitInstanceId::from(UNIT_0),
+            },
+        )
+        .unwrap();
+        assert!(!state.players[0].units[0].wounded);
+        assert!(
+            !state.players[0].attached_banners[0].is_used_this_round,
+            "Fortitude must not flip when damage is fully absorbed by resistance"
+        );
+        assert!(state.players[0].units[0].used_resistance_this_combat);
+    }
+
+    // 2. Peasants (Armor 3) + Fortitude taking 6 Paralyze (Medusa):
+    // survives unwounded, Fortitude flips, 3 absorbed, 3 carries over, unit locked out.
+    {
+        let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_MEDUSA]);
+        push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            is_used_this_round: false,
+        });
+
+        let events = apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: UnitInstanceId::from(UNIT_0),
+            },
+        )
+        .unwrap();
+        assert_eq!(state.players[0].units.len(), 1);
+        assert!(!state.players[0].units[0].wounded);
+        assert!(state.players[0].attached_banners[0].is_used_this_round);
+        assert!(state.players[0].units[0].used_resistance_this_combat);
+        assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            GameEvent::DamageAssigned {
+                damage: 3,
+                wounds: 0,
+                unit_destroyed: false,
+                paralyze: false,
+                ..
+            }
+        )));
+    }
+}
+
+#[test]
+fn cold_fire_dual_resistance_matrix() {
+    // Dual Fire+Ice printed units resist Cold Fire (0 wounds up to Armor, 2×Armor total):
+    // - Altem Mages (Armor 5): 4 ColdFire -> 0 wounds, 0 left; 12 ColdFire (High Dragon Brutal) -> wounded, 10 absorbed, 2 left.
+    // - Sorcerers (Armor 4): 4 ColdFire -> 0 wounds, 0 left; 6 ColdFire (Lightning Dragon) -> wounded, 6 absorbed, 0 left.
+    // - Delphana Masters (Armor 3): 3 ColdFire (Air Elemental) -> 0 wounds, 0 left; 6 ColdFire -> wounded, 6 absorbed, 0 left.
+    // Single-element units do NOT resist Cold Fire:
+    // - Fire Mages (Armor 3, Fire only): 3 ColdFire -> wounded; 6 ColdFire -> wounded, 3 absorbed, 3 left.
+    // - Ice Mages (Armor 4, Ice only): 4 ColdFire -> wounded; 6 ColdFire -> wounded, 4 absorbed, 2 left.
+    // Fire Mages + granted Ice resistance DOES resist Cold Fire:
+    // - 3 ColdFire -> 0 wounds, 0 left; 6 ColdFire -> wounded, 6 absorbed, 0 left.
+
+    let cases: &[(&str, &str, Option<ResistanceElement>, bool, u32, bool)] = &[
+        // (unit_id, enemy_id, granted_res, expect_wounded, expect_absorbed, expect_complete)
+        (UNIT_ALTEM_MAGES, ENEMY_CORRUPTED_PRIESTS, None, false, 4, true),
+        (UNIT_ALTEM_MAGES, ENEMY_HIGH_DRAGON, None, true, 10, false),
+        (UNIT_SORCERERS, ENEMY_CORRUPTED_PRIESTS, None, false, 4, true),
+        (UNIT_SORCERERS, ENEMY_LIGHTNING_DRAGON, None, true, 6, true),
+        (UNIT_DELPHANA_MASTERS, ENEMY_AIR_ELEMENTAL, None, false, 3, true),
+        (UNIT_DELPHANA_MASTERS, ENEMY_LIGHTNING_DRAGON, None, true, 6, true),
+        (UNIT_FIRE_MAGES, ENEMY_AIR_ELEMENTAL, None, true, 3, true),
+        (UNIT_FIRE_MAGES, ENEMY_LIGHTNING_DRAGON, None, true, 3, false),
+        (UNIT_ICE_MAGES, ENEMY_CORRUPTED_PRIESTS, None, true, 4, true),
+        (UNIT_ICE_MAGES, ENEMY_LIGHTNING_DRAGON, None, true, 4, false),
+        (UNIT_FIRE_MAGES, ENEMY_AIR_ELEMENTAL, Some(ResistanceElement::Ice), false, 3, true),
+        (UNIT_FIRE_MAGES, ENEMY_LIGHTNING_DRAGON, Some(ResistanceElement::Ice), true, 6, true),
+    ];
+
+    for &(unit_id, enemy_id, granted, expect_wounded, expect_absorbed, expect_complete) in cases {
+        let (mut state, mut undo) = setup_assign_damage_combat(&[enemy_id]);
+        push_unit(&mut state, UNIT_0, unit_id);
+        if let Some(res_elem) = granted {
+            let pid = state.players[0].id.clone();
+            state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(MOD_GRANT_ICE),
+                source: ModifierSource::Card {
+                    card_id: CardId::from(CARD_FORCE_OF_NATURE),
+                    player_id: pid.clone(),
+                },
+                duration: ModifierDuration::Combat,
+                scope: ModifierScope::OneUnit { unit_index: 0 },
+                effect: ModifierEffect::GrantResistances {
+                    resistances: vec![res_elem],
+                },
+                created_at_round: 1,
+                created_by_player_id: pid,
+            });
+        }
+
+        let events = apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: UnitInstanceId::from(UNIT_0),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            state.players[0].units[0].wounded, expect_wounded,
+            "wounded mismatch for {unit_id} vs {enemy_id} (granted={granted:?})"
+        );
+        assert_eq!(
+            state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+            expect_complete,
+            "completion mismatch for {unit_id} vs {enemy_id} (granted={granted:?})"
+        );
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                GameEvent::DamageAssigned { damage, .. } if *damage == expect_absorbed
+            )),
+            "expected absorbed={expect_absorbed} for {unit_id} vs {enemy_id} (granted={granted:?}), got {events:?}"
+        );
+    }
+}
+
+#[test]
+fn shocktroops_taunt_assassination_carryover() {
+    // Orc Tracker: 4 Physical, Assassination. Add +4 Attack modifier -> 8 Physical.
+    // Activate Shocktroops Taunt (-3 Attack + redirect) -> 5 effective Physical Assassination.
+    // Shocktroops (Armor 3) MUST take damage first -> wounded, absorbs 3, leaves 2.
+    // Remaining 2 CANNOT go to unwounded Peasants (Assassination still applies) and must go to Hero.
+    let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_ORC_TRACKER]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_unit(&mut state, UNIT_0, UNIT_SHOCKTROOPS);
+    push_unit(&mut state, UNIT_1, UNIT_PEASANTS);
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ATK_PLUS_4),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_0.to_string(),
+        },
+        effect: ModifierEffect::EnemyStat {
+            stat: EnemyStat::Attack,
+            amount: 4,
+            minimum: 0,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+
+    // Activate Shocktroops Taunt in Block phase (single enemy auto-targets enemy_0).
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            ability_index: TAUNT_ABILITY_IDX,
+        },
+    )
+    .unwrap();
+    apply_action(&mut state, &mut undo, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+
+    // Step 1: ONLY Shocktroops is legal (Hero and Peasants excluded).
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert_eq!(
+        legal
+            .actions
+            .iter()
+            .filter(|a| !matches!(a, LegalAction::Undo))
+            .collect::<Vec<_>>(),
+        vec![&LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        }]
+    );
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        },
+    )
+    .unwrap();
+    assert!(state.players[0].units[0].wounded);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+
+    // Step 2: 2 carryover remains. Assassination still blocks Peasants (both enumerated & direct).
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_after
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::AssignDamageToUnit { .. })),
+        "Unwounded Peasants must NOT be offered for Assassination carryover"
+    );
+    assert!(
+        apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: UnitInstanceId::from(UNIT_1),
+            },
+        )
+        .is_err(),
+        "Direct assignment of Assassination carryover to Peasants must be rejected"
+    );
+    assert!(legal_after.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 0,
+        attack_index: 0,
+    }));
+
+    // Hero (Armor 2) takes remaining 2 damage -> 1 wound.
+    let wounds_before = hand_wounds(&state);
+    let hero_events = apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(hand_wounds(&state) - wounds_before, 1);
+    assert!(hero_events.iter().any(|e| matches!(
+        e,
+        GameEvent::DamageAssigned {
+            damage: 2,
+            wounds: 1,
+            target_unit_id: None,
+            ..
+        }
+    )));
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+}
+
+#[test]
+fn vampiric_across_split_assignment() {
+    // 1. Vampire (5 Physical Vampiric) -> Peasants (Armor 3, wounded, +1) + Hero (Armor 2, 2 left => 1 wound, +1) = +2.
+    {
+        let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_VAMPIRE]);
+        push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+
+        apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: UnitInstanceId::from(UNIT_0),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            state.combat.as_ref().unwrap().vampiric_armor_bonus.get(ENEMY_0).copied(),
+            Some(1),
+            "Wounding Peasants must add +1 Vampiric armor"
+        );
+
+        apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            state.combat.as_ref().unwrap().vampiric_armor_bonus.get(ENEMY_0).copied(),
+            Some(2),
+            "Hero taking 1 carryover wound must add +1 more Vampiric armor (+2 total)"
+        );
+    }
+
+    // 2. Fully resisted unit (Fire Golems, Armor 4, Physical resist vs Gibbering Ghouls 4 Physical Vampiric) -> +0.
+    {
+        let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_GIBBERING_GHOULS]);
+        push_unit(&mut state, UNIT_0, UNIT_FIRE_GOLEMS);
+
+        apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: UnitInstanceId::from(UNIT_0),
+            },
+        )
+        .unwrap();
+        assert!(!state.players[0].units[0].wounded);
+        assert_eq!(
+            state.combat.as_ref().unwrap().vampiric_armor_bonus.get(ENEMY_0).copied(),
+            None,
+            "Fully resisted Vampiric damage must add +0 armor"
+        );
+    }
+
+    // 3. Fortitude-negated unit (Peasants Armor 3 + Fortitude vs Vampire 5 Physical Vampiric):
+    // Unit absorbs 3 with 0 wounds (+0 Vampiric), Hero takes remaining 2 (+1 Vampiric) -> +1 total.
+    {
+        let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_VAMPIRE]);
+        push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            is_used_this_round: false,
+        });
+
+        apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: UnitInstanceId::from(UNIT_0),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            state.combat.as_ref().unwrap().vampiric_armor_bonus.get(ENEMY_0).copied(),
+            None,
+            "Fortitude-negated unit must add +0 Vampiric armor"
+        );
+
+        apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            state.combat.as_ref().unwrap().vampiric_armor_bonus.get(ENEMY_0).copied(),
+            Some(1),
+            "Only the Hero's carryover wound should add +1 Vampiric armor"
+        );
+    }
+}
+
+#[test]
+fn hero_damage_reduction_after_unit_carryover() {
+    // Gargoyle: 5 Physical. Peasants (Armor 3) absorbs 3 -> leaves 2.
+    // HeroDamageReduction(2, Physical) reduces leftover 2 -> 0 (0 hero wounds, modifier consumed).
+    let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_GARGOYLE]);
+    push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_HERO_REDUCE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::HeroDamageReduction {
+            amount: 2,
+            elements: vec![Element::Physical],
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        },
+    )
+    .unwrap();
+    assert!(state.players[0].units[0].wounded);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+    assert!(
+        state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_HERO_REDUCE),
+        "HeroDamageReduction must not be consumed during unit assignment"
+    );
+
+    let wounds_before = hand_wounds(&state);
+    let hero_events = apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(hand_wounds(&state), wounds_before, "Leftover 2 reduced to 0 deals 0 hero wounds");
+    assert!(
+        !state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_HERO_REDUCE),
+        "HeroDamageReduction must be consumed when applied to carryover"
+    );
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+    assert!(hero_events.iter().any(|e| matches!(
+        e,
+        GameEvent::DamageAssigned {
+            damage: 0,
+            wounds: 0,
+            target_unit_id: None,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn cooperative_assault_split_damage_keeps_assignee_and_blocks_proposer() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Day;
+    state.players[0].armor = 2;
+    state.players[1].armor = 2;
+
+    // Give invitee (player 1) Peasants (Armor 3) to partially absorb Gargoyle (5 Physical).
+    state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from(UNIT_0),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+
+    let tokens = [
+        EnemyTokenId::from(format!("{ENEMY_DIGGERS}_1")),
+        EnemyTokenId::from(format!("{ENEMY_GARGOYLE}_2")),
+    ];
+    execute_enter_combat(&mut state, 0, &tokens, true, None, Default::default()).unwrap();
+    {
+        let combat = state.combat.as_mut().unwrap();
+        let mut assignments = std::collections::BTreeMap::new();
+        assignments.insert(state.players[0].id.as_str().to_string(), vec![ENEMY_0.to_string()]);
+        assignments.insert(state.players[1].id.as_str().to_string(), vec![ENEMY_1.to_string()]);
+        combat.enemy_assignments = Some(assignments);
+        combat.combat_context = CombatContext::CooperativeAssault;
+        combat.phase = CombatPhase::AssignDamage;
+        // Proposer's enemy_0 is already blocked so invitee (player 1) is the damage assignee.
+        combat.enemies[0].attacks_blocked[0] = true;
+        combat.enemies[0].is_blocked = true;
+    }
+
+    let mut undo = UndoStack::new();
+    assert_eq!(cooperative_damage_assignee(&state), Some(1));
+
+    // Invitee assigns partial damage (3 of 5) to their Peasants -> 2 carryover remains.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 1,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[1].units[0].wounded);
+    assert_eq!(
+        cooperative_damage_assignee(&state),
+        Some(1),
+        "cooperative_damage_assignee must stay on invitee while 2 carryover damage remains"
+    );
+
+    // Proposer has no legal actions and direct EndCombatPhase is rejected.
+    let p0_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(p0_legal.actions.is_empty());
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).is_err(),
+        "Proposer's EndCombatPhase must stay blocked until invitee finishes assigning carryover"
+    );
+
+    // Invitee finishes assigning the remaining 2 damage to their Hero -> 1 wound.
+    let p1_wounds_before = state.players[1]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let p1_wounds_after = state.players[1]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(p1_wounds_after - p1_wounds_before, 1);
+    assert_eq!(cooperative_damage_assignee(&state), None);
+
+    // Now proposer's EndCombatPhase is legal and advances to Attack.
+    let p0_legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(p0_legal_after.actions.contains(&LegalAction::EndCombatPhase));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+}
+
+#[test]
+fn multi_attack_enemy_damage_assigned_tracks_all_unprevented_attacks() {
+    // Hydra has 3 attacks of 2 Physical each. Mark attack 2 blocked.
+    // Assigning attack 0 must leave enemy.damage_assigned == false until attack 1 is also assigned.
+    let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_HYDRA]);
+    state.combat.as_mut().unwrap().enemies[0].attacks_blocked[2] = true;
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+    )
+    .unwrap();
+    let enemy = &state.combat.as_ref().unwrap().enemies[0];
+    assert!(enemy.attacks_damage_assigned[0]);
+    assert!(!enemy.attacks_damage_assigned[1]);
+    assert!(
+        !enemy.damage_assigned,
+        "enemy.damage_assigned must remain false while attack 1 is unassigned"
+    );
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 1,
+        },
+    )
+    .unwrap();
+    let enemy = &state.combat.as_ref().unwrap().enemies[0];
+    assert!(enemy.attacks_damage_assigned[1]);
+    assert!(
+        enemy.damage_assigned,
+        "enemy.damage_assigned must become true once all unblocked attacks are assigned"
     );
 }
