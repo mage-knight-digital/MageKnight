@@ -826,44 +826,38 @@ test("protocol handshake gates connected status, queues outbound messages, and f
 });
 
 test("preserves relative WebSocket URLs when appending protocolVersion", () => {
-  const relativePlain = openConnection(SESSION_MODE_LOCAL, {
-    autoHello: false,
-    serverUrl: "/ws",
-  });
-  try {
-    expect(relativePlain.socket.url).toBe(`/ws?${PROTOCOL_VERSION_QUERY_PARAM}=${PROTOCOL_VERSION}`);
-  } finally {
-    relativePlain.connection.disconnect();
-  }
-
-  const relativeWithQuery = openConnection(SESSION_MODE_LOCAL, {
-    autoHello: false,
-    serverUrl: "/ws?foo=bar",
-  });
-  try {
-    expect(relativeWithQuery.socket.url).toBe(
-      `/ws?foo=bar&${PROTOCOL_VERSION_QUERY_PARAM}=${PROTOCOL_VERSION}`
-    );
-  } finally {
-    relativeWithQuery.connection.disconnect();
-  }
-
   const originalLocation = globalThis.location;
-  Object.defineProperty(globalThis, "location", {
-    value: { href: "https://play.mageknightdigital.app/game/ABC" },
-    configurable: true,
-  });
   try {
-    const resolvedRelative = openConnection(SESSION_MODE_LOCAL, {
+    Object.defineProperty(globalThis, "location", {
+      value: { href: "http://localhost:5173/" },
+      configurable: true,
+    });
+    const relativePlain = openConnection(SESSION_MODE_LOCAL, {
+      autoHello: false,
+      serverUrl: "/ws",
+    });
+    try {
+      expect(relativePlain.socket.url).toBe(
+        `ws://localhost:5173/ws?${PROTOCOL_VERSION_QUERY_PARAM}=${PROTOCOL_VERSION}`
+      );
+    } finally {
+      relativePlain.connection.disconnect();
+    }
+
+    Object.defineProperty(globalThis, "location", {
+      value: { href: "https://play.mageknightdigital.app/game/ABC" },
+      configurable: true,
+    });
+    const relativeWithQuery = openConnection(SESSION_MODE_LOCAL, {
       autoHello: false,
       serverUrl: "/ws?foo=bar",
     });
     try {
-      expect(resolvedRelative.socket.url).toBe(
+      expect(relativeWithQuery.socket.url).toBe(
         `wss://play.mageknightdigital.app/ws?foo=bar&${PROTOCOL_VERSION_QUERY_PARAM}=${PROTOCOL_VERSION}`
       );
     } finally {
-      resolvedRelative.connection.disconnect();
+      relativeWithQuery.connection.disconnect();
     }
   } finally {
     Object.defineProperty(globalThis, "location", {

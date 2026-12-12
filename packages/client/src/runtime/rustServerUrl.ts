@@ -8,12 +8,45 @@ function isLocalHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
 }
 
+function httpToWsProtocol(protocol: string): string {
+  if (protocol === "https:") return "wss:";
+  if (protocol === "http:") return "ws:";
+  return protocol;
+}
+
+function parseWsUrl(wsServerUrl: string): URL {
+  try {
+    const parsed = new URL(wsServerUrl);
+    parsed.protocol = httpToWsProtocol(parsed.protocol);
+    return parsed;
+  } catch (err) {
+    const baseHref = globalThis.location?.href;
+    if (!baseHref) {
+      throw err;
+    }
+    const parsed = new URL(wsServerUrl, baseHref);
+    parsed.protocol = httpToWsProtocol(parsed.protocol);
+    return parsed;
+  }
+}
+
+function appendWsQueryParams(
+  wsServerUrl: string,
+  params: Readonly<Record<string, string>>
+): string {
+  const parsed = parseWsUrl(wsServerUrl);
+  for (const [key, value] of Object.entries(params)) {
+    parsed.searchParams.set(key, value);
+  }
+  return parsed.toString();
+}
+
 function getDefaultRustServerUrl(location: Location): string {
   if (isLocalHostname(location.hostname)) {
     return `ws://${location.hostname}:3030/ws`;
   }
 
-  const websocketProtocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const websocketProtocol = httpToWsProtocol(location.protocol);
   const apiHostname = location.hostname.startsWith("play.")
     ? `api.${location.hostname.slice("play.".length)}`
     : location.hostname;
@@ -55,8 +88,17 @@ export function getRustServerHttpUrl(wsServerUrl: string): string {
  * automatic room attachment on connect.
  */
 export function buildOnlineWsUrl(wsServerUrl: string, gameId: string, sessionToken: string): string {
-  const parsed = new URL(wsServerUrl);
-  parsed.searchParams.set("gameId", gameId);
-  parsed.searchParams.set("sessionToken", sessionToken);
-  return parsed.toString();
+  return appendWsQueryParams(wsServerUrl, { gameId, sessionToken });
+}
+
+/**
+ * Resolve absolute or relative WebSocket URLs and append the `protocolVersion`
+ * query parameter for `mk-server` handshake validation.
+ */
+export function buildVersionedWsUrl(
+  wsServerUrl: string,
+  queryParam: string,
+  protocolVersion: number
+): string {
+  return appendWsQueryParams(wsServerUrl, { [queryParam]: String(protocolVersion) });
 }
