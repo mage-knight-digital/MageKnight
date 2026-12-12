@@ -4164,9 +4164,8 @@ fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
 fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction() {
     // Two units: unit_0 (Peasants, armor 3, no resistance) and unit_1 (Peasants, armor 3,
     // OneUnit Physical resistance).
-    // 1) Medusa (6 Physical, Paralyze) hits unit_0: destroys unit_0 (absorbing 3, leaving 3)
-    //    and shifts unit_1 to index 0 (if OneUnit { unit_index: 1 } leaked to unit_0, wait: 6 > 3 would still destroy,
-    //    so verify unit_0 did not absorb 6 and shifted unit_1 retains its OneUnit Physical resistance).
+    // 1) Medusa (6 Physical, Paralyze) hits unit_0: destroys unit_0, absorbing 3 (leaving 3
+    //    unassigned; if OneUnit { unit_index: 1 } leaked onto unit_0 it would absorb all 6).
     // 2) Diggers (3 Physical) hits shifted unit_1 -> unwounded and resistance marked used.
     let mut state = setup_combat_game(&[ENEMY_MEDUSA, ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
@@ -4208,9 +4207,9 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
     });
 
     let mut undo = UndoStack::new();
-    // 1) Verify no leakage onto unit_0 and destroy unit_0 via Medusa Paralyze
+    // 1) Verify no leakage onto unit_0 (must absorb 3, not 6) and destroy unit_0 via Medusa Paralyze
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res_0 = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -4224,6 +4223,30 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
     .unwrap();
     assert_eq!(state.players[0].units.len(), 1, "unit_0 should be destroyed by Paralyze without unit_1's resistance");
     assert_eq!(state.players[0].units[0].instance_id.as_str(), "unit_1");
+    assert!(
+        res_0.events.iter().any(|e| matches!(
+            e,
+            mk_types::events::GameEvent::DamageAssigned {
+                damage: 3,
+                unit_destroyed: true,
+                ..
+            }
+        )),
+        "unit_0 must absorb only 3 (not 6 via leaked OneUnit resistance)"
+    );
+    let combat = state.combat.as_ref().unwrap();
+    assert!(
+        !combat.enemies[0].attacks_damage_assigned[0],
+        "Medusa must retain 3 carryover damage when unit_0 has no resistance"
+    );
+    assert_eq!(
+        combat
+            .attack_damage_absorbed
+            .get(combat.enemies[0].instance_id.as_str())
+            .and_then(|per_attack| per_attack.get(&0))
+            .copied(),
+        Some(3),
+    );
 
     // 2) Shifted unit_1 retains its OneUnit Physical resistance
     let epoch = state.action_epoch;

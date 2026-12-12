@@ -1057,12 +1057,87 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
     Ok(best)
 }
 
+fn has_hero_damage_mitigation(state: &GameState) -> bool {
+    state.players[0]
+        .flags
+        .contains(mk_types::state::PlayerFlags::WOUND_IMMUNITY_ACTIVE)
+        || state.active_modifiers.iter().any(|m| {
+            matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::HeroDamageReduction { .. }
+            )
+        })
+}
+
+fn projected_incoming_wounds_skipping(
+    state: &GameState,
+    skip: Option<(usize, usize)>,
+) -> u32 {
+    let combat = state.combat.as_ref().unwrap();
+    let player = &state.players[0];
+    if !has_hero_damage_mitigation(state) {
+        return crate::combat_resolution::unassigned_attacks(
+            combat,
+            &player.id,
+            &state.active_modifiers,
+        )
+        .filter(|&(enemy_idx, attack_idx, _)| skip != Some((enemy_idx, attack_idx)))
+        .map(|(_, _, attack)| {
+            crate::combat_resolution::evaluate_hero_damage(&attack, player, 0, &[]).total_wounds
+        })
+        .sum();
+    }
+
+    let mut remaining_modifiers = state.active_modifiers.clone();
+    let mut simulated_player = player.clone();
+    let mut prior_wounds_to_hand = combat.wounds_to_hand_for_player(&player.id);
+    let mut incoming = 0u32;
+
+    for (enemy_idx, attack_idx, attack) in crate::combat_resolution::unassigned_attacks(
+        combat,
+        &player.id,
+        &state.active_modifiers,
+    ) {
+        if skip == Some((enemy_idx, attack_idx)) {
+            continue;
+        }
+        let res = crate::combat_resolution::evaluate_hero_damage(
+            &attack,
+            &simulated_player,
+            prior_wounds_to_hand,
+            &remaining_modifiers,
+        );
+        if let Some(mod_id) = res.consumed_damage_reduction_id {
+            remaining_modifiers.retain(|m| m.id != mod_id);
+        }
+        if res.wound_immunity_consumed {
+            simulated_player
+                .flags
+                .remove(mk_types::state::PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        }
+        prior_wounds_to_hand += res.hand_wounds;
+        incoming += res.total_wounds;
+    }
+    incoming
+}
+
 /// Estimate wounds avoided by block already accumulated or committed.
 fn projected_avoided_wounds(state: &GameState) -> f64 {
     let combat = state.combat.as_ref().unwrap();
     let player = &state.players[0];
+    let has_mitigation = has_hero_damage_mitigation(state);
+    let baseline = if has_mitigation {
+        let total = projected_incoming_wounds_skipping(state, None);
+        if total == 0 {
+            return 0.0;
+        }
+        total
+    } else {
+        0
+    };
+
     let mut best_avoided = 0.0f64;
-    for (_, _, attack) in crate::combat_resolution::unassigned_attacks(
+    for (enemy_idx, attack_idx, attack) in crate::combat_resolution::unassigned_attacks(
         combat,
         &player.id,
         &state.active_modifiers,
@@ -1074,32 +1149,22 @@ fn projected_avoided_wounds(state: &GameState) -> f64 {
             attack.is_swift,
         );
         if block.success {
-            best_avoided = best_avoided.max(f64::from(
-                crate::combat_resolution::total_hero_wounds(
-                    attack.hero_wounds(player.armor), attack.is_poison,
-                ),
-            ));
+            let avoided = if has_mitigation {
+                baseline.saturating_sub(projected_incoming_wounds_skipping(
+                    state,
+                    Some((enemy_idx, attack_idx)),
+                ))
+            } else {
+                crate::combat_resolution::evaluate_hero_damage(&attack, player, 0, &[]).total_wounds
+            };
+            best_avoided = best_avoided.max(f64::from(avoided));
         }
     }
     best_avoided
 }
 
 fn projected_incoming_wounds(state: &GameState) -> f64 {
-    let combat = state.combat.as_ref().unwrap();
-    let player = &state.players[0];
-    let incoming = crate::combat_resolution::unassigned_attacks(
-        combat,
-        &player.id,
-        &state.active_modifiers,
-    )
-    .map(|(_, _, attack)| {
-        crate::combat_resolution::total_hero_wounds(
-            attack.hero_wounds(player.armor),
-            attack.is_poison,
-        )
-    })
-    .sum::<u32>();
-    f64::from(incoming)
+    f64::from(projected_incoming_wounds_skipping(state, None))
 }
 
 /// Estimate the best branch of a just-created card choice. Card play and its
@@ -5398,6 +5463,7 @@ mod tests {
 
         let config = CombatSearchConfig {
             node_limit: 50_000,
+            seed_rollouts: 0,
             ..Default::default()
         };
         let pre = PreCombatSnapshot::from_state(&state);
@@ -5406,6 +5472,16 @@ mod tests {
 
         assert!(reference.complete, "unpruned reference search must complete");
         assert!(optimized.complete, "optimized search must complete");
+        assert!(
+            optimized.transpositions > 0,
+            "split-damage search should exercise transposition table lookups"
+        );
+        assert!(
+            optimized.nodes_visited <= reference.nodes_visited,
+            "optimized search visited {} > reference {}",
+            optimized.nodes_visited,
+            reference.nodes_visited
+        );
         assert_eq!(
             optimized.score, reference.score,
             "search_combat score {} != unpruned reference score {}",
@@ -5486,5 +5562,100 @@ mod tests {
             "Greedy should wound Herbalist when carryover actually reduces hero wounds (6 -> 4 = 1 wound)"
         );
         assert_eq!(helpful_res.wounds_taken, 1);
+    }
+
+    #[test]
+    fn greedy_assign_damage_respects_hero_damage_reduction_and_wound_immunity() {
+        use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_PROWLERS};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_data::units::{UNIT_HERBALIST, UNIT_PEASANTS};
+        use mk_types::enums::{Element, UnitState};
+        use mk_types::ids::{CardId, ModifierId, UnitId, UnitInstanceId};
+        use mk_types::modifier::*;
+        use mk_types::state::{PlayerFlags, PlayerUnit};
+
+        const UNIT_HERB: &str = "unit_herbalist";
+        const UNIT_PEAS: &str = "unit_peasants";
+        const MOD_REDUCE_2: &str = "test_hero_reduce_2";
+
+        let greedy_cfg = GreedyCombatConfig::default();
+
+        // 1. HeroDamageReduction(2, Physical): Prowlers 4 Physical, Herbalist Armor 2, Hero Armor 2.
+        // Herbalist absorbs 2 (-40), then HeroDamageReduction reduces leftover 2 -> 0 (0 hero wounds, total -40)
+        // vs assigning directly to Hero (4 - 2 = 2 -> 1 hero wound, -80).
+        let mut reduce_state =
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
+        reduce_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        reduce_state.players[0].armor = 2;
+        reduce_state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_HERB),
+            unit_id: UnitId::from(UNIT_HERBALIST),
+            level: 1,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        let pid = reduce_state.players[0].id.clone();
+        reduce_state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_REDUCE_2),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::HeroDamageReduction {
+                amount: 2,
+                elements: vec![Element::Physical],
+            },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+
+        let reduce_res = search_combat_greedy(&reduce_state, &greedy_cfg).unwrap();
+        let reduce_end = replay_combat(&reduce_state, &reduce_res.actions);
+        assert!(
+            reduce_end.players[0].units[0].wounded,
+            "Greedy should assign 2 to Herbalist so HeroDamageReduction(2) zeroes the remaining 2"
+        );
+        assert_eq!(reduce_res.wounds_taken, 0);
+
+        // 2. WOUND_IMMUNITY_ACTIVE: Diggers (3 Physical) + Prowlers (4 Physical), Peasants (Armor 3), Hero (Armor 2).
+        // Peasants absorbs Diggers 3 (-40), then Hero takes Prowlers 4 under wound immunity (0 hero wounds, -40)
+        // instead of burning wound immunity on Diggers and taking carryover/wounds on Prowlers (-120).
+        let mut immune_state = setup_combat_state(
+            &[
+                &format_enemy_token_id(ENEMY_DIGGERS, 1),
+                &format_enemy_token_id(ENEMY_PROWLERS, 1),
+            ],
+            vec![],
+        );
+        immune_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        immune_state.players[0].armor = 2;
+        immune_state.players[0]
+            .flags
+            .insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        immune_state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_PEAS),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let immune_res = search_combat_greedy(&immune_state, &greedy_cfg).unwrap();
+        let immune_end = replay_combat(&immune_state, &immune_res.actions);
+        assert!(
+            immune_end.players[0].units[0].wounded,
+            "Greedy should absorb Diggers with Peasants and save wound immunity for Prowlers"
+        );
+        assert_eq!(immune_res.wounds_taken, 0);
     }
 }

@@ -727,10 +727,11 @@ fn cold_fire_dual_resistance_matrix() {
     // - Sorcerers (Armor 4): 4 ColdFire -> 0 wounds, 0 left; 6 ColdFire (Lightning Dragon) -> wounded, 6 absorbed, 0 left.
     // - Delphana Masters (Armor 3): 3 ColdFire (Air Elemental) -> 0 wounds, 0 left; 6 ColdFire -> wounded, 6 absorbed, 0 left.
     // Single-element units do NOT resist Cold Fire:
-    // - Fire Mages (Armor 3, Fire only): 3 ColdFire -> wounded; 6 ColdFire -> wounded, 3 absorbed, 3 left.
-    // - Ice Mages (Armor 4, Ice only): 4 ColdFire -> wounded; 6 ColdFire -> wounded, 4 absorbed, 2 left.
-    // Fire Mages + granted Ice resistance DOES resist Cold Fire:
-    // - 3 ColdFire -> 0 wounds, 0 left; 6 ColdFire -> wounded, 6 absorbed, 0 left.
+    // - Fire Mages (Armor 4, Fire only): 4 ColdFire -> wounded, 4 absorbed; 6 ColdFire -> wounded, 4 absorbed, 2 left.
+    // - Ice Mages (Armor 4, Ice only): 4 ColdFire -> wounded, 4 absorbed; 6 ColdFire -> wounded, 4 absorbed, 2 left.
+    // Fire Mages + granted Ice resistance DOES resist Cold Fire (0 wounds up to 4, 2×4 = 8 total):
+    // - 4 ColdFire -> 0 wounds, 4 absorbed, 0 left; 6 ColdFire -> wounded, 6 absorbed, 0 left;
+    // - 12 ColdFire (High Dragon Brutal) -> wounded, 8 absorbed, 4 left.
 
     struct ColdFireCase {
         unit_id: &'static str,
@@ -748,12 +749,13 @@ fn cold_fire_dual_resistance_matrix() {
         ColdFireCase { unit_id: UNIT_SORCERERS, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 6, expect_complete: true },
         ColdFireCase { unit_id: UNIT_DELPHANA_MASTERS, enemy_id: ENEMY_AIR_ELEMENTAL, granted: None, expect_wounded: false, expect_absorbed: 3, expect_complete: true },
         ColdFireCase { unit_id: UNIT_DELPHANA_MASTERS, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 6, expect_complete: true },
-        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_AIR_ELEMENTAL, granted: None, expect_wounded: true, expect_absorbed: 3, expect_complete: true },
-        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 3, expect_complete: false },
+        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_CORRUPTED_PRIESTS, granted: None, expect_wounded: true, expect_absorbed: 4, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 4, expect_complete: false },
         ColdFireCase { unit_id: UNIT_ICE_MAGES, enemy_id: ENEMY_CORRUPTED_PRIESTS, granted: None, expect_wounded: true, expect_absorbed: 4, expect_complete: true },
         ColdFireCase { unit_id: UNIT_ICE_MAGES, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 4, expect_complete: false },
-        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_AIR_ELEMENTAL, granted: Some(ResistanceElement::Ice), expect_wounded: false, expect_absorbed: 3, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_CORRUPTED_PRIESTS, granted: Some(ResistanceElement::Ice), expect_wounded: false, expect_absorbed: 4, expect_complete: true },
         ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: Some(ResistanceElement::Ice), expect_wounded: true, expect_absorbed: 6, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_HIGH_DRAGON, granted: Some(ResistanceElement::Ice), expect_wounded: true, expect_absorbed: 8, expect_complete: false },
     ];
 
     for ColdFireCase {

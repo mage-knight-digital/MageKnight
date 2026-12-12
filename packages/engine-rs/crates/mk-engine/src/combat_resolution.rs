@@ -1626,14 +1626,6 @@ impl EffectiveEnemyAttack {
     pub(crate) fn vampiric_growth(&self, wounds: u32) -> u32 {
         wounds * u32::from(self.is_vampiric)
     }
-
-    pub(crate) fn hero_wounds(&self, armor: u32) -> u32 {
-        if armor == 0 {
-            0
-        } else {
-            self.remaining_damage().div_ceil(armor)
-        }
-    }
 }
 
 pub(crate) fn effective_enemy_attack(
