@@ -1,8 +1,7 @@
 //! Site interactions: enter, interact, plunder, commerce, banners, rewards.
 
 use mk_data::cards::{
-    BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE,
-    CARD_WOUND,
+    BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_WOUND,
 };
 use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
 use mk_data::offers::take_from_offer;
@@ -972,9 +971,7 @@ pub(crate) fn try_negate_wound_with_fortitude_for_player(
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> bool {
     if let Some(attachment) = player.attached_banners.iter_mut().find(|b| {
-        b.banner_id.as_str() == CARD_BANNER_OF_FORTITUDE
-            && b.unit_instance_id == *unit_instance_id
-            && !b.is_used_this_round
+        crate::combat_resolution::is_ready_banner_of_fortitude(b, unit_instance_id)
     }) {
         attachment.is_used_this_round = true;
         return true; // wound negated

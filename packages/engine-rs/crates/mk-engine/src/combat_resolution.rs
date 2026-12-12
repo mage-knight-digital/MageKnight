@@ -5,13 +5,14 @@
 
 use std::collections::BTreeMap;
 
-use mk_data::cards::CARD_BANNER_OF_GLORY;
+use mk_data::cards::{CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY};
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
+use mk_data::units::UnitDefinition;
 use mk_types::enums::*;
 use mk_types::ids::{CombatInstanceId, EnemyId, ModifierId, PlayerId, UnitInstanceId};
 use mk_types::state::{
-    AccumulatedAttack, CombatEnemy, CombatState, ElementalValues, GameState, PlayerFlags,
-    PlayerState, PlayerUnit,
+    AccumulatedAttack, BannerAttachment, CombatEnemy, CombatState, ElementalValues, GameState,
+    PlayerFlags, PlayerState, PlayerUnit,
 };
 
 // =============================================================================
@@ -934,13 +935,102 @@ pub(crate) fn attached_banner_of_glory_count(
         .count() as u32
 }
 
+/// Returns true if `banner` is an unused Banner of Fortitude attached to `unit_instance_id`.
+pub(crate) fn is_ready_banner_of_fortitude(
+    banner: &BannerAttachment,
+    unit_instance_id: &UnitInstanceId,
+) -> bool {
+    banner.banner_id.as_str() == CARD_BANNER_OF_FORTITUDE
+        && banner.unit_instance_id == *unit_instance_id
+        && !banner.is_used_this_round
+}
+
+/// Shared result of resolving an unblocked enemy attack against a unit,
+/// including effective armor/resistances and Banner of Fortitude interception.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnitDamageResolution {
+    pub unit_destroyed: bool,
+    pub unit_wounded: bool,
+    /// True when a Poison attack wounds the unit (2 Wounds, not negated by Fortitude).
+    pub unit_poisoned: bool,
+    /// True when Banner of Fortitude intercepts and negates the wound (or unwounded Paralyze).
+    pub fortitude_negated: bool,
+    /// True when resistance or Fortitude was used (locks the unit out for the rest of combat).
+    pub sets_used_resistance: bool,
+    /// Amount of incoming damage absorbed by this unit.
+    pub damage_absorbed: u32,
+    /// Unabsorbed leftover damage that must still be assigned to another unit or the hero.
+    pub remaining_damage: u32,
+}
+
+impl UnitDamageResolution {
+    /// True when the unit suffered a wound (including destruction from Paralyze or being already wounded).
+    pub(crate) fn took_wound(&self) -> bool {
+        self.unit_wounded || self.unit_destroyed
+    }
+}
+
+/// Shared pure evaluation for manual unit damage assignment and search redirect projection.
+///
+/// Computes effective armor and resistances, applies `calculate_unit_damage`, and evaluates
+/// Banner of Fortitude interception (negating wounds or unwounded Paralyze destruction, never
+/// destruction of an already-wounded unit). State mutations remain the caller's responsibility.
+pub(crate) fn evaluate_unit_damage(
+    attack: &EffectiveEnemyAttack,
+    player: &PlayerState,
+    unit_idx: usize,
+    unit_def: &UnitDefinition,
+    modifiers: &[ActiveModifier],
+) -> UnitDamageResolution {
+    let unit = &player.units[unit_idx];
+    let unit_resistances =
+        effective_unit_resistances(player, unit_idx, unit_def.resistances, modifiers);
+    let effective_armor = effective_unit_armor(player, unit_idx, unit_def.armor, modifiers);
+    let raw = calculate_unit_damage(
+        attack.remaining_damage(),
+        attack.element,
+        attack.is_poison,
+        attack.is_paralyze,
+        effective_armor,
+        unit.wounded,
+        unit.used_resistance_this_combat,
+        &unit_resistances,
+    );
+
+    // Banner of Fortitude: "when the Unit is about to get wounded, flip this card
+    // to ignore the wound and any additional effects from it" (including Paralyze).
+    // Fortitude does NOT prevent destruction of an already-wounded unit.
+    let fortitude_eligible =
+        raw.unit_wounded || (raw.unit_destroyed && attack.is_paralyze && !unit.wounded);
+    let fortitude_negated = fortitude_eligible
+        && player
+            .attached_banners
+            .iter()
+            .any(|b| is_ready_banner_of_fortitude(b, &unit.instance_id));
+
+    let unit_destroyed = raw.unit_destroyed && !fortitude_negated;
+    let unit_wounded = raw.unit_wounded && !fortitude_negated;
+    let unit_poisoned = raw.unit_poisoned && !fortitude_negated;
+    let sets_used_resistance = !unit_destroyed && (raw.resistance_used || fortitude_negated);
+
+    UnitDamageResolution {
+        unit_destroyed,
+        unit_wounded,
+        unit_poisoned,
+        fortitude_negated,
+        sets_used_resistance,
+        damage_absorbed: raw.damage_absorbed,
+        remaining_damage: raw.remaining_damage,
+    }
+}
+
 /// Compute effective unit resistances: printed `unit_def.resistances` unioned with
 /// modifier-granted `GrantResistances` (AllUnits or OneUnit for this unit), deduplicated.
 pub(crate) fn effective_unit_resistances(
-    state: &GameState,
-    player_idx: usize,
+    player: &PlayerState,
     unit_idx: usize,
     printed_resistances: &[ResistanceElement],
+    modifiers: &[ActiveModifier],
 ) -> Vec<ResistanceElement> {
     let mut resistances = Vec::new();
     for &r in printed_resistances {
@@ -948,11 +1038,10 @@ pub(crate) fn effective_unit_resistances(
             resistances.push(r);
         }
     }
-    let player_id = &state.players[player_idx].id;
     for m in crate::modifiers::modifiers_for(
-        &state.active_modifiers,
+        modifiers,
         crate::modifiers::ModifierTarget::Unit {
-            owner_id: player_id,
+            owner_id: &player.id,
             unit_index: Some(unit_idx),
         },
     ) {
@@ -972,14 +1061,13 @@ pub(crate) fn effective_unit_resistances(
 
 /// Compute effective unit armor after `UnitArmorBonus` modifiers and attached Banner of Glory.
 pub(crate) fn effective_unit_armor(
-    state: &GameState,
-    player_idx: usize,
+    player: &PlayerState,
     unit_idx: usize,
     base_armor: u32,
+    modifiers: &[ActiveModifier],
 ) -> u32 {
-    let player = &state.players[player_idx];
     let modifier_bonus: i32 = crate::modifiers::modifiers_for(
-        &state.active_modifiers,
+        modifiers,
         crate::modifiers::ModifierTarget::Unit {
             owner_id: &player.id,
             unit_index: Some(unit_idx),
@@ -3057,13 +3145,29 @@ mod tests {
         let altem_mages = get_unit(UNIT_ALTEM_MAGES).unwrap();
         let peasants = get_unit(UNIT_PEASANTS).unwrap();
 
-        let fm_printed = effective_unit_resistances(&state, 0, 0, fire_mages.resistances);
+        let fm_printed = effective_unit_resistances(
+            &state.players[0],
+            0,
+            fire_mages.resistances,
+            &state.active_modifiers,
+        );
         assert_eq!(fm_printed, vec![ResistanceElement::Fire]);
         assert!(!is_attack_resisted(Element::ColdFire, &fm_printed));
 
-        let am_printed = effective_unit_resistances(&state, 0, 0, altem_mages.resistances);
+        let am_printed = effective_unit_resistances(
+            &state.players[0],
+            0,
+            altem_mages.resistances,
+            &state.active_modifiers,
+        );
         assert!(is_attack_resisted(Element::ColdFire, &am_printed));
-        assert!(effective_unit_resistances(&state, 0, 0, peasants.resistances).is_empty());
+        assert!(effective_unit_resistances(
+            &state.players[0],
+            0,
+            peasants.resistances,
+            &state.active_modifiers,
+        )
+        .is_empty());
 
         // Grant Ice (OneUnit unit_index 0) + duplicate Fire (AllUnits): union should contain [Fire, Ice] deduplicated
         state.active_modifiers.push(ActiveModifier {
@@ -3095,7 +3199,12 @@ mod tests {
             created_by_player_id: pid,
         });
 
-        let fm_combined = effective_unit_resistances(&state, 0, 0, fire_mages.resistances);
+        let fm_combined = effective_unit_resistances(
+            &state.players[0],
+            0,
+            fire_mages.resistances,
+            &state.active_modifiers,
+        );
         assert_eq!(
             fm_combined,
             vec![ResistanceElement::Fire, ResistanceElement::Ice]
@@ -3103,7 +3212,12 @@ mod tests {
         assert!(is_attack_resisted(Element::ColdFire, &fm_combined));
 
         // Unit index 1 only gets AllUnits (Fire), not OneUnit { unit_index: 0 } (Ice).
-        let other_unit = effective_unit_resistances(&state, 0, 1, peasants.resistances);
+        let other_unit = effective_unit_resistances(
+            &state.players[0],
+            1,
+            peasants.resistances,
+            &state.active_modifiers,
+        );
         assert_eq!(other_unit, vec![ResistanceElement::Fire]);
         assert!(!is_attack_resisted(Element::ColdFire, &other_unit));
     }
@@ -3263,6 +3377,145 @@ mod tests {
                 resistance_used: true,
                 damage_absorbed: 0,
                 remaining_damage: 4,
+            }
+        );
+    }
+
+    #[test]
+    fn evaluate_unit_damage_handles_fortitude_poison_paralyze_and_resistance() {
+        use mk_data::units::{get_unit, UNIT_GUARDIAN_GOLEMS, UNIT_PEASANTS};
+        use mk_types::ids::{CardId, UnitId};
+
+        const UNIT_INST: &str = "u_eval";
+
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        let peasants = get_unit(UNIT_PEASANTS).unwrap();
+        let golems = get_unit(UNIT_GUARDIAN_GOLEMS).unwrap();
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_INST),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let poison_attack = EffectiveEnemyAttack {
+            damage: 5,
+            reduced_to_zero: false,
+            absorbed_damage: 0,
+            element: Element::Physical,
+            is_swift: false,
+            is_poison: true,
+            is_paralyze: false,
+            is_assassination: false,
+            is_brutal: false,
+            is_vampiric: false,
+        };
+        let paralyze_attack = EffectiveEnemyAttack {
+            damage: 4,
+            reduced_to_zero: false,
+            absorbed_damage: 0,
+            element: Element::Physical,
+            is_swift: false,
+            is_poison: false,
+            is_paralyze: true,
+            is_assassination: false,
+            is_brutal: false,
+            is_vampiric: false,
+        };
+
+        // 1. Poison without Fortitude: wounded + poisoned, Armor 3 absorbs 3, carries over 2.
+        assert_eq!(
+            evaluate_unit_damage(&poison_attack, &state.players[0], 0, peasants, &[]),
+            UnitDamageResolution {
+                unit_destroyed: false,
+                unit_wounded: true,
+                unit_poisoned: true,
+                fortitude_negated: false,
+                sets_used_resistance: false,
+                damage_absorbed: 3,
+                remaining_damage: 2,
+            }
+        );
+
+        // 2. Attach ready Banner of Fortitude: negates Poison wound and locks out unit; carryover stays.
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INST),
+            is_used_this_round: false,
+        });
+        assert_eq!(
+            evaluate_unit_damage(&poison_attack, &state.players[0], 0, peasants, &[]),
+            UnitDamageResolution {
+                unit_destroyed: false,
+                unit_wounded: false,
+                unit_poisoned: false,
+                fortitude_negated: true,
+                sets_used_resistance: true,
+                damage_absorbed: 3,
+                remaining_damage: 2,
+            }
+        );
+
+        // 3. Paralyze on unwounded unit with ready Fortitude: negates destruction and locks out unit.
+        assert_eq!(
+            evaluate_unit_damage(&paralyze_attack, &state.players[0], 0, peasants, &[]),
+            UnitDamageResolution {
+                unit_destroyed: false,
+                unit_wounded: false,
+                unit_poisoned: false,
+                fortitude_negated: true,
+                sets_used_resistance: true,
+                damage_absorbed: 3,
+                remaining_damage: 1,
+            }
+        );
+
+        // 4. Paralyze on ALREADY-WOUNDED unit with ready Fortitude: Fortitude does NOT prevent destruction.
+        state.players[0].units[0].wounded = true;
+        assert_eq!(
+            evaluate_unit_damage(&paralyze_attack, &state.players[0], 0, peasants, &[]),
+            UnitDamageResolution {
+                unit_destroyed: true,
+                unit_wounded: false,
+                unit_poisoned: false,
+                fortitude_negated: false,
+                sets_used_resistance: false,
+                damage_absorbed: 3,
+                remaining_damage: 1,
+            }
+        );
+
+        // 5. Printed Physical Resistance (Guardian Golems, Armor 3) absorbs 3 damage wound-free
+        // without consuming Fortitude.
+        state.players[0].units[0].wounded = false;
+        state.players[0].units[0].unit_id = UnitId::from(UNIT_GUARDIAN_GOLEMS);
+        let phys_3 = EffectiveEnemyAttack {
+            damage: 3,
+            reduced_to_zero: false,
+            absorbed_damage: 0,
+            element: Element::Physical,
+            is_swift: false,
+            is_poison: false,
+            is_paralyze: false,
+            is_assassination: false,
+            is_brutal: false,
+            is_vampiric: false,
+        };
+        assert_eq!(
+            evaluate_unit_damage(&phys_3, &state.players[0], 0, golems, &[]),
+            UnitDamageResolution {
+                unit_destroyed: false,
+                unit_wounded: false,
+                unit_poisoned: false,
+                fortitude_negated: false,
+                sets_used_resistance: true,
+                damage_absorbed: 3,
+                remaining_damage: 0,
             }
         );
     }

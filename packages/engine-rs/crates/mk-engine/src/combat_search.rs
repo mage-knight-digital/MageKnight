@@ -619,12 +619,12 @@ fn greedy_state_value(
         CombatPhase::Attack => projected_attack_fame(state)? * weights.fame,
         CombatPhase::Block => {
             projected_future_attack_fame(state)? * weights.fame
-                - (projected_incoming_wounds(state) - projected_avoided_wounds(state))
-                    * weights.wound
+                - (projected_incoming_damage_cost(state, weights)
+                    - projected_avoided_damage_cost(state, weights))
         }
         CombatPhase::AssignDamage => {
             projected_future_attack_fame(state)? * weights.fame
-                - projected_incoming_wounds(state) * weights.wound
+                - projected_incoming_damage_cost(state, weights)
         }
     };
     Ok(base + projection)
@@ -1070,14 +1070,27 @@ fn has_hero_damage_mitigation_or_redirect(state: &GameState) -> bool {
         })
 }
 
-fn projected_incoming_wounds_skipping(
+#[derive(Debug, Clone, Copy, Default)]
+struct ProjectedDamage {
+    hero_wounds: u32,
+    forced_unit_wounds: u32,
+}
+
+impl ProjectedDamage {
+    fn cost(self, weights: &CombatEvalWeights) -> f64 {
+        f64::from(self.hero_wounds) * weights.wound
+            + f64::from(self.forced_unit_wounds) * weights.unit_wounded
+    }
+}
+
+fn projected_incoming_damage_skipping(
     state: &GameState,
     skip: Option<(usize, usize)>,
-) -> u32 {
+) -> ProjectedDamage {
     let combat = state.combat.as_ref().unwrap();
     let player = &state.players[0];
     if !has_hero_damage_mitigation_or_redirect(state) {
-        return crate::combat_resolution::unassigned_attacks(
+        let hero_wounds = crate::combat_resolution::unassigned_attacks(
             combat,
             &player.id,
             &state.active_modifiers,
@@ -1087,12 +1100,16 @@ fn projected_incoming_wounds_skipping(
             crate::combat_resolution::evaluate_hero_damage(&attack, player, 0, &[]).total_wounds
         })
         .sum();
+        return ProjectedDamage {
+            hero_wounds,
+            forced_unit_wounds: 0,
+        };
     }
 
     let mut remaining_modifiers = state.active_modifiers.clone();
     let mut simulated_player = player.clone();
     let mut prior_wounds_to_hand = combat.wounds_to_hand_for_player(&player.id);
-    let mut incoming = 0u32;
+    let mut projected = ProjectedDamage::default();
 
     for (enemy_idx, attack_idx, mut attack) in crate::combat_resolution::unassigned_attacks(
         combat,
@@ -1102,8 +1119,8 @@ fn projected_incoming_wounds_skipping(
         if skip == Some((enemy_idx, attack_idx)) {
             continue;
         }
-        // Apply forced unit redirect (e.g. Shocktroops Taunt) before estimating hero damage
-        // or consuming hero-only mitigation.
+        // Apply forced unit redirect (e.g. Shocktroops Taunt) via the shared unit-damage
+        // evaluator before estimating hero damage or consuming hero-only mitigation.
         if let Some(forced_unit_id) = crate::combat_resolution::damage_assignment_options(
             combat,
             &simulated_player,
@@ -1119,50 +1136,35 @@ fn projected_incoming_wounds_skipping(
             {
                 let unit_id = simulated_player.units[unit_idx].unit_id.clone();
                 if let Some(unit_def) = mk_data::units::get_unit(unit_id.as_str()) {
-                    let effective_armor = crate::combat_resolution::effective_unit_armor(
-                        state,
-                        0,
+                    let outcome = crate::combat_resolution::evaluate_unit_damage(
+                        &attack,
+                        &simulated_player,
                         unit_idx,
-                        unit_def.armor,
+                        unit_def,
+                        &remaining_modifiers,
                     );
-                    let unit_resistances = crate::combat_resolution::effective_unit_resistances(
-                        state,
-                        0,
-                        unit_idx,
-                        unit_def.resistances,
-                    );
-                    let unit_wounded = simulated_player.units[unit_idx].wounded;
-                    let unit_used_res =
-                        simulated_player.units[unit_idx].used_resistance_this_combat;
-                    let damage_result = crate::combat_resolution::calculate_unit_damage(
-                        attack.remaining_damage(),
-                        attack.element,
-                        attack.is_poison,
-                        attack.is_paralyze,
-                        effective_armor,
-                        unit_wounded,
-                        unit_used_res,
-                        &unit_resistances,
-                    );
-                    let fortitude_negated = (damage_result.unit_wounded
-                        || (damage_result.unit_destroyed && attack.is_paralyze && !unit_wounded))
-                        && crate::action_pipeline::try_negate_wound_with_fortitude_for_player(
+                    if outcome.fortitude_negated {
+                        crate::action_pipeline::try_negate_wound_with_fortitude_for_player(
                             &mut simulated_player,
                             &forced_unit_id,
                         );
+                    }
                     let sim_unit = &mut simulated_player.units[unit_idx];
-                    if !fortitude_negated
-                        && (damage_result.unit_destroyed || damage_result.unit_wounded)
-                    {
+                    if outcome.unit_poisoned {
+                        sim_unit.apply_poison_wound();
+                    } else if outcome.took_wound() {
                         // Mark wounded (preserving unit indices for OneUnit modifiers) so later
                         // redirected attacks see this unit as no longer eligible.
                         sim_unit.wounded = true;
                     }
-                    if damage_result.resistance_used || fortitude_negated {
+                    if outcome.sets_used_resistance {
                         sim_unit.used_resistance_this_combat = true;
                     }
-                    attack.absorbed_damage += damage_result.damage_absorbed;
-                    if attack.remaining_damage() == 0 {
+                    if outcome.took_wound() {
+                        projected.forced_unit_wounds += 1;
+                    }
+                    attack.absorbed_damage += outcome.damage_absorbed;
+                    if outcome.remaining_damage == 0 {
                         continue;
                     }
                 }
@@ -1183,24 +1185,24 @@ fn projected_incoming_wounds_skipping(
                 .remove(mk_types::state::PlayerFlags::WOUND_IMMUNITY_ACTIVE);
         }
         prior_wounds_to_hand += res.hand_wounds;
-        incoming += res.total_wounds;
+        projected.hero_wounds += res.total_wounds;
     }
-    incoming
+    projected
 }
 
-/// Estimate wounds avoided by block already accumulated or committed.
-fn projected_avoided_wounds(state: &GameState) -> f64 {
+/// Estimate damage cost avoided by block already accumulated or committed.
+fn projected_avoided_damage_cost(state: &GameState, weights: &CombatEvalWeights) -> f64 {
     let combat = state.combat.as_ref().unwrap();
     let player = &state.players[0];
     let has_mitigation = has_hero_damage_mitigation_or_redirect(state);
     let baseline = if has_mitigation {
-        let total = projected_incoming_wounds_skipping(state, None);
-        if total == 0 {
+        let total = projected_incoming_damage_skipping(state, None).cost(weights);
+        if total <= 0.0 {
             return 0.0;
         }
         total
     } else {
-        0
+        0.0
     };
 
     let mut best_avoided = 0.0f64;
@@ -1217,21 +1219,24 @@ fn projected_avoided_wounds(state: &GameState) -> f64 {
         );
         if block.success {
             let avoided = if has_mitigation {
-                baseline.saturating_sub(projected_incoming_wounds_skipping(
-                    state,
-                    Some((enemy_idx, attack_idx)),
-                ))
+                (baseline
+                    - projected_incoming_damage_skipping(state, Some((enemy_idx, attack_idx)))
+                        .cost(weights))
+                .max(0.0)
             } else {
-                crate::combat_resolution::evaluate_hero_damage(&attack, player, 0, &[]).total_wounds
+                f64::from(
+                    crate::combat_resolution::evaluate_hero_damage(&attack, player, 0, &[])
+                        .total_wounds,
+                ) * weights.wound
             };
-            best_avoided = best_avoided.max(f64::from(avoided));
+            best_avoided = best_avoided.max(avoided);
         }
     }
     best_avoided
 }
 
-fn projected_incoming_wounds(state: &GameState) -> f64 {
-    f64::from(projected_incoming_wounds_skipping(state, None))
+fn projected_incoming_damage_cost(state: &GameState, weights: &CombatEvalWeights) -> f64 {
+    projected_incoming_damage_skipping(state, None).cost(weights)
 }
 
 /// Estimate the best branch of a just-created card choice. Card play and its
@@ -3763,10 +3768,11 @@ mod tests {
 
         let resolved = replay_combat(&state, &[LegalAction::EndCombatPhase]);
         let wounds = &resolved.players[0].wounds_received_this_turn;
+        let weights = CombatEvalWeights::default();
         let total = f64::from(wounds.hand + wounds.discard);
         assert_eq!(total, 4.0);
-        assert_eq!(projected_incoming_wounds(&state), total);
-        assert_eq!(projected_avoided_wounds(&state), total);
+        assert_eq!(projected_incoming_damage_cost(&state, &weights), total * weights.wound);
+        assert_eq!(projected_avoided_damage_cost(&state, &weights), total * weights.wound);
     }
 
     #[test]
@@ -5830,5 +5836,165 @@ mod tests {
         assert!(!redirect_end.players[0].units[0].wounded, "Peasants should remain unwounded");
         assert!(redirect_end.players[0].units[1].wounded, "Shocktroops should absorb the Taunted Prowlers");
         assert_eq!(redirect_res.wounds_taken, 0);
+    }
+
+    #[test]
+    fn greedy_block_accounts_for_forced_taunt_unit_wound_cost() {
+        use mk_data::cards::{
+            CARD_BANNER_OF_FORTITUDE, CARD_DETERMINATION, CARD_FORCE_OF_NATURE,
+        };
+        use mk_data::enemies::ENEMY_SWORDSMEN;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_data::units::UNIT_SHOCKTROOPS;
+        use mk_types::enums::{ResistanceElement, UnitState};
+        use mk_types::ids::{CardId, ModifierId, UnitId, UnitInstanceId};
+        use mk_types::modifier::*;
+        use mk_types::state::{BannerAttachment, PlayerUnit};
+
+        const UNIT_SHOCK: &str = "unit_shocktroops";
+        const ENEMY_INST_0: &str = "enemy_0";
+        const MOD_TAUNT_REDUCE: &str = "test_taunt_minus_3";
+        const MOD_GRANT_PHYS_RES: &str = "test_grant_phys_res";
+
+        let greedy_cfg = GreedyCombatConfig::default();
+
+        // Block phase already has Physical Block 1 (so greedy uses phase-local projection
+        // rather than block-macro lookahead). Spent Shocktroops Taunts Swordsmen (6 - 3 = 3
+        // Physical redirected to Shocktroops, Armor 3). Only Determination (Block 2) is in hand.
+        // Spending Determination (-15) to block avoids a forced unit wound (-40), netting +25.
+        let mut base_state = setup_combat_state(
+            &[&format_enemy_token_id(ENEMY_SWORDSMEN, 1)],
+            vec![CARD_DETERMINATION],
+        );
+        {
+            let combat = base_state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Block;
+            combat
+                .damage_redirects
+                .insert(ENEMY_INST_0.to_string(), UNIT_SHOCK.to_string());
+        }
+        base_state.players[0].combat_accumulator.block_elements.physical = 1;
+        base_state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_SHOCK),
+            unit_id: UnitId::from(UNIT_SHOCKTROOPS),
+            level: 2,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        let pid = base_state.players[0].id.clone();
+        base_state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_TAUNT_REDUCE),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: ENEMY_INST_0.to_string(),
+            },
+            effect: ModifierEffect::EnemyStat {
+                stat: EnemyStat::Attack,
+                amount: -3,
+                minimum: 0,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+
+        // 1. Unprotected Shocktroops: greedy blocks with Determination to avoid the -40 unit wound.
+        let res = search_combat_greedy(&base_state, &greedy_cfg).unwrap();
+        let end = replay_combat(&base_state, &res.actions);
+        assert!(
+            res.actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::DeclareBlock { .. })),
+            "Greedy must spend Determination to block Swordsmen instead of taking the forced Taunt wound"
+        );
+        assert!(
+            !end.players[0].units[0].wounded,
+            "Greedy must spend Determination to block and avoid the forced Taunt wound on Shocktroops"
+        );
+        assert_eq!(res.units_newly_wounded, 0);
+        assert_eq!(res.wounds_taken, 0);
+
+        // 2. Contrast — Banner of Fortitude prevents the wound: projection charges 0, so greedy
+        // ends Block immediately without spending Determination and lets Fortitude negate the wound.
+        let mut fortitude_state = base_state.clone();
+        fortitude_state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: UnitInstanceId::from(UNIT_SHOCK),
+            is_used_this_round: false,
+        });
+        assert_eq!(
+            projected_incoming_damage_cost(&fortitude_state, &greedy_cfg.eval_weights),
+            0.0,
+            "Banner of Fortitude wound negation must not be charged in projected damage cost"
+        );
+        let fort_res = search_combat_greedy(&fortitude_state, &greedy_cfg).unwrap();
+        let fort_end = replay_combat(&fortitude_state, &fort_res.actions);
+        assert_eq!(
+            fort_res.actions.first(),
+            Some(&LegalAction::EndCombatPhase),
+            "Greedy should end Block immediately when Banner of Fortitude prevents the forced wound"
+        );
+        assert!(!fort_res
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::DeclareBlock { .. })));
+        assert!(!fort_end.players[0].units[0].wounded);
+        assert!(fort_end.players[0].attached_banners[0].is_used_this_round);
+        assert_eq!(fort_res.wounds_taken, 0);
+
+        // 3. Contrast — Physical Resistance absorbs all 3 damage wound-free: projection charges 0,
+        // so greedy ends Block immediately without spending Determination and lets resistance absorb it.
+        let mut resist_state = base_state;
+        resist_state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_GRANT_PHYS_RES),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_FORCE_OF_NATURE),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneUnit { unit_index: 0 },
+            effect: ModifierEffect::GrantResistances {
+                resistances: vec![ResistanceElement::Physical],
+            },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+        assert_eq!(
+            projected_incoming_damage_cost(&resist_state, &greedy_cfg.eval_weights),
+            0.0,
+            "Wound-free resistance absorption must not be charged in projected damage cost"
+        );
+        let resist_res = search_combat_greedy(&resist_state, &greedy_cfg).unwrap();
+        let resist_end = replay_combat(&resist_state, &resist_res.actions);
+        assert_eq!(
+            resist_res.actions.first(),
+            Some(&LegalAction::EndCombatPhase),
+            "Greedy should end Block immediately when Physical Resistance prevents the forced wound"
+        );
+        assert!(!resist_res
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::DeclareBlock { .. })));
+        assert!(
+            resist_res.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+                    if unit_instance_id.as_str() == UNIT_SHOCK
+            )),
+            "Forced Taunt assignment should resolve onto Shocktroops"
+        );
+        assert!(!resist_end.players[0].units[0].wounded);
+        assert_eq!(resist_res.wounds_taken, 0);
     }
 }
