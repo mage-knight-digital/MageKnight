@@ -3,6 +3,7 @@ use super::{
 };
 use mk_data::cards::{CARD_BANNER_OF_COMMAND, CARD_FIREBALL, CARD_MARCH};
 use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::faction_tokens::FIRE_GEM;
 use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
 use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
 use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_RETHINK};
@@ -13,14 +14,15 @@ use mk_server::protocol::{
     PROTOCOL_VERSION_QUERY_PARAM,
 };
 use mk_types::enums::{
-    BasicManaColor, CombatPhase, CombatType, Element, EnemyColor, GladeWoundChoice, Hero,
-    ManaColor, ManaSourceType, RoundPhase, SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
+    BasicManaColor, CombatPhase, CombatType, Element, EnemyColor, Faction,
+    FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor, ManaSourceType, RoundPhase,
+    SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
 };
 use mk_types::events::{CardPlayMode, GameEvent};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{
-    CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, SkillId, TacticId, UnitId,
-    UnitInstanceId,
+    CardId, CombatInstanceId, EnemyId, EnemyTokenId, FactionTokenId, PlayerId, SkillId,
+    TacticId, UnitId, UnitInstanceId,
 };
 use mk_types::legal_action::{
     CardEndTurnDecision, LegalAction, ManaSourceInfo, TacticDecisionData,
@@ -146,6 +148,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::ForfeitUnitReward => "ForfeitUnitReward",
         LegalAction::DisbandUnitForReward { .. } => "DisbandUnitForReward",
         LegalAction::ForfeitTurn => "ForfeitTurn",
+        LegalAction::UseFactionToken { .. } => "UseFactionToken",
+        LegalAction::DiscardFactionTokenForBonus { .. } => "DiscardFactionTokenForBonus",
         LegalAction::Undo => "Undo",
     }
 }
@@ -159,6 +163,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     let unit_id = UnitId::from(SAMPLE_UNIT_ID);
     let unit_instance_id = UnitInstanceId::from(SAMPLE_UNIT_INSTANCE_ID);
     let enemy_instance_id = CombatInstanceId::from(SAMPLE_COMBAT_INSTANCE_ID);
+    let faction_token_id = FactionTokenId::from(FIRE_GEM);
     let tactic_id = TacticId::from(TACTIC_RETHINK);
 
     let samples = vec![
@@ -414,11 +419,18 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             reward_unit_id: unit_id,
         },
         LegalAction::ForfeitTurn,
+        LegalAction::UseFactionToken {
+            token_id: faction_token_id.clone(),
+        },
+        LegalAction::DiscardFactionTokenForBonus {
+            token_id: faction_token_id,
+            bonus: FactionTokenDiscardBonus::Fame,
+        },
         LegalAction::Undo,
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 79);
+    assert_eq!(unique_tags.len(), 81);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -469,6 +481,7 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::RestCompleted { .. } => "restCompleted",
         GameEvent::SkillUsed { .. } => "skillUsed",
         GameEvent::InteractiveSkillReturned { .. } => "interactiveSkillReturned",
+        GameEvent::FactionTokenDrawn { .. } => "factionTokenDrawn",
         GameEvent::SubsetSelectionStarted { .. } => "subsetSelectionStarted",
         GameEvent::SubsetSelectionConfirmed { .. } => "subsetSelectionConfirmed",
         GameEvent::ActionTaken { .. } => "actionTaken",
@@ -736,6 +749,11 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             player_id: player_id.clone(),
             skill_id,
         },
+        GameEvent::FactionTokenDrawn {
+            player_id: player_id.clone(),
+            token_id: FactionTokenId::from(FIRE_GEM),
+            faction: Faction::Elementalist,
+        },
         GameEvent::SubsetSelectionStarted {
             player_id: player_id.clone(),
             kind: SAMPLE_SUBSET_KIND.to_string(),
@@ -762,7 +780,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 42);
+    assert_eq!(unique_tags.len(), 43);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();

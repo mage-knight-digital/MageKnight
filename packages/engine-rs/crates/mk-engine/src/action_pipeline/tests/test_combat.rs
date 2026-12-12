@@ -5590,6 +5590,7 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
                 defeat: true,
                 ..Default::default()
             },
+            Some(&mut undo),
         )
         .unwrap();
 
@@ -6211,12 +6212,13 @@ fn combat_actions_without_active_combat_return_err() {
 
     assert!(super::combat_actions::apply_auto_damage(&mut state, 0).is_err());
     assert!(super::combat_actions::apply_end_combat_phase(&mut state, 0, &mut undo).is_err());
-    assert!(super::combat_actions::apply_resolve_attack(&mut state, 0).is_err());
+    assert!(super::combat_actions::apply_resolve_attack(&mut state, 0, &mut undo).is_err());
     assert!(super::combat_actions::apply_declare_block(
         &mut state,
         0,
         &CombatInstanceId::from("enemy_0"),
         0,
+        &mut undo,
     )
     .is_err());
     assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).is_err());

@@ -10,7 +10,9 @@ use mk_engine::choice_description::{
     ChoiceResolutionOptionSemantics, MysteriousBoxOptionMode, PendingChoiceOptionSemantics,
 };
 use mk_types::effect::CardEffect;
-use mk_types::enums::{CombatType, Element, ManaColor, ResistanceElement, SidewaysAs};
+use mk_types::enums::{
+    CombatType, Element, FactionTokenDiscardBonus, ManaColor, ResistanceElement, SidewaysAs,
+};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::ShapeshiftTarget;
 use mk_types::pending::{
@@ -240,6 +242,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ForfeitUnitReward => "FORFEIT_UNIT_REWARD",
         LegalAction::DisbandUnitForReward { .. } => "DISBAND_UNIT_FOR_REWARD",
         LegalAction::ForfeitTurn => "FORFEIT_TURN",
+        LegalAction::UseFactionToken { .. } => "USE_FACTION_TOKEN",
+        LegalAction::DiscardFactionTokenForBonus { .. } => "DISCARD_FACTION_TOKEN_FOR_BONUS",
         LegalAction::Undo => "UNDO",
     };
     ACTION_TYPE_VOCAB.encode(type_str)
@@ -704,7 +708,15 @@ fn populate_action_features(
         | LegalAction::ForfeitUnitReward
         | LegalAction::DisbandUnitForReward { .. }
         | LegalAction::ForfeitTurn
+        | LegalAction::UseFactionToken { .. }
         | LegalAction::Undo => {}
+        LegalAction::DiscardFactionTokenForBonus { bonus, .. } => {
+            let amount = match bonus {
+                FactionTokenDiscardBonus::Fame => 1.0,
+                FactionTokenDiscardBonus::Influence => 3.0,
+            };
+            scalars[SLOT_AMOUNT] = scale(amount, 10.0);
+        }
     }
 }
 
@@ -1343,9 +1355,12 @@ mod tests {
     #[test]
     fn derived_action_types_match_action_type_vocab_exactly() {
         use std::collections::BTreeSet;
-        use mk_types::enums::{GladeWoundChoice, Terrain};
+        use mk_data::faction_tokens::FIRE_GEM;
+        use mk_types::enums::{FactionTokenDiscardBonus, GladeWoundChoice, Terrain};
         use mk_types::hex::HexCoord;
-        use mk_types::ids::{CombatInstanceId, SkillId, TacticId, UnitId, UnitInstanceId};
+        use mk_types::ids::{
+            CombatInstanceId, FactionTokenId, SkillId, TacticId, UnitId, UnitInstanceId,
+        };
         use mk_types::legal_action::{CardEndTurnDecision, TacticDecisionData};
         use mk_types::modifier::CombatValueType;
 
@@ -1439,6 +1454,11 @@ mod tests {
             LegalAction::ForfeitUnitReward,
             LegalAction::DisbandUnitForReward { unit_instance_id: unit_inst, reward_unit_id: unit },
             LegalAction::ForfeitTurn,
+            LegalAction::UseFactionToken { token_id: FactionTokenId::from(FIRE_GEM) },
+            LegalAction::DiscardFactionTokenForBonus {
+                token_id: FactionTokenId::from(FIRE_GEM),
+                bonus: FactionTokenDiscardBonus::Fame,
+            },
             LegalAction::Undo,
         ];
 

@@ -137,7 +137,9 @@ impl UndoPolicy {
             | LegalAction::PayHeroesAssaultInfluence
             | LegalAction::PayThugsDamageInfluence { .. }
             | LegalAction::ResolveHexCostReduction { .. }
-            | LegalAction::ResolveTerrainCostReduction { .. } => Self::Save,
+            | LegalAction::ResolveTerrainCostReduction { .. }
+            | LegalAction::UseFactionToken { .. }
+            | LegalAction::DiscardFactionTokenForBonus { .. } => Self::Save,
 
             // Unconditionally irreversible actions (RNG, hidden draws, offer/pool changes,
             // turn boundaries, or cross-player settlement).

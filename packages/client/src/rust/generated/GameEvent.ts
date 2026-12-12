@@ -5,6 +5,8 @@ import type { CardPlayMode } from "./CardPlayMode";
 import type { CombatPhase } from "./CombatPhase";
 import type { CombatType } from "./CombatType";
 import type { EnemyId } from "./EnemyId";
+import type { Faction } from "./Faction";
+import type { FactionTokenId } from "./FactionTokenId";
 import type { Hero } from "./Hero";
 import type { HexCoord } from "./HexCoord";
 import type { PlayerId } from "./PlayerId";
@@ -88,7 +90,7 @@ target_unit_id?: UnitId, wounds: number, unit_destroyed?: boolean, poison?: bool
 /**
  * Human-readable description of the skill's effect.
  */
-effect_description?: string, } | { "type": "interactiveSkillReturned", player_id: PlayerId, skill_id: SkillId, } | { "type": "subsetSelectionStarted", player_id: PlayerId, kind: string, } | { "type": "subsetSelectionConfirmed", player_id: PlayerId, kind: string, count: number, } | { "type": "actionTaken", player_id: PlayerId, action_type: string, 
+effect_description?: string, } | { "type": "interactiveSkillReturned", player_id: PlayerId, skill_id: SkillId, } | { "type": "factionTokenDrawn", player_id: PlayerId, token_id: FactionTokenId, faction: Faction, } | { "type": "subsetSelectionStarted", player_id: PlayerId, kind: string, } | { "type": "subsetSelectionConfirmed", player_id: PlayerId, kind: string, count: number, } | { "type": "actionTaken", player_id: PlayerId, action_type: string, 
 /**
  * Human-readable detail about the action (e.g. terrain type, hex coord, color).
  */

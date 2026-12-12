@@ -4,7 +4,7 @@
 //! comes from (e.g., "normal.move", "combat.play_card.basic", "pending_choice.gain_attack").
 
 use mk_types::effect::CardEffect;
-use mk_types::enums::SidewaysAs;
+use mk_types::enums::{FactionTokenDiscardBonus, SidewaysAs};
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
@@ -184,6 +184,15 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::DisbandUnitForReward { .. } => "unit_reward.disband",
         LegalAction::BeginInteraction => "normal.site.begin_interaction",
         LegalAction::BeginPeacefulMomentHealing => "normal.begin_peaceful_moment_healing",
+
+        // === Faction tokens ===
+        LegalAction::UseFactionToken { .. } => {
+            if in_combat { "combat.faction_tokens.activate" } else { "normal.faction_tokens.activate" }
+        }
+        LegalAction::DiscardFactionTokenForBonus { bonus, .. } => match bonus {
+            FactionTokenDiscardBonus::Fame => "normal.faction_tokens.discard_fame",
+            FactionTokenDiscardBonus::Influence => "normal.faction_tokens.discard_influence",
+        },
     }
 }
 
@@ -600,7 +609,33 @@ mod tests {
                     skill_id: skill_id.clone(),
                 },
             );
+            add(
+                base_state(in_combat),
+                LegalAction::UseFactionToken {
+                    token_id: mk_types::ids::FactionTokenId::from(
+                        mk_data::faction_tokens::FIRE_GEM,
+                    ),
+                },
+            );
         }
+        add(
+            base_state(false),
+            LegalAction::DiscardFactionTokenForBonus {
+                token_id: mk_types::ids::FactionTokenId::from(
+                    mk_data::faction_tokens::FIRE_GEM,
+                ),
+                bonus: FactionTokenDiscardBonus::Fame,
+            },
+        );
+        add(
+            base_state(false),
+            LegalAction::DiscardFactionTokenForBonus {
+                token_id: mk_types::ids::FactionTokenId::from(
+                    mk_data::faction_tokens::FIRE_GEM,
+                ),
+                bonus: FactionTokenDiscardBonus::Influence,
+            },
+        );
 
         // Subset selection branches
         for kind in [

@@ -1159,6 +1159,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::DisbandUnitForReward { unit_instance_id, reward_unit_id } => {
             format!("Disband {} to take {}", unit_instance_id.as_str(), reward_unit_id.as_str())
         }
+        LegalAction::UseFactionToken { token_id } => {
+            format!("Use faction token {}", token_id.as_str())
+        }
+        LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
+            format!("Discard faction token {} for {:?}", token_id.as_str(), bonus)
+        }
     }
 }
 

@@ -520,6 +520,7 @@ fn action_priority(action: &LegalAction) -> u32 {
         LegalAction::PlayCardSideways { .. } => 2,
         // Unit abilities (may generate influence)
         LegalAction::ActivateUnit { .. } => 3,
+        LegalAction::DiscardFactionTokenForBonus { .. } => 3,
         // Commerce purchases
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
@@ -566,6 +567,7 @@ fn action_weight(action: &LegalAction) -> u32 {
         LegalAction::PlayCardSideways { .. } => 8,
         LegalAction::ActivateUnit { .. } => 8,
         LegalAction::UseSkill { .. } => 8,
+        LegalAction::DiscardFactionTokenForBonus { .. } => 8,
         // Choices
         LegalAction::ResolveChoice { .. } => 10,
         LegalAction::SubsetSelect { .. } => 10,

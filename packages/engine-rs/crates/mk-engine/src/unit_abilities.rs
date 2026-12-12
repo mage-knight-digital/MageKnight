@@ -256,6 +256,7 @@ pub(crate) fn execute_unit_ability(
                 player_idx,
                 unit_instance_id,
                 template,
+                undo_stack,
             )?;
         }
         UnitAbility::CoordinatedFire {
@@ -516,6 +517,7 @@ fn apply_select_combat_enemy_activation(
     player_idx: usize,
     unit_instance_id: &UnitInstanceId,
     template: mk_types::pending::SelectEnemyTemplate,
+    undo_stack: Option<&mut UndoStack>,
 ) -> Result<(), ApplyError> {
     let combat = state
         .combat
@@ -532,7 +534,14 @@ fn apply_select_combat_enemy_activation(
         1 => {
             // Auto-resolve with the single eligible enemy
             let uid_opt = Some(unit_instance_id.clone());
-            apply_select_enemy_effects(state, player_idx, &uid_opt, &eligible_ids[0], &template)?;
+            apply_select_enemy_effects(
+                state,
+                player_idx,
+                &uid_opt,
+                &eligible_ids[0],
+                &template,
+                undo_stack,
+            )?;
         }
         _ => {
             // Multiple eligible — create pending

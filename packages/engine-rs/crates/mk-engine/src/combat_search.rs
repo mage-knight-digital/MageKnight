@@ -1940,6 +1940,7 @@ fn build_combat_transposition_key(
         offers,
         enemy_tokens,
         ruins_tokens: _,
+        faction_tokens: _,
         decks,
         active_modifiers,
         rng,
@@ -1975,6 +1976,8 @@ fn build_combat_transposition_key(
         remaining_hero_skills,
         master_of_chaos_state,
         kept_enemy_tokens,
+        faction_tokens,
+        used_faction_tokens_this_turn,
         crystals,
         spent_crystals_this_turn,
         selected_tactic,
@@ -2170,6 +2173,23 @@ fn build_combat_transposition_key(
     );
 
     enc.write_crystals(*crystals);
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *faction_tokens == rp.faction_tokens),
+        |e| {
+            let mut sorted_tokens: Vec<_> = faction_tokens.iter().collect();
+            sorted_tokens.sort_by(|a, b| {
+                a.token_id
+                    .cmp(&b.token_id)
+                    .then(a.acquired_this_turn.cmp(&b.acquired_this_turn))
+            });
+            e.write_slice(&sorted_tokens, |e, t| {
+                e.write_str(t.token_id.as_str());
+                e.write_bool(t.acquired_this_turn);
+            });
+        },
+    );
+    let sorted_used_faction_tokens = sorted_clone(used_faction_tokens_this_turn);
+    enc.write_slice(&sorted_used_faction_tokens, |e, id| e.write_str(id.as_str()));
     enc.write_crystals(*spent_crystals_this_turn);
     enc.write_if_changed(
         root_player.is_some_and(|rp| *selected_tactic == rp.selected_tactic),

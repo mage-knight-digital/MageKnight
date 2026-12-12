@@ -41,6 +41,7 @@ pub(super) fn apply_declare_block(
     player_idx: usize,
     enemy_instance_id: &CombatInstanceId,
     attack_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
 
@@ -100,7 +101,7 @@ pub(super) fn apply_declare_block(
             enemy.is_blocked = enemy.attacks_blocked.iter().all(|&blocked| blocked);
         }
 
-        apply_burning_shield_on_block(state, player_idx, enemy_instance_id)?;
+        apply_burning_shield_on_block(state, player_idx, enemy_instance_id, undo_stack)?;
         let excess = block_result.effective_block.saturating_sub(attack.damage);
         apply_shield_bash_on_block(state, player_idx, enemy_instance_id, excess);
     }
@@ -144,6 +145,7 @@ pub(super) fn apply_burning_shield_on_block(
     state: &mut GameState,
     player_idx: usize,
     blocked_enemy_id: &CombatInstanceId,
+    undo_stack: &mut UndoStack,
 ) -> Result<(), ApplyError> {
     use mk_types::modifier::{BurningShieldMode, ModifierEffect};
 
@@ -216,7 +218,10 @@ pub(super) fn apply_burning_shield_on_block(
                 }
             };
             if let Some(enemy_idx) = destroy_idx {
-                crate::combat::settle_defeated_enemies(state, player_idx, &[enemy_idx])?;
+                let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &[enemy_idx])?;
+                if settlement.faction_tokens_drawn > 0 {
+                    undo_stack.set_checkpoint();
+                }
             }
         }
     }
@@ -332,6 +337,7 @@ fn apply_shield_bash_on_block(
 pub(super) fn apply_resolve_attack(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let combat = state
         .combat
@@ -381,6 +387,9 @@ pub(super) fn apply_resolve_attack(
         let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
         let settlement =
             crate::combat::settle_defeated_enemies(state, player_idx, &target_indices)?;
+        if settlement.faction_tokens_drawn > 0 {
+            undo_stack.set_checkpoint();
+        }
         if in_ranged_siege && settlement.non_summoned_count > 0 {
             combat_mut(state, "ResolveAttack")?.ranged_siege_defeats +=
                 settlement.non_summoned_count;
@@ -860,7 +869,10 @@ pub(super) fn apply_end_combat_phase(
                 indices
             };
             if !defeat_indices.is_empty() {
-                crate::combat::settle_defeated_enemies(state, player_idx, &defeat_indices)?;
+                let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &defeat_indices)?;
+                if settlement.faction_tokens_drawn > 0 {
+                    undo_stack.set_checkpoint();
+                }
             }
 
             // Clear block accumulator

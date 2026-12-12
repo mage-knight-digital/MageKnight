@@ -29,6 +29,7 @@ docs/
 - `reference/tactics.md` - Tactic cards
 - `reference/units.md` - Unit cards
 - `reference/enemy-abilities.md` - Enemy abilities
+- `reference/faction-tokens.md` - Shades of Tezla faction token lifecycle & enemy factions
 - `reference/sites.md` - Sites and interactions
 
 ### Design

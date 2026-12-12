@@ -21,6 +21,7 @@ pub(crate) mod cards;
 pub mod combat;
 mod cooperative;
 pub(crate) mod explore;
+mod faction_tokens;
 mod movement;
 mod pending;
 mod returnable_skills;
@@ -138,6 +139,7 @@ pub fn enumerate_legal_actions_with_undo(
         if player_idx == assignee {
             enumerate_damage_assignments(state, player_idx, &mut actions);
             enumerate_thugs_damage_payment(state, player_idx, &mut actions);
+            faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
             if is_active_player(state, player_idx) && undo.can_undo() {
                 actions.push(LegalAction::Undo);
             }
@@ -193,6 +195,7 @@ pub fn enumerate_legal_actions_with_undo(
             // AssignDamage phase: enumerate per-attack assignment options
             enumerate_damage_assignments(state, player_idx, &mut actions);
             enumerate_thugs_damage_payment(state, player_idx, &mut actions);
+            faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
             if crate::combat_resolution::unassigned_attacks(
                 combat, &state.players[player_idx].id, &state.active_modifiers,
             ).next().is_none() {
@@ -206,6 +209,7 @@ pub fn enumerate_legal_actions_with_undo(
             enumerate_unit_activations(state, player_idx, &mut actions);
             enumerate_skill_activations(state, player_idx, &mut actions);
             enumerate_returnable_skills(state, player_idx, &mut actions);
+            faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
             // Block/Attack declarations (categories 5-6).
             enumerate_block_declarations(state, player_idx, &mut actions);
             enumerate_block_boost(state, player_idx, &mut actions);
@@ -280,6 +284,7 @@ pub fn enumerate_legal_actions_with_undo(
         && state.combat.is_none()
     {
         skills::enumerate_card_drawing_skills(state, player_idx, &mut actions);
+        faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
         enumerate_turn_options(state, player_idx, undo, &mut actions);
         return LegalActionSet {
             epoch,
@@ -294,6 +299,7 @@ pub fn enumerate_legal_actions_with_undo(
     enumerate_healing_pool_actions(state, player_idx, &mut actions);
     enumerate_skill_activations(state, player_idx, &mut actions);
     enumerate_returnable_skills(state, player_idx, &mut actions);
+    faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
     enumerate_moves(state, player_idx, &mut actions);
     enumerate_explores(state, player_idx, &mut actions);
     enumerate_challenges(state, player_idx, &mut actions);

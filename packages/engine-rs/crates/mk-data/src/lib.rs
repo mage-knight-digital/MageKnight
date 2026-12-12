@@ -7,6 +7,7 @@ pub mod cards;
 pub mod city_garrison;
 pub mod enemies;
 pub mod enemy_piles;
+pub mod faction_tokens;
 pub mod heroes;
 pub mod levels;
 pub mod offers;

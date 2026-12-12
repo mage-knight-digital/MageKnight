@@ -429,6 +429,12 @@ pub struct PlayerState {
     // Puppet Master
     pub kept_enemy_tokens: ArrayVec<KeptEnemyToken, MAX_KEPT_ENEMIES>,
 
+    // Faction Tokens (Shades of Tezla)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faction_tokens: Vec<OwnedFactionToken>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_faction_tokens_this_turn: Vec<FactionTokenId>,
+
     // Crystals
     pub crystals: Crystals,
     pub spent_crystals_this_turn: Crystals,
@@ -858,6 +864,37 @@ pub struct RuinsTokenPiles {
     pub discard: Vec<RuinsTokenId>,
 }
 
+/// Faction token piles (draw + discard per Shades of Tezla faction).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactionTokenPiles {
+    #[serde(default)]
+    pub elementalist_draw: Vec<FactionTokenId>,
+    #[serde(default)]
+    pub elementalist_discard: Vec<FactionTokenId>,
+    #[serde(default)]
+    pub dark_crusaders_draw: Vec<FactionTokenId>,
+    #[serde(default)]
+    pub dark_crusaders_discard: Vec<FactionTokenId>,
+}
+
+impl FactionTokenPiles {
+    /// Returns `true` when all draw and discard piles for both factions are empty.
+    pub fn is_empty(&self) -> bool {
+        self.elementalist_draw.is_empty()
+            && self.elementalist_discard.is_empty()
+            && self.dark_crusaders_draw.is_empty()
+            && self.dark_crusaders_discard.is_empty()
+    }
+}
+
+/// A faction token held face-up in a player's play area.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OwnedFactionToken {
+    pub token_id: FactionTokenId,
+    /// Tokens drawn during combat cannot be used until the player's next turn.
+    pub acquired_this_turn: bool,
+}
+
 /// Game offers (spell/AA/unit/artifact).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GameOffers {
@@ -1110,6 +1147,8 @@ pub struct GameState {
     pub offers: GameOffers,
     pub enemy_tokens: EnemyTokenPiles,
     pub ruins_tokens: RuinsTokenPiles,
+    #[serde(default, skip_serializing_if = "FactionTokenPiles::is_empty")]
+    pub faction_tokens: FactionTokenPiles,
     pub decks: GameDecks,
 
     // City

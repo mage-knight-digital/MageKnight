@@ -96,6 +96,7 @@ pub fn apply_select_enemy_effects_pub(
     unit_instance_id: &Option<mk_types::ids::UnitInstanceId>,
     enemy_instance_id: &str,
     template: &mk_types::pending::SelectEnemyTemplate,
+    undo_stack: Option<&mut crate::undo::UndoStack>,
 ) -> Result<(), ApplyError> {
     apply_select_enemy_effects(
         state,
@@ -103,6 +104,7 @@ pub fn apply_select_enemy_effects_pub(
         unit_instance_id,
         enemy_instance_id,
         template,
+        undo_stack,
     )
 }
 
@@ -113,6 +115,7 @@ pub(crate) fn apply_select_enemy_effects(
     unit_instance_id: &Option<mk_types::ids::UnitInstanceId>,
     enemy_instance_id: &str,
     template: &mk_types::pending::SelectEnemyTemplate,
+    undo_stack: Option<&mut crate::undo::UndoStack>,
 ) -> Result<(), ApplyError> {
     use mk_types::modifier::{
         EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
@@ -337,7 +340,12 @@ pub(crate) fn apply_select_enemy_effects(
             .iter()
             .position(|e| e.instance_id.as_str() == enemy_instance_id);
         if let Some(idx) = enemy_idx {
-            crate::combat::settle_defeated_enemies(state, player_idx, &[idx])?;
+            let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &[idx])?;
+            if settlement.faction_tokens_drawn > 0 {
+                if let Some(undo) = undo_stack {
+                    undo.set_checkpoint();
+                }
+            }
         }
     }
 

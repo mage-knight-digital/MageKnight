@@ -6,10 +6,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::{
-    BasicManaColor, Element, GladeWoundChoice, ManaColor, ManaSourceType, SidewaysAs, Terrain,
+    BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, ManaColor, ManaSourceType,
+    SidewaysAs, Terrain,
 };
 use crate::hex::HexCoord;
-use crate::ids::{CardId, CombatInstanceId, SkillId, TacticId, UnitId, UnitInstanceId};
+use crate::ids::{
+    CardId, CombatInstanceId, FactionTokenId, SkillId, TacticId, UnitId, UnitInstanceId,
+};
 use crate::modifier::CombatValueType;
 
 /// Info about a mana source used to power a card.
@@ -353,6 +356,15 @@ pub enum LegalAction {
     },
     /// Forfeit turn when hand+deck empty and end of round already announced by another player.
     ForfeitTurn,
+    /// Activate a face-up faction token in the player's play area.
+    UseFactionToken {
+        token_id: FactionTokenId,
+    },
+    /// Discard a face-up faction token while interacting for +1 Fame or +3 Influence.
+    DiscardFactionTokenForBonus {
+        token_id: FactionTokenId,
+        bonus: FactionTokenDiscardBonus,
+    },
     Undo,
 }
 

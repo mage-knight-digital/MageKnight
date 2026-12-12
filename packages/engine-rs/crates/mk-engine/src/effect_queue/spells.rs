@@ -550,6 +550,7 @@ pub(super) fn resolve_select_combat_enemy(
     state: &mut GameState,
     player_idx: usize,
     template: &mk_types::pending::SelectEnemyTemplate,
+    undo: &mut Option<&mut crate::undo::UndoStack>,
 ) -> ResolveResult {
     let combat = match state.combat.as_ref() {
         Some(c) => c,
@@ -568,8 +569,15 @@ pub(super) fn resolve_select_combat_enemy(
             // Auto-resolve with the single eligible enemy
             let uid: Option<mk_types::ids::UnitInstanceId> = None;
             if crate::select_enemy::apply_select_enemy_effects(
-                state, player_idx, &uid, &eligible_ids[0], template,
-            ).is_err() {
+                state,
+                player_idx,
+                &uid,
+                &eligible_ids[0],
+                template,
+                undo.as_deref_mut(),
+            )
+            .is_err()
+            {
                 return ResolveResult::Skipped;
             }
             ResolveResult::Applied

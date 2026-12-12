@@ -853,6 +853,12 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
     player.skill_cooldowns.active_until_next_turn.clear();
     player.skill_cooldowns.used_this_turn.clear();
 
+    // Faction tokens: reset per-turn same-name cooldown and unlock newly acquired tokens.
+    player.used_faction_tokens_this_turn.clear();
+    for token in &mut player.faction_tokens {
+        token.acquired_this_turn = false;
+    }
+
     player.mysterious_box_state = None;
     player.end_turn_step = EndTurnStage::Start;
     player.scheduled_card_effects.clear();

@@ -167,7 +167,7 @@ pub(super) fn resolve_one(
 
         // === Combat targeting ===
         CardEffect::SelectCombatEnemy { template } => {
-            resolve_select_combat_enemy(state, player_idx, template)
+            resolve_select_combat_enemy(state, player_idx, template, undo)
         }
 
         // === Healing spells ===

@@ -198,7 +198,13 @@ fn dispatch_action(
         LegalAction::DeclareBlock {
             enemy_instance_id,
             attack_index,
-        } => combat_actions::apply_declare_block(state, player_idx, enemy_instance_id, *attack_index),
+        } => combat_actions::apply_declare_block(
+            state,
+            player_idx,
+            enemy_instance_id,
+            *attack_index,
+            undo_stack,
+        ),
         LegalAction::ResolveChoice { choice_index } => {
             choices::apply_resolve_choice(state, player_idx, *choice_index, undo_stack)
         }
@@ -309,7 +315,9 @@ fn dispatch_action(
         LegalAction::CompleteRest { discard_hand_index } => {
             turn_flow::apply_complete_rest(state, player_idx, *discard_hand_index)
         }
-        LegalAction::ResolveAttack => combat_actions::apply_resolve_attack(state, player_idx),
+        LegalAction::ResolveAttack => {
+            combat_actions::apply_resolve_attack(state, player_idx, undo_stack)
+        }
         LegalAction::EndCombatPhase => {
             combat_actions::apply_end_combat_phase(state, player_idx, undo_stack)
         }
@@ -325,6 +333,14 @@ fn dispatch_action(
         LegalAction::SubsetConfirm => tactics::apply_subset_confirm(state, player_idx, undo_stack),
         LegalAction::AnnounceEndOfRound => turn_flow::apply_announce_end_of_round(state, player_idx),
         LegalAction::ForfeitTurn => turn_flow::apply_forfeit_turn(state, player_idx),
+        LegalAction::UseFactionToken { token_id } => {
+            crate::faction_tokens::apply_use_faction_token(state, player_idx, token_id)
+        }
+        LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
+            crate::faction_tokens::apply_discard_faction_token_for_bonus(
+                state, player_idx, token_id, *bonus,
+            )
+        }
         LegalAction::Undo => unreachable!("LegalAction::Undo handled via UndoPolicy::Restore"),
         LegalAction::ResolveSourceOpeningReroll { reroll } => {
             skills_interactive::apply_resolve_source_opening_reroll(state, player_idx, *reroll)

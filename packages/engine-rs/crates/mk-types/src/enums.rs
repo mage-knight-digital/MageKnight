@@ -325,6 +325,18 @@ pub enum Hero {
 }
 
 // =============================================================================
+// Faction (Shades of Tezla)
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Faction {
+    Elementalist,
+    DarkCrusaders,
+}
+
+// =============================================================================
 // Enemy Color
 // =============================================================================
 
@@ -609,6 +621,18 @@ pub enum GladeWoundChoice {
     Hand,
     Discard,
     Skip,
+}
+
+// =============================================================================
+// Faction Token Discard Bonus
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum FactionTokenDiscardBonus {
+    Fame,
+    Influence,
 }
 
 // =============================================================================
