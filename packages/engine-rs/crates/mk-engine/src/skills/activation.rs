@@ -697,6 +697,36 @@ pub(crate) fn push_skill_modifier(
     );
 }
 
+/// Push a Combat-duration `OneEnemy` `EnemyStat::Attack` modifier sourced from a skill
+/// (shared by Curse and Nature's Vengeance).
+pub(crate) fn push_enemy_attack_modifier(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    amount: i32,
+    attack_index: Option<u32>,
+) {
+    push_skill_modifier(
+        state,
+        player_idx,
+        skill_id,
+        mk_types::modifier::ModifierDuration::Combat,
+        mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: enemy_instance_id.to_string(),
+        },
+        mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Attack,
+            amount,
+            minimum: 0,
+            attack_index,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+    );
+}
+
 
 pub(crate) fn apply_power_of_pain(
     state: &mut GameState,

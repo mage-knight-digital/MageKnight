@@ -1280,34 +1280,6 @@ pub(crate) fn apply_curse(
 }
 
 
-fn push_curse_attack_modifier(
-    state: &mut GameState,
-    player_idx: usize,
-    skill_id: &SkillId,
-    enemy_instance_id: &str,
-    attack_index: Option<u32>,
-) {
-    skills::push_skill_modifier(
-        state,
-        player_idx,
-        skill_id,
-        mk_types::modifier::ModifierDuration::Combat,
-        mk_types::modifier::ModifierScope::OneEnemy {
-            enemy_id: enemy_instance_id.to_string(),
-        },
-        mk_types::modifier::ModifierEffect::EnemyStat {
-            stat: mk_types::modifier::EnemyStat::Attack,
-            amount: -(CURSE_ATTACK_REDUCTION as i32),
-            minimum: 0,
-            attack_index,
-            per_resistance: false,
-            fortified_amount: None,
-            exclude_resistance: None,
-        },
-    );
-}
-
-
 /// Set up the mode choice for Curse (Attack -1 or Armor -1).
 pub(crate) fn setup_curse_mode(
     state: &mut GameState,
@@ -1342,7 +1314,14 @@ pub(crate) fn setup_curse_mode(
 
     if option_count == 1 && !has_multi_attack {
         // Only Attack -1, single attack → auto-apply
-        push_curse_attack_modifier(state, player_idx, skill_id, enemy_instance_id, None);
+        skills::push_enemy_attack_modifier(
+            state,
+            player_idx,
+            skill_id,
+            enemy_instance_id,
+            -(CURSE_ATTACK_REDUCTION as i32),
+            None,
+        );
     } else {
         super::set_skill_placeholder_choice(
             state,
@@ -1400,7 +1379,14 @@ pub(crate) fn execute_curse_mode(
             );
         } else {
             // Single attack: apply directly
-            push_curse_attack_modifier(state, player_idx, skill_id, enemy_instance_id, None);
+            skills::push_enemy_attack_modifier(
+                state,
+                player_idx,
+                skill_id,
+                enemy_instance_id,
+                -(CURSE_ATTACK_REDUCTION as i32),
+                None,
+            );
         }
     } else {
         // Armor -1 (choice_index == 1)
@@ -1434,11 +1420,12 @@ pub(crate) fn execute_curse_attack_index(
     enemy_instance_id: &str,
     choice_index: usize,
 ) {
-    push_curse_attack_modifier(
+    skills::push_enemy_attack_modifier(
         state,
         player_idx,
         skill_id,
         enemy_instance_id,
+        -(CURSE_ATTACK_REDUCTION as i32),
         Some(choice_index as u32),
     );
 }
