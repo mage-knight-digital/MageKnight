@@ -75,6 +75,7 @@ export function MusterStep({
               onClear: heroId
                 ? () => {
                     pointAway();
+                    setFocusedHeroId(null);
                     onClearSeat(index);
                   }
                 : undefined,

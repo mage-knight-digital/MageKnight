@@ -238,7 +238,6 @@ describe("creating an online room", () => {
 });
 
 describe("hotseat party step", () => {
-
   it("lets the last player switch hero once every seat is filled", () => {
     const { dom, click, launched } = mountPartyStep();
     try {
@@ -279,6 +278,20 @@ describe("hotseat party step", () => {
       expect(introduced()).toBe("Goldyx");
       act(() => button("Player 1").blur());
       expect(introduced()).toBe("Tovak");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("keeps the keyboard on a seat after clearing it", () => {
+    const { dom, button, click } = mountPartyStep();
+    try {
+      click("Goldyx");
+      click("Tovak");
+      act(() => button("Clear Player 1's hero").focus());
+      click("Clear Player 1's hero");
+      expect(document.activeElement?.textContent).toStartWith("Player 1");
+      expect(dom.query("h1")?.textContent).toBe("Arythea");
     } finally {
       dom.unmount();
     }

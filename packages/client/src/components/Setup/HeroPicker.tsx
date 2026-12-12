@@ -80,7 +80,11 @@ export function SeatList({ seats, onPointAway, onBlur }: SeatListProps) {
                 type="button"
                 className="setup-button setup-button--ghost setup-party__clear"
                 aria-label={`Clear ${name}'s hero`}
-                onClick={onClear}
+                onClick={(event) => {
+                  // This button goes away with the hero, so hand its focus to the seat.
+                  event.currentTarget.parentElement?.querySelector("button")?.focus();
+                  onClear();
+                }}
               >
                 Clear
               </button>
