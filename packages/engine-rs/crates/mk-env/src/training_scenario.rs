@@ -4,6 +4,7 @@
 //! `FullGame` is identical to the normal game; other variants create
 //! focused sub-problems (e.g. combat drills) that are easier to learn.
 
+use mk_data::cards::CARD_MARCH;
 use mk_engine::action_pipeline::push_passive_skill_modifiers;
 use mk_engine::combat::{execute_enter_combat, EnterCombatOptions};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
@@ -89,6 +90,47 @@ pub enum TrainingScenario {
     },
 }
 
+/// Named drills the game client can launch.
+pub const PRESET_EXPLORATION: &str = "exploration";
+pub const PRESET_EXPLORATION_TINY: &str = "exploration_tiny";
+pub const PRESET_RECON_EXPLORE: &str = "recon_explore";
+pub const ALL_PRESET_IDS: &[&str] = &[
+    PRESET_EXPLORATION,
+    PRESET_EXPLORATION_TINY,
+    PRESET_RECON_EXPLORE,
+];
+
+impl TrainingScenario {
+    /// Look up a named drill.
+    pub fn preset(id: &str) -> Option<Self> {
+        match id {
+            PRESET_EXPLORATION => Some(Self::ExplorationDrill {
+                countryside_count: Some(4),
+                core_tile_count: None,
+                hand_override: None,
+                extra_cards: None,
+                starting_move_points: None,
+            }),
+            PRESET_EXPLORATION_TINY => Some(Self::ExplorationDrill {
+                countryside_count: Some(2),
+                core_tile_count: None,
+                hand_override: None,
+                extra_cards: None,
+                starting_move_points: None,
+            }),
+            // First Recon layout (8 countryside + 2 core + 1 city), no enemies,
+            // march deck for unlimited movement, 1000 starting move points.
+            PRESET_RECON_EXPLORE => Some(Self::ExplorationDrill {
+                countryside_count: Some(8),
+                core_tile_count: Some(2),
+                hand_override: Some(vec![CARD_MARCH.into(); 5]),
+                extra_cards: Some(vec![CARD_MARCH.into(); 20]),
+                starting_move_points: Some(1000),
+            }),
+            _ => None,
+        }
+    }
+}
 
 // =============================================================================
 // Setup result
@@ -736,6 +778,20 @@ mod tests {
     // =========================================================================
     // ExplorationDrill tests
     // =========================================================================
+
+    #[test]
+    fn every_preset_id_names_an_exploration_drill() {
+        for id in ALL_PRESET_IDS {
+            assert!(
+                matches!(
+                    TrainingScenario::preset(id),
+                    Some(TrainingScenario::ExplorationDrill { .. })
+                ),
+                "{id}"
+            );
+        }
+        assert!(TrainingScenario::preset("no_such_drill").is_none());
+    }
 
     #[test]
     fn exploration_drill_produces_valid_state() {

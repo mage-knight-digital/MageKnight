@@ -12,7 +12,7 @@ import {
 } from "@mage-knight/shared";
 import { MarchReview } from "../src/components/Setup/MarchReview";
 import { MusterStep } from "../src/components/Setup/MusterStep";
-import { SETUP_SCENARIOS } from "../src/components/Setup/SetupScreen";
+import { SETUP_SCENARIOS, getSetupScenarioMap } from "../src/components/Setup/SetupScreen";
 import { openingSentences } from "../src/components/Setup/heroMeta";
 import { layOutHeroTile } from "../src/components/Setup/heroTileLayout";
 
@@ -119,7 +119,7 @@ describe("march step", () => {
       <MarchReview
         scenario={scenario}
         seats={[HERO_ARYTHEA, HERO_KRANG]}
-        mapTiles={scenario.mapTiles[2]}
+        mapTiles={getSetupScenarioMap(scenario.key, 2)}
         enabledExpansions={[EXPANSION_KRANG]}
         isLaunchable
         onBack={ignore}

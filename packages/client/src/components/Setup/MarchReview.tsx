@@ -8,14 +8,14 @@
 import type { ExpansionId, HeroId } from "@mage-knight/shared";
 import { EXPANSION_DISPLAY_NAMES } from "@mage-knight/shared";
 import { HeroHexFace, HeroTile } from "./HeroTile";
+import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
-import type { ScenarioMapTiles } from "./scenarioMap";
 import type { SetupScenarioOption } from "./SetupScreen";
 
 interface MarchReviewProps {
   readonly scenario: SetupScenarioOption;
   readonly seats: readonly (HeroId | null)[];
-  readonly mapTiles: ScenarioMapTiles | undefined;
+  readonly mapTiles: readonly ScenarioMapTile[] | undefined;
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly isLaunchable: boolean;
   readonly onBack: () => void;

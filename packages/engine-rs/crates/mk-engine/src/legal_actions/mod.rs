@@ -20,7 +20,7 @@
 pub(crate) mod cards;
 pub mod combat;
 mod cooperative;
-mod explore;
+pub(crate) mod explore;
 mod movement;
 mod pending;
 mod returnable_skills;

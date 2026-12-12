@@ -9,8 +9,8 @@
 
 import type { ExpansionId } from "@mage-knight/shared";
 import { ALL_EXPANSIONS, EXPANSION_DISPLAY_NAMES } from "@mage-knight/shared";
+import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
-import type { ScenarioMapTiles } from "./scenarioMap";
 import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
 interface AdventureStepProps {
@@ -19,7 +19,7 @@ interface AdventureStepProps {
   readonly selectedScenarioKey: SetupScenarioKey;
   readonly scenario: SetupScenarioOption;
   readonly playerCount: number;
-  readonly mapTiles?: ScenarioMapTiles;
+  readonly mapTiles?: readonly ScenarioMapTile[];
   readonly isLaunchable: boolean;
   readonly nextLabel?: string;
   readonly enabledExpansions?: readonly ExpansionId[];

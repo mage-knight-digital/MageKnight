@@ -42,7 +42,7 @@ import {
 import { AdventureStep } from "./AdventureStep";
 import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
-import { MAP_LAYOUT_OPEN, MAP_LAYOUT_WEDGE, type ScenarioMapTiles } from "./scenarioMap";
+import { SCENARIO_MAPS, type ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import "./SetupScreen.css";
 
 const SETUP_MAX_PLAYERS = 4;
@@ -86,9 +86,13 @@ type SetupScenarioCategory =
 
 type SetupPlayerCount = 1 | 2 | 3 | 4;
 
+/** Scenarios and drills the engine can set up. */
+type EngineScenarioId = keyof typeof SCENARIO_MAPS;
+
 export interface SetupScenarioLaunchConfig {
-  readonly scenarioId: GameConfig["scenarioId"];
-  readonly serverScenario?: string;
+  readonly scenarioId: GameConfig["scenarioId"] & EngineScenarioId;
+  /** A drill the server sets up in place of the scenario's own rules. */
+  readonly serverScenario?: EngineScenarioId;
 }
 
 /** Player-facing grouping label for each category, shown in the adventure rail. */
@@ -113,8 +117,6 @@ export interface SetupScenarioOption {
   readonly rounds: string;
   readonly tableLength: string;
   readonly objective: string;
-  /** Tiles dealt per player count; mirrors mk-data `scenarios.rs` and the mk-server drill presets. */
-  readonly mapTiles: Partial<Record<SetupPlayerCount, ScenarioMapTiles>>;
 }
 
 /**
@@ -135,9 +137,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "4 rounds",
     tableLength: "About 45 minutes",
     objective: "Reveal a city",
-    mapTiles: {
-      1: { layout: MAP_LAYOUT_WEDGE, countryside: 8, core: 2, cities: 1 },
-    },
   },
   {
     key: SETUP_SCENARIO_SOLO_CONQUEST,
@@ -152,9 +151,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "6 rounds",
     tableLength: "About 2 hours",
     objective: "Conquer every city",
-    mapTiles: {
-      1: { layout: MAP_LAYOUT_WEDGE, countryside: 7, core: 2, cities: 2 },
-    },
   },
   {
     key: SETUP_SCENARIO_FULL_CONQUEST,
@@ -173,11 +169,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "6 rounds",
     tableLength: "2 to 3 hours",
     objective: "Conquer every city",
-    mapTiles: {
-      2: { layout: MAP_LAYOUT_WEDGE, countryside: 8, core: 1, cities: 2 },
-      3: { layout: MAP_LAYOUT_WEDGE, countryside: 9, core: 2, cities: 3 },
-      4: { layout: MAP_LAYOUT_OPEN, countryside: 11, core: 3, cities: 4 },
-    },
   },
   {
     key: SETUP_SCENARIO_BLITZ_CONQUEST,
@@ -196,11 +187,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "4 rounds",
     tableLength: "60 to 90 minutes",
     objective: "First to conquer",
-    mapTiles: {
-      2: { layout: MAP_LAYOUT_WEDGE, countryside: 6, core: 1, cities: 2 },
-      3: { layout: MAP_LAYOUT_WEDGE, countryside: 7, core: 2, cities: 3 },
-      4: { layout: MAP_LAYOUT_OPEN, countryside: 9, core: 3, cities: 4 },
-    },
   },
   {
     key: SETUP_SCENARIO_RECON_EXPLORE,
@@ -218,9 +204,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "Open drill",
     tableLength: "About 20 minutes",
     objective: "Reach the city",
-    mapTiles: {
-      1: { layout: MAP_LAYOUT_WEDGE, countryside: 8, core: 2, cities: 1 },
-    },
   },
   {
     key: SETUP_SCENARIO_EXPLORATION,
@@ -238,9 +221,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "Short drill",
     tableLength: "About 12 minutes",
     objective: "Reveal a city",
-    mapTiles: {
-      1: { layout: MAP_LAYOUT_WEDGE, countryside: 4, core: 0, cities: 1 },
-    },
   },
   {
     key: SETUP_SCENARIO_EXPLORATION_TINY,
@@ -258,9 +238,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "Tiny drill",
     tableLength: "About 5 minutes",
     objective: "Reveal a city",
-    mapTiles: {
-      1: { layout: MAP_LAYOUT_WEDGE, countryside: 2, core: 0, cities: 1 },
-    },
   },
 ] as const;
 
@@ -288,6 +265,15 @@ function getLaunchConfig(
   playerCount: number
 ): SetupScenarioLaunchConfig | undefined {
   return scenario.launchVariants?.[toSetupPlayerCount(playerCount)] ?? scenario.launchConfig;
+}
+
+/** An example of the map this scenario is played on. */
+export function getSetupScenarioMap(
+  scenarioKey: SetupScenarioKey,
+  playerCount: number
+): readonly ScenarioMapTile[] | undefined {
+  const launchConfig = getSetupScenarioLaunchConfig(scenarioKey, playerCount);
+  return launchConfig && SCENARIO_MAPS[launchConfig.serverScenario ?? launchConfig.scenarioId];
 }
 
 export function createGameConfigForSetup(
@@ -428,7 +414,7 @@ export function SetupScreen({
   const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
   const launchConfig = getLaunchConfig(scenario, playerCount);
   const isLaunchable = Boolean(launchConfig);
-  const mapTiles = scenario.mapTiles[toSetupPlayerCount(playerCount)];
+  const mapTiles = getSetupScenarioMap(selectedScenarioKey, playerCount);
 
   const resizeSeats = useCallback(
     (count: number) => {

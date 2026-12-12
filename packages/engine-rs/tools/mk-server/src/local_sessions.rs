@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-use mk_data::cards::CARD_MARCH;
 use mk_data::heroes::validate_hero_available;
 use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedApplyError};
 use mk_engine::legal_actions::interactive_player_id;
@@ -38,31 +37,9 @@ const MAX_RETAINED_EVENT_BATCHES: usize = 64;
 
 /// Parse a scenario string: either a named preset or raw JSON.
 fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
-    match s {
-        "exploration" => Ok(TrainingScenario::ExplorationDrill {
-            countryside_count: Some(4),
-            core_tile_count: None,
-            hand_override: None,
-            extra_cards: None,
-            starting_move_points: None,
-        }),
-        "exploration_tiny" => Ok(TrainingScenario::ExplorationDrill {
-            countryside_count: Some(2),
-            core_tile_count: None,
-            hand_override: None,
-            extra_cards: None,
-            starting_move_points: None,
-        }),
-        // First Recon layout (8 countryside + 2 core + 1 city), no enemies,
-        // march deck for unlimited movement, 100 starting move points.
-        "recon_explore" => Ok(TrainingScenario::ExplorationDrill {
-            countryside_count: Some(8),
-            core_tile_count: Some(2),
-            hand_override: Some(vec![CARD_MARCH.into(); 5]),
-            extra_cards: Some(vec![CARD_MARCH.into(); 20]),
-            starting_move_points: Some(1000),
-        }),
-        _ => serde_json::from_str(s)
+    match TrainingScenario::preset(s) {
+        Some(preset) => Ok(preset),
+        None => serde_json::from_str(s)
             .map_err(|e| format!("Unknown preset '{s}' and invalid JSON: {e}")),
     }
 }
