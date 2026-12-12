@@ -147,3 +147,70 @@ fn contract_challenge_rampaging_executable() {
     let undo = UndoStack::new();
     assert_all_executable(&state, &undo, 0);
 }
+
+#[test]
+fn challenge_rampaging_only_adjacent_not_distance_2() {
+    use mk_types::ids::EnemyTokenId;
+    let mut state = setup_game(vec![CARD_MARCH]);
+    // Ensure distance-2 hex (2,0) and intervening hex (1,0) exist as Plains.
+    for coord in [HexCoord::new(1, 0), HexCoord::new(2, 0)] {
+        state
+            .map
+            .hexes
+            .entry(coord.key())
+            .or_insert_with(|| HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies: arrayvec::ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            });
+    }
+
+    // Place rampaging enemy at distance 2 (2,0) — must NOT be challengeable.
+    let dist2_hex = state.map.hexes.get_mut("2,0").unwrap();
+    dist2_hex
+        .rampaging_enemies
+        .push(RampagingEnemyType::OrcMarauder);
+    dist2_hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        color: EnemyColor::Green,
+        is_revealed: true,
+    });
+
+    let legal_d2_only = enumerate_legal_actions(&state, 0);
+    let challenges_d2: Vec<_> = legal_d2_only
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ChallengeRampaging { .. }))
+        .collect();
+    assert!(
+        challenges_d2.is_empty(),
+        "Rampaging enemy at distance 2 must not be challengeable"
+    );
+
+    // Place rampaging enemy at distance 1 (1,0) — only distance 1 is challengeable.
+    let dist1_hex = state.map.hexes.get_mut("1,0").unwrap();
+    dist1_hex
+        .rampaging_enemies
+        .push(RampagingEnemyType::OrcMarauder);
+    dist1_hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+        color: EnemyColor::Green,
+        is_revealed: true,
+    });
+
+    let legal_both = enumerate_legal_actions(&state, 0);
+    let challenges_both: Vec<_> = legal_both
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ChallengeRampaging { hex } => Some(*hex),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(challenges_both, vec![HexCoord::new(1, 0)]);
+}

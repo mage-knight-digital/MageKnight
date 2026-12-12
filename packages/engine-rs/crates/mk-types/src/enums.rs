@@ -350,6 +350,7 @@ pub enum EnemyAbilityType {
     ArcaneImmunity,
     Assassination,
     Defend,
+    Ambush,
 }
 
 /// Resistance element (subset of Element — no ColdFire).
@@ -380,6 +381,7 @@ pub enum EnemyAbility {
     ArcaneImmunity,
     Assassination,
     Defend,
+    Ambush,
     Resistance { element: ResistanceElement },
 }
 
@@ -714,4 +716,21 @@ pub enum TacticRemovalMode {
 pub enum DiscardForBonusFilter {
     WoundOnly,
     AnyMaxOneWound,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enemy_ability_ambush_serde_round_trip() {
+        let json = serde_json::to_string(&EnemyAbilityType::Ambush).unwrap();
+        assert_eq!(json, "\"ambush\"");
+        let parsed: EnemyAbilityType = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, EnemyAbilityType::Ambush);
+
+        let ability_json = serde_json::to_string(&EnemyAbility::Ambush).unwrap();
+        let parsed_ability: EnemyAbility = serde_json::from_str(&ability_json).unwrap();
+        assert_eq!(parsed_ability, EnemyAbility::Ambush);
+    }
 }

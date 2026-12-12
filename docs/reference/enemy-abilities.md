@@ -16,6 +16,7 @@ This document describes all enemy abilities that appear on enemy tokens.
 | **Assassination** | Damage from this attack cannot be assigned to Units; if unblocked, it has to be all assigned to the hero. |
 | **Cumbersome** | In the Block phase, you may spend Move points; for each Move point spent, the attack is reduced by 1 for the rest of the turn. An attack reduced to 0 is considered successfully blocked. |
 | **Vampiric** | An enemy with the Vampiric ability has its Armor value increased by 1, for the rest of the combat, for each unit its attacks wound and for each wound its attacks cause to be added to a player's hand. |
+| **Ambush** | Enemies that Ambush may attack your Hero from up to 2 spaces away. Provoked when moving directly between two spaces within 2 spaces of the enemy, provided the destination is adjacent or has a revealed intervening space without Mountains, Lakes, or Oceans (and without crossing a wall in Lost Legion). Challenging remains adjacent-only, and non-provoking movement prevents Ambush. |
 
 ## Defensive Abilities
 
@@ -82,6 +83,7 @@ The following abilities are currently in the game code (`shared/src/enemies.ts`)
 - Cumbersome
 - Fortified
 - Unfortified
+- Ambush
 
 ### Not Yet Implemented
 
