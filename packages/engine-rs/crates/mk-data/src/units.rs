@@ -518,7 +518,7 @@ static MAGIC_FAMILIARS: UnitDefinition = UnitDefinition {
 // =============================================================================
 
 static FIRE_MAGES: UnitDefinition = UnitDefinition {
-    id: UNIT_FIRE_MAGES, name: "Fire Mages", level: 3, influence_cost: 9, armor: 3,
+    id: UNIT_FIRE_MAGES, name: "Fire Mages", level: 3, influence_cost: 9, armor: 4,
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -865,6 +865,15 @@ mod tests {
         assert_eq!(u.influence_cost, 4);
         assert_eq!(u.armor, 3);
         assert_eq!(u.copies, 3);
+    }
+
+    #[test]
+    fn fire_mages_printed_armor_is_4() {
+        let u = get_unit(UNIT_FIRE_MAGES).unwrap();
+        assert_eq!(u.level, 3);
+        assert_eq!(u.influence_cost, 9);
+        assert_eq!(u.armor, 4);
+        assert_eq!(u.copies, 2);
     }
 
     #[test]

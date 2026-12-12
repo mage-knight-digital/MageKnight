@@ -45,6 +45,7 @@ describe("issue #1212 client runtime bug fixes", () => {
     expect(UNITS[UNIT_UTEM_SWORDSMEN].abilities).toHaveLength(3);
     expect(UNITS[UNIT_ICE_GOLEMS].abilities).toHaveLength(3);
     expect(UNITS[UNIT_FIRE_MAGES].abilities).toHaveLength(4);
+    expect(UNITS[UNIT_FIRE_MAGES].armor).toBe(4);
     expect(UNITS[UNIT_ICE_MAGES].abilities).toHaveLength(4);
     expect(UNITS[UNIT_HEROES].abilities).toHaveLength(3);
     expect(UNITS[UNIT_HERO_BLUE].abilities).toHaveLength(4);
