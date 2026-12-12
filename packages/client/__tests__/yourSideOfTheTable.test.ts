@@ -126,6 +126,26 @@ describe("the cards in front of you", () => {
     }
   });
 
+  it("keeps a sideways card between the plates when an upright one lies after it", () => {
+    const events = [
+      turnStarted(ME),
+      ...Array.from({ length: 3 }, () => played(CARD_MARCH, { sideways: "move" })),
+      played(CARD_RAGE, "basic"),
+    ];
+    const cards = getPlayedCards([CARD_MARCH, CARD_MARCH, CARD_MARCH, CARD_RAGE], events, ME);
+    expect(cards.map(({ isSideways }) => isSideways)).toEqual([true, true, true, false]);
+
+    for (const viewport of [{ width: 650, height: 720 }, SMALL_LAPTOP, DESKTOP]) {
+      const { left, width } = getTableMiddle(viewport);
+      const height = getPlayedCardHeight(viewport);
+      getPlayedCardSlots(cards, viewport, "board").forEach((slot, index) => {
+        const halfWidth = ((cards[index]?.isSideways ? height : height * CARD_ASPECT) * slot.scale) / 2;
+        expect(slot.x - halfWidth).toBeGreaterThanOrEqual(left - 0.01);
+        expect(slot.x + halfWidth).toBeLessThanOrEqual(left + width + 0.01);
+      });
+    }
+  });
+
   it("counts only your own turns", () => {
     expect(countOwnTurns([turnStarted(ME), turnStarted(SOMEONE_ELSE), turnStarted(ME)], ME)).toBe(2);
   });

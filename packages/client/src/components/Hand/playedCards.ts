@@ -186,11 +186,15 @@ export function getPlayedCardSlots(
   const widths = cards.map((card) => (card.isSideways ? height : width));
   const natural = widths.reduce((sum, cardWidth) => sum + cardWidth, 0) + gap * Math.max(cards.length - 1, 0);
   // A long turn overlaps its cards rather than running under the plates.
-  const lastWidth = widths.at(-1) ?? 0;
-  const squeeze =
-    natural > available && natural > lastWidth
-      ? Math.max(available - lastWidth, 0) / (natural - lastWidth)
-      : 1;
+  // Every card has to fit, not just the last: a sideways one reaches further than the upright one over it.
+  let offset = 0;
+  let squeeze = 1;
+  for (const cardWidth of widths) {
+    if (offset + cardWidth > available && offset > 0) {
+      squeeze = Math.min(squeeze, Math.max(available - cardWidth, 0) / offset);
+    }
+    offset += cardWidth + gap;
+  }
   const total = squeeze < 1 ? available : natural;
 
   const handHeight = viewMode === "ready" ? viewport.height * CARD_FAN_BASE_SCALE : 0;

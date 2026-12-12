@@ -12,6 +12,7 @@ import { PixiFloatingHand, type HandViewMode } from "../src/components/Hand/Pixi
 import { PixiPlayArea } from "../src/components/Hand/PixiPlayArea";
 import { getPlayedCardHeight } from "../src/components/Hand/playedCards";
 import { CARD_FAN_BASE_SCALE } from "../src/utils/cardFanLayout";
+import { getTableMiddle } from "../src/utils/tableLayout";
 import { disposeAllTextures } from "../src/utils/pixiTextureLoader";
 import { createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { createMockPixiApp, createPixiDomHarness, PixiTestBinder, stubAtlasFetch } from "./helpers/pixiDomHarness";
@@ -104,6 +105,62 @@ it("resizes retained played cards in PixiPlayArea when viewport height changes",
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(getSpriteHeight()).toBe(getPlayedCardHeight({ width: 1280, height: 600 }));
+  } finally {
+    disposeAllTextures();
+    fetchSpy.mockRestore();
+    assetsSpy.mockRestore();
+    app.destroy(true);
+    await harness.cleanup();
+  }
+});
+
+it("draws played cards small enough for a narrow table, both when first laid out and after they move", async () => {
+  const viewport = { width: 600, height: 1000 };
+  const harness = createPixiDomHarness(viewport);
+  const fetchSpy = stubAtlasFetch();
+  const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
+  const { app, overlayLayer } = createMockPixiApp(viewport.width, viewport.height);
+  const sideways = (copy: number) => ({
+    key: `${CARD_MARCH}-${copy}`,
+    cardId: CARD_MARCH,
+    isSideways: true,
+    isPowered: false,
+  });
+  const { left, width } = getTableMiddle(viewport);
+
+  const renderCards = (cards: ReturnType<typeof sideways>[]) =>
+    act(async () => {
+      harness.root.render(
+        <PixiAppProvider>
+          <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+            <PixiPlayArea cards={cards} viewMode="ready" isVisible />
+          </PixiTestBinder>
+        </PixiAppProvider>
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  const expectCardsBetweenPlates = (count: number) => {
+    const row = overlayLayer.children.find(({ label }) => label === "play-area") as Container;
+    expect(row.children.length).toBe(count);
+    for (const card of row.children) {
+      const face = card.children.find((child) => child instanceof Sprite) as Sprite;
+      const bounds = face.getBounds();
+      expect(bounds.width).toBeGreaterThan(0);
+      expect(bounds.x).toBeGreaterThanOrEqual(left - 0.01);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(left + width + 0.01);
+    }
+  };
+
+  try {
+    await renderCards([sideways(0)]);
+    expectCardsBetweenPlates(1);
+
+    await renderCards([sideways(0), sideways(1)]);
+    // The second card starts where it was held up, at full size, and is laid down from there.
+    expect(() => expectCardsBetweenPlates(2)).toThrow();
+    const start = performance.now();
+    for (let step = 1; step <= 10; step++) app.ticker.update(start + step * 80);
+    expectCardsBetweenPlates(2);
   } finally {
     disposeAllTextures();
     fetchSpy.mockRestore();

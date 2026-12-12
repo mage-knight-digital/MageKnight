@@ -17,8 +17,10 @@ import {
 } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { HeroMat } from "../src/components/HeroMat";
 import { getUnitAbilityMenuLayout, UnitRow } from "../src/components/Hand/UnitRow";
+import { ChoiceSelection } from "../src/components/Overlays/ChoiceSelection";
 import { CrystalJoyReclaimDecision } from "../src/components/Overlays/CrystalJoyReclaimDecision";
 import { HandCardQuestion } from "../src/components/Overlays/HandCardQuestion";
 import { HealingAllocationOverlay } from "../src/components/Overlays/HealingAllocationOverlay";
@@ -72,6 +74,43 @@ function ask(question: ReactNode, player: Partial<ClientPlayer>, legalActions: L
 function pendingOf(kind: string, rest: Partial<ClientPendingInfo> = {}): ClientPendingInfo {
   return { kind, label: "", options: [], ...rest };
 }
+
+describe("a choice the rules ask for", () => {
+  it("keeps two answers that read the same apart, since each is its own move", () => {
+    const choose = (index: number): LegalAction => ({ ResolveChoice: { choice_index: index } });
+    const sendAction = mock((_action: LegalAction, _epoch?: number) => true);
+    const epoch = 7;
+    const context = createMockGameContext(
+      createMinimalState({
+        players: [createMinimalPlayer({ pending: pendingOf("choice", { options: ["Red die", "Red die"] }) })],
+      }),
+      [choose(0), choose(1)],
+      sendAction,
+      { epoch }
+    );
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={context}>
+          <CardInteractionProvider>
+            <ChoiceSelection />
+          </CardInteractionProvider>
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+    try {
+      const plates = dom.queryAll("button").filter((button) => button.textContent?.includes("Red die"));
+      expect(plates.length).toBe(2);
+      expect(sendAction).not.toHaveBeenCalled();
+      for (const plate of plates) act(() => plate.click());
+      expect(sendAction.mock.calls).toEqual([
+        [choose(0), epoch],
+        [choose(1), epoch],
+      ]);
+    } finally {
+      dom.unmount();
+    }
+  });
+});
 
 describe("resting", () => {
   const restWith = (index: number | null): LegalAction => ({ CompleteRest: { discard_hand_index: index } });
