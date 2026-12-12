@@ -965,14 +965,12 @@ pub(super) fn apply_use_banner_fear(
 }
 
 
-/// Check if a unit's wound can be negated by Banner of Fortitude.
+/// Check if a unit's wound can be negated by Banner of Fortitude on `player`.
 /// Returns true if the wound was negated (banner consumed).
-pub fn try_negate_wound_with_fortitude(
-    state: &mut GameState,
-    player_idx: usize,
+pub(crate) fn try_negate_wound_with_fortitude_for_player(
+    player: &mut PlayerState,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> bool {
-    let player = &mut state.players[player_idx];
     if let Some(attachment) = player.attached_banners.iter_mut().find(|b| {
         b.banner_id.as_str() == CARD_BANNER_OF_FORTITUDE
             && b.unit_instance_id == *unit_instance_id
@@ -982,6 +980,16 @@ pub fn try_negate_wound_with_fortitude(
         return true; // wound negated
     }
     false
+}
+
+/// Check if a unit's wound can be negated by Banner of Fortitude.
+/// Returns true if the wound was negated (banner consumed).
+pub fn try_negate_wound_with_fortitude(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &mk_types::ids::UnitInstanceId,
+) -> bool {
+    try_negate_wound_with_fortitude_for_player(&mut state.players[player_idx], unit_instance_id)
 }
 
 

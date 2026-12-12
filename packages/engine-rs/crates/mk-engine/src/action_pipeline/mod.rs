@@ -39,6 +39,7 @@ pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_to_attack_cost};
+pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
 pub(crate) use tactics::build_turn_start_tactic_pending;
 pub(crate) use turn_flow::end_turn_result_to_apply;
 

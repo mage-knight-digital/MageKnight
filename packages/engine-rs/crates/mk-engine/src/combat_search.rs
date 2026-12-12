@@ -1057,10 +1057,11 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
     Ok(best)
 }
 
-fn has_hero_damage_mitigation(state: &GameState) -> bool {
+fn has_hero_damage_mitigation_or_redirect(state: &GameState) -> bool {
     state.players[0]
         .flags
         .contains(mk_types::state::PlayerFlags::WOUND_IMMUNITY_ACTIVE)
+        || !state.combat.as_ref().unwrap().damage_redirects.is_empty()
         || state.active_modifiers.iter().any(|m| {
             matches!(
                 m.effect,
@@ -1075,7 +1076,7 @@ fn projected_incoming_wounds_skipping(
 ) -> u32 {
     let combat = state.combat.as_ref().unwrap();
     let player = &state.players[0];
-    if !has_hero_damage_mitigation(state) {
+    if !has_hero_damage_mitigation_or_redirect(state) {
         return crate::combat_resolution::unassigned_attacks(
             combat,
             &player.id,
@@ -1093,13 +1094,79 @@ fn projected_incoming_wounds_skipping(
     let mut prior_wounds_to_hand = combat.wounds_to_hand_for_player(&player.id);
     let mut incoming = 0u32;
 
-    for (enemy_idx, attack_idx, attack) in crate::combat_resolution::unassigned_attacks(
+    for (enemy_idx, attack_idx, mut attack) in crate::combat_resolution::unassigned_attacks(
         combat,
         &player.id,
         &state.active_modifiers,
     ) {
         if skip == Some((enemy_idx, attack_idx)) {
             continue;
+        }
+        // Apply forced unit redirect (e.g. Shocktroops Taunt) before estimating hero damage
+        // or consuming hero-only mitigation.
+        if let Some(forced_unit_id) = crate::combat_resolution::damage_assignment_options(
+            combat,
+            &simulated_player,
+            &combat.enemies[enemy_idx],
+            &attack,
+        )
+        .forced_unit_id
+        {
+            if let Some(unit_idx) = simulated_player
+                .units
+                .iter()
+                .position(|u| u.instance_id == forced_unit_id)
+            {
+                let unit_id = simulated_player.units[unit_idx].unit_id.clone();
+                if let Some(unit_def) = mk_data::units::get_unit(unit_id.as_str()) {
+                    let effective_armor = crate::combat_resolution::effective_unit_armor(
+                        state,
+                        0,
+                        unit_idx,
+                        unit_def.armor,
+                    );
+                    let unit_resistances = crate::combat_resolution::effective_unit_resistances(
+                        state,
+                        0,
+                        unit_idx,
+                        unit_def.resistances,
+                    );
+                    let unit_wounded = simulated_player.units[unit_idx].wounded;
+                    let unit_used_res =
+                        simulated_player.units[unit_idx].used_resistance_this_combat;
+                    let damage_result = crate::combat_resolution::calculate_unit_damage(
+                        attack.remaining_damage(),
+                        attack.element,
+                        attack.is_poison,
+                        attack.is_paralyze,
+                        effective_armor,
+                        unit_wounded,
+                        unit_used_res,
+                        &unit_resistances,
+                    );
+                    let fortitude_negated = (damage_result.unit_wounded
+                        || (damage_result.unit_destroyed && attack.is_paralyze && !unit_wounded))
+                        && crate::action_pipeline::try_negate_wound_with_fortitude_for_player(
+                            &mut simulated_player,
+                            &forced_unit_id,
+                        );
+                    let sim_unit = &mut simulated_player.units[unit_idx];
+                    if !fortitude_negated
+                        && (damage_result.unit_destroyed || damage_result.unit_wounded)
+                    {
+                        // Mark wounded (preserving unit indices for OneUnit modifiers) so later
+                        // redirected attacks see this unit as no longer eligible.
+                        sim_unit.wounded = true;
+                    }
+                    if damage_result.resistance_used || fortitude_negated {
+                        sim_unit.used_resistance_this_combat = true;
+                    }
+                    attack.absorbed_damage += damage_result.damage_absorbed;
+                    if attack.remaining_damage() == 0 {
+                        continue;
+                    }
+                }
+            }
         }
         let res = crate::combat_resolution::evaluate_hero_damage(
             &attack,
@@ -1125,7 +1192,7 @@ fn projected_incoming_wounds_skipping(
 fn projected_avoided_wounds(state: &GameState) -> f64 {
     let combat = state.combat.as_ref().unwrap();
     let player = &state.players[0];
-    let has_mitigation = has_hero_damage_mitigation(state);
+    let has_mitigation = has_hero_damage_mitigation_or_redirect(state);
     let baseline = if has_mitigation {
         let total = projected_incoming_wounds_skipping(state, None);
         if total == 0 {
@@ -5657,5 +5724,111 @@ mod tests {
             "Greedy should absorb Diggers with Peasants and save wound immunity for Prowlers"
         );
         assert_eq!(immune_res.wounds_taken, 0);
+
+        // 3. Forced redirect (Taunt) + HeroDamageReduction(2):
+        // Hydra (attack 0 = 2 Physical pending; attacks 1 & 2 blocked) + Taunted Prowlers
+        // (4 - 3 = 1 Physical redirected to Shocktroops). Spent Peasants listed before spent Shocktroops.
+        // Greedy must assign Hydra (2) to Hero (zeroed by HeroDamageReduction(2)) and let Taunted Prowlers
+        // wound only Shocktroops (1 unit wounded total, not both Peasants and Shocktroops).
+        use mk_data::enemies::ENEMY_HYDRA;
+        use mk_data::units::UNIT_SHOCKTROOPS;
+
+        const UNIT_SHOCK: &str = "unit_shocktroops";
+        const ENEMY_INST_1: &str = "enemy_1";
+        const MOD_TAUNT_REDUCE: &str = "test_taunt_minus_3";
+
+        let mut redirect_state = setup_combat_state(
+            &[
+                &format_enemy_token_id(ENEMY_HYDRA, 1),
+                &format_enemy_token_id(ENEMY_PROWLERS, 1),
+            ],
+            vec![],
+        );
+        {
+            let combat = redirect_state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+            combat.enemies[0].attacks_blocked[1] = true;
+            combat.enemies[0].attacks_blocked[2] = true;
+            combat
+                .damage_redirects
+                .insert(ENEMY_INST_1.to_string(), UNIT_SHOCK.to_string());
+        }
+        redirect_state.players[0].armor = 2;
+        redirect_state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_PEAS),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        redirect_state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_SHOCK),
+            unit_id: UnitId::from(UNIT_SHOCKTROOPS),
+            level: 2,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        let pid = redirect_state.players[0].id.clone();
+        redirect_state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_REDUCE_2),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::HeroDamageReduction {
+                amount: 2,
+                elements: vec![Element::Physical],
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+        redirect_state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_TAUNT_REDUCE),
+            source: ModifierSource::Unit {
+                unit_index: 1,
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: ENEMY_INST_1.to_string(),
+            },
+            effect: ModifierEffect::EnemyStat {
+                stat: EnemyStat::Attack,
+                amount: -3,
+                minimum: 0,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+
+        let redirect_res = search_combat_greedy(&redirect_state, &greedy_cfg).unwrap();
+        let redirect_end = replay_combat(&redirect_state, &redirect_res.actions);
+        let wounded_units = redirect_end
+            .players[0]
+            .units
+            .iter()
+            .filter(|u| u.wounded)
+            .count();
+        assert_eq!(
+            wounded_units, 1,
+            "Greedy must assign Hydra to Hero under HeroDamageReduction(2) and wound only Shocktroops, not both units"
+        );
+        assert!(!redirect_end.players[0].units[0].wounded, "Peasants should remain unwounded");
+        assert!(redirect_end.players[0].units[1].wounded, "Shocktroops should absorb the Taunted Prowlers");
+        assert_eq!(redirect_res.wounds_taken, 0);
     }
 }
