@@ -5,6 +5,7 @@ import {
   narrateRustEvent,
   type NarrationPlayer,
 } from "../src/events/narrateRustEvent.js";
+import { formatEntityName } from "../src/events/entityName.js";
 
 const PLAYERS: readonly NarrationPlayer[] = [
   { id: "player_0", hero: "krang" },
@@ -24,7 +25,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang played Determination — Block 3");
+    ).toBe("Krang played Determination for Block 3");
 
     expect(
       narrateRustEvent(
@@ -38,7 +39,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang played Rage (powered by Red) — Attack 4");
+    ).toBe("Krang played Rage with red mana for Attack 4");
 
     expect(
       narrateRustEvent(
@@ -51,7 +52,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang played March → Block 3");
+    ).toBe("Krang played March sideways for Block 3");
 
     expect(
       narrateRustEvent(
@@ -63,7 +64,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang played March → Move 1");
+    ).toBe("Krang played March sideways for Move 1");
   });
 
   it("formats choiceResolved with chosen description and source", () => {
@@ -91,7 +92,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang chose Gain Red mana (Arythea Motivation)");
+    ).toBe("Krang chose Gain Red mana (Motivation)");
   });
 
   it("formats blockDeclared for fully blocked, partial multi-attack, and failed blocks", () => {
@@ -109,7 +110,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang blocked Orc War Beasts (3/3 block — fully blocked)");
+    ).toBe("Krang fully blocked Orc War Beasts (Block 3 of 3)");
 
     expect(
       narrateRustEvent(
@@ -125,7 +126,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang blocked Hydra attack 2 (2/2 block)");
+    ).toBe("Krang blocked Hydra attack 2 (Block 2 of 2)");
 
     expect(
       narrateRustEvent(
@@ -141,7 +142,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang failed to block Prowlers (2/4 block)");
+    ).toBe("Krang failed to block Prowlers (Block 2 of 4)");
   });
 
   it("formats attackResolved for melee/ranged/siege defeated and insufficient attacks", () => {
@@ -159,7 +160,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang attacked Orc War Beasts: 5 attack vs 5 armor — DEFEATED (+3 fame)");
+    ).toBe("Krang defeated Orc War Beasts for 3 Fame (Attack 5 against Armor 5)");
 
     expect(
       narrateRustEvent(
@@ -175,7 +176,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Arythea attacked Prowlers, Diggers: 6 ranged attack vs 6 armor — DEFEATED");
+    ).toBe("Arythea defeated Prowlers, Diggers (Ranged Attack 6 against Armor 6)");
 
     expect(
       narrateRustEvent(
@@ -191,7 +192,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang attacked Keep Guard: 4 siege attack vs 6 armor — insufficient");
+    ).toBe("Krang could not defeat Keep Guard (Siege Attack 4 against Armor 6)");
   });
 
   it("formats damageAssigned for hero and unit outcomes without duplicate poison label", () => {
@@ -209,7 +210,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang took 3 damage from Cursed Hags (4 wounds, Poison, Paralyze)");
+    ).toBe("Krang took 3 damage from Cursed Hags (4 Wounds, Poison, Paralyze)");
 
     expect(
       narrateRustEvent(
@@ -311,7 +312,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Krang ended Ranged & Siege phase");
+    ).toBe("Krang ended the ranged and siege phase");
 
     expect(
       narrateRustEvent(
@@ -322,7 +323,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("— Assign Damage Phase — No unblocked damage");
+    ).toBe("Damage phase: No unblocked damage");
 
     expect(
       narrateRustEvent(
@@ -332,7 +333,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("— Ranged & Siege Phase —");
+    ).toBe("Ranged and siege phase");
 
     expect(
       narrateRustEvent(
@@ -342,13 +343,13 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("— Ranged & Siege Phase —");
+    ).toBe("Ranged and siege phase");
   });
 
   it("exposes formatCombatPhase handling all snake_case Rust CombatPhase values", () => {
-    expect(formatCombatPhase("ranged_siege")).toBe("Ranged & Siege");
+    expect(formatCombatPhase("ranged_siege")).toBe("Ranged and siege");
     expect(formatCombatPhase("block")).toBe("Block");
-    expect(formatCombatPhase("assign_damage")).toBe("Assign Damage");
+    expect(formatCombatPhase("assign_damage")).toBe("Damage");
     expect(formatCombatPhase("attack")).toBe("Attack");
   });
 
@@ -363,7 +364,7 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Orc War Beasts defeated! (+3 fame)");
+    ).toBe("Orc War Beasts defeated for 3 Fame");
 
     expect(
       narrateRustEvent(
@@ -375,7 +376,14 @@ describe("narrateRustEvent", () => {
         },
         PLAYERS,
       )?.text,
-    ).toBe("Prowlers defeated!");
+    ).toBe("Prowlers defeated");
+  });
+
+  it("tells what a selection was for, once, when it is finished", () => {
+    const selection = { player_id: "player_0", kind: "attack_targets" };
+    expect(narrateRustEvent({ type: "subsetSelectionStarted", ...selection }, PLAYERS)).toBeNull();
+    expect(narrateRustEvent({ type: "subsetSelectionConfirmed", count: 1, ...selection }, PLAYERS)?.text)
+      .toBe("Krang chose who to attack");
   });
 
   it("identifies Rust camelCase events and rejects legacy or malformed events", () => {
@@ -392,5 +400,59 @@ describe("narrateRustEvent", () => {
     expect(isRustEvent({})).toBe(false);
     expect(isRustEvent(null)).toBe(false);
     expect(isRustEvent("cardPlayed")).toBe(false);
+  });
+
+  it("says what mana paid for a card, not that a payment was chosen", () => {
+    const paid = (chosen_description: string) =>
+      narrateRustEvent(
+        { type: "choiceResolved", player_id: "player_0", card_id: "rage", chosen_description },
+        PLAYERS,
+      )?.text;
+    expect(paid("Spend Gold Die")).toBe("Krang paid for Rage with a gold die");
+    expect(paid("Spend Red Crystal")).toBe("Krang paid for Rage with a red crystal");
+    expect(paid("Spend Black Die and Red Token")).toBe("Krang paid for Rage with a black die and red token");
+    expect(paid("Attack 3")).toBe("Krang chose Attack 3 (Rage)");
+  });
+
+  it("never shows the engine's own names for actions", () => {
+    const took = (action_type: string) =>
+      narrateRustEvent({ type: "actionTaken", player_id: "player_0", action_type }, PLAYERS);
+    // The outcome of a selection has a line of its own.
+    expect(took("SubsetSelect")).toBeNull();
+    expect(took("SubsetConfirm")).toBeNull();
+    expect(took("AssignBanner")?.text).toBe("Krang gave a Unit a banner");
+    expect(took("SomethingAddedLater")?.text).toBe("Krang: something added later");
+  });
+
+  it("spells names as they are printed", () => {
+    expect(formatEntityName("arythea_power_of_pain")).toBe("Power of Pain");
+    expect(formatEntityName("tovak_i_dont_give_a_damn")).toBe("I Don't Give a Damn");
+    expect(formatEntityName("wolfhawk_wolfs_howl")).toBe("Wolf's Howl");
+    expect(formatEntityName("the_right_moment")).toBe("The Right Moment");
+    expect(formatEntityName("from_the_dusk")).toBe("From the Dusk");
+    expect(formatEntityName("krang")).toBe("Krang");
+  });
+
+  it("names a skill without the engine's short notes on it", () => {
+    const event = {
+      type: "skillUsed",
+      player_id: "player_1",
+      skill_id: "arythea_invocation",
+      effect_description: "Discard a card, play an AA from offer",
+    };
+    expect(narrateRustEvent(event, PLAYERS)?.text).toBe("Arythea used Invocation");
+  });
+
+  it("puts the engine's shorthand for effects into words", () => {
+    const event = {
+      type: "cardPlayed",
+      player_id: "player_1",
+      card_id: "improvisation",
+      mode: "basic",
+      effect_description: "Discard card → Move 3 OR Attack 3",
+    };
+    expect(narrateRustEvent(event, PLAYERS)?.text).toBe(
+      "Arythea played Improvisation for Discard card: Move 3 or Attack 3",
+    );
   });
 });

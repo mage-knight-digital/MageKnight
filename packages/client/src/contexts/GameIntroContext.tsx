@@ -6,8 +6,8 @@
  * 2. Enemies flip onto their hexes (after tiles settle)
  * 3. Hero emerges through portal (dramatic entrance after enemies)
  * 4. Mana source dice reveal (players see available mana before choosing tactics)
- * 5. Tactic cards deal into hand (after mana source settles)
- * 6. UI elements settle in (end turn, deck/discard, carousel indicator)
+ * 5. Tactic cards are dealt, with your own side of the table (after mana source settles)
+ * 6. The turn controls settle in once a tactic is picked
  * 7. "The Hold" - a brief pause before the game becomes interactive
  *
  * This creates an Inscryption-style layered reveal that feels intentional
@@ -52,8 +52,8 @@ export const UI_REVEAL_TIMING = {
   topBar: { delay: 0, duration: 400 },
   /** Mana source appears with top bar - player needs to see resources */
   manaSource: { delay: 50, duration: 500 },
-  /** Carousel indicator fades in with mana */
-  carouselIndicator: { delay: 150, duration: 400 },
+  /** The hero mat slides in with the mana */
+  heroMat: { delay: 150, duration: 400 },
   /** End turn seal stamps down after mana settles */
   endTurnSeal: { delay: 300, duration: 450 },
   /** Deck/discard slides in last - lowest priority */
@@ -69,7 +69,7 @@ interface GameIntroContextValue {
   isIntroComplete: boolean;
   /** Whether we're at mana-source phase or later (mana source should start revealing) */
   shouldRevealManaSource: boolean;
-  /** Whether we're past the tactics phase (UI elements should start revealing) */
+  /** Whether the tactics have been dealt (UI elements should start revealing) */
   shouldRevealUI: boolean;
   /** Start the intro sequence (called when game state first arrives) */
   startIntro: (tileCount: number, enemyCount: number) => void;
@@ -219,8 +219,8 @@ export function GameIntroProvider({
     phase === "ui-settle" ||
     phase === "complete";
 
-  // UI should start revealing once we're past tactics (during ui-settle or complete)
-  const shouldRevealUI = phase === "ui-settle" || phase === "complete";
+  // Your side of the table comes out with the tactics: which one to pick depends on your hand
+  const shouldRevealUI = phase === "tactics" || phase === "ui-settle" || phase === "complete";
 
   const value: GameIntroContextValue = {
     phase,

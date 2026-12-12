@@ -75,6 +75,7 @@ export {
   type ActivityMessage,
   type NarrationPlayer,
 } from "./events/narrateRustEvent.js";
+export { formatEntityName } from "./events/entityName.js";
 
 // Client state types
 export type {

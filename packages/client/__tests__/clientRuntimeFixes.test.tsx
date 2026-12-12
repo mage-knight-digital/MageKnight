@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  COMBAT_PHASE_RANGED_SIEGE,
   UNITS,
   UNIT_FIRE_MAGES,
   UNIT_HEROES,
@@ -11,20 +10,15 @@ import {
   UNIT_PEASANTS,
   UNIT_UTEM_CROSSBOWMEN,
   UNIT_UTEM_SWORDSMEN,
-  type ClientCombatState,
   type ClientGameState,
   type ClientPlayer,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
-import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
-import { GameIntroProvider } from "../src/contexts/GameIntroContext";
-import { PixiAppProvider } from "../src/contexts/PixiAppContext";
-import { CombatOverlay } from "../src/components/Combat/CombatOverlay";
 import {
   UnitAbilityMenu,
   buildUnitAbilityItems,
 } from "../src/components/Hand/UnitAbilityMenu";
-import { buildOfferPaneCards } from "../src/components/OfferView/PixiOfferView";
+import { buildOfferPaneCards } from "../src/components/OfferView/offerCards";
 import {
   NOTIFICATION_ROUND_END,
   NOTIFICATION_TURN_CHANGE,
@@ -79,32 +73,29 @@ describe("issue #1212 client runtime bug fixes", () => {
 
     const state = createMinimalState();
     const ctx = createMockGameContext(state, [activateAction]);
-    const rect = { left: 100, top: 200, width: 80, height: 112 } as DOMRect;
     const html = renderToStaticMarkup(
       <GameContext.Provider value={ctx}>
         <UnitAbilityMenu
           unitInstanceId="unit_0"
           unitId={UNIT_UTEM_CROSSBOWMEN}
           activations={[{ abilityIndex: 2, action: activateAction }]}
-          sourceRect={rect}
           onClose={() => {}}
         />
       </GameContext.Provider>
     );
 
     expect(html).toContain("Utem Crossbowmen");
-    const abilityButtons = html.match(/<button class="unit-ability-menu__ability[\s\S]*?<\/button>/g) ?? [];
+    const abilityButtons = html.match(/<button[\s\S]*?<\/button>/g) ?? [];
     expect(abilityButtons).toHaveLength(3);
-    expect(abilityButtons[0]).toContain("unit-ability-menu__ability--disabled");
+    expect(abilityButtons[0]).toContain("disabled");
     expect(abilityButtons[0]).toContain("Attack 3");
-    expect(abilityButtons[1]).toContain("unit-ability-menu__ability--disabled");
+    expect(abilityButtons[1]).toContain("disabled");
     expect(abilityButtons[1]).toContain("Block 3");
-    expect(abilityButtons[2]).toContain("unit-ability-menu__ability--activatable");
     expect(abilityButtons[2]).not.toContain("disabled");
     expect(abilityButtons[2]).toContain("Ranged Attack 2");
   });
 
-  it("derives PixiOfferView eligibility from legalActions and dispatches Rust LegalActions", () => {
+  it("derives the offers eligibility from legalActions and dispatches Rust LegalActions", () => {
     const dispatched: LegalAction[] = [];
     const sendAction = (action: LegalAction) => dispatched.push(action);
 
@@ -156,7 +147,7 @@ describe("issue #1212 client runtime bug fixes", () => {
     ]);
   });
 
-  it("supports ChooseLevelUpAdvancedAction, BuyCityAdvancedAction, and unit SelectReward in PixiOfferView", () => {
+  it("supports ChooseLevelUpAdvancedAction, BuyCityAdvancedAction, and unit SelectReward in the offers", () => {
     const dispatched: LegalAction[] = [];
     const sendAction = (action: LegalAction) => dispatched.push(action);
 
@@ -182,7 +173,7 @@ describe("issue #1212 client runtime bug fixes", () => {
 
     const unitCards = buildOfferPaneCards("units", state, [unitRewardAction], sendAction);
     expect(unitCards[0]?.canAcquire).toBe(true);
-    expect(unitCards[0]?.acquireLabel).toBe("Select");
+    expect(unitCards[0]?.acquireLabel).toBe("Take this one");
     expect(unitCards[1]?.id).toBe("regeneration");
     expect(unitCards[1]?.canAcquire).toBe(false);
     unitCards[0]?.onAcquire?.();
@@ -195,7 +186,7 @@ describe("issue #1212 client runtime bug fixes", () => {
     );
     expect(aaCards[0]?.canAcquire).toBe(true);
     expect(aaCards[1]?.canAcquire).toBe(true);
-    expect(aaCards[1]?.acquireLabel).toBe("Buy (6)");
+    expect(aaCards[1]?.acquireLabel).toBe("Learn for 6 Influence");
     aaCards[0]?.onAcquire?.();
     aaCards[1]?.onAcquire?.();
 
@@ -277,128 +268,5 @@ describe("issue #1212 client runtime bug fixes", () => {
       message: "Round 2 ended",
       type: NOTIFICATION_ROUND_END,
     });
-  });
-
-  it("renders actual Unicode arrows and warning symbols instead of raw escape text in CombatOverlay", () => {
-    const prevWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
-    Object.defineProperty(globalThis, "window", {
-      value: {
-        innerWidth: 1280,
-        innerHeight: 720,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      },
-      configurable: true,
-    });
-
-    try {
-      const baseEnemy = {
-        instanceId: "enemy_0",
-        enemyId: "fire_mages" as never,
-        name: "Fire Mages",
-        color: "violet" as never,
-        attack: 5,
-        attackElement: "fire",
-        armor: 5,
-        fame: 4,
-        resistances: ["fire", "ice"],
-        abilities: [],
-        attacks: null,
-        isBlocked: false,
-        isDefeated: false,
-      } as unknown as ClientCombatState["enemies"][number];
-
-      const combatUnfortified: ClientCombatState = {
-        phase: COMBAT_PHASE_RANGED_SIEGE,
-        enemies: [baseEnemy],
-        woundsThisCombat: 0,
-        fameGained: 0,
-        isAtFortifiedSite: false,
-        declaredAttackTargets: null,
-        declaredAttackType: null,
-        declaredAttackArmorNeeded: null,
-      };
-
-      const legalActions: LegalAction[] = [
-        { ConvertMoveToAttack: { move_points: 2, attack_type: "ranged" } },
-        { ConvertInfluenceToBlock: { influence_points: 2, element: null } },
-      ];
-
-      const elementalPlayer = createMinimalPlayer({
-        combatAccumulator: {
-          attack: {
-            normal: 0,
-            ranged: 6,
-            siege: 0,
-            normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-            rangedElements: { physical: 0, fire: 2, ice: 2, coldFire: 2 },
-            siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-          },
-          block: 0,
-          blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        },
-      });
-
-      const htmlUnfortified = renderToStaticMarkup(
-        <AnimationDispatcherProvider>
-          <GameIntroProvider>
-            <PixiAppProvider>
-              <GameContext.Provider
-                value={createMockGameContext(
-                  createMinimalState({
-                    players: [elementalPlayer],
-                    combat: combatUnfortified,
-                  }),
-                  legalActions
-                )}
-              >
-                <CombatOverlay combat={combatUnfortified} />
-              </GameContext.Provider>
-            </PixiAppProvider>
-          </GameIntroProvider>
-        </AnimationDispatcherProvider>
-      );
-
-      expect(htmlUnfortified).not.toContain("\\u2192");
-      expect(htmlUnfortified).not.toContain("\\u26A0");
-      expect(htmlUnfortified).toContain("→1");
-      expect(htmlUnfortified).toContain("⚠️ Some enemies resist elemental attacks");
-      expect(htmlUnfortified).toContain("Convert 2 Move → Ranged");
-      expect(htmlUnfortified).toContain("Convert 2 influence → block");
-
-      // Also verify the split Ranged/Siege accumulator branch when fortified
-      const combatFortified: ClientCombatState = {
-        ...combatUnfortified,
-        isAtFortifiedSite: true,
-      };
-      const htmlFortified = renderToStaticMarkup(
-        <AnimationDispatcherProvider>
-          <GameIntroProvider>
-            <PixiAppProvider>
-              <GameContext.Provider
-                value={createMockGameContext(
-                  createMinimalState({
-                    players: [elementalPlayer],
-                    combat: combatFortified,
-                  }),
-                  []
-                )}
-              >
-                <CombatOverlay combat={combatFortified} />
-              </GameContext.Provider>
-            </PixiAppProvider>
-          </GameIntroProvider>
-        </AnimationDispatcherProvider>
-      );
-
-      expect(htmlFortified).not.toContain("\\u2192");
-      expect(htmlFortified).toContain("→1");
-    } finally {
-      if (prevWindowDescriptor) {
-        Object.defineProperty(globalThis, "window", prevWindowDescriptor);
-      } else {
-        Reflect.deleteProperty(globalThis, "window");
-      }
-    }
   });
 });

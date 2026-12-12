@@ -1,0 +1,84 @@
+.hotkey-help__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: var(--scrim-overlay);
+  animation: hotkey-fade-in var(--dur-fast) var(--ease-out-expo);
+}
+@keyframes hotkey-fade-in { from { opacity: 0; } }
+
+.hotkey-help__modal {
+  box-sizing: border-box;
+  width: min(94vw, 56rem);
+  max-height: 88vh;
+  padding: 1.4rem 1.8rem 1.8rem;
+  overflow-y: auto;
+  background: var(--table-ground);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elev-3);
+}
+
+.hotkey-help__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.2rem;
+}
+.hotkey-help__title {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: 2rem;
+  font-weight: 400;
+  line-height: 1.1;
+}
+.hotkey-help__close {
+  width: 2.5rem;
+  height: 2.5rem;
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.hotkey-help__close:hover { color: var(--accent-ink); background: var(--accent); }
+.hotkey-help__close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.hotkey-help__content {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1.6rem 2.5rem;
+}
+.hotkey-help__section-title {
+  margin: 0 0 0.6rem;
+  font-family: var(--font-title);
+  font-size: 1.35rem;
+  font-weight: 400;
+}
+
+.hotkey-help__grid {
+  display: grid;
+  grid-template-columns: 7rem 1fr;
+  gap: 0.5rem 0.9rem;
+  align-items: center;
+  margin: 0;
+}
+.hotkey-help__key {
+  justify-self: start;
+  min-width: 1.2rem;
+  padding: 0.1rem 0.55rem 0.2rem;
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  background: var(--table-lit);
+  border-radius: var(--radius-sm);
+}
+.hotkey-help__desc { margin: 0; font-size: 1.05rem; line-height: 1.3; color: var(--text-secondary); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hotkey-help__overlay { animation: none; }
+}

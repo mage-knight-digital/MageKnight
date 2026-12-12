@@ -1,62 +1,44 @@
-import { useCallback, useMemo } from "react";
-import type { CardId } from "@mage-knight/shared";
+/**
+ * PreparationDecision - the Preparation tactic: look through your Deed deck
+ * and take one card from it.
+ */
+
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { CardSelectionOverlay } from "./CardSelectionOverlay";
-import { actionData } from "../../rust/types";
+import { formatCardName } from "../../utils/formatCardName";
+import { PIECE_CARD, PiecePicker } from "../PiecePicker";
+import { getTacticDecisionData, PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
+
+const DECISION_PREPARATION = "preparation";
 
 export function PreparationDecision() {
   const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
 
-  // Preparation is a tactic_decision pending with ResolveTacticDecision(preparation) actions
-  const isActive = player?.pending?.kind === "tactic_decision";
+  if (player?.pending?.kind !== PENDING_KIND_TACTIC_DECISION) return null;
 
-  const preparationActions = useMemo(() => {
-    if (!isActive) return [];
-    return legalActions.filter((a) => {
-      if (typeof a === "string") return false;
-      const d = actionData(a)?.["data"] as Record<string, unknown> | undefined;
-      return "ResolveTacticDecision" in a && d?.["type"] === "preparation";
-    });
-  }, [isActive, legalActions]);
-
-  // Card IDs from pending info (deck snapshot exposed by server)
-  const pendingCardIds = player?.pending?.cardIds;
-  const deckSnapshot = useMemo(
-    () => pendingCardIds ?? [],
-    [pendingCardIds]
-  );
-
-  const handleSelectCard = useCallback(
-    (selectedCards: readonly CardId[]) => {
-      const cardId = selectedCards[0];
-      if (!cardId) return;
-      const deckIndex = deckSnapshot.indexOf(cardId);
-      if (deckIndex >= 0) {
-        const action = preparationActions.find((a) => {
-          const d = actionData(a)?.["data"] as Record<string, unknown> | undefined;
-          return d?.["deck_card_index"] === deckIndex;
-        });
-        if (action) sendAction(action);
-      }
-    },
-    [sendAction, preparationActions, deckSnapshot]
-  );
-
-  // Not a preparation decision if no preparation actions exist
-  if (!isActive || preparationActions.length === 0 || !player || deckSnapshot.length === 0) {
-    return null;
-  }
+  const deck = player.pending.cardIds ?? [];
+  const pieces = legalActions.flatMap((action) => {
+    const data = getTacticDecisionData(action);
+    if (data?.["type"] !== DECISION_PREPARATION) return [];
+    const deckIndex = data["deck_card_index"] as number;
+    const cardId = deck[deckIndex];
+    if (!cardId) return [];
+    return [{
+      id: String(deckIndex),
+      kind: PIECE_CARD,
+      artId: cardId,
+      name: formatCardName(cardId),
+      onPick: () => sendAction(action),
+    }];
+  });
+  if (pieces.length === 0) return null;
 
   return (
-    <CardSelectionOverlay
-      cards={deckSnapshot as readonly CardId[]}
-      instruction="Preparation: Choose a card from your deck to add to your hand"
-      minSelect={1}
-      maxSelect={1}
-      canSkip={false}
-      onSelect={handleSelectCard}
+    <PiecePicker
+      question="Take any card from your Deed deck"
+      note="It goes into your hand, and the rest of the deck is shuffled."
+      groups={[{ id: DECISION_PREPARATION, pieces }]}
     />
   );
 }

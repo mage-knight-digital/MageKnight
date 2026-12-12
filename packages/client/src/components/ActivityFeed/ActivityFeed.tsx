@@ -15,10 +15,8 @@ const CHRONICLE_EMPTY = "Nothing to report yet." as const;
 
 export function ActivityFeed() {
   const { state, events } = useGame();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
-
-  const inCombat = state?.combat != null;
 
   const players: NarrationPlayer[] = useMemo(() => {
     if (!state) return [];
@@ -41,7 +39,7 @@ export function ActivityFeed() {
     requestAnimationFrame(() => {
       el.scrollTop = el.scrollHeight;
     });
-  }, [messages]);
+  }, [messages, collapsed]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -62,28 +60,20 @@ export function ActivityFeed() {
 
   const toggle = useCallback(() => setCollapsed((c) => !c), []);
 
-  const feedClass = [
-    "activity-feed",
-    inCombat && "activity-feed--combat",
-    collapsed && "activity-feed--collapsed",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const latestMessage = messages.at(-1)?.text ?? "";
 
   return (
-    <aside className={feedClass} aria-label="Game chronicle">
+    <aside className={collapsed ? "activity-feed activity-feed--collapsed" : "activity-feed"} aria-label="Game chronicle">
       <button
         type="button"
         className="activity-feed__toggle"
         onClick={toggle}
         aria-expanded={!collapsed}
         aria-controls={CHRONICLE_PANEL_ID}
-        title="Toggle chronicle (keyboard L)"
+        aria-label={CHRONICLE_TOGGLE_LABEL}
+        title={collapsed ? "Open the chronicle (L)" : "Close the chronicle (L)"}
       >
-        <span className="activity-feed__toggle-label">{CHRONICLE_TOGGLE_LABEL}</span>
-        <kbd className="activity-feed__toggle-kbd" aria-hidden="true">
-          L
-        </kbd>
+        <span className="activity-feed__latest">{latestMessage || CHRONICLE_TOGGLE_LABEL}</span>
       </button>
       <div
         id={CHRONICLE_PANEL_ID}

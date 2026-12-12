@@ -1,111 +1,17 @@
-/* ============================================
-   Player Entry - Individual Player Display
-   ============================================ */
-
+/* One knight in the round order. The one whose turn it is stands on lit ground. */
 .player-entry {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--surface-chrome) 60%, transparent);
-  border: 1px solid var(--border-subtle);
-  transition:
-    opacity var(--dur-fast) var(--ease-out-expo),
-    background var(--dur-fast) var(--ease-out-expo),
-    border-color var(--dur-fast) var(--ease-out-expo),
-    box-shadow var(--dur-fast) var(--ease-out-expo);
-  position: relative;
-}
-
-/* Active player - golden glow */
-.player-entry--active {
-  border: 2px solid var(--stat-fame);
-  box-shadow: var(--glow-fame);
-  background: rgba(241, 196, 15, 0.1);
-}
-
-/* Waiting player - dimmed */
-.player-entry--waiting {
-  opacity: 0.6;
-}
-
-.player-entry--waiting:hover {
-  opacity: 0.8;
-}
-
-/* Hero name */
-.player-entry__hero {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  text-transform: capitalize;
-  max-width: 80px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Stats */
-.player-entry__stat {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.player-entry__icon {
-  font-size: 0.7rem;
-  line-height: 1;
-}
-
-.player-entry__value {
-  font-size: 0.65rem;
+  flex-direction: column;
+  min-width: 10em;
+  padding: 0.4em 0.8em 0.5em;
+  line-height: 1.25;
   color: var(--text-secondary);
-  font-weight: 500;
+  background: var(--table-deep);
 }
 
-/* Stat colors (match TopBar) */
-.player-entry__stat--level .player-entry__icon {
-  color: var(--stat-level);
-}
+.player-entry--active { color: var(--text-primary); background: var(--table-lit); box-shadow: inset 0 0.2em 0 var(--accent); }
 
-.player-entry__stat--fame .player-entry__icon {
-  color: var(--stat-fame);
-}
-
-.player-entry__stat--armor .player-entry__icon {
-  color: var(--stat-armor);
-}
-
-.player-entry__stat--move .player-entry__icon {
-  color: var(--stat-move);
-}
-
-.player-entry__stat--influence .player-entry__icon {
-  color: var(--stat-influence);
-}
-
-/* YOU badge */
-.player-entry__badge {
-  font-size: 0.55rem;
-  padding: 1px 4px;
-  border-radius: var(--radius-xs);
-  background: rgba(241, 196, 15, 0.2);
-  color: var(--stat-fame);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  margin-left: var(--space-1);
-}
-
-/* Flipped Round Order token state (next turn skipped after cooperative assault) */
-.player-entry--token-flipped {
-  border-style: dashed;
-  border-color: color-mix(in oklch, var(--accent) 60%, transparent);
-}
-
-.player-entry__badge--flipped {
-  background: color-mix(in oklch, var(--accent) 22%, transparent);
-  color: var(--parchment-gold);
-  border: 1px solid color-mix(in oklch, var(--accent) 45%, transparent);
-}
+.player-entry__hero { font-family: var(--font-title); font-size: 1.25em; color: var(--text-primary); }
+.player-entry__you { margin-left: 0.5em; font-family: var(--font-ui); font-size: 0.72em; color: var(--text-secondary); }
+.player-entry__standing { font-size: 0.95em; }
+.player-entry__skip { font-size: 0.95em; color: var(--resist-fire); }

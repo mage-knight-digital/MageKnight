@@ -1,225 +1,67 @@
-/**
- * Chronicle (activity feed): right dock so it never covers the combat phase rail.
- * Map-room tokens, subdued category tints, not a raw debug console.
- */
-
+/* The chronicle hangs on the turn plate: the last thing that happened on its
+   edge, the whole tale when opened. */
 .activity-feed {
-  --feed-ease: var(--ease-out-expo);
-  --feed-radius: 10px;
-  --feed-width: min(19rem, min(42vw, 22rem));
-
-  position: fixed;
-  top: 50%;
-  right: max(0.5rem, env(safe-area-inset-right, 0px));
-  left: auto;
-  transform: translateY(-50%);
-  width: var(--feed-width);
-  max-height: min(46vh, 22rem);
-  z-index: 205;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  pointer-events: none;
-  opacity: 0.88;
-  transition:
-    opacity 0.22s var(--feed-ease),
-    transform 0.28s var(--feed-ease);
-}
-
-.activity-feed:hover {
-  opacity: 1;
-}
-
-/* Combat: shorter stack so it stays clear of center battlefield and bottom hand */
-.activity-feed--combat {
-  top: auto;
-  bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
-  transform: none;
-  max-height: min(32vh, 15rem);
-  /* Below .combat-scene (200) so fixed combat dock / tray stay visually above */
-  z-index: 198;
-}
-
-@media (min-height: 720px) {
-  .activity-feed--combat {
-    max-height: min(36vh, 17rem);
-  }
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
 }
 
 .activity-feed__toggle {
-  align-self: flex-end;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin-bottom: 0.35rem;
-  padding: 0.28rem 0.55rem 0.28rem 0.65rem;
-  border-radius: 999px;
-  border: 1px solid var(--border-default);
-  background: color-mix(in oklch, var(--surface-chrome) 88%, transparent);
+  display: block;
+  width: 100%;
+  padding: 0.35em 1em 0.45em;
+  font-family: var(--font-ui);
+  font-size: 0.95em;
+  line-height: 1.25;
+  text-align: left;
   color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  background: var(--table-ground);
+  border: 0;
   cursor: pointer;
-  pointer-events: auto;
-  box-shadow: 0 2px 10px oklch(0.08 0.012 78 / 0.35);
-  transition:
-    background-color 0.2s var(--feed-ease),
-    color 0.2s var(--feed-ease),
-    border-color 0.2s var(--feed-ease),
-    box-shadow 0.2s var(--feed-ease);
 }
 
-.activity-feed__toggle:hover {
-  color: var(--text-primary);
-  border-color: var(--border-strong);
-  background: color-mix(in oklch, var(--surface-hover-lift) 92%, transparent);
+.activity-feed__toggle:hover { color: var(--text-primary); background: var(--table-lit); }
+.activity-feed__toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.activity-feed__latest {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.activity-feed__toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.activity-feed__toggle-label {
-  line-height: 1;
-}
-
-.activity-feed__toggle-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.35rem;
-  padding: 0.12rem 0.28rem;
-  border-radius: 4px;
-  font-size: 0.58rem;
-  font-weight: 800;
-  font-family: inherit;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  background: var(--surface-canvas);
-  border: 1px solid var(--border-subtle);
-}
-
-.activity-feed--collapsed {
-  opacity: 0.72;
-}
-
-.activity-feed--collapsed .activity-feed__messages {
-  display: none;
-}
+/* Kept in the page when closed, so it is still read out. */
+.activity-feed--collapsed .activity-feed__messages { display: none; }
 
 .activity-feed__messages {
-  pointer-events: auto;
-  flex: 1 1 auto;
-  min-height: 0;
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  box-sizing: border-box;
+  max-height: 26em;
+  padding: 0.6em 1em 0.8em;
   overflow-y: auto;
-  padding: 0.45rem 0;
-  border-radius: var(--feed-radius);
-  border: 1px solid var(--border-default);
-  background: color-mix(in oklch, var(--surface-canvas) 94%, oklch(0.12 0.012 78));
-  box-shadow:
-    0 12px 36px oklch(0.08 0.012 78 / 0.45),
-    inset 0 1px 0 oklch(0.95 0.01 82 / 0.06);
+  background: var(--table-deep);
   scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
-}
-
-.activity-feed__messages::-webkit-scrollbar {
-  width: 5px;
-}
-
-.activity-feed__messages::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.activity-feed__messages::-webkit-scrollbar-thumb {
-  background: var(--border-default);
-  border-radius: 4px;
+  scrollbar-color: var(--table-line) transparent;
 }
 
 .activity-feed__msg {
-  padding: 0.28rem 0.65rem;
-  font-size: 0.72rem;
-  line-height: 1.45;
+  padding: 0.15em 0;
+  font-size: 1em;
+  line-height: 1.4;
   color: var(--text-secondary);
-  animation: activity-feed-msg-in 0.32s var(--feed-ease) both;
-}
-
-@keyframes activity-feed-msg-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .activity-feed__msg--boundary {
-  margin-top: 0.35rem;
-  padding-top: 0.5rem;
-  text-align: center;
-  font-weight: 600;
-  font-size: 0.7rem;
-  letter-spacing: 0.02em;
-  text-transform: none;
-  color: var(--text-muted);
-  border-top: 1px solid var(--border-subtle);
+  margin-top: 0.6em;
+  font-family: var(--font-title);
+  font-size: 1.2em;
+  color: var(--text-primary);
 }
 
-/* Category tints: muted, readable on dark fill */
-.activity-feed__msg--movement {
-  color: oklch(0.78 0.06 240);
-}
+.activity-feed__msg--progression { color: var(--stat-fame); }
 
-.activity-feed__msg--combat {
-  color: oklch(0.78 0.09 25);
-}
-
-.activity-feed__msg--cards {
-  color: oklch(0.8 0.08 145);
-}
-
-.activity-feed__msg--progression {
-  color: oklch(0.82 0.1 85);
-}
-
-.activity-feed__msg--health {
-  color: oklch(0.78 0.09 25);
-}
-
-.activity-feed__msg--units {
-  color: oklch(0.78 0.07 290);
-}
-
-.activity-feed__msg--sites {
-  color: oklch(0.82 0.09 70);
-}
-
-.activity-feed__msg--lifecycle,
-.activity-feed__msg--tactics {
-  color: var(--text-muted);
-}
-
-.activity-feed__empty {
-  padding: 0.65rem 0.85rem;
-  font-size: 0.72rem;
-  line-height: 1.4;
-  color: var(--text-faint);
-  font-style: italic;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .activity-feed {
-    transition: none;
-  }
-
-  .activity-feed__msg {
-    animation: none;
-  }
-}
+.activity-feed__empty { color: var(--text-muted); }

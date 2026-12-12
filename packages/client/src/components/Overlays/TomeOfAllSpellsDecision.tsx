@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { extractTomeOfAllSpellsOptions } from "../../rust/legalActionUtils";
 import {
   PENDING_KIND_TOME_OF_ALL_SPELLS,
@@ -48,14 +47,11 @@ export function TomeOfAllSpellsDecision() {
     [player, legalActions],
   );
 
-  useRegisterOverlay(model.isActive);
-
   return (
     <IndexedCardChoiceView
       model={model}
       epoch={epoch}
       testIdPrefix="tome-of-all-spells"
-      accentColor="#4a306d"
       onDispatch={sendAction}
     />
   );

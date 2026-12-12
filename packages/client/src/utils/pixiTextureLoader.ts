@@ -16,13 +16,11 @@
  */
 
 import { Texture, Rectangle, Assets } from "pixi.js";
-import type { CardId, UnitId, TacticId } from "@mage-knight/shared";
+import type { CardId } from "@mage-knight/shared";
 import { assetUrl } from "../assets/assetPaths";
 import {
   getAtlasSheetFiles,
   getCardSpriteData,
-  getUnitSpriteData,
-  getTacticSpriteData,
   loadAtlas,
   type SpriteData,
 } from "./cardAtlas";
@@ -248,80 +246,6 @@ export async function getCardTexture(cardId: CardId): Promise<Texture> {
 
   if (!spriteData) {
     console.warn(`[pixiTextureLoader] No sprite data for card: ${cardId}`);
-    return getPlaceholderTexture();
-  }
-
-  return createTextureFromSpriteData(cacheKey, spriteData);
-}
-
-/**
- * Get a PixiJS texture for a tactic card.
- * Uses cardAtlas.ts for sprite data lookup.
- */
-export async function getTacticTexture(tacticId: TacticId): Promise<Texture> {
-  const cacheKey = `tactic:${tacticId}`;
-
-  // Check cache first
-  const cached = textureCache.get(cacheKey);
-  if (cached) return cached;
-
-  const spriteData = getTacticSpriteData(tacticId);
-
-  if (!spriteData) {
-    console.warn(`[pixiTextureLoader] No sprite data for tactic: ${tacticId}`);
-    return getPlaceholderTexture();
-  }
-
-  return createTextureFromSpriteData(cacheKey, spriteData);
-}
-
-/**
- * Get a PixiJS texture for a unit.
- * Uses cardAtlas.ts for sprite data lookup.
- */
-export async function getUnitTexture(unitId: UnitId): Promise<Texture> {
-  const cacheKey = `unit:${unitId}`;
-
-  // Check cache first
-  const cached = textureCache.get(cacheKey);
-  if (cached) return cached;
-
-  const spriteData = getUnitSpriteData(unitId);
-
-  if (!spriteData) {
-    console.warn(`[pixiTextureLoader] No sprite data for unit: ${unitId}`);
-    return getPlaceholderTexture();
-  }
-
-  return createTextureFromSpriteData(cacheKey, spriteData);
-}
-
-/**
- * Get a PixiJS texture for offer cards (units, spells, or AAs).
- * The type parameter determines which sprite lookup to use.
- */
-export async function getOfferCardTexture(
-  cardId: string,
-  type: "unit" | "spell" | "aa"
-): Promise<Texture> {
-  const cacheKey = `${type}:${cardId}`;
-
-  // Check cache first
-  const cached = textureCache.get(cacheKey);
-  if (cached) return cached;
-
-  // Get sprite data from cardAtlas
-  let spriteData: SpriteData | null = null;
-
-  if (type === "unit") {
-    spriteData = getUnitSpriteData(cardId as UnitId);
-  } else {
-    // Spells and AAs are both cards
-    spriteData = getCardSpriteData(cardId as CardId);
-  }
-
-  if (!spriteData) {
-    console.warn(`[pixiTextureLoader] No sprite data for ${type}: ${cardId}`);
     return getPlaceholderTexture();
   }
 

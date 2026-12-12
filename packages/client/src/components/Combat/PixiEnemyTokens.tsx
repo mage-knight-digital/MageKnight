@@ -1,42 +1,33 @@
 /**
- * PixiEnemyTokens - PixiJS-based enemy token rendering
+ * PixiEnemyTokens - the round tokens of the enemies you are fighting.
  *
- * Renders the circular enemy token images using PixiJS.
- * The allocation UI remains in HTML (EnemyCard) as per Phase 6 hybrid approach.
- *
- * Features:
- * - Circular masked enemy images
- * - Defeated/blocked overlays
- * - Health bar indicator
- * - Click handling to show detail panel
- * - "Can defeat" crack/glow effect
+ * Their names and buttons are drawn under them by PixiEnemyCard.
  */
 
-import { useEffect, useRef, useId, useCallback, useState } from "react";
+import { useEffect, useRef, useId, useState } from "react";
 import { Container, Graphics, Sprite, Texture, Assets } from "pixi.js";
 import type { ClientCombatEnemy } from "@mage-knight/shared";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import { useViewport } from "../../hooks/useViewport";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
+import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { getEnemyRow } from "./combatLayout";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
 
-// Colors
 const COLORS = {
-  BORDER_DEFAULT: 0x333333,
-  BORDER_CAN_DEFEAT: 0x5a8a70, // Verdigris
-  BORDER_TARGETED: 0xd4a574, // Antique gold
-  BORDER_BLOCKED: 0x2e6b5a,
-  OVERLAY_DEFEATED: 0x000000,
-  OVERLAY_BLOCKED: 0x2e6b5a,
-  HEALTH_BG: 0x1a1d2e,
-  HEALTH_FILL: 0xb87333, // Bronze
-  CAN_DEFEAT_GLOW: 0x5a8a70,
-  TARGETED_GLOW: 0xd4a574, // Antique gold
+  RIM: 0x1b2438,
+  RIM_TARGETED: 0xefc337,
+  RIM_BLOCKED: 0x8fc4ea,
+  SHADE: 0x1b2438,
 };
+const RIM_WIDTH = 5;
+const TARGETED_RIM_WIDTH = 8;
+const DEFEATED_SHADE = 0.72;
+const BLOCKED_SHADE = 0.35;
 
 interface EnemyTokenData {
   enemy: ClientCombatEnemy;
-  canDefeat?: boolean;
   isTargeted?: boolean;
 }
 
@@ -48,6 +39,7 @@ interface PixiEnemyTokensProps {
 export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps) {
   const uniqueId = useId();
   const { app, overlayLayer } = usePixiApp();
+  const viewport = useViewport();
   const rootContainerRef = useRef<Container | null>(null);
   const animManagerRef = useRef<AnimationManager | null>(null);
   const isDestroyedRef = useRef(false);
@@ -62,34 +54,6 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
   useEffect(() => {
     onEnemyClickRef.current = onEnemyClick;
   }, [onEnemyClick]);
-
-  // Calculate token size based on viewport (matching CSS clamp)
-  const getTokenSize = useCallback(() => {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    // Match CSS: clamp(100px, min(18vw, 28vh), 280px)
-    const size = Math.min(Math.max(100, Math.min(vw * 0.18, vh * 0.28)), 280);
-    return size;
-  }, []);
-
-  // Calculate layout positions for tokens
-  const getTokenPositions = useCallback((tokenSize: number, count: number) => {
-    if (count === 0) return [];
-
-    const gap = 32; // ~2rem gap matching CSS
-    const totalWidth = count * tokenSize + (count - 1) * gap;
-    const screenWidth = window.innerWidth;
-    const screenHeight = window.innerHeight;
-
-    // Center horizontally, position in upper-middle area (accounting for hand at bottom)
-    const startX = (screenWidth - totalWidth) / 2;
-    const baseY = screenHeight * 0.38; // Position in upper area
-
-    return enemies.map((_, index) => ({
-      x: startX + index * (tokenSize + gap) + tokenSize / 2,
-      y: baseY,
-    }));
-  }, [enemies]);
 
   // Preload enemy textures
   useEffect(() => {
@@ -126,10 +90,7 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
     if (!app || !overlayLayer || !texturesLoaded) return;
     isDestroyedRef.current = false;
 
-    const tokenSize = getTokenSize();
-    const positions = getTokenPositions(tokenSize, enemies.length);
-
-    const tokenContainers = new Map<string, Container>();
+    const { centers, tokenRadius: radius } = getEnemyRow(viewport, enemies.length);
 
     // Create root container
     const rootContainer = new Container();
@@ -148,8 +109,8 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
 
     // Create each enemy token
     enemies.forEach((data, index) => {
-      const { enemy, canDefeat, isTargeted } = data;
-      const pos = positions[index];
+      const { enemy, isTargeted } = data;
+      const pos = centers[index];
       if (!pos) return;
 
       const tokenContainer = new Container();
@@ -159,86 +120,22 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
       tokenContainer.sortableChildren = true;
 
       // Circular mask
-      const radius = tokenSize / 2;
       const mask = new Graphics();
       mask.circle(0, 0, radius);
       mask.fill({ color: 0xffffff });
 
-      // Border ring
+      // Rim: gold once it is the one you are attacking
+      const isStanding = !enemy.isDefeated;
+      const isAimedAt = Boolean(isTargeted) && isStanding;
       const border = new Graphics();
-      const borderColor = enemy.isBlocked
-        ? COLORS.BORDER_BLOCKED
-        : isTargeted && !enemy.isDefeated
-          ? COLORS.BORDER_TARGETED
-          : canDefeat && !enemy.isDefeated
-            ? COLORS.BORDER_CAN_DEFEAT
-            : COLORS.BORDER_DEFAULT;
-      border.circle(0, 0, radius + 3);
-      border.fill({ color: 0x000000, alpha: 0.4 });
-      border.stroke({ color: borderColor, width: 4 });
+      border.circle(0, 0, radius + RIM_WIDTH / 2);
+      border.fill({ color: COLORS.RIM });
+      border.stroke({
+        color: isAimedAt ? COLORS.RIM_TARGETED : enemy.isBlocked && isStanding ? COLORS.RIM_BLOCKED : COLORS.RIM,
+        width: isAimedAt ? TARGETED_RIM_WIDTH : RIM_WIDTH,
+      });
       border.zIndex = 0;
       tokenContainer.addChild(border);
-
-      // Targeted glow effect
-      if (isTargeted && !enemy.isDefeated) {
-        const glow = new Graphics();
-        glow.circle(0, 0, radius + 8);
-        glow.fill({ color: COLORS.TARGETED_GLOW, alpha: 0.3 });
-        glow.zIndex = -1;
-        tokenContainer.addChild(glow);
-
-        const pulseGlow = () => {
-          if (isDestroyedRef.current || !glow.parent) return;
-          animManager.animate(`targeted-pulse-${enemy.instanceId}`, glow, {
-            endScale: 1.15,
-            endAlpha: 0.15,
-            duration: 800,
-            easing: Easing.easeInOutQuad,
-            onComplete: () => {
-              if (isDestroyedRef.current || !glow.parent) return;
-              animManager.animate(`targeted-pulse-back-${enemy.instanceId}`, glow, {
-                endScale: 1,
-                endAlpha: 0.3,
-                duration: 800,
-                easing: Easing.easeInOutQuad,
-                onComplete: pulseGlow,
-              });
-            },
-          });
-        };
-        pulseGlow();
-      }
-
-      // Can defeat glow effect
-      if (canDefeat && !enemy.isDefeated && !isTargeted) {
-        const glow = new Graphics();
-        glow.circle(0, 0, radius + 8);
-        glow.fill({ color: COLORS.CAN_DEFEAT_GLOW, alpha: 0.3 });
-        glow.zIndex = -1;
-        tokenContainer.addChild(glow);
-
-        // Pulse animation
-        const pulseGlow = () => {
-          if (isDestroyedRef.current || !glow.parent) return;
-          animManager.animate(`glow-pulse-${enemy.instanceId}`, glow, {
-            endScale: 1.15,
-            endAlpha: 0.15,
-            duration: 800,
-            easing: Easing.easeInOutQuad,
-            onComplete: () => {
-              if (isDestroyedRef.current || !glow.parent) return;
-              animManager.animate(`glow-pulse-back-${enemy.instanceId}`, glow, {
-                endScale: 1,
-                endAlpha: 0.3,
-                duration: 800,
-                easing: Easing.easeInOutQuad,
-                onComplete: pulseGlow,
-              });
-            },
-          });
-        };
-        pulseGlow();
-      }
 
       // Enemy image sprite
       const imageUrl = getEnemyImageUrl(enemy.enemyId);
@@ -251,51 +148,34 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
 
       const sprite = new Sprite(texture);
       sprite.anchor.set(0.5);
-      sprite.width = tokenSize;
-      sprite.height = tokenSize;
+      sprite.width = radius * 2;
+      sprite.height = radius * 2;
       sprite.mask = mask;
       sprite.zIndex = 1;
-
-      // Apply defeated tint
-      if (enemy.isDefeated) {
-        sprite.tint = 0x666666;
-        sprite.alpha = 0.6;
-      }
 
       tokenContainer.addChild(mask);
       tokenContainer.addChild(sprite);
 
-      // Defeated overlay
-      if (enemy.isDefeated) {
-        const overlay = new Graphics();
-        overlay.circle(0, 0, radius);
-        overlay.fill({ color: COLORS.OVERLAY_DEFEATED, alpha: 0.7 });
-        overlay.zIndex = 2;
-        tokenContainer.addChild(overlay);
-
-        // "DEFEATED" text
-        // Note: Using Graphics text is limited, keeping overlay simple
+      // Out of the fight: defeated, or stopped for now
+      if (enemy.isDefeated || enemy.isBlocked) {
+        const shade = new Graphics();
+        shade.circle(0, 0, radius);
+        shade.fill({ color: COLORS.SHADE, alpha: enemy.isDefeated ? DEFEATED_SHADE : BLOCKED_SHADE });
+        shade.zIndex = 2;
+        shade.eventMode = "none";
+        tokenContainer.addChild(shade);
       }
 
-      // Blocked overlay
-      if (enemy.isBlocked && !enemy.isDefeated) {
-        const overlay = new Graphics();
-        overlay.circle(0, 0, radius);
-        overlay.fill({ color: COLORS.OVERLAY_BLOCKED, alpha: 0.3 });
-        overlay.zIndex = 2;
-        tokenContainer.addChild(overlay);
-      }
-
-      // Click handling
-      border.eventMode = "static";
-      border.cursor = "pointer";
-      border.on("pointertap", () => {
+      // The whole token listens: Pixi lets the portrait hide the rim behind it from the pointer.
+      tokenContainer.eventMode = "static";
+      tokenContainer.cursor = "pointer";
+      tokenContainer.on("pointertap", () => {
         if (isDestroyedRef.current) return;
         onEnemyClickRef.current?.(enemy.instanceId);
       });
 
       // Hover effect
-      border.on("pointerenter", () => {
+      tokenContainer.on("pointerenter", () => {
         if (isDestroyedRef.current) return;
         animManager.animate(`hover-${enemy.instanceId}`, tokenContainer, {
           endScale: 1.05,
@@ -304,7 +184,7 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
         });
       });
 
-      border.on("pointerleave", () => {
+      tokenContainer.on("pointerleave", () => {
         if (isDestroyedRef.current) return;
         animManager.animate(`hover-${enemy.instanceId}`, tokenContainer, {
           endScale: 1,
@@ -314,7 +194,7 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
       });
 
       // Entry animation (slam in from above) - only for newly added enemies
-      const hasAnimated = animatedEnemiesRef.current.has(enemy.instanceId);
+      const hasAnimated = animatedEnemiesRef.current.has(enemy.instanceId) || prefersReducedMotion();
       if (!hasAnimated) {
         tokenContainer.alpha = 0;
         tokenContainer.scale.set(2);
@@ -336,32 +216,10 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
       }
 
       rootContainer.addChild(tokenContainer);
-      tokenContainers.set(enemy.instanceId, tokenContainer);
     });
-
-    // Handle resize
-    const handleResize = () => {
-      if (isDestroyedRef.current || !rootContainer.parent) return;
-
-      const newTokenSize = getTokenSize();
-      const newPositions = getTokenPositions(newTokenSize, enemies.length);
-
-      enemies.forEach((data, index) => {
-        const container = tokenContainers.get(data.enemy.instanceId);
-        const pos = newPositions[index];
-        if (container && pos) {
-          container.x = pos.x;
-          container.y = pos.y;
-          // Note: Full resize would need to rebuild sprites, keeping positions for now
-        }
-      });
-    };
-
-    window.addEventListener("resize", handleResize);
 
     return () => {
       isDestroyedRef.current = true;
-      window.removeEventListener("resize", handleResize);
 
       if (animManagerRef.current) {
         animManagerRef.current.cancelAll();
@@ -376,10 +234,8 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
         rootContainerRef.current.destroy({ children: true });
         rootContainerRef.current = null;
       }
-
-      tokenContainers.clear();
     };
-  }, [app, overlayLayer, uniqueId, enemies, texturesLoaded, getTokenSize, getTokenPositions]);
+  }, [app, overlayLayer, uniqueId, enemies, texturesLoaded, viewport]);
 
   return null;
 }

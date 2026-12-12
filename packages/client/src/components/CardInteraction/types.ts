@@ -203,6 +203,8 @@ interface BackToActionSelectAction {
 interface SelectChoiceAction {
   readonly type: typeof CARD_INTERACTION_SELECT_CHOICE;
   readonly choiceIndex: number;
+  /** The snapshot the choice was made from. A newer one carries the answer. */
+  readonly snapshotEpoch: number;
 }
 
 /**

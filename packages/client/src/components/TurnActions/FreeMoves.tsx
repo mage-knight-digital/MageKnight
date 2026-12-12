@@ -1,0 +1,90 @@
+import type { ClientPlayer } from "@mage-knight/shared";
+import { useGame } from "../../hooks/useGame";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { extractSiteActions, formatUnitDisplayName } from "../../rust/legalActionUtils";
+import { actionData, actionType, type LegalAction } from "../../rust/types";
+import { formatCardName } from "../../utils/formatCardName";
+import {
+  OFFER_PANE_ADVANCED_ACTIONS,
+  OFFER_PANE_SPELLS,
+  OFFER_PANE_UNITS,
+  type OfferPane,
+} from "../OfferView";
+import { buildSiteActionItems, type SiteAction } from "../SiteActionList";
+
+const SITE_OFFER_PANES: Partial<Record<SiteAction["kind"], OfferPane>> = {
+  openUnitOffer: OFFER_PANE_UNITS,
+  openSpellOffer: OFFER_PANE_SPELLS,
+  openAAOffer: OFFER_PANE_ADVANCED_ACTIONS,
+};
+
+type Describe = (data: Readonly<Record<string, unknown>>, player: ClientPlayer) => string;
+
+function nameUnit(player: ClientPlayer, instanceId: unknown): string {
+  const unit = player.units.find((entry) => entry.instanceId === instanceId);
+  return unit ? formatUnitDisplayName(unit.unitId) : "a Unit";
+}
+
+const FREE_MOVES: Readonly<Record<string, Describe>> = {
+  AltarTribute: (data) => {
+    const sources = data["mana_sources"] as readonly { readonly color: string }[];
+    return `Pay ${sources.map(({ color }) => color).join(", ")} mana at the altar`;
+  },
+  AssignBanner: (data, player) =>
+    `Give ${formatCardName(String(data["card_id"]))} to ${nameUnit(player, data["unit_instance_id"])}`,
+  UseBannerCourage: (data, player) => `Ready ${nameUnit(player, data["unit_instance_id"])} with Banner of Courage`,
+  BeginPeacefulMomentHealing: () => "Turn Influence into Healing",
+};
+
+interface FreeMove {
+  readonly label: string;
+  readonly action: LegalAction;
+}
+
+export function getFreeMoves(legalActions: readonly LegalAction[], player: ClientPlayer): FreeMove[] {
+  return legalActions.flatMap((action) => {
+    const describe = FREE_MOVES[actionType(action)];
+    return describe ? [{ label: describe(actionData(action) ?? {}, player), action }] : [];
+  });
+}
+
+interface FreeMovesProps {
+  readonly onOpenOffer?: (pane: OfferPane) => void;
+}
+
+/**
+ * Moves outside a fight: what the site under your hero offers, and what belongs
+ * to no card in your hand. Healing has a button of its own on the plate.
+ */
+export function FreeMoves({ onOpenOffer }: FreeMovesProps) {
+  const { legalActions, sendAction } = useGame();
+  const player = useMyPlayer();
+  // Plundering is asked at the start of the turn, by PlunderDecisionOverlay.
+  const siteItems = buildSiteActionItems({
+    ...extractSiteActions(legalActions as LegalAction[]),
+    plunderAction: undefined,
+  });
+
+  const buttons = siteItems.flatMap(({ id, label, siteAction }) => {
+    if (siteAction.kind === "legalAction") return [{ id, label, onClick: () => sendAction(siteAction.action) }];
+    const pane = SITE_OFFER_PANES[siteAction.kind];
+    return pane && onOpenOffer ? [{ id, label, onClick: () => onOpenOffer(pane) }] : [];
+  });
+  const free = player ? getFreeMoves(legalActions, player) : [];
+  buttons.push(...free.map(({ label, action }, index) => ({
+    id: `free-${index}`,
+    label,
+    onClick: () => sendAction(action),
+  })));
+
+  if (buttons.length === 0) return null;
+  return (
+    <div className="turn-plate__moves">
+      {buttons.map(({ id, label, onClick }) => (
+        <button key={id} className="turn-plate__btn" type="button" onClick={onClick}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}

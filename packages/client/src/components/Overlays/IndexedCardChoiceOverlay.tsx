@@ -2,7 +2,10 @@ import type { ClientPlayer } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
 import type { LegalAction, RustClientPendingInfo, SkillId } from "../../rust/types";
-import { skillImagePath } from "../../utils/skillImagePath";
+import { formatCardName } from "../../utils/formatCardName";
+import { ChoicePlates } from "../ChoicePlates";
+import { PIECE_CARD, PIECE_SKILL, PiecePicker, type PieceOption } from "../PiecePicker";
+import { TableQuestion } from "../TableQuestion";
 
 export interface IndexedCardChoiceItem {
   readonly selectionIndex: number;
@@ -18,13 +21,6 @@ export interface IndexedCardChoiceViewModel {
   readonly phase?: string;
   readonly items: readonly IndexedCardChoiceItem[];
   readonly undoAction?: LegalAction;
-}
-
-function formatCardName(cardId: string): string {
-  return cardId
-    .split("_")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
 }
 
 export interface IndexedCardChoiceConfig {
@@ -121,104 +117,62 @@ export interface IndexedCardChoiceViewProps {
   readonly model: IndexedCardChoiceViewModel;
   readonly epoch: number;
   readonly testIdPrefix: string;
-  readonly accentColor: string;
   readonly onDispatch: (action: LegalAction, actionEpoch: number) => void;
 }
 
-export function IndexedCardChoiceView({
-  model,
-  epoch,
-  testIdPrefix,
-  accentColor,
-  onDispatch,
-}: IndexedCardChoiceViewProps) {
+export function IndexedCardChoiceView({ model, epoch, testIdPrefix, onDispatch }: IndexedCardChoiceViewProps) {
   if (!model.isActive) {
     return null;
   }
 
-  return (
-    <div
-      className="overlay"
-      data-testid={`${testIdPrefix}-overlay`}
-      data-phase={model.phase}
-    >
-      <div className="overlay__content choice-selection">
-        <h2 className="choice-selection__title">{model.title}</h2>
-        <div
-          className="choice-selection__options"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "0.75rem",
-            justifyContent: "center",
-            marginBottom: "1rem",
-            maxWidth: "600px",
+  const { undoAction } = model;
+  const testId = `${testIdPrefix}-overlay`;
+  const undoTestId = `${testIdPrefix}-undo-btn`;
+  const handleUndo = undoAction ? () => onDispatch(undoAction, epoch) : undefined;
+
+  const pieces = model.items.flatMap((item): PieceOption[] => {
+    const artId = item.skillId ?? item.cardId;
+    if (!artId) return [];
+    return [{
+      id: String(item.selectionIndex),
+      kind: item.skillId ? PIECE_SKILL : PIECE_CARD,
+      artId,
+      name: formatCardName(artId),
+      caption: item.label,
+      onPick: () => onDispatch(item.action, epoch),
+      testId: `${testIdPrefix}-option-${item.selectionIndex}`,
+    }];
+  });
+
+  // Without the id of every card there is nothing to draw, so ask in words.
+  if (pieces.length < model.items.length) {
+    return (
+      <TableQuestion testId={testId} phase={model.phase}>
+        <ChoicePlates
+          question={model.title}
+          plates={model.items.map((item) => ({
+            id: String(item.selectionIndex),
+            text: item.label,
+            testId: `${testIdPrefix}-option-${item.selectionIndex}`,
+          }))}
+          onSelect={(id) => {
+            const item = model.items.find(({ selectionIndex }) => String(selectionIndex) === id);
+            if (item) onDispatch(item.action, epoch);
           }}
-        >
-          {model.items.map((item) => (
-            <button
-              key={item.selectionIndex}
-              type="button"
-              data-testid={`${testIdPrefix}-option-${item.selectionIndex}`}
-              data-card-id={item.cardId}
-              data-skill-id={item.skillId}
-              onClick={() => onDispatch(item.action, epoch)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "0.6rem",
-                padding: "0.9rem 1.4rem",
-                borderRadius: "8px",
-                background: accentColor,
-                color: "#fff",
-                border: "2px solid transparent",
-                cursor: "pointer",
-                fontSize: "0.95rem",
-                fontWeight: 600,
-              }}
-            >
-              {item.skillId && (
-                <img
-                  src={skillImagePath(item.skillId)}
-                  alt=""
-                  style={{
-                    width: "32px",
-                    height: "32px",
-                    borderRadius: "50%",
-                    objectFit: "cover",
-                  }}
-                />
-              )}
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </div>
-        {model.undoAction && (
-          <div style={{ display: "flex", justifyContent: "center" }}>
-            <button
-              type="button"
-              data-testid={`${testIdPrefix}-undo-btn`}
-              onClick={() => {
-                if (model.undoAction) {
-                  onDispatch(model.undoAction, epoch);
-                }
-              }}
-              style={{
-                padding: "0.65rem 1.25rem",
-                borderRadius: "6px",
-                background: "#555",
-                color: "#fff",
-                border: "none",
-                cursor: "pointer",
-                fontSize: "0.9rem",
-                fontWeight: 500,
-              }}
-            >
-              Undo
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+          onUndo={handleUndo}
+          undoTestId={undoTestId}
+        />
+      </TableQuestion>
+    );
+  }
+
+  return (
+    <PiecePicker
+      question={model.title}
+      groups={[{ id: testIdPrefix, pieces }]}
+      undo={handleUndo ? { label: "Undo", onClick: handleUndo, testId: undoTestId } : undefined}
+      testId={testId}
+      phase={model.phase}
+    />
   );
 }

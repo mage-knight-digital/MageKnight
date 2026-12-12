@@ -7,14 +7,10 @@ import {
   type ClientCombatState,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
-import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
-import { GameIntroProvider } from "../src/contexts/GameIntroContext";
-import { PixiAppProvider } from "../src/contexts/PixiAppContext";
-import {
-  CombatOverlay,
-  shouldOpenDamageAssignmentPanel,
-} from "../src/components/Combat/CombatOverlay";
+import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { shouldOpenDamageAssignmentPanel } from "../src/components/Combat/CombatOverlay";
 import { DamageAssignmentPanel } from "../src/components/Combat/DamageAssignmentPanel";
+import { CombatMoves } from "../src/components/TurnActions/CombatMoves";
 import type { LegalAction } from "../src/rust/types";
 import {
   createMinimalPlayer,
@@ -114,26 +110,25 @@ describe("Thugs damage payment combat UI", () => {
       unitActions: { unitInstanceId: string; action: LegalAction }[],
       thugsPaymentActions: { unitInstanceId: string; action: LegalAction }[],
     ) => (
-      <GameContext.Provider
-        value={createMockGameContext(state, [], (action) => {
-          sentActions.push(action);
-        })}
-      >
-        <DamageAssignmentPanel
-          enemyIndex={0}
-          attackIndex={0}
-          enemyName="Ironclads"
-          heroAction={heroAction}
-          unitActions={unitActions}
-          thugsPaymentActions={thugsPaymentActions}
-          onPayThugsInfluence={(action) => paymentCalls.push(action)}
-          onSendAction={(action) => assignCalls.push(action)}
-          onCancel={() => {
-            cancelCalls += 1;
-          }}
-          combat={combat}
-        />
-      </GameContext.Provider>
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(state, [], (action) => {
+            sentActions.push(action);
+          })}
+        >
+          <DamageAssignmentPanel
+            enemyName="Ironclads"
+            heroAction={heroAction}
+            unitActions={unitActions}
+            thugsPaymentActions={thugsPaymentActions}
+            onPayThugsInfluence={(action) => paymentCalls.push(action)}
+            onSendAction={(action) => assignCalls.push(action)}
+            onCancel={() => {
+              cancelCalls += 1;
+            }}
+          />
+        </GameContext.Provider>
+      </OverlayProvider>
     );
 
     const dom = mountInDom(
@@ -169,7 +164,7 @@ describe("Thugs damage payment combat UI", () => {
     }
   });
 
-  it("renders PayThugsDamageInfluence dock button in CombatOverlay during AssignDamage", () => {
+  it("offers PayThugsDamageInfluence on the turn plate during AssignDamage", () => {
     const sentActions: LegalAction[] = [];
     const combat = createCombatState();
     const state = createThugsCombatState(combat);
@@ -182,19 +177,13 @@ describe("Thugs damage payment combat UI", () => {
     ];
 
     const dom = mountInDom(
-      <AnimationDispatcherProvider>
-        <GameIntroProvider>
-          <PixiAppProvider>
-            <GameContext.Provider
-              value={createMockGameContext(state, legalActions, (action) => {
-                sentActions.push(action);
-              })}
-            >
-              <CombatOverlay combat={combat} />
-            </GameContext.Provider>
-          </PixiAppProvider>
-        </GameIntroProvider>
-      </AnimationDispatcherProvider>,
+      <GameContext.Provider
+        value={createMockGameContext(state, legalActions, (action) => {
+          sentActions.push(action);
+        })}
+      >
+        <CombatMoves />
+      </GameContext.Provider>,
     );
     try {
       expect(dom.queryButton("dock-pay-thugs-unit_thug_0")).not.toBeNull();

@@ -1,9 +1,12 @@
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo, type ReactNode } from "react";
 import {
-  TACTIC_LONG_NIGHT,
-  TACTIC_MIDNIGHT_MEDITATION,
-  TACTIC_THE_RIGHT_MOMENT,
+  COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
+  COMBAT_PHASE_RANGED_SIEGE,
+  type CombatPhase,
 } from "@mage-knight/shared";
+import { assetUrl } from "../../assets/assetPaths";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -14,19 +17,34 @@ import {
 import {
   extractSiteActions,
   extractTurnOptions,
+  findAction,
   type TurnOptions,
 } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
+import { DeckDiscardIndicator } from "../Hand/DeckDiscardIndicator";
+import type { OfferPane } from "../OfferView";
+import { TableGlyph, TABLE_GLYPH_HEAL, TABLE_GLYPH_REST, TABLE_GLYPH_UNDO } from "../TableGlyph";
+import { CombatMoves } from "./CombatMoves";
+import { FreeMoves } from "./FreeMoves";
+import { TurnTally } from "./TurnTally";
 import "./TurnActions.css";
+
+const END_TURN_ICON_URL = assetUrl("icons/end_turn.png");
 
 export interface TurnActionsProps {
   /** Callback to open the healing allocation overlay */
   onOpenHealing?: () => void;
+  /** Lays an offer out over the map, for recruiting and buying at a site */
+  onOpenOffer?: (pane: OfferPane) => void;
+  /** The offers are on show, so the site's moves make way for the prices beside the plate */
+  areOffersOpen?: boolean;
+  /** The chronicle, which hangs on the plate's top edge */
+  chronicle?: ReactNode;
 }
 
 export interface TurnSealState {
   readonly action?: LegalAction;
-  readonly label: "Forfeit" | "End Turn";
+  readonly label: string;
   readonly title: string;
   readonly disabled: boolean;
 }
@@ -47,6 +65,45 @@ export function resolveTurnSealState(
     label: isForfeit ? "Forfeit" : "End Turn",
     title: isForfeit ? "Forfeit your turn" : "End your turn",
     disabled: !isMyTurn || !hasTactic || action == null,
+  };
+}
+
+type SealWords = Pick<TurnSealState, "label" | "title">;
+
+/** Combat moves on through the same button, named after what comes next. */
+const PHASE_SEALS: Record<CombatPhase, SealWords> = {
+  [COMBAT_PHASE_RANGED_SIEGE]: { label: "On to block", title: "Finish ranged and siege attacks" },
+  [COMBAT_PHASE_BLOCK]: { label: "On to damage", title: "Finish blocking" },
+  [COMBAT_PHASE_ASSIGN_DAMAGE]: { label: "On to attack", title: "Finish taking damage" },
+  [COMBAT_PHASE_ATTACK]: { label: "End combat", title: "Finish attacking and end the combat" },
+};
+const CONFIRM_TARGETS_SEAL: SealWords = { label: "Confirm targets", title: "Attack the enemies you picked" };
+const RESOLVE_ATTACK_SEAL: SealWords = { label: "Strike", title: "You have enough attack to defeat your target" };
+
+const ACTION_CONFIRM_TARGETS = "SubsetConfirm";
+const ACTION_RESOLVE_ATTACK = "ResolveAttack";
+
+export interface CombatSealState extends TurnSealState {
+  /** The phase can also be ended while an attack is under way; that moves to a plain button. */
+  readonly phaseMove?: { readonly label: string; readonly action: LegalAction };
+}
+
+/** An attack under way comes before moving on: pick, strike, then the next phase. */
+export function resolveCombatSealState(
+  phase: CombatPhase,
+  legalActions: LegalAction[],
+  isMyTurn: boolean
+): CombatSealState {
+  const endPhase = extractTurnOptions(legalActions).endCombatPhaseAction;
+  const strike = findAction(legalActions, ACTION_RESOLVE_ATTACK);
+  const confirm = findAction(legalActions, ACTION_CONFIRM_TARGETS);
+  const attack = strike ?? confirm;
+  if (!attack) return { ...PHASE_SEALS[phase], action: endPhase, disabled: !isMyTurn || endPhase == null };
+  return {
+    ...(strike ? RESOLVE_ATTACK_SEAL : CONFIRM_TARGETS_SEAL),
+    action: attack,
+    disabled: !isMyTurn,
+    phaseMove: endPhase && isMyTurn ? { label: PHASE_SEALS[phase].label, action: endPhase } : undefined,
   };
 }
 
@@ -76,13 +133,13 @@ export function TurnSealButton({
       data-testid="end-turn-btn"
       title={sealState.title}
     >
-      <span className="end-turn-seal__icon">⚔</span>
+      <img className="end-turn-seal__icon" src={END_TURN_ICON_URL} alt="" />
       <span className="end-turn-seal__text">{sealState.label}</span>
     </button>
   );
 }
 
-export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
+export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false, chronicle }: TurnActionsProps = {}) {
   const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { isIntroComplete } = useGameIntro();
@@ -148,16 +205,10 @@ export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
   }, [hasTactic, isIntroComplete]);
 
   const canUndo = turnOptions.canUndo;
-  const canActivateRightMoment =
-    turnOptions.canActivateTactic && player?.selectedTactic === TACTIC_THE_RIGHT_MOMENT;
-  const canActivateLongNight =
-    turnOptions.canActivateTactic && player?.selectedTactic === TACTIC_LONG_NIGHT;
-  const canActivateMidnightMeditation =
-    turnOptions.canActivateTactic && player?.selectedTactic === TACTIC_MIDNIGHT_MEDITATION;
-
   const canDeclareRest = turnOptions.canDeclareRest;
   const canAnnounceEndOfRound = turnOptions.canAnnounceEndOfRound;
-  const sealState = resolveTurnSealState(turnOptions, isMyTurn, hasTactic);
+  const combatSeal = state?.combat ? resolveCombatSealState(state.combat.phase, legalActions, isMyTurn) : null;
+  const sealState = combatSeal ?? resolveTurnSealState(turnOptions, isMyTurn, hasTactic);
 
   // Ctrl+Z / Cmd+Z keyboard shortcut for undo
   useEffect(() => {
@@ -182,12 +233,6 @@ export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
     }
   };
 
-  const handleActivateTactic = () => {
-    if (turnOptions.activateTacticAction) {
-      sendAction(turnOptions.activateTacticAction, epoch);
-    }
-  };
-
   const handleDeclareRest = () => {
     if (turnOptions.declareRestAction) {
       sendAction(turnOptions.declareRestAction, epoch);
@@ -208,109 +253,86 @@ export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
     .filter(Boolean)
     .join(" ");
 
+  // Nothing to do here while tactics are being chosen, and the plate would lie
+  // over the last of them.
+  if (!hasTactic) return null;
+
   // Don't render the seal at all until we're ready to show it
   const showSeal = sealAnimState !== "hidden";
 
   return (
-    <>
-      {/* End Turn / Forfeit - fixed bottom left, styled like a seal/sigil */}
-      {/* Only render after tactic is selected */}
-      {showSeal && (
-        <TurnSealButton
-          sealState={sealState}
-          epoch={epoch}
-          className={sealClassNames}
-          onDispatch={sendAction}
-        />
+    <section className="turn-plate" aria-label="Your turn">
+      {chronicle}
+      {showSeal && <TurnTally player={player} combat={state.combat} />}
+      {showSeal && (combatSeal ? <CombatMoves phaseMove={combatSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} />)}
+
+      {showSeal && canAnnounceEndOfRound && (
+        <button
+          className="turn-plate__announce"
+          onClick={handleAnnounceEndOfRound}
+          type="button"
+          data-testid="announce-end-of-round-btn"
+          title="Every other player gets one more turn"
+        >
+          Announce the end of the round
+        </button>
       )}
 
-      {/* Other actions - right side - only show after tactic selected */}
-      {showSeal && (
-        <div className="turn-actions">
-          {/* Tactic buttons */}
-          {canActivateRightMoment && (
-            <button
-              className="turn-actions__btn turn-actions__btn--tactic"
-              onClick={handleActivateTactic}
-              type="button"
-              title="Take another turn after this one"
-            >
-              Right Moment
-            </button>
-          )}
-          {canActivateLongNight && (
-            <button
-              className="turn-actions__btn turn-actions__btn--tactic-dark"
-              onClick={handleActivateTactic}
-              type="button"
-              title="Shuffle discard, put 3 cards back in deck"
-            >
-              Long Night
-            </button>
-          )}
-          {canActivateMidnightMeditation && (
-            <button
-              className="turn-actions__btn turn-actions__btn--tactic-dark"
-              onClick={handleActivateTactic}
-              type="button"
-              title="Shuffle hand cards into deck, draw same amount"
-            >
-              Meditation
-            </button>
-          )}
+      <div className="turn-plate__body">
+        <DeckDiscardIndicator deckCount={player.deckCount} discardCount={player.discardCount} />
 
-          {/* Healing button (site healing or accumulated healing points for units) */}
-          {canOpenHealing && (
+        {showSeal && (
+          <div className="turn-plate__actions">
+            {canOpenHealing && (
+              <button
+                className="turn-plate__btn"
+                onClick={onOpenHealing}
+                type="button"
+                title={
+                  siteActions.canHealAtSite
+                    ? "Buy healing here"
+                    : `Spend ${player.healingPoints} healing on your units`
+                }
+                data-testid="open-healing-btn"
+              >
+                <TableGlyph name={TABLE_GLYPH_HEAL} />
+                Heal
+              </button>
+            )}
+            {canDeclareRest && (
+              <button
+                className="turn-plate__btn"
+                onClick={handleDeclareRest}
+                type="button"
+                title="Rest: discard one card and any wounds instead of acting"
+              >
+                <TableGlyph name={TABLE_GLYPH_REST} />
+                Rest
+              </button>
+            )}
             <button
-              className="turn-actions__btn turn-actions__btn--heal"
-              onClick={onOpenHealing}
+              className="turn-plate__btn"
+              onClick={handleUndo}
+              disabled={!isMyTurn || !canUndo}
               type="button"
-              title="Allocate healing points to hero wounds or wounded units"
-              data-testid="open-healing-btn"
+              title="Undo your last action (Ctrl+Z)"
+              data-testid="undo-btn"
             >
-              {siteActions.canHealAtSite
-                ? "Heal..."
-                : `Heal Unit (${player.healingPoints} HP)`}
+              <TableGlyph name={TABLE_GLYPH_UNDO} />
+              Undo
             </button>
-          )}
+          </div>
+        )}
 
-          {/* Rest button */}
-          {canDeclareRest && (
-            <button
-              className="turn-actions__btn turn-actions__btn--rest"
-              onClick={handleDeclareRest}
-              type="button"
-              title="Declare rest - discard cards to cycle your deck"
-            >
-              Rest
-            </button>
-          )}
-
-          {canAnnounceEndOfRound && (
-            <button
-              className="turn-actions__btn turn-actions__btn--announce"
-              onClick={handleAnnounceEndOfRound}
-              type="button"
-              data-testid="announce-end-of-round-btn"
-              title="Announce end of round and pass"
-            >
-              Announce Round End
-            </button>
-          )}
-
-          {/* Undo button */}
-          <button
-            className="turn-actions__btn turn-actions__btn--undo"
-            onClick={handleUndo}
-            disabled={!isMyTurn || !canUndo}
-            type="button"
-            title="Undo last action (Ctrl+Z)"
-            data-testid="undo-btn"
-          >
-            ↩
-          </button>
-        </div>
-      )}
-    </>
+        {showSeal && (
+          <TurnSealButton
+            sealState={sealState}
+            epoch={epoch}
+            className={sealClassNames}
+            onDispatch={sendAction}
+          />
+        )}
+      </div>
+    </section>
   );
 }

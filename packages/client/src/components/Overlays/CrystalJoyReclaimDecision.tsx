@@ -1,91 +1,59 @@
 /**
- * CrystalJoyReclaimDecision - Card selection UI for Crystal Joy reclaim
- *
- * Shown when player.pending.kind === "crystal_joy_reclaim".
- * Allows player to select which card from discard to reclaim (or skip).
- * Sends the generic card end-turn decision legal action directly.
+ * CrystalJoyReclaimDecision - as your turn ends, Crystal Joy lets you take a
+ * card from your discard pile back into your hand.
  */
 
-import { useCallback, useMemo } from "react";
 import type { CardId } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { CardSelectionOverlay } from "./CardSelectionOverlay";
-import { actionData } from "../../rust/types";
+import { actionData, isAction, type LegalAction } from "../../rust/types";
+import { formatCardName } from "../../utils/formatCardName";
+import { PIECE_CARD, PiecePicker } from "../PiecePicker";
+
+const PENDING_KIND_CRYSTAL_JOY_RECLAIM = "crystal_joy_reclaim";
+const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect";
+const DECISION_SELECT_DISCARD = "select_discard";
+const DECISION_SKIP = "skip";
+
+interface ReclaimDecision {
+  readonly type: string;
+  readonly discard_index?: number | null;
+}
+
+function getDecision(action: LegalAction): ReclaimDecision | undefined {
+  if (!isAction(action, ACTION_RESOLVE_CARD_END_TURN)) return undefined;
+  return actionData(action)?.["decision"] as ReclaimDecision | undefined;
+}
 
 export function CrystalJoyReclaimDecision() {
   const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
 
-  const isActive = player?.pending?.kind === "crystal_joy_reclaim";
+  if (player?.pending?.kind !== PENDING_KIND_CRYSTAL_JOY_RECLAIM) return null;
 
-  const reclaimActions = useMemo(() => {
-    if (!isActive) return [];
-    return legalActions.filter(
-      (a) => typeof a !== "string" && "ResolveCardEndTurnEffect" in a
-    );
-  }, [isActive, legalActions]);
-
-  // Card IDs from pending info (discard pile exposed by server)
-  const pendingCardIds = player?.pending?.cardIds;
-  const discardCardIds = useMemo(() => pendingCardIds ?? [], [pendingCardIds]);
-
-  // Build selectable card IDs from legal action discard indices
-  const eligibleCardIds = useMemo(() => {
-    return reclaimActions
-      .map((a) => {
-        const decision = actionData(a)?.["decision"] as { discard_index: number | null } | undefined;
-        const idx = decision?.discard_index;
-        if (idx === null || idx === undefined) return null;
-        return discardCardIds[idx] ?? null;
-      })
-      .filter((id): id is CardId => id !== null);
-  }, [reclaimActions, discardCardIds]);
-
-  // Check if the generic skip decision is available.
-  const canSkip = reclaimActions.some(
-    (a) => (actionData(a)?.["decision"] as { type?: string } | undefined)?.type === "skip"
-  );
-
-  const handleSelect = useCallback(
-    (selectedCards: readonly CardId[]) => {
-      const cardId = selectedCards[0];
-      if (!cardId) return;
-      const discardIndex = discardCardIds.indexOf(cardId);
-      if (discardIndex >= 0) {
-        const action = reclaimActions.find(
-          (a) => {
-            const decision = actionData(a)?.["decision"] as { type?: string; discard_index?: number | null };
-            return decision.type === "select_discard" && decision.discard_index === discardIndex;
-          }
-        );
-        if (action) sendAction(action);
-      }
-    },
-    [sendAction, reclaimActions, discardCardIds]
-  );
-
-  const handleSkip = useCallback(() => {
-    const action = reclaimActions.find(
-      (a) => (actionData(a)?.["decision"] as { type?: string } | undefined)?.type === "skip"
-    );
-    if (action) sendAction(action);
-  }, [sendAction, reclaimActions]);
-
-  if (!isActive || eligibleCardIds.length === 0) {
-    return null;
-  }
+  const discard: readonly CardId[] = player.pending.cardIds ?? [];
+  const pieces = legalActions.flatMap((action) => {
+    const decision = getDecision(action);
+    if (decision?.type !== DECISION_SELECT_DISCARD || decision.discard_index == null) return [];
+    const cardId = discard[decision.discard_index];
+    if (!cardId) return [];
+    return [{
+      id: String(decision.discard_index),
+      kind: PIECE_CARD,
+      artId: cardId,
+      name: formatCardName(cardId),
+      onPick: () => sendAction(action),
+    }];
+  });
+  const skipAction = legalActions.find((action) => getDecision(action)?.type === DECISION_SKIP);
+  if (pieces.length === 0 && !skipAction) return null;
 
   return (
-    <CardSelectionOverlay
-      cards={eligibleCardIds}
-      instruction="Select a card to reclaim or skip"
-      minSelect={0}
-      maxSelect={1}
-      canSkip={canSkip}
-      skipText="Skip"
-      onSelect={handleSelect}
-      onSkip={canSkip ? handleSkip : undefined}
+    <PiecePicker
+      question="Crystal Joy: take a card back into your hand"
+      note="These are the cards in your discard pile."
+      groups={[{ id: PENDING_KIND_CRYSTAL_JOY_RECLAIM, pieces }]}
+      decline={skipAction && { label: "Take nothing", onClick: () => sendAction(skipAction) }}
     />
   );
 }

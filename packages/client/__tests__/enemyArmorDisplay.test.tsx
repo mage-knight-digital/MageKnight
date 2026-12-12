@@ -47,9 +47,9 @@ function createEnemyCardData(
     enemy,
     position: { x: 400, y: 240 },
     tokenRadius: 48,
-    blockActions: [],
-    bannerFearActions: [],
-    damageToUnitActions: [],
+    width: 200,
+    isTargeted: false,
+    moves: [],
     ...overrides,
   };
 }

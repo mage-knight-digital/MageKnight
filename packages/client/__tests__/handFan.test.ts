@@ -1,0 +1,49 @@
+import { describe, expect, it } from "bun:test";
+import { getHandPlacement, getHandWidth, getRaisedPose, getRestPoses } from "../src/components/Hand/handFan";
+import { getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
+
+const VIEWPORT = { width: 1440, height: 900 };
+const CARD = { width: 161, height: 225 };
+
+function placeHand(count: number, viewMode: "ready" | "focus") {
+  return getHandPlacement(viewMode, VIEWPORT, getHandWidth(count, CARD.width, viewMode), CARD.height);
+}
+
+describe("hand fan", () => {
+  it("lays a studied hand out so no card covers another", () => {
+    for (const count of [2, 5, 9]) {
+      const poses = getRestPoses(count, CARD.width, "focus");
+      for (let i = 1; i < poses.length; i++) {
+        expect(poses[i]!.x - poses[i - 1]!.x).toBeGreaterThanOrEqual(CARD.width);
+      }
+      const { scale } = placeHand(count, "focus");
+      expect(getHandWidth(count, CARD.width, "focus") * scale).toBeLessThanOrEqual(VIEWPORT.width);
+    }
+  });
+
+  it("raises a hovered card to a readable height without leaving the screen", () => {
+    for (const count of [1, 5, 12]) {
+      const placement = placeHand(count, "ready");
+      for (const rest of getRestPoses(count, CARD.width, "ready")) {
+        const raised = getRaisedPose(rest, placement, VIEWPORT, CARD);
+        expect(CARD.height * raised.scale * placement.scale).toBeCloseTo(VIEWPORT.height / 2, 5);
+        expect(placement.y + raised.y * placement.scale).toBeLessThanOrEqual(VIEWPORT.height);
+        const screenX = placement.x + raised.x * placement.scale;
+        const halfWidth = (CARD.width * raised.scale * placement.scale) / 2;
+        expect(screenX - halfWidth).toBeGreaterThanOrEqual(0);
+        expect(screenX + halfWidth).toBeLessThanOrEqual(VIEWPORT.width);
+      }
+    }
+  });
+});
+
+describe("card stage", () => {
+  it("holds the card on screen at any window size", () => {
+    for (const viewport of [VIEWPORT, { width: 1024, height: 640 }, { width: 2560, height: 1440 }]) {
+      const stage = getCardStageRect(viewport);
+      expect(stage.top).toBeGreaterThan(0);
+      expect(stage.top + stage.height).toBeLessThanOrEqual(viewport.height);
+      expect(Math.abs(stage.left + stage.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1);
+    }
+  });
+});

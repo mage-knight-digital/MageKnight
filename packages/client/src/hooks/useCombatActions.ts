@@ -17,6 +17,7 @@ import {
   extractDamageToUnitOptions,
   extractConvertMoveToAttack,
   extractConvertInfluenceToBlock,
+  extractBlockBoosts,
   extractThugsDamagePayment,
   extractTurnOptions,
   findAction,
@@ -29,6 +30,7 @@ import {
   type DamageToUnitOption,
   type ConvertMoveToAttackOption,
   type ConvertInfluenceToBlockOption,
+  type BlockBoostOption,
   type ThugsDamagePaymentOption,
 } from "../rust/legalActionUtils";
 import type { LegalAction } from "../rust/types";
@@ -44,6 +46,7 @@ export interface CombatActions {
   cumbersomeActions: CumbersomeActionOption[];
   bannerFearActions: BannerFearActionOption[];
   convertInfluenceToBlock: ConvertInfluenceToBlockOption[];
+  blockBoosts: BlockBoostOption[];
   payHeroesAssaultAction: LegalAction | undefined;
 
   // Attack phase
@@ -92,6 +95,7 @@ export function useCombatActions(): CombatActions {
       cumbersomeActions: extractCumbersomeActions(legalActions),
       bannerFearActions: extractBannerFearActions(legalActions),
       convertInfluenceToBlock: extractConvertInfluenceToBlock(legalActions),
+      blockBoosts: extractBlockBoosts(legalActions),
       payHeroesAssaultAction: findAction(legalActions, "PayHeroesAssaultInfluence"),
 
       convertMoveToAttack: extractConvertMoveToAttack(legalActions),

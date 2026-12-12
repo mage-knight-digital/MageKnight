@@ -2,9 +2,11 @@ import { useCallback, useMemo } from "react";
 import type { ClientGameState, ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { extractManaSearchOptions } from "../../rust/legalActionUtils";
 import { PENDING_KIND_MANA_SEARCH, type LegalAction } from "../../rust/types";
+import { ChoicePlates } from "../ChoicePlates";
+import { TableQuestion } from "../TableQuestion";
+import "./ManaSearchReroll.css";
 
 const MAX_MANA_SEARCH_DICE = 2;
 
@@ -120,133 +122,43 @@ export function ManaSearchView({ model, epoch, onDispatch }: ManaSearchViewProps
     return (
       <button
         type="button"
+        className="mana-search"
         data-testid="mana-search-initiate-btn"
         onClick={() => onDispatch(initiateAction, epoch)}
-        style={{
-          position: "fixed",
-          bottom: "80px",
-          right: "20px",
-          padding: "0.75rem 1.5rem",
-          borderRadius: "6px",
-          background: "#8e44ad",
-          color: "#fff",
-          border: "none",
-          cursor: "pointer",
-          fontSize: "0.9rem",
-          fontWeight: 600,
-          boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
-          zIndex: 100,
-        }}
-        title="Reroll up to 2 source dice (Mana Search)"
       >
-        Mana Search
+        Reroll with Mana Search
       </button>
     );
   }
 
+  const { confirmAction, undoAction } = model;
   return (
-    <div className="overlay" data-testid="mana-search-overlay">
-      <div className="overlay__content choice-selection">
-        <h2 className="choice-selection__title">{model.title}</h2>
-        <p style={{ color: "#999", marginBottom: "0.75rem", textAlign: "center" }}>
-          Select up to {model.maxSelectable} source{" "}
-          {model.maxSelectable === 1 ? "die" : "dice"} to reroll.
-        </p>
-        <p style={{ color: "#bb86fc", marginBottom: "1rem", textAlign: "center" }}>
-          Selected: {model.selectedCount} / {model.maxSelectable}
-        </p>
-
-        <div
-          className="choice-selection__options"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "0.75rem",
-            justifyContent: "center",
-            marginBottom: "1.25rem",
-            maxWidth: "560px",
-          }}
-        >
-          {model.dice.map((die) => {
-            const isSelectable = die.action != null;
-            return (
-              <button
-                key={die.index}
-                type="button"
-                data-testid={`mana-search-die-${die.index}`}
-                aria-pressed={die.isSelected}
-                disabled={!isSelectable}
-                onClick={() => {
-                  if (die.action) onDispatch(die.action, epoch);
-                }}
-                style={{
-                  padding: "0.85rem 1.25rem",
-                  borderRadius: "8px",
-                  background: die.isSelected ? "#6a1b9a" : "#2c3e50",
-                  color: "#fff",
-                  border: die.isSelected
-                    ? "2px solid #fff"
-                    : "2px solid transparent",
-                  cursor: isSelectable ? "pointer" : "not-allowed",
-                  opacity: isSelectable || die.isSelected ? 1 : 0.5,
-                  fontSize: "0.95rem",
-                  fontWeight: die.isSelected ? 700 : 500,
-                }}
-              >
-                {die.label}
-                {die.isSelected ? " (Selected)" : ""}
-              </button>
-            );
-          })}
-        </div>
-
-        <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center" }}>
-          {model.confirmAction && (
-            <button
-              type="button"
-              data-testid="mana-search-confirm-btn"
-              onClick={() => {
-                if (model.confirmAction) onDispatch(model.confirmAction, epoch);
-              }}
-              style={{
-                padding: "0.75rem 1.75rem",
-                borderRadius: "6px",
-                background: "#8e44ad",
-                color: "#fff",
-                border: "none",
-                cursor: "pointer",
-                fontSize: "1rem",
-                fontWeight: 600,
-              }}
-            >
-              Reroll {model.selectedCount}{" "}
-              {model.selectedCount === 1 ? "Die" : "Dice"}
-            </button>
-          )}
-          {model.undoAction && (
-            <button
-              type="button"
-              data-testid="mana-search-undo-btn"
-              onClick={() => {
-                if (model.undoAction) onDispatch(model.undoAction, epoch);
-              }}
-              style={{
-                padding: "0.75rem 1.25rem",
-                borderRadius: "6px",
-                background: "#555",
-                color: "#fff",
-                border: "none",
-                cursor: "pointer",
-                fontSize: "0.95rem",
-                fontWeight: 500,
-              }}
-            >
-              Cancel
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+    <TableQuestion testId="mana-search-overlay">
+      <ChoicePlates
+        question={model.title}
+        note={model.maxSelectable === 1 ? "The Source has one die to reroll." : "You can reroll one die or two."}
+        plates={model.dice.map((die) => ({
+          id: String(die.index),
+          text: die.label,
+          isPicked: die.isSelected,
+          isDisabled: die.action === undefined,
+          testId: `mana-search-die-${die.index}`,
+        }))}
+        onSelect={(id) => {
+          const action = model.dice.find((die) => String(die.index) === id)?.action;
+          if (action) onDispatch(action, epoch);
+        }}
+        confirm={
+          confirmAction && {
+            label: model.selectedCount === 1 ? "Reroll this die" : `Reroll ${model.selectedCount} dice`,
+            onConfirm: () => onDispatch(confirmAction, epoch),
+            testId: "mana-search-confirm-btn",
+          }
+        }
+        onUndo={undoAction ? () => onDispatch(undoAction, epoch) : undefined}
+        undoTestId="mana-search-undo-btn"
+      />
+    </TableQuestion>
   );
 }
 
@@ -258,8 +170,6 @@ export function ManaSearchReroll() {
     () => buildManaSearchModel(state, player, legalActions),
     [state, player, legalActions]
   );
-
-  useRegisterOverlay(model.mode === "selecting");
 
   const handleDispatch = useCallback(
     (action: LegalAction, actionEpoch: number) => {

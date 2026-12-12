@@ -587,6 +587,20 @@ export function extractConvertInfluenceToBlock(actions: LegalAction[]): ConvertI
   return result;
 }
 
+export interface BlockBoostOption {
+  element: string;
+  action: LegalAction;
+}
+
+export function extractBlockBoosts(actions: LegalAction[]): BlockBoostOption[] {
+  const result: BlockBoostOption[] = [];
+  for (const action of actions) {
+    if (actionType(action) !== "ApplyBlockBoost") continue;
+    result.push({ element: actionData(action)!["element"] as string, action });
+  }
+  return result;
+}
+
 // =============================================================================
 // Combat: Thugs damage payment
 // =============================================================================
@@ -1000,7 +1014,7 @@ export interface HealingAllocationEvaluation {
   readonly canConfirm: boolean;
 }
 
-function formatUnitDisplayName(unitId: string): string {
+export function formatUnitDisplayName(unitId: string): string {
   return UNITS[unitId as UnitId]?.name
     ?? unitId
       .split("_")

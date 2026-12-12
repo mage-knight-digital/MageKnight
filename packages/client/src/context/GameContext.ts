@@ -27,11 +27,11 @@ export interface ActionLogEntry {
 }
 
 export interface GameContextValue {
-  /** Legacy shared ClientGameState augmented with generated end-of-game wire fields (until #1326). */
+  /** Legacy shared ClientGameState augmented with generated round and end-of-game wire fields (until #1326). */
   state:
     | (LegacyClientGameState &
         Partial<
-          Pick<WireClientGameState, "gameEnded" | "winningPlayerId" | "finalScoreResult">
+          Pick<WireClientGameState, "gameEnded" | "winningPlayerId" | "finalScoreResult" | "totalRounds">
         >)
     | null;
   events: readonly RustEvent[];

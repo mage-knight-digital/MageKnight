@@ -7,7 +7,7 @@
  *
  * Architecture:
  * - PixiHexGrid creates the Application and provides it via this context
- * - Other components (FloatingHand, OfferView) add Containers to stage.ui
+ * - Other components (FloatingHand, the combat tokens) add Containers to stage.ui
  * - Screen-space overlays are managed via registerOverlay/unregisterOverlay
  */
 

@@ -1,15 +1,14 @@
 /**
- * RewardSelection - Displays pending site conquest rewards for selection.
+ * RewardSelection - what you take home from a conquered site.
  *
- * Handles Rust engine reward pending states:
- * - "artifact_selection": draw N+1 artifacts, choose which to keep (SelectArtifact)
- * - "crystal_roll_color": choose basic crystal color after a gold crystal roll (ResolveCrystalRollColor)
- * - "site_reward_choice": choose a spell, advanced action, or unit reward (SelectReward / DisbandUnitForReward / ForfeitUnitReward)
+ * - Artifacts: you drew one more than you may keep.
+ * - Crystal: a gold roll lets you name the color.
+ * - Spell, Advanced Action or Unit: your pick from the offer. A Unit may first
+ *   need room under your Command tokens.
  */
 
-import { UNITS, type CardId, type UnitId } from "@mage-knight/shared";
-import { useCallback, useMemo, useState } from "react";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
+import { UNITS, type UnitId } from "@mage-knight/shared";
+import { useState } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import {
@@ -17,280 +16,142 @@ import {
   extractCrystalRollColorOptions,
   extractRewardSelectionActions,
 } from "../../rust/legalActionUtils";
-import { CardSelectionOverlay } from "./CardSelectionOverlay";
-import "./RewardSelection.css";
+import type { LegalAction } from "../../rust/types";
+import { formatCardName } from "../../utils/formatCardName";
+import { ChoicePlates } from "../ChoicePlates";
+import { PIECE_CARD, PIECE_UNIT, PiecePicker, type PieceGroup } from "../PiecePicker";
+import { TableQuestion } from "../TableQuestion";
 
 const PENDING_KIND_ARTIFACT_SELECTION = "artifact_selection";
 const PENDING_KIND_CRYSTAL_ROLL_COLOR = "crystal_roll_color";
 const PENDING_KIND_SITE_REWARD_CHOICE = "site_reward_choice";
+const DEFAULT_QUESTION = "Choose your reward";
 
-const CRYSTAL_COLOR_LABELS: Record<string, string> = {
-  red: "Red Crystal",
-  blue: "Blue Crystal",
-  green: "Green Crystal",
-  white: "White Crystal",
-};
-
-function formatCardName(cardId: string): string {
-  return cardId
-    .split("_")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
+interface CardReward {
+  readonly cardId: string;
+  readonly action: LegalAction;
 }
 
-function getUnitDisplayName(unitId: string): string {
+function nameUnit(unitId: string): string {
   return UNITS[unitId as UnitId]?.name ?? formatCardName(unitId);
+}
+
+function CardRewardPicker({ question, rewards, onTake }: {
+  readonly question: string;
+  readonly rewards: readonly CardReward[];
+  readonly onTake: (action: LegalAction) => void;
+}) {
+  return (
+    <PiecePicker
+      question={question}
+      note="It goes on top of your Deed deck."
+      groups={[{
+        id: PIECE_CARD,
+        pieces: rewards.map(({ cardId, action }, index) => ({
+          id: `${cardId}-${index}`,
+          kind: PIECE_CARD,
+          artId: cardId,
+          name: formatCardName(cardId),
+          onPick: () => onTake(action),
+        })),
+      }]}
+    />
+  );
 }
 
 export function RewardSelection() {
   const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
-  const [selectedDisbandUnitId, setSelectedDisbandUnitId] = useState<string | null>(null);
+  const [unitToDisband, setUnitToDisband] = useState<string | null>(null);
 
-  const pendingKind = player?.pending?.kind ?? null;
-  const pendingLabel = player?.pending?.label ?? "Select Your Reward";
+  const pending = player?.pending;
+  if (!player || !pending) return null;
+  const question = pending.label || DEFAULT_QUESTION;
 
-  const artifactOptions = useMemo(
-    () => (pendingKind === PENDING_KIND_ARTIFACT_SELECTION ? extractArtifactSelectionOptions(legalActions) : []),
-    [pendingKind, legalActions]
-  );
-
-  const crystalColorOptions = useMemo(
-    () => (pendingKind === PENDING_KIND_CRYSTAL_ROLL_COLOR ? extractCrystalRollColorOptions(legalActions) : []),
-    [pendingKind, legalActions]
-  );
-
-  const rewardActions = useMemo(
-    () =>
-      pendingKind === PENDING_KIND_SITE_REWARD_CHOICE
-        ? extractRewardSelectionActions(legalActions)
-        : { cardOptions: [], disbandUnitOptions: [] },
-    [pendingKind, legalActions]
-  );
-
-  const artifactCardIds = useMemo(
-    () => artifactOptions.map((opt) => opt.cardId as CardId),
-    [artifactOptions]
-  );
-
-  const spellOrAaOptions = useMemo(
-    () => rewardActions.cardOptions.filter((opt) => opt.unitId === null),
-    [rewardActions.cardOptions]
-  );
-
-  const spellOrAaCardIds = useMemo(
-    () => spellOrAaOptions.map((opt) => opt.cardId as CardId),
-    [spellOrAaOptions]
-  );
-
-  const directUnitOptions = useMemo(
-    () => rewardActions.cardOptions.filter((opt) => opt.unitId !== null),
-    [rewardActions.cardOptions]
-  );
-
-  const isUnitReward =
-    pendingKind === PENDING_KIND_SITE_REWARD_CHOICE &&
-    (directUnitOptions.length > 0 ||
-      rewardActions.disbandUnitOptions.length > 0 ||
-      rewardActions.forfeitUnitAction !== undefined);
-
-  const isCrystalColorReward =
-    pendingKind === PENDING_KIND_CRYSTAL_ROLL_COLOR && crystalColorOptions.length > 0;
-
-  // CardSelectionOverlay registers itself with OverlayContext; register here for HTML modals.
-  useRegisterOverlay(isCrystalColorReward || isUnitReward);
-
-  const handleSelectArtifact = useCallback(
-    (selectedCards: readonly CardId[]) => {
-      const chosen = selectedCards[0];
-      if (!chosen) return;
-      const option = artifactOptions.find((opt) => opt.cardId === chosen);
-      if (option) {
-        sendAction(option.action);
-      }
-    },
-    [artifactOptions, sendAction]
-  );
-
-  const handleSelectOfferRewardCard = useCallback(
-    (selectedCards: readonly CardId[]) => {
-      const chosen = selectedCards[0];
-      if (!chosen) return;
-      const option = spellOrAaOptions.find((opt) => opt.cardId === chosen);
-      if (option) {
-        sendAction(option.action);
-      }
-    },
-    [spellOrAaOptions, sendAction]
-  );
-
-  if (!player || !pendingKind) {
-    return null;
+  if (pending.kind === PENDING_KIND_ARTIFACT_SELECTION) {
+    const artifacts = extractArtifactSelectionOptions(legalActions);
+    if (artifacts.length === 0) return null;
+    return <CardRewardPicker question={question} rewards={artifacts} onTake={sendAction} />;
   }
 
-  // 1. Artifact reward selection (Spawning Grounds, Tomb, Dungeon, Burn Monastery, Red City, Ruins)
-  if (pendingKind === PENDING_KIND_ARTIFACT_SELECTION && artifactCardIds.length > 0) {
+  if (pending.kind === PENDING_KIND_CRYSTAL_ROLL_COLOR) {
+    const colors = extractCrystalRollColorOptions(legalActions);
+    if (colors.length === 0) return null;
     return (
-      <CardSelectionOverlay
-        cards={artifactCardIds}
-        instruction={pendingLabel}
-        minSelect={1}
-        maxSelect={1}
-        onSelect={handleSelectArtifact}
-      />
+      <TableQuestion>
+        <ChoicePlates
+          question={question}
+          note="You rolled gold, so the color is yours to name."
+          plates={colors.map(({ color }) => ({ id: color, text: `${formatCardName(color)} crystal` }))}
+          onSelect={(id) => {
+            const option = colors.find(({ color }) => color === id);
+            if (option) sendAction(option.action);
+          }}
+        />
+      </TableQuestion>
     );
   }
 
-  // 2. Gold crystal roll color choice (Spawning Grounds, Monster Den, Ruins)
-  if (isCrystalColorReward) {
-    return (
-      <div className="overlay">
-        <div className="overlay__content reward-selection">
-          <h2 className="reward-selection__title">{pendingLabel}</h2>
-          <p className="reward-selection__description">
-            Gold die rolled — choose which crystal color to gain
-          </p>
-          <div className="reward-selection__cards">
-            {crystalColorOptions.map((opt) => (
-              <button
-                key={opt.color}
-                className={`reward-selection__card reward-selection__card--crystal-${opt.color}`}
-                onClick={() => sendAction(opt.action)}
-                type="button"
-              >
-                <span className="reward-selection__card-name">
-                  {CRYSTAL_COLOR_LABELS[opt.color] ?? formatCardName(opt.color)}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
+  if (pending.kind !== PENDING_KIND_SITE_REWARD_CHOICE) return null;
+
+  const { cardOptions, disbandUnitOptions, forfeitUnitAction } = extractRewardSelectionActions(legalActions);
+  const cards = cardOptions.filter(({ unitId }) => unitId === null);
+  if (cards.length > 0) return <CardRewardPicker question={question} rewards={cards} onTake={sendAction} />;
+
+  const freeUnits = cardOptions.flatMap(({ unitId, action }) => (unitId ? [{ unitId, action }] : []));
+  if (freeUnits.length === 0 && disbandUnitOptions.length === 0 && !forfeitUnitAction) return null;
+
+  const needsRoom = freeUnits.length === 0 && disbandUnitOptions.length > 0;
+  const leavingUnits = player.units.filter(({ instanceId }) =>
+    disbandUnitOptions.some(({ unitInstanceId }) => unitInstanceId === instanceId)
+  );
+  const leavingId = leavingUnits.find(({ instanceId }) => instanceId === unitToDisband)?.instanceId;
+  const offered = needsRoom
+    ? Array.from(new Set(disbandUnitOptions.map(({ rewardUnitId }) => rewardUnitId)), (unitId) => ({
+        unitId,
+        action: disbandUnitOptions.find(
+          ({ rewardUnitId, unitInstanceId }) => rewardUnitId === unitId && unitInstanceId === leavingId
+        )?.action,
+      }))
+    : freeUnits;
+
+  const groups: PieceGroup[] = [];
+  if (needsRoom) {
+    groups.push({
+      id: "leaving",
+      heading: "Who leaves to make room?",
+      pieces: leavingUnits.map(({ instanceId, unitId }) => ({
+        id: instanceId,
+        kind: PIECE_UNIT,
+        artId: unitId,
+        name: nameUnit(unitId),
+        isPicked: instanceId === leavingId,
+        onPick: () => setUnitToDisband(instanceId),
+      })),
+    });
+  }
+  if (offered.length > 0) {
+    groups.push({
+      id: "offered",
+      heading: needsRoom ? "Who joins you instead?" : undefined,
+      pieces: offered.map(({ unitId, action }, index) => ({
+        id: `${unitId}-${index}`,
+        kind: PIECE_UNIT,
+        artId: unitId,
+        name: nameUnit(unitId),
+        // Waits, dimmed, until you have said who leaves.
+        isPicked: needsRoom ? false : undefined,
+        onPick: action ? () => sendAction(action) : undefined,
+      })),
+    });
   }
 
-  // 3. Spell / Advanced Action offer reward selection
-  if (pendingKind === PENDING_KIND_SITE_REWARD_CHOICE && spellOrAaCardIds.length > 0) {
-    return (
-      <CardSelectionOverlay
-        cards={spellOrAaCardIds}
-        instruction={pendingLabel}
-        minSelect={1}
-        maxSelect={1}
-        onSelect={handleSelectOfferRewardCard}
-      />
-    );
-  }
-
-  // 4. Unit reward selection (direct recruit, disband-and-recruit, or forfeit)
-  if (isUnitReward) {
-    const requiresDisband = directUnitOptions.length === 0 && rewardActions.disbandUnitOptions.length > 0;
-    const disbandableInstanceIds = new Set(
-      rewardActions.disbandUnitOptions.map((opt) => opt.unitInstanceId)
-    );
-    const disbandableUnits = player.units.filter((u) => disbandableInstanceIds.has(u.instanceId));
-    const effectiveDisbandUnitId =
-      requiresDisband &&
-      selectedDisbandUnitId !== null &&
-      disbandableInstanceIds.has(selectedDisbandUnitId)
-        ? selectedDisbandUnitId
-        : null;
-
-    const rewardUnitIds = requiresDisband
-      ? Array.from(new Set(rewardActions.disbandUnitOptions.map((opt) => opt.rewardUnitId)))
-      : directUnitOptions.map((opt) => opt.unitId ?? opt.cardId);
-
-    const handleSelectUnitReward = (rewardUnitId: string) => {
-      if (requiresDisband) {
-        if (!effectiveDisbandUnitId) return;
-        const match = rewardActions.disbandUnitOptions.find(
-          (opt) =>
-            opt.unitInstanceId === effectiveDisbandUnitId && opt.rewardUnitId === rewardUnitId
-        );
-        if (match) {
-          sendAction(match.action);
-        }
-        return;
-      }
-
-      const match = directUnitOptions.find(
-        (opt) => (opt.unitId ?? opt.cardId) === rewardUnitId
-      );
-      if (match) {
-        sendAction(match.action);
-      }
-    };
-
-    return (
-      <div className="overlay">
-        <div className="overlay__content reward-selection">
-          <h2 className="reward-selection__title">Select Unit Reward</h2>
-          <p className="reward-selection__description">
-            Recruit 1 unit from the offer for free
-          </p>
-
-          {requiresDisband && (
-            <div className="reward-selection__disband">
-              <p className="reward-selection__disband-title">
-                Command limit full — choose a unit to disband first
-              </p>
-              <div className="reward-selection__cards">
-                {disbandableUnits.map((unit) => (
-                  <button
-                    key={unit.instanceId}
-                    className={`reward-selection__card ${
-                      effectiveDisbandUnitId === unit.instanceId
-                        ? "reward-selection__card--selected"
-                        : ""
-                    }`}
-                    onClick={() => setSelectedDisbandUnitId(unit.instanceId)}
-                    type="button"
-                  >
-                    <span className="reward-selection__card-name">
-                      {getUnitDisplayName(unit.unitId)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {rewardUnitIds.length > 0 && (
-            <div className="reward-selection__disband">
-              <p className="reward-selection__disband-title">Select a unit to recruit</p>
-              <div className="reward-selection__cards">
-                {rewardUnitIds.map((unitId) => (
-                  <button
-                    key={unitId}
-                    className="reward-selection__card"
-                    onClick={() => handleSelectUnitReward(unitId)}
-                    type="button"
-                    disabled={requiresDisband && effectiveDisbandUnitId === null}
-                  >
-                    <span className="reward-selection__card-name">
-                      {getUnitDisplayName(unitId)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {rewardActions.forfeitUnitAction && (
-            <div className="reward-selection__actions">
-              <button
-                className="reward-selection__forfeit"
-                onClick={() => sendAction(rewardActions.forfeitUnitAction!)}
-                type="button"
-              >
-                Forfeit Unit Reward
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return null;
+  return (
+    <PiecePicker
+      question="Recruit a Unit for free"
+      note={needsRoom ? "All your Command tokens are in use." : undefined}
+      groups={groups}
+      decline={forfeitUnitAction && { label: "Take no Unit", onClick: () => sendAction(forfeitUnitAction) }}
+    />
+  );
 }

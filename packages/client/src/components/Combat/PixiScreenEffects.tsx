@@ -1,10 +1,6 @@
 /**
- * PixiScreenEffects - PixiJS-based screen flash effects
- *
- * Renders full-screen flash effects for combat feedback:
- * - Damage: Crimson flash with screen shake
- * - Block: Verdigris/teal flash
- * - Attack: Bronze/copper flash
+ * PixiScreenEffects - a short flash over the fight when a blow lands:
+ * red and shaking for a wound, pale blue for a block, gold for a kill.
  */
 
 import { useEffect, useRef, useId } from "react";
@@ -12,19 +8,22 @@ import { Container, Graphics } from "pixi.js";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
+import { prefersReducedMotion } from "../../utils/reducedMotion";
 
-// Effect colors (matching CSS)
-const EFFECT_COLORS = {
-  damage: 0xa04030, // Deep crimson
-  block: 0x2e6b5a, // Verdigris/teal
-  attack: 0xb87333, // Bronze/copper
-} as const;
+export const EFFECT_DAMAGE = "damage" as const;
+export const EFFECT_BLOCK = "block" as const;
+export const EFFECT_ATTACK = "attack" as const;
+export type CombatEffect = typeof EFFECT_DAMAGE | typeof EFFECT_BLOCK | typeof EFFECT_ATTACK;
 
-type EffectType = "damage" | "block" | "attack";
+const EFFECT_FLASHES: Record<CombatEffect, { readonly color: number; readonly alpha: number }> = {
+  [EFFECT_DAMAGE]: { color: 0x7a2a31, alpha: 0.7 },
+  [EFFECT_BLOCK]: { color: 0x8fc4ea, alpha: 0.35 },
+  [EFFECT_ATTACK]: { color: 0xefc337, alpha: 0.35 },
+};
 
 interface PixiScreenEffectsProps {
   /** Current active effect, or null if none */
-  activeEffect: EffectType | null;
+  activeEffect: CombatEffect | null;
   /** Key to force re-trigger of the same effect type */
   effectKey: number;
 }
@@ -78,20 +77,20 @@ export function PixiScreenEffects({ activeEffect, effectKey }: PixiScreenEffects
   // Trigger effect when activeEffect changes
   useEffect(() => {
     if (!activeEffect || !app || !rootContainerRef.current || !animManagerRef.current) return;
-    if (isDestroyedRef.current) return;
+    if (isDestroyedRef.current || prefersReducedMotion()) return;
 
     const rootContainer = rootContainerRef.current;
     const animManager = animManagerRef.current;
-    const color = EFFECT_COLORS[activeEffect];
+    const { color, alpha } = EFFECT_FLASHES[activeEffect];
 
     // Create full-screen flash overlay
     const flash = new Graphics();
     flash.rect(0, 0, app.screen.width, app.screen.height);
-    flash.fill({ color, alpha: activeEffect === "damage" ? 0.7 : activeEffect === "block" ? 0.45 : 0.4 });
+    flash.fill({ color, alpha });
     flash.label = `flash-${activeEffect}`;
     rootContainer.addChild(flash);
 
-    if (activeEffect === "damage") {
+    if (activeEffect === EFFECT_DAMAGE) {
       // Damage effect: flash + screen shake
       const shakeDuration = 350;
       const shakeIntensity = 12;

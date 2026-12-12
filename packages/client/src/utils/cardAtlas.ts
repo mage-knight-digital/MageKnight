@@ -72,7 +72,17 @@ export interface CardSpriteStyle {
   height: string;
 }
 
-export type CardCategory = "basic_actions" | "advanced_actions" | "spells" | "artifacts" | "wound" | "tactics";
+export const CARD_CATEGORY_SPELLS = "spells" as const;
+export const CARD_CATEGORY_ARTIFACTS = "artifacts" as const;
+export const CARD_CATEGORY_WOUND = "wound" as const;
+
+export type CardCategory =
+  | "basic_actions"
+  | "advanced_actions"
+  | typeof CARD_CATEGORY_SPELLS
+  | typeof CARD_CATEGORY_ARTIFACTS
+  | typeof CARD_CATEGORY_WOUND
+  | "tactics";
 
 // Precomputed caches - populated once at load time
 // Using Maps for fast, consistent O(1) lookup during renders
@@ -129,7 +139,7 @@ const HERO_PREFIXES = [
  * Strip hero prefix from card ID if present.
  * e.g., "arythea_battle_versatility" -> "battle_versatility"
  */
-function stripHeroPrefix(cardId: string): string {
+export function stripHeroPrefix(cardId: string): string {
   for (const prefix of HERO_PREFIXES) {
     if (cardId.startsWith(prefix)) {
       return cardId.slice(prefix.length);
@@ -464,6 +474,17 @@ export function getCardColor(cardId: CardId): string | null {
 }
 
 /**
+ * Which kind of card this is, or null before the atlas loads.
+ */
+export function getCardCategory(cardId: CardId): CardCategory | null {
+  if (!storedAtlasData) return null;
+  const cards = storedAtlasData.cards;
+  const ids = [cardId as string, stripHeroPrefix(cardId)];
+  const categories = Object.keys(cards) as CardCategory[];
+  return categories.find((category) => ids.some((id) => id in cards[category])) ?? null;
+}
+
+/**
  * Get CSS styles to display a unit from the sprite sheet.
  * Returns precomputed styles from cache - O(1) Map lookup.
  *
@@ -572,35 +593,6 @@ export function getUnitSpriteData(unitId: UnitId): SpriteData | null {
     col: position.col,
     row: physicalRow,
     rowHeight: sheet.cardHeight, // Base row height for Y calculation
-    sheetWidth: sheet.width,
-    sheetHeight: sheet.height,
-  };
-}
-
-/**
- * Get raw sprite data for a tactic for use with PixiJS texture loading.
- */
-export function getTacticSpriteData(tacticId: TacticId): SpriteData | null {
-  if (!atlasLoaded || !storedAtlasData) return null;
-
-  const id = tacticId as string;
-  const position = storedAtlasData.cards.tactics?.[id];
-
-  if (!position || typeof position !== "object" || !("col" in position)) {
-    return null;
-  }
-
-  const sheet = storedAtlasData.sheets["tactics"];
-  if (!sheet) return null;
-
-  // Tactics sheet doesn't use even/odd layout
-  return {
-    src: assetUrl(sheet.file),
-    spriteWidth: sheet.cardWidth,
-    spriteHeight: sheet.cardHeight,
-    col: position.col,
-    row: position.row,
-    rowHeight: sheet.cardHeight,
     sheetWidth: sheet.width,
     sheetHeight: sheet.height,
   };

@@ -1,0 +1,229 @@
+import { useId, useMemo, type ReactNode } from "react";
+import {
+  HERO_NAMES,
+  MANA_BLUE,
+  MANA_GREEN,
+  MANA_RED,
+  MANA_WHITE,
+  type HeroId,
+  type TacticId,
+} from "@mage-knight/shared";
+import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
+import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
+import { useGame } from "../../hooks/useGame";
+import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
+import { useIsMyTurn } from "../../hooks/useIsMyTurn";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useViewport } from "../../hooks/useViewport";
+import { extractTurnOptions } from "../../rust/legalActionUtils";
+import type { LegalAction } from "../../rust/types";
+import { getCrystalSpriteStyle, getTacticSpriteStyle } from "../../utils/cardAtlas";
+import { formatCardName } from "../../utils/formatCardName";
+import { skillImagePath } from "../../utils/skillImagePath";
+import { getSkillText } from "../../data/skillTexts";
+import { getTableUnit } from "../../utils/tableLayout";
+import { extractSkillActions, getNextLevelFame } from "./heroMatData";
+import "./HeroMat.css";
+
+const CRYSTAL_COLORS = [MANA_RED, MANA_BLUE, MANA_GREEN, MANA_WHITE] as const;
+const CRYSTAL_SLOTS = [1, 2, 3] as const;
+/** In table units, like everything on the mat. */
+const CRYSTAL_HEIGHT_UNITS = 1.6;
+const TACTIC_HEIGHT_UNITS = 7;
+/** Large enough to read its rules. */
+const TACTIC_CLOSE_UP_SCALE = 2.6;
+
+const FAME_BANNER_URL = assetUrl("icons/fame.png");
+const ARMOR_URL = assetUrl("icons/armor.png");
+
+interface SkillTokenProps {
+  readonly skillId: string;
+  readonly action: LegalAction | undefined;
+  readonly label: string;
+  readonly onUse: (action: LegalAction) => void;
+}
+
+/** The token can always be pointed at to read what it does, even when it can't be used. */
+function SkillToken({ skillId, action, label, onUse }: SkillTokenProps) {
+  const textId = useId();
+  return (
+    <span>
+      <button
+        type="button"
+        className="hero-mat__skill"
+        aria-disabled={!action}
+        aria-describedby={textId}
+        onClick={() => action && onUse(action)}
+      >
+        <img src={skillImagePath(skillId)} alt={label} />
+      </button>
+      <span className="hero-mat__closer" role="tooltip" id={textId}>
+        <strong className="hero-mat__closer-name">{label}</strong>
+        {getSkillText(skillId)}
+      </span>
+    </span>
+  );
+}
+
+interface TacticCardProps {
+  readonly tacticId: TacticId;
+  readonly isFlipped: boolean;
+  readonly height: number;
+  readonly action: LegalAction | undefined;
+  readonly onUse: (action: LegalAction) => void;
+}
+
+function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardProps) {
+  const name = formatCardName(tacticId);
+  const sprite = getTacticSpriteStyle(tacticId, height);
+  const closeUp = getTacticSpriteStyle(tacticId, height * TACTIC_CLOSE_UP_SCALE);
+  const className = isFlipped ? "hero-mat__tactic hero-mat__tactic--spent" : "hero-mat__tactic";
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        aria-disabled={!action}
+        aria-label={action ? `Use ${name}` : `Your tactic: ${name}`}
+        onClick={() => action && onUse(action)}
+      >
+        {sprite && <span className="hero-mat__tactic-art" style={sprite} />}
+        {action && <span className="hero-mat__tactic-use">Use</span>}
+      </button>
+      {closeUp && (
+        <span className="hero-mat__closer hero-mat__closer--card" aria-hidden="true">
+          <span className="hero-mat__tactic-art" style={closeUp} />
+        </span>
+      )}
+    </>
+  );
+}
+
+interface HeroMatProps {
+  /** Index tabs that stick up from the mat's top edge. */
+  readonly tabs?: ReactNode;
+}
+
+/** Your own pieces: hero, armor, fame, crystals, skills and the round's tactic. */
+export function HeroMat({ tabs }: HeroMatProps) {
+  const { legalActions, sendAction, epoch } = useGame();
+  const player = useMyPlayer();
+  const isMyTurn = useIsMyTurn();
+  const unit = getTableUnit(useViewport());
+  const revealState = useIntroReveal(UI_REVEAL_TIMING.heroMat);
+
+  const skillActions = useMemo(() => extractSkillActions(legalActions), [legalActions]);
+  const tacticAction = useMemo(() => extractTurnOptions(legalActions).activateTacticAction, [legalActions]);
+
+  if (!player || revealState === REVEAL_HIDDEN) return null;
+
+  const handleUse = (action: LegalAction) => {
+    if (isMyTurn) sendAction(action, epoch);
+  };
+
+  const heroName = HERO_NAMES[player.hero as HeroId];
+  const nextLevelFame = getNextLevelFame(player.level, player.fame);
+  const reputation = player.reputation > 0 ? `+${player.reputation}` : `${player.reputation}`;
+  const hasSkills = player.skills.length > 0 || skillActions.returnable.size > 0;
+
+  return (
+    <section
+      className={revealState === REVEAL_REVEALING ? "hero-mat hero-mat--arriving" : "hero-mat"}
+      aria-label={`${heroName}'s mat`}
+    >
+      {tabs && <div className="hero-mat__tabs">{tabs}</div>}
+
+      {hasSkills && (
+        <div className="hero-mat__skills">
+          {player.skills.map((skillId) => (
+            <SkillToken
+              key={skillId}
+              skillId={skillId}
+              action={skillActions.usable.get(skillId)}
+              label={formatCardName(skillId)}
+              onUse={handleUse}
+            />
+          ))}
+          {[...skillActions.returnable].map(([skillId, action]) => (
+            <SkillToken
+              key={`return-${skillId}`}
+              skillId={skillId}
+              action={action}
+              label={`Return ${formatCardName(skillId)}`}
+              onUse={handleUse}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="hero-mat__body">
+        <div className="hero-mat__portrait">
+          <img src={getHeroTokenUrl(player.hero as HeroId)} alt="" />
+        </div>
+
+        <div className="hero-mat__facts">
+          <h2 className="hero-mat__name">{heroName}</h2>
+          <p className="hero-mat__level">
+            Level {player.level}, reputation {reputation}
+          </p>
+          <div className="hero-mat__pieces">
+            <span
+              className="hero-mat__piece"
+              style={{ backgroundImage: `url("${ARMOR_URL}")` }}
+              title={`Armor ${player.armor}`}
+            >
+              <span className="visually-hidden">Armor </span>
+              {player.armor}
+            </span>
+            <span
+              className="hero-mat__piece hero-mat__piece--fame"
+              style={{ backgroundImage: `url("${FAME_BANNER_URL}")` }}
+              title={
+                nextLevelFame === null
+                  ? `Fame ${player.fame}`
+                  : `Fame ${player.fame}. Level up at ${nextLevelFame}.`
+              }
+            >
+              <span className="visually-hidden">Fame </span>
+              {player.fame}
+            </span>
+            {nextLevelFame !== null && (
+              <span className="hero-mat__next">
+                Next level
+                <br />
+                at {nextLevelFame} fame
+              </span>
+            )}
+          </div>
+        </div>
+
+        {player.selectedTactic && (
+          <TacticCard
+            tacticId={player.selectedTactic as TacticId}
+            isFlipped={player.tacticFlipped}
+            height={unit * TACTIC_HEIGHT_UNITS}
+            action={tacticAction}
+            onUse={handleUse}
+          />
+        )}
+      </div>
+
+      <ul className="hero-mat__crystals" aria-label="Crystals">
+        {CRYSTAL_COLORS.map((color) => {
+          const count = player.crystals[color];
+          const sprite = getCrystalSpriteStyle(color, unit * CRYSTAL_HEIGHT_UNITS);
+          return (
+            <li key={color} data-color={color} title={`${count} of 3 ${color} crystals`}>
+              <span className="visually-hidden">{`${color}: ${count}`}</span>
+              {CRYSTAL_SLOTS.map((slot) => (
+                <span key={slot} className="hero-mat__crystal-slot" aria-hidden="true">
+                  {slot <= count && sprite && <span className="hero-mat__crystal" style={sprite} />}
+                </span>
+              ))}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

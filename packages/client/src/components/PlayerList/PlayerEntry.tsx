@@ -1,4 +1,4 @@
-import type { ClientPlayer } from "@mage-knight/shared";
+import { HERO_NAMES, type ClientPlayer } from "@mage-knight/shared";
 import "./PlayerEntry.css";
 
 interface PlayerEntryProps {
@@ -7,77 +7,37 @@ interface PlayerEntryProps {
   isLocalPlayer: boolean;
 }
 
-const FLIPPED_TOKEN_TOOLTIP = "Round Order token flipped — next turn skipped";
+const SKIP_NOTE = "Skips the next turn";
+
+function describeStanding({ level, fame, armor }: ClientPlayer): string {
+  return `Level ${level}, ${fame} Fame, ${armor} Armor`;
+}
+
+/** What the player at the table has gathered so far this turn. */
+function describeTurn({ movePoints, influencePoints }: ClientPlayer): string {
+  return [movePoints > 0 && `${movePoints} Move`, influencePoints > 0 && `${influencePoints} Influence`]
+    .filter(Boolean)
+    .join(", ");
+}
 
 export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProps) {
   const isTokenFlipped = player.roundOrderTokenFlipped;
   const className = [
     "player-entry",
     isActive && "player-entry--active",
-    !isActive && "player-entry--waiting",
-    isLocalPlayer && "player-entry--local",
     isTokenFlipped && "player-entry--token-flipped",
   ].filter(Boolean).join(" ");
-
-  const statusText = isActive ? "Active Turn" : "Waiting";
-  const title = isTokenFlipped
-    ? `${player.hero} - ${statusText} (${FLIPPED_TOKEN_TOOLTIP})`
-    : `${player.hero} - ${statusText}`;
+  const gathered = isActive ? describeTurn(player) : "";
 
   return (
-    <div
-      className={className}
-      title={title}
-      role="listitem"
-      aria-current={isActive ? "true" : undefined}
-    >
-      {/* Hero name */}
-      <span className="player-entry__hero">{player.hero}</span>
-
-      {/* Level */}
-      <span className="player-entry__stat player-entry__stat--level" title="Level">
-        <span className="player-entry__icon">⬡</span>
-        <span className="player-entry__value">{player.level}</span>
+    <div className={className} role="listitem" aria-current={isActive ? "true" : undefined}>
+      <span className="player-entry__hero">
+        {HERO_NAMES[player.hero] ?? player.hero}
+        {isLocalPlayer && <small className="player-entry__you">you</small>}
       </span>
-
-      {/* Fame */}
-      <span className="player-entry__stat player-entry__stat--fame" title="Fame">
-        <span className="player-entry__icon">★</span>
-        <span className="player-entry__value">{player.fame}</span>
-      </span>
-
-      {/* Armor */}
-      <span className="player-entry__stat player-entry__stat--armor" title="Armor">
-        <span className="player-entry__icon">🛡</span>
-        <span className="player-entry__value">{player.armor}</span>
-      </span>
-
-      {/* Move Points */}
-      <span className="player-entry__stat player-entry__stat--move" title="Move Points">
-        <span className="player-entry__icon">→</span>
-        <span className="player-entry__value">{player.movePoints}</span>
-      </span>
-
-      {/* Influence Points */}
-      <span className="player-entry__stat player-entry__stat--influence" title="Influence">
-        <span className="player-entry__icon">♦</span>
-        <span className="player-entry__value">{player.influencePoints}</span>
-      </span>
-
-      {/* Flipped Round Order token indicator (cooperative assault next-turn skip) */}
-      {isTokenFlipped && (
-        <span
-          className="player-entry__badge player-entry__badge--flipped"
-          title={FLIPPED_TOKEN_TOOLTIP}
-        >
-          SKIP NEXT
-        </span>
-      )}
-
-      {/* YOU badge for local player */}
-      {isLocalPlayer && (
-        <span className="player-entry__badge">YOU</span>
-      )}
+      <span className="player-entry__standing">{describeStanding(player)}</span>
+      {gathered && <span className="player-entry__standing">{gathered}</span>}
+      {isTokenFlipped && <span className="player-entry__skip">{SKIP_NOTE}</span>}
     </div>
   );
 }

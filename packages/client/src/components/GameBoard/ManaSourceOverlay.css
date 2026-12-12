@@ -1,356 +1,72 @@
-/* ============================================
-   Mana Source Overlay
-   ============================================ */
-
-/* Intro animation: Dice tray slides in from right with dice cascade
-   Disney principles: Staging (appears first among UI), overlapping action (dice stagger) */
-@keyframes mana-source-reveal {
-  0% {
-    opacity: 0;
-    transform: translateX(50px) scale(0.9);
-  }
-  60% {
-    opacity: 1;
-    transform: translateX(-5px) scale(1.02);
-  }
-  80% {
-    transform: translateX(2px) scale(0.99);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-/* Individual die entrance - like dice being cast onto a table */
-@keyframes die-intro-cast {
-  0% {
-    opacity: 0;
-    transform: translateY(-30px) rotate(-45deg) scale(0.5);
-  }
-  50% {
-    opacity: 1;
-    transform: translateY(5px) rotate(10deg) scale(1.1);
-  }
-  70% {
-    transform: translateY(-3px) rotate(-5deg) scale(0.95);
-  }
-  85% {
-    transform: translateY(1px) rotate(2deg) scale(1.02);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) rotate(0deg) scale(1);
-  }
-}
-
 .mana-source-overlay {
-  position: absolute;
-  top: 1rem;
-  right: 1rem;
-  background: color-mix(in oklch, var(--surface-chrome) 92%, transparent);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  box-shadow: var(--elev-2);
-  z-index: 10;
-}
-
-/* Hidden during intro - before ui-settle phase */
-.mana-source-overlay--intro-hidden {
-  opacity: 0;
-  transform: translateX(50px);
-  pointer-events: none;
-}
-
-/* Container animates in first */
-.mana-source-overlay--intro-reveal {
-  animation: mana-source-reveal var(--dur-slow) var(--ease-bounce) forwards;
-}
-
-/* Individual dice cascade in with stagger */
-.mana-source-overlay--intro-reveal .mana-source-overlay__die {
-  opacity: 0;
-  animation: die-intro-cast 0.4s var(--ease-bounce) forwards;
-}
-
-/* Stagger delays for each die - cast one after another */
-.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(1) { animation-delay: 0.1s; }
-.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(2) { animation-delay: 0.16s; }
-.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(3) { animation-delay: 0.22s; }
-.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(4) { animation-delay: 0.28s; }
-.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(5) { animation-delay: 0.34s; }
-.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(6) { animation-delay: 0.40s; }
-.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(7) { animation-delay: 0.46s; }
-.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(8) { animation-delay: 0.52s; }
-
-.mana-source-overlay__label {
-  font-size: 0.6rem;
-  color: var(--text-faint);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: var(--space-2);
-  text-align: center;
-}
-
-.mana-source-overlay__dice {
-  display: flex;
-  gap: clamp(0.375rem, 0.8vw, 0.75rem);
-}
-
-.mana-source-overlay__die {
-  width: clamp(2.5rem, 4vw, 5rem);
-  height: clamp(2.5rem, 4vw, 5rem);
-  border-radius: var(--radius-round);
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 160;
   display: flex;
   align-items: center;
-  justify-content: center;
-  position: relative;
-  background: radial-gradient(circle at 50% 38%, var(--surface-hover-lift), var(--surface-canvas));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    var(--elev-1);
-  border: 1px solid var(--border-on-raised);
+  gap: 0.9em;
+  padding: 0.7em 0.9em 0.8em;
+  font-size: var(--table-unit);
+  color: var(--text-primary);
+  background: var(--table-deep);
 }
 
-.mana-source-overlay__die-icon {
-  width: 86%;
-  height: 86%;
-  object-fit: contain;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+.mana-source-overlay--intro-hidden { visibility: hidden; }
+.mana-source-overlay--intro-reveal { animation: mana-source-arrive 0.45s var(--ease-out-expo); }
+
+@keyframes mana-source-arrive {
+  from { transform: translateX(100%); }
 }
 
-/* Clickable dice - available to use */
-.mana-source-overlay__die--clickable {
-  cursor: pointer;
-  transition:
-    transform var(--dur-fast) var(--ease-out-expo),
-    border-color var(--dur-fast) var(--ease-out-expo),
-    box-shadow var(--dur-fast) var(--ease-out-expo);
-  position: relative;
-}
-
-.mana-source-overlay__die--clickable:hover {
-  transform: translateY(-2px) scale(1.04);
-  border-color: var(--accent);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    var(--elev-2);
-}
-
-.mana-source-overlay__die--clickable:active {
-  transform: scale(0.95);
-}
-
-/* Color picker popup for gold/black dice */
-.mana-source-overlay__color-picker {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  background: var(--surface-raised);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--elev-3);
-  z-index: 10;
-}
-
-.mana-source-overlay__color-option {
-  width: clamp(1.5rem, 2.5vw, 2.5rem);
-  height: clamp(1.5rem, 2.5vw, 2.5rem);
-  border-radius: var(--radius-round);
-  border: 1px solid var(--border-on-raised);
-  background: radial-gradient(circle at 50% 38%, var(--surface-hover-lift), var(--surface-canvas));
-  cursor: pointer;
-  padding: 2px;
-  transition:
-    transform var(--dur-fast) var(--ease-out-expo),
-    border-color var(--dur-fast) var(--ease-out-expo),
-    background var(--dur-fast) var(--ease-out-expo);
-}
-
-.mana-source-overlay__color-option img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.mana-source-overlay__color-option:hover {
-  transform: translateY(-1px);
-  border-color: var(--accent);
-  background: var(--surface-hover-lift);
-}
-
-.mana-source-overlay__color-option:active {
-  transform: scale(0.95);
-}
-
-.mana-source-overlay__die--unavailable {
-  opacity: 0.5;
-  background: color-mix(in oklch, var(--surface-canvas) 70%, var(--text-faint));
-}
-
-.mana-source-overlay__die--unavailable .mana-source-overlay__die-icon {
-  filter: grayscale(100%) brightness(0.6);
-}
-
-/* Stolen die styling - mana steal tactic
-   Distinct amber/gold tint instead of grayscale to indicate "reserved" status */
-.mana-source-overlay__die--stolen {
-  opacity: 0.65;
-  background: color-mix(in oklch, var(--accent) 18%, var(--surface-canvas));
-  border-color: color-mix(in oklch, var(--accent) 52%, var(--border-on-raised));
-  position: relative;
-}
-
-.mana-source-overlay__die--stolen .mana-source-overlay__die-icon {
-  filter: sepia(40%) saturate(70%) brightness(0.85);
-}
-
-/* Tactic badge overlay for stolen dice */
-.mana-source-overlay__die-badge {
-  position: absolute;
-  bottom: -2px;
-  right: -2px;
-  font-size: 12px;
+.mana-source-overlay__label {
+  font-family: var(--font-title);
+  font-size: 1.4em;
   line-height: 1;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
-  pointer-events: none;
 }
 
-/* Stolen die animation - when a die is stolen via Mana Steal tactic */
-@keyframes dice-stolen {
-  0% {
-    transform: scale(1);
-    filter: brightness(1);
-  }
-  30% {
-    transform: scale(1.25) rotate(8deg);
-    filter: brightness(1.4);
-    box-shadow:
-      0 0 20px rgba(255, 193, 7, 0.7),
-      0 0 40px rgba(255, 193, 7, 0.4);
-  }
-  60% {
-    transform: scale(0.9) rotate(-4deg);
-    filter: brightness(0.9);
-  }
-  100% {
-    transform: scale(1) rotate(0deg);
-    filter: brightness(1);
-  }
+.mana-source-overlay__dice { display: flex; gap: 0.5em; }
+
+.mana-source-overlay__die { display: block; }
+
+/* A die is a mana piece with corners. */
+.mana-source-overlay__die .mana-piece { width: 2.9em; height: 2.9em; border-radius: 0.45em; }
+
+/* Black by day and gold by night: still there, but of no use. */
+.mana-source-overlay__die--depleted { opacity: 0.45; }
+
+/* Taken: only its place is left until it is rolled again. */
+.mana-source-overlay__die--gone .mana-piece {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--table-line);
+}
+.mana-source-overlay__die--gone .mana-piece img { opacity: 0.2; }
+
+/* Dice land one after the other when the game opens. */
+.mana-source-overlay--intro-reveal .mana-source-overlay__die { animation: die-land 0.4s var(--ease-out-expo) backwards; }
+.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(1) { animation-delay: 0.1s; }
+.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(2) { animation-delay: 0.18s; }
+.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(3) { animation-delay: 0.26s; }
+.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(4) { animation-delay: 0.34s; }
+.mana-source-overlay--intro-reveal .mana-source-overlay__die:nth-child(n + 5) { animation-delay: 0.42s; }
+
+@keyframes die-land {
+  from { transform: translateY(-6em) rotate(200deg); }
 }
 
-/* Dice roll animation - Disney "juice" principles:
-   - Anticipation: slight scale up before roll
-   - Squash/stretch: wobble during rotation
-   - Secondary motion: glow effect
-   - Satisfying settle: bounce at end */
-@keyframes dice-roll {
-  0% {
-    transform: scale(1) rotateZ(0deg);
-    filter: brightness(1);
-  }
-  /* Anticipation - wind up */
-  10% {
-    transform: scale(1.15) rotateZ(-15deg);
-    filter: brightness(1.1);
-  }
-  /* Fast spins with squash/stretch */
-  30% {
-    transform: scale(0.9, 1.1) rotateZ(180deg);
-    filter: brightness(1.3);
-  }
-  50% {
-    transform: scale(1.1, 0.9) rotateZ(360deg);
-    filter: brightness(1.2);
-  }
-  70% {
-    transform: scale(0.95, 1.05) rotateZ(540deg);
-    filter: brightness(1.15);
-  }
-  /* Overshoot and settle */
-  85% {
-    transform: scale(1.08) rotateZ(710deg);
-    filter: brightness(1.1);
-  }
-  95% {
-    transform: scale(0.98) rotateZ(718deg);
-    filter: brightness(1.02);
-  }
-  100% {
-    transform: scale(1) rotateZ(720deg);
-    filter: brightness(1);
-  }
+/* Durations match ROLL_ANIMATION_MS and TAKEN_ANIMATION_MS. */
+.mana-source-overlay__die--rolling { animation: die-roll 0.7s var(--ease-out-expo) backwards; }
+.mana-source-overlay__die--taken { animation: die-taken 0.4s var(--ease-out-expo); }
+
+@keyframes die-roll {
+  from { transform: translateY(-1.2em) rotate(-540deg); }
 }
 
-/* Glow pulse during roll */
-@keyframes dice-glow {
-  0%, 100% {
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.04),
-      var(--elev-1);
-  }
-  50% {
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.04),
-      var(--elev-2),
-      0 0 20px color-mix(in oklch, var(--accent) 42%, transparent);
-  }
+@keyframes die-taken {
+  from { transform: translateY(1.5em) scale(1.25); opacity: 1; }
 }
 
-.mana-source-overlay__die--rolling {
-  animation:
-    dice-roll 0.7s var(--ease-bounce),
-    dice-glow 0.7s ease-in-out;
-  will-change: transform, filter;
-}
-
-/* Hide icon briefly mid-roll for "mystery" effect */
-.mana-source-overlay__die--rolling .mana-source-overlay__die-icon {
-  animation: icon-flash 0.7s ease-in-out;
-}
-
-@keyframes icon-flash {
-  0%, 100% {
-    opacity: 1;
-  }
-  30%, 60% {
-    opacity: 0.3;
-    filter: blur(2px) brightness(1.5);
-  }
-}
-
-/* "Taken" animation - when a die is used from source
-   Quick pulse out then settle into unavailable state */
-@keyframes dice-taken {
-  0% {
-    transform: scale(1);
-    filter: brightness(1);
-  }
-  /* Quick bright flash */
-  20% {
-    transform: scale(1.2);
-    filter: brightness(1.4);
-    box-shadow:
-      var(--elev-2),
-      0 0 24px color-mix(in oklch, var(--accent) 48%, transparent);
-  }
-  /* Shrink down */
-  60% {
-    transform: scale(0.85);
-    filter: brightness(0.8);
-  }
-  /* Settle */
-  100% {
-    transform: scale(1);
-    filter: brightness(1);
-  }
-}
-
-.mana-source-overlay__die--taken {
-  animation: dice-taken 0.4s var(--ease-bounce);
+@media (prefers-reduced-motion: reduce) {
+  .mana-source-overlay,
+  .mana-source-overlay .mana-source-overlay__die { animation: none; }
 }

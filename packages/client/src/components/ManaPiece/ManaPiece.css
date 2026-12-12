@@ -1,0 +1,18 @@
+.mana-piece {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--mana-face);
+  box-shadow: inset 0 -0.15em 0 rgb(16 22 36 / 0.25), var(--elev-1);
+}
+
+.mana-piece img { display: block; width: 80%; height: 80%; }
+
+/* Each face is a shade its own symbol stands out on. */
+.mana-piece--red { --mana-face: #f5cfc3; }
+.mana-piece--blue { --mana-face: #c9e0f3; }
+.mana-piece--green { --mana-face: #cde7cb; }
+.mana-piece--white { --mana-face: #5b6c88; }
+.mana-piece--gold { --mana-face: #574108; }
+.mana-piece--black { --mana-face: #c3c8d4; }

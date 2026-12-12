@@ -1,8 +1,5 @@
 /**
- * CardInteraction module
- *
- * Unified card interaction system with state machine for managing
- * card action menu → mana selection → effect choice flow.
+ * Playing a card: hold it up, choose how to play it, answer what it asks.
  */
 
 // Types
@@ -19,33 +16,5 @@ export { CardInteractionProvider } from "./CardInteractionProvider";
 // Hooks
 export { useCardInteraction, useCardInteractionOptional } from "./useCardInteraction";
 
-// Rendering
-export { PieMenuRenderer, type PieMenuWedge, type PieMenuRendererProps } from "./PieMenuRenderer";
-
-// Color Helpers
-export {
-  UI_COLORS,
-  ACTION_COLORS,
-  MANA_COLORS,
-  getActionColors,
-  getManaColors,
-  getEffectColors,
-  formatEffectLabel,
-  capitalize,
-} from "./utils/colorHelpers";
-
-// Wedge Configs
-export {
-  buildActionSelectConfig,
-  buildManaSelectConfig,
-  buildEffectChoiceConfig,
-  type ActionSelectConfig,
-  type ActionSelectWedge,
-  type ManaSelectConfig,
-  type ManaSelectWedge,
-  type EffectChoiceConfig,
-  type EffectChoiceWedge,
-} from "./wedgeConfigs";
-
-// Unified Card Menu
+// Playing a held card
 export { UnifiedCardMenu } from "./UnifiedCardMenu";

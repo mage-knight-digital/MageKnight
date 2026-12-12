@@ -1,0 +1,168 @@
+/* Sits over the board, and over the combat canvas (z-index 150). */
+.card-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+}
+
+/* It only holds the keyboard until a play takes it. */
+.card-stage:focus { outline: none; }
+
+/* Anywhere off the card puts it back in the hand. */
+.card-stage__away {
+  position: absolute;
+  inset: 0;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+.card-stage__away:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; }
+
+.card-stage__card { position: absolute; pointer-events: none; }
+.card-stage__card > * { pointer-events: auto; }
+
+.card-stage__face {
+  border-radius: 4.5% / 3.2%;
+  box-shadow: 0 0 0 4px #f6f4d6, var(--elev-3);
+  animation: card-stage-appear 0.15s ease-out;
+}
+
+/* Buttons wait until the card has flown up from the hand. */
+.card-stage__card--landing > *,
+.card-stage__sideways { animation: card-stage-appear 0.15s 0.22s ease-out backwards; }
+
+@keyframes card-stage-appear { from { opacity: 0; } }
+
+.card-stage__panel {
+  position: absolute;
+  background: rgb(239 195 55 / 0);
+  border: 0;
+  border-radius: var(--radius-sm);
+  /* Gold alone is lost on the parchment, so dark lines hold it on both sides. */
+  box-shadow:
+    inset 0 0 0 3px var(--accent),
+    inset 0 0 0 4px rgb(27 36 56 / 0.55),
+    0 0 0 2px rgb(27 36 56 / 0.9);
+  cursor: pointer;
+  transition: box-shadow var(--dur-fast), background var(--dur-fast);
+}
+.card-stage__panel:hover:not(:disabled) {
+  background: rgb(239 195 55 / 0.22);
+  box-shadow: inset 0 0 0 4px var(--accent), 0 0 0 2px var(--accent-ink);
+}
+.card-stage__panel:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 4px var(--accent), 0 0 0 2px var(--accent-ink);
+}
+.card-stage__panel:disabled { background: rgb(27 36 56 / 0.42); box-shadow: none; cursor: not-allowed; }
+
+/* Hangs off the panel's bottom edge, clear of the card's name and the rules text. */
+.card-stage__reason {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  padding: 0.2rem 0.8rem 0.3rem;
+  font-family: var(--font-ui);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--text-primary);
+  background: var(--table-deep);
+  border-radius: var(--radius-sm);
+  transform: translate(-50%, -15%);
+}
+
+.card-stage__payments {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  background: rgb(27 36 56 / 0.35);
+  border-radius: var(--radius-sm);
+}
+.card-stage__payment {
+  display: grid;
+  place-items: center;
+  width: 3.2rem;
+  height: 3.2rem;
+  font-family: var(--font-ui);
+  font-size: 1rem;
+  color: var(--text-primary);
+  background: var(--table-ground);
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.card-stage__payment .mana-piece { width: 100%; height: 100%; }
+.card-stage__payment:hover,
+.card-stage__payment:focus-visible { outline: none; border-color: var(--accent); }
+
+/* Starts level with the card, to stay clear of the turn plate below. */
+.card-stage__beside {
+  position: absolute;
+  display: flex;
+  align-items: flex-start;
+  padding-left: 1.5rem;
+  pointer-events: none;
+}
+.card-stage__beside > * { pointer-events: auto; }
+
+.card-stage__sideways { display: flex; flex-direction: column; gap: 0.8rem; }
+.card-stage__sideways-title {
+  font-family: var(--font-title);
+  font-size: 1.35rem;
+  line-height: 1.1;
+  color: var(--text-primary);
+  text-shadow: 0 1px 4px var(--table-deep), 0 0 12px var(--table-deep);
+}
+
+.card-stage__sideways-play {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  background: var(--table-deep);
+  border: 0;
+  border-radius: 5px;
+  box-shadow: 0 0 0 3px #f6f4d6, var(--elev-2);
+  cursor: pointer;
+  transition: transform var(--dur-fast), box-shadow var(--dur-fast);
+}
+.card-stage__sideways-play:hover,
+.card-stage__sideways-play:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 4px var(--accent), var(--elev-2);
+  transform: translateX(6px);
+}
+
+/* The card itself, turned a quarter to the left as you would lay it down. */
+.card-stage__sideways-card {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  transform: rotate(-90deg);
+  transform-origin: 0 0;
+}
+
+.card-stage__sideways-label {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.5rem 0.4rem;
+  font-family: var(--font-ui);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: rgb(27 36 56 / 0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-stage__face,
+  .card-stage__card--landing > *,
+  .card-stage__sideways { animation: none; }
+  .card-stage__sideways-play { transition: none; }
+}

@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { extractCircletOfProficiencyOptions } from "../../rust/legalActionUtils";
 import {
   PENDING_KIND_CIRCLET_OF_PROFICIENCY,
@@ -40,14 +39,11 @@ export function CircletOfProficiencyDecision() {
     [player, legalActions],
   );
 
-  useRegisterOverlay(model.isActive);
-
   return (
     <IndexedCardChoiceView
       model={model}
       epoch={epoch}
       testIdPrefix="circlet-of-proficiency"
-      accentColor="#6b4f1d"
       onDispatch={sendAction}
     />
   );

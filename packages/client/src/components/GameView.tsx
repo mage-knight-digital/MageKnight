@@ -1,15 +1,12 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useGame } from "../hooks/useGame";
-import { extractTacticOptions } from "../rust/legalActionUtils";
-import { useMyPlayer } from "../hooks/useMyPlayer";
-import { useGameIntro } from "../contexts/GameIntroContext";
 import { useCinematic } from "../contexts/CinematicContext";
 import { useOverlay, useRegisterOverlay } from "../contexts/OverlayContext";
 import { UnifiedCardMenu } from "./CardInteraction";
 import { WaitingOverlay } from "./WaitingOverlay";
 import { PixiHexGrid } from "./GameBoard/PixiHexGrid";
 import { ManaSourceOverlay } from "./GameBoard/ManaSourceOverlay";
-import { TopBar } from "./TopBar";
+import { RoundBoard } from "./RoundBoard";
 import { TurnActions } from "./TurnActions";
 import { PlayerHand } from "./Hand/PlayerHand";
 import { ChoiceSelection } from "./Overlays/ChoiceSelection";
@@ -33,6 +30,8 @@ import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
 import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
 import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOverlay";
 import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
+import { HandCardQuestion } from "./Overlays/HandCardQuestion";
+import { SpokenQuestionOverlay } from "./Overlays/SpokenQuestionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
 import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
 import { GameOverOverlay } from "./Overlays/GameOverOverlay";
@@ -41,14 +40,15 @@ import { OfferView, type OfferPane } from "./OfferView";
 import { ReplayControls, PolicyInfoPanel } from "./Replay";
 import { ActivityFeed } from "./ActivityFeed/ActivityFeed";
 
+/** Read by the night palette in styles/index.css. */
+const TIME_OF_DAY_ATTRIBUTE = "data-time-of-day";
+
 export interface GameViewProps {
   readonly onReturnToMenu?: () => void;
 }
 
 export function GameView({ onReturnToMenu }: GameViewProps = {}) {
-  const { state, legalActions } = useGame();
-  const player = useMyPlayer();
-  const { isIntroComplete } = useGameIntro();
+  const { state } = useGame();
   const { isInCinematic } = useCinematic();
   const { isOverlayActive } = useOverlay();
   const [isOfferViewVisible, setIsOfferViewVisible] = useState(false);
@@ -61,6 +61,14 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   // to show the combat scene (enemies, phase rail, etc.) while the player makes their choice
   const inCombat = state?.combat != null;
 
+
+  // The whole table changes colour with the sky
+  const timeOfDay = state?.timeOfDay;
+  useEffect(() => {
+    const root = document.documentElement;
+    if (timeOfDay) root.setAttribute(TIME_OF_DAY_ATTRIBUTE, timeOfDay);
+    return () => root.removeAttribute(TIME_OF_DAY_ATTRIBUTE);
+  }, [timeOfDay]);
 
   // Register combat as an overlay to disable hex tooltips during combat
   useRegisterOverlay(inCombat);
@@ -75,15 +83,9 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
     setIsOfferViewVisible(false);
   }, []);
 
-  // Handle navigating to unit offer from SitePanel
-  const handleNavigateToUnitOffer = useCallback(() => {
-    setOfferViewInitialTab("units");
-    setIsOfferViewVisible(true);
-  }, []);
-
-  // Handle navigating to spell offer from site actions
-  const handleNavigateToSpellOffer = useCallback(() => {
-    setOfferViewInitialTab("spells");
+  // Lays one of the offers out over the map, from the site panel or a site's moves
+  const handleOpenOffer = useCallback((pane: OfferPane) => {
+    setOfferViewInitialTab(pane);
     setIsOfferViewVisible(true);
   }, []);
 
@@ -96,19 +98,12 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
     setIsHealingOverlayOpen(false);
   }, []);
 
-  // Check if we're in tactic selection mode
-  // Only dim the world after intro completes - don't dim during the theatrical reveal
-  const tacticOptions = useMemo(() => extractTacticOptions(legalActions), [legalActions]);
-
   if (!state) {
     return <div className="loading">Loading game state...</div>;
   }
-  const isTacticSelectionActive = player && player.selectedTactic === null && tacticOptions.length > 0;
-  const shouldDimForTactics = isTacticSelectionActive && isIntroComplete;
 
   const appClassName = [
     "app",
-    shouldDimForTactics && "app--tactic-selection",
     inCombat && "app--combat",
     isInCinematic && "app--cinematic",
     isOverlayActive && "app--overlay-active",
@@ -143,6 +138,8 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <HexCostReductionOverlay />
       <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />
+      <HandCardQuestion />
+      <SpokenQuestionOverlay />
       <HealingAllocationOverlay
         isOpen={isHealingOverlayOpen}
         onClose={handleCloseHealing}
@@ -150,31 +147,34 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <GameOverOverlay onReturnToMenu={onReturnToMenu} />
       {inCombat && (
         <>
-          <PixiCombatOverlay combat={state.combat} />
+          <PixiCombatOverlay />
           <CombatOverlay combat={state.combat} />
         </>
       )}
 
-      <TopBar />
+      <RoundBoard />
+      <ManaSourceOverlay />
 
-      {/* Offer View - Inscryption-style offer display */}
+      {/* Offer View - the three offers, laid out over the map */}
       <OfferView isVisible={isOfferViewVisible} onClose={handleOfferViewClose} initialTab={offerViewInitialTab} />
 
       <main className="app__main">
         <div className="app__board">
           <PixiHexGrid
-            onNavigateToUnitOffer={handleNavigateToUnitOffer}
-            onNavigateToSpellOffer={handleNavigateToSpellOffer}
+            onOpenOffer={handleOpenOffer}
             onOpenHealing={handleOpenHealing}
           />
-          {!inCombat && <ManaSourceOverlay />}
         </div>
       </main>
 
-      <ActivityFeed />
       <PolicyInfoPanel />
-      <PlayerHand onOfferViewChange={handleOfferViewChange} />
-      <TurnActions onOpenHealing={handleOpenHealing} />
+      <PlayerHand isOfferViewVisible={isOfferViewVisible} onOfferViewChange={handleOfferViewChange} />
+      <TurnActions
+        onOpenHealing={handleOpenHealing}
+        onOpenOffer={handleOpenOffer}
+        areOffersOpen={isOfferViewVisible}
+        chronicle={<ActivityFeed />}
+      />
       <ReplayControls />
     </div>
   );

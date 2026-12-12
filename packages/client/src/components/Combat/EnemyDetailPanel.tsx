@@ -47,29 +47,29 @@ interface ElementInfoEntry {
 const ELEMENT_INFO: Record<string, ElementInfoEntry> = {
   physical: {
     name: "Physical",
-    color: "#9ca3af",
+    color: "#c8d0d6",
     blockTip: "Any Block type is fully efficient.",
   },
   fire: {
     name: "Fire",
-    color: "#ef4444",
-    blockTip: "Ice or ColdFire Block is fully efficient. Other Block types are halved.",
+    color: "#f0a78f",
+    blockTip: "Ice or Cold Fire Block is fully efficient. Other Block types are halved.",
   },
   ice: {
     name: "Ice",
-    color: "#3b82f6",
-    blockTip: "Fire or ColdFire Block is fully efficient. Other Block types are halved.",
+    color: "#9fd2ee",
+    blockTip: "Fire or Cold Fire Block is fully efficient. Other Block types are halved.",
   },
   cold_fire: {
-    name: "ColdFire",
-    color: "#a855f7",
-    blockTip: "Only ColdFire Block is fully efficient. All other Block types are halved.",
+    name: "Cold fire",
+    color: "#c9a7e0",
+    blockTip: "Only Cold Fire Block is fully efficient. All other Block types are halved.",
   },
 };
 
 const DEFAULT_ELEMENT_INFO: ElementInfoEntry = {
   name: "Physical",
-  color: "#9ca3af",
+  color: "#c8d0d6",
   blockTip: "Any Block type is fully efficient.",
 };
 
@@ -124,10 +124,9 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
             />
             <div className="enemy-detail-header-text">
               <h2 className="enemy-detail-name">{enemy.name}</h2>
-              <span className="enemy-detail-esc-hint">Press ESC to close</span>
             </div>
           </div>
-          <button className="enemy-detail-close" onClick={onClose} type="button">
+          <button className="enemy-detail-close" onClick={onClose} type="button" aria-label="Close" title="Close (Esc)">
             ✕
           </button>
         </div>

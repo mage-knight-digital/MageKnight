@@ -1,0 +1,103 @@
+/**
+ * HotkeyHelp - every key the table listens for.
+ */
+
+import { Fragment, useEffect } from "react";
+import "./HotkeyHelp.css";
+
+interface KeyGroup {
+  readonly title: string;
+  readonly keys: readonly (readonly [key: string, meaning: string])[];
+}
+
+const KEY_GROUPS: readonly KeyGroup[] = [
+  {
+    title: "Your side of the table",
+    keys: [
+      ["1", "Hold your cards up to read them"],
+      ["2", "Lower them to the edge of the table"],
+      ["3", "Put them away to see the whole map"],
+      ["Q", "The tactics, when there is one to choose"],
+      ["W", "Your hand"],
+      ["E", "Your units"],
+    ],
+  },
+  {
+    title: "Offers",
+    keys: [
+      ["4", "Open the offers"],
+      ["Q", "Units on offer"],
+      ["W", "Spells on offer"],
+      ["E", "Advanced actions on offer"],
+    ],
+  },
+  {
+    title: "Map",
+    keys: [
+      ["Space", "What you can do at the site you stand on"],
+      ["Arrows", "Move the map"],
+      ["Scroll", "Zoom in and out"],
+      ["Right drag", "Move the map"],
+    ],
+  },
+  {
+    title: "Your turn",
+    keys: [
+      ["Ctrl or ⌘ Z", "Take back your last move"],
+      ["L", "Open the chronicle"],
+      ["Esc", "Put a card back, or close what is open"],
+    ],
+  },
+];
+
+interface HotkeyHelpProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export function HotkeyHelp({ isOpen, onClose }: HotkeyHelpProps) {
+  // Close on Escape key
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="hotkey-help__overlay" onClick={onClose}>
+      <div className="hotkey-help__modal" onClick={(e) => e.stopPropagation()}>
+        <div className="hotkey-help__header">
+          <h2 className="hotkey-help__title">Keys</h2>
+          <button type="button" className="hotkey-help__close" onClick={onClose} aria-label="Close">
+            &times;
+          </button>
+        </div>
+
+        <div className="hotkey-help__content">
+          {KEY_GROUPS.map(({ title, keys }) => (
+            <section key={title} className="hotkey-help__section">
+              <h3 className="hotkey-help__section-title">{title}</h3>
+              <dl className="hotkey-help__grid">
+                {keys.map(([key, meaning]) => (
+                  <Fragment key={key}>
+                    <dt className="hotkey-help__key">{key}</dt>
+                    <dd className="hotkey-help__desc">{meaning}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -4,7 +4,7 @@ import { groupCardActions } from "../src/rust/legalActionUtils";
 import type { LegalAction } from "../src/rust/types";
 import { CARD_INTERACTION_STATE_ACTION_SELECT, type CardInteractionState } from "../src/components/CardInteraction/types";
 import { selectCardPlay } from "../src/components/CardInteraction/cardPlaySelection";
-import { buildActionSelectConfig } from "../src/components/CardInteraction/wedgeConfigs/actionSelectConfig";
+import { buildCardPlayOptions } from "../src/components/CardInteraction/cardPlayOptions";
 
 const playability: PlayableCard = {
   cardId: CARD_MARCH,
@@ -42,12 +42,13 @@ describe("card play selection", () => {
     for (const index of [0, 1]) {
       const state = openMenu(index, actions);
       if (state.type !== CARD_INTERACTION_STATE_ACTION_SELECT) throw new Error("Expected action menu");
-      const wedges = buildActionSelectConfig(playability, false, state.cardActions.powered).wedges;
+      const { basic, powered, sideways } = buildCardPlayOptions(state.cardActions);
+      const options = [basic, ...powered, ...sideways];
       for (const [id, offset] of [["basic", 0], ["sideways-move", 1], ["powered-red", 2], ["powered-blue", 3], ["powered-free", 4]] as const) {
-        const wedge = wedges.find((entry) => entry.id === id);
-        if (!wedge) throw new Error(`Missing wedge ${id}`);
-        expect(selectCardPlay(state, wedge, 12)).toEqual({ action: actions[index * 5 + offset]!, epoch: 12 });
-        expect(selectCardPlay(state, wedge, 13)).toBeNull();
+        const option = options.find((entry) => entry.id === id);
+        if (!option) throw new Error(`Missing option ${id}`);
+        expect(selectCardPlay(state, option, 12)).toEqual({ action: actions[index * 5 + offset]!, epoch: 12 });
+        expect(selectCardPlay(state, option, 13)).toBeNull();
       }
     }
   });

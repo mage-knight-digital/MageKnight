@@ -1,0 +1,91 @@
+.piece {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  font-family: var(--font-ui);
+  color: var(--text-secondary);
+  background: none;
+  border: 0;
+}
+
+.piece__face {
+  display: block;
+  border-radius: 8px;
+  box-shadow: var(--elev-3);
+}
+.piece__face--skill { border-radius: var(--radius-sm); }
+.piece__face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+/* As wide as the piece above it, however long the words are. */
+.piece__caption {
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.4rem 0.4rem 0.45rem;
+  font-size: 1.05rem;
+  line-height: 1.2;
+  text-align: center;
+  text-wrap: balance;
+}
+.piece__caption--gold {
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: var(--radius-sm);
+}
+
+.piece__detail {
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+  padding: 0 0.4rem;
+  font-size: 0.95rem;
+  line-height: 1.3;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--text-secondary);
+}
+
+.piece--pickable { cursor: pointer; transition: transform var(--dur-fast); }
+.piece--pickable:disabled { cursor: default; }
+.piece--pickable:disabled:not([aria-pressed="true"]) .piece__face { filter: brightness(0.62); }
+.piece--pickable:enabled:hover { color: var(--text-primary); transform: translateY(-0.5rem); }
+.piece--pickable:enabled:hover .piece__face { box-shadow: 0 0 0 3px var(--accent), var(--elev-3); }
+.piece--pickable:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 6px; }
+
+/* Picked: pushed forward out of the row. */
+.piece--pickable[aria-pressed="true"] { color: var(--text-primary); transform: translateY(-0.9rem); }
+.piece--pickable[aria-pressed="true"] .piece__face { box-shadow: 0 0 0 4px var(--accent), var(--elev-3); }
+
+/* Pieces are dealt onto the table, and can't be picked by accident before they land. */
+.piece-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  max-width: 94vw;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.piece-row > li {
+  animation: piece-dealt 0.3s var(--ease-out-expo) backwards;
+  animation-delay: calc(var(--deal-order) * 45ms);
+}
+
+@keyframes piece-dealt {
+  from { opacity: 0; transform: translateY(-2.5rem); pointer-events: none; }
+  99% { pointer-events: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piece-row > li { animation: none; }
+  .piece--pickable { transition: none; }
+}

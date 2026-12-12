@@ -1,8 +1,8 @@
 /**
- * UnitAbilityMenu - Popup menu for selecting unit abilities
+ * UnitAbilityMenu - what a unit can do, standing above its card.
  *
- * Displays available abilities for a unit, showing which can be activated
- * in the current game phase based on Rust LegalAction::ActivateUnit entries.
+ * All of its printed abilities are listed, so you can see what it could do at
+ * another moment. The engine says which can be used now.
  */
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -32,7 +32,7 @@ import { useGame } from "../../hooks/useGame";
 import type { UnitActivation } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
 import { playSound } from "../../utils/audioManager";
-import "./UnitAbilityMenu.css";
+import { ChoicePlates } from "../ChoicePlates";
 
 export interface UnitAbilityItem {
   readonly index: number;
@@ -51,8 +51,6 @@ export interface UnitAbilityMenuProps {
   unitId: UnitId;
   /** Legal ActivateUnit actions available for this unit */
   activations: readonly UnitActivation[];
-  /** Position for menu placement (unit's bounding rect) */
-  sourceRect: DOMRect;
   /** Callback when menu should close */
   onClose: () => void;
 }
@@ -139,28 +137,20 @@ export function buildUnitAbilityItems(
   return items;
 }
 
-/**
- * Format element for display
- */
-function formatElement(element: Element | undefined): string | null {
-  if (!element) return null;
-  switch (element) {
-    case ELEMENT_FIRE:
-      return "🔥";
-    case ELEMENT_ICE:
-      return "❄️";
-    case ELEMENT_COLD_FIRE:
-      return "🔥❄️";
-    default:
-      return null;
-  }
+const ELEMENT_WORDS: Partial<Record<Element, string>> = {
+  [ELEMENT_FIRE]: "Fire",
+  [ELEMENT_ICE]: "Ice",
+  [ELEMENT_COLD_FIRE]: "Cold Fire",
+};
+
+function describeAbility({ name, value, element }: UnitAbilityItem): string {
+  return [element && ELEMENT_WORDS[element], name, value].filter((word) => word !== undefined).join(" ");
 }
 
 export function UnitAbilityMenu({
   unitInstanceId,
   unitId,
   activations,
-  sourceRect,
   onClose,
 }: UnitAbilityMenuProps) {
   const { sendAction } = useGame();
@@ -196,78 +186,32 @@ export function UnitAbilityMenu({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  const handleAbilityClick = useCallback(
-    (ability: UnitAbilityItem) => {
-      if (!ability.canActivate || !ability.action) return;
+  const handleSelect = useCallback(
+    (id: string) => {
+      const ability = abilityItems.find(({ index }) => String(index) === id);
+      if (!ability?.action) return;
 
       playSound("cardPlay");
       sendAction(ability.action);
       onClose();
     },
-    [sendAction, onClose]
+    [abilityItems, sendAction, onClose]
   );
 
-  // Calculate menu position - center above the unit
-  const menuStyle: React.CSSProperties = {
-    position: "fixed",
-    left: sourceRect.left + sourceRect.width / 2,
-    top: sourceRect.top - 10, // Position above the unit
-    transform: "translate(-50%, -100%)",
-    zIndex: 10000,
-  };
-
-  if (!unitDef) {
-    return null;
-  }
+  if (!unitDef) return null;
 
   return (
-    <div
-      ref={menuRef}
-      className="unit-ability-menu"
-      style={menuStyle}
-      data-unit-instance-id={unitInstanceId}
-    >
-      <div className="unit-ability-menu__header">
-        <span className="unit-ability-menu__title">{unitDef.name}</span>
-        <button
-          className="unit-ability-menu__close"
-          onClick={onClose}
-          aria-label="Close"
-        >
-          ×
-        </button>
-      </div>
-      <div className="unit-ability-menu__abilities">
-        {abilityItems.map((ability) => {
-          const elementIcon = formatElement(ability.element);
-          const valueText = ability.value !== undefined ? ` ${ability.value}` : "";
-          const manaSuffix = ability.manaCost ? ` (${ability.manaCost})` : "";
-
-          return (
-            <button
-              key={ability.index}
-              className={`unit-ability-menu__ability ${
-                ability.canActivate
-                  ? "unit-ability-menu__ability--activatable"
-                  : "unit-ability-menu__ability--disabled"
-              }`}
-              onClick={() => handleAbilityClick(ability)}
-              disabled={!ability.canActivate}
-            >
-              <span className="unit-ability-menu__ability-name">
-                {ability.name}
-                {valueText}
-                {manaSuffix}
-                {elementIcon && (
-                  <span className="unit-ability-menu__ability-element">
-                    {elementIcon}
-                  </span>
-                )}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+    <div ref={menuRef} className="unit-ability-menu" data-unit-instance-id={unitInstanceId}>
+      <ChoicePlates
+        question={unitDef.name}
+        plates={abilityItems.map((ability) => ({
+          id: String(ability.index),
+          text: describeAbility(ability),
+          detail: ability.manaCost && `Costs ${ability.manaCost} mana`,
+          isDisabled: !ability.canActivate,
+        }))}
+        onSelect={handleSelect}
+      />
     </div>
   );
 }

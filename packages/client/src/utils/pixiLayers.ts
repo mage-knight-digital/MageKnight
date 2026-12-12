@@ -5,17 +5,13 @@ import type { Container } from "pixi.js";
  *
  * Z-INDEX HIERARCHY (lower = behind, higher = in front):
  * ─────────────────────────────────────────────────────
- * -100  COMBAT_BACKGROUND    Combat gradient overlay
+ * -100  COMBAT_BACKGROUND    Landscape the fight stands in front of
  *    5  ENEMY_TOKENS         Enemy token circles
  *    6  ENEMY_CARDS          Interactive UI below enemy tokens
- *   10  PHASE_RAIL           Combat phase indicator
  *   50  SCREEN_EFFECTS       Flash/shake effects
- *   60  TACTIC_CAROUSEL      Tactic card display
- *   90  UNITS                Unit carousel display
+ *   80  PLAY_AREA            Cards played this turn
  *  100  HAND                 Player's card hand
- * 1000  PIE_MENU             Card action pie menus
- * 1100  HAND_ACTIVE          Selected card (above pie menu)
- * 2000  CARD_SELECTION_MODAL Card selection modal overlay
+ * 1100  HAND_ACTIVE          Card on its way to the card stage
  * ─────────────────────────────────────────────────────
  *
  * RULES:
@@ -30,20 +26,14 @@ export const PIXI_Z_INDEX = {
   // Combat UI (10-99)
   ENEMY_TOKENS: 5,
   ENEMY_CARDS: 6,
-  PHASE_RAIL: 10,
   SCREEN_EFFECTS: 50,
-  TACTIC_CAROUSEL: 60,
+  PLAY_AREA: 80,
 
   // Interactive layers (100-499)
-  UNITS: 90,
   HAND: 100,
 
   // Modal overlays (1000+)
-  PIE_MENU: 1000,
   HAND_ACTIVE: 1100,
-
-  // Full-screen modal overlays (2000+)
-  CARD_SELECTION_MODAL: 2000,
 } as const;
 
 export type PixiZIndex = (typeof PIXI_Z_INDEX)[keyof typeof PIXI_Z_INDEX];
