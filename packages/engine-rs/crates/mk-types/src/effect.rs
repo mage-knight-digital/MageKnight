@@ -639,6 +639,17 @@ pub enum CardEffect {
         element: Element,
     },
 
+    /// Select a revealed hex on the map to reduce its move cost for the turn.
+    SelectHexForCostReduction {
+        reduction: i32,
+        minimum_cost: u32,
+    },
+    /// Select a passable terrain type to reduce its move cost for the turn.
+    SelectTerrainForCostReduction {
+        reduction: i32,
+        minimum_cost: u32,
+    },
+
     /// Catch-all for effect types not yet fully modeled.
     /// Stores the effect type discriminant for routing.
     Other {
@@ -1011,6 +1022,20 @@ impl CardEffect {
                     None => format!("{stat} {per} per {factor_desc}"),
                 })
             }
+            CardEffect::SelectHexForCostReduction {
+                reduction,
+                minimum_cost,
+            } => Some(format!(
+                "Reduce 1 hex move cost by {} (min {minimum_cost})",
+                -*reduction
+            )),
+            CardEffect::SelectTerrainForCostReduction {
+                reduction,
+                minimum_cost,
+            } => Some(format!(
+                "Reduce 1 terrain move cost by {} (min {minimum_cost})",
+                -*reduction
+            )),
             CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
                 Some("Block (terrain cost)".to_string())
             }

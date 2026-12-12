@@ -796,6 +796,7 @@ pub struct PendingTerrainCostReduction {
     pub mode: TerrainCostReductionMode,
     pub reduction: i32,
     pub minimum_cost: u32,
+    pub source_card_id: Option<CardId>,
     /// Available hex coordinates for Hex mode.
     pub available_coordinates: Vec<crate::hex::HexCoord>,
     /// Available terrain types for Terrain mode.

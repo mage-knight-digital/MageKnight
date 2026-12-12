@@ -569,6 +569,9 @@ pub(super) fn apply_terrain_based_block(
 pub(super) fn apply_select_hex_for_cost_reduction(
     state: &mut GameState,
     player_idx: usize,
+    reduction: i32,
+    minimum_cost: u32,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     use mk_types::pending::{PendingTerrainCostReduction, TerrainCostReductionMode};
 
@@ -599,8 +602,9 @@ pub(super) fn apply_select_hex_for_cost_reduction(
     state.players[player_idx].pending.active =
         Some(ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Hex,
-            reduction: -1,
-            minimum_cost: 2,
+            reduction,
+            minimum_cost,
+            source_card_id: source_card_id.cloned(),
             available_coordinates,
             available_terrains: Vec::new(),
         }));
@@ -611,10 +615,14 @@ pub(super) fn apply_select_hex_for_cost_reduction(
 pub(super) fn apply_select_terrain_for_cost_reduction(
     state: &mut GameState,
     player_idx: usize,
+    reduction: i32,
+    minimum_cost: u32,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     use mk_types::pending::{PendingTerrainCostReduction, TerrainCostReductionMode};
 
     let available_terrains = vec![
+        Terrain::Plains,
         Terrain::Hills,
         Terrain::Forest,
         Terrain::Desert,
@@ -625,8 +633,9 @@ pub(super) fn apply_select_terrain_for_cost_reduction(
     state.players[player_idx].pending.active =
         Some(ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Terrain,
-            reduction: -1,
-            minimum_cost: 2,
+            reduction,
+            minimum_cost,
+            source_card_id: source_card_id.cloned(),
             available_coordinates: Vec::new(),
             available_terrains,
         }));

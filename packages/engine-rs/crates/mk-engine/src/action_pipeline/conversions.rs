@@ -289,6 +289,63 @@ pub(super) fn apply_resolve_unit_maintenance(
     })
 }
 
+const MODIFIER_PREFIX_HEX_COST_REDUCTION: &str = "druidic_hex";
+const MODIFIER_PREFIX_TERRAIN_COST_REDUCTION: &str = "druidic_terrain";
+
+enum TerrainCostReductionTarget {
+    Hex(mk_types::hex::HexCoord),
+    Terrain(Terrain),
+}
+
+fn apply_terrain_cost_reduction_modifier(
+    state: &mut GameState,
+    player_idx: usize,
+    source_card_id: Option<CardId>,
+    reduction: i32,
+    minimum_cost: u32,
+    target: TerrainCostReductionTarget,
+) -> ApplyResult {
+    let (prefix, terrain, coordinate) = match target {
+        TerrainCostReductionTarget::Hex(coord) => (
+            MODIFIER_PREFIX_HEX_COST_REDUCTION,
+            mk_types::modifier::TerrainOrAll::All,
+            Some(coord),
+        ),
+        TerrainCostReductionTarget::Terrain(terrain) => (
+            MODIFIER_PREFIX_TERRAIN_COST_REDUCTION,
+            mk_types::modifier::TerrainOrAll::Specific(terrain),
+            None,
+        ),
+    };
+
+    state.players[player_idx].pending.active = None;
+
+    let player_id = state.players[player_idx].id.clone();
+    let card_id =
+        source_card_id.unwrap_or_else(|| CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS));
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        prefix,
+        mk_types::modifier::ModifierSource::Card { card_id, player_id },
+        mk_types::modifier::ModifierDuration::Turn,
+        mk_types::modifier::ModifierScope::SelfScope,
+        mk_types::modifier::ModifierEffect::TerrainCost {
+            terrain,
+            amount: reduction,
+            minimum: minimum_cost,
+            replace_cost: None,
+            coordinate,
+        },
+    );
+
+    ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![],
+    }
+}
+
 pub(super) fn apply_resolve_hex_cost_reduction(
     state: &mut GameState,
     player_idx: usize,
@@ -297,7 +354,7 @@ pub(super) fn apply_resolve_hex_cost_reduction(
     use mk_types::pending::{ActivePending, TerrainCostReductionMode};
 
     let player = &state.players[player_idx];
-    let (reduction, minimum_cost) = match &player.pending.active {
+    let (reduction, minimum_cost, source_card_id) = match &player.pending.active {
         Some(ActivePending::TerrainCostReduction(ref tcr))
             if tcr.mode == TerrainCostReductionMode::Hex =>
         {
@@ -307,7 +364,7 @@ pub(super) fn apply_resolve_hex_cost_reduction(
                     coordinate
                 )));
             }
-            (tcr.reduction, tcr.minimum_cost)
+            (tcr.reduction, tcr.minimum_cost, tcr.source_card_id.clone())
         }
         _ => {
             return Err(ApplyError::InternalError(
@@ -323,33 +380,14 @@ pub(super) fn apply_resolve_hex_cost_reduction(
         )));
     }
 
-    state.players[player_idx].pending.active = None;
-
-    let player_id = state.players[player_idx].id.clone();
-    crate::modifiers::push_modifier(
+    Ok(apply_terrain_cost_reduction_modifier(
         state,
         player_idx,
-        "druidic_hex",
-        mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
-            player_id,
-        },
-        mk_types::modifier::ModifierDuration::Turn,
-        mk_types::modifier::ModifierScope::SelfScope,
-        mk_types::modifier::ModifierEffect::TerrainCost {
-            terrain: mk_types::modifier::TerrainOrAll::All,
-            amount: reduction,
-            minimum: minimum_cost,
-            replace_cost: None,
-            coordinate: Some(coordinate),
-        },
-    );
-
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended: false,
-        events: vec![],
-    })
+        source_card_id,
+        reduction,
+        minimum_cost,
+        TerrainCostReductionTarget::Hex(coordinate),
+    ))
 }
 
 pub(super) fn apply_resolve_terrain_cost_reduction(
@@ -360,7 +398,7 @@ pub(super) fn apply_resolve_terrain_cost_reduction(
     use mk_types::pending::{ActivePending, TerrainCostReductionMode};
 
     let player = &state.players[player_idx];
-    let (reduction, minimum_cost) = match &player.pending.active {
+    let (reduction, minimum_cost, source_card_id) = match &player.pending.active {
         Some(ActivePending::TerrainCostReduction(ref tcr))
             if tcr.mode == TerrainCostReductionMode::Terrain =>
         {
@@ -370,7 +408,7 @@ pub(super) fn apply_resolve_terrain_cost_reduction(
                     terrain
                 )));
             }
-            (tcr.reduction, tcr.minimum_cost)
+            (tcr.reduction, tcr.minimum_cost, tcr.source_card_id.clone())
         }
         _ => {
             return Err(ApplyError::InternalError(
@@ -380,31 +418,12 @@ pub(super) fn apply_resolve_terrain_cost_reduction(
         }
     };
 
-    state.players[player_idx].pending.active = None;
-
-    let player_id = state.players[player_idx].id.clone();
-    crate::modifiers::push_modifier(
+    Ok(apply_terrain_cost_reduction_modifier(
         state,
         player_idx,
-        "druidic_terrain",
-        mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
-            player_id,
-        },
-        mk_types::modifier::ModifierDuration::Turn,
-        mk_types::modifier::ModifierScope::SelfScope,
-        mk_types::modifier::ModifierEffect::TerrainCost {
-            terrain: mk_types::modifier::TerrainOrAll::Specific(terrain),
-            amount: reduction,
-            minimum: minimum_cost,
-            replace_cost: None,
-            coordinate: None,
-        },
-    );
-
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended: false,
-        events: vec![],
-    })
+        source_card_id,
+        reduction,
+        minimum_cost,
+        TerrainCostReductionTarget::Terrain(terrain),
+    ))
 }
