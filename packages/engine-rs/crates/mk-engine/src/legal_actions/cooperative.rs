@@ -1,10 +1,8 @@
 //! Legal action enumeration for cooperative assaults.
 //!
-//! Three entry points:
-//! - `enumerate_cooperative_response()` — called before the active-player guard
-//!   to allow invited (non-active) players to respond to proposals
-//! - `enumerate_pending_proposal()` — called before normal turn enumeration to
-//!   hold the initiator's turn until the proposal is answered or withdrawn
+//! Two entry points:
+//! - `enumerate_pending_cooperative_assault()` — modal guard called during `PlayerTurns`
+//!   immediately after immediate blocking pendings while a proposal is awaiting answers
 //! - `enumerate_cooperative_actions()` — called during normal turn enumeration
 //!   to allow the initiator to propose
 
@@ -15,63 +13,39 @@ use mk_types::state::*;
 use crate::cooperative_assault;
 use crate::undo::UndoStack;
 
-fn is_pending_responder(proposal: &CooperativeAssaultProposal, player_idx: usize) -> bool {
-    proposal.invited_player_idxs.contains(&player_idx)
-        && !proposal.accepted_player_idxs.contains(&player_idx)
-}
-
-/// Return the first invited player index who has not yet accepted a pending cooperative proposal.
-pub(super) fn next_pending_responder_idx(state: &GameState) -> Option<usize> {
-    let proposal = state.pending_cooperative_assault.as_ref()?;
-    proposal
-        .invited_player_idxs
-        .iter()
-        .copied()
-        .find(|&idx| is_pending_responder(proposal, idx))
-}
-
-/// Check if a non-active player should receive cooperative assault response actions.
-///
-/// Returns `Some(actions)` if the player is an invited non-respondent,
-/// `None` if normal enumeration should continue.
-pub(super) fn enumerate_cooperative_response(
-    state: &GameState,
-    player_idx: usize,
-) -> Option<Vec<LegalAction>> {
-    let proposal = state.pending_cooperative_assault.as_ref()?;
-
-    // Only invited players who haven't responded yet
-    if !is_pending_responder(proposal, player_idx) {
-        return None;
-    }
-
-    Some(vec![
-        LegalAction::RespondToCooperativeProposal { accept: true },
-        LegalAction::RespondToCooperativeProposal { accept: false },
-    ])
-}
-
-/// Restrict the initiator to withdrawing their proposal while invitees decide.
+/// Modal legal action gate while a cooperative assault proposal is awaiting responses.
 ///
 /// Positions, participants, and the garrison split are validated only when the proposal is made,
-/// so moving, fighting, or ending the turn would let an invitee accept a stale assault.
+/// so moving, fighting, ending the turn, or out-of-turn interactive skill returns must wait until
+/// the proposal is answered or withdrawn.
 ///
-/// Returns `None` if the player has no proposal pending.
-pub(super) fn enumerate_pending_proposal(
+/// Returns `None` when no proposal is pending or outside `PlayerTurns`.
+pub(super) fn enumerate_pending_cooperative_assault(
     state: &GameState,
     player_idx: usize,
     undo: &UndoStack,
 ) -> Option<Vec<LegalAction>> {
-    let proposal = state.pending_cooperative_assault.as_ref()?;
-    if proposal.proposer_idx != player_idx {
+    if state.round_phase != RoundPhase::PlayerTurns {
         return None;
     }
+    let proposal = state.pending_cooperative_assault.as_ref()?;
 
-    let mut actions = vec![LegalAction::CancelCooperativeProposal];
-    if undo.can_undo() {
-        actions.push(LegalAction::Undo);
+    if cooperative_assault::is_pending_cooperative_responder(proposal, player_idx) {
+        return Some(vec![
+            LegalAction::RespondToCooperativeProposal { accept: true },
+            LegalAction::RespondToCooperativeProposal { accept: false },
+        ]);
     }
-    Some(actions)
+
+    if proposal.proposer_idx == player_idx {
+        let mut actions = vec![LegalAction::CancelCooperativeProposal];
+        if super::is_active_player(state, player_idx) && undo.can_undo() {
+            actions.push(LegalAction::Undo);
+        }
+        return Some(actions);
+    }
+
+    Some(Vec::new())
 }
 
 /// Enumerate cooperative assault proposals during a normal turn.

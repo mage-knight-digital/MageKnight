@@ -94,28 +94,18 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
-    // Cooperative assault response — out-of-turn bypass.
-    // Invited players can respond to a proposal even when it's not their turn.
-    if let Some(response_actions) = cooperative::enumerate_cooperative_response(state, player_idx) {
-        return LegalActionSet {
-            epoch,
-            player_idx,
-            actions: response_actions,
-        };
-    }
-
-    // Immediate out-of-turn pending ownership during PlayerTurns:
+    // Immediate blocking pending ownership during PlayerTurns:
     // Start-of-turn tactic pendings (ManaSteal, Preparation, Rethink) wait until
     // that player's own turn. Any other active pending on a player (such as an
     // out-of-turn interactive skill return choice) must be resolved by its owner
-    // before other players continue.
-    if state.round_phase == RoundPhase::PlayerTurns {
-        if has_immediate_blocking_pending(&state.players[player_idx]) {
+    // before other players continue, including cooperative assault proposals.
+    if let Some(pending_idx) = immediate_blocking_pending_player_idx(state) {
+        if pending_idx == player_idx {
             let active = state.players[player_idx]
                 .pending
                 .active
                 .as_ref()
-                .expect("verified present by has_immediate_blocking_pending");
+                .expect("verified present by immediate_blocking_pending_player_idx");
             let empty_undo = UndoStack::new();
             let effective_undo = if is_active_player(state, player_idx) {
                 undo
@@ -123,24 +113,25 @@ pub fn enumerate_legal_actions_with_undo(
                 &empty_undo
             };
             enumerate_pending(active, state, player_idx, effective_undo, &mut actions);
-            return LegalActionSet {
-                epoch,
-                player_idx,
-                actions,
-            };
         }
-        if state
-            .players
-            .iter()
-            .enumerate()
-            .any(|(idx, other)| idx != player_idx && has_immediate_blocking_pending(other))
-        {
-            return LegalActionSet {
-                epoch,
-                player_idx,
-                actions,
-            };
-        }
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+
+    // Modal cooperative assault proposal gate during PlayerTurns:
+    // Unresponded invitees respond, proposer cancels (or undoes while reversible),
+    // and all other players wait until the proposal resolves.
+    if let Some(proposal_actions) =
+        cooperative::enumerate_pending_cooperative_assault(state, player_idx, undo)
+    {
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions: proposal_actions,
+        };
     }
 
     if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
@@ -185,23 +176,14 @@ pub fn enumerate_legal_actions_with_undo(
 
     let player = &state.players[player_idx];
 
-    // Pending choice blocks everything else.
+    // Pending choice blocks everything else (turn-start tactic pendings reach here;
+    // immediate blocking pendings were already handled above).
     if let Some(ref active) = player.pending.active {
         enumerate_pending(active, state, player_idx, undo, &mut actions);
         return LegalActionSet {
             epoch,
             player_idx,
             actions,
-        };
-    }
-
-    // An unanswered cooperative assault proposal holds the proposer's turn.
-    if let Some(proposal_actions) = cooperative::enumerate_pending_proposal(state, player_idx, undo)
-    {
-        return LegalActionSet {
-            epoch,
-            player_idx,
-            actions: proposal_actions,
         };
     }
 
@@ -360,6 +342,18 @@ fn has_immediate_blocking_pending(player: &PlayerState) -> bool {
         .is_some_and(|active| !is_turn_start_tactic_pending(active))
 }
 
+/// Return the index of the first player holding an immediate (non-turn-start)
+/// blocking pending choice during `PlayerTurns`.
+pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize> {
+    if state.round_phase != RoundPhase::PlayerTurns {
+        return None;
+    }
+    state
+        .players
+        .iter()
+        .position(has_immediate_blocking_pending)
+}
+
 /// Return the player ID owning the current turn slot (including Step 8 cooperative
 /// end-turn participants and `TacticsSelection` selector), excluding mid-combat
 /// cooperative damage-assignment handoffs.
@@ -393,19 +387,12 @@ pub fn active_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
 /// prioritizes any out-of-turn immediate blocking pending choice, then the first
 /// unanswered cooperative-assault invitee, then [`active_player_id`].
 pub fn interactive_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
-    if state.round_phase == RoundPhase::PlayerTurns {
-        if let Some(pending_player) = state
-            .players
-            .iter()
-            .find(|player| has_immediate_blocking_pending(player))
-        {
-            return Some(&pending_player.id);
-        }
-        if let Some(responder_idx) = cooperative::next_pending_responder_idx(state) {
-            if let Some(player) = state.players.get(responder_idx) {
-                return Some(&player.id);
-            }
-        }
+    if let Some(pending_idx) = immediate_blocking_pending_player_idx(state) {
+        return state.players.get(pending_idx).map(|player| &player.id);
+    }
+    if let Some(responder_idx) = crate::cooperative_assault::next_cooperative_responder_idx(state)
+    {
+        return state.players.get(responder_idx).map(|player| &player.id);
     }
     active_player_id(state)
 }

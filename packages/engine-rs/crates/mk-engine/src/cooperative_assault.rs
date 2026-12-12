@@ -533,6 +533,29 @@ fn round_order_participants<'a>(
         .filter_map(|id| state.players.iter().position(|player| player.id == *id))
 }
 
+/// Return whether `player_idx` is an invited player who has not yet accepted `proposal`.
+pub(crate) fn is_pending_cooperative_responder(
+    proposal: &CooperativeAssaultProposal,
+    player_idx: usize,
+) -> bool {
+    proposal.invited_player_idxs.contains(&player_idx)
+        && !proposal.accepted_player_idxs.contains(&player_idx)
+}
+
+/// Return the first invited player index who has not yet accepted a pending
+/// cooperative assault proposal during `PlayerTurns`.
+pub fn next_cooperative_responder_idx(state: &GameState) -> Option<usize> {
+    if state.round_phase != RoundPhase::PlayerTurns {
+        return None;
+    }
+    let proposal = state.pending_cooperative_assault.as_ref()?;
+    proposal
+        .invited_player_idxs
+        .iter()
+        .copied()
+        .find(|&idx| idx < state.players.len() && is_pending_cooperative_responder(proposal, idx))
+}
+
 /// During cooperative damage assignment, resolve each owner in round order,
 /// starting with the proposer. The turn index continues to identify the proposer.
 pub fn cooperative_damage_assignee(state: &GameState) -> Option<usize> {
@@ -4398,6 +4421,269 @@ mod tests {
                 .flags
                 .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
             "Invitee's flipped token must remain flipped during proposer's Time Bent extra turn"
+        );
+    }
+
+    #[test]
+    fn issue_1365_immediate_pending_precedes_modal_cooperative_proposal_and_blocks_return_skill() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+        use mk_types::effect::CardEffect;
+        use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            3,
+            &[Hero::Norowas, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p0_id, p1_id, p2_id];
+        state.current_player_index = 0;
+
+        // Player 0 places an interactive skill in the center so other players could return it
+        // during normal turns.
+        let skill_id = SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER);
+        state.players[0].skills.push(skill_id.clone());
+        let mut undo = UndoStack::new();
+        let epoch0 = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseSkill {
+                skill_id: skill_id.clone(),
+            },
+            epoch0,
+        )
+        .unwrap();
+
+        // Player 0 proposes to Player 1 only (Player 2 is non-invited).
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 2), (1, 1)]).unwrap();
+
+        // 1. Modal proposal gating: non-invited Player 2 must NOT get ReturnInteractiveSkill.
+        assert_eq!(
+            enumerate_legal_actions(&state, 2).actions,
+            Vec::<LegalAction>::new(),
+            "non-invited 3rd player must get [] while cooperative proposal is pending"
+        );
+
+        // 2. Precedence alignment: when an immediate blocking pending exists alongside a pending
+        // cooperative proposal, the immediate pending takes priority for both engine and focus.
+        state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: Some(skill_id),
+            unit_instance_id: None,
+            options: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::GainMove { amount: 1 },
+            ],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+
+        let p1_actions = enumerate_legal_actions(&state, 1).actions;
+        assert_eq!(
+            p1_actions,
+            vec![
+                LegalAction::ResolveChoice { choice_index: 0 },
+                LegalAction::ResolveChoice { choice_index: 1 },
+            ],
+            "immediate blocking pending must take priority over RespondToCooperativeProposal"
+        );
+        assert_eq!(
+            enumerate_legal_actions(&state, 0).actions,
+            Vec::<LegalAction>::new(),
+            "proposer must get [] while an immediate blocking pending is active"
+        );
+    }
+
+    #[test]
+    fn issue_1365_modal_proposal_gating_and_focus_precedence_matrix() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::{
+            enumerate_legal_actions, enumerate_legal_actions_with_undo,
+            immediate_blocking_pending_player_idx, interactive_player_id,
+        };
+        use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+        use mk_types::effect::CardEffect;
+        use mk_types::pending::{
+            ActivePending, ChoiceResolution, PendingChoice, PendingTacticDecision,
+        };
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            3,
+            &[Hero::Norowas, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id.clone()];
+        state.current_player_index = 0;
+
+        // Place an interactive skill in the center so non-active players would otherwise see
+        // ReturnInteractiveSkill during PlayerTurns.
+        let skill_id = SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER);
+        state.players[0].skills.push(skill_id.clone());
+        let mut undo = UndoStack::new();
+        let epoch0 = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseSkill {
+                skill_id: skill_id.clone(),
+            },
+            epoch0,
+        )
+        .unwrap();
+
+        // Propose to [1, 2] via the action pipeline so undo_stack has a reversible snapshot.
+        let propose = LegalAction::ProposeCooperativeAssault {
+            hex_coord: city_pos,
+            invited_player_idxs: vec![1, 2],
+            distribution: vec![(0, 1), (1, 1), (2, 1)],
+        };
+        let epoch1 = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &propose, epoch1).unwrap();
+
+        assert_eq!(immediate_blocking_pending_player_idx(&state), None);
+        assert_eq!(next_cooperative_responder_idx(&state), Some(1));
+        assert_eq!(interactive_player_id(&state), Some(&p1_id));
+        assert_eq!(
+            enumerate_legal_actions(&state, 0).actions,
+            vec![LegalAction::CancelCooperativeProposal]
+        );
+        assert_eq!(
+            enumerate_legal_actions_with_undo(&state, 0, &undo).actions,
+            vec![LegalAction::CancelCooperativeProposal, LegalAction::Undo]
+        );
+
+        // Turn-start tactic pending on an invitee must NOT be treated as an immediate blocking
+        // pending, so cooperative proposal responses remain prioritized.
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: Vec::new(),
+            },
+        ));
+        assert_eq!(immediate_blocking_pending_player_idx(&state), None);
+        assert_eq!(interactive_player_id(&state), Some(&p1_id));
+        assert_eq!(
+            enumerate_legal_actions(&state, 1).actions,
+            vec![
+                LegalAction::RespondToCooperativeProposal { accept: true },
+                LegalAction::RespondToCooperativeProposal { accept: false },
+            ]
+        );
+        state.players[1].pending.active = None;
+
+        // Player 1 accepts: focus advances to Player 2, and already-accepted Player 1 gets []
+        // (no ReturnInteractiveSkill leak).
+        let epoch2 = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::RespondToCooperativeProposal { accept: true },
+            epoch2,
+        )
+        .unwrap();
+        assert_eq!(next_cooperative_responder_idx(&state), Some(2));
+        assert_eq!(interactive_player_id(&state), Some(&p2_id));
+        assert_eq!(
+            enumerate_legal_actions_with_undo(&state, 1, &undo).actions,
+            Vec::<LegalAction>::new(),
+            "already-accepted invitee must get [] while waiting on other invitees"
+        );
+        assert_eq!(
+            enumerate_legal_actions_with_undo(&state, 0, &undo).actions,
+            vec![LegalAction::CancelCooperativeProposal],
+            "RespondToCooperativeProposal checkpoints undo, leaving only Cancel for proposer"
+        );
+
+        // Immediate blocking pending on Player 1 (already accepted) overrides the pending
+        // proposal for BOTH focus and legal actions (even blocking unresponded Player 2 and
+        // proposer Player 0).
+        state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: Some(skill_id.clone()),
+            unit_instance_id: None,
+            options: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::GainMove { amount: 1 },
+            ],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        assert_eq!(immediate_blocking_pending_player_idx(&state), Some(1));
+        assert_eq!(interactive_player_id(&state), Some(&p1_id));
+        assert_eq!(
+            enumerate_legal_actions(&state, 0).actions,
+            Vec::<LegalAction>::new()
+        );
+        assert_eq!(
+            enumerate_legal_actions(&state, 2).actions,
+            Vec::<LegalAction>::new()
+        );
+        assert_eq!(
+            enumerate_legal_actions(&state, 1).actions,
+            vec![
+                LegalAction::ResolveChoice { choice_index: 0 },
+                LegalAction::ResolveChoice { choice_index: 1 },
+            ],
+            "immediate pending owner must receive both ResolveChoice options"
+        );
+        state.players[1].pending.active = None;
+
+        // Cancelling the proposal restores out-of-turn ReturnInteractiveSkill for non-active
+        // players in mk-engine (online mode preserved).
+        let epoch3 = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::CancelCooperativeProposal,
+            epoch3,
+        )
+        .unwrap();
+        assert_eq!(next_cooperative_responder_idx(&state), None);
+        assert_eq!(interactive_player_id(&state), Some(&p0_id));
+        assert!(
+            enumerate_legal_actions(&state, 1)
+                .actions
+                .contains(&LegalAction::ReturnInteractiveSkill {
+                    skill_id: skill_id.clone(),
+                }),
+            "engine out-of-turn ReturnInteractiveSkill must resume once proposal is cancelled"
+        );
+
+        // TacticsSelection ignores pending_cooperative_assault and focuses current_tactic_selector.
+        state.round_phase = RoundPhase::TacticsSelection;
+        state.current_tactic_selector = Some(p2_id.clone());
+        state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            proposer_idx: 0,
+            hex_coord: city_pos,
+            invited_player_idxs: vec![1],
+            accepted_player_idxs: vec![],
+            distribution: vec![(0, 2), (1, 1)],
+        });
+        assert_eq!(immediate_blocking_pending_player_idx(&state), None);
+        assert_eq!(next_cooperative_responder_idx(&state), None);
+        assert_eq!(interactive_player_id(&state), Some(&p2_id));
+        assert_eq!(
+            enumerate_legal_actions(&state, 1).actions,
+            Vec::<LegalAction>::new()
         );
     }
 }

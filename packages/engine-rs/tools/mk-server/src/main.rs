@@ -1077,6 +1077,7 @@ mod tests {
     use std::time::Duration;
 
     const TEST_PLAYER_1: &str = "player_1";
+    const TEST_PLAYER_2: &str = "player_2";
 
     #[test]
     fn new_game_without_seed_deserializes_as_unseeded() {
@@ -5600,12 +5601,18 @@ mod tests {
             .unwrap();
         let _ = session.make_update();
 
-        // While hotseat focus stays on player_0, player_1 returning the interactive skill
-        // must still succeed via the hotseat fallback and attribute player_1.
+        // While hotseat focus stays on player_0 (the skill owner), out-of-turn
+        // ReturnInteractiveSkill must be rejected without mutating state (no non-focused scan).
         assert_eq!(session.view_player_idx(), 0);
         let return_action = LegalAction::ReturnInteractiveSkill {
             skill_id: skill_id.clone(),
         };
+        assert!(
+            mk_engine::legal_actions::enumerate_legal_actions(&session.state, 1)
+                .actions
+                .contains(&return_action),
+            "engine must still enumerate out-of-turn ReturnInteractiveSkill for player_1"
+        );
         let epoch1 = session.state.action_epoch;
         let pre_reject_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
         assert_eq!(
@@ -5614,6 +5621,10 @@ mod tests {
                 expected: epoch1,
                 got: epoch0,
             }
+        );
+        assert_eq!(
+            session.apply_action(&return_action, epoch1).unwrap_err(),
+            CheckedApplyError::ActionNotLegal
         );
         assert_eq!(
             session
@@ -5631,6 +5642,10 @@ mod tests {
             pre_reject_snapshot
         );
 
+        // Once turn passes to player_1 (focused in hotseat), ReturnInteractiveSkill succeeds
+        // and attributes player_1.
+        session.state.current_player_index = 1;
+        assert_eq!(session.view_player_idx(), 1);
         session.apply_action(&return_action, epoch1).unwrap();
         let update = session.make_update();
         match update {
@@ -5642,7 +5657,7 @@ mod tests {
                         player_id: PlayerId::from(TEST_PLAYER_1),
                         skill_id: skill_id.clone(),
                     }],
-                    "ReturnInteractiveSkill fallback must attribute {TEST_PLAYER_1}"
+                    "on-turn ReturnInteractiveSkill must attribute {TEST_PLAYER_1}"
                 );
             }
             other => panic!("expected StateUpdate, got {other:?}"),
@@ -5657,10 +5672,12 @@ mod tests {
         );
         assert!(
             !session.undo_stack.can_undo(),
-            "cross-player interactive skill return must set an undo checkpoint"
+            "ReturnInteractiveSkill must set an undo checkpoint"
         );
 
-        // Cooperative proposal response while hotseat focuses invited player_1 attributes player_1.
+        // Restore turn to player_0 and verify cooperative proposal response while hotseat
+        // focuses invited player_1 attributes player_1.
+        session.state.current_player_index = 0;
         session.state.pending_cooperative_assault =
             Some(mk_types::state::CooperativeAssaultProposal {
                 proposer_idx: 0,
@@ -5688,6 +5705,583 @@ mod tests {
                             if player_id.as_str() == TEST_PLAYER_1
                     )),
                     "cooperative proposal response must attribute {TEST_PLAYER_1}, got {events:?}"
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+    }
+
+    fn setup_hotseat_coop_city_session(heroes: &[Hero]) -> (GameSession, mk_types::hex::HexCoord) {
+        use mk_types::enums::{BasicManaColor, EnemyColor, SiteType, Terrain, TileId};
+        use mk_types::hex::HexCoord;
+        use mk_types::ids::{CardId, EnemyTokenId};
+        use mk_types::state::{HexEnemy, HexState, PlayerFlags, Site};
+
+        let player_ids = [DEFAULT_PLAYER_ID, TEST_PLAYER_1, TEST_PLAYER_2];
+        let players: Vec<NewGamePlayer> = heroes
+            .iter()
+            .enumerate()
+            .map(|(idx, &hero)| NewGamePlayer {
+                player_id: player_ids[idx].to_string(),
+                hero,
+            })
+            .collect();
+        let scenario_id = if heroes.len() == 2 {
+            SCENARIO_FULL_CONQUEST_2P
+        } else {
+            SCENARIO_FULL_CONQUEST_3P
+        };
+        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[]).unwrap();
+        session.state.round_phase = RoundPhase::PlayerTurns;
+        session.state.turn_order = players
+            .iter()
+            .map(|p| PlayerId::from(p.player_id.as_str()))
+            .collect();
+        session.state.current_player_index = 0;
+
+        let city_coord = HexCoord::new(2, 0);
+        let mut city_hex = HexState {
+            coord: city_coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(Site {
+                site_type: SiteType::City,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: Some(BasicManaColor::Blue),
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: Default::default(),
+            enemies: Default::default(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        };
+        for copy in 1..=(heroes.len() as u32) {
+            city_hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, copy)),
+                color: EnemyColor::Gray,
+                is_revealed: true,
+            });
+        }
+        session.state.map.hexes.insert(city_coord.key(), city_hex);
+
+        let neighbors = city_coord.neighbors();
+        for (idx, player) in session.state.players.iter_mut().enumerate() {
+            let pos = neighbors[idx];
+            session
+                .state
+                .map
+                .hexes
+                .entry(pos.key())
+                .or_insert_with(|| HexState {
+                    coord: pos,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::StartingA,
+                    site: None,
+                    rampaging_enemies: Default::default(),
+                    enemies: Default::default(),
+                    ruins_token: None,
+                    shield_tokens: Vec::new(),
+                });
+            player.position = Some(pos);
+            player.hand = vec![CardId::from(CARD_MARCH)];
+            player.flags.insert(PlayerFlags::TACTIC_FLIPPED);
+        }
+
+        let _ = session.make_update();
+        (session, city_coord)
+    }
+
+    #[test]
+    fn issue_1365_hotseat_proposer_cancel_2p_and_3p_mid_acceptance() {
+        use mk_types::state::PlayerFlags;
+
+        // 1. 2-player: proposer cancels while responder has hotseat focus.
+        let (mut session, city_coord) =
+            setup_hotseat_coop_city_session(&[Hero::Arythea, Hero::Tovak]);
+        let epoch0 = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::ProposeCooperativeAssault {
+                    hex_coord: city_coord,
+                    invited_player_idxs: vec![1],
+                    distribution: vec![(0, 1), (1, 1)],
+                },
+                epoch0,
+            )
+            .unwrap();
+        let pending_update = serde_json::to_value(session.make_update()).unwrap();
+        assert_eq!(pending_update["state"]["viewerPlayerId"], TEST_PLAYER_1);
+
+        let epoch1 = session.state.action_epoch;
+        let pre_stale = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        assert_eq!(
+            session
+                .apply_action(&LegalAction::CancelCooperativeProposal, epoch0)
+                .unwrap_err(),
+            CheckedApplyError::StaleActionSet {
+                expected: epoch1,
+                got: epoch0,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+            pre_stale
+        );
+
+        session
+            .apply_action(&LegalAction::CancelCooperativeProposal, epoch1)
+            .expect("proposer must be able to cancel cooperative proposal in hotseat");
+        assert!(session.state.pending_cooperative_assault.is_none());
+        assert_eq!(session.state.action_epoch, epoch1 + 1);
+        match session.make_update() {
+            ServerMessage::StateUpdate {
+                state,
+                epoch,
+                events,
+                ..
+            } => {
+                assert_eq!(epoch, epoch1 + 1);
+                assert_eq!(
+                    state.viewer_player_id.as_ref().map(|id| id.as_str()),
+                    Some(DEFAULT_PLAYER_ID)
+                );
+                assert!(
+                    events.iter().any(|ev| matches!(
+                        ev,
+                        mk_types::events::GameEvent::ActionTaken { player_id, .. }
+                            if player_id.as_str() == DEFAULT_PLAYER_ID
+                    )),
+                    "cancel must attribute {DEFAULT_PLAYER_ID}, got {events:?}"
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+
+        // Cancelling with no pending proposal fails with ActionNotLegal without mutation.
+        let epoch2 = session.state.action_epoch;
+        let pre_no_proposal = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        assert_eq!(
+            session
+                .apply_action(&LegalAction::CancelCooperativeProposal, epoch2)
+                .unwrap_err(),
+            CheckedApplyError::ActionNotLegal
+        );
+        assert_eq!(
+            serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+            pre_no_proposal
+        );
+
+        // 2. 3-player mid-acceptance cancel: player_1 accepts -> focus moves to player_2 ->
+        // player_0 cancels -> clears proposal, returns focus to player_0, neither token flipped.
+        let (mut session_3p, city_coord_3p) =
+            setup_hotseat_coop_city_session(&[Hero::Arythea, Hero::Tovak, Hero::Goldyx]);
+        let e0 = session_3p.state.action_epoch;
+        session_3p
+            .apply_action(
+                &LegalAction::ProposeCooperativeAssault {
+                    hex_coord: city_coord_3p,
+                    invited_player_idxs: vec![1, 2],
+                    distribution: vec![(0, 1), (1, 1), (2, 1)],
+                },
+                e0,
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(session_3p.make_update()).unwrap()["state"]["viewerPlayerId"],
+            TEST_PLAYER_1
+        );
+
+        let e1 = session_3p.state.action_epoch;
+        session_3p
+            .apply_action(
+                &LegalAction::RespondToCooperativeProposal { accept: true },
+                e1,
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(session_3p.make_update()).unwrap()["state"]["viewerPlayerId"],
+            TEST_PLAYER_2
+        );
+
+        let e2 = session_3p.state.action_epoch;
+        session_3p
+            .apply_action(&LegalAction::CancelCooperativeProposal, e2)
+            .expect("proposer must be able to cancel mid-acceptance in 3P hotseat");
+        assert!(session_3p.state.pending_cooperative_assault.is_none());
+        assert_eq!(session_3p.state.action_epoch, e2 + 1);
+        assert_eq!(
+            serde_json::to_value(session_3p.make_update()).unwrap()["state"]["viewerPlayerId"],
+            DEFAULT_PLAYER_ID
+        );
+        assert!(
+            !session_3p.state.players[1]
+                .flags
+                .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
+            "player_1 Round Order token must stay unflipped after cancel"
+        );
+        assert!(
+            !session_3p.state.players[2]
+                .flags
+                .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
+            "player_2 Round Order token must stay unflipped after cancel"
+        );
+    }
+
+    #[test]
+    fn issue_1365_hotseat_no_focus_masking_and_immediate_pending_precedence() {
+        use mk_types::effect::CardEffect;
+        use mk_types::enums::{Terrain, TileId};
+        use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
+        use mk_types::state::{HexState, PlayerFlags};
+
+        let (mut session, city_coord) =
+            setup_hotseat_coop_city_session(&[Hero::Arythea, Hero::Tovak, Hero::Goldyx]);
+        // Keep Player 2 non-adjacent to the city so only Player 1 is an eligible invitee.
+        session.state.players[2].position = Some(mk_types::hex::HexCoord::new(0, 0));
+
+        // Give player_0 a legal Move destination and EndTurn eligibility BEFORE proposing so
+        // rejection during pending_cooperative_assault proves modal/focus gating rather than
+        // missing preconditions.
+        let p0_pos = session.state.players[0].position.unwrap();
+        let move_target = p0_pos
+            .neighbors()
+            .into_iter()
+            .find(|&coord| {
+                coord != city_coord
+                    && session
+                        .state
+                        .players
+                        .iter()
+                        .all(|p| p.position != Some(coord))
+            })
+            .expect("free adjacent hex");
+        session.state.map.hexes.insert(
+            move_target.key(),
+            HexState {
+                coord: move_target,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        session.state.players[0].move_points = 4;
+        session.state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        let move_action = LegalAction::Move {
+            target: move_target,
+            cost: 2,
+        };
+        let pre_propose_actions =
+            mk_engine::legal_actions::enumerate_legal_actions(&session.state, 0).actions;
+        assert!(pre_propose_actions.contains(&move_action));
+        assert!(pre_propose_actions.contains(&LegalAction::EndTurn));
+
+        // Player 0 proposes to Player 1 (Player 2 is non-invited); Propose saves undo state.
+        let e0 = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::ProposeCooperativeAssault {
+                    hex_coord: city_coord,
+                    invited_player_idxs: vec![1],
+                    distribution: vec![(0, 2), (1, 1)],
+                },
+                e0,
+            )
+            .unwrap();
+        let _ = session.make_update();
+        assert_eq!(session.hotseat_active_player_id().as_str(), TEST_PLAYER_1);
+        assert!(session.undo_stack.can_undo());
+
+        // While focus is on player_1, player_0's Move, EndTurn, and Undo are all rejected
+        // without mutating state, action_epoch, undo_stack, or retained_event_batches.
+        let e1 = session.state.action_epoch;
+        let pre_undo_depth = session.undo_stack.depth();
+        let pre_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        for forbidden in [&move_action, &LegalAction::EndTurn, &LegalAction::Undo] {
+            assert_eq!(
+                session.apply_action(forbidden, e1).unwrap_err(),
+                CheckedApplyError::ActionNotLegal,
+                "hotseat must reject {forbidden:?} while responder has focus"
+            );
+            assert_eq!(session.state.action_epoch, e1);
+            assert!(session.undo_stack.can_undo());
+            assert_eq!(session.undo_stack.depth(), pre_undo_depth);
+            assert_eq!(
+                serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+                pre_snapshot
+            );
+        }
+
+        // Precedence alignment: when non-invited Player 2 owns an immediate blocking pending
+        // alongside pending_cooperative_assault, focus switches to Player 2 and
+        // CancelCooperativeProposal is rejected until the immediate pending resolves.
+        session.state.players[2].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(mk_types::ids::CardId::from(CARD_CRYSTALLIZE)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::GainMove { amount: 1 },
+            ],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        assert_eq!(session.hotseat_active_player_id().as_str(), TEST_PLAYER_2);
+        let pending_update = serde_json::to_value(session.make_update()).unwrap();
+        assert_eq!(pending_update["state"]["viewerPlayerId"], TEST_PLAYER_2);
+        let pending_actions = pending_update["legal_actions"].as_array().unwrap();
+        assert_eq!(
+            pending_actions,
+            &vec![
+                serde_json::json!({ "ResolveChoice": { "choice_index": 0 } }),
+                serde_json::json!({ "ResolveChoice": { "choice_index": 1 } }),
+            ],
+            "immediate pending owner must receive both ResolveChoice options in StateUpdate"
+        );
+        let advertised_choice: LegalAction =
+            serde_json::from_value(pending_actions[0].clone()).unwrap();
+        let pre_cancel_reject = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        let pre_cancel_undo_depth = session.undo_stack.depth();
+        assert_eq!(
+            session
+                .apply_action(&LegalAction::CancelCooperativeProposal, e1)
+                .unwrap_err(),
+            CheckedApplyError::ActionNotLegal,
+            "CancelCooperativeProposal must be blocked while immediate pending is active"
+        );
+        assert_eq!(
+            session
+                .apply_action(&LegalAction::EndTurn, e1)
+                .unwrap_err(),
+            CheckedApplyError::ActionNotLegal,
+            "proposer EndTurn must be blocked while immediate pending is active"
+        );
+        assert_eq!(session.undo_stack.depth(), pre_cancel_undo_depth);
+        assert_eq!(
+            serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+            pre_cancel_reject
+        );
+
+        // Resolving Player 2's advertised pending choice restores focus to responder Player 1,
+        // after which proposer Player 0's CancelCooperativeProposal succeeds.
+        session.apply_action(&advertised_choice, e1).unwrap();
+        let after_choice = serde_json::to_value(session.make_update()).unwrap();
+        assert_eq!(after_choice["state"]["viewerPlayerId"], TEST_PLAYER_1);
+        let e2 = session.state.action_epoch;
+        session
+            .apply_action(&LegalAction::CancelCooperativeProposal, e2)
+            .expect("CancelCooperativeProposal must succeed once immediate pending resolves");
+        assert!(session.state.pending_cooperative_assault.is_none());
+        assert_eq!(
+            serde_json::to_value(session.make_update()).unwrap()["state"]["viewerPlayerId"],
+            DEFAULT_PLAYER_ID
+        );
+
+        // Perform a genuinely reversible action on Player 0's turn so undo_stack.can_undo()
+        // is verified true independently of CancelCooperativeProposal's undo policy.
+        let e_move = session.state.action_epoch;
+        session.apply_action(&move_action, e_move).unwrap();
+        assert!(
+            session.undo_stack.can_undo(),
+            "reversible Move must populate undo_stack before testing immediate-pending rejection"
+        );
+
+        // Same non-masking proof when Player 1 owns an immediate blocking pending (no proposal):
+        // Player 0's EndTurn and Undo are rejected without mutating state, epoch, undo, or events.
+        session.state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(mk_types::ids::CardId::from(CARD_CRYSTALLIZE)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::GainMove { amount: 1 },
+            ],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        let _ = session.make_update();
+        assert_eq!(session.hotseat_active_player_id().as_str(), TEST_PLAYER_1);
+        let e3 = session.state.action_epoch;
+        let pre_p1_undo_depth = session.undo_stack.depth();
+        let pre_p1_pending = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        for forbidden in [&LegalAction::EndTurn, &LegalAction::Undo] {
+            assert_eq!(
+                session.apply_action(forbidden, e3).unwrap_err(),
+                CheckedApplyError::ActionNotLegal
+            );
+            assert_eq!(session.state.action_epoch, e3);
+            assert!(session.undo_stack.can_undo());
+            assert_eq!(session.undo_stack.depth(), pre_p1_undo_depth);
+            assert_eq!(
+                serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+                pre_p1_pending
+            );
+        }
+    }
+
+    #[test]
+    fn issue_1365_hotseat_return_interactive_skill_turn_owner_only_and_online_preserved() {
+        use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+        use mk_types::ids::{CardId, SkillId};
+
+        let skill_id = SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER);
+        let return_action = LegalAction::ReturnInteractiveSkill {
+            skill_id: skill_id.clone(),
+        };
+
+        // 1. 3-player hotseat: player_0 places interactive skill in center; both player_1 and
+        // player_2 are eligible in mk-engine, but hotseat rejects ReturnInteractiveSkill on
+        // player_0's turn instead of scanning seats.
+        let (mut session, _) =
+            setup_hotseat_coop_city_session(&[Hero::Norowas, Hero::Tovak, Hero::Goldyx]);
+        session.state.players[0].skills.push(skill_id.clone());
+        let e0 = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::UseSkill {
+                    skill_id: skill_id.clone(),
+                },
+                e0,
+            )
+            .unwrap();
+        let _ = session.make_update();
+
+        assert!(
+            mk_engine::legal_actions::enumerate_legal_actions(&session.state, 1)
+                .actions
+                .contains(&return_action)
+        );
+        assert!(
+            mk_engine::legal_actions::enumerate_legal_actions(&session.state, 2)
+                .actions
+                .contains(&return_action)
+        );
+
+        let e1 = session.state.action_epoch;
+        let pre_reject = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        assert_eq!(
+            session.apply_action(&return_action, e1).unwrap_err(),
+            CheckedApplyError::ActionNotLegal
+        );
+        assert_eq!(session.state.action_epoch, e1);
+        assert_eq!(
+            serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+            pre_reject
+        );
+
+        // Play a card and end player_0's turn -> focus advances to player_1 -> player_1 returns.
+        session
+            .apply_action(
+                &LegalAction::PlayCardBasic {
+                    card_id: CardId::from(CARD_MARCH),
+                    hand_index: 0,
+                },
+                e1,
+            )
+            .unwrap();
+        let e2 = session.state.action_epoch;
+        session.apply_action(&LegalAction::EndTurn, e2).unwrap();
+        let turn_p1 = serde_json::to_value(session.make_update()).unwrap();
+        assert_eq!(turn_p1["state"]["viewerPlayerId"], TEST_PLAYER_1);
+
+        let e3 = session.state.action_epoch;
+        session
+            .apply_action(&return_action, e3)
+            .expect("focused active player_1 must be able to return center interactive skill");
+        match session.make_update() {
+            ServerMessage::StateUpdate { events, .. } => {
+                assert_eq!(
+                    events,
+                    vec![mk_types::events::GameEvent::InteractiveSkillReturned {
+                        player_id: PlayerId::from(TEST_PLAYER_1),
+                        skill_id: skill_id.clone(),
+                    }]
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+
+        // 2. Online RoomRegistry::apply_action still allows out-of-turn ReturnInteractiveSkill
+        // from player_1's bound socket while player_0 is the active turn owner.
+        let mut registry = RoomRegistry::new();
+        let created = registry
+            .create_room(
+                2,
+                Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(42),
+                Some(Hero::Norowas),
+            )
+            .unwrap();
+        let (joined, _) = registry
+            .join_or_rejoin_room(&created.game_id, None)
+            .unwrap();
+        let (p0_tx, _p0_rx) = tokio::sync::mpsc::channel(32);
+        let (p1_tx, mut p1_rx) = tokio::sync::mpsc::channel(32);
+        let (p0_conn, _) = registry
+            .attach_connection(&created.game_id, &created.session_token, p0_tx)
+            .unwrap();
+        let (p1_conn, _) = registry
+            .attach_connection(&created.game_id, &joined.session_token, p1_tx)
+            .unwrap();
+        registry
+            .select_hero(
+                &created.game_id,
+                TEST_PLAYER_1,
+                p1_conn.conn_id,
+                Hero::Tovak,
+            )
+            .unwrap();
+        registry.mutate_room_game_and_broadcast(&created.game_id, |state, _| {
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.turn_order = vec![
+                PlayerId::from(DEFAULT_PLAYER_ID),
+                PlayerId::from(TEST_PLAYER_1),
+            ];
+            state.current_player_index = 0;
+            state.players[0].skills.push(skill_id.clone());
+        });
+        let online_e0 = registry.inspect_room_game(&created.game_id, |s| s.action_epoch);
+        registry
+            .apply_action(
+                &created.game_id,
+                DEFAULT_PLAYER_ID,
+                p0_conn.conn_id,
+                &LegalAction::UseSkill {
+                    skill_id: skill_id.clone(),
+                },
+                online_e0,
+            )
+            .unwrap();
+        while p1_rx.try_recv().is_ok() {}
+        let online_e1 = registry.inspect_room_game(&created.game_id, |s| s.action_epoch);
+        registry
+            .apply_action(
+                &created.game_id,
+                TEST_PLAYER_1,
+                p1_conn.conn_id,
+                &return_action,
+                online_e1,
+            )
+            .expect("online RoomRegistry must preserve out-of-turn ReturnInteractiveSkill");
+        match p1_rx.try_recv().unwrap() {
+            ServerMessage::StateUpdate { events, .. } => {
+                assert_eq!(
+                    events,
+                    vec![mk_types::events::GameEvent::InteractiveSkillReturned {
+                        player_id: PlayerId::from(TEST_PLAYER_1),
+                        skill_id,
+                    }]
                 );
             }
             other => panic!("expected StateUpdate, got {other:?}"),
