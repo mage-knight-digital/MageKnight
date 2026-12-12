@@ -33,13 +33,15 @@ from .vocabularies import (
 )
 
 
-# v4 vocabulary / v4 encoding:
+# v5 vocabulary / v4 encoding:
 # - vocabulary v4 (#1253): removed legacy unused action-type, source, and mode rows;
 #   intentional checkpoint compatibility boundary (pre-v4 checkpoints are rejected).
+# - vocabulary v5 (#526): added Shades of Tezla faction token action types and sources;
+#   intentional checkpoint compatibility boundary (pre-v5 checkpoints are rejected).
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 4
+CHECKPOINT_VOCABULARY_VERSION = 5
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
