@@ -121,4 +121,15 @@ describe("moves a site offers", () => {
   it("is empty where there is nothing to do", () => {
     expect(buildSiteActionItems(extractSiteActions(["EndTurn", "DeclareRest"]))).toEqual([]);
   });
+
+  it("opens the units offer for monastery learning and the AA offer for city learning", () => {
+    const monastery: LegalAction = { LearnAdvancedAction: { card_id: CARD_MARCH, offer_index: 0 } };
+    const city: LegalAction = { BuyCityAdvancedAction: { card_id: CARD_RAGE, offer_index: 0 } };
+    expect(buildSiteActionItems(extractSiteActions([monastery]))[0]?.siteAction).toEqual({
+      kind: "openUnitOffer",
+    });
+    expect(buildSiteActionItems(extractSiteActions([city]))[0]?.siteAction).toEqual({
+      kind: "openAAOffer",
+    });
+  });
 });

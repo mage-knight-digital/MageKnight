@@ -284,23 +284,24 @@ describe("choosing a tactic", () => {
       await act(async () => harness.root.render(renderRow(actions1, 7)));
       await act(async () => emitManaComplete?.());
 
-      // Pick tactic at epoch 7, then immediately receive a new server snapshot at epoch 8
+      // Pick tactic at epoch 7, then receive only an epoch bump (same actions1 reference)
       await act(async () => getCards()[0]!.click());
-      await act(async () => harness.root.render(renderRow(actions2, 8)));
+      await act(async () => harness.root.render(renderRow(actions1, 8)));
 
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 600));
       });
-      // Stale pick from epoch 7 must NOT be sent
+      // Epoch-only change must cancel the stale pick from epoch 7
       expect(sendAction).toHaveBeenCalledTimes(0);
 
-      // Picking from the current snapshot passes its captured epoch (8)
+      // Next, switch tactic options at epoch 9 and confirm pick sends captured epoch 9
+      await act(async () => harness.root.render(renderRow(actions2, 9)));
       await act(async () => getCards()[0]!.click());
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 600));
       });
       expect(sendAction).toHaveBeenCalledTimes(1);
-      expect(sendAction).toHaveBeenLastCalledWith(actions2[0], 8);
+      expect(sendAction).toHaveBeenLastCalledWith(actions2[0], 9);
     } finally {
       fetchSpy.mockRestore();
       await harness.cleanup();

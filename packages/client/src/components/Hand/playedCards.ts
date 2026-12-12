@@ -177,7 +177,7 @@ export function getPlayedCardSlots(
   const widths = cards.map((card) => (card.isSideways ? height : width));
   const natural = widths.reduce((sum, cardWidth) => sum + cardWidth, 0) + gap * Math.max(cards.length - 1, 0);
   // A long turn overlaps its cards rather than running under the plates.
-  const available = middle.width - margin * 2;
+  const available = Math.max(middle.width - margin * 2, 0);
   const lastWidth = widths.at(-1) ?? 0;
   const squeeze = natural > available ? Math.max(available - lastWidth, 0) / (natural - lastWidth) : 1;
   const total = squeeze < 1 ? available : natural;

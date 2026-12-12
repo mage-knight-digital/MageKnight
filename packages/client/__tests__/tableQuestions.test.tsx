@@ -335,6 +335,30 @@ describe("answering from the keyboard", () => {
       expect(press(dom)).toBe(true);
       expect(document.activeElement?.getAttribute("aria-label")).toBe("Close");
 
+      // Background shortcuts (Ctrl+Z, W) must not reach window listeners while Keys is open
+      const windowShortcuts = mock(() => {});
+      dom.happyWindow.addEventListener("keydown", windowShortcuts);
+      try {
+        act(() => {
+          document.activeElement?.dispatchEvent(
+            new dom.happyWindow.KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }) as unknown as Event
+          );
+          document.activeElement?.dispatchEvent(
+            new dom.happyWindow.KeyboardEvent("keydown", { key: "w", bubbles: true }) as unknown as Event
+          );
+        });
+        expect(windowShortcuts).toHaveBeenCalledTimes(0);
+
+        act(() => {
+          document.activeElement?.dispatchEvent(
+            new dom.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event
+          );
+        });
+        expect(onClose).toHaveBeenCalledTimes(1);
+      } finally {
+        dom.happyWindow.removeEventListener("keydown", windowShortcuts);
+      }
+
       dom.render(renderHelp(false));
       expect(document.activeElement?.id).toBe("keys-trigger");
     } finally {

@@ -40,8 +40,16 @@ export function buildSiteActionItems(info: SiteActionInfo): SiteActionItem[] {
   if (info.buySpellActions.length > 0) {
     items.push({ id: "spell", label: "Buy a Spell", shortcut: "S", siteAction: { kind: "openSpellOffer" } });
   }
-  if (info.learnAAActions.length > 0 || info.buyCityAAActions.length > 0) {
-    items.push({ id: "train", label: "Learn an Advanced Action", shortcut: "T", siteAction: { kind: "openAAOffer" } });
+  if (info.learnAAActions.length > 0) {
+    items.push({ id: "train-monastery", label: "Learn an Advanced Action", shortcut: "T", siteAction: { kind: "openUnitOffer" } });
+  }
+  if (info.buyCityAAActions.length > 0) {
+    items.push({
+      id: "train",
+      label: "Learn an Advanced Action",
+      shortcut: info.learnAAActions.length > 0 ? "C" : "T",
+      siteAction: { kind: "openAAOffer" },
+    });
   }
   addMove("draw", "Learn the top card of the Advanced Action deck", "K", info.buyCityAAFromDeckAction);
   addMove("artifact", "Buy an Artifact for 12 Influence", "A", info.buyArtifactAction);

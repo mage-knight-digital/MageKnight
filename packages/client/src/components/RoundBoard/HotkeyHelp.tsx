@@ -60,17 +60,36 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
   const titleId = useId();
   const heldKeyboard = useHeldKeyboard();
 
-  // Close on Escape key
+  // Close on Escape and block table shortcuts (Ctrl+Z, W, 1-4, L, etc.) behind the modal.
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const handleModalKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      // Keep Tab reaching React's synthetic handler in useHeldKeyboard; block everything else from window.
+      if (e.key !== "Tab") {
+        e.stopPropagation();
+      }
+    };
+
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
         onClose();
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+    const modal = heldKeyboard.ref.current;
+    modal?.addEventListener("keydown", handleModalKeyDown);
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => {
+      modal?.removeEventListener("keydown", handleModalKeyDown);
+      window.removeEventListener("keydown", handleWindowKeyDown);
+    };
+  }, [onClose, heldKeyboard.ref]);
 
   return (
     <div className="hotkey-help__overlay" onClick={onClose}>

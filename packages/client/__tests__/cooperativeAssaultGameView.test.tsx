@@ -114,7 +114,8 @@ describe("cooperative assault controls in the live game view", () => {
     try {
       await renderGameView(baseState, PROPOSER, [PROPOSE, "EndTurn"]);
       const turnPlate = harness.host.querySelector('[aria-label="Your turn"]');
-      expect(turnPlate?.querySelector('[data-testid="coop-propose-open-btn"]')).not.toBeNull();
+      expect(turnPlate).not.toBeNull();
+      expect(turnPlate!.querySelector('[data-testid="coop-propose-open-btn"]')).not.toBeNull();
       await click("coop-propose-open-btn");
       await click("coop-propose-submit-btn");
 

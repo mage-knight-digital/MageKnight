@@ -213,7 +213,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
           {isAtSite
             ? `You have ${Math.max(0, budget.effectiveInfluence - evaluation.influenceCost)} Influence left to spend.`
             : `You have ${evaluation.remainingPoints} healing left to give.`}
-          {isAtSite && budget.poolHealingPoints > 0 && ` ${budget.poolHealingPoints} healing from your cards is used first.`}
+          {isAtSite && budget.poolHealingPoints > 0 && ` ${budget.poolHealingPoints} healing from your cards covers unit wounds first.`}
           {isAtSite && budget.reputationBonusPending !== 0 && " Your Reputation is already counted."}
         </p>
 

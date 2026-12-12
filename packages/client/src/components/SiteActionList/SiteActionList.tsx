@@ -31,7 +31,15 @@ export function SiteActionList({ siteInfo, position, onAction, onClose }: SiteAc
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
-      if (key === "escape" || key === " ") {
+      if (key === "escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (key === " ") {
+        if (event.target instanceof globalThis.Element && event.target.closest("button") !== null) {
+          return;
+        }
         event.preventDefault();
         onClose();
         return;

@@ -5,7 +5,10 @@
   from { transform: translateY(-100%); }
 }
 
-.player-list-panel__entries { display: flex; }
+.player-list-panel__entries {
+  display: flex;
+  flex-wrap: wrap;
+}
 
 /* The lit plate already says whose turn it is; this says it to a screen reader. */
 .player-list-panel__turn {

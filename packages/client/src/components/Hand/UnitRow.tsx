@@ -54,10 +54,12 @@ export function UnitRow({ units, commandTokens, viewMode, activations, openUnitI
   const nextPlace = describeNextPlace(units.length, commandTokens);
   const places = units.length + (nextPlace ? 1 : 0);
   const isFocus = viewMode === "focus";
-  const widest = (isFocus ? viewport.width * 0.94 : getTableMiddle(viewport).width) / Math.max(places, 1) - UNIT_GAP;
+  const middleWidth = getTableMiddle(viewport).width;
+  const rowWidth = isFocus || middleWidth <= UNIT_GAP * places ? viewport.width * 0.94 : middleWidth;
+  const widest = Math.max(1, rowWidth / Math.max(places, 1) - UNIT_GAP);
   const tallest = viewport.height * (isFocus ? FOCUS_HEIGHT_SHARE : CARD_FAN_BASE_SCALE);
-  const height = Math.round(Math.min(tallest, widest / CARD_ASPECT));
-  const size = { height, width: Math.round(height * CARD_ASPECT) };
+  const height = Math.max(1, Math.round(Math.min(tallest, widest / CARD_ASPECT)));
+  const size = { height, width: Math.max(1, Math.round(height * CARD_ASPECT)) };
 
   return (
     <ul className={`unit-row ${isFocus ? "unit-row--focus" : ""}`} aria-label="Your units" style={{ gap: UNIT_GAP }}>

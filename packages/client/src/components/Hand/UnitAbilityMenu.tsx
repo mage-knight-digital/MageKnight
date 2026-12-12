@@ -167,7 +167,7 @@ export function UnitAbilityMenu({
       const target = e.target;
       if (target instanceof Node && menuRef.current?.contains(target)) return;
       if (
-        target instanceof Element &&
+        target instanceof globalThis.Element &&
         target.closest("button[data-unit-instance-id]")?.getAttribute("data-unit-instance-id") === unitInstanceId
       ) {
         return;

@@ -20,7 +20,7 @@ const HAND = [CARD_MARCH];
 const PLAYABLE_CARDS = new Map();
 const noop = () => {};
 
-it("keeps the hand on screen when the board has torn down its canvas", async () => {
+it("does not crash when the board tears down its canvas before a view change", async () => {
   const harness = createPixiDomHarness();
   const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
   const { app, overlayLayer } = createMockPixiApp();
