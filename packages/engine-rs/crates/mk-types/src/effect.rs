@@ -65,8 +65,6 @@ pub enum EffectType {
 
     // === Terrain ===
     TerrainBasedBlock,
-    SelectHexForCostReduction,
-    SelectTerrainForCostReduction,
 
     // === Costs ===
     TakeWound,

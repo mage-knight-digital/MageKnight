@@ -1001,6 +1001,7 @@ fn assert_checked_rejected_preserving_state(
     let epoch_before = state.action_epoch;
     let modifiers_before = state.active_modifiers.len();
     let undo_before = undo.can_undo();
+    let undo_depth_before = undo.depth();
 
     let err = apply_checked_action(state, undo, player_idx, action, expected_epoch)
         .expect_err("expected apply_checked_action to reject invalid action");
@@ -1026,6 +1027,7 @@ fn assert_checked_rejected_preserving_state(
     assert_eq!(state.action_epoch, epoch_before);
     assert_eq!(state.active_modifiers.len(), modifiers_before);
     assert_eq!(undo.can_undo(), undo_before);
+    assert_eq!(undo.depth(), undo_depth_before);
     match (&pending_before, &state.players[0].pending.active) {
         (None, None) => {}
         (
@@ -1255,6 +1257,26 @@ fn apply_checked_action_rejects_invalid_and_allows_valid_cost_reductions() {
             false,
         );
     }
+
+    // Direct apply_legal_action (bypassing checked enumeration) also rejects unavailable terrains.
+    let mut direct_t_state = t_state.clone();
+    let mut direct_t_undo = UndoStack::new();
+    let direct_t_epoch = direct_t_state.action_epoch;
+    let direct_t_err = apply_legal_action(
+        &mut direct_t_state,
+        &mut direct_t_undo,
+        0,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Lake,
+        },
+        direct_t_epoch,
+    )
+    .expect_err("direct apply_resolve_terrain_cost_reduction must reject Lake");
+    assert!(matches!(direct_t_err, ApplyError::InternalError(_)));
+    assert!(direct_t_state.players[0].pending.active.is_some());
+    assert!(direct_t_state.active_modifiers.is_empty());
+    assert!(!direct_t_undo.can_undo());
+    assert_eq!(direct_t_undo.depth(), 0);
 
     // Valid checked terrain resolution succeeds.
     apply_checked_action(
