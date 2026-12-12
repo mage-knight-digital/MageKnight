@@ -9,6 +9,7 @@ use mk_types::pending::{
 };
 use mk_types::state::*;
 
+use crate::mana::crystal_count;
 use crate::undo::UndoStack;
 
 pub(crate) use super::card_queries::{
@@ -408,15 +409,6 @@ pub fn replenish_aa_offer(state: &mut GameState) -> bool {
         true
     } else {
         false
-    }
-}
-
-pub(super) fn crystal_count(c: &Crystals, color: BasicManaColor) -> u8 {
-    match color {
-        BasicManaColor::Red => c.red,
-        BasicManaColor::Blue => c.blue,
-        BasicManaColor::Green => c.green,
-        BasicManaColor::White => c.white,
     }
 }
 
