@@ -18,6 +18,10 @@ export const SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 export const SCENARIO_BLITZ_CONQUEST_2P = "blitz_conquest_2p" as const;
 export const SCENARIO_BLITZ_CONQUEST_3P = "blitz_conquest_3p" as const;
 export const SCENARIO_BLITZ_CONQUEST_4P = "blitz_conquest_4p" as const;
+export const SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
+export const SCENARIO_MINE_LIBERATION_2P = "mine_liberation_2p" as const;
+export const SCENARIO_MINE_LIBERATION_3P = "mine_liberation_3p" as const;
+export const SCENARIO_MINE_LIBERATION_4P = "mine_liberation_4p" as const;
 
 export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE
@@ -32,7 +36,11 @@ export type ScenarioId =
   | typeof SCENARIO_BLITZ_CONQUEST
   | typeof SCENARIO_BLITZ_CONQUEST_2P
   | typeof SCENARIO_BLITZ_CONQUEST_3P
-  | typeof SCENARIO_BLITZ_CONQUEST_4P;
+  | typeof SCENARIO_BLITZ_CONQUEST_4P
+  | typeof SCENARIO_MINE_LIBERATION
+  | typeof SCENARIO_MINE_LIBERATION_2P
+  | typeof SCENARIO_MINE_LIBERATION_3P
+  | typeof SCENARIO_MINE_LIBERATION_4P;
 
 /** Human-readable scenario titles for UI copy */
 export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
@@ -49,6 +57,10 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_BLITZ_CONQUEST_2P]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_3P]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_4P]: "Blitz Conquest",
+  [SCENARIO_MINE_LIBERATION]: "Mine Liberation",
+  [SCENARIO_MINE_LIBERATION_2P]: "Mine Liberation",
+  [SCENARIO_MINE_LIBERATION_3P]: "Mine Liberation",
+  [SCENARIO_MINE_LIBERATION_4P]: "Mine Liberation",
 };
 
 // === Expansion IDs ===

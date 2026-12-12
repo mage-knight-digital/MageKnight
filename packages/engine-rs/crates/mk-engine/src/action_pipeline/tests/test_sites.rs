@@ -8254,3 +8254,497 @@ fn issue_474_multi_wave_city_assault_via_move_does_not_redraw_garrison() {
     .unwrap();
     assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 4);
 }
+
+// =========================================================================
+// Mine Liberation scenario tests (#467)
+// =========================================================================
+
+fn create_mine_liberation_2p_game(seed: u32) -> GameState {
+    let mut state = crate::setup::create_multiplayer_game(
+        seed,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::mine_liberation_2p(),
+        mk_data::scenarios::SCENARIO_MINE_LIBERATION_2P,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state
+}
+
+#[test]
+fn mine_liberation_friendly_red_city_and_core_mine_separation() {
+    let mut state = create_mine_liberation_2p_game(42);
+    let mut undo = UndoStack::new();
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+
+    let center = HexCoord::new(6, 0);
+    let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Core8RedCity).unwrap();
+    crate::movement::place_tile_on_map(&mut state.map, TileId::Core8RedCity, center, tile_hexes, 0);
+    crate::movement::register_revealed_cities(&mut state, TileId::Core8RedCity, center, tile_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, center, tile_hexes, 0);
+
+    // City hex (CENTER) is friendly to all players with no owner/leader.
+    let city_hex = state.map.hexes.get(&center.key()).unwrap();
+    let city_site = city_hex.site.as_ref().unwrap();
+    assert_eq!(city_site.site_type, SiteType::City);
+    assert!(city_site.is_conquered);
+    assert_eq!(city_site.owner, None);
+    assert_eq!(city_hex.shield_tokens, vec![p0_id.clone(), p1_id.clone()]);
+    assert!(city_hex.enemies.is_empty());
+
+    // NE Mine on Core8RedCity must remain unconquered with Red (face-up) + Brown (face-down).
+    let ne_offset = tile_hexes
+        .iter()
+        .find(|h| h.site_type == Some(SiteType::Mine))
+        .unwrap()
+        .local;
+    let mine_coord = HexCoord::new(center.q + ne_offset.q, center.r + ne_offset.r);
+    let mine_hex = state.map.hexes.get(&mine_coord.key()).unwrap();
+    let mine_site = mine_hex.site.as_ref().unwrap();
+    assert_eq!(mine_site.site_type, SiteType::Mine);
+    assert_eq!(mine_site.mine_color, Some(BasicManaColor::Red));
+    assert!(!mine_site.is_conquered);
+    assert_eq!(mine_site.owner, None);
+    assert!(mine_hex.shield_tokens.is_empty());
+    assert_eq!(mine_hex.enemies.len(), 2);
+    assert_eq!(mine_hex.enemies[0].color, EnemyColor::Red);
+    assert!(mine_hex.enemies[0].is_revealed);
+    assert_eq!(mine_hex.enemies[1].color, EnemyColor::Brown);
+    assert!(!mine_hex.enemies[1].is_revealed);
+
+    // Moving onto the friendly Red City must NOT trigger assault or combat.
+    let adjacent_hex = HexCoord::new(center.q - 1, center.r);
+    state.map.hexes.insert(
+        adjacent_hex.key(),
+        HexState {
+            coord: adjacent_hex,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(adjacent_hex);
+    state.players[0].move_points = 10;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move {
+            target: center,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.combat.is_none());
+    assert_eq!(state.players[0].position, Some(center));
+
+    // Both players get +1 hand limit (NOT +2 for player_0) and +1 Influence at Red City.
+    state.players[1].position = Some(center);
+    assert_eq!(crate::end_turn::count_adjacent_site_hand_bonus(&state, 0), 1);
+    assert_eq!(crate::end_turn::count_adjacent_site_hand_bonus(&state, 1), 1);
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 0), 1);
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 1), 1);
+
+    // Players can recruit units and buy artifacts at the friendly Red City.
+    state.offers.units = vec![UnitId::from(UNIT_CATAPULTS)];
+    state.decks.artifact_deck = vec![
+        CardId::from(CARD_BANNER_OF_COMMAND),
+        CardId::from(CARD_BANNER_OF_COURAGE),
+    ];
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+    state.players[0].influence_points = 20;
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions.actions.iter().any(|a| matches!(a, LegalAction::BuyArtifact)));
+    assert!(actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RecruitUnit { .. })));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BuyArtifact, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(mk_types::pending::ActivePending::ArtifactSelection(..))
+    ));
+}
+
+#[test]
+fn mine_liberation_guardian_spawning_and_brown_substitute_exhaustion() {
+    let mut state = create_mine_liberation_2p_game(42);
+    let mut undo = UndoStack::new();
+
+    // Initial countryside tiles should spawn Green (face-up) + Brown (face-down) on any mine.
+    let initial_mine = state
+        .map
+        .hexes
+        .values()
+        .find(|h| h.site.as_ref().is_some_and(|s| s.site_type == SiteType::Mine));
+    if let Some(mine_hex) = initial_mine {
+        assert!(!mk_data::tiles::is_core_tile(mine_hex.tile_id));
+        assert_eq!(mine_hex.enemies.len(), 2);
+        assert_eq!(mine_hex.enemies[0].color, EnemyColor::Green);
+        assert!(mine_hex.enemies[0].is_revealed);
+        assert_eq!(mine_hex.enemies[1].color, EnemyColor::Brown);
+        assert!(!mine_hex.enemies[1].is_revealed);
+    }
+
+    // Exhaust brown draw & discard piles before placing Countryside2 (Green Mine).
+    state.enemy_tokens.brown_draw.clear();
+    state.enemy_tokens.brown_discard.clear();
+    let center = HexCoord::new(6, -3);
+    let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside2).unwrap();
+    crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside2, center, tile_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0);
+
+    let mine_offset = tile_hexes
+        .iter()
+        .find(|h| h.site_type == Some(SiteType::Mine))
+        .unwrap()
+        .local;
+    let mine_coord = HexCoord::new(center.q + mine_offset.q, center.r + mine_offset.r);
+    let mine_hex = state.map.hexes.get(&mine_coord.key()).unwrap();
+    assert_eq!(mine_hex.enemies.len(), 2);
+    assert_eq!(mine_hex.enemies[0].color, EnemyColor::Green);
+    assert!(mine_hex.enemies[0].is_revealed);
+    assert_eq!(
+        mine_hex.enemies[1].token_id.as_str(),
+        mk_data::enemy_piles::SUBSTITUTE_BROWN_TOKEN_ID
+    );
+    assert_eq!(mine_hex.enemies[1].color, EnemyColor::Brown);
+    assert!(!mine_hex.enemies[1].is_revealed);
+
+    // Client state hides the unrevealed substitute token_id (None).
+    let client_state = crate::client_state::to_client_state(&state, &state.players[0].id);
+    let client_hex = client_state.map.hexes.get(&mine_coord.key()).unwrap();
+    assert_eq!(client_hex.enemies.len(), 2);
+    assert_eq!(client_hex.enemies[1].token_id, None);
+    assert!(!client_hex.enemies[1].is_revealed);
+
+    // Discarding a real brown token before EnterSite allows live draw on entry.
+    let real_brown = format_enemy_token_id(ENEMY_CRYPT_WORM, 99);
+    state
+        .enemy_tokens
+        .brown_discard
+        .push(EnemyTokenId::from(real_brown.as_str()));
+    state.players[0].position = Some(mine_coord);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    let hex_after = state.map.hexes.get(&mine_coord.key()).unwrap();
+    assert_eq!(hex_after.enemies.len(), 2);
+    assert!(hex_after.enemies.iter().all(|e| e.is_revealed));
+    assert_eq!(hex_after.enemies[1].token_id.as_str(), real_brown);
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.enemies.len(), 2);
+    assert_eq!(combat.enemies[1].enemy_id.as_str(), ENEMY_CRYPT_WORM);
+}
+
+#[test]
+fn mine_liberation_combat_partial_victory_and_cross_player_liberation() {
+    let mut state = create_mine_liberation_2p_game(42);
+    let mut undo = UndoStack::new();
+
+    // Place Countryside3 (White Mine) at a dedicated coord.
+    let cs_center = HexCoord::new(6, -3);
+    let cs_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside3).unwrap();
+    crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside3, cs_center, cs_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside3, cs_center, cs_hexes, 0);
+    let cs_mine_local = cs_hexes
+        .iter()
+        .find(|h| h.site_type == Some(SiteType::Mine))
+        .unwrap()
+        .local;
+    let cs_mine_coord = HexCoord::new(cs_center.q + cs_mine_local.q, cs_center.r + cs_mine_local.r);
+
+    // Rep -7 must NOT block EnterSite on an unliberated Mine.
+    state.players[0].reputation = -7;
+    state.players[0].position = Some(cs_mine_coord);
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        actions.actions.iter().any(|a| matches!(a, LegalAction::EnterSite)),
+        "Rep -7 must not block EnterSite on an unliberated mine"
+    );
+
+    // Enter combat: Night mana rules apply, units ARE allowed.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+    {
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.night_mana_rules);
+        assert!(combat.units_allowed);
+        assert_eq!(combat.enemies.len(), 2);
+    }
+    assert!(!crate::mana::is_gold_mana_allowed(&state, 0));
+
+    // Partial victory: defeat only guardian 0, then end combat.
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+
+    {
+        let hex = state.map.hexes.get(&cs_mine_coord.key()).unwrap();
+        let site = hex.site.as_ref().unwrap();
+        assert!(!site.is_conquered);
+        assert_eq!(site.owner, None);
+        assert!(hex.shield_tokens.is_empty());
+        assert_eq!(hex.enemies.len(), 1);
+        assert!(hex.enemies[0].is_revealed);
+        assert_eq!(hex.enemies[0].color, EnemyColor::Brown);
+    }
+    assert_eq!(state.players[0].reputation, -7);
+
+    // Unliberated mine grants 0 crystals on end_turn.
+    let white_before = state.players[0].crystals.white;
+    crate::end_turn::apply_mine_crystal(&mut state, 0);
+    assert_eq!(state.players[0].crystals.white, white_before);
+
+    // Player 1 later enters and defeats the surviving guardian -> +1 Rep (Countryside) & 1 crystal at end_turn.
+    state.current_player_index = 1;
+    state.players[1].position = Some(cs_mine_coord);
+    state.players[1].reputation = 0;
+    state.players[1]
+        .flags
+        .remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EnterSite, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 1);
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 1);
+
+    {
+        let hex = state.map.hexes.get(&cs_mine_coord.key()).unwrap();
+        let site = hex.site.as_ref().unwrap();
+        assert!(site.is_conquered);
+        assert_eq!(site.owner, Some(state.players[1].id.clone()));
+        assert_eq!(hex.shield_tokens, vec![state.players[1].id.clone()]);
+        assert!(hex.enemies.is_empty());
+    }
+    assert_eq!(state.players[1].reputation, 1);
+
+    // End of liberation turn grants exactly 1 crystal (not 2).
+    let p1_white_before = state.players[1].crystals.white;
+    state.players[1].hand.clear();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(state.players[1].crystals.white, p1_white_before + 1);
+
+    // Core mine liberation grants +2 Reputation (clamped at +7).
+    let core_center = HexCoord::new(9, 0);
+    let core_hexes = mk_data::tiles::get_tile_hexes(TileId::Core8RedCity).unwrap();
+    crate::movement::place_tile_on_map(&mut state.map, TileId::Core8RedCity, core_center, core_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, core_center, core_hexes, 0);
+    let core_mine_local = core_hexes
+        .iter()
+        .find(|h| h.site_type == Some(SiteType::Mine))
+        .unwrap()
+        .local;
+    let core_mine_coord = HexCoord::new(
+        core_center.q + core_mine_local.q,
+        core_center.r + core_mine_local.r,
+    );
+    state.current_player_index = 0;
+    state.players[0].position = Some(core_mine_coord);
+    state.players[0].reputation = 6;
+    state.players[0]
+        .flags
+        .remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0, 1]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+    assert_eq!(state.players[0].reputation, 7, "Core +2 Rep clamps at +7");
+}
+
+#[test]
+fn mine_liberation_day_night_remote_crystals_and_cap_at_3() {
+    let mut state = create_mine_liberation_2p_game(42);
+    state.round = 1;
+    state.time_of_day = TimeOfDay::Day;
+
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+
+    // Place 2 conquered mines (Green owned by P0, Blue owned by P1) and 1 unconquered Red mine.
+    for (coord, color, owner) in [
+        (HexCoord::new(20, 0), BasicManaColor::Green, Some(p0_id.clone())),
+        (HexCoord::new(21, 0), BasicManaColor::Blue, Some(p1_id)),
+        (HexCoord::new(22, 0), BasicManaColor::Red, None),
+    ] {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Hills,
+                tile_id: TileId::Countryside2,
+                site: Some(Site {
+                    site_type: SiteType::Mine,
+                    owner: owner.clone(),
+                    is_conquered: owner.is_some(),
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: Some(color),
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+
+    // Set P0 green crystals to 2 so first transition reaches 3 and second stays capped at 3.
+    state.players[0].crystals.green = 2;
+    state.players[0].crystals.red = 0;
+    state.players[1].crystals.blue = 0;
+
+    // Day -> Night transition
+    crate::end_turn::end_round(&mut state);
+    assert_eq!(state.time_of_day, TimeOfDay::Night);
+    assert_eq!(state.players[0].crystals.green, 3);
+    assert_eq!(state.players[0].crystals.red, 0);
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[1].crystals.blue, 1);
+
+    // Night -> Day transition: capped at 3 without overflowing a token into pure_mana
+    crate::end_turn::end_round(&mut state);
+    assert_eq!(state.time_of_day, TimeOfDay::Day);
+    assert_eq!(state.players[0].crystals.green, 3);
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[1].crystals.blue, 2);
+}
+
+#[test]
+fn mine_liberation_order_independent_scenario_end_and_round_cutoff() {
+    // Case A: All mines liberated first, then last tile explored triggers final turns.
+    let mut state = create_mine_liberation_2p_game(42);
+    let mut undo = UndoStack::new();
+    for hex in state.map.hexes.values_mut() {
+        if let Some(ref mut site) = hex.site {
+            if site.site_type == SiteType::Mine {
+                site.is_conquered = true;
+                site.owner = Some(state.players[0].id.clone());
+                hex.enemies.clear();
+            }
+        }
+    }
+    // Leave exactly 1 tile (a mineless Countryside1 tile) in deck.
+    state.map.tile_deck.countryside = vec![TileId::Countryside1];
+    state.map.tile_deck.core.clear();
+
+    // Exploring the last tile while all mines are liberated must trigger N + 1 = 3.
+    state.players[0].move_points = 4;
+    let (empty_slot_coord, adjacent_pos) = state
+        .map
+        .tile_slots
+        .values()
+        .filter(|s| !s.filled)
+        .find_map(|s| {
+            let adj = state.map.hexes.values().find(|h| {
+                crate::movement::TILE_HEX_OFFSETS_FOR_TEST
+                    .iter()
+                    .any(|off| h.coord.distance(HexCoord::new(s.coord.q + off.q, s.coord.r + off.r)) <= 1)
+            })?;
+            Some((s.coord, adj.coord))
+        })
+        .expect("expected an explorable empty slot adjacent to map");
+    state.players[0].position = Some(adjacent_pos);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Explore {
+            target_center: empty_slot_coord,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.scenario_end_triggered);
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // Triggering player ends turn (3 -> 2), P1 ends turn (2 -> 1), P0 ends turn (1 -> GameEnded).
+    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(!state.game_ended);
+    assert_eq!(state.final_turns_remaining, Some(2));
+    assert_eq!(state.current_player_index, 1);
+
+    state.players[1].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(!state.game_ended);
+    assert_eq!(state.final_turns_remaining, Some(1));
+    assert_eq!(state.current_player_index, 0);
+
+    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(state.game_ended);
+    assert_eq!(state.final_turns_remaining, Some(0));
+
+    // Case B: All tiles revealed first while 1 mine remains unconquered -> does NOT trigger,
+    // until last mine is liberated; then end_round during final turns ends game immediately.
+    let mut state_b = create_mine_liberation_2p_game(42);
+    let mut undo_b = UndoStack::new();
+    state_b.map.tile_deck.countryside.clear();
+    state_b.map.tile_deck.core.clear();
+    for hex in state_b.map.hexes.values_mut() {
+        if let Some(ref mut site) = hex.site {
+            if site.site_type == SiteType::Mine {
+                site.is_conquered = true;
+                site.owner = Some(state_b.players[0].id.clone());
+                hex.enemies.clear();
+            }
+        }
+    }
+    // Add one unconquered mine on the map.
+    let last_mine_coord = HexCoord::new(30, 0);
+    state_b.map.hexes.insert(
+        last_mine_coord.key(),
+        HexState {
+            coord: last_mine_coord,
+            terrain: Terrain::Hills,
+            tile_id: TileId::Countryside2,
+            site: Some(Site {
+                site_type: SiteType::Mine,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: None,
+                mine_color: Some(BasicManaColor::Green),
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::from_iter([HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            }]),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    super::combat_end::check_mines_liberation_scenario_end(&mut state_b);
+    assert!(!state_b.scenario_end_triggered);
+
+    state_b.players[0].position = Some(last_mine_coord);
+    let epoch = state_b.action_epoch;
+    apply_legal_action(&mut state_b, &mut undo_b, 0, &LegalAction::EnterSite, epoch).unwrap();
+    crate::combat::settle_defeated_enemies(&mut state_b, 0, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state_b, 0);
+    assert!(state_b.scenario_end_triggered);
+    assert_eq!(state_b.final_turns_remaining, Some(3));
+
+    // If round ends during final turns, game ends immediately.
+    crate::end_turn::end_round(&mut state_b);
+    assert!(state_b.game_ended);
+}

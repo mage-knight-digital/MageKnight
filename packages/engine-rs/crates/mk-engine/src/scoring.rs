@@ -384,6 +384,18 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
             let total = state.scenario_config.city_tile_count;
             Some(total > 0 && conquered_city_count(state) >= total)
         }
+        ScenarioEndTrigger::TilesRevealedAndMinesLiberated => {
+            let all_tiles_revealed = state.map.tile_deck.countryside.is_empty()
+                && state.map.tile_deck.core.is_empty();
+            let all_mines_conquered = state
+                .map
+                .hexes
+                .values()
+                .filter_map(|h| h.site.as_ref())
+                .filter(|s| s.site_type == SiteType::Mine)
+                .all(|s| s.is_conquered);
+            Some(all_tiles_revealed && all_mines_conquered)
+        }
     }
 }
 
@@ -425,15 +437,58 @@ fn calculate_module_results(
                     results.push(city_result);
                 }
             }
+            ScoringModuleConfig::Mine(config) => {
+                let mine_results = score_mine(state, config);
+                for (results, mine_result) in per_player.iter_mut().zip(mine_results) {
+                    results.push(mine_result);
+                }
+            }
             // Not yet implemented — contribute no points.
-            ScoringModuleConfig::Mine(_)
-            | ScoringModuleConfig::Relic(_)
+            ScoringModuleConfig::Relic(_)
             | ScoringModuleConfig::Faction(_)
             | ScoringModuleConfig::Volkare(_) => {}
         }
     }
 
     per_player
+}
+
+/// Shared competitive title award helper: awards `title_bonus` to a unique
+/// non-zero top scorer or `title_tied_bonus` to tied non-zero top scorers.
+fn resolve_competitive_module_title(
+    base_points: &[i32],
+    player_idx: usize,
+    title_name: &str,
+    title_bonus_val: i32,
+    title_tied_bonus_val: i32,
+    breakdown: &mut Vec<ModuleScoreBreakdown>,
+) -> Option<ModuleTitle> {
+    let max_base = base_points.iter().copied().max().unwrap_or(0);
+    if max_base <= 0 || base_points[player_idx] != max_base {
+        return None;
+    }
+    let max_count = base_points.iter().filter(|&&pts| pts == max_base).count();
+    let title_is_tied = max_count > 1;
+    let bonus = if title_is_tied {
+        title_tied_bonus_val
+    } else {
+        title_bonus_val
+    };
+    let description = if title_is_tied {
+        format!("{title_name} (tied)")
+    } else {
+        title_name.to_string()
+    };
+    breakdown.push(ModuleScoreBreakdown {
+        description,
+        points: bonus,
+        quantity: None,
+    });
+    Some(ModuleTitle {
+        name: title_name.to_string(),
+        bonus,
+        is_tied: title_is_tied,
+    })
 }
 
 /// City conquest scoring: +leader_points per led city, +participant_points per
@@ -471,19 +526,6 @@ fn score_city_conquest(
         })
         .collect();
 
-    let max_base = base_points.iter().copied().max().unwrap_or(0);
-    let max_count = if max_base > 0 {
-        base_points.iter().filter(|&&pts| pts == max_base).count()
-    } else {
-        0
-    };
-    let title_is_tied = max_count > 1;
-    let title_bonus = if title_is_tied {
-        config.title_tied_bonus
-    } else {
-        config.title_bonus
-    };
-
     (0..player_count)
         .map(|i| {
             let mut breakdown = Vec::new();
@@ -502,25 +544,14 @@ fn score_city_conquest(
                 });
             }
 
-            let title = if max_base > 0 && base_points[i] == max_base {
-                let title_desc = if title_is_tied {
-                    format!("{} (tied)", config.title_name)
-                } else {
-                    config.title_name.clone()
-                };
-                breakdown.push(ModuleScoreBreakdown {
-                    description: title_desc,
-                    points: title_bonus,
-                    quantity: None,
-                });
-                Some(ModuleTitle {
-                    name: config.title_name.clone(),
-                    bonus: title_bonus,
-                    is_tied: title_is_tied,
-                })
-            } else {
-                None
-            };
+            let title = resolve_competitive_module_title(
+                &base_points,
+                i,
+                &config.title_name,
+                config.title_bonus,
+                config.title_tied_bonus,
+                &mut breakdown,
+            );
 
             if breakdown.is_empty() {
                 breakdown.push(ModuleScoreBreakdown {
@@ -533,6 +564,85 @@ fn score_city_conquest(
             let points = base_points[i] + title.as_ref().map_or(0, |t| t.bonus);
             ModuleScoreResult {
                 module_type: ScoringModuleType::CityConquest,
+                points,
+                breakdown,
+                title,
+            }
+        })
+        .collect()
+}
+
+/// Mine liberation scoring: +countryside_points per liberated countryside mine,
+/// +core_points per liberated core mine, and Greatest Liberator title across players.
+fn score_mine(state: &GameState, config: &MineModuleConfig) -> Vec<ModuleScoreResult> {
+    let player_count = state.players.len();
+    let mut countryside_mines = vec![0u32; player_count];
+    let mut core_mines = vec![0u32; player_count];
+
+    for hex in state.map.hexes.values() {
+        let Some(site) = hex.site.as_ref() else {
+            continue;
+        };
+        if site.site_type != SiteType::Mine || !site.is_conquered {
+            continue;
+        }
+        let Some(owner) = site.owner.as_ref() else {
+            continue;
+        };
+        if let Some(player_idx) = state.players.iter().position(|p| &p.id == owner) {
+            if mk_data::tiles::is_core_tile(hex.tile_id) {
+                core_mines[player_idx] += 1;
+            } else {
+                countryside_mines[player_idx] += 1;
+            }
+        }
+    }
+
+    let base_points: Vec<i32> = (0..player_count)
+        .map(|i| {
+            countryside_mines[i] as i32 * config.countryside_points
+                + core_mines[i] as i32 * config.core_points
+        })
+        .collect();
+
+    (0..player_count)
+        .map(|i| {
+            let mut breakdown = Vec::new();
+            if countryside_mines[i] > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "Countryside mines".to_string(),
+                    points: countryside_mines[i] as i32 * config.countryside_points,
+                    quantity: Some(countryside_mines[i]),
+                });
+            }
+            if core_mines[i] > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "Core mines".to_string(),
+                    points: core_mines[i] as i32 * config.core_points,
+                    quantity: Some(core_mines[i]),
+                });
+            }
+
+            let title = resolve_competitive_module_title(
+                &base_points,
+                i,
+                &config.title_name,
+                config.title_bonus,
+                config.title_tied_bonus,
+                &mut breakdown,
+            );
+
+            if breakdown.is_empty() {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "No mines liberated".to_string(),
+                    points: 0,
+                    quantity: Some(0),
+                });
+            }
+
+            let points = base_points[i] + title.as_ref().map_or(0, |t| t.bonus);
+            ModuleScoreResult {
+                module_type: ScoringModuleType::Mine,
                 points,
                 breakdown,
                 title,
@@ -988,10 +1098,9 @@ mod tests {
         let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         let mut cfg = mk_data::scenarios::full_conquest_2p();
         if let Some(ref mut scoring) = cfg.scoring_config {
-            scoring.modules = vec![ScoringModuleConfig::Mine(MineModuleConfig {
-                countryside_points: 4,
-                core_points: 7,
-                title_name: "Greatest Liberator".to_string(),
+            scoring.modules = vec![ScoringModuleConfig::Faction(FactionModuleConfig {
+                faction_name: "Order of the Sun".to_string(),
+                title_name: "Champion of the Sun".to_string(),
                 title_bonus: 5,
                 title_tied_bonus: 2,
             })];
@@ -1101,6 +1210,110 @@ mod tests {
         assert_eq!(calculate_greatest_knowledge(&state.players[0]), 3);
         assert_eq!(calculate_greatest_loot(&state.players[0]), 2);
         assert_eq!(calculate_greatest_beating(&state.players[0]), -2);
+    }
+
+    fn add_mine(
+        state: &mut GameState,
+        q: i32,
+        tile_id: TileId,
+        is_conquered: bool,
+        owner: Option<PlayerId>,
+    ) {
+        let coord = HexCoord::new(q, 0);
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Hills,
+                tile_id,
+                site: Some(Site {
+                    site_type: SiteType::Mine,
+                    owner,
+                    is_conquered,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: Some(BasicManaColor::Red),
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+
+    #[test]
+    fn mine_scoring_clear_winner_tie_zero_and_incomplete_objective() {
+        // 1. Clear winner: P0 has 1 Core (7), P1 has 1 Countryside (4) + 1 Core (7) = 11 -> +5 bonus = 16
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.scenario_config = mk_data::scenarios::mine_liberation_2p();
+        state.map.tile_deck.countryside.clear();
+        state.map.tile_deck.core.clear();
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        add_mine(&mut state, 50, TileId::Core2, true, Some(p0.clone()));
+        add_mine(&mut state, 51, TileId::Countryside2, true, Some(p1.clone()));
+        add_mine(&mut state, 52, TileId::Core8RedCity, true, Some(p1.clone()));
+
+        let res = calculate_final_scores(&state);
+        assert_eq!(res.objective_completed, Some(true));
+        let p0_mod = res.player_results[0]
+            .module_results
+            .iter()
+            .find(|m| m.module_type == ScoringModuleType::Mine)
+            .unwrap();
+        let p1_mod = res.player_results[1]
+            .module_results
+            .iter()
+            .find(|m| m.module_type == ScoringModuleType::Mine)
+            .unwrap();
+        assert_eq!(p0_mod.points, 7);
+        assert!(p0_mod.title.is_none());
+        assert_eq!(p1_mod.points, 16);
+        let title = p1_mod.title.as_ref().unwrap();
+        assert_eq!(title.name, "Greatest Liberator");
+        assert_eq!(title.bonus, 5);
+        assert!(!title.is_tied);
+
+        // 2. Non-zero tie: P0 has 1 Core (7), P1 has 1 Core (7) -> each gets +2 tied bonus = 9
+        let mut tied = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        tied.scenario_config = mk_data::scenarios::mine_liberation_2p();
+        tied.map.tile_deck.countryside.clear();
+        tied.map.tile_deck.core.clear();
+        add_mine(&mut tied, 50, TileId::Core2, true, Some(p0.clone()));
+        add_mine(&mut tied, 51, TileId::Core3, true, Some(p1.clone()));
+        let tied_res = calculate_final_scores(&tied);
+        for pr in &tied_res.player_results {
+            let m = pr
+                .module_results
+                .iter()
+                .find(|m| m.module_type == ScoringModuleType::Mine)
+                .unwrap();
+            assert_eq!(m.points, 9);
+            let t = m.title.as_ref().unwrap();
+            assert_eq!(t.bonus, 2);
+            assert!(t.is_tied);
+        }
+
+        // 3. Zero mines liberated + incomplete objective -> 0 bonus, highest total fame still wins.
+        let mut zero = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        zero.scenario_config = mk_data::scenarios::mine_liberation_2p();
+        zero.players[0].fame = 25;
+        zero.players[1].fame = 10;
+        add_mine(&mut zero, 50, TileId::Countryside2, false, None);
+        let zero_res = calculate_final_scores(&zero);
+        assert_eq!(zero_res.objective_completed, Some(false));
+        for pr in &zero_res.player_results {
+            let m = pr
+                .module_results
+                .iter()
+                .find(|m| m.module_type == ScoringModuleType::Mine)
+                .unwrap();
+            assert_eq!(m.points, 0);
+            assert!(m.title.is_none());
+        }
+        assert_eq!(zero_res.rankings[0], p0.as_str());
     }
 
     #[test]

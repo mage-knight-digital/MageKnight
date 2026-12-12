@@ -11,7 +11,7 @@ macro_rules! define_scenarios {
     ($($const_name:ident => ($id:literal, $builder:ident)),* $(,)?) => {
         $(pub const $const_name: &str = $id;)*
 
-        /// All 11 scenario IDs in canonical order.
+        /// All 14 scenario IDs in canonical order.
         pub const ALL_SCENARIO_IDS: &[&str] = &[$($const_name),*];
 
         /// Look up a scenario by ID string.
@@ -36,6 +36,9 @@ define_scenarios!(
     SCENARIO_BLITZ_CONQUEST_2P => ("blitz_conquest_2p", blitz_conquest_2p),
     SCENARIO_BLITZ_CONQUEST_3P => ("blitz_conquest_3p", blitz_conquest_3p),
     SCENARIO_BLITZ_CONQUEST_4P => ("blitz_conquest_4p", blitz_conquest_4p),
+    SCENARIO_MINE_LIBERATION_2P => ("mine_liberation_2p", mine_liberation_2p),
+    SCENARIO_MINE_LIBERATION_3P => ("mine_liberation_3p", mine_liberation_3p),
+    SCENARIO_MINE_LIBERATION_4P => ("mine_liberation_4p", mine_liberation_4p),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -107,6 +110,9 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -155,6 +161,9 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -195,6 +204,9 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -235,6 +247,9 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -295,6 +310,9 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -335,6 +353,9 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -375,6 +396,9 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -435,6 +459,9 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -475,6 +502,9 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -516,6 +546,9 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         city_levels: vec![],
         remove_competitive_spells: false,
         remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -588,11 +621,101 @@ pub fn solo_conquest() -> ScenarioConfig {
         city_levels: vec![SOLO_CONQUEST_FIRST_CITY_LEVEL, SOLO_CONQUEST_SECOND_CITY_LEVEL],
         remove_competitive_spells: true,
         remove_interactive_skills: true,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityConquered,
         scoring_config: Some(solo_conquest_scoring()),
     }
+}
+
+fn mine_liberation_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![ScoringModuleConfig::Mine(MineModuleConfig {
+            countryside_points: 4,
+            core_points: 7,
+            title_name: "Greatest Liberator".to_string(),
+            title_bonus: 5,
+            title_tied_bonus: 2,
+        })],
+    }
+}
+
+fn mine_liberation_base(
+    player_count: u32,
+    countryside_tile_count: u32,
+    core_tile_count: u32,
+    map_shape: MapShape,
+    tactic_removal_mode: TacticRemovalMode,
+) -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count,
+        core_tile_count,
+        city_tile_count: 1,
+        map_shape,
+        day_rounds: 2,
+        night_rounds: 2,
+        total_rounds: 4,
+        min_players: player_count,
+        max_players: player_count,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: true,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![],
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level: 4,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
+        mines_require_liberation: true,
+        cities_friendly_no_leader: true,
+        fixed_city_tiles: vec![TileId::Core8RedCity],
+        tactic_removal_mode,
+        dummy_tactic_order: DummyTacticOrder::None,
+        end_trigger: ScenarioEndTrigger::TilesRevealedAndMinesLiberated,
+        scoring_config: Some(mine_liberation_scoring()),
+    }
+}
+
+/// Mine Liberation — 2-player variant.
+///
+/// Map: Wedge, 8 countryside + 1 non-city core + 1 city tile (Red City). 4 rounds (2 day + 2 night).
+/// Red City is friendly to all players; mines are guarded and must be liberated.
+pub fn mine_liberation_2p() -> ScenarioConfig {
+    mine_liberation_base(2, 8, 1, MapShape::Wedge, TacticRemovalMode::RemoveTwo)
+}
+
+/// Mine Liberation — 3-player variant.
+///
+/// Map: Wedge, 9 countryside + 2 non-city core + 1 city tile (Red City). 4 rounds (2 day + 2 night).
+/// Red City is friendly to all players; mines are guarded and must be liberated.
+pub fn mine_liberation_3p() -> ScenarioConfig {
+    mine_liberation_base(3, 9, 2, MapShape::Wedge, TacticRemovalMode::RemoveOne)
+}
+
+/// Mine Liberation — 4-player variant.
+///
+/// Map: Open4 (limited to 4 columns), 11 countryside + 3 non-city core + 1 city tile (Red City).
+/// 4 rounds (2 day + 2 night). Red City is friendly to all players; mines are guarded and must be liberated.
+pub fn mine_liberation_4p() -> ScenarioConfig {
+    mine_liberation_base(4, 11, 3, MapShape::Open4, TacticRemovalMode::None)
 }
 
 #[cfg(test)]
@@ -780,8 +903,11 @@ mod tests {
             (SCENARIO_BLITZ_CONQUEST_2P, "blitz_conquest_2p", blitz_conquest_2p),
             (SCENARIO_BLITZ_CONQUEST_3P, "blitz_conquest_3p", blitz_conquest_3p),
             (SCENARIO_BLITZ_CONQUEST_4P, "blitz_conquest_4p", blitz_conquest_4p),
+            (SCENARIO_MINE_LIBERATION_2P, "mine_liberation_2p", mine_liberation_2p),
+            (SCENARIO_MINE_LIBERATION_3P, "mine_liberation_3p", mine_liberation_3p),
+            (SCENARIO_MINE_LIBERATION_4P, "mine_liberation_4p", mine_liberation_4p),
         ];
-        assert_eq!(cases.len(), 11);
+        assert_eq!(cases.len(), 14);
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);
@@ -1098,5 +1224,47 @@ mod tests {
             effective_tactic_removal_mode(1, &solo_conquest()),
             TacticRemovalMode::AllUsed
         );
+    }
+
+    #[test]
+    fn mine_liberation_configs_and_scoring() {
+        let cases = [
+            (mine_liberation_2p(), 2, 8, 1, MapShape::Wedge, TacticRemovalMode::RemoveTwo),
+            (mine_liberation_3p(), 3, 9, 2, MapShape::Wedge, TacticRemovalMode::RemoveOne),
+            (mine_liberation_4p(), 4, 11, 3, MapShape::Open4, TacticRemovalMode::None),
+        ];
+        for (config, players, countryside, core, shape, tactic_mode) in cases {
+            assert_eq!(config.min_players, players);
+            assert_eq!(config.max_players, players);
+            assert_eq!(config.countryside_tile_count, countryside);
+            assert_eq!(config.core_tile_count, core);
+            assert_eq!(config.city_tile_count, 1);
+            assert_eq!(config.map_shape, shape);
+            assert_eq!(config.day_rounds, 2);
+            assert_eq!(config.night_rounds, 2);
+            assert_eq!(config.total_rounds, 4);
+            assert_eq!(config.tactic_removal_mode, tactic_mode);
+            assert_eq!(config.dummy_tactic_order, DummyTacticOrder::None);
+            assert!(config.mines_require_liberation);
+            assert!(config.cities_friendly_no_leader);
+            assert_eq!(config.fixed_city_tiles, vec![TileId::Core8RedCity]);
+            assert_eq!(
+                config.end_trigger,
+                ScenarioEndTrigger::TilesRevealedAndMinesLiberated
+            );
+            let scoring = config.scoring_config.as_ref().unwrap();
+            assert_eq!(scoring.achievements.mode, AchievementMode::Competitive);
+            assert_eq!(scoring.modules.len(), 1);
+            match &scoring.modules[0] {
+                ScoringModuleConfig::Mine(m) => {
+                    assert_eq!(m.countryside_points, 4);
+                    assert_eq!(m.core_points, 7);
+                    assert_eq!(m.title_name, "Greatest Liberator");
+                    assert_eq!(m.title_bonus, 5);
+                    assert_eq!(m.title_tied_bonus, 2);
+                }
+                other => panic!("expected Mine scoring module, got {other:?}"),
+            }
+        }
     }
 }

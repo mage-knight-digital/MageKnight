@@ -296,6 +296,28 @@ fn check_city_conquered_scenario_end(state: &mut GameState) {
     }
 }
 
+pub(crate) fn check_mines_liberation_scenario_end(state: &mut GameState) {
+    if state.scenario_end_triggered
+        || state.scenario_config.end_trigger != ScenarioEndTrigger::TilesRevealedAndMinesLiberated
+    {
+        return;
+    }
+    if !state.map.tile_deck.countryside.is_empty() || !state.map.tile_deck.core.is_empty() {
+        return;
+    }
+    let all_mines_conquered = state
+        .map
+        .hexes
+        .values()
+        .filter_map(|h| h.site.as_ref())
+        .filter(|s| s.site_type == SiteType::Mine)
+        .all(|s| s.is_conquered);
+    if all_mines_conquered {
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(final_turns_after_all_cities_conquered(state));
+    }
+}
+
 /// Apply context-specific site conquest ownership, shield tokens, and special rewards.
 fn resolve_site_conquest(
     state: &mut GameState,
@@ -415,13 +437,29 @@ fn resolve_site_conquest(
                             }
                         }
                     } else if summary.site_conquered {
+                        let mut conquered_mine_rep: i32 = 0;
+                        let tile_id = hex.tile_id;
                         if let Some(ref mut site) = hex.site {
                             if !site.is_conquered {
                                 site.is_conquered = true;
                                 site.owner = Some(player_id.clone());
                                 outcomes.conquered_site_type = Some(site.site_type);
                                 hex.shield_tokens.push(player_id.clone());
+                                if site.site_type == SiteType::Mine
+                                    && state.scenario_config.mines_require_liberation
+                                {
+                                    conquered_mine_rep = if mk_data::tiles::is_core_tile(tile_id) {
+                                        2
+                                    } else {
+                                        1
+                                    };
+                                }
                             }
+                        }
+                        if conquered_mine_rep > 0 {
+                            state.players[player_idx].reputation =
+                                (state.players[player_idx].reputation as i32 + conquered_mine_rep)
+                                    .clamp(-7, 7) as i8;
                         }
                     }
                 }
@@ -446,6 +484,7 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
     let (outcomes, combat_context, participant_player_ids) = if let Some(ref summary) = summary {
         reconcile_combat_tokens(state, player_idx, summary);
         let outcomes = resolve_site_conquest(state, player_idx, summary);
+        check_mines_liberation_scenario_end(state);
         (
             outcomes,
             Some(summary.combat_context),

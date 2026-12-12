@@ -280,15 +280,14 @@ interface ObjectiveCompletionModule {
   }[];
 }
 
-// Mine Liberation Module
-interface MineLiberationModule {
-  readonly type: "mine_liberation";
-  readonly pointsPerCountrysideMine: number;  // Default: 4
-  readonly pointsPerCoreMine: number;         // Default: 7
-  readonly titleEnabled: boolean;
+// Mine Scoring Module (`ScoringModuleConfig::Mine` / `MineModuleConfig`)
+interface MineModule {
+  readonly type: "mine";
+  readonly countrysidePoints: number;         // Default: 4
+  readonly corePoints: number;                // Default: 7
   readonly titleName: string;                 // "Greatest Liberator"
   readonly titleBonus: number;                // Default: 5
-  readonly tieBonus: number;                  // Default: 2
+  readonly titleTiedBonus: number;            // Default: 2 (awarded on non-zero tie; 0 if max is 0)
 }
 
 // Volkare Defeat Module
@@ -312,7 +311,7 @@ type ScoringModuleConfig =
   | CityConquestModule
   | TimeEfficiencyModule
   | ObjectiveCompletionModule
-  | MineLiberationModule
+  | MineModule
   | VolkareDefeatModule
   | VictoryPointsModule;
 ```

@@ -703,6 +703,7 @@ pub enum ScenarioEndTrigger {
     CityRevealed,
     CityConquered,
     RoundLimit,
+    TilesRevealedAndMinesLiberated,
 }
 
 // =============================================================================

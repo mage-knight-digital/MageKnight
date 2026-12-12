@@ -18,6 +18,9 @@ import {
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_MINE_LIBERATION_2P,
+  SCENARIO_MINE_LIBERATION_3P,
+  SCENARIO_MINE_LIBERATION_4P,
   SCENARIO_SOLO_CONQUEST,
   getAvailableHeroes,
   isHeroAvailable,
@@ -70,6 +73,15 @@ describe("hotseat setup", () => {
     );
     expect(getSetupScenarioLaunchConfig("blitz_conquest", 3)?.scenarioId).toBe(
       SCENARIO_BLITZ_CONQUEST_3P
+    );
+    expect(getSetupScenarioLaunchConfig("mine_liberation", 2)?.scenarioId).toBe(
+      SCENARIO_MINE_LIBERATION_2P
+    );
+    expect(getSetupScenarioLaunchConfig("mine_liberation", 3)?.scenarioId).toBe(
+      SCENARIO_MINE_LIBERATION_3P
+    );
+    expect(getSetupScenarioLaunchConfig("mine_liberation", 4)?.scenarioId).toBe(
+      SCENARIO_MINE_LIBERATION_4P
     );
   });
 

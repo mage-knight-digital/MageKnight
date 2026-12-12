@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Container } from "pixi.js";
+import type { ClientHexState } from "../src/rust";
 import {
   HERO_ARYTHEA,
   HERO_GOLDYX,
@@ -326,5 +327,63 @@ describe("Pixi renderShieldTokens", () => {
     // Scrubbing backward to no shields removes all previous shield containers.
     renderShieldTokens(layers, { [CITY_HEX_KEY]: createCityHexState({ shieldTokens: [] }) }, PLAYERS);
     expect(layers.shields.children.length).toBe(0);
+  });
+});
+
+describe("Mine Liberation occupied and liberated site display", () => {
+  it("shows liberation prompt on occupied unconquered mines and production after liberation", () => {
+    const occupiedMineHex: ClientHexState = {
+      ...createCityHexState({ isConquered: false, shieldTokens: [] }),
+      site: {
+        siteType: "mine",
+        owner: null,
+        isConquered: false,
+        isBurned: false,
+        cityColor: null,
+        mineColor: "red",
+      },
+      enemies: [
+        { color: "red", isRevealed: true, tokenId: "fire_dragon_1" },
+        { color: "brown", isRevealed: false, tokenId: null },
+      ],
+    };
+    const liberatedMineHex: ClientHexState = {
+      ...occupiedMineHex,
+      site: {
+        ...occupiedMineHex.site!,
+        owner: PLAYER_0,
+        isConquered: true,
+      },
+      enemies: [],
+      shieldTokens: [PLAYER_0],
+    };
+
+    const occupiedTooltip = renderToStaticMarkup(
+      <SiteTooltipContent
+        site={occupiedMineHex.site!}
+        isAnimating={false}
+        enemies={occupiedMineHex.enemies}
+      />
+    );
+    expect(occupiedTooltip).toContain("Red Mine");
+    expect(occupiedTooltip).toContain("Enter to liberate (Night rules, Units allowed)");
+
+    const state = createMinimalState({ players: PLAYERS });
+    const ctx = createMockGameContext(state, []);
+    const occupiedPanel = renderToStaticMarkup(
+      <GameContext.Provider value={ctx}>
+        <SitePanel isOpen siteOptions={null} hex={occupiedMineHex} onClose={() => {}} />
+      </GameContext.Provider>
+    );
+    expect(occupiedPanel).toContain("Enter to liberate (Night rules, Units allowed)");
+    expect(occupiedPanel).toContain("Occupied Mine");
+
+    const liberatedPanel = renderToStaticMarkup(
+      <GameContext.Provider value={ctx}>
+        <SitePanel isOpen siteOptions={null} hex={liberatedMineHex} onClose={() => {}} />
+      </GameContext.Provider>
+    );
+    expect(liberatedPanel).toContain("Liberated Mine");
+    expect(liberatedPanel).toContain("End turn here to gain a red crystal");
   });
 });

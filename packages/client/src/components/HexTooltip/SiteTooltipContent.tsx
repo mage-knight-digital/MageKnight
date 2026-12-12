@@ -65,6 +65,7 @@ function getSiteInfo({ site, timeOfDay, enemies }: GetSiteInfoOptions): SiteInfo
   const isNight = timeOfDay === TIME_OF_DAY_NIGHT;
   // Check if any enemies on this hex are unrevealed
   const hasUnrevealedEnemies = enemies?.some(e => !e.isRevealed) ?? false;
+  const hasEnemies = (enemies?.length ?? 0) > 0;
 
   // Get mine color for context (if applicable)
   const mineColor = site.mineColor ?? undefined;
@@ -74,6 +75,7 @@ function getSiteInfo({ site, timeOfDay, enemies }: GetSiteInfoOptions): SiteInfo
     isConquered: site.isConquered,
     timeOfDay,
     hasUnrevealedEnemies,
+    hasEnemies,
     mineColor,
   });
   if (sharedInfo) {

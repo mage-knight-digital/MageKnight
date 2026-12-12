@@ -10,6 +10,10 @@ use mk_types::state::EnemyTokenPiles;
 
 use crate::enemies::{all_enemy_ids_for_color, get_enemy};
 
+/// Sentinel token ID placed face-down on a Mine when both brown draw and discard piles are empty.
+/// Replaced with a real brown enemy token when the mine is entered (`EnterSite`).
+pub const SUBSTITUTE_BROWN_TOKEN_ID: &str = "substitute_brown";
+
 // =============================================================================
 // Pile creation
 // =============================================================================

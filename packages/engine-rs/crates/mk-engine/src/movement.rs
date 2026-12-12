@@ -13,18 +13,24 @@ use mk_data::city_garrison::get_city_garrison;
 use mk_data::enemies::get_enemy;
 use mk_data::enemy_piles::{
     draw_enemy_token, enemy_id_from_token, is_site_enemy_revealed, rampaging_enemy_color,
-    site_defender_config,
+    site_defender_config, SUBSTITUTE_BROWN_TOKEN_ID,
 };
 use mk_data::sites::get_site_properties;
-use mk_data::tiles::get_tile_hexes;
+use mk_data::tiles::{get_tile_hexes, is_core_tile};
 use mk_types::enums::*;
-use mk_types::hex::{rotate_hex_offset, HexCoord, HexDirection, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS};
+use mk_types::hex::{
+    rotate_hex_offset, HexCoord, HexDirection, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS,
+};
+use mk_types::ids::EnemyTokenId;
 use mk_types::state::*;
 
 use crate::combat;
 use crate::combat::{CombatEnemyEntry, CombatError};
 use crate::combat_resolution;
 use crate::modifiers::{is_rule_active, modifiers_for, ModifierTarget};
+
+#[cfg(test)]
+pub(crate) const TILE_HEX_OFFSETS_FOR_TEST: &[HexCoord] = &TILE_HEX_OFFSETS;
 
 /// Hex state at `player_idx`'s current position, if any.
 pub(crate) fn player_hex(state: &GameState, player_idx: usize) -> Option<&HexState> {
@@ -561,7 +567,7 @@ pub(crate) fn rotated_world_coord(center: HexCoord, local: HexCoord, rotation: u
 
 /// Record cities on a newly revealed tile, fixing each city's garrison level by
 /// reveal order (`scenario_config.city_levels[n]`, else `default_city_level`).
-fn register_revealed_cities(
+pub(crate) fn register_revealed_cities(
     state: &mut GameState,
     tile_id: TileId,
     center: HexCoord,
@@ -591,6 +597,17 @@ fn register_revealed_cities(
                 level,
             },
         );
+        if state.scenario_config.cities_friendly_no_leader {
+            if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
+                if let Some(ref mut site) = hex.site {
+                    site.is_conquered = true;
+                    site.owner = None;
+                }
+                for player in &state.players {
+                    hex.shield_tokens.push(player.id.clone());
+                }
+            }
+        }
     }
 }
 
@@ -1074,6 +1091,7 @@ pub(crate) fn place_tile_on_map(
 ///   tokens based on site_defender_config. Fortified sites are face-down.
 pub(crate) fn draw_enemies_on_tile(
     state: &mut GameState,
+    tile_id: TileId,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
@@ -1101,7 +1119,33 @@ pub(crate) fn draw_enemies_on_tile(
 
         // 2. Draw for site defenders
         if let Some(site_type) = tile_hex.site_type {
-            if let Some(config) = site_defender_config(site_type) {
+            if state.scenario_config.mines_require_liberation && site_type == SiteType::Mine {
+                let primary_color = if is_core_tile(tile_id) {
+                    EnemyColor::Red
+                } else {
+                    EnemyColor::Green
+                };
+                if let Some(token_id) =
+                    draw_enemy_token(&mut state.enemy_tokens, primary_color, &mut state.rng)
+                {
+                    drawn.push(HexEnemy {
+                        token_id,
+                        color: primary_color,
+                        is_revealed: true,
+                    });
+                }
+                let brown_token_id = draw_enemy_token(
+                    &mut state.enemy_tokens,
+                    EnemyColor::Brown,
+                    &mut state.rng,
+                )
+                .unwrap_or_else(|| EnemyTokenId::from(SUBSTITUTE_BROWN_TOKEN_ID));
+                drawn.push(HexEnemy {
+                    token_id: brown_token_id,
+                    color: EnemyColor::Brown,
+                    is_revealed: false,
+                });
+            } else if let Some(config) = site_defender_config(site_type) {
                 let is_revealed = is_site_enemy_revealed(site_type);
                 for _ in 0..config.count {
                     if let Some(token_id) = draw_enemy_token(
@@ -1261,7 +1305,7 @@ pub(crate) fn execute_explore_with_rotation(
     state.players[player_idx].move_points -= explore_cost;
 
     // Draw enemies from piles for rampaging hexes and site defenders
-    draw_enemies_on_tile(state, new_center, tile_hexes, rotation);
+    draw_enemies_on_tile(state, tile_id, new_center, tile_hexes, rotation);
 
     // Draw ruins tokens for ancient ruins hexes on the new tile
     draw_ruins_tokens_on_tile(state, new_center, tile_hexes, rotation);
@@ -1291,6 +1335,9 @@ pub(crate) fn execute_explore_with_rotation(
         state.scenario_end_triggered = true;
         state.final_turns_remaining = Some(state.players.len() as u32);
     }
+
+    // Scenario end trigger for Mine Liberation (all tiles revealed and all mines liberated)
+    crate::action_pipeline::check_mines_liberation_scenario_end(state);
 
     Ok(tile_id)
 }
