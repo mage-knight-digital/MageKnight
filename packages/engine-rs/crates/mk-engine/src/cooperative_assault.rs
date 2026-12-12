@@ -3200,31 +3200,49 @@ mod tests {
         assert!(!p2_legal.actions.contains(&LegalAction::ForfeitTurn));
         assert!(!p2_legal.actions.contains(&LegalAction::AnnounceEndOfRound));
         assert!(!p2_legal.actions.contains(&LegalAction::ActivateTactic));
+        let announce_err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            2,
+            &LegalAction::AnnounceEndOfRound,
+            p2_legal.epoch,
+        )
+        .expect_err("Direct AnnounceEndOfRound must be rejected for flipped Step 8 participant");
         assert!(
-            apply_legal_action(
-                &mut state,
-                &mut undo,
-                2,
-                &LegalAction::AnnounceEndOfRound,
-                p2_legal.epoch,
-            )
-            .is_err(),
-            "Direct AnnounceEndOfRound must be rejected for flipped Step 8 participant"
+            matches!(
+                &announce_err,
+                crate::action_result::ApplyError::InternalError(msg)
+                    if msg.contains("AnnounceEndOfRound: forbidden")
+            ),
+            "Unexpected AnnounceEndOfRound error: {announce_err:?}"
         );
         assert!(
-            apply_legal_action(
-                &mut state,
-                &mut undo,
-                2,
-                &LegalAction::ActivateTactic,
-                p2_legal.epoch,
-            )
-            .is_err(),
-            "Direct ActivateTactic (The Right Moment) must be rejected for flipped Step 8 participant"
+            state.end_of_round_announced_by.is_none(),
+            "Rejected AnnounceEndOfRound must leave end_of_round_announced_by unchanged"
+        );
+        let tactic_err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            2,
+            &LegalAction::ActivateTactic,
+            p2_legal.epoch,
+        )
+        .expect_err("Direct ActivateTactic (The Right Moment) must be rejected for flipped Step 8 participant");
+        assert!(
+            matches!(
+                &tactic_err,
+                crate::action_result::ApplyError::InternalError(msg)
+                    if msg.contains("The Right Moment is forbidden")
+            ),
+            "Unexpected ActivateTactic error: {tactic_err:?}"
         );
         assert!(
             !state.players[2].flags.contains(PlayerFlags::TACTIC_FLIPPED),
             "Rejected ActivateTactic must not mutate TACTIC_FLIPPED"
+        );
+        assert!(
+            !state.players[2].tactic_state.extra_turn_pending,
+            "Rejected ActivateTactic must not set extra_turn_pending"
         );
         assert!(
             p2_legal
@@ -3423,6 +3441,59 @@ mod tests {
             "After all Step 8 participants finish and both flipped invitees are skipped, round must end"
         );
         assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+
+        // 4) When a non-participant (p2) still owes a final turn, Round 1 stays active after
+        // the last invitee (p1) finishes Step 8 so we can observe p1's Step 8 draw directly
+        // before any round reset combines hand/deck.
+        let mut state_non_part = setup_coop_game_with_heroes(
+            city_pos,
+            2,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state_non_part, city_pos);
+        let np0_id = state_non_part.players[0].id.clone();
+        let np2_id = state_non_part.players[2].id.clone();
+        state_non_part.turn_order = vec![
+            np0_id.clone(),
+            state_non_part.players[1].id.clone(),
+            np2_id.clone(),
+        ];
+        state_non_part.current_player_index = 0;
+
+        apply_propose(&mut state_non_part, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state_non_part, 1, true).unwrap();
+
+        let mut undo_np = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state_non_part, &mut undo_np, 0);
+
+        // Proposer p0 empties hand+deck; last invitee p1 has empty hand and distinct deck cards;
+        // non-participant p2 still has cards and owes a final turn.
+        state_non_part.players[0].hand.clear();
+        state_non_part.players[0].deck.clear();
+        state_non_part.players[1].hand.clear();
+        state_non_part.players[1].deck = vec![CardId::from(CARD_SWIFTNESS); 5];
+        state_non_part.players[2].deck = vec![CardId::from(CARD_MARCH); 6];
+
+        let np0_end = enumerate_legal_actions(&state_non_part, 0);
+        apply_legal_action(&mut state_non_part, &mut undo_np, 0, &LegalAction::EndTurn, np0_end.epoch)
+            .unwrap();
+        assert!(state_non_part.end_of_round_announced_by.is_none());
+
+        let np1_end = enumerate_legal_actions(&state_non_part, 1);
+        apply_legal_action(&mut state_non_part, &mut undo_np, 1, &LegalAction::EndTurn, np1_end.epoch)
+            .unwrap();
+
+        assert!(state_non_part.pending_cooperative_assault_end_turn.is_none());
+        assert_eq!(state_non_part.round, 1, "Round 1 must stay active for non-participant p2's final turn");
+        assert_eq!(state_non_part.end_of_round_announced_by, Some(np0_id));
+        assert_eq!(state_non_part.players_with_final_turn, vec![np2_id]);
+        assert_eq!(state_non_part.current_player_index, 2);
+        assert_eq!(
+            state_non_part.players[1].hand,
+            vec![CardId::from(CARD_SWIFTNESS); 5],
+            "Last Step 8 invitee must draw its full hand before deferred EoR activates"
+        );
+        assert!(state_non_part.players[1].deck.is_empty());
     }
 
     #[test]
@@ -3857,6 +3928,257 @@ mod tests {
                 .flags
                 .contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
             "Selected Mist Form powered effect must resolve cleanly"
+        );
+    }
+
+    #[test]
+    fn step8_and_flipped_player_cannot_cast_time_bending_via_magic_talent() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::cards::{
+            CARD_CRYSTALLIZE, CARD_MAGIC_TALENT, CARD_MANA_CLAIM, CARD_SPACE_BENDING,
+        };
+        use mk_types::pending::{ActivePending, ChoiceResolution, EffectMode};
+
+        const DIE_RED: &str = "die_mt_red";
+
+        // Part A: Step 8 invitee (also ROUND_ORDER_TOKEN_FLIPPED) plays Magic Talent at Night
+        // with Blue+Black mana, a Blue discard, and [Space Bending, Mana Claim] in the offer.
+        // Powered Space Bending must be excluded while powered Mana Claim IS offered and resolves.
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Night;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        let p0_end = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_end.epoch).unwrap();
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
+
+        state.offers.spells = vec![
+            CardId::from(CARD_SPACE_BENDING),
+            CardId::from(CARD_MANA_CLAIM),
+        ];
+        state.source.dice = make_source_dice(&[(DIE_RED, ManaColor::Red, false)]);
+        state.players[1].hand = vec![
+            CardId::from(CARD_MAGIC_TALENT),
+            CardId::from(CARD_CRYSTALLIZE),
+        ];
+        state.players[1].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Blue,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Black,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+        ];
+
+        let legal_mt = enumerate_legal_actions(&state, 1);
+        let play_mt = legal_mt
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MAGIC_TALENT
+            ))
+            .cloned()
+            .expect("Magic Talent basic must be playable during Step 8");
+        apply_legal_action(&mut state, &mut undo, 1, &play_mt, legal_mt.epoch).unwrap();
+
+        let mana_claim_powered_idx = match &state.players[1].pending.active {
+            Some(ActivePending::Choice(choice)) => match &choice.resolution {
+                ChoiceResolution::MagicTalentSpellSelect { spell_entries } => {
+                    assert!(
+                        !spell_entries.iter().any(|opt| {
+                            opt.spell_id.as_str() == CARD_SPACE_BENDING
+                                && opt.mode == EffectMode::Powered
+                        }),
+                        "Step 8 invitee must not be offered powered Space Bending via Magic Talent: {spell_entries:?}"
+                    );
+                    spell_entries
+                        .iter()
+                        .position(|opt| {
+                            opt.spell_id.as_str() == CARD_MANA_CLAIM
+                                && opt.mode == EffectMode::Powered
+                        })
+                        .expect("Permitted powered Mana Claim must be offered so earlier guards do not mask Space Bending block")
+                }
+                other => panic!("Expected MagicTalentSpellSelect, got {other:?}"),
+            },
+            other => panic!("Expected active Choice pending from Magic Talent, got {other:?}"),
+        };
+
+        let select_spell = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice {
+                choice_index: mana_claim_powered_idx,
+            },
+            select_spell.epoch,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &state.players[1].pending.active,
+                Some(ActivePending::Choice(choice))
+                    if matches!(choice.resolution, ChoiceResolution::ManaClaimModeSelect { with_curse: true, .. })
+                        || matches!(choice.resolution, ChoiceResolution::ManaClaimDieSelect { with_curse: true, .. })
+            ),
+            "Selected powered Mana Claim must transition into ManaClaim resolution, got {:?}",
+            state.players[1].pending.active
+        );
+
+        // Part B: Non-Step-8 player with ROUND_ORDER_TOKEN_FLIPPED (direct flipped-token gate).
+        let mut state_b = setup_coop_game(city_pos, 2);
+        state_b.time_of_day = TimeOfDay::Night;
+        state_b.turn_order = vec![state_b.players[0].id.clone(), state_b.players[1].id.clone()];
+        state_b.current_player_index = 0;
+        state_b.players[0]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+        state_b.offers.spells = vec![
+            CardId::from(CARD_SPACE_BENDING),
+            CardId::from(CARD_MANA_CLAIM),
+        ];
+        state_b.source.dice = make_source_dice(&[(DIE_RED, ManaColor::Red, false)]);
+        state_b.players[0].hand = vec![
+            CardId::from(CARD_MAGIC_TALENT),
+            CardId::from(CARD_CRYSTALLIZE),
+        ];
+        state_b.players[0].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Blue,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Black,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+        ];
+
+        let mut undo_b = UndoStack::new();
+        let b_legal = enumerate_legal_actions(&state_b, 0);
+        let b_play_mt = b_legal
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MAGIC_TALENT
+            ))
+            .cloned()
+            .expect("Magic Talent basic must be playable for flipped player");
+        apply_legal_action(&mut state_b, &mut undo_b, 0, &b_play_mt, b_legal.epoch).unwrap();
+
+        match &state_b.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => match &choice.resolution {
+                ChoiceResolution::MagicTalentSpellSelect { spell_entries } => {
+                    assert!(
+                        !spell_entries.iter().any(|opt| {
+                            opt.spell_id.as_str() == CARD_SPACE_BENDING
+                                && opt.mode == EffectMode::Powered
+                        }),
+                        "Flipped player outside Step 8 must not be offered powered Space Bending via Magic Talent: {spell_entries:?}"
+                    );
+                    assert!(
+                        spell_entries.iter().any(|opt| {
+                            opt.spell_id.as_str() == CARD_MANA_CLAIM
+                                && opt.mode == EffectMode::Powered
+                        }),
+                        "Permitted powered Mana Claim must remain available for flipped player"
+                    );
+                }
+                other => panic!("Expected MagicTalentSpellSelect, got {other:?}"),
+            },
+            other => panic!("Expected active Choice pending from Magic Talent, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn step8_invitee_can_return_interactive_skill_after_eor_announced() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+        use mk_types::ids::SkillId;
+        use mk_types::state::{InteractiveSkillPayload, InteractiveSkillPlacement};
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            2,
+            &[Hero::Norowas, Hero::Arythea, Hero::Tovak],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id.clone()];
+        state.current_player_index = 0;
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Simulate End of Round already announced (e.g., defensive gate test for
+        // `can_player_return_interactive_skills`): only p0 is in players_with_final_turn
+        // (neither Step 8 invitee p1 nor non-participant p2 is in players_with_final_turn).
+        state.end_of_round_announced_by = Some(p2_id.clone());
+        state.players_with_final_turn = vec![p0_id.clone()];
+
+        // p0 placed Prayer of Weather in the interactive skill center.
+        let skill_id = SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER);
+        state.interactive_skill_center.push(InteractiveSkillPlacement {
+            skill_id: skill_id.clone(),
+            owner_id: p0_id.clone(),
+            placement_turn: state.turn_number,
+            payload: InteractiveSkillPayload::PrayerOfWeather,
+        });
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        // p0 finishes Step 8 -> Step 8 control passes to invitee p1 while current_player_index stays 0.
+        let p0_legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_legal.epoch)
+            .unwrap();
+        assert_eq!(state.current_player_index, 0);
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
+
+        // Active Step 8 invitee p1 must be allowed to return p0's center skill even with EoR announced
+        // and p1 absent from players_with_final_turn; non-participant p2 must NOT be allowed.
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        let return_action = LegalAction::ReturnInteractiveSkill {
+            skill_id: skill_id.clone(),
+        };
+        assert!(
+            p1_legal.actions.contains(&return_action),
+            "Active Step 8 invitee must see ReturnInteractiveSkill after EoR announced"
+        );
+        let p2_legal = enumerate_legal_actions(&state, 2);
+        assert!(
+            !p2_legal.actions.contains(&return_action),
+            "Non-participant outside players_with_final_turn must not see ReturnInteractiveSkill"
+        );
+
+        apply_legal_action(&mut state, &mut undo, 1, &return_action, p1_legal.epoch).unwrap();
+        assert!(
+            state.interactive_skill_center.is_empty(),
+            "Returned Prayer of Weather placement must be removed from interactive_skill_center"
         );
     }
 

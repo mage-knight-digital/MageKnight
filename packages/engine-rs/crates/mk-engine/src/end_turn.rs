@@ -854,48 +854,25 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
 // =============================================================================
 
 /// Refresh or clear a deferred turn-start tactic pending (`Rethink`, `Preparation`,
-/// `ManaSteal`) against the player's live hand, deck, and Mana Source so stale
-/// snapshots from `TacticsSelection` can never index out of bounds or deadlock.
+/// `ManaSteal`) against the player's live hand, deck, and Mana Source using the shared
+/// builder in `action_pipeline::tactics`.
 fn refresh_or_clear_turn_start_tactic_pending(state: &mut GameState, player_idx: usize) {
-    let Some(active) = state.players[player_idx].pending.active.take() else {
-        return;
+    use mk_data::tactics::{TACTIC_MANA_STEAL, TACTIC_PREPARATION, TACTIC_RETHINK};
+    use mk_types::pending::{SubsetSelectionKind, SubsetSelectionState};
+
+    let tactic_id = match state.players[player_idx].pending.active.as_ref() {
+        Some(ActivePending::SubsetSelection(SubsetSelectionState {
+            kind: SubsetSelectionKind::Rethink,
+            ..
+        })) => TACTIC_RETHINK,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::Preparation { .. })) => {
+            TACTIC_PREPARATION
+        }
+        Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal)) => TACTIC_MANA_STEAL,
+        _ => return,
     };
-    let refreshed = match active {
-        ActivePending::SubsetSelection(mut ss)
-            if ss.kind == mk_types::pending::SubsetSelectionKind::Rethink =>
-        {
-            let hand_len = state.players[player_idx].hand.len();
-            if hand_len == 0 {
-                None
-            } else {
-                ss.pool_size = hand_len;
-                ss.max_selections = 3.min(hand_len);
-                ss.selected.clear();
-                Some(ActivePending::SubsetSelection(ss))
-            }
-        }
-        ActivePending::TacticDecision(PendingTacticDecision::Preparation { .. }) => {
-            let deck_snapshot = state.players[player_idx].deck.clone();
-            if deck_snapshot.is_empty() {
-                None
-            } else {
-                Some(ActivePending::TacticDecision(
-                    PendingTacticDecision::Preparation { deck_snapshot },
-                ))
-            }
-        }
-        ActivePending::TacticDecision(PendingTacticDecision::ManaSteal) => {
-            let has_available = state
-                .source
-                .dice
-                .iter()
-                .any(|die| mana::can_select_mana_steal_die(state, player_idx, die));
-            has_available
-                .then_some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
-        }
-        other => Some(other),
-    };
-    state.players[player_idx].pending.active = refreshed;
+    state.players[player_idx].pending.active =
+        crate::action_pipeline::build_turn_start_tactic_pending(state, player_idx, tactic_id);
 }
 
 /// Finish a player's `EndTurn`: either advance cooperative assault Step 8 to the
@@ -5539,6 +5516,141 @@ mod tests {
         assert!(
             state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_P0),
             "Ending player's UntilNextTurn modifier must persist until their next turn"
+        );
+    }
+
+    #[test]
+    fn end_round_clears_stale_turn_start_tactic_pendings() {
+        use mk_types::pending::{SubsetSelectionKind, SubsetSelectionState};
+
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+
+        state.players[0].pending.active = Some(ActivePending::SubsetSelection(
+            SubsetSelectionState {
+                kind: SubsetSelectionKind::Rethink,
+                pool_size: 5,
+                max_selections: 3,
+                min_selections: 0,
+                selected: Vec::new(),
+            },
+        ));
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: vec![CardId::from(CARD_MARCH)],
+            },
+        ));
+        state.players[2].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::ManaSteal,
+        ));
+
+        end_round(&mut state);
+
+        for idx in 0..3 {
+            assert!(
+                state.players[idx].pending.active.is_none(),
+                "end_round must clear stale turn-start tactic pending on player {idx}, got {:?}",
+                state.players[idx].pending.active
+            );
+        }
+    }
+
+    #[test]
+    fn turn_start_refresh_updates_preparation_and_preserves_available_mana_steal() {
+        const DIE_RED: &str = "die_red";
+
+        // 1) Preparation with non-empty deck refreshes stale deck_snapshot to live deck.
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[1].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: vec![CardId::from(CARD_RAGE)],
+            },
+        ));
+
+        let res = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(res, EndTurnResult::NextPlayer { next_player_idx: 1 }));
+        match &state.players[1].pending.active {
+            Some(ActivePending::TacticDecision(PendingTacticDecision::Preparation {
+                deck_snapshot,
+            })) => {
+                assert_eq!(
+                    deck_snapshot,
+                    &vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)],
+                    "Turn-start refresh must update Preparation deck_snapshot to current deck"
+                );
+            }
+            other => panic!("Expected refreshed Preparation pending, got {other:?}"),
+        }
+
+        // 2) Preparation with empty deck clears cleanly instead of presenting an empty choice.
+        state.current_player_index = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[1].deck.clear();
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: vec![CardId::from(CARD_RAGE)],
+            },
+        ));
+
+        let res_empty = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            res_empty,
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(
+            state.players[1].pending.active.is_none(),
+            "Preparation must clear when player's deck is empty at turn start"
+        );
+
+        // 3) ManaSteal stays active when an eligible basic Source die is available at turn start.
+        state.current_player_index = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.source.dice = vec![mk_types::state::SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_RED),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        }];
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::ManaSteal,
+        ));
+
+        let res_steal = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            res_steal,
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(
+            matches!(
+                state.players[1].pending.active,
+                Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+            ),
+            "ManaSteal must remain active when an eligible basic die exists in the Source, got {:?}",
+            state.players[1].pending.active
         );
     }
 }

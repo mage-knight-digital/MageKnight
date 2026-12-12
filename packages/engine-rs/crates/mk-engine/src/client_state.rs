@@ -54,28 +54,9 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
 // =============================================================================
 
 fn resolve_current_player_id(state: &GameState) -> PlayerId {
-    match state.round_phase {
-        RoundPhase::TacticsSelection => state
-            .current_tactic_selector
-            .clone()
-            .unwrap_or_else(|| PlayerId::from("")),
-        RoundPhase::PlayerTurns => {
-            if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
-                return state.players[assignee].id.clone();
-            }
-            if let Some(step8_idx) =
-                crate::cooperative_assault::cooperative_end_turn_participant(state)
-            {
-                return state.players[step8_idx].id.clone();
-            }
-            let idx = state.current_player_index as usize;
-            state
-                .turn_order
-                .get(idx)
-                .cloned()
-                .unwrap_or_else(|| PlayerId::from(""))
-        }
-    }
+    crate::legal_actions::active_player_id(state)
+        .cloned()
+        .unwrap_or_else(|| PlayerId::from(""))
 }
 
 // =============================================================================

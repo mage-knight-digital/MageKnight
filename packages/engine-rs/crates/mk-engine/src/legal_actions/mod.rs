@@ -341,21 +341,36 @@ pub fn is_turn_start_tactic_pending(active: &mk_types::pending::ActivePending) -
     )
 }
 
-pub(crate) fn is_active_player(state: &GameState, player_idx: usize) -> bool {
+/// Return the player ID owning the current turn slot (including Step 8 cooperative
+/// end-turn participants and `TacticsSelection` selector), excluding mid-combat
+/// cooperative damage-assignment handoffs.
+pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
     match state.round_phase {
-        RoundPhase::TacticsSelection => state
-            .current_tactic_selector
-            .as_ref()
-            .is_some_and(|selector| *selector == state.players[player_idx].id),
+        RoundPhase::TacticsSelection => state.current_tactic_selector.as_ref(),
         RoundPhase::PlayerTurns => {
             if let Some(step8_idx) =
                 crate::cooperative_assault::cooperative_end_turn_participant(state)
             {
-                return player_idx == step8_idx;
+                return state.players.get(step8_idx).map(|p| &p.id);
             }
-            let current_idx = state.current_player_index as usize;
-            current_idx < state.turn_order.len()
-                && state.turn_order[current_idx] == state.players[player_idx].id
+            state.turn_order.get(state.current_player_index as usize)
         }
     }
+}
+
+/// Return the currently acting player ID for client/hotseat routing:
+/// during `PlayerTurns`, prioritizes cooperative damage assignment before
+/// delegating to [`turn_owner_player_id`] (Step 8 participant → `turn_order[current_player_index]`).
+pub fn active_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
+    if state.round_phase == RoundPhase::PlayerTurns {
+        if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
+            return state.players.get(assignee).map(|p| &p.id);
+        }
+    }
+    turn_owner_player_id(state)
+}
+
+pub(crate) fn is_active_player(state: &GameState, player_idx: usize) -> bool {
+    turn_owner_player_id(state)
+        .is_some_and(|active_id| *active_id == state.players[player_idx].id)
 }

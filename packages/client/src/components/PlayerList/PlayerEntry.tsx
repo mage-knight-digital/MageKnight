@@ -8,7 +8,7 @@ interface PlayerEntryProps {
 }
 
 export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProps) {
-  const isTokenFlipped = Boolean(player.roundOrderTokenFlipped);
+  const isTokenFlipped = player.roundOrderTokenFlipped;
   const className = [
     "player-entry",
     isActive && "player-entry--active",
