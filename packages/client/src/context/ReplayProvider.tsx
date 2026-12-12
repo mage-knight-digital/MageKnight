@@ -6,7 +6,7 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import { isRustEvent, type ClientGameState, type RustEvent } from "@mage-knight/shared";
+import { isRustEvent, type RustEvent } from "@mage-knight/shared";
 import {
   ACTION_LOG_TYPE_EVENTS,
   GameContext,
@@ -15,7 +15,7 @@ import {
   type ActionLogEntry,
   type GameContextValue,
 } from "./GameContext";
-import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
+import { SESSION_MODE_REPLAY, type ClientGameState, type LegalAction } from "../rust";
 import { isActionToken, isCooperativeProposal } from "../rust/decodeServerMessage";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 

@@ -4,7 +4,7 @@
  * Thin React wrapper that delegates all rendering to PixiCardSelectionOverlay.
  */
 
-import type { CardId } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { PixiCardSelectionOverlay } from "./PixiCardSelectionOverlay";
 

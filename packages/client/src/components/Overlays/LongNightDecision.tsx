@@ -33,7 +33,7 @@ export function LongNightDecision() {
     return null;
   }
 
-  const handCount = Array.isArray(player.hand) ? player.hand.length : player.hand;
+  const handCount = player.hand.length;
   const drawLimitStr = player.pending?.options?.[0];
   const drawLimit = drawLimitStr
     ? parseInt(drawLimitStr, 10) || player.handLimit

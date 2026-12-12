@@ -76,34 +76,6 @@ export {
   type NarrationPlayer,
 } from "./events/narrateRustEvent.js";
 
-// Client state types
-export type {
-  ClientCrystals,
-  ClientPlayerUnit,
-  ClientManaToken,
-  ClientElementalValues,
-  ClientAccumulatedAttack,
-  ClientCombatAccumulator,
-  ClientPlayer,
-  ClientSourceDie,
-  ClientManaSource,
-  ClientSite,
-  ClientHexEnemy,
-  ClientRuinsToken,
-  ClientHexState,
-  ClientTileSlot,
-  ClientMapState,
-  ClientGameOffers,
-  ClientGameState,
-  ClientCombatState,
-  ClientCombatEnemy,
-  ClientPendingInfo,
-  ClientPendingChoice,
-  ClientPendingDiscard,
-  ClientPendingLevelUpReward,
-  ClientDummyPlayer,
-} from "./types/clientState.js";
-
 // Focused UI-facing types
 export type {
   ManaSourceInfo,

@@ -13,8 +13,9 @@
 
 import { Graphics, Text, TextStyle, Container } from "pixi.js";
 import type { Ticker } from "pixi.js";
-import type { HexCoord, ClientTileSlot } from "@mage-knight/shared";
+import type { HexCoord } from "@mage-knight/shared";
 import { hexKey } from "@mage-knight/shared";
+import type { ClientTileSlot } from "../../../../rust";
 import { hexToPixel, rotatePoint } from "../hexMath";
 import type { WorldLayers } from "../types";
 import { HEX_SIZE } from "../types";

@@ -2,9 +2,9 @@ import { createContext } from "react";
 import type { RustEvent } from "@mage-knight/shared";
 import {
   RUST_EVENT_GAME_STARTED,
+  type ClientGameState,
   type ConnectionStatus,
   type LegalAction,
-  type RustClientGameState,
   type SessionMode,
 } from "../rust";
 
@@ -24,7 +24,7 @@ export interface ActionLogEntry {
 }
 
 export interface GameContextValue {
-  state: RustClientGameState | null;
+  state: ClientGameState | null;
   events: readonly RustEvent[];
   sendAction: (action: LegalAction, actionEpoch?: number) => void;
   myPlayerId: string;

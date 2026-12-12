@@ -8,9 +8,10 @@
 
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import type { ClientCombatEnemy, EnemyAbilityType, Element } from "@mage-knight/shared";
+import type { EnemyAbilityType, Element } from "@mage-knight/shared";
 import { ABILITY_DESCRIPTIONS, RESISTANCE_DESCRIPTIONS, ENEMIES } from "@mage-knight/shared";
 import type { ResistanceType } from "@mage-knight/shared";
+import type { ClientCombatEnemy } from "../../rust";
 import { GameIcon, type GameIconType } from "../Icons";
 import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
 import { assetUrl, getEnemyImageUrl } from "../../assets/assetPaths";
@@ -94,6 +95,7 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
   const hasMultipleAttacks = attacks.length > 1;
   const primaryElement = attacks[0]?.element ?? enemy.attackElement;
   const primaryElementInfo = ELEMENT_INFO[primaryElement] ?? DEFAULT_ELEMENT_INFO;
+  // Preserve runtime fallback for historical pre-#54 replay snapshots lacking effectiveArmor.
   const effectiveArmor = enemy.effectiveArmor ?? enemy.armor;
   const isArmorModified = effectiveArmor !== enemy.armor;
 

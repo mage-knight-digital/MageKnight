@@ -16,7 +16,7 @@
  */
 
 import { Texture, Rectangle, Assets } from "pixi.js";
-import type { CardId, UnitId, TacticId } from "@mage-knight/shared";
+import type { CardId, UnitId, TacticId } from "../rust/types";
 import { assetUrl } from "../assets/assetPaths";
 import {
   getAtlasSheetFiles,
@@ -314,10 +314,10 @@ export async function getOfferCardTexture(
   let spriteData: SpriteData | null = null;
 
   if (type === "unit") {
-    spriteData = getUnitSpriteData(cardId as UnitId);
+    spriteData = getUnitSpriteData(cardId);
   } else {
     // Spells and AAs are both cards
-    spriteData = getCardSpriteData(cardId as CardId);
+    spriteData = getCardSpriteData(cardId);
   }
 
   if (!spriteData) {

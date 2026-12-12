@@ -1,10 +1,13 @@
 import { useCallback, useMemo } from "react";
-import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { extractBannerProtectionOptions } from "../../rust/legalActionUtils";
-import { PENDING_KIND_BANNER_PROTECTION, type LegalAction } from "../../rust/types";
+import {
+  PENDING_KIND_BANNER_PROTECTION,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../rust/types";
 
 export interface BannerProtectionViewModel {
   readonly isActive: boolean;

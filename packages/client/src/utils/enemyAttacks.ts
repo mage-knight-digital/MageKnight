@@ -1,9 +1,10 @@
-import type { Element, EnemyAttack, EnemyDefinition } from "@mage-knight/shared";
+import type { Element, EnemyAttack } from "@mage-knight/shared";
 
-export type EnemyAttackSource = Pick<
-  EnemyDefinition,
-  "attack" | "attackElement" | "attacks"
->;
+export interface EnemyAttackSource {
+  readonly attack: number;
+  readonly attackElement: Element;
+  readonly attacks?: readonly EnemyAttack[] | null;
+}
 
 export interface EnemyAttackGroup {
   readonly element: Element;

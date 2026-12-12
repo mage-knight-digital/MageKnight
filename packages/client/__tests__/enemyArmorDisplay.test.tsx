@@ -6,8 +6,8 @@ import {
   ELEMENT_PHYSICAL,
   ENEMY_ORC_TRACKER,
   ENEMY_PROWLERS,
-  type ClientCombatEnemy,
 } from "@mage-knight/shared";
+import type { ClientCombatEnemy } from "../src/rust";
 import { EnemyDetailPanel } from "../src/components/Combat/EnemyDetailPanel";
 import { PixiEnemyCard, type EnemyCardData } from "../src/components/Combat/PixiEnemyCard";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
@@ -25,6 +25,7 @@ function createCombatEnemy(overrides: Partial<ClientCombatEnemy> = {}): ClientCo
     instanceId: "enemy_0",
     enemyId: ENEMY_PROWLERS,
     name: "Prowlers",
+    color: "green",
     attack: 4,
     attackElement: ELEMENT_PHYSICAL,
     armor: 5,
@@ -32,11 +33,22 @@ function createCombatEnemy(overrides: Partial<ClientCombatEnemy> = {}): ClientCo
     fame: 2,
     abilities: [],
     resistances: [],
+    attacks: null,
     isBlocked: false,
     isDefeated: false,
-    damageAssigned: false,
     ...overrides,
   };
+}
+
+/** Historical pre-#54 replay snapshots omitted `effectiveArmor` on combat enemies. */
+function createLegacyReplayEnemy(
+  overrides: Partial<Omit<ClientCombatEnemy, "effectiveArmor">> = {}
+): ClientCombatEnemy {
+  const enemy: Partial<ClientCombatEnemy> = {
+    ...createCombatEnemy({ armor: 4, ...overrides }),
+  };
+  delete enemy.effectiveArmor;
+  return enemy as ClientCombatEnemy;
 }
 
 function createEnemyCardData(
@@ -147,20 +159,7 @@ describe("EnemyDetailPanel effective armor display", () => {
   });
 
   it("falls back cleanly to base armor when effectiveArmor is omitted (legacy replay)", () => {
-    const legacyEnemy: ClientCombatEnemy = {
-      instanceId: "enemy_0",
-      enemyId: ENEMY_PROWLERS,
-      name: "Prowlers",
-      attack: 4,
-      attackElement: ELEMENT_PHYSICAL,
-      armor: 4,
-      fame: 2,
-      abilities: [],
-      resistances: [],
-      isBlocked: false,
-      isDefeated: false,
-      damageAssigned: false,
-    };
+    const legacyEnemy = createLegacyReplayEnemy();
     const mounted = mountInDom(<EnemyDetailPanel enemy={legacyEnemy} onClose={noop} />);
     try {
       const armorContent = getArmorStatContent(mounted.happyWindow.document.body as unknown as Document["body"]);
@@ -226,20 +225,7 @@ describe("PixiEnemyCard modified armor badge", () => {
 
   it("omits armor-badge for unmodified enemies and legacy snapshots without effectiveArmor", async () => {
     const unmodified = createCombatEnemy({ instanceId: "enemy_0", armor: 5, effectiveArmor: 5 });
-    const legacy: ClientCombatEnemy = {
-      instanceId: "enemy_1",
-      enemyId: ENEMY_PROWLERS,
-      name: "Prowlers",
-      attack: 4,
-      attackElement: ELEMENT_PHYSICAL,
-      armor: 4,
-      fame: 2,
-      abilities: [],
-      resistances: [],
-      isBlocked: false,
-      isDefeated: false,
-      damageAssigned: false,
-    };
+    const legacy = createLegacyReplayEnemy({ instanceId: "enemy_1" });
 
     const mounted = await mountCards([createEnemyCardData(unmodified), createEnemyCardData(legacy)]);
     try {

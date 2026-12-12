@@ -56,11 +56,10 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>("units");
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
 
-  // Show combat overlay when in combat
-  // Note: We check state.combat existence, not validActions.combat
-  // validActions.combat may be undefined during choice resolution, but we still want
-  // to show the combat scene (enemies, phase rail, etc.) while the player makes their choice
-  const inCombat = state?.combat != null;
+  // Show combat overlay whenever state.combat is active, including during pending choice
+  // resolution when combat actions may be temporarily paused while the player chooses.
+  const activeCombat = state?.combat ?? null;
+  const inCombat = activeCombat !== null;
 
 
   // Register combat as an overlay to disable hex tooltips during combat
@@ -150,10 +149,10 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       />
       <CooperativeAssaultOverlay />
       <GameOverOverlay onReturnToMenu={onReturnToMenu} />
-      {inCombat && (
+      {activeCombat && (
         <>
-          <PixiCombatOverlay combat={state.combat} />
-          <CombatOverlay combat={state.combat} />
+          <PixiCombatOverlay combat={activeCombat} />
+          <CombatOverlay combat={activeCombat} />
         </>
       )}
 

@@ -1,4 +1,4 @@
-import type { CardId, UnitId, TacticId } from "@mage-knight/shared";
+import type { CardId, UnitId, TacticId } from "../rust/types";
 import { assetUrl } from "../assets/assetPaths";
 
 // Atlas data — layout matches bundled atlas.json (served from the static game asset root)

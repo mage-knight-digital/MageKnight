@@ -49,7 +49,7 @@ export function RethinkDecision() {
     return null;
   }
 
-  const hand = Array.isArray(player.hand) ? player.hand : [];
+  const hand = player.hand;
   const selected = new Set(player.pending?.selected ?? []);
   const maxCards = 3;
 

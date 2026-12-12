@@ -14,8 +14,8 @@
 
 import { useEffect, useRef, useId } from "react";
 import { Container, Sprite, Texture, BlurFilter, Assets } from "pixi.js";
-import type { ClientCombatState } from "@mage-knight/shared";
 import { hexKey } from "@mage-knight/shared";
+import type { ClientCombatState } from "../../rust";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useGame } from "../../hooks/useGame";

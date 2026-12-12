@@ -15,7 +15,6 @@ import {
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
   TERRAIN_PLAINS,
-  type ClientCombatState,
   type GameConfig,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
@@ -38,6 +37,7 @@ import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  type ClientCombatState,
   type ClientCooperativeAssaultProposal as WireClientCooperativeAssaultProposal,
   type ClientGameState as WireClientGameState,
 } from "../src/rust/types";

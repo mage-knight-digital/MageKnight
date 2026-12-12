@@ -10,12 +10,11 @@
 
 import { useCallback } from "react";
 import { CARD_WOUND } from "@mage-knight/shared";
-import type { CardId } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { CardSelectionOverlay } from "./CardSelectionOverlay";
-import { actionData } from "../../rust/types";
+import { actionData, type CardId } from "../../rust/types";
 import { findAction, hasAction } from "../../rust/legalActionUtils";
 
 export function RestCompletionOverlay() {
@@ -45,8 +44,8 @@ export function RestCompletionOverlay() {
       }
       // Find the hand index for the selected card
       const cardId = selectedCards[0];
-      const hand = Array.isArray(player?.hand) ? player.hand : [];
-      const handIndex = hand.indexOf(cardId as string);
+      const hand = player?.hand ?? [];
+      const handIndex = cardId ? hand.indexOf(cardId) : -1;
       if (handIndex >= 0) {
         const action = completeRestActions.find(
           (a) => actionData(a)?.["discard_hand_index"] === handIndex
@@ -66,7 +65,7 @@ export function RestCompletionOverlay() {
     return null;
   }
 
-  const hand = Array.isArray(player.hand) ? player.hand : [];
+  const hand = player.hand;
 
   // Determine rest type based on hand composition
   const hasNonWound = hand.some((cardId) => cardId !== CARD_WOUND);

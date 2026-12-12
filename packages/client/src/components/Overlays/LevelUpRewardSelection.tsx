@@ -7,14 +7,13 @@
  *    common pool auto-resolves the AA to the lowest position)
  */
 
-import type { CardId, SkillId } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import {
   extractLevelUpSkillOptions,
   extractLevelUpAAOptions,
 } from "../../rust/legalActionUtils";
-import type { LegalAction } from "../../rust/types";
+import type { LegalAction, SkillId } from "../../rust/types";
 import { getCardSpriteStyle } from "../../utils/cardAtlas";
 import { skillImagePath } from "../../utils/skillImagePath";
 import "./LevelUpRewardSelection.css";
@@ -62,7 +61,7 @@ interface AAOptionProps {
 }
 
 function AAOption({ cardId, onSelect }: AAOptionProps) {
-  const spriteStyle = getCardSpriteStyle(cardId as CardId, AA_DISPLAY_HEIGHT);
+  const spriteStyle = getCardSpriteStyle(cardId, AA_DISPLAY_HEIGHT);
 
   return (
     <button

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useReplay } from "../../hooks/useReplay";
-import { SESSION_MODE_ONLINE, type RustClientPendingInfo } from "../../rust";
+import { SESSION_MODE_ONLINE } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";
 import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import {
@@ -10,7 +10,6 @@ import {
   formatClipboardFeedback,
   type DebugFeedbackState,
   type FormattedDebugAction,
-  type RustDiagnosticState,
 } from "./debugReport";
 
 interface GroupedActionItem {
@@ -36,19 +35,18 @@ export function ClientStateTab() {
   const [actionFilter, setActionFilter] = useState("");
   const [feedback, setFeedback] = useState<DebugFeedbackState | null>(null);
 
-  const diagnosticState = state as RustDiagnosticState | null;
-  const viewerPlayerId = diagnosticState?.viewerPlayerId ?? null;
-  const totalRounds = diagnosticState?.totalRounds;
+  const viewerPlayerId = state?.viewerPlayerId ?? null;
+  const totalRounds = state?.totalRounds;
 
   const activePlayer = useMemo(() => {
-    if (!diagnosticState) return undefined;
+    if (!state) return undefined;
     const targetId = viewerPlayerId ?? myPlayerId;
     return (
-      diagnosticState.players.find((p) => p.id === targetId) ??
-      diagnosticState.players.find((p) => p.id === diagnosticState.currentPlayerId) ??
-      diagnosticState.players[0]
+      state.players.find((p) => p.id === targetId) ??
+      state.players.find((p) => p.id === state.currentPlayerId) ??
+      state.players[0]
     );
-  }, [diagnosticState, myPlayerId, viewerPlayerId]);
+  }, [state, myPlayerId, viewerPlayerId]);
 
   const { groupedActions, filteredCount } = useMemo(() => {
     const query = actionFilter.trim().toLowerCase();
@@ -83,13 +81,13 @@ export function ClientStateTab() {
     return { groupedActions: groups, filteredCount: matched };
   }, [legalActions, actionFilter]);
 
-  if (!diagnosticState) {
+  if (!state) {
     return null;
   }
 
   const createReport = () =>
     buildDebugReport({
-      state: diagnosticState,
+      state,
       legalActions,
       events,
       actionLog,
@@ -130,7 +128,7 @@ export function ClientStateTab() {
   const handleLogToConsole = () => {
     const report = createReport();
     console.log("=== DEBUG REPORT ===", report);
-    console.log("=== RUST CLIENT STATE ===", diagnosticState);
+    console.log("=== RUST CLIENT STATE ===", state);
     console.log("=== LEGAL ACTIONS ===", legalActions);
     console.log("=== EPOCH ===", epoch);
     setFeedback({
@@ -139,14 +137,14 @@ export function ClientStateTab() {
     });
   };
 
-  const pending = (activePlayer?.pending ?? null) as RustClientPendingInfo | null;
+  const pending = activePlayer?.pending ?? null;
   const pendingSummary = pending
     ? `${pending.kind}${pending.phase ? ` (${pending.phase})` : ""}: ${pending.label}${
         pending.options.length > 0 ? ` [${pending.options.length} opts]` : ""
       }`
     : "None";
 
-  const combat = diagnosticState.combat;
+  const combat = state.combat;
   const combatSummary = combat
     ? `${combat.phase} (${combat.enemies.length} enemies, ${combat.woundsThisCombat} wounds${
         combat.isAtFortifiedSite ? ", fortified" : ""
@@ -162,8 +160,8 @@ export function ClientStateTab() {
 
   const roundLabel =
     totalRounds != null
-      ? `${diagnosticState.round} / ${totalRounds}`
-      : String(diagnosticState.round);
+      ? `${state.round} / ${totalRounds}`
+      : String(state.round);
 
   return (
     <div className="debug-panel__client-state">
@@ -191,11 +189,11 @@ export function ClientStateTab() {
 
           <dt>Phase</dt>
           <dd data-testid="debug-phase">
-            {diagnosticState.phase} / {diagnosticState.roundPhase} / {diagnosticState.timeOfDay}
+            {state.phase} / {state.roundPhase} / {state.timeOfDay}
           </dd>
 
           <dt>Current Player</dt>
-          <dd data-testid="debug-current-player">{diagnosticState.currentPlayerId}</dd>
+          <dd data-testid="debug-current-player">{state.currentPlayerId}</dd>
 
           <dt>My Player</dt>
           <dd>

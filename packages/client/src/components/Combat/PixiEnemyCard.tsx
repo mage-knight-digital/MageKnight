@@ -16,7 +16,6 @@
 import { useEffect, useRef, useCallback, useId } from "react";
 import { Container, Graphics, Text } from "pixi.js";
 import "@pixi/layout";
-import type { ClientCombatEnemy } from "@mage-knight/shared";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
@@ -25,7 +24,7 @@ import {
   enemyCardRootLayout,
   enemyCardBadgeLayout,
 } from "../../utils/pixiLayout";
-import type { LegalAction } from "../../rust/types";
+import type { ClientCombatEnemy, LegalAction } from "../../rust/types";
 import type {
   BlockActionOption,
   CumbersomeActionOption,
@@ -291,6 +290,7 @@ export function PixiEnemyCard({
       // ========================================
       // Modified Armor Badge (only when live effective armor differs from base)
       // ========================================
+      // Preserve runtime fallback for historical pre-#54 replay snapshots lacking effectiveArmor.
       const effectiveArmor = enemy.effectiveArmor ?? enemy.armor;
       if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
         const isReduced = effectiveArmor < enemy.armor;

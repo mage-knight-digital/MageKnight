@@ -23,14 +23,14 @@ import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 import {
   UNITS,
   UNIT_TYPE_ELITE,
-  type ClientGameState,
+  type UnitId,
 } from "@mage-knight/shared";
 import {
   extractLevelUpAAOptions,
   extractRewardSelectionActions,
   extractSiteActions,
 } from "../../rust/legalActionUtils";
-import type { LegalAction } from "../../rust/types";
+import type { ClientGameState, LegalAction } from "../../rust/types";
 
 // ============================================
 // Types
@@ -104,7 +104,7 @@ export function buildOfferPaneCards(
 
   if (pane === OFFER_PANE_UNITS) {
     const unitCards: OfferCardData[] = state.offers.units.map((unitId, offerIndex) => {
-      const unit = UNITS[unitId];
+      const unit = UNITS[unitId as UnitId];
       const isElite = unit?.type === UNIT_TYPE_ELITE;
 
       const unitRewardOpt =
@@ -138,48 +138,14 @@ export function buildOfferPaneCards(
     });
 
     // Monastery AAs sit in the unit offer per game rules.
-    // Derive from state.offers.monasteryAdvancedActions when present, and always
-    // surface any purchasable LearnAdvancedAction entries from legalActions.
-    const stateMonasteryIds = state.offers.monasteryAdvancedActions ?? [];
-    const monasteryCards: OfferCardData[] = [];
-    const matchedLearnIndices = new Set<number>();
-
-    stateMonasteryIds.forEach((aaId, offerIndex) => {
-      const learnOpt =
-        siteInfo.learnAAActions.find(
-          (a) => a.offerIndex === offerIndex && a.cardId === aaId
-        ) ?? siteInfo.learnAAActions.find((a) => a.cardId === aaId);
-
-      if (learnOpt) {
-        matchedLearnIndices.add(learnOpt.offerIndex);
-        monasteryCards.push({
-          id: aaId,
-          canAcquire: true,
-          acquireLabel: `Buy (${MONASTERY_AA_COST})`,
-          onAcquire: () => sendAction(learnOpt.action),
-          cardType: "aa",
-        });
-      } else {
-        monasteryCards.push({
-          id: aaId,
-          canAcquire: false,
-          acquireLabel: "Monastery only",
-          cardType: "aa",
-        });
-      }
-    });
-
-    for (const learnOpt of siteInfo.learnAAActions) {
-      if (!matchedLearnIndices.has(learnOpt.offerIndex)) {
-        monasteryCards.push({
-          id: learnOpt.cardId,
-          canAcquire: true,
-          acquireLabel: `Buy (${MONASTERY_AA_COST})`,
-          onAcquire: () => sendAction(learnOpt.action),
-          cardType: "aa",
-        });
-      }
-    }
+    // Surface purchasable LearnAdvancedAction entries from legalActions.
+    const monasteryCards: OfferCardData[] = siteInfo.learnAAActions.map((learnOpt) => ({
+      id: learnOpt.cardId,
+      canAcquire: true,
+      acquireLabel: `Buy (${MONASTERY_AA_COST})`,
+      onAcquire: () => sendAction(learnOpt.action),
+      cardType: "aa",
+    }));
 
     return [...unitCards, ...monasteryCards];
   }

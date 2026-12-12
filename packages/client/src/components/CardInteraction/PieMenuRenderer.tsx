@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useCallback, useId, useState } from "react";
 import { Container, Graphics, Text, BlurFilter, Sprite, Texture } from "pixi.js";
-import type { CardId } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 import { UI_COLORS } from "./utils/colorHelpers";

@@ -11,9 +11,6 @@ import {
   UNIT_PEASANTS,
   UNIT_UTEM_CROSSBOWMEN,
   UNIT_UTEM_SWORDSMEN,
-  type ClientCombatState,
-  type ClientGameState,
-  type ClientPlayer,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
@@ -30,7 +27,12 @@ import {
   NOTIFICATION_TURN_CHANGE,
   deriveTurnNotification,
 } from "../src/contexts/TurnNotificationContext";
-import type { LegalAction } from "../src/rust/types";
+import type {
+  ClientCombatEnemy,
+  ClientCombatState,
+  ClientPlayer,
+  LegalAction,
+} from "../src/rust/types";
 import {
   createMinimalPlayer,
   createMinimalState,
@@ -118,13 +120,12 @@ describe("issue #1212 client runtime bug fixes", () => {
       SelectReward: { card_id: "ambush", reward_index: 0, unit_id: null },
     };
 
-    // Simulate Rust client state where monasteryAdvancedActions is omitted on state.offers
     const state = createMinimalState({
       offers: {
         units: [UNIT_PEASANTS],
-        advancedActions: ["ambush" as never, "swift_bolt" as never],
-        spells: ["fireball" as never, "snowstorm" as never],
-      } as unknown as ClientGameState["offers"],
+        advancedActions: ["ambush", "swift_bolt"],
+        spells: ["fireball", "snowstorm"],
+      },
     });
 
     const legalActions: LegalAction[] = [
@@ -173,18 +174,15 @@ describe("issue #1212 client runtime bug fixes", () => {
     const state = createMinimalState({
       offers: {
         units: [UNIT_PEASANTS],
-        advancedActions: ["ambush" as never, "swift_bolt" as never],
+        advancedActions: ["ambush", "swift_bolt"],
         spells: [],
-        commonSkills: [],
-        monasteryAdvancedActions: ["regeneration" as never],
       },
     });
 
     const unitCards = buildOfferPaneCards("units", state, [unitRewardAction], sendAction);
+    expect(unitCards).toHaveLength(1);
     expect(unitCards[0]?.canAcquire).toBe(true);
     expect(unitCards[0]?.acquireLabel).toBe("Select");
-    expect(unitCards[1]?.id).toBe("regeneration");
-    expect(unitCards[1]?.canAcquire).toBe(false);
     unitCards[0]?.onAcquire?.();
 
     const aaCards = buildOfferPaneCards(
@@ -292,21 +290,22 @@ describe("issue #1212 client runtime bug fixes", () => {
     });
 
     try {
-      const baseEnemy = {
+      const baseEnemy: ClientCombatEnemy = {
         instanceId: "enemy_0",
-        enemyId: "fire_mages" as never,
+        enemyId: "fire_mages",
         name: "Fire Mages",
-        color: "violet" as never,
+        color: "violet",
         attack: 5,
         attackElement: "fire",
         armor: 5,
+        effectiveArmor: 5,
         fame: 4,
         resistances: ["fire", "ice"],
         abilities: [],
         attacks: null,
         isBlocked: false,
         isDefeated: false,
-      } as unknown as ClientCombatState["enemies"][number];
+      };
 
       const combatUnfortified: ClientCombatState = {
         phase: COMBAT_PHASE_RANGED_SIEGE,

@@ -1,10 +1,14 @@
 import { useCallback, useMemo } from "react";
-import type { ClientGameState, ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { extractManaSearchOptions } from "../../rust/legalActionUtils";
-import { PENDING_KIND_MANA_SEARCH, type LegalAction } from "../../rust/types";
+import {
+  PENDING_KIND_MANA_SEARCH,
+  type ClientGameState,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../rust/types";
 
 const MAX_MANA_SEARCH_DICE = 2;
 

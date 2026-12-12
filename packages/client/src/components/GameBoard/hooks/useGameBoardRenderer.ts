@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject, RefObject } from "react";
 import type { Application, Container } from "pixi.js";
 import type {
-  ClientHexState,
-  ClientMapState,
-  ClientPlayer,
   HexCoord,
   TimeOfDay,
 } from "@mage-knight/shared";
 import { TIME_OF_DAY_NIGHT, hexKey, TILE_HEX_OFFSETS, HERO_NAMES } from "@mage-knight/shared";
+import type {
+  ClientHexState,
+  ClientMapState,
+  ClientPlayer,
+} from "../../../rust";
 import type { CinematicSequence } from "../../../contexts/CinematicContext";
 import type { AnimationEvent } from "../../../contexts/AnimationDispatcherContext";
 import type { PixelPosition, CameraState } from "../pixi/types";
@@ -36,7 +38,6 @@ import {
   renderStaticTileOutlines,
   renderEnemies,
   animateEnemyFlips,
-  renderRuinsTokens,
   renderShieldTokens,
   renderHeroIntoContainer,
   getOrCreateHeroContainer,
@@ -246,7 +247,7 @@ export function useGameBoardRenderer({
     backgroundRef.current.setNight(timeOfDay === TIME_OF_DAY_NIGHT);
   }, [isInitialized, timeOfDay, backgroundRef]);
 
-  // Map render effect: only re-runs when map structure, tiles, slots, enemies, or ruins actually change
+  // Map render effect: only re-runs when map structure, tiles, slots, enemies, or shields actually change
   useEffect(() => {
     const currentMap = latestMapRef.current;
     if (!isInitialized || !currentMap || !layersRef.current || !worldRef.current) return;
@@ -651,17 +652,6 @@ export function useGameBoardRenderer({
                   );
                   if (isCancelledOrReset()) return;
 
-                  // Render ruins tokens with drop animation (same timing as enemies)
-                  await renderRuinsTokens(
-                    layers,
-                    currentMap.hexes,
-                    animManager,
-                    particleManager,
-                    true,
-                    tileAnimationTime
-                  );
-                  if (isCancelledOrReset()) return;
-
                   // Render placed shield tokens on sites/cities and commit signatures only after layers render
                   renderAndCommitShields(
                     latestPlayersRef.current ?? [],
@@ -842,22 +832,10 @@ export function useGameBoardRenderer({
                 );
                 if (isCancelledOrReset()) return;
 
-                // Render ruins tokens with drop animation (same timing as enemies)
-                await renderRuinsTokens(
-                  layers,
-                  currentMap.hexes,
-                  animManager,
-                  particleManager,
-                  true,
-                  100
-                );
-                if (isCancelledOrReset()) return;
-
                 if (prevMapSignaturesRef.current) {
                   prevMapSignaturesRef.current = {
                     ...prevMapSignaturesRef.current,
                     enemies: currentSignatures.enemies,
-                    ruins: currentSignatures.ruins,
                   };
                 }
               } else {
@@ -928,13 +906,6 @@ export function useGameBoardRenderer({
                 );
               }, FLIP_DELAY_AFTER_MOVE);
             }
-
-            // Render ruins tokens too because renderEnemies clears layers.enemies
-            await renderRuinsTokens(layers, currentMap.hexes);
-            if (isCancelledOrReset()) return;
-          } else if (layerPlan.renderRuins) {
-            await renderRuinsTokens(layers, currentMap.hexes);
-            if (isCancelledOrReset()) return;
           }
         }
 

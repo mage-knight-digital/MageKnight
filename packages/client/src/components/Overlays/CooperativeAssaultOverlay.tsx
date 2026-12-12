@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   HERO_NAMES,
   hexKey,
-  type ClientPlayer,
   type HexCoord,
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
@@ -15,8 +14,9 @@ import {
 } from "../../rust/legalActionUtils";
 import {
   SESSION_MODE_REPLAY,
+  type ClientGameState,
+  type ClientPlayer,
   type LegalAction,
-  type RustClientGameState,
 } from "../../rust/types";
 import { formatCityName } from "../../utils/formatCityName";
 import "./CooperativeAssaultOverlay.css";
@@ -120,10 +120,10 @@ function buildParticipants(
 
 /**
  * Derive the cooperative assault UI model strictly from the authoritative
- * `RustClientGameState`, displayed `player`, and exact server `legalActions`.
+ * `ClientGameState`, displayed `player`, and exact server `legalActions`.
  */
 export function buildCooperativeAssaultModel(
-  state: RustClientGameState | null,
+  state: ClientGameState | null,
   player: ClientPlayer | null,
   legalActions: readonly LegalAction[],
 ): CooperativeAssaultViewModel {

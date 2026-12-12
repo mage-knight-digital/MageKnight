@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, useId, useCallback, useState } from "react";
 import { Container, Graphics, Sprite, Texture, Assets } from "pixi.js";
-import type { ClientCombatEnemy } from "@mage-knight/shared";
+import type { ClientCombatEnemy } from "../../rust";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";

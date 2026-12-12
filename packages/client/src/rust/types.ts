@@ -1,16 +1,4 @@
-import type {
-  ClientGameState as LegacyClientGameState,
-  ClientPendingInfo as LegacyClientPendingInfo,
-} from "@mage-knight/shared";
-import type {
-  ClientCooperativeAssaultProposal,
-  ClientCooperativeDistributionEntry,
-  ClientGameState,
-  ClientPendingInfo,
-  ClientPlayer,
-  ClientPlayerUnit,
-  LegalAction,
-} from "./generated";
+import type { LegalAction } from "./generated";
 
 /**
  * Wire protocol types for the Rust `mk-server` WebSocket and HTTP APIs.
@@ -28,15 +16,24 @@ import type {
 // =============================================================================
 
 export type {
+  AchievementCategory,
+  CardId,
+  ClientCombatEnemy,
+  ClientCombatState,
   ClientCooperativeAssaultProposal,
   ClientCooperativeDistributionEntry,
+  ClientEnemyAttack,
   ClientGameState,
-  ClientPlayer,
-};
-
-export type {
-  AchievementCategory,
+  ClientHexEnemy,
+  ClientHexState,
+  ClientMapState,
   ClientMessage,
+  ClientPendingInfo,
+  ClientPlayer,
+  ClientPlayerUnit,
+  ClientSite,
+  ClientTilePlacement,
+  ClientTileSlot,
   CreateGameRequest,
   FinalScoreResult,
   GameEvent,
@@ -52,35 +49,12 @@ export type {
   RoomStateResponse,
   ScoringModuleType,
   ServerMessage,
+  SiteType,
   SkillId,
+  TacticId,
+  TileId,
+  UnitId,
 } from "./generated";
-
-// =============================================================================
-// Legacy shared-type extensions derived from generated wire types (until #1326)
-// =============================================================================
-
-export type RustClientGameState = LegacyClientGameState &
-  Partial<
-    Pick<
-      ClientGameState,
-      | "viewerPlayerId"
-      | "pendingCooperativeAssault"
-      | "gameEnded"
-      | "winningPlayerId"
-      | "finalScoreResult"
-    >
-  >;
-
-export type RustClientUnitFields = Partial<
-  Pick<ClientPlayerUnit, "level" | "woundCount">
->;
-
-export type RustClientPlayerFields = Partial<
-  Pick<ClientPlayer, "handCount" | "isInteracting" | "reputationBonusAppliedThisTurn">
->;
-
-export type RustClientPendingInfo = LegacyClientPendingInfo &
-  Partial<Pick<ClientPendingInfo, "skillIds" | "phase">>;
 
 // =============================================================================
 // Runtime protocol constants (erased from TypeScript types)

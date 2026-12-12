@@ -5,12 +5,14 @@
  * on conquered cities) — the client never recomputes leader tie-breaks.
  */
 
-import type { ClientPlayer, ClientSite } from "@mage-knight/shared";
+import type { ClientPlayer, ClientSite } from "../rust";
 import { getHeroDisplayName, HERO_COLOR_PALETTE } from "../components/Setup/heroMeta";
 
 const SITE_TYPE_CITY = "city";
 
-export type ShieldSiteSummaryInput = Pick<ClientSite, "siteType" | "isConquered" | "owner">;
+export type ShieldSiteSummaryInput = Pick<ClientSite, "isConquered" | "owner"> & {
+  readonly siteType: string;
+};
 
 export interface ShieldAppearance {
   readonly displayName: string;

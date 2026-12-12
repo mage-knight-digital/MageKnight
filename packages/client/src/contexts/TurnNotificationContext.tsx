@@ -17,13 +17,13 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import type { ClientGameState } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
 import {
   RUST_EVENT_GAME_STARTED,
   RUST_EVENT_ROUND_ENDED,
   RUST_EVENT_TURN_ENDED,
   RUST_EVENT_TURN_STARTED,
+  type ClientGameState,
 } from "../rust";
 import "./TurnNotificationToast.css";
 

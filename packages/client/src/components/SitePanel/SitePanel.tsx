@@ -8,8 +8,8 @@
  */
 
 import { useEffect, useState } from "react";
-import type { SiteOptions, TimeOfDay, ClientHexEnemy, EnemyAbilityType, UnitId } from "@mage-knight/shared";
-import type { ClientHexState, ClientSite, RecruitSite } from "@mage-knight/shared";
+import type { SiteOptions, TimeOfDay, EnemyAbilityType, UnitId, RecruitSite } from "@mage-knight/shared";
+import type { ClientHexEnemy, ClientHexState, ClientSite } from "../../rust";
 import {
   TIME_OF_DAY_NIGHT,
   ENEMIES,
@@ -56,11 +56,11 @@ function getRecruitSiteFromType(siteType: string): RecruitSite | null {
  * Get units from the offer that can be recruited at the given site
  */
 function getUnitsRecruitableAtSite(
-  unitOffer: readonly UnitId[],
+  unitOffer: readonly string[],
   recruitSite: RecruitSite
 ): Array<{ id: UnitId; name: string }> {
   return unitOffer
-    .map((unitId) => UNITS[unitId])
+    .map((unitId) => UNITS[unitId as UnitId])
     .filter((unit) => unit && canRecruitAt(unit, recruitSite))
     .map((unit) => ({ id: unit.id, name: unit.name }));
 }
@@ -444,7 +444,7 @@ function computeSiteInfo(
     isConquered: site.isConquered,
     timeOfDay,
     hasUnrevealedEnemies,
-    mineColor: site.mineColor as "white" | "green" | "red" | "blue" | undefined,
+    mineColor: site.mineColor ?? undefined,
   });
   if (sharedInfo) {
     return sharedInfo;
@@ -592,7 +592,10 @@ export interface SitePanelProps {
 }
 
 // Helper to format site name from type when siteOptions not available
-function formatSiteName(siteType: string, site?: { cityColor?: string; mineColor?: string } | null): string {
+function formatSiteName(
+  siteType: string,
+  site?: { cityColor?: string | null; mineColor?: string | null } | null
+): string {
   // Handle special cases with colors
   if (siteType === "city" && site?.cityColor) {
     return formatCityName(site.cityColor);
@@ -613,7 +616,7 @@ function capitalize(str: string): string {
 
 // Map site type string to SiteIconType for sprite rendering
 // Cities use color-specific sprites
-function getSiteIconType(siteType: string, cityColor?: string): SiteIconType | null {
+function getSiteIconType(siteType: string, cityColor?: string | null): SiteIconType | null {
   switch (siteType) {
     case "dungeon": return "dungeon";
     case "tomb": return "tomb";
@@ -720,7 +723,7 @@ export function SitePanel({
       isConquered: site.isConquered,
       timeOfDay,
       hasUnrevealedEnemies: hex?.enemies?.some(e => !e.isRevealed) ?? false,
-      mineColor: site.mineColor as "white" | "green" | "red" | "blue" | undefined,
+      mineColor: site.mineColor ?? undefined,
     })
     : null;
   const panelSections = computedInfo?.sections ?? sharedPanelInfo?.sections ?? null;

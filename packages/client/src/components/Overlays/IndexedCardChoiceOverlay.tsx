@@ -1,7 +1,6 @@
-import type { ClientPlayer } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
-import type { LegalAction, RustClientPendingInfo, SkillId } from "../../rust/types";
+import type { ClientPlayer, LegalAction, SkillId } from "../../rust/types";
 import { skillImagePath } from "../../utils/skillImagePath";
 
 export interface IndexedCardChoiceItem {
@@ -49,7 +48,7 @@ export function buildIndexedCardChoiceModel(
   legalActions: LegalAction[],
   config: IndexedCardChoiceConfig = {},
 ): IndexedCardChoiceViewModel {
-  const pending = player?.pending as RustClientPendingInfo | null | undefined;
+  const pending = player?.pending;
   const isActive = pending?.kind === expectedKind && options.length > 0;
   if (!isActive || !pending) {
     return inactiveModel(defaultTitle);
@@ -64,7 +63,7 @@ export function buildIndexedCardChoiceModel(
   }
 
   const idSource = config.idSource ?? "card_or_hand";
-  const hand = Array.isArray(player?.hand) ? player.hand : [];
+  const hand = player?.hand ?? [];
   const cardIds = pending.cardIds ?? [];
   const skillIds = pending.skillIds ?? [];
 
