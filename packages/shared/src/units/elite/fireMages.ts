@@ -30,7 +30,7 @@ export const FIRE_MAGES: UnitDefinition = {
   type: UNIT_TYPE_ELITE,
   level: 3,
   influence: 9,
-  armor: 3,
+  armor: 4,
   resistances: [RESIST_FIRE],
   recruitSites: [RECRUIT_SITE_MAGE_TOWER, RECRUIT_SITE_MONASTERY],
   abilities: [
