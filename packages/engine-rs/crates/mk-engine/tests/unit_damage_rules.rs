@@ -732,23 +732,39 @@ fn cold_fire_dual_resistance_matrix() {
     // Fire Mages + granted Ice resistance DOES resist Cold Fire:
     // - 3 ColdFire -> 0 wounds, 0 left; 6 ColdFire -> wounded, 6 absorbed, 0 left.
 
-    let cases: &[(&str, &str, Option<ResistanceElement>, bool, u32, bool)] = &[
-        // (unit_id, enemy_id, granted_res, expect_wounded, expect_absorbed, expect_complete)
-        (UNIT_ALTEM_MAGES, ENEMY_CORRUPTED_PRIESTS, None, false, 4, true),
-        (UNIT_ALTEM_MAGES, ENEMY_HIGH_DRAGON, None, true, 10, false),
-        (UNIT_SORCERERS, ENEMY_CORRUPTED_PRIESTS, None, false, 4, true),
-        (UNIT_SORCERERS, ENEMY_LIGHTNING_DRAGON, None, true, 6, true),
-        (UNIT_DELPHANA_MASTERS, ENEMY_AIR_ELEMENTAL, None, false, 3, true),
-        (UNIT_DELPHANA_MASTERS, ENEMY_LIGHTNING_DRAGON, None, true, 6, true),
-        (UNIT_FIRE_MAGES, ENEMY_AIR_ELEMENTAL, None, true, 3, true),
-        (UNIT_FIRE_MAGES, ENEMY_LIGHTNING_DRAGON, None, true, 3, false),
-        (UNIT_ICE_MAGES, ENEMY_CORRUPTED_PRIESTS, None, true, 4, true),
-        (UNIT_ICE_MAGES, ENEMY_LIGHTNING_DRAGON, None, true, 4, false),
-        (UNIT_FIRE_MAGES, ENEMY_AIR_ELEMENTAL, Some(ResistanceElement::Ice), false, 3, true),
-        (UNIT_FIRE_MAGES, ENEMY_LIGHTNING_DRAGON, Some(ResistanceElement::Ice), true, 6, true),
+    struct ColdFireCase {
+        unit_id: &'static str,
+        enemy_id: &'static str,
+        granted: Option<ResistanceElement>,
+        expect_wounded: bool,
+        expect_absorbed: u32,
+        expect_complete: bool,
+    }
+
+    let cases = [
+        ColdFireCase { unit_id: UNIT_ALTEM_MAGES, enemy_id: ENEMY_CORRUPTED_PRIESTS, granted: None, expect_wounded: false, expect_absorbed: 4, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_ALTEM_MAGES, enemy_id: ENEMY_HIGH_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 10, expect_complete: false },
+        ColdFireCase { unit_id: UNIT_SORCERERS, enemy_id: ENEMY_CORRUPTED_PRIESTS, granted: None, expect_wounded: false, expect_absorbed: 4, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_SORCERERS, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 6, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_DELPHANA_MASTERS, enemy_id: ENEMY_AIR_ELEMENTAL, granted: None, expect_wounded: false, expect_absorbed: 3, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_DELPHANA_MASTERS, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 6, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_AIR_ELEMENTAL, granted: None, expect_wounded: true, expect_absorbed: 3, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 3, expect_complete: false },
+        ColdFireCase { unit_id: UNIT_ICE_MAGES, enemy_id: ENEMY_CORRUPTED_PRIESTS, granted: None, expect_wounded: true, expect_absorbed: 4, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_ICE_MAGES, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: None, expect_wounded: true, expect_absorbed: 4, expect_complete: false },
+        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_AIR_ELEMENTAL, granted: Some(ResistanceElement::Ice), expect_wounded: false, expect_absorbed: 3, expect_complete: true },
+        ColdFireCase { unit_id: UNIT_FIRE_MAGES, enemy_id: ENEMY_LIGHTNING_DRAGON, granted: Some(ResistanceElement::Ice), expect_wounded: true, expect_absorbed: 6, expect_complete: true },
     ];
 
-    for &(unit_id, enemy_id, granted, expect_wounded, expect_absorbed, expect_complete) in cases {
+    for ColdFireCase {
+        unit_id,
+        enemy_id,
+        granted,
+        expect_wounded,
+        expect_absorbed,
+        expect_complete,
+    } in cases
+    {
         let (mut state, mut undo) = setup_assign_damage_combat(&[enemy_id]);
         push_unit(&mut state, UNIT_0, unit_id);
         if let Some(res_elem) = granted {
