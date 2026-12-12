@@ -3,8 +3,9 @@
 use mk_data::cards::{
     BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_WOUND,
 };
-use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
+use mk_data::enemy_piles::{enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
 use mk_data::offers::take_from_offer;
+use mk_data::pile_helpers::TokenPileStore;
 use mk_data::sites::BURN_MONASTERY_REP_PENALTY;
 use mk_types::enums::*;
 use arrayvec::ArrayVec;
@@ -110,7 +111,9 @@ pub(super) fn apply_enter_site(
             // Draw one enemy per color from the token definition
             let mut drawn = Vec::new();
             for &color in enemy_token.enemy_colors {
-                let token = draw_enemy_token(&mut state.enemy_tokens, color, &mut state.rng)
+                let token = state
+                    .enemy_tokens
+                    .draw_token(color, &mut state.rng)
                     .ok_or_else(|| {
                         ApplyError::InternalError(format!(
                             "EnterSite: no {:?} enemy tokens available for ruins",
@@ -173,7 +176,9 @@ pub(super) fn apply_enter_site(
 
         let mut drawn = Vec::new();
         for _ in 0..config.count {
-            let token = draw_enemy_token(&mut state.enemy_tokens, config.color, &mut state.rng)
+            let token = state
+                .enemy_tokens
+                .draw_token(config.color, &mut state.rng)
                 .ok_or_else(|| {
                     ApplyError::InternalError("EnterSite: no enemy tokens available".into())
                 })?;
@@ -210,7 +215,7 @@ pub(super) fn apply_enter_site(
         for mut enemy in existing {
             if enemy.token_id.as_str() == SUBSTITUTE_BROWN_TOKEN_ID {
                 if let Some(drawn_token) =
-                    draw_enemy_token(&mut state.enemy_tokens, EnemyColor::Brown, &mut state.rng)
+                    state.enemy_tokens.draw_token(EnemyColor::Brown, &mut state.rng)
                 {
                     enemy.token_id = drawn_token;
                     enemy.is_revealed = true;
@@ -247,9 +252,10 @@ pub(super) fn apply_enter_site(
 
             let mut drawn = Vec::new();
             for _ in 0..config.count {
-                let token =
-                    draw_enemy_token(&mut state.enemy_tokens, config.color, &mut state.rng)
-                        .ok_or_else(|| {
+                let token = state
+                    .enemy_tokens
+                    .draw_token(config.color, &mut state.rng)
+                    .ok_or_else(|| {
                             ApplyError::InternalError(
                                 "EnterSite: no enemy tokens available".into(),
                             )
@@ -625,12 +631,10 @@ pub(super) fn apply_burn_monastery(
         .max(-7) as i8;
 
     // Draw 1 violet enemy token
-    let token = draw_enemy_token(
-        &mut state.enemy_tokens,
-        EnemyColor::Violet,
-        &mut state.rng,
-    )
-    .ok_or_else(|| ApplyError::InternalError("BurnMonastery: no violet tokens".into()))?;
+    let token = state
+        .enemy_tokens
+        .draw_token(EnemyColor::Violet, &mut state.rng)
+        .ok_or_else(|| ApplyError::InternalError("BurnMonastery: no violet tokens".into()))?;
 
     // Place token onto hex
     let hex_key = player_pos.key();

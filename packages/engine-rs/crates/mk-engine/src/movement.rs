@@ -12,9 +12,10 @@ use arrayvec::ArrayVec;
 use mk_data::city_garrison::get_city_garrison;
 use mk_data::enemies::get_enemy;
 use mk_data::enemy_piles::{
-    draw_enemy_token, enemy_id_from_token, is_site_enemy_revealed, rampaging_enemy_color,
-    site_defender_config, SUBSTITUTE_BROWN_TOKEN_ID,
+    enemy_id_from_token, is_site_enemy_revealed, rampaging_enemy_color, site_defender_config,
+    SUBSTITUTE_BROWN_TOKEN_ID,
 };
+use mk_data::pile_helpers::TokenPileStore;
 use mk_data::sites::get_site_properties;
 use mk_data::tiles::{get_tile_hexes, is_core_tile};
 use mk_types::enums::*;
@@ -657,8 +658,9 @@ fn draw_city_defenders(
 
     let mut drawn: Vec<HexEnemy> = Vec::new();
     for &enemy_color in garrison {
-        if let Some(token_id) =
-            draw_enemy_token(&mut state.enemy_tokens, enemy_color, &mut state.rng)
+        if let Some(token_id) = state
+            .enemy_tokens
+            .draw_token(enemy_color, &mut state.rng)
         {
             drawn.push(HexEnemy {
                 token_id,
@@ -872,7 +874,7 @@ pub fn execute_move(
         // Other-player keep assault: draw a grey enemy as garrison
         if info.is_other_player_keep {
             // Draw a random grey enemy token as garrison
-            if let Some(token_id) = draw_enemy_token(&mut state.enemy_tokens, EnemyColor::Gray, &mut state.rng) {
+            if let Some(token_id) = state.enemy_tokens.draw_token(EnemyColor::Gray, &mut state.rng) {
                 if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
                     hex.enemies.push(HexEnemy {
                         token_id,
@@ -1131,11 +1133,7 @@ pub(crate) fn draw_enemies_on_tile(
         // 1. Draw for rampaging enemy types
         for &ramp_type in tile_hex.rampaging {
             let color = rampaging_enemy_color(ramp_type);
-            if let Some(token_id) = draw_enemy_token(
-                &mut state.enemy_tokens,
-                color,
-                &mut state.rng,
-            ) {
+            if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
                 drawn.push(HexEnemy {
                     token_id,
                     color,
@@ -1153,7 +1151,7 @@ pub(crate) fn draw_enemies_on_tile(
                     EnemyColor::Green
                 };
                 if let Some(token_id) =
-                    draw_enemy_token(&mut state.enemy_tokens, primary_color, &mut state.rng)
+                    state.enemy_tokens.draw_token(primary_color, &mut state.rng)
                 {
                     drawn.push(HexEnemy {
                         token_id,
@@ -1161,12 +1159,10 @@ pub(crate) fn draw_enemies_on_tile(
                         is_revealed: true,
                     });
                 }
-                let brown_token_id = draw_enemy_token(
-                    &mut state.enemy_tokens,
-                    EnemyColor::Brown,
-                    &mut state.rng,
-                )
-                .unwrap_or_else(|| EnemyTokenId::from(SUBSTITUTE_BROWN_TOKEN_ID));
+                let brown_token_id = state
+                    .enemy_tokens
+                    .draw_token(EnemyColor::Brown, &mut state.rng)
+                    .unwrap_or_else(|| EnemyTokenId::from(SUBSTITUTE_BROWN_TOKEN_ID));
                 drawn.push(HexEnemy {
                     token_id: brown_token_id,
                     color: EnemyColor::Brown,
@@ -1175,11 +1171,9 @@ pub(crate) fn draw_enemies_on_tile(
             } else if let Some(config) = site_defender_config(site_type) {
                 let is_revealed = is_site_enemy_revealed(site_type);
                 for _ in 0..config.count {
-                    if let Some(token_id) = draw_enemy_token(
-                        &mut state.enemy_tokens,
-                        config.color,
-                        &mut state.rng,
-                    ) {
+                    if let Some(token_id) =
+                        state.enemy_tokens.draw_token(config.color, &mut state.rng)
+                    {
                         drawn.push(HexEnemy {
                             token_id,
                             color: config.color,
@@ -1201,7 +1195,6 @@ pub(crate) fn draw_enemies_on_tile(
     }
 }
 
-use mk_data::pile_helpers::TokenPileStore;
 
 /// Draw ruins tokens onto Ancient Ruins hexes of a newly placed tile.
 ///

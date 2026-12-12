@@ -84,22 +84,6 @@ pub fn enemy_id_from_token(token_id: &EnemyTokenId) -> String {
 }
 
 // =============================================================================
-// Drawing
-// =============================================================================
-
-/// Draw a token from a color's draw pile.
-///
-/// If the draw pile is empty, reshuffles the discard pile into draw.
-/// Returns `None` if both piles are empty.
-pub fn draw_enemy_token(
-    piles: &mut EnemyTokenPiles,
-    color: EnemyColor,
-    rng: &mut RngState,
-) -> Option<EnemyTokenId> {
-    piles.draw_token(color, rng)
-}
-
-// =============================================================================
 // Site/Rampaging mapping
 // =============================================================================
 
@@ -164,11 +148,6 @@ pub fn get_draw_pile(piles: &EnemyTokenPiles, color: EnemyColor) -> &[EnemyToken
     }
 }
 
-/// Discard an enemy token to its color's discard pile.
-pub fn discard_enemy_token(piles: &mut EnemyTokenPiles, token_id: &EnemyTokenId, color: EnemyColor) {
-    piles.discard_token(color, token_id);
-}
-
 // =============================================================================
 // Tests
 // =============================================================================
@@ -226,45 +205,45 @@ mod tests {
     }
 
     #[test]
-    fn draw_enemy_token_basic() {
+    fn enemy_pile_draw_basic() {
         let mut rng = RngState::new(42);
         let mut piles = create_enemy_token_piles(&mut rng);
-        let token = draw_enemy_token(&mut piles, EnemyColor::Green, &mut rng);
+        let token = piles.draw_token(EnemyColor::Green, &mut rng);
         assert!(token.is_some());
         assert_eq!(piles.green_draw.len(), 39);
     }
 
     #[test]
-    fn draw_enemy_token_exhausts_pile() {
+    fn enemy_pile_draw_exhausts_pile() {
         let mut rng = RngState::new(42);
         let mut piles = create_enemy_token_piles(&mut rng);
         // Draw all green tokens
         for _ in 0..40 {
-            let token = draw_enemy_token(&mut piles, EnemyColor::Green, &mut rng);
+            let token = piles.draw_token(EnemyColor::Green, &mut rng);
             assert!(token.is_some());
         }
         // Next draw should return None (empty draw + empty discard)
-        let token = draw_enemy_token(&mut piles, EnemyColor::Green, &mut rng);
+        let token = piles.draw_token(EnemyColor::Green, &mut rng);
         assert!(token.is_none());
     }
 
     #[test]
-    fn draw_enemy_token_reshuffles_discard() {
+    fn enemy_pile_draw_reshuffles_discard() {
         let mut rng = RngState::new(42);
         let mut piles = create_enemy_token_piles(&mut rng);
         // Draw one token
-        let token = draw_enemy_token(&mut piles, EnemyColor::Green, &mut rng).unwrap();
+        let token = piles.draw_token(EnemyColor::Green, &mut rng).unwrap();
         // Put it in discard
-        piles.green_discard.push(token.clone());
+        piles.discard_token(EnemyColor::Green, &token);
         // Draw all remaining
         for _ in 0..39 {
-            draw_enemy_token(&mut piles, EnemyColor::Green, &mut rng).unwrap();
+            piles.draw_token(EnemyColor::Green, &mut rng).unwrap();
         }
         // Draw pile now empty, discard has 1 token
         assert!(piles.green_draw.is_empty());
         assert_eq!(piles.green_discard.len(), 1);
         // Next draw should reshuffle and return the discarded token
-        let reshuffled = draw_enemy_token(&mut piles, EnemyColor::Green, &mut rng);
+        let reshuffled = piles.draw_token(EnemyColor::Green, &mut rng);
         assert!(reshuffled.is_some());
         assert_eq!(reshuffled.unwrap(), token);
     }

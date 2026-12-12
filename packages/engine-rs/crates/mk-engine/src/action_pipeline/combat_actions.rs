@@ -2,7 +2,8 @@
 
 use mk_data::cards::{CARD_SHIELD_BASH, CARD_WOUND};
 use mk_data::enemies::{attack_count, get_enemy};
-use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
+use mk_data::enemy_piles::enemy_id_from_token;
+use mk_data::pile_helpers::TokenPileStore;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId};
@@ -528,7 +529,7 @@ pub(super) fn apply_spend_move_on_cumbersome(
 ///
 /// For enemies with per-attack Summon (like Dragon Summoner), each Summon attack
 /// triggers a separate draw.
-/// Returns `Ok(true)` iff at least one call to `draw_enemy_token` drew a token
+/// Returns `Ok(true)` iff at least one call to `TokenPileStore::draw_token` drew a token
 /// (revealing hidden information / potentially reshuffling the discard pile via RNG).
 pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError> {
     let combat = state
@@ -643,8 +644,9 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
         let mut any_summoned = false;
 
         for _ in 0..request.count {
-            let token =
-                draw_enemy_token(&mut state.enemy_tokens, request.color, &mut state.rng);
+            let token = state
+                .enemy_tokens
+                .draw_token(request.color, &mut state.rng);
 
             let token_id = match token {
                 Some(t) => {
@@ -1004,7 +1006,7 @@ pub(super) fn apply_end_combat_phase(
             }
 
             for (token_id, color) in &discarded_summons {
-                mk_data::enemy_piles::discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
+                state.enemy_tokens.discard_token(*color, token_id);
             }
 
             // Dueling: grant Attack 1 Physical at Block→Attack transition
