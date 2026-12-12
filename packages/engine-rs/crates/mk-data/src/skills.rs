@@ -6,8 +6,7 @@
 
 use mk_types::effect::{CardEffect, EffectCondition, ScalingFactor, UnitFilter};
 use mk_types::enums::{
-    BasicManaColor, CombatPhase, CombatType, Element, Hero, ManaColor, Terrain, TimeOfDay,
-    UnitState,
+    BasicManaColor, CombatPhase, CombatType, Element, Hero, ManaColor, Terrain, UnitState,
 };
 use mk_types::modifier::{
     CombatValueType, LeadershipBonusType, ModifierDuration, ModifierEffect, ModifierScope,
@@ -1404,7 +1403,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
 
     let mut desc = get_skill(id)
         .and_then(|def| def.effect)
-        .and_then(|effect| describe_skill_effect(&effect))?;
+        .and_then(|effect| effect.describe())?;
 
     // Engine-level skill nuances not encoded in `CardEffect`.
     if id == SKILL_KRANG_BATTLE_FRENZY {
@@ -1415,7 +1414,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
 
     let passives: Vec<String> = get_passive_modifiers(id)
         .iter()
-        .filter_map(describe_skill_modifier)
+        .filter_map(ModifierEffect::describe)
         .collect();
     if !passives.is_empty() {
         desc.push_str(" (passive: ");
@@ -1424,183 +1423,6 @@ pub fn get_skill_description(id: &str) -> Option<String> {
     }
 
     Some(desc)
-}
-
-fn describe_skill_modifier(effect: &ModifierEffect) -> Option<String> {
-    match effect {
-        ModifierEffect::HeroDamageReduction { amount, elements } => {
-            let elems: Vec<&str> = elements.iter().map(|e| e.label()).collect();
-            Some(format!(
-                "Reduce next matching {} hit assigned to hero by {amount}",
-                elems.join("/")
-            ))
-        }
-        ModifierEffect::TerrainCost {
-            terrain: TerrainOrAll::All,
-            replace_cost: Some(cost),
-            ..
-        } => Some(format!("All terrain cost {cost}")),
-        ModifierEffect::ExploreCostReduction { amount } => Some(format!("Explore cost -{amount}")),
-        ModifierEffect::RuleOverride {
-            rule: RuleOverride::GarrisonRevealDistance2,
-        } => Some("Moving reveals newly in-range garrisons at distance 2".to_string()),
-        _ => None,
-    }
-}
-
-/// Thin skill-scoped extension over `CardEffect::describe()`.
-///
-/// `CardEffect::describe()` in `mk-types` is shared with card/unit choice labels
-/// and `public_choice_event.rs` privacy invariants, so we keep it untouched and
-/// only handle the branches it drops or renders generically for skill logs
-/// (`Conditional`, `Scaling`, `SelectCombatEnemy`, `DiscardCost { wounds_only }`,
-/// and four skill-only `ApplyModifier` variants). Everything else delegates
-/// directly to `CardEffect::describe()`.
-fn describe_skill_effect(effect: &CardEffect) -> Option<String> {
-    match effect {
-        CardEffect::Compound { effects } => {
-            let parts: Vec<String> = effects
-                .iter()
-                .filter_map(|child| {
-                    let text = describe_skill_effect(child)?;
-                    if matches!(child, CardEffect::Choice { options } if options.len() > 1) {
-                        Some(format!("({text})"))
-                    } else {
-                        Some(text)
-                    }
-                })
-                .collect();
-            if parts.is_empty() {
-                None
-            } else {
-                Some(parts.join(", "))
-            }
-        }
-        CardEffect::Choice { options } => {
-            let parts: Vec<String> = options.iter().filter_map(describe_skill_effect).collect();
-            if parts.is_empty() {
-                None
-            } else {
-                Some(parts.join(" OR "))
-            }
-        }
-        CardEffect::Conditional {
-            condition,
-            then_effect,
-            else_effect,
-        } => {
-            let then_desc = describe_skill_effect(then_effect)?;
-            let else_desc = else_effect.as_deref().and_then(describe_skill_effect);
-            match condition {
-                EffectCondition::IsNightOrUnderground => Some(match else_desc {
-                    Some(day) => format!("{day} (Day) or {then_desc} (Night/Underground)"),
-                    None => format!("{then_desc} (Night/Underground)"),
-                }),
-                EffectCondition::TimeOfDay { time } => {
-                    let (primary, other) = match time {
-                        TimeOfDay::Day => ("Day", "Night"),
-                        TimeOfDay::Night => ("Night", "Day"),
-                    };
-                    Some(match else_desc {
-                        Some(alt) => format!("{then_desc} ({primary}) or {alt} ({other})"),
-                        None => format!("{then_desc} ({primary})"),
-                    })
-                }
-                EffectCondition::LowestFame => Some(format!("{then_desc} if lowest Fame")),
-                EffectCondition::NoUnitRecruitedThisTurn => Some(match else_desc {
-                    Some(alt) => format!("{then_desc} (if no unit recruited this turn) or {alt}"),
-                    None => format!("{then_desc} (if no unit recruited this turn)"),
-                }),
-                EffectCondition::InPhase { phases } => {
-                    if phases.as_slice() == [CombatPhase::Attack] {
-                        Some(match else_desc {
-                            Some(alt) => {
-                                format!("{alt} (Ranged/Siege phase) or {then_desc} (Attack phase)")
-                            }
-                            None => format!("{then_desc} (Attack phase)"),
-                        })
-                    } else {
-                        effect.describe()
-                    }
-                }
-                EffectCondition::AtMagicalGlade => Some(match else_desc {
-                    Some(alt) => format!("{then_desc} (Magical Glade) or {alt}"),
-                    None => format!("{then_desc} (Magical Glade)"),
-                }),
-                EffectCondition::AtFortifiedSite => Some(match else_desc {
-                    Some(alt) => format!("{then_desc} (fortified site) or {alt}"),
-                    None => format!("{then_desc} (fortified site)"),
-                }),
-                _ => effect.describe(),
-            }
-        }
-        CardEffect::Scaling {
-            factor,
-            base_effect,
-            bonus_per_count,
-            maximum,
-        } => {
-            let per = bonus_per_count.unwrap_or(1);
-            let stat = match base_effect.as_ref() {
-                CardEffect::GainMove { .. } => "Move",
-                CardEffect::GainInfluence { .. } => "Influence",
-                _ => return base_effect.describe(),
-            };
-            let factor_desc = match factor {
-                ScalingFactor::PerCrystalColor => "crystal color".to_string(),
-                ScalingFactor::PerUnit { filter } => match filter {
-                    Some(UnitFilter {
-                        wounded: Some(false),
-                        state: Some(UnitState::Ready),
-                        ..
-                    }) => "Ready unwounded unit".to_string(),
-                    _ => "unit".to_string(),
-                },
-                _ => return base_effect.describe(),
-            };
-            Some(match maximum {
-                Some(max) => format!("{stat} {per} per {factor_desc} (max {max})"),
-                None => format!("{stat} {per} per {factor_desc}"),
-            })
-        }
-        CardEffect::SelectCombatEnemy { template } => {
-            let mut parts = Vec::new();
-            if template.attack_change != 0 {
-                let sign = if template.attack_change > 0 { "+" } else { "" };
-                parts.push(format!("Enemy Attack {sign}{}", template.attack_change));
-            }
-            if template.armor_change != 0 {
-                let per_res = if template.armor_per_resistance {
-                    " per resistance"
-                } else {
-                    ""
-                };
-                let mut qualifiers = vec![format!("min {}", template.armor_minimum)];
-                if template.exclude_arcane_immune {
-                    qualifiers.push("not Arcane Immune".to_string());
-                }
-                parts.push(format!(
-                    "Enemy Armor {}{per_res} ({})",
-                    template.armor_change,
-                    qualifiers.join(", ")
-                ));
-            }
-            if parts.is_empty() {
-                effect.describe()
-            } else {
-                Some(parts.join(", "))
-            }
-        }
-        CardEffect::DiscardCost {
-            wounds_only: true,
-            then_effect,
-            ..
-        } => describe_skill_effect(then_effect).map(|d| format!("Discard Wound → {d}")),
-        CardEffect::ApplyModifier {
-            effect: mod_effect, ..
-        } => describe_skill_modifier(mod_effect).or_else(|| effect.describe()),
-        _ => effect.describe(),
-    }
 }
 
 /// Helper to create a stub skill definition (effect not yet implemented).
