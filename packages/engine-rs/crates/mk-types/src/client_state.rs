@@ -45,6 +45,10 @@ pub struct ClientGameState {
     pub wound_pile_count: Option<u32>,
     pub scenario_end_triggered: bool,
     pub game_ended: bool,
+    pub winning_player_id: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub final_score_result: Option<crate::scoring::FinalScoreResult>,
     pub total_rounds: u32,
     pub dummy_player: Option<ClientDummyPlayer>,
 }

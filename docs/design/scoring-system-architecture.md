@@ -425,8 +425,8 @@ packages/
 
 1. **ScenarioConfig Extension**: Add `scoringConfig: ScenarioScoringConfig` to `ScenarioConfig`
 2. **Game End Trigger**: Call `calculateFinalScores()` when `gameEnded` becomes true
-3. **GameEndedEvent**: Update event to include full `FinalScoreResult`
-4. **Client State**: Add scoring results to client state for UI display
+3. **GameEndedEvent**: Emit `GameEnded` event on end-of-game transition
+4. **Client State (`ClientGameState`)**: Expose `winningPlayerId: PlayerId | null` and optional `finalScoreResult?: FinalScoreResult` (omitted while `gameEnded === false`) directly on `ClientGameState` so reconnects, page refreshes, hotseat handoffs, and replay frame scrubs always render the full scoreboard (`GameOverOverlay`) without relying on transient events.
 
 ### Data Access Requirements
 
@@ -562,11 +562,11 @@ Implement the city conquest scoring module for scenarios like Full Conquest and 
 - `packages/core/src/engine/scoring/modules/cityConquest.ts`
 
 **Acceptance Criteria:**
-- [ ] +7 points for city leadership
-- [ ] +4 points for city participation (shield but not leader)
-- [ ] Greatest City Conqueror title calculation
-- [ ] Title bonuses (+5 winner, +2 tied)
-- [ ] Unit tests
+- [x] +7 points for city leadership (`mk-engine/src/scoring.rs`, reusing `end_turn::resolve_city_leader`)
+- [x] +4 points for city participation (shield but not leader)
+- [x] Greatest City Conqueror title calculation (guarded so 0 conquered cities awards no title)
+- [x] Title bonuses (+5 winner, +2 tied)
+- [x] Unit tests (Full Conquest & Blitz Conquest)
 
 **Labels:** `feature`, `P2-medium`, `complexity:low`
 

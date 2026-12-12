@@ -321,8 +321,9 @@ pub fn create_solo_game_with_scenario(
 ) -> GameState {
     let mut rng = RngState::new(seed);
 
-    // Place starting tile
-    let mut map = place_starting_tile(TileId::StartingA);
+    // Place starting tile (StartingA for Wedge, StartingB for Open* shapes)
+    let starting_tile_id = starting_tile_for_shape(scenario_config.map_shape);
+    let mut map = place_starting_tile(starting_tile_id);
 
     // Create tile deck from scenario config
     map.tile_deck = mk_data::tiles::create_tile_deck(&scenario_config, &mut rng);
@@ -332,7 +333,7 @@ pub fn create_solo_game_with_scenario(
     map.tile_slots = generate_tile_slots(scenario_config.map_shape, total_tiles);
 
     // Find portal hex for player start position
-    let hexes_def_for_portal = starting_tile_hexes(TileId::StartingA).unwrap();
+    let hexes_def_for_portal = starting_tile_hexes(starting_tile_id).unwrap();
     let portal_local = find_portal(hexes_def_for_portal).expect("Starting tile must have portal");
     let player_pos = HexCoord::new(portal_local.q, portal_local.r);
 
@@ -492,8 +493,9 @@ pub fn create_multiplayer_game(
 
     let mut rng = RngState::new(seed);
 
-    // Place starting tile
-    let mut map = place_starting_tile(TileId::StartingA);
+    // Place starting tile (StartingA for Wedge, StartingB for Open* shapes)
+    let starting_tile_id = starting_tile_for_shape(scenario_config.map_shape);
+    let mut map = place_starting_tile(starting_tile_id);
 
     // Create tile deck from scenario config
     map.tile_deck = mk_data::tiles::create_tile_deck(&scenario_config, &mut rng);
@@ -503,7 +505,7 @@ pub fn create_multiplayer_game(
     map.tile_slots = generate_tile_slots(scenario_config.map_shape, total_tiles);
 
     // Find portal hex for player start position
-    let hexes_def_for_portal = starting_tile_hexes(TileId::StartingA).unwrap();
+    let hexes_def_for_portal = starting_tile_hexes(starting_tile_id).unwrap();
     let portal_local = find_portal(hexes_def_for_portal).expect("Starting tile must have portal");
     let player_pos = HexCoord::new(portal_local.q, portal_local.r);
 
@@ -687,17 +689,8 @@ pub fn place_initial_tiles(state: &mut GameState) {
     }
 }
 
-/// Generate tile slots for a Wedge map shape.
-///
-/// The Wedge is a triangular grid expanding NE and E from origin.
-/// Row 0 = origin (1 slot). Row N = N+1 slots, computed by all
-/// combinations of NE and E steps that total N from origin.
-///
-/// `total_tiles` is the total number of map tiles (including starting tile),
-/// determining how many rows to generate.
-fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
-    use mk_types::hex::TILE_PLACEMENT_OFFSETS;
-
+/// Return the `(NE, E)` basis offsets for the hex tile flower lattice.
+pub(crate) fn tile_lattice_basis() -> (HexCoord, HexCoord) {
     let ne_offset = TILE_PLACEMENT_OFFSETS
         .iter()
         .find(|(d, _)| *d == HexDirection::NE)
@@ -708,6 +701,19 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
         .find(|(d, _)| *d == HexDirection::E)
         .map(|(_, off)| *off)
         .unwrap();
+    (ne_offset, e_offset)
+}
+
+/// Generate tile slots for a Wedge map shape.
+///
+/// The Wedge is a triangular grid expanding NE and E from origin.
+/// Row 0 = origin (1 slot). Row N = N+1 slots, computed by all
+/// combinations of NE and E steps that total N from origin.
+///
+/// `total_tiles` is the total number of map tiles (including starting tile),
+/// determining how many rows to generate.
+fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
+    let (ne_offset, e_offset) = tile_lattice_basis();
 
     let mut slots = BTreeMap::new();
 
@@ -764,24 +770,141 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
     slots
 }
 
-/// Generate tile slots for a map shape.
-///
-/// Only Wedge generates slots; Open variants return empty (no constraints).
-pub fn generate_tile_slots(shape: MapShape, total_tiles: u32) -> BTreeMap<String, TileSlot> {
+/// Starting tile ID for a given map shape (Rulebook: Wedge uses Side A, Open maps use Side B).
+pub(crate) fn starting_tile_for_shape(shape: MapShape) -> TileId {
     match shape {
-        MapShape::Wedge => generate_wedge_slots(total_tiles),
-        MapShape::Open | MapShape::Open3 | MapShape::Open4 | MapShape::Open5 => BTreeMap::new(),
+        MapShape::Wedge => TileId::StartingA,
+        MapShape::Open | MapShape::Open3 | MapShape::Open4 | MapShape::Open5 => TileId::StartingB,
+    }
+}
+
+/// Inclusive `(min_col, max_col)` column bounds for Open map shapes on the
+/// `(NE, E)` flower lattice (`col = -i`, where `NE` is col `-1`, `E` is col `0`,
+/// `SE` is col `+1`). Returns `None` for `MapShape::Wedge`.
+pub(crate) fn open_map_col_bounds(shape: MapShape) -> Option<(i32, i32)> {
+    match shape {
+        MapShape::Wedge => None,
+        MapShape::Open3 => Some((-1, 1)),
+        MapShape::Open4 => Some((-1, 2)),
+        MapShape::Open5 | MapShape::Open => Some((-2, 2)),
+    }
+}
+
+/// Iterate valid staggered columns on `row` within `min_col..=max_col` on an Open map.
+fn open_row_cols(min_col: i32, max_col: i32, row: u32) -> impl Iterator<Item = i32> {
+    let r = row as i32;
+    (min_col..=max_col).filter(move |&col| col >= -r && col <= r && (r + col).rem_euclid(2) == 0)
+}
+
+/// Populate Open-map lattice slots for `start_row..=end_row` within `min_col..=max_col`.
+fn insert_open_slot_rows(
+    slots: &mut BTreeMap<String, TileSlot>,
+    min_col: i32,
+    max_col: i32,
+    start_row: u32,
+    end_row: u32,
+) {
+    let (ne_offset, e_offset) = tile_lattice_basis();
+
+    for row in start_row..=end_row {
+        let r = row as i32;
+        for col in open_row_cols(min_col, max_col, row) {
+            let i = -col;
+            let j = (r + col) / 2;
+            let coord = HexCoord::new(
+                ne_offset.q * i + e_offset.q * j,
+                ne_offset.r * i + e_offset.r * j,
+            );
+            slots.entry(coord.key()).or_insert(TileSlot {
+                coord,
+                row,
+                column: col,
+                filled: row == 0 && col == 0,
+            });
+        }
+    }
+}
+
+/// Generate bounded tile slots for an Open map shape (`Open3`, `Open4`, `Open5`/`Open`).
+///
+/// Tile centers lie on the flower lattice `i * NE + j * E` with `col = -i` (`min_col <= col <= max_col`),
+/// forward-bounded by `j >= 0` and `i + j >= 0` (excluding `W`/`SW`/`NW` behind StartingB's coastline).
+/// Staggered row index `row = 2*j + i` puts origin at row 0, `NE`/`SE` at row 1, `E` at row 2, etc.
+fn generate_open_slots(
+    min_col: i32,
+    max_col: i32,
+    total_tiles: u32,
+) -> BTreeMap<String, TileSlot> {
+    let row_col_count = |row: u32| open_row_cols(min_col, max_col, row).count() as u32;
+
+    let mut max_row = 0u32;
+    let mut cumulative = row_col_count(0);
+    while cumulative < total_tiles {
+        max_row += 1;
+        cumulative += row_col_count(max_row);
+    }
+
+    // Add 4 extra rows (2 full staggered periods) for initial board preview; forward
+    // exploration beyond this frontier extends rows dynamically via `ensure_open_slot_frontier`.
+    max_row += 4;
+
+    let mut slots = BTreeMap::new();
+    insert_open_slot_rows(&mut slots, min_col, max_col, 0, max_row);
+    slots
+}
+
+/// Extend forward rows on Open maps so narrow/sparse exploration corridors are
+/// never artificially blocked by the initial preview row count (rulebook bounds
+/// Open maps by column width only, with no forward row cap).
+pub(crate) fn ensure_open_slot_frontier(map: &mut MapState, shape: MapShape) {
+    let Some((min_col, max_col)) = open_map_col_bounds(shape) else {
+        return;
+    };
+    if map.tile_slots.is_empty() {
+        return;
+    }
+    let max_filled_row = map
+        .tile_slots
+        .values()
+        .filter(|s| s.filled)
+        .map(|s| s.row)
+        .max()
+        .unwrap_or(0);
+    let max_slot_row = map
+        .tile_slots
+        .values()
+        .map(|s| s.row)
+        .max()
+        .unwrap_or(0);
+    let needed_row = max_filled_row + 4;
+    if max_slot_row < needed_row {
+        insert_open_slot_rows(
+            &mut map.tile_slots,
+            min_col,
+            max_col,
+            max_slot_row + 1,
+            needed_row,
+        );
+    }
+}
+
+/// Generate tile slots for a map shape.
+pub fn generate_tile_slots(shape: MapShape, total_tiles: u32) -> BTreeMap<String, TileSlot> {
+    if let Some((min_col, max_col)) = open_map_col_bounds(shape) {
+        generate_open_slots(min_col, max_col, total_tiles)
+    } else {
+        generate_wedge_slots(total_tiles)
     }
 }
 
 /// Get initial tile placement directions for a map shape.
-/// Matches TS MAP_SHAPE_CONFIGS[shape].initialTilePositions.
+/// Rulebook: Starting A (Wedge) deals 2 tiles (NE, E); Starting B (Open*) deals 3 tiles (NE, E, SE).
 fn initial_tile_directions(shape: MapShape) -> &'static [HexDirection] {
     match shape {
-        MapShape::Wedge | MapShape::Open => &[HexDirection::NE, HexDirection::E],
-        MapShape::Open3 => &[HexDirection::NE, HexDirection::E, HexDirection::SE],
-        MapShape::Open4 => &[HexDirection::NE, HexDirection::E, HexDirection::SE, HexDirection::SW],
-        MapShape::Open5 => &[HexDirection::NE, HexDirection::E, HexDirection::SE, HexDirection::SW, HexDirection::W],
+        MapShape::Wedge => &[HexDirection::NE, HexDirection::E],
+        MapShape::Open | MapShape::Open3 | MapShape::Open4 | MapShape::Open5 => {
+            &[HexDirection::NE, HexDirection::E, HexDirection::SE]
+        }
     }
 }
 
@@ -1472,5 +1595,88 @@ mod tests {
         }
         assert!(saw_wolfhawk, "Dummy should be able to pick Wolfhawk with Lost Legion");
         assert!(saw_arythea_ll, "Dummy Arythea should get Mana Pull with Lost Legion");
+    }
+
+    #[test]
+    fn full_conquest_4p_uses_starting_b_three_initial_tiles_and_open5_slots() {
+        let mut state = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+            mk_data::scenarios::full_conquest_4p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P,
+        );
+        assert_eq!(state.map.tiles[0].tile_id, TileId::StartingB);
+        assert!(!state.map.tile_slots.is_empty(), "Open5 must generate bounded tile slots");
+
+        place_initial_tiles(&mut state);
+        // StartingB + 3 initial countryside tiles (NE, E, SE) = 4 tiles
+        assert_eq!(state.map.tiles.len(), 4);
+        let placed_centers: Vec<HexCoord> =
+            state.map.tiles.iter().map(|t| t.center_coord).collect();
+        assert_eq!(
+            placed_centers,
+            vec![
+                HexCoord::new(0, 0),
+                HexCoord::new(1, -3),  // NE
+                HexCoord::new(3, -2),  // E
+                HexCoord::new(2, 1),   // SE
+            ]
+        );
+        for center in &placed_centers {
+            let slot = state
+                .map
+                .tile_slots
+                .get(&center.key())
+                .unwrap_or_else(|| panic!("missing Open5 slot for initial tile {center}"));
+            assert!(slot.filled, "initial tile slot {center} should be marked filled");
+        }
+    }
+
+    #[test]
+    fn open_map_shapes_enforce_column_bounds_and_exclude_back_coastline() {
+        for (shape, expected_min_col, expected_max_col) in [
+            (MapShape::Open3, -1, 1),
+            (MapShape::Open4, -1, 2),
+            (MapShape::Open5, -2, 2),
+            (MapShape::Open, -2, 2),
+        ] {
+            let slots = generate_tile_slots(shape, 19);
+            let min_col = slots.values().map(|s| s.column).min().unwrap();
+            let max_col = slots.values().map(|s| s.column).max().unwrap();
+            assert_eq!(
+                (min_col, max_col),
+                (expected_min_col, expected_max_col),
+                "{shape:?} column bounds mismatch"
+            );
+
+            // Origin (0,0) is filled; W/SW/NW behind StartingB coastline must never be generated
+            assert!(slots.get(&HexCoord::new(0, 0).key()).unwrap().filled);
+            for back in [
+                HexCoord::new(-3, 2),  // W
+                HexCoord::new(-1, 3),  // SW
+                HexCoord::new(-2, -1), // NW
+            ] {
+                assert!(
+                    !slots.contains_key(&back.key()),
+                    "{shape:?} must not include behind-StartingB coastline slot {back}"
+                );
+            }
+            // Out-of-bounds columns (-3 and +3) must never appear
+            assert!(
+                slots.values().all(|s| s.column >= expected_min_col && s.column <= expected_max_col),
+                "{shape:?} emitted slot outside [{expected_min_col}, {expected_max_col}]"
+            );
+        }
+
+        // Solo helper also selects StartingB for Open* shapes
+        let mut solo_open_cfg = mk_data::scenarios::first_reconnaissance();
+        solo_open_cfg.map_shape = MapShape::Open4;
+        let solo_open = create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            solo_open_cfg,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert_eq!(solo_open.map.tiles[0].tile_id, TileId::StartingB);
     }
 }

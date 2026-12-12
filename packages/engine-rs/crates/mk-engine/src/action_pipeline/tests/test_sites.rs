@@ -5660,7 +5660,7 @@ fn city_conquest_triggers_scenario_end_when_last_city() {
 }
 
 #[test]
-fn city_conquest_trigger_multiplayer_gives_one_countdown_per_player() {
+fn city_conquest_trigger_multiplayer_gives_every_player_including_conqueror_a_final_turn() {
     let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.scenario_config.end_trigger = ScenarioEndTrigger::CityConquered;
@@ -5673,7 +5673,287 @@ fn city_conquest_trigger_multiplayer_gives_one_countdown_per_player() {
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
 
     assert!(state.scenario_end_triggered);
+    // Current conquering turn + 1 final turn for each of the 2 players = 3.
+    assert_eq!(state.final_turns_remaining, Some(3));
+}
+
+fn end_turn_after_playing_card(state: &mut GameState, undo: &mut UndoStack, player_idx: usize) {
+    state.players[player_idx]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(state, undo, player_idx, &LegalAction::EndTurn, epoch).unwrap();
+}
+
+#[test]
+fn multiplayer_full_conquest_all_players_including_conqueror_take_final_turn_2p_and_4p() {
+    for (heroes, config, scenario_id) in [
+        (
+            vec![Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        ),
+        (
+            vec![Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+            mk_data::scenarios::full_conquest_4p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P,
+        ),
+    ] {
+        let player_count = heroes.len();
+        let mut state =
+            crate::setup::create_multiplayer_game(42, &heroes, config, scenario_id);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.scenario_config.city_tile_count = 1;
+        let coord = place_player_on_site(&mut state, SiteType::City);
+        setup_city_combat(&mut state, coord);
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        assert!(state.scenario_end_triggered);
+        assert_eq!(state.final_turns_remaining, Some(player_count as u32 + 1));
+
+        // P0 finishes conquering turn -> countdown becomes player_count
+        end_turn_after_playing_card(&mut state, &mut undo, 0);
+        assert!(!state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(player_count as u32));
+
+        // Players 1..N each take 1 final turn
+        for p_idx in 1..player_count {
+            assert_eq!(state.current_player_index as usize, p_idx);
+            end_turn_after_playing_card(&mut state, &mut undo, p_idx);
+            assert!(!state.game_ended);
+        }
+
+        // Conqueror (P0) gets their 1 final turn, after which the game ends
+        assert_eq!(state.current_player_index, 0);
+        assert_eq!(state.final_turns_remaining, Some(1));
+        end_turn_after_playing_card(&mut state, &mut undo, 0);
+        assert!(state.game_ended);
+        assert_eq!(state.phase, GamePhase::End);
+        assert!(state.final_score_result.is_some());
+    }
+}
+
+#[test]
+fn multiplayer_full_conquest_round_end_during_final_turns_ends_game_immediately() {
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::full_conquest_2p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.scenario_config.city_tile_count = 1;
+    let coord = place_player_on_site(&mut state, SiteType::City);
+    setup_city_combat(&mut state, coord);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 empties hand & deck so finishing conquering turn auto-announces End of Round
+    // (leaving only P1 in players_with_final_turn).
+    state.players[0].hand.clear();
+    state.players[0].deck.clear();
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(!state.game_ended);
+    assert_eq!(state.end_of_round_announced_by, Some(state.players[0].id.clone()));
+    assert_eq!(state.current_player_index, 1);
     assert_eq!(state.final_turns_remaining, Some(2));
+
+    // When P1 ends their turn, the Round ends during final turns -> game ends immediately
+    // without granting P0 another turn or starting Round 2.
+    end_turn_after_playing_card(&mut state, &mut undo, 1);
+    assert!(state.game_ended);
+    assert_eq!(state.round, 1);
+    assert_eq!(state.phase, GamePhase::End);
+    assert!(state.final_score_result.is_some());
+}
+
+#[test]
+fn multiplayer_full_conquest_extra_turn_does_not_steal_other_players_final_turn() {
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::full_conquest_2p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.scenario_config.city_tile_count = 1;
+    let coord = place_player_on_site(&mut state, SiteType::City);
+    setup_city_combat(&mut state, coord);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 activates The Right Moment during their conquering turn:
+    // taking the extra turn must NOT decrement final_turns_remaining.
+    state.players[0].tactic_state.extra_turn_pending = true;
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(!state.game_ended);
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 ends the extra turn -> countdown decrements to 2, advancing to P1.
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(!state.game_ended);
+    assert_eq!(state.current_player_index, 1);
+    assert_eq!(state.final_turns_remaining, Some(2));
+
+    // P1 takes their full final turn -> countdown decrements to 1, advancing to P0.
+    end_turn_after_playing_card(&mut state, &mut undo, 1);
+    assert!(!state.game_ended);
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.final_turns_remaining, Some(1));
+
+    // On P0's final turn (final_turns_remaining == 1), P0 activates Time Bending:
+    // P0 must still receive the immediate Time Bent extra turn before game end.
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("tb_test"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::RuleOverride {
+            rule: mk_types::modifier::RuleOverride::TimeBendingActive,
+        },
+        created_at_round: state.round,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(!state.game_ended);
+    assert_eq!(state.current_player_index, 0);
+    assert!(state.players[0].flags.contains(PlayerFlags::IS_TIME_BENT_TURN));
+    assert_eq!(state.final_turns_remaining, Some(1));
+
+    // Ending the Time Bent extra turn finalizes the game.
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(state.game_ended);
+    assert_eq!(state.phase, GamePhase::End);
+    assert_eq!(state.final_turns_remaining, Some(0));
+}
+
+#[test]
+fn multiplayer_full_conquest_flipped_round_order_token_forfeits_final_turn() {
+    // Case 1 (2p cooperative city conquest): P0 initiates and P1 joins, flipping P1's
+    // Round Order token. Per FAQ S17, skipping P1 consumes P1's final turn so P1 does
+    // not get an extra turn after P0's final turn.
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::full_conquest_2p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.scenario_config.city_tile_count = 1;
+    let coord = place_player_on_site(&mut state, SiteType::City);
+    setup_city_combat(&mut state, coord);
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 ends conquering turn -> P1 is skipped, consuming P1's final turn (3 -> 2 -> 1).
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(!state.game_ended);
+    assert!(
+        !state.players[1]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
+        "Skipped player's Round Order token should flip back"
+    );
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.final_turns_remaining, Some(1));
+
+    // P0 takes their 1 final turn -> game ends immediately.
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(state.game_ended);
+    assert_eq!(state.phase, GamePhase::End);
+    assert_eq!(state.final_turns_remaining, Some(0));
+
+    // Case 2 (3p skip hitting 0): P2 ends turn with final_turns_remaining == 2 while
+    // P0 has ROUND_ORDER_TOKEN_FLIPPED -> skipping P0 consumes the last turn and ends
+    // the game immediately without granting P1 a second final turn.
+    let mut state3 = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::full_conquest_3p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_3P,
+    );
+    state3.round_phase = RoundPhase::PlayerTurns;
+    state3.current_player_index = 2;
+    state3.scenario_end_triggered = true;
+    state3.final_turns_remaining = Some(2);
+    state3.players[0]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+    let mut undo3 = UndoStack::new();
+    end_turn_after_playing_card(&mut state3, &mut undo3, 2);
+    assert!(state3.game_ended);
+    assert_eq!(state3.phase, GamePhase::End);
+    assert_eq!(state3.final_turns_remaining, Some(0));
+}
+
+#[test]
+fn multiplayer_full_conquest_announced_round_ends_when_last_pending_player_is_skipped() {
+    // P0 activates The Right Moment, conquers the last city with P1 participating
+    // (ROUND_ORDER_TOKEN_FLIPPED), and empties hand+deck to announce End of Round.
+    // After P0's immediate extra turn ends, skipping P1 empties players_with_final_turn,
+    // which must end the announced round and finalize the game instead of giving P0
+    // another turn.
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::full_conquest_2p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.scenario_config.city_tile_count = 1;
+    let coord = place_player_on_site(&mut state, SiteType::City);
+    setup_city_combat(&mut state, coord);
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 empties hand+deck (auto-announces End of Round leaving only P1 in players_with_final_turn)
+    // and has The Right Moment extra turn pending.
+    state.players[0].hand.clear();
+    state.players[0].deck.clear();
+    state.players[0].tactic_state.extra_turn_pending = true;
+
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(!state.game_ended);
+    assert_eq!(state.end_of_round_announced_by, Some(state.players[0].id.clone()));
+    assert_eq!(state.players_with_final_turn, vec![state.players[1].id.clone()]);
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 finishes the extra turn -> P1 is skipped, emptying players_with_final_turn ->
+    // announced round ends during final turns, finalizing the game immediately.
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(
+        state.game_ended,
+        "Skipping the last player in players_with_final_turn must end the announced round and finalize the game"
+    );
+    assert_eq!(state.round, 1);
+    assert_eq!(state.phase, GamePhase::End);
+    assert_eq!(state.final_turns_remaining, Some(0));
 }
 
 #[test]

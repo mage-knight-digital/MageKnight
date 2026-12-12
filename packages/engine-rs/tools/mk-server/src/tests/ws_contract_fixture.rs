@@ -1003,6 +1003,23 @@ async fn websocket_contract_fixture() {
         message: "invalid payload".to_string(),
     };
 
+    // Real ended 2-player Full Conquest ClientGameState with populated FinalScoreResult
+    let mut ended_game = mk_engine::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::full_conquest_2p(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    ended_game.players[0].fame = 24;
+    ended_game.players[1].fame = 18;
+    let p0_id = ended_game.players[0].id.clone();
+    let score_result = mk_engine::scoring::calculate_final_scores(&ended_game);
+    ended_game.game_ended = true;
+    ended_game.phase = mk_types::enums::GamePhase::End;
+    ended_game.winning_player_id = Some(p0_id.clone());
+    ended_game.final_score_result = Some(score_result);
+    let ended_state = mk_engine::client_state::to_client_state(&ended_game, &p0_id);
+
     if let Some(path) = std::env::var_os(FIXTURE_PATH_ENV) {
         let fixture = json!({
             "localSession": local_session,
@@ -1023,7 +1040,8 @@ async fn websocket_contract_fixture() {
                 "events": events,
                 "httpBootstrap": http_bootstrap,
                 "httpRoomState": http_room_state,
-                "httpError": http_error
+                "httpError": http_error,
+                "endedState": ended_state
             }
         });
         std::fs::write(path, fixture.to_string()).expect("write Rust WebSocket fixture");

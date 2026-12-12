@@ -149,3 +149,6 @@ export * from "./gameConfig.js";
 
 // Map constants (city colors, mine colors, discard filters, reveal types)
 export * from "./mapConstants.js";
+
+// Scoring constants (wire types live in generated client/src/rust/generated)
+export * from "./scoring/constants.js";
