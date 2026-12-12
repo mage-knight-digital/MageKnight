@@ -151,7 +151,7 @@ pub enum ChoiceResolutionOptionSemantics {
     BloodPoweredWoundDestination {
         to_discard: bool,
     },
-    /// Curse mode: Attack -2 (`reduce_attack = true`) or Armor -1 (`false`).
+    /// Curse mode: Attack -1 (`reduce_attack = true`) or Armor -1 (`false`).
     CurseMode {
         reduce_attack: bool,
     },
@@ -1439,9 +1439,9 @@ pub(crate) fn describe_choice_resolution(
             "Wound to hand".to_string()
         }),
         Sem::CurseMode { reduce_attack } => Some(if reduce_attack {
-            "Attack -2".to_string()
+            format!("Attack -{}", mk_data::skills::CURSE_ATTACK_REDUCTION)
         } else {
-            "Armor -1".to_string()
+            format!("Armor -{}", mk_data::skills::CURSE_ARMOR_REDUCTION)
         }),
         Sem::CurseAttackIndex { attack_index, .. } => {
             Some(format!("Target attack {}", attack_index + 1))

@@ -124,6 +124,10 @@ define_hero_skills!(BRAEVALAR_SKILLS => [
 // Skill definition types
 // =============================================================================
 
+/// Stat reductions applied by Krang's Curse skill (shared across engine, UI labels, and RL encoding).
+pub const CURSE_ATTACK_REDUCTION: u32 = 1;
+pub const CURSE_ARMOR_REDUCTION: u32 = 1;
+
 /// How often a skill can be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillUsageType {
@@ -656,7 +660,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         SKILL_GOLDYX_UNIVERSAL_POWER => Some(SkillDefinition {
             id: SKILL_GOLDYX_UNIVERSAL_POWER,
-            usage_type: SkillUsageType::OncePerRound,
+            usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop),
@@ -948,7 +952,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         SKILL_WOLFHAWK_KNOW_YOUR_PREY => Some(SkillDefinition {
             id: SKILL_WOLFHAWK_KNOW_YOUR_PREY,
-            usage_type: SkillUsageType::OncePerTurn,
+            usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
@@ -1105,7 +1109,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         // draw 1 card if mana color is Red (bonus) or player has strictly lowest fame.
         SKILL_KRANG_REGENERATE => Some(SkillDefinition {
             id: SKILL_KRANG_REGENERATE,
-            usage_type: SkillUsageType::OncePerRound,
+            usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
@@ -1293,7 +1297,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         // draw 1 card if mana color is Green (bonus) or player has strictly lowest fame.
         SKILL_BRAEVALAR_REGENERATE => Some(SkillDefinition {
             id: SKILL_BRAEVALAR_REGENERATE,
-            usage_type: SkillUsageType::OncePerRound,
+            usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler

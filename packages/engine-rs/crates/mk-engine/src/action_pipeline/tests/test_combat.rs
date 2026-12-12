@@ -204,7 +204,7 @@ fn curse_reduces_block_requirement_for_the_targeted_attack() {
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
     execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
-    state.players[0].combat_accumulator.block_elements.physical = 2;
+    state.players[0].combat_accumulator.block_elements.physical = 3;
 
     let mut undo = UndoStack::new();
     let result = apply_enumerated(&mut state, &mut undo, |action| {
@@ -214,7 +214,7 @@ fn curse_reduces_block_requirement_for_the_targeted_attack() {
     assert!(result.events.iter().any(|event| matches!(
         event,
         mk_types::events::GameEvent::BlockDeclared {
-            required_block: 2,
+            required_block: 3,
             success: true,
             ..
         }
@@ -1780,7 +1780,7 @@ fn burning_shield_can_block_an_attack_reduced_to_zero() {
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
-    for _ in 0..2 {
+    for _ in 0..3 {
         execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
     }
     push_burning_shield_modifier(
@@ -3837,19 +3837,21 @@ fn issue_1209_enemy_stat_exclude_resistance_checks_enemy_id() {
 #[test]
 fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
     // Hydra: 3 Physical attacks of damage 2 each. Hero armor = 2.
-    // Curse targets attack_index = 0 with -2 attack (min 0).
+    // Two Curses target attack_index = 0 with -1 attack each (total -2, min 0).
     // Attack 0 -> 0 damage (0 wounds), Attack 1 -> 2 damage (1 wound).
     let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].armor = 2;
 
-    execute_curse_attack_index(
-        &mut state,
-        0,
-        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-        "enemy_0",
-        0,
-    );
+    for _ in 0..2 {
+        execute_curse_attack_index(
+            &mut state,
+            0,
+            &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
+            "enemy_0",
+            0,
+        );
+    }
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -4310,20 +4312,22 @@ fn issue_1209_destroyed_one_unit_modifier_does_not_transfer_to_next_unit() {
 #[test]
 fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack() {
     // Hydra: 3 attacks of damage 2 each. Hero armor = 2. No units -> auto-assign on Block->AssignDamage.
-    // Curse targets attack_index = 1 (-2 attack, min 0).
+    // Two Curses target attack_index = 1 (-1 attack each, total -2, min 0).
     // Auto-assign should deal 1 wound (attack 0) + 0 wounds (attack 1) + 1 wound (attack 2) = 2 wounds.
     let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].armor = 2;
     state.players[0].units.clear();
 
-    execute_curse_attack_index(
-        &mut state,
-        0,
-        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-        "enemy_0",
-        1,
-    );
+    for _ in 0..2 {
+        execute_curse_attack_index(
+            &mut state,
+            0,
+            &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
+            "enemy_0",
+            1,
+        );
+    }
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -4343,7 +4347,7 @@ fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack()
 #[test]
 fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_assign() {
     // Hydra: 3 attacks of damage 2 each. With a unit present, AssignDamage is interactive.
-    // Curse reduces attack_index = 0 from 2 -> 0.
+    // Two Curses reduce attack_index = 0 from 2 -> 0 (-1 each).
     // Enumeration should skip attack 0 and offer attack 1 first.
     let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
@@ -4359,13 +4363,15 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
         mana_token: None,
     });
 
-    execute_curse_attack_index(
-        &mut state,
-        0,
-        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-        "enemy_0",
-        0,
-    );
+    for _ in 0..2 {
+        execute_curse_attack_index(
+            &mut state,
+            0,
+            &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
+            "enemy_0",
+            0,
+        );
+    }
 
     let undo = UndoStack::new();
     let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
