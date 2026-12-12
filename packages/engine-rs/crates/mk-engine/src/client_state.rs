@@ -1060,6 +1060,45 @@ mod tests {
     }
 
     #[test]
+    fn cooperative_assault_projection_skips_unknown_player_indices() {
+        const UNKNOWN_PLAYER_IDX: usize = 9;
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            proposer_idx: 0,
+            hex_coord: mk_types::hex::HexCoord::new(5, 5),
+            invited_player_idxs: vec![UNKNOWN_PLAYER_IDX, 1],
+            distribution: vec![(0, 2), (UNKNOWN_PLAYER_IDX, 3), (1, 1)],
+            accepted_player_idxs: vec![UNKNOWN_PLAYER_IDX, 1],
+        });
+
+        let proposer_id = state.players[0].id.clone();
+        let invitee_id = state.players[1].id.clone();
+        let proposal = to_client_state(&state, &proposer_id)
+            .pending_cooperative_assault
+            .expect("a proposal with a valid proposer must be projected");
+
+        assert_eq!(proposal.invited_player_idxs, vec![1]);
+        assert_eq!(proposal.invited_player_ids, vec![invitee_id.clone()]);
+        assert_eq!(proposal.accepted_player_idxs, vec![1]);
+        assert_eq!(proposal.accepted_player_ids, vec![invitee_id.clone()]);
+        assert_eq!(
+            proposal.distribution,
+            vec![
+                ClientCooperativeDistributionEntry {
+                    player_id: proposer_id,
+                    player_idx: 0,
+                    enemy_count: 2,
+                },
+                ClientCooperativeDistributionEntry {
+                    player_id: invitee_id,
+                    player_idx: 1,
+                    enemy_count: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn client_map_serializes_hex_shield_tokens_in_chronological_order() {
         let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         let p0 = state.players[0].id.clone();
