@@ -1,23 +1,26 @@
 /**
- * UI-facing types extracted from legacy validActions/actions modules.
+ * UI-facing types for the React/PixiJS frontend.
  *
  * These types describe client UI structures (movement targets, playable cards,
- * mana dice, site options) used by the React/PixiJS frontend.
+ * mana dice, site options).
  */
 
 import type { HexCoord } from "../hex.js";
 import type { CardId, ManaColor } from "../ids.js";
-import type { ManaSourceInfo } from "../actions.js";
 import type {
+  ManaSourceType,
   PLAY_SIDEWAYS_AS_ATTACK,
   PLAY_SIDEWAYS_AS_BLOCK,
   PLAY_SIDEWAYS_AS_INFLUENCE,
   PLAY_SIDEWAYS_AS_MOVE,
 } from "../valueConstants.js";
 
-// Re-export ManaSourceInfo here for UI consumers; its canonical definition moves
-// into this module once #1220 retires actions.ts and the legacy protocol guard.
-export type { ManaSourceInfo };
+/** Info about the mana source used to power a card. */
+export interface ManaSourceInfo {
+  readonly type: ManaSourceType;
+  readonly color: ManaColor;
+  readonly dieId?: string; // Required when type is "die"
+}
 
 // ============================================================================
 // Movement

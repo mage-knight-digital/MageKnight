@@ -1,9 +1,43 @@
-import { ROUND_PHASE_TACTICS_SELECTION, TACTIC_RETHINK } from "@mage-knight/shared";
+import {
+  ACHIEVEMENT_GREATEST_ADVENTURER,
+  ACHIEVEMENT_GREATEST_BEATING,
+  ACHIEVEMENT_GREATEST_CONQUEROR,
+  ACHIEVEMENT_GREATEST_KNOWLEDGE,
+  ACHIEVEMENT_GREATEST_LEADER,
+  ACHIEVEMENT_GREATEST_LOOT,
+  ACHIEVEMENT_MODE_COMPETITIVE,
+  ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+  ACHIEVEMENT_MODE_SOLO,
+  ALL_ACHIEVEMENT_CATEGORIES,
+  ALL_SCORING_MODULE_TYPES,
+  BASE_SCORE_INDIVIDUAL_FAME,
+  BASE_SCORE_LOWEST_FAME,
+  BASE_SCORE_NONE,
+  BASE_SCORE_VICTORY_POINTS,
+  ROUND_PHASE_TACTICS_SELECTION,
+  SCORING_MODULE_CITY_CONQUEST,
+  SCORING_MODULE_FACTION,
+  SCORING_MODULE_MINE,
+  SCORING_MODULE_OBJECTIVE_COMPLETION,
+  SCORING_MODULE_RELIC,
+  SCORING_MODULE_TIME_EFFICIENCY,
+  SCORING_MODULE_VOLKARE,
+  TACTIC_RETHINK,
+} from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type {
+  AchievementCategory,
+  AchievementMode,
+  BaseScoreMode,
+  ClientGameState,
+  Element,
+  FinalScoreResult,
+  ScoringModuleType,
+} from "../generated";
 import {
   RustGameConnection,
   type RustGameConnectionOptions,
@@ -114,15 +148,54 @@ function openConnection(sessionMode?: LiveSessionMode) {
   };
 }
 
+type Assert<T extends true> = T;
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+// Compile-time bidirectional contract checks between generated Rust wire types
+// and @mage-knight/shared runtime scoring constants (via built dist/index.d.ts).
+export type WireContractParityChecks = [
+  Assert<Equal<Extract<LegalAction, "PayHeroesAssaultInfluence">, "PayHeroesAssaultInfluence">>,
+  Assert<Equal<Extract<LegalAction, { PayHeroesAssaultInfluence: unknown }>, never>>,
+  Assert<Equal<Extract<LegalAction, "BeginPeacefulMomentHealing">, "BeginPeacefulMomentHealing">>,
+  Assert<
+    Equal<
+      Extract<LegalAction, { ApplyBlockBoost: unknown }>,
+      { ApplyBlockBoost: { element: Element } }
+    >
+  >,
+  Assert<Equal<ClientGameState["winningPlayerId"], string | null>>,
+  Assert<Equal<ClientGameState["finalScoreResult"], FinalScoreResult | undefined>>,
+  Assert<
+    Equal<
+      | typeof BASE_SCORE_INDIVIDUAL_FAME
+      | typeof BASE_SCORE_LOWEST_FAME
+      | typeof BASE_SCORE_VICTORY_POINTS
+      | typeof BASE_SCORE_NONE,
+      BaseScoreMode
+    >
+  >,
+  Assert<
+    Equal<
+      | typeof ACHIEVEMENT_MODE_COMPETITIVE
+      | typeof ACHIEVEMENT_MODE_SOLO
+      | typeof ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+      AchievementMode
+    >
+  >,
+  Assert<Equal<(typeof ALL_ACHIEVEMENT_CATEGORIES)[number], AchievementCategory>>,
+  Assert<Equal<(typeof ALL_ACHIEVEMENT_CATEGORIES)["length"], 6>>,
+  Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)[number], ScoringModuleType>>,
+  Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)["length"], 7>>,
+];
+
 test("generated wire types enforce drifted variants and optionality at compile time", () => {
   const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
 
   const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
     import type {
-      ClientGameState,
       ClientMessage,
       CreateGameRequest,
-      Element,
       FinalScoreResult,
       GameEvent,
       JoinGameRequest,
@@ -130,26 +203,6 @@ test("generated wire types enforce drifted variants and optionality at compile t
       ManaSourceInfo,
       ServerMessage,
     } from "${importPath}";
-
-    type Assert<T extends true> = T;
-    type Equal<A, B> =
-      (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-
-    export type PayHeroesIsUnit = Assert<
-      Equal<Extract<LegalAction, "PayHeroesAssaultInfluence">, "PayHeroesAssaultInfluence">
-    >;
-    export type PayHeroesIsNotObject = Assert<
-      Equal<Extract<LegalAction, { PayHeroesAssaultInfluence: unknown }>, never>
-    >;
-    export type BeginPeacefulMomentHealingPresent = Assert<
-      Equal<Extract<LegalAction, "BeginPeacefulMomentHealing">, "BeginPeacefulMomentHealing">
-    >;
-    export type ApplyBlockBoostPresent = Assert<
-      Equal<
-        Extract<LegalAction, { ApplyBlockBoost: unknown }>,
-        { ApplyBlockBoost: { element: Element } }
-      >
-    >;
 
     export const validActions: LegalAction[] = [
       "PayHeroesAssaultInfluence",
@@ -212,12 +265,6 @@ test("generated wire types enforce drifted variants and optionality at compile t
       isTied: false,
       objectiveCompleted: true,
     };
-    export type WinningPlayerIdAcceptsNull = Assert<
-      Equal<ClientGameState["winningPlayerId"], string | null>
-    >;
-    export type FinalScoreResultIsOptional = Assert<
-      Equal<ClientGameState["finalScoreResult"], FinalScoreResult | undefined>
-    >;
   `);
   expect(validDiagnostics).toEqual([]);
 
@@ -231,6 +278,48 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const wrongObjectiveNull: FinalScoreResult["objectiveCompleted"] = null;
   `);
   expect(badDiagnostics.length).toBeGreaterThanOrEqual(5);
+});
+
+test("shared scoring wire constants match ts-rs generated unions without duplicates or omissions", () => {
+  const baseScoreModes = [
+    BASE_SCORE_INDIVIDUAL_FAME,
+    BASE_SCORE_LOWEST_FAME,
+    BASE_SCORE_VICTORY_POINTS,
+    BASE_SCORE_NONE,
+  ];
+  expect(new Set(baseScoreModes).size).toBe(4);
+
+  const achievementModes = [
+    ACHIEVEMENT_MODE_COMPETITIVE,
+    ACHIEVEMENT_MODE_SOLO,
+    ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+  ];
+  expect(new Set(achievementModes).size).toBe(3);
+
+  const expectedAchievementCategories = [
+    ACHIEVEMENT_GREATEST_KNOWLEDGE,
+    ACHIEVEMENT_GREATEST_LOOT,
+    ACHIEVEMENT_GREATEST_LEADER,
+    ACHIEVEMENT_GREATEST_CONQUEROR,
+    ACHIEVEMENT_GREATEST_ADVENTURER,
+    ACHIEVEMENT_GREATEST_BEATING,
+  ];
+  expect(ALL_ACHIEVEMENT_CATEGORIES).toHaveLength(6);
+  expect(new Set(ALL_ACHIEVEMENT_CATEGORIES).size).toBe(expectedAchievementCategories.length);
+  expect([...ALL_ACHIEVEMENT_CATEGORIES]).toEqual(expectedAchievementCategories);
+
+  const expectedScoringModuleTypes = [
+    SCORING_MODULE_CITY_CONQUEST,
+    SCORING_MODULE_TIME_EFFICIENCY,
+    SCORING_MODULE_OBJECTIVE_COMPLETION,
+    SCORING_MODULE_MINE,
+    SCORING_MODULE_RELIC,
+    SCORING_MODULE_FACTION,
+    SCORING_MODULE_VOLKARE,
+  ];
+  expect(ALL_SCORING_MODULE_TYPES).toHaveLength(7);
+  expect(new Set(ALL_SCORING_MODULE_TYPES).size).toBe(expectedScoringModuleTypes.length);
+  expect([...ALL_SCORING_MODULE_TYPES]).toEqual(expectedScoringModuleTypes);
 });
 
 test("production action utilities and connection dispatch handle corrected LegalAction variants", () => {

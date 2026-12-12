@@ -1,6 +1,7 @@
 /**
  * @mage-knight/shared
- * Shared types and utilities for client and server
+ * Static game data catalogs, hex/terrain utilities, Rust event narration,
+ * UI-facing types, and runtime constants consumed by @mage-knight/client.
  */
 
 // Branded IDs

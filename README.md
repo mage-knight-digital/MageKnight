@@ -149,7 +149,7 @@ MageKnight/
 │   │       ├── mk-server/          # WebSocket game server bridging Rust engine to browser UI
 │   │       └── mk-combat-search/   # Exhaustive DFS vs MCTS combat tree search benchmark
 │   ├── client/                 # React 19 + PixiJS v8 hex-map UI & replay viewer
-│   ├── shared/                 # TypeScript protocol, event, and client-state types
+│   ├── shared/                 # Static game data catalogs, hex/terrain utils, narration & UI constants
 │   ├── python-sdk/             # PPO/REINFORCE training, evaluation suites, TensorBoard tools
 │   └── mage-dev/               # Trace generation and developer debugging CLI
 ├── docs/                       # Consolidated rules reference, effect specs, and design notes
