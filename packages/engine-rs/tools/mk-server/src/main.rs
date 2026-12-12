@@ -15,9 +15,9 @@ use axum::{
     body::Bytes,
     extract::{
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
-        ConnectInfo, Extension, Path, Query, State,
+        ConnectInfo, Extension, FromRequestParts, Path, Query, State,
     },
-    http::{HeaderMap, StatusCode},
+    http::{request::Parts, HeaderMap, StatusCode},
     response::{Html, IntoResponse},
     routing::{get, post},
     Json, Router,
@@ -40,7 +40,8 @@ use local_sessions::{
 use protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, RoomBootstrapResponse,
     RoomStateResponse, ServerMessage, ERR_INVALID_PAYLOAD, ERR_NOT_IN_ROOM,
-    ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, WS_CLOSE_POLICY_VIOLATION,
+    ERR_PROTOCOL_MISMATCH, ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, MSG_PROTOCOL_MISMATCH,
+    PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WS_CLOSE_POLICY_VIOLATION,
     WS_CLOSE_SESSION_SUPERSEDED, WS_CLOSE_TRY_AGAIN_LATER,
 };
 
@@ -70,7 +71,36 @@ fn lobby_http_error(err: LobbyError) -> (StatusCode, Json<HttpErrorResponse>) {
     )
 }
 
+struct ProtocolVersionCheck;
+
+impl<S> FromRequestParts<S> for ProtocolVersionCheck
+where
+    S: Send + Sync,
+{
+    type Rejection = (StatusCode, Json<HttpErrorResponse>);
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let parsed = parts
+            .headers
+            .get(PROTOCOL_VERSION_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|raw| raw.parse::<u32>().ok());
+        if parsed == Some(PROTOCOL_VERSION) {
+            Ok(Self)
+        } else {
+            Err((
+                StatusCode::UPGRADE_REQUIRED,
+                Json(HttpErrorResponse {
+                    error: ERR_PROTOCOL_MISMATCH.to_string(),
+                    message: MSG_PROTOCOL_MISMATCH.to_string(),
+                }),
+            ))
+        }
+    }
+}
+
 async fn create_game_handler(
+    _version: ProtocolVersionCheck,
     State(state): State<AppState>,
     Json(req): Json<CreateGameRequest>,
 ) -> HttpApiResult<RoomBootstrapResponse> {
@@ -93,6 +123,7 @@ async fn get_game_handler(
 const MAX_JOIN_BODY_BYTES: usize = 4096;
 
 async fn join_game_handler(
+    _version: ProtocolVersionCheck,
     State(state): State<AppState>,
     Path(game_id): Path<String>,
     body: Bytes,
@@ -134,6 +165,7 @@ async fn join_game_handler(
 struct WsQueryParams {
     game_id: Option<String>,
     session_token: Option<String>,
+    protocol_version: Option<String>,
 }
 
 fn extract_ws_caller_key(
@@ -433,6 +465,21 @@ async fn handle_socket(
     query: WsQueryParams,
     caller_key: String,
 ) {
+    let parsed_protocol_version = query
+        .protocol_version
+        .as_deref()
+        .and_then(|raw| raw.parse::<u32>().ok());
+    if parsed_protocol_version != Some(PROTOCOL_VERSION) {
+        send_error_and_close(
+            &mut socket,
+            &ServerMessage::error_with_code(MSG_PROTOCOL_MISMATCH, ERR_PROTOCOL_MISMATCH),
+            WS_CLOSE_POLICY_VIOLATION,
+            ERR_PROTOCOL_MISMATCH,
+        )
+        .await;
+        return;
+    }
+
     let mut slot = SocketSessionSlot::new(caller_key);
 
     match (query.game_id, query.session_token) {
@@ -476,6 +523,28 @@ async fn handle_socket(
             return;
         }
         (None, None) => {}
+    }
+
+    if send_json_with_timeout(
+        &mut socket,
+        &ServerMessage::Hello {
+            protocol_version: PROTOCOL_VERSION,
+        },
+        WS_SEND_TIMEOUT,
+    )
+    .await
+    .is_err()
+    {
+        handle_write_failure_close(&mut socket, &mut slot).await;
+        detach_room(
+            &registry,
+            &mut slot.room_binding,
+            &mut slot.room_rx,
+            &mut slot.room_close_rx,
+            &mut slot.delivered_session_joined,
+        )
+        .await;
+        return;
     }
 
     'ws_loop: loop {
@@ -1045,6 +1114,7 @@ mod tests {
     mod ws_contract_fixture;
 
     use super::*;
+    use crate::protocol::PROTOCOL_VERSION_QUERY_PARAM;
     use crate::lobby::{
         make_player_state_update, resolve_seed, ManualClock, RoomLifecycleConfig,
         CONNECTION_QUEUE_CAPACITY,
@@ -1673,6 +1743,7 @@ mod tests {
                     .method(Method::POST)
                     .uri("/games")
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(r#"{"playerCount":1}"#))
                     .unwrap(),
             )
@@ -1690,6 +1761,7 @@ mod tests {
                     .method(Method::POST)
                     .uri("/games")
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(
                         r#"{"playerCount":2,"scenarioId":"full_conquest_3p"}"#,
                     ))
@@ -1709,6 +1781,7 @@ mod tests {
                     .method(Method::POST)
                     .uri("/games")
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(
                         r#"{"playerCount":2,"seed":42,"heroId":"arythea"}"#,
                     ))
@@ -1759,6 +1832,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", p0.game_id))
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from("{not-json"))
                     .unwrap(),
             )
@@ -1776,6 +1850,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", p0.game_id))
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(oversized))
                     .unwrap(),
             )
@@ -1792,6 +1867,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", p0.game_id))
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1808,6 +1884,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", p0.game_id))
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(format!(
                         r#"{{"sessionToken":"{}"}}"#,
                         p0.session_token
@@ -1829,6 +1906,7 @@ mod tests {
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", p0.game_id))
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from("{}"))
                     .unwrap(),
             )
@@ -1846,6 +1924,7 @@ mod tests {
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", p0.game_id))
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(r#"{"sessionToken":"bad-token"}"#))
                     .unwrap(),
             )
@@ -1872,6 +1951,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", p0.game_id))
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1887,6 +1967,7 @@ mod tests {
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", p0.game_id))
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(format!(
                         r#"{{"sessionToken":"{}"}}"#,
                         p1.session_token
@@ -3044,9 +3125,12 @@ mod tests {
         // 1. Solo live /ws: unmodified new_game -> SelectTactic(early_bird)
         //    -> stale_epoch rejection over real TCP WebSocket
         // ---------------------------------------------------------------------
-        let (mut solo_ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
-            .await
-            .expect("connect solo /ws");
+        let (mut solo_ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect solo /ws");
+        assert_eq!(ws_recv_json(&mut solo_ws).await["type"], "hello");
 
         ws_send_json(
             &mut solo_ws,
@@ -3150,17 +3234,19 @@ mod tests {
         let game_id = p0_boot.game_id.clone();
 
         let (mut p0_ws, _) = tokio_tungstenite::connect_async(format!(
-            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
             game_id, p0_boot.session_token
         ))
         .await
         .expect("connect p0 /ws");
+        assert_eq!(ws_recv_json(&mut p0_ws).await["type"], "hello");
         let (mut p1_ws, _) = tokio_tungstenite::connect_async(format!(
-            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
             game_id, p1_boot.session_token
         ))
         .await
         .expect("connect p1 /ws");
+        assert_eq!(ws_recv_json(&mut p1_ws).await["type"], "hello");
 
         ws_send_json(
             &mut p0_ws,
@@ -4071,9 +4157,12 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let (mut ws1, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
-            .await
-            .expect("connect ws1");
+        let (mut ws1, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect ws1");
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "hello");
         ws_send_json(
             &mut ws1,
             serde_json::json!({ "type": "new_game", "hero": "arythea", "seed": 42 }),
@@ -4086,9 +4175,12 @@ mod tests {
         let initial = ws_recv_state_update(&mut ws1).await;
 
         // Second socket resumes the same local session.
-        let (mut ws2, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
-            .await
-            .expect("connect ws2");
+        let (mut ws2, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect ws2");
+        assert_eq!(ws_recv_json(&mut ws2).await["type"], "hello");
         ws_send_json(
             &mut ws2,
             serde_json::json!({
@@ -4500,6 +4592,7 @@ mod tests {
                     .method(Method::POST)
                     .uri("/games")
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(r#"{"playerCount":2,"seed":42,"heroId":"arythea"}"#))
                     .unwrap(),
             )
@@ -4530,6 +4623,7 @@ mod tests {
                     .method(Method::POST)
                     .uri("/games")
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(r#"{"playerCount":2,"seed":43,"heroId":"tovak"}"#))
                     .unwrap(),
             )
@@ -4546,6 +4640,7 @@ mod tests {
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", r1.game_id))
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(format!(
                         r#"{{"sessionToken":"{}"}}"#,
                         r1.session_token
@@ -4566,6 +4661,7 @@ mod tests {
                     .method(Method::POST)
                     .uri("/games")
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(r#"{"playerCount":2,"seed":44,"heroId":"goldyx"}"#))
                     .unwrap(),
             )
@@ -4613,6 +4709,7 @@ mod tests {
                     .method(Method::POST)
                     .uri(format!("/games/{}/join", r2.game_id))
                     .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
                     .body(Body::from(format!(
                         r#"{{"sessionToken":"{}"}}"#,
                         r2.session_token
@@ -4627,7 +4724,7 @@ mod tests {
 
         // WS attach attempt after expiry receives game_not_found + Close(1008).
         let (mut ws_expired, _) = tokio_tungstenite::connect_async(format!(
-            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
             r2.game_id, r2.session_token
         ))
         .await
@@ -4677,30 +4774,33 @@ mod tests {
         });
 
         let (mut ws0, _) = tokio_tungstenite::connect_async(format!(
-            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
             p0.game_id, p0.session_token
         ))
         .await
         .expect("connect ws0");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "hello");
         assert_eq!(ws_recv_json(&mut ws0).await["type"], "session_joined");
         assert_eq!(ws_recv_json(&mut ws0).await["type"], "lobby_update");
 
         let (mut ws1_old, _) = tokio_tungstenite::connect_async(format!(
-            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
             p1.game_id, p1.session_token
         ))
         .await
         .expect("connect ws1_old");
+        assert_eq!(ws_recv_json(&mut ws1_old).await["type"], "hello");
         assert_eq!(ws_recv_json(&mut ws1_old).await["type"], "session_joined");
         assert_eq!(ws_recv_json(&mut ws1_old).await["type"], "lobby_update");
 
         // Replacing p1 with ws1_new closes ws1_old with session_superseded + Close(4001).
         let (mut ws1_new, _) = tokio_tungstenite::connect_async(format!(
-            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
             p1.game_id, p1.session_token
         ))
         .await
         .expect("connect ws1_new");
+        assert_eq!(ws_recv_json(&mut ws1_new).await["type"], "hello");
         assert_eq!(ws_recv_json(&mut ws1_new).await["type"], "session_joined");
         assert_eq!(ws_recv_json(&mut ws1_new).await["type"], "lobby_update");
 
@@ -4769,11 +4869,12 @@ mod tests {
 
         // Reconnecting ws0 with its same session token succeeds and resyncs.
         let (mut ws0_re, _) = tokio_tungstenite::connect_async(format!(
-            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
             p0.game_id, p0.session_token
         ))
         .await
         .expect("reconnect ws0_re");
+        assert_eq!(ws_recv_json(&mut ws0_re).await["type"], "hello");
         assert_eq!(ws_recv_json(&mut ws0_re).await["type"], "session_joined");
         assert_eq!(ws_recv_json(&mut ws0_re).await["type"], "game_started");
         let _ = ws_recv_state_update(&mut ws0_re).await;
@@ -6286,5 +6387,249 @@ mod tests {
             }
             other => panic!("expected StateUpdate, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn issue_1329_http_protocol_version_enforcement() {
+        use axum::body::Body;
+        use axum::http::{header, Method, Request};
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry, local_sessions, None);
+
+        // Missing, non-u32, and mismatched headers on POST /games -> 426 Upgrade Required.
+        for bad_header in [None, Some("abc"), Some("999"), Some("-1")] {
+            let mut builder = Request::builder()
+                .method(Method::POST)
+                .uri("/games")
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(value) = bad_header {
+                builder = builder.header(PROTOCOL_VERSION_HEADER, value);
+            }
+            let resp = app
+                .clone()
+                .oneshot(builder.body(Body::from(r#"{"playerCount":2}"#)).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::UPGRADE_REQUIRED,
+                "expected 426 for header {bad_header:?}"
+            );
+            let err: HttpErrorResponse = read_json_body(resp).await;
+            assert_eq!(err.error, ERR_PROTOCOL_MISMATCH);
+            assert_eq!(err.message, MSG_PROTOCOL_MISMATCH);
+        }
+
+        // Edge case 3: future/unknown JSON schema with mismatched version -> 426, NOT 422.
+        let future_schema_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/games")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, "999")
+                    .body(Body::from(r#"{"unexpectedSchema":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(future_schema_resp.status(), StatusCode::UPGRADE_REQUIRED);
+        let future_err: HttpErrorResponse = read_json_body(future_schema_resp).await;
+        assert_eq!(future_err.error, ERR_PROTOCOL_MISMATCH);
+
+        // Matching version creates room and echoes protocolVersion in RoomBootstrapResponse.
+        let create_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/games")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(r#"{"playerCount":2,"seed":42}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let created: RoomBootstrapResponse = read_json_body(create_resp).await;
+        assert_eq!(created.protocol_version, PROTOCOL_VERSION);
+
+        // GET /games/{id} and /health remain unversioned for lobby polling and infra probes.
+        let get_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/games/{}", created.game_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_resp.status(), StatusCode::OK);
+
+        let health_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(health_resp.status(), StatusCode::OK);
+
+        // POST /games/{id}/join rejects missing/mismatched headers before body parsing (426, not 400).
+        let join_missing_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", created.game_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(join_missing_resp.status(), StatusCode::UPGRADE_REQUIRED);
+        let join_missing_err: HttpErrorResponse = read_json_body(join_missing_resp).await;
+        assert_eq!(join_missing_err.error, ERR_PROTOCOL_MISMATCH);
+
+        let join_bad_body_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", created.game_id))
+                    .header(PROTOCOL_VERSION_HEADER, "999")
+                    .body(Body::from("{not-json"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(join_bad_body_resp.status(), StatusCode::UPGRADE_REQUIRED);
+        let join_bad_body_err: HttpErrorResponse = read_json_body(join_bad_body_resp).await;
+        assert_eq!(join_bad_body_err.error, ERR_PROTOCOL_MISMATCH);
+
+        // Matching version joins and echoes protocolVersion.
+        let join_ok_resp = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", created.game_id))
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(join_ok_resp.status(), StatusCode::OK);
+        let joined: RoomBootstrapResponse = read_json_body(join_ok_resp).await;
+        assert_eq!(joined.protocol_version, PROTOCOL_VERSION);
+    }
+
+    #[tokio::test]
+    async fn issue_1329_ws_protocol_version_handshake_and_eviction_guard() {
+        use futures_util::StreamExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let p0 = {
+            let mut reg = registry.lock().await;
+            reg.create_room(2, None, Some(42), Some(Hero::Arythea))
+                .unwrap()
+        };
+
+        let app = build_router(registry, local_sessions, None);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // Missing, non-u32, and mismatched query params receive protocol_mismatch + Close(1008).
+        for bad_url in [
+            format!("ws://{addr}/ws"),
+            format!("ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}=abc"),
+            format!("ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}=999"),
+        ] {
+            let (mut ws_bad, _) = tokio_tungstenite::connect_async(&bad_url)
+                .await
+                .expect("ws should upgrade before closing with 1008");
+            let err_frame = ws_recv_json(&mut ws_bad).await;
+            assert_eq!(err_frame["type"], "error");
+            assert_eq!(err_frame["errorCode"], ERR_PROTOCOL_MISMATCH);
+            assert_eq!(err_frame["message"], MSG_PROTOCOL_MISMATCH);
+
+            match tokio::time::timeout(Duration::from_secs(2), ws_bad.next())
+                .await
+                .expect("mismatched ws should close promptly")
+            {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(frame)))) => {
+                    assert_eq!(u16::from(frame.code), WS_CLOSE_POLICY_VIOLATION);
+                    assert_eq!(frame.reason, ERR_PROTOCOL_MISMATCH);
+                }
+                other => panic!("expected Close(1008) for {bad_url}, got {other:?}"),
+            }
+        }
+
+        // Valid local /ws sends hello as frame #1.
+        let (mut ws_local, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect valid local /ws");
+        let local_hello = ws_recv_json(&mut ws_local).await;
+        assert_eq!(local_hello["type"], "hello");
+        assert_eq!(local_hello["protocolVersion"], PROTOCOL_VERSION);
+
+        // Edge case 1: valid player attached to room stays attached when mismatched client attempts
+        // to reconnect with the same gameId + sessionToken.
+        let (mut ws0, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
+            p0.game_id, p0.session_token
+        ))
+        .await
+        .expect("connect valid ws0");
+        let ws0_hello = ws_recv_json(&mut ws0).await;
+        assert_eq!(ws0_hello["type"], "hello");
+        assert_eq!(ws0_hello["protocolVersion"], PROTOCOL_VERSION);
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "lobby_update");
+
+        let (mut ws_evict_attempt, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}&{PROTOCOL_VERSION_QUERY_PARAM}=999",
+            p0.game_id, p0.session_token
+        ))
+        .await
+        .expect("connect mismatched ws reconnect");
+        let evict_err = ws_recv_json(&mut ws_evict_attempt).await;
+        assert_eq!(evict_err["type"], "error");
+        assert_eq!(evict_err["errorCode"], ERR_PROTOCOL_MISMATCH);
+        match tokio::time::timeout(Duration::from_secs(2), ws_evict_attempt.next())
+            .await
+            .expect("mismatched reconnect should close promptly")
+        {
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), WS_CLOSE_POLICY_VIOLATION);
+            }
+            other => panic!("expected Close(1008), got {other:?}"),
+        }
+
+        // Confirm ws0 received zero eviction frames and still responds to ping normally.
+        ws_send_json(&mut ws0, serde_json::json!({ "type": "ping" })).await;
+        let pong = ws_recv_json(&mut ws0).await;
+        assert_eq!(pong["type"], "pong");
+
+        server_task.abort();
     }
 }

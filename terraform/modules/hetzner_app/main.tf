@@ -1,11 +1,15 @@
 locals {
   bootstrap_script = templatefile("${path.module}/templates/bootstrap.sh.tftpl", {
-    app_domain          = var.app_domain
-    api_domain          = var.api_domain
-    deploy_interval_sec = var.deploy_interval_sec
-    ghcr_token          = var.ghcr_token
-    server_image        = var.server_image
-    client_image        = var.client_image
+    app_domain            = var.app_domain
+    api_domain            = var.api_domain
+    deploy_interval_sec   = var.deploy_interval_sec
+    ghcr_token            = var.ghcr_token
+    server_image          = var.server_image
+    client_image          = var.client_image
+    server_repo           = replace(var.server_image, "/:[^:/]+$/", "")
+    client_repo           = replace(var.client_image, "/:[^:/]+$/", "")
+    docker_compose_yml    = file("${path.module}/files/docker-compose.yml")
+    mage_knight_deploy_sh = file("${path.module}/files/mage-knight-deploy.sh")
   })
 }
 

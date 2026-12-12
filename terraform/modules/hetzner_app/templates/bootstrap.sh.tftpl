@@ -9,9 +9,8 @@ API_DOMAIN="${api_domain}"
 DEPLOY_INTERVAL_SEC="${deploy_interval_sec}"
 SERVER_IMAGE="${server_image}"
 CLIENT_IMAGE="${client_image}"
-%{ if ghcr_token != null ~}
-GHCR_TOKEN="${ghcr_token}"
-%{ endif ~}
+SERVER_REPO="${server_repo}"
+CLIENT_REPO="${client_repo}"
 
 DEPLOY_DIR=/opt/mage-knight
 
@@ -30,62 +29,26 @@ systemctl enable --now docker
 
 mkdir -p "$DEPLOY_DIR"
 
-cat >"$DEPLOY_DIR/docker-compose.yml" <<'COMPOSE_EOF'
-services:
-  mk-server:
-    image: ${server_image}
-    restart: unless-stopped
-    environment:
-      PORT: "3030"
-
-  mk-client:
-    image: ${client_image}
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - caddy_data:/data
-      - caddy_config:/config
-    environment:
-      APP_DOMAIN: $APP_DOMAIN
-      API_DOMAIN: $API_DOMAIN
-    depends_on:
-      - mk-server
-
-volumes:
-  caddy_data:
-  caddy_config:
-COMPOSE_EOF
+cat >"$DEPLOY_DIR/docker-compose.yml" <<'__MK_COMPOSE_EOF__'
+${chomp(docker_compose_yml)}
+__MK_COMPOSE_EOF__
 
 cat >"$DEPLOY_DIR/.env" <<EOF
 APP_DOMAIN=$APP_DOMAIN
 API_DOMAIN=$API_DOMAIN
+SERVER_REPO=$SERVER_REPO
+CLIENT_REPO=$CLIENT_REPO
 SERVER_IMAGE=$SERVER_IMAGE
 CLIENT_IMAGE=$CLIENT_IMAGE
-EOF
-
-cat >/usr/local/bin/mage-knight-deploy <<'DEPLOY_EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-DEPLOY_DIR=/opt/mage-knight
-LOCK=/run/mage-knight-deploy.lock
-LOG=/var/log/mage-knight-deploy.log
-
-exec 200>"$LOCK"
-flock -n 200 || exit 0
-
 %{ if ghcr_token != null ~}
-echo "$GHCR_TOKEN" | docker login ghcr.io -u mage-knight-digital --password-stdin
+GHCR_TOKEN=${ghcr_token}
 %{ endif ~}
+EOF
+chmod 600 "$DEPLOY_DIR/.env"
 
-docker compose -f "$DEPLOY_DIR/docker-compose.yml" --env-file "$DEPLOY_DIR/.env" pull
-docker compose -f "$DEPLOY_DIR/docker-compose.yml" --env-file "$DEPLOY_DIR/.env" up -d --remove-orphans
-
-echo "$(date -u +%FT%TZ) deployed" >>"$LOG"
-DEPLOY_EOF
+cat >/usr/local/bin/mage-knight-deploy <<'__MK_DEPLOY_EOF__'
+${chomp(mage_knight_deploy_sh)}
+__MK_DEPLOY_EOF__
 chmod 0755 /usr/local/bin/mage-knight-deploy
 
 cat >/etc/systemd/system/mage-knight-deploy.service <<'EOF'

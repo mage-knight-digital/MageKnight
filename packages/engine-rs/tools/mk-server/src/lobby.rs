@@ -23,7 +23,7 @@ use crate::protocol::{
     ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO,
     ERR_INVALID_SESSION, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
     ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, ERR_STALE_EPOCH,
-    MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX, REDACTED_ONLINE_SEED,
+    MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX, PROTOCOL_VERSION, REDACTED_ONLINE_SEED,
 };
 
 const GAME_ID_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -687,6 +687,7 @@ impl RoomRegistry {
         );
 
         Ok(RoomBootstrapResponse {
+            protocol_version: PROTOCOL_VERSION,
             game_id,
             player_id: creator_id,
             session_token,
@@ -734,6 +735,7 @@ impl RoomRegistry {
             }
             return Ok((
                 RoomBootstrapResponse {
+                    protocol_version: PROTOCOL_VERSION,
                     game_id: entry.room.game_id.clone(),
                     player_id,
                     session_token: token.to_string(),
@@ -774,6 +776,7 @@ impl RoomRegistry {
 
         Ok((
             RoomBootstrapResponse {
+                protocol_version: PROTOCOL_VERSION,
                 game_id: entry.room.game_id.clone(),
                 player_id,
                 session_token: new_token,

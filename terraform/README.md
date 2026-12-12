@@ -108,6 +108,19 @@ terraform -chdir=terraform/environments/prod plan \
 terraform -chdir=terraform/environments/prod apply tfplan
 ```
 
+## Hetzner VM matched-pair deploys
+
+Fresh VMs provisioned by `terraform/modules/hetzner_app/` install `files/docker-compose.yml` and `files/mage-knight-deploy.sh` into `/opt/mage-knight` and `/usr/local/bin/mage-knight-deploy`.
+
+- `mage-knight-deploy` pulls `${SERVER_REPO}:latest`, reads its `org.opencontainers.image.revision` label (`rev`), exits `0` immediately if `DEPLOYED_SHA == "$rev"` and both `mk-server` and `mk-client` are running, otherwise pulls both `${SERVER_REPO}:${rev}` and `${CLIENT_REPO}:${rev}`, verifies both carry `org.opencontainers.image.revision == "$rev"`, atomically updates `SERVER_IMAGE`, `CLIENT_IMAGE`, and `DEPLOYED_SHA` in `/opt/mage-knight/.env`, and runs `docker compose up -d --remove-orphans`.
+- Because `hcloud_server.app` sets `lifecycle { ignore_changes = [user_data] }`, existing VMs do not pick up template changes via `terraform apply`. Roll out updates to an existing VM over SSH using:
+
+```bash
+scripts/update-hetzner-deploy.sh root@<server-ipv4-or-host>
+```
+
+This uploads the shared `docker-compose.yml` and `mage-knight-deploy.sh`, migrates `/opt/mage-knight/.env` in-place (preserving `APP_DOMAIN` and `API_DOMAIN` while adding `SERVER_REPO`, `CLIENT_REPO`, and any embedded `GHCR_TOKEN`), and runs `/usr/local/bin/mage-knight-deploy`.
+
 ## Chicken-and-egg Q&A
 
 **Q: Why isn't `mageknight-terraform-state` managed by Terraform?**

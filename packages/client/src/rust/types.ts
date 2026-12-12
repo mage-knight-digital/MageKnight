@@ -1,4 +1,5 @@
 import type { LegalAction } from "./generated";
+export { PROTOCOL_VERSION } from "./generated/protocolVersion";
 
 /**
  * Wire protocol types for the Rust `mk-server` WebSocket and HTTP APIs.
@@ -77,6 +78,7 @@ export const ACTION_PROPOSE_COOPERATIVE_ASSAULT = "ProposeCooperativeAssault" as
 export const ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL = "RespondToCooperativeProposal" as const;
 export const ACTION_CANCEL_COOPERATIVE_PROPOSAL = "CancelCooperativeProposal" as const;
 
+export const SERVER_MSG_HELLO = "hello" as const;
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;
 export const SERVER_MSG_LOCAL_SESSION_CREATED = "local_session_created" as const;
 export const SERVER_MSG_SESSION_JOINED = "session_joined" as const;
