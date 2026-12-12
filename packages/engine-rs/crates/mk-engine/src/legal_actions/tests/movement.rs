@@ -148,38 +148,51 @@ fn contract_challenge_rampaging_executable() {
     assert_all_executable(&state, &undo, 0);
 }
 
-#[test]
-fn challenge_rampaging_only_adjacent_not_distance_2() {
-    use mk_types::ids::EnemyTokenId;
-    let mut state = setup_game(vec![CARD_MARCH]);
-    // Ensure distance-2 hex (2,0) and intervening hex (1,0) exist as Plains.
-    for coord in [HexCoord::new(1, 0), HexCoord::new(2, 0)] {
-        state
-            .map
-            .hexes
-            .entry(coord.key())
-            .or_insert_with(|| HexState {
-                coord,
-                terrain: Terrain::Plains,
-                tile_id: TileId::StartingA,
-                site: None,
-                rampaging_enemies: arrayvec::ArrayVec::new(),
-                enemies: arrayvec::ArrayVec::new(),
-                ruins_token: None,
-                shield_tokens: Vec::new(),
-            });
-    }
-
-    // Place rampaging enemy at distance 2 (2,0) — must NOT be challengeable.
-    let dist2_hex = state.map.hexes.get_mut("2,0").unwrap();
-    dist2_hex
-        .rampaging_enemies
-        .push(RampagingEnemyType::OrcMarauder);
-    dist2_hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+fn place_rampaging_at(state: &mut GameState, coord: HexCoord, counter: u32) {
+    let hex = state
+        .map
+        .hexes
+        .entry(coord.key())
+        .or_insert_with(|| HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        });
+    hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, counter)),
         color: EnemyColor::Green,
         is_revealed: true,
     });
+}
+
+#[test]
+fn challenge_rampaging_only_adjacent_not_distance_2() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+    let mut state = setup_game(vec![CARD_MARCH]);
+    // Grant Ambush globally via real modifier; distance-2 enemy must still NOT be challengeable.
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("test_ambush"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::AllEnemies,
+        effect: ModifierEffect::GrantEnemyAbility {
+            ability: EnemyAbilityType::Ambush,
+        },
+        created_at_round: 0,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    place_rampaging_at(&mut state, HexCoord::new(2, 0), 1);
 
     let legal_d2_only = enumerate_legal_actions(&state, 0);
     let challenges_d2: Vec<_> = legal_d2_only
@@ -189,19 +202,11 @@ fn challenge_rampaging_only_adjacent_not_distance_2() {
         .collect();
     assert!(
         challenges_d2.is_empty(),
-        "Rampaging enemy at distance 2 must not be challengeable"
+        "Rampaging Ambush enemy at distance 2 must not be challengeable"
     );
 
     // Place rampaging enemy at distance 1 (1,0) — only distance 1 is challengeable.
-    let dist1_hex = state.map.hexes.get_mut("1,0").unwrap();
-    dist1_hex
-        .rampaging_enemies
-        .push(RampagingEnemyType::OrcMarauder);
-    dist1_hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
-        color: EnemyColor::Green,
-        is_revealed: true,
-    });
+    place_rampaging_at(&mut state, HexCoord::new(1, 0), 2);
 
     let legal_both = enumerate_legal_actions(&state, 0);
     let challenges_both: Vec<_> = legal_both
