@@ -3085,7 +3085,20 @@ fn curse_reduces_attack_by_one_across_all_paths_and_descriptions() {
         .unwrap();
 
         let epoch = state.action_epoch;
-        apply_legal_action(&mut state, &mut undo, 0, &use_curse, epoch).unwrap();
+        let use_result = apply_legal_action(&mut state, &mut undo, 0, &use_curse, epoch).unwrap();
+        assert!(
+            use_result.events.iter().any(|ev| matches!(
+                ev,
+                mk_types::events::GameEvent::SkillUsed {
+                    skill_id,
+                    effect_description: Some(desc),
+                    ..
+                } if skill_id.as_str() == SKILL_KRANG_CURSE
+                    && desc.contains("Attack -1")
+                    && desc.contains("Armor -1")
+            )),
+            "SkillUsed event should carry updated Curse Attack -1 / Armor -1 description"
+        );
 
         let pending = state.players[0].pending.active.as_ref().expect("CurseMode pending");
         assert_eq!(

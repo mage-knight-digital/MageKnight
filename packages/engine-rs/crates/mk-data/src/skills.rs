@@ -1314,41 +1314,141 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
     }
 }
 
-/// Human-readable description of what a skill does when activated.
-/// Returns the effect's `describe()` for standard skills, or a manual
-/// description for custom-handler skills (whose effect is `Noop`).
+/// Human-readable description of what a skill does in the current engine.
+/// Uses explicit overrides for custom-handler, passive, and complex/conditional
+/// skills, and falls back to `CardEffect::describe()` for straightforward
+/// data-driven skills.
 pub fn get_skill_description(id: &str) -> Option<String> {
-    // Manual descriptions for custom-handler skills
+    if id == SKILL_KRANG_CURSE {
+        return Some(format!(
+            "Enemy Attack -{CURSE_ATTACK_REDUCTION} or Armor -{CURSE_ARMOR_REDUCTION} (min 1, not Arcane Immune)"
+        ));
+    }
+
     let manual: Option<&str> = match id {
+        // Custom-handler & passive skills
         SKILL_ARYTHEA_POWER_OF_PAIN => Some("Wounds playable sideways as 2"),
-        SKILL_ARYTHEA_INVOCATION => Some("Discard a card, play an AA from offer"),
-        SKILL_ARYTHEA_POLARIZATION => Some("Convert a mana crystal to another color"),
-        SKILL_ARYTHEA_RITUAL_OF_PAIN => Some("Discard wounds for crystals and cards"),
-        SKILL_TOVAK_I_DONT_GIVE_A_DAMN => Some("Move 2, ignore terrain costs"),
-        SKILL_TOVAK_WHO_NEEDS_MAGIC => Some("Play next card as powered without mana"),
-        SKILL_TOVAK_MANA_OVERLOAD => Some("Take gold dice from the Source"),
-        SKILL_GOLDYX_UNIVERSAL_POWER => Some("Consume mana for color-matched bonuses"),
-        SKILL_GOLDYX_SOURCE_OPENING => Some("Reroll and swap Source dice"),
-        SKILL_NOROWAS_BONDS_OF_LOYALTY => Some("Extra command token (passive)"),
-        SKILL_NOROWAS_PRAYER_OF_WEATHER => Some("Gain mana matching time of day"),
-        SKILL_WOLFHAWK_KNOW_YOUR_PREY => Some("Negate an enemy ability"),
-        SKILL_WOLFHAWK_DUELING => Some("Auto-block one enemy"),
-        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Recruit at -3 influence discount"),
-        SKILL_KRANG_REGENERATE => Some("Return Red mana to cure a wound"),
+        SKILL_ARYTHEA_INVOCATION => {
+            Some("Discard a card for White/Green mana (or a Wound for Red/Black mana)")
+        }
+        SKILL_ARYTHEA_POLARIZATION => {
+            Some("Convert 1 mana (token, crystal, or die) to its opposite color")
+        }
+        SKILL_ARYTHEA_RITUAL_OF_PAIN => {
+            Some("Discard up to 2 Wounds; place in center (returner plays Wounds sideways as 3)")
+        }
+        SKILL_TOVAK_I_DONT_GIVE_A_DAMN => {
+            Some("Play cards sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)")
+        }
+        SKILL_TOVAK_WHO_NEEDS_MAGIC => {
+            Some("Play cards sideways as 2 (or 3 without using Source dice)")
+        }
+        SKILL_TOVAK_MANA_OVERLOAD => {
+            Some("Gain 1 non-Gold mana; place in center (+4 to next matching powered card)")
+        }
+        SKILL_GOLDYX_UNIVERSAL_POWER => {
+            Some("Spend 1 mana: play cards sideways as 3 (4 if card matches color)")
+        }
+        SKILL_GOLDYX_SOURCE_OPENING => {
+            Some("Optionally reroll a Source die; place in center (returner gets +1 Source die)")
+        }
+        SKILL_NOROWAS_BONDS_OF_LOYALTY => {
+            Some("Extra command slot and -5 Influence unit recruit discount (passive)")
+        }
+        SKILL_NOROWAS_PRAYER_OF_WEATHER => {
+            Some("Terrain costs -2 (min 1) this turn; place in center (returner gets -1)")
+        }
+        SKILL_WOLFHAWK_KNOW_YOUR_PREY => {
+            Some("Remove an enemy ability, resistance, or elemental attack property")
+        }
+        SKILL_WOLFHAWK_DUELING => {
+            Some("Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)")
+        }
+        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Play cards sideways as 4 + empty command slots"),
+        SKILL_KRANG_REGENERATE => {
+            Some("Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or lowest Fame)")
+        }
         SKILL_KRANG_PUPPET_MASTER => Some("Use a defeated enemy as Attack or Block"),
-        SKILL_KRANG_MASTER_OF_CHAOS => Some("Swap gold die for any color"),
-        SKILL_KRANG_CURSE => Some("Weaken an enemy's attacks or resistances"),
-        SKILL_BRAEVALAR_FORKED_LIGHTNING => Some("Deal Ice 3 split across enemies"),
-        SKILL_BRAEVALAR_SHAPESHIFT => Some("Copy a hand card as a different effect type"),
-        SKILL_BRAEVALAR_SECRET_WAYS => Some("Move through lake/swamp at reduced cost"),
-        SKILL_BRAEVALAR_REGENERATE => Some("Return Green mana to cure a wound and draw"),
-        SKILL_BRAEVALAR_NATURES_VENGEANCE => Some("Convert defeated enemies into combat bonuses"),
+        SKILL_KRANG_MASTER_OF_CHAOS => {
+            Some("Rotate chaos shield clockwise for a color-based effect")
+        }
+        SKILL_KRANG_MANA_ENHANCEMENT => {
+            Some("When spending basic mana, gain that crystal; place in center (returner gains 1 mana)")
+        }
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => {
+            Some("Ranged ColdFire Attack 1 against up to 3 different enemies")
+        }
+        SKILL_BRAEVALAR_SHAPESHIFT => {
+            Some("Change a Basic Action card's Move, Attack, or Block type this turn")
+        }
+        SKILL_BRAEVALAR_SECRET_WAYS => {
+            Some("Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)")
+        }
+        SKILL_BRAEVALAR_REGENERATE => {
+            Some("Pay 1 mana to cure a Wound (draw 1 if Green/Gold mana or lowest Fame)")
+        }
+        SKILL_BRAEVALAR_NATURES_VENGEANCE => {
+            Some("Enemy Attack -1 and Cumbersome; place in center (+1 enemy Attack to others)")
+        }
+
+        // Data-driven overrides where CardEffect::describe() drops branches, scaling, or modifiers
+        SKILL_ARYTHEA_DARK_PATHS => Some("Move 2 (Night/Underground) or Move 1 (Day)"),
+        SKILL_ARYTHEA_DARK_NEGOTIATION => {
+            Some("Influence 3 (Night/Underground) or Influence 2 (Day)")
+        }
+        SKILL_ARYTHEA_DARK_FIRE_MAGIC => Some("Red Crystal + Red or Black Mana 1"),
+        SKILL_ARYTHEA_MOTIVATION => Some("Draw 2 (+ Red Mana 1 if lowest Fame)"),
+        SKILL_TOVAK_DOUBLE_TIME => Some("Move 2 (Day) or Move 1 (Night)"),
+        SKILL_TOVAK_NIGHT_SHARPSHOOTING => {
+            Some("Ranged Attack 2 (Night/Underground) or Ranged Attack 1 (Day)")
+        }
+        SKILL_TOVAK_RESISTANCE_BREAK => {
+            Some("Enemy Armor -1 per resistance (min 1, not Arcane Immune)")
+        }
+        SKILL_TOVAK_I_FEEL_NO_PAIN => Some("Discard a Wound to draw 1 card"),
+        SKILL_TOVAK_MOTIVATION => Some("Draw 2 (+ Blue Mana 1 if lowest Fame)"),
+        SKILL_GOLDYX_GLITTERING_FORTUNE => Some("Influence 1 per crystal color owned"),
+        SKILL_GOLDYX_FLIGHT => {
+            Some("Move 1 (all terrain cost 0) OR Move 2 (all terrain cost 1), ignoring provocation")
+        }
+        SKILL_GOLDYX_MOTIVATION => Some("Draw 2 (+ Green Mana 1 if lowest Fame)"),
+        SKILL_NOROWAS_FORWARD_MARCH => Some("Move 1 per Ready unwounded unit (max 3)"),
+        SKILL_NOROWAS_DAY_SHARPSHOOTING => {
+            Some("Ranged Attack 2 (Day) or Ranged Attack 1 (Night/Underground)")
+        }
+        SKILL_NOROWAS_BRIGHT_NEGOTIATION => {
+            Some("Influence 3 (Day) or Influence 2 (Night/Underground)")
+        }
+        SKILL_NOROWAS_LEADERSHIP => Some("Unit bonus: Block +3, Attack +2, or Ranged Attack +1"),
+        SKILL_NOROWAS_MOTIVATION => Some("Draw 2 (+ White Mana 1 if lowest Fame)"),
+        SKILL_WOLFHAWK_HAWK_EYES => {
+            Some("Move 1; Explore cost -1 (Night/Underground) or reveal garrisons at distance 2 (Day)")
+        }
+        SKILL_WOLFHAWK_ON_HER_OWN => Some("Influence 3 (if no unit recruited this turn) or Influence 1"),
+        SKILL_WOLFHAWK_DEADLY_AIM => {
+            Some("Ranged Attack 1 (Ranged/Siege phase) or Attack 2 (Attack phase)")
+        }
+        SKILL_WOLFHAWK_TAUNT => Some("Enemy Attack -1 OR Enemy Attack +2 and Armor -2 (min 1)"),
+        SKILL_WOLFHAWK_MOTIVATION => Some("Draw 2 (+1 Fame if lowest Fame)"),
+        SKILL_KRANG_BATTLE_HARDENED => {
+            Some("Reduce Physical damage by 2 OR Fire/Ice/ColdFire damage by 1")
+        }
+        SKILL_KRANG_BATTLE_FRENZY => Some("Attack 2 OR Attack 4 (flips face-down)"),
+        SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE => {
+            Some("Reduce Fire/Ice damage by 2 OR Physical/ColdFire damage by 1")
+        }
+        SKILL_BRAEVALAR_FERAL_ALLIES => {
+            Some("Attack 1 OR Enemy Attack -1 (passive: Explore cost -1)")
+        }
+        SKILL_BRAEVALAR_THUNDERSTORM => Some("Gain (Green or Blue) + (Green or White) Mana"),
+        SKILL_BRAEVALAR_LIGHTNING_STORM => Some("Gain (Blue or Green) + (Blue or Red) Mana"),
+        SKILL_BRAEVALAR_BEGUILE => Some("Influence 3 (4 at Magical Glade, 2 at fortified site)"),
         _ => None,
     };
     if let Some(desc) = manual {
         return Some(desc.to_string());
     }
-    // Fall back to the effect's describe() for standard skills
+    // Fall back to the effect's describe() for straightforward data-driven skills
     get_skill(id)
         .and_then(|def| def.effect)
         .and_then(|e| e.describe())
@@ -1732,5 +1832,49 @@ mod tests {
                 .unwrap_or_else(|| panic!("exported skill constant '{constant}' did not resolve"));
             assert_eq!(def.id, expected_wire);
         }
+    }
+
+    #[test]
+    fn all_70_skills_have_non_empty_valid_descriptions() {
+        let mut total = 0;
+        for &hero in &crate::heroes::ALL_HEROES {
+            for &id in get_hero_skill_ids(hero) {
+                total += 1;
+                let desc = get_skill_description(id)
+                    .unwrap_or_else(|| panic!("get_skill_description({id}) returned None"));
+                assert!(
+                    !desc.trim().is_empty(),
+                    "get_skill_description({id}) returned empty string"
+                );
+                for broken in ["Move 0", "Influence 0", "Target enemy"] {
+                    assert!(
+                        !desc.contains(broken),
+                        "get_skill_description({id}) contained broken fallback '{broken}': {desc}"
+                    );
+                }
+            }
+        }
+        assert_eq!(total, 70);
+        assert!(get_skill_description("nonexistent_skill").is_none());
+
+        // Spot-check key corrected descriptions against runtime behavior.
+        let curse = get_skill_description(SKILL_KRANG_CURSE).unwrap();
+        assert!(curse.contains("Attack -1") && curse.contains("Armor -1"), "curse={curse}");
+        let mana_enh = get_skill_description(SKILL_KRANG_MANA_ENHANCEMENT).unwrap();
+        assert!(mana_enh.contains("crystal"), "mana_enhancement={mana_enh}");
+        let day_sharp = get_skill_description(SKILL_NOROWAS_DAY_SHARPSHOOTING).unwrap();
+        assert!(day_sharp.contains("2 (Day)") && day_sharp.contains("1 (Night"), "day_sharp={day_sharp}");
+        let bright_neg = get_skill_description(SKILL_NOROWAS_BRIGHT_NEGOTIATION).unwrap();
+        assert!(bright_neg.contains("3 (Day)") && bright_neg.contains("2 (Night"), "bright_neg={bright_neg}");
+        let krang_regen = get_skill_description(SKILL_KRANG_REGENERATE).unwrap();
+        assert!(krang_regen.contains("Red"), "krang_regen={krang_regen}");
+        let brae_regen = get_skill_description(SKILL_BRAEVALAR_REGENERATE).unwrap();
+        assert!(brae_regen.contains("Green"), "brae_regen={brae_regen}");
+        let forked = get_skill_description(SKILL_BRAEVALAR_FORKED_LIGHTNING).unwrap();
+        assert!(forked.contains("ColdFire"), "forked={forked}");
+        let dueling = get_skill_description(SKILL_WOLFHAWK_DUELING).unwrap();
+        assert!(dueling.contains("Block 1") && !dueling.contains("Auto-block"), "dueling={dueling}");
+        let invocation = get_skill_description(SKILL_ARYTHEA_INVOCATION).unwrap();
+        assert!(!invocation.contains("AA from offer"), "invocation={invocation}");
     }
 }
