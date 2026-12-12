@@ -16,7 +16,7 @@ Source: Mage Knight: Shades of Tezla Expansion Rulebook & Reference Card 377/377
 
 ## Faction Token Registry (12 Tokens / 24 Copies)
 
-> Note: Printed token abilities (`UseFactionToken`) are tracked in `#527` (`is_implemented: false` in `#526`).
+> Note: Printed token abilities (`UseFactionToken`) are deferred to `#527`. `#526` keeps `UseFactionToken` plumbed in the protocol and rejects ability activation until `#527` implements individual abilities.
 
 ### Elementalist (6 tokens × 2 copies = 12)
 

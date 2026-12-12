@@ -52,23 +52,12 @@ pub const FACTION_TOKEN_INTERACTION_INFLUENCE: u32 = 3;
 // Token Definition Types
 // =============================================================================
 
-/// Phase restriction for activating a faction token ability.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FactionTokenPhaseRestriction {
-    None,
-    NoCombat,
-    CombatOnly,
-}
-
 /// Static definition of a Shades of Tezla faction token.
 #[derive(Debug, Clone, Copy)]
 pub struct FactionTokenDef {
     pub id: &'static str,
     pub faction: Faction,
     pub copies: u32,
-    pub phase_restriction: FactionTokenPhaseRestriction,
-    /// Whether this token's ability is implemented (`false` skips `UseFactionToken` enumeration).
-    pub is_implemented: bool,
 }
 
 // =============================================================================
@@ -81,85 +70,61 @@ pub const ALL_FACTION_TOKENS: &[FactionTokenDef] = &[
         id: HEALING_HERBS,
         faction: Faction::Elementalist,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::NoCombat,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: ICE_SHARD,
         faction: Faction::Elementalist,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: FIRE_GEM,
         faction: Faction::Elementalist,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: MYSTICAL_MAP,
         faction: Faction::Elementalist,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::NoCombat,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: CLOAK_OF_SHIELDING,
         faction: Faction::Elementalist,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: TOME_OF_RELEARNING,
         faction: Faction::Elementalist,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::None,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: VIAL_OF_TOXIN,
         faction: Faction::DarkCrusaders,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: VAMPIRIC_CHALICE,
         faction: Faction::DarkCrusaders,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::None,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: GHOSTLY_ELIXIR,
         faction: Faction::DarkCrusaders,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: STAFF_OF_CONCEALMENT,
         faction: Faction::DarkCrusaders,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::NoCombat,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: AMULET_OF_REAWAKENING,
         faction: Faction::DarkCrusaders,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::None,
-        is_implemented: false,
     },
     FactionTokenDef {
         id: ORB_OF_TWILIGHT,
         faction: Faction::DarkCrusaders,
         copies: 2,
-        phase_restriction: FactionTokenPhaseRestriction::None,
-        is_implemented: false,
     },
 ];
 
@@ -240,10 +205,6 @@ mod tests {
             assert_eq!(looked_up.id, def.id);
             assert_eq!(looked_up.faction, def.faction);
             assert_eq!(def.copies, 2);
-            assert!(
-                !def.is_implemented,
-                "#526 keeps abilities unimplemented until #527"
-            );
             total_copies += def.copies;
             match def.faction {
                 Faction::Elementalist => elementalist_copies += def.copies,

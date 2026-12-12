@@ -6,8 +6,8 @@
 //! `+1` Fame or `+3` Influence.
 
 use mk_data::faction_tokens::{
-    discard_faction_token, get_faction_token, FactionTokenPhaseRestriction,
-    FACTION_TOKEN_INTERACTION_FAME, FACTION_TOKEN_INTERACTION_INFLUENCE,
+    discard_faction_token, get_faction_token, FACTION_TOKEN_INTERACTION_FAME,
+    FACTION_TOKEN_INTERACTION_INFLUENCE,
 };
 use mk_types::enums::FactionTokenDiscardBonus;
 use mk_types::ids::FactionTokenId;
@@ -28,31 +28,6 @@ pub(crate) fn is_faction_token_usable_core(
             .faction_tokens
             .iter()
             .any(|t| &t.token_id == token_id && !t.acquired_this_turn)
-}
-
-/// Whether `token_id` can currently be activated for its printed ability.
-///
-/// Always returns `false` while `def.is_implemented == false` (`#526` keeps
-/// individual abilities unimplemented until `#527`).
-pub(crate) fn can_use_faction_token_ability(
-    state: &GameState,
-    player_idx: usize,
-    token_id: &FactionTokenId,
-) -> bool {
-    let Some(def) = get_faction_token(token_id.as_str()) else {
-        return false;
-    };
-    if !def.is_implemented {
-        return false;
-    }
-    if !is_faction_token_usable_core(&state.players[player_idx], token_id) {
-        return false;
-    }
-    match def.phase_restriction {
-        FactionTokenPhaseRestriction::None => true,
-        FactionTokenPhaseRestriction::NoCombat => state.combat.is_none(),
-        FactionTokenPhaseRestriction::CombatOnly => state.combat.is_some(),
-    }
 }
 
 /// Whether `token_id` can be discarded as a free action while interacting for
@@ -76,8 +51,7 @@ pub(crate) fn can_discard_faction_token_for_bonus(
 }
 
 /// Consume one usable (`!acquired_this_turn`) copy of `token_id`, assuming
-/// caller already validated usability via `can_use_faction_token_ability` or
-/// `can_discard_faction_token_for_bonus`.
+/// caller already validated usability via `can_discard_faction_token_for_bonus`.
 pub(crate) fn consume_faction_token(
     state: &mut GameState,
     player_idx: usize,
@@ -108,28 +82,17 @@ pub(crate) fn consume_faction_token(
 
 /// Execute `LegalAction::UseFactionToken`.
 ///
-/// Validates ability eligibility before mutating state. Individual token
-/// abilities are implemented in `#527`; `#526` validates and rejects unimplemented
-/// activations cleanly.
+/// Individual token abilities are implemented in `#527`; `#526` keeps the action
+/// variant plumbed and rejects activations cleanly.
 pub(crate) fn apply_use_faction_token(
-    state: &mut GameState,
-    player_idx: usize,
+    _state: &mut GameState,
+    _player_idx: usize,
     token_id: &FactionTokenId,
 ) -> Result<ApplyResult, ApplyError> {
-    if !can_use_faction_token_ability(state, player_idx, token_id) {
-        return Err(ApplyError::InternalError(format!(
-            "Faction token '{}' cannot be used in current state",
-            token_id.as_str()
-        )));
-    }
-
-    consume_faction_token(state, player_idx, token_id)?;
-
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended: false,
-        events: Vec::new(),
-    })
+    Err(ApplyError::InternalError(format!(
+        "Faction token '{}' ability is not yet implemented",
+        token_id.as_str()
+    )))
 }
 
 /// Execute `LegalAction::DiscardFactionTokenForBonus`.

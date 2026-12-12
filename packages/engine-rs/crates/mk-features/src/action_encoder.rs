@@ -5,6 +5,9 @@
 
 use mk_data::cards::get_card;
 use mk_data::enemies::get_enemy;
+use mk_data::faction_tokens::{
+    FACTION_TOKEN_INTERACTION_FAME, FACTION_TOKEN_INTERACTION_INFLUENCE,
+};
 use mk_engine::choice_description::{
     describe_pending_choice_option_semantics, ChoiceCardTargetKind, ChoiceManaColorKind,
     ChoiceResolutionOptionSemantics, MysteriousBoxOptionMode, PendingChoiceOptionSemantics,
@@ -712,8 +715,8 @@ fn populate_action_features(
         | LegalAction::Undo => {}
         LegalAction::DiscardFactionTokenForBonus { bonus, .. } => {
             let amount = match bonus {
-                FactionTokenDiscardBonus::Fame => 1.0,
-                FactionTokenDiscardBonus::Influence => 3.0,
+                FactionTokenDiscardBonus::Fame => FACTION_TOKEN_INTERACTION_FAME as f32,
+                FactionTokenDiscardBonus::Influence => FACTION_TOKEN_INTERACTION_INFLUENCE as f32,
             };
             scalars[SLOT_AMOUNT] = scale(amount, 10.0);
         }
