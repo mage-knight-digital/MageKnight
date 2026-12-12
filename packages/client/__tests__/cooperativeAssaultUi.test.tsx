@@ -385,7 +385,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       expect(mounted.dom.container.querySelector('[data-testid="cooperative-assault-propose-overlay"]')).toBeNull();
 
       mounted.dom.clickButton("coop-propose-open-btn");
-      expect(mounted.dom.container.textContent).toContain("Blue City (2, 0)");
+      expect(mounted.dom.container.textContent).toContain("Blue City");
       expect(mounted.dom.container.textContent).toContain("Arythea (You): 2 enemies, Tovak: 1 enemy");
       expect(mounted.dom.container.textContent).toContain("Arythea (You): 1 enemy, Tovak: 2 enemies");
 
@@ -417,7 +417,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       mounted.dom.clickText("button", "Reveal turn");
       expect(mounted.dom.container.textContent).not.toContain("Pass to Tovak");
       expect(mounted.dom.container.textContent).not.toContain("Waiting for");
-      expect(mounted.dom.container.textContent).toContain("Assault Invitation: Blue City (2, 0)");
+      expect(mounted.dom.container.textContent).toContain("Assault Invitation: Blue City");
       expect(mounted.dom.container.textContent).toContain("Arythea proposes a joint assault");
       expect(mounted.dom.queryButton("coop-accept-btn")).not.toBeNull();
       expect(mounted.dom.queryButton("coop-decline-btn")).not.toBeNull();
@@ -666,7 +666,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       expect(
         proposerOnline.dom.query('[data-testid="cooperative-assault-pending-overlay"]')
       ).not.toBeNull();
-      expect(proposerOnline.dom.container.textContent).toContain("Proposal Pending: Blue City (2, 0)");
+      expect(proposerOnline.dom.container.textContent).toContain("Proposal Pending: Blue City");
       expect(proposerOnline.dom.queryButton("coop-cancel-btn")).not.toBeNull();
       expect(proposerOnline.dom.queryButton("coop-accept-btn")).toBeNull();
       expect(proposerOnline.dom.queryButton("coop-decline-btn")).toBeNull();
@@ -1409,7 +1409,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
       multiCity.dom.clickButton("coop-propose-open-btn");
       multiCity.dom.clickButton("coop-city-option--1,2");
-      expect(multiCity.dom.container.textContent).toContain("Propose Assault: Red City (-1, 2)");
+      expect(multiCity.dom.container.textContent).toContain("Propose Assault: Red City");
 
       // First click sends proposal; second duplicate click before flush is suppressed
       multiCity.dom.clickButton("coop-propose-submit-btn");
@@ -1428,7 +1428,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
         action: proposeCityB,
         epoch: 90,
       });
-      expect(multiCity.dom.container.textContent).toContain("Proposal Pending: Red City (-1, 2)");
+      expect(multiCity.dom.container.textContent).toContain("Proposal Pending: Red City");
     } finally {
       multiCity.dispose();
     }

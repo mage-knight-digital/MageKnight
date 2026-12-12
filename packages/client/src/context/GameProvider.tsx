@@ -839,7 +839,6 @@ export function GameProvider(props: GameProviderProps) {
       {children}
       {pendingHotseatUpdate && pendingHotseatPlayerId && (
         <HotseatPassScreen
-          playerId={pendingHotseatPlayerId}
           hero={pendingPlayer?.hero}
           onContinue={handleHotseatContinue}
         />

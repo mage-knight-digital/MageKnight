@@ -70,8 +70,9 @@ type CooperativeAssaultViewModel =
 
 const HIDDEN_MODEL: CooperativeAssaultViewModel = { mode: "hidden" };
 
+/** There is one city of each color, so the color is enough to tell them apart. */
 function formatCityLabel(coord: HexCoord, cityColor: string | null | undefined): string {
-  return `${cityColor ? formatCityName(cityColor) : "City"} (${coord.q}, ${coord.r})`;
+  return cityColor ? formatCityName(cityColor) : `City (${coord.q}, ${coord.r})`;
 }
 
 function formatEnemyCount(count: number): string {
