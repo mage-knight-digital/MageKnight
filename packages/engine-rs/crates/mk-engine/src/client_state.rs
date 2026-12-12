@@ -201,7 +201,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
         healing_points: player.healing_points,
 
         combat_accumulator: ClientCombatAccumulator {
-            attack: player.combat_accumulator.attack,
+            attack: crate::combat_resolution::unspent_attack(&player.combat_accumulator),
             block: player.combat_accumulator.block,
             block_elements: player.combat_accumulator.block_elements,
         },
@@ -1870,6 +1870,34 @@ mod tests {
             state.combat.as_ref().unwrap().declared_attack_targets,
             Some(vec![CombatInstanceId::from(ENEMY_1)]),
         );
+    }
+
+    #[test]
+    fn client_attack_leaves_out_what_earlier_attacks_spent() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+        let accumulator = &mut state.players[0].combat_accumulator;
+        accumulator.attack.normal = 7;
+        accumulator.attack.normal_elements = ElementalValues {
+            physical: 5,
+            fire: 2,
+            ..Default::default()
+        };
+        accumulator.attack.siege = 3;
+        accumulator.attack.siege_elements.ice = 3;
+        accumulator.assigned_attack.normal_elements.physical = 4;
+        accumulator.assigned_attack.siege_elements.ice = 3;
+
+        let attack = to_client_state(&state, &player_id).players[0]
+            .combat_accumulator
+            .attack;
+
+        assert_eq!(attack.normal, 3);
+        assert_eq!(attack.normal_elements.physical, 1);
+        assert_eq!(attack.normal_elements.fire, 2);
+        assert_eq!(attack.siege, 0);
+        assert_eq!(attack.siege_elements.ice, 0);
+        assert_eq!(attack.ranged, 0);
     }
 
     #[test]

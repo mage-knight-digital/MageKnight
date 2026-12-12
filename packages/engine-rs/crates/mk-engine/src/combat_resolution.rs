@@ -10,8 +10,8 @@ use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_types::enums::*;
 use mk_types::ids::{CombatInstanceId, EnemyId, ModifierId, PlayerId, UnitInstanceId};
 use mk_types::state::{
-    AccumulatedAttack, CombatEnemy, CombatState, ElementalValues, GameState, PlayerFlags,
-    PlayerState, PlayerUnit,
+    AccumulatedAttack, CombatAccumulator, CombatEnemy, CombatState, ElementalValues, GameState,
+    PlayerFlags, PlayerState, PlayerUnit,
 };
 
 // =============================================================================
@@ -669,23 +669,8 @@ pub(crate) fn evaluate_attack(
             }
         }
     };
-    let accumulator = &player.combat_accumulator;
     // Subtract assigned amounts per pool before combining ranged and siege.
-    let remaining = AccumulatedAttack {
-        normal_elements: subtract_elements(
-            &accumulator.attack.normal_elements,
-            &accumulator.assigned_attack.normal_elements,
-        ),
-        ranged_elements: subtract_elements(
-            &accumulator.attack.ranged_elements,
-            &accumulator.assigned_attack.ranged_elements,
-        ),
-        siege_elements: subtract_elements(
-            &accumulator.attack.siege_elements,
-            &accumulator.assigned_attack.siege_elements,
-        ),
-        ..Default::default()
-    };
+    let remaining = unspent_attack(&player.combat_accumulator);
     let spent_attack = select_pool(&remaining);
     let mut available = spent_attack;
     if crate::modifiers::modifiers_for(
@@ -1018,6 +1003,26 @@ pub fn subtract_elements(a: &ElementalValues, b: &ElementalValues) -> ElementalV
         fire: a.fire.saturating_sub(b.fire),
         ice: a.ice.saturating_sub(b.ice),
         cold_fire: a.cold_fire.saturating_sub(b.cold_fire),
+    }
+}
+
+/// The attack a player still has: everything generated, less what earlier attacks spent.
+pub(crate) fn unspent_attack(accumulator: &CombatAccumulator) -> AccumulatedAttack {
+    let CombatAccumulator {
+        attack,
+        assigned_attack: spent,
+        ..
+    } = accumulator;
+    let normal_elements = subtract_elements(&attack.normal_elements, &spent.normal_elements);
+    let ranged_elements = subtract_elements(&attack.ranged_elements, &spent.ranged_elements);
+    let siege_elements = subtract_elements(&attack.siege_elements, &spent.siege_elements);
+    AccumulatedAttack {
+        normal: normal_elements.total(),
+        ranged: ranged_elements.total(),
+        siege: siege_elements.total(),
+        normal_elements,
+        ranged_elements,
+        siege_elements,
     }
 }
 
