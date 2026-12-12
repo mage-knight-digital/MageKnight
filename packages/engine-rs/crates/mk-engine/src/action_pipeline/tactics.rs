@@ -372,6 +372,11 @@ pub(super) fn apply_subset_select(
         }
 
         let pool_size = eligible.len();
+        if index >= pool_size {
+            return Err(ApplyError::InternalError(format!(
+                "SubsetSelect: invalid or duplicate index {index}"
+            )));
+        }
         state.players[player_idx].pending.active =
             Some(ActivePending::SubsetSelection(SubsetSelectionState {
                 kind: SubsetSelectionKind::AttackTargets {

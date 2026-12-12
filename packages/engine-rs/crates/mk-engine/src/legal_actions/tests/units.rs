@@ -2111,17 +2111,12 @@ fn advance_combat_to_completion(
 }
 
 fn make_ready_unit(unit_id: &str, instance_id: &str) -> mk_types::state::PlayerUnit {
-    mk_types::state::PlayerUnit {
-        instance_id: UnitInstanceId::from(instance_id),
-        unit_id: UnitId::from(unit_id),
-        level: mk_data::units::get_unit(unit_id).unwrap().level,
-        state: UnitState::Ready,
-        wounded: false,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: Vec::new(),
-        mana_token: None,
-    }
+    crate::make_unit(
+        instance_id,
+        unit_id,
+        mk_data::units::get_unit(unit_id).unwrap().level,
+        false,
+    )
 }
 
 fn push_mana_token(state: &mut GameState, player_idx: usize, color: ManaColor) {
@@ -5403,21 +5398,6 @@ fn shocktroops_taunt_undo_restores_redirect_and_clears_redirect() {
 // Issue #1262: Heroes assault & Thugs damage influence payment enforcement
 // =========================================================================
 
-
-fn make_test_player_unit(instance_id: &str, unit_id: &str, level: u8) -> mk_types::state::PlayerUnit {
-    mk_types::state::PlayerUnit {
-        instance_id: mk_types::ids::UnitInstanceId::from(instance_id),
-        unit_id: mk_types::ids::UnitId::from(unit_id),
-        level,
-        state: UnitState::Ready,
-        wounded: false,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: Vec::new(),
-        mana_token: None,
-    }
-}
-
 fn setup_assault_combat_with_units(
     units: Vec<mk_types::state::PlayerUnit>,
     influence: u32,
@@ -5469,7 +5449,7 @@ fn issue_1262_all_hero_types_gated_and_enabled_in_block_and_attack_phases() {
         ] {
             let inst_id = "unit_hero";
             let (mut state, mut undo) = setup_assault_combat_with_units(
-                vec![make_test_player_unit(inst_id, unit_id, 3)],
+                vec![crate::make_unit(inst_id, unit_id, 3, false)],
                 2,
                 phase,
             );
@@ -5577,7 +5557,7 @@ fn issue_1262_all_hero_types_gated_and_enabled_in_block_and_attack_phases() {
 #[test]
 fn issue_1262_heroes_fortified_ranged_siege_not_offered_and_rejected() {
     let (mut state, mut undo) = setup_assault_combat_with_units(
-        vec![make_test_player_unit("unit_hw", UNIT_HERO_WHITE, 3)],
+        vec![crate::make_unit("unit_hw", UNIT_HERO_WHITE, 3, false)],
         4,
         CombatPhase::RangedSiege,
     );
@@ -5621,7 +5601,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
         coop.players[0].influence_points = 2;
         coop.players[0]
             .units
-            .push(make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3));
+            .push(crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false));
         crate::combat::execute_enter_combat(
             &mut coop,
             0,
@@ -5698,7 +5678,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
     // 2. OtherPlayerKeep assault -> gated (combined and context-only)
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hr", UNIT_HERO_RED, 3)],
+            vec![crate::make_unit("unit_hr", UNIT_HERO_RED, 3, false)],
             2,
             CombatPhase::Attack,
         );
@@ -5757,7 +5737,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
         state.players[0].influence_points = 0;
         state.players[0]
             .units
-            .push(make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3));
+            .push(crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false));
         crate::combat::execute_enter_combat(
             &mut state,
             0,
@@ -5799,7 +5779,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
         state.players[0].influence_points = 0;
         state.players[0]
             .units
-            .push(make_test_player_unit("unit_hg", UNIT_HERO_GREEN, 3));
+            .push(crate::make_unit("unit_hg", UNIT_HERO_GREEN, 3, false));
         let mut undo = UndoStack::new();
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
         let inf_act = legal
@@ -5815,7 +5795,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
     // 5. units_allowed = false -> PayHeroesAssaultInfluence not offered & rejected
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
+            vec![crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false)],
             2,
             CombatPhase::Block,
         );
@@ -5838,7 +5818,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
     // 6. Assigning damage to a Hero during assault does NOT require paying assault influence
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
+            vec![crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false)],
             0,
             CombatPhase::AssignDamage,
         );
@@ -5887,8 +5867,8 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
             vec![
-                make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3),
-                make_test_player_unit("unit_hr", UNIT_HERO_RED, 3),
+                crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false),
+                crate::make_unit("unit_hr", UNIT_HERO_RED, 3, false),
             ],
             4,
             CombatPhase::Block,
@@ -5942,8 +5922,8 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
             vec![
-                make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3),
-                make_test_player_unit("unit_hr", UNIT_HERO_RED, 3),
+                crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false),
+                crate::make_unit("unit_hr", UNIT_HERO_RED, 3, false),
             ],
             2,
             CombatPhase::Block,
@@ -5967,7 +5947,7 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     // 3. Re-readied Hero in same assault requires a fresh 2 influence payment
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
+            vec![crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false)],
             4,
             CombatPhase::Block,
         );
@@ -6004,8 +5984,8 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
             vec![
-                make_test_player_unit("unit_peas", UNIT_PEASANTS, 1),
-                make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3),
+                crate::make_unit("unit_peas", UNIT_PEASANTS, 1, false),
+                crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false),
             ],
             2,
             CombatPhase::Block,
@@ -6066,7 +6046,7 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     // 5. Ending an assault with an UNUSED Heroes credit must NOT leak into the next assault
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
+            vec![crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false)],
             4,
             CombatPhase::Attack,
         );
@@ -6116,7 +6096,7 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     // 6. Out-of-phase Heroes slot during Block is rejected without spending unit or credit
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
+            vec![crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false)],
             2,
             CombatPhase::Block,
         );
@@ -6174,13 +6154,13 @@ fn issue_1262_thugs_damage_payment_before_after_unrelated_and_multiple_thugs() {
     state.players[0].influence_points = 4;
     state.players[0]
         .units
-        .push(make_test_player_unit("unit_thug_1", UNIT_THUGS, 1));
+        .push(crate::make_unit("unit_thug_1", UNIT_THUGS, 1, false));
     state.players[0]
         .units
-        .push(make_test_player_unit("unit_thug_2", UNIT_THUGS, 1));
+        .push(crate::make_unit("unit_thug_2", UNIT_THUGS, 1, false));
     state.players[0]
         .units
-        .push(make_test_player_unit("unit_peas", UNIT_PEASANTS, 1));
+        .push(crate::make_unit("unit_peas", UNIT_PEASANTS, 1, false));
 
     crate::combat::execute_enter_combat(
         &mut state,
@@ -6346,7 +6326,7 @@ fn issue_1262_thugs_payment_edge_cases_rejected() {
         state.players[0].influence_points = 2;
         state.players[0]
             .units
-            .push(make_test_player_unit("unit_thug", UNIT_THUGS, 1));
+            .push(crate::make_unit("unit_thug", UNIT_THUGS, 1, false));
         crate::combat::execute_enter_combat(
             &mut state,
             0,
@@ -6379,7 +6359,7 @@ fn issue_1262_thugs_payment_edge_cases_rejected() {
     for case in ["wounded", "units_disallowed", "assassination"] {
         let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].influence_points = 2;
-        let mut thug = make_test_player_unit("unit_thug", UNIT_THUGS, 1);
+        let mut thug = crate::make_unit("unit_thug", UNIT_THUGS, 1, false);
         if case == "wounded" {
             thug.wounded = true;
         }
@@ -6442,13 +6422,13 @@ fn issue_1262_thugs_cooperative_multiplayer_player_isolation() {
     state.players[1].influence_points = 2;
     state.players[0]
         .units
-        .push(make_test_player_unit(shared_inst_id, UNIT_THUGS, 1));
+        .push(crate::make_unit(shared_inst_id, UNIT_THUGS, 1, false));
     state.players[1]
         .units
-        .push(make_test_player_unit(shared_inst_id, UNIT_THUGS, 1));
+        .push(crate::make_unit(shared_inst_id, UNIT_THUGS, 1, false));
     state.players[1]
         .units
-        .push(make_test_player_unit("unit_p1_only_thug", UNIT_THUGS, 1));
+        .push(crate::make_unit("unit_p1_only_thug", UNIT_THUGS, 1, false));
 
     crate::combat::execute_enter_combat(
         &mut state,
@@ -6584,7 +6564,7 @@ fn issue_1262_undo_parity_for_heroes_and_thugs_and_rejected_actions() {
     // 1. Heroes undo parity & rejected action leaves undo stack clean
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
+            vec![crate::make_unit("unit_hb", UNIT_HERO_BLUE, 3, false)],
             2,
             CombatPhase::Block,
         );
@@ -6643,7 +6623,7 @@ fn issue_1262_undo_parity_for_heroes_and_thugs_and_rejected_actions() {
         state.players[0].influence_points = 2;
         state.players[0]
             .units
-            .push(make_test_player_unit("unit_thug", UNIT_THUGS, 1));
+            .push(crate::make_unit("unit_thug", UNIT_THUGS, 1, false));
         crate::combat::execute_enter_combat(
             &mut state,
             0,
@@ -6756,7 +6736,7 @@ fn issue_1262_block_to_assign_damage_enters_interactive_for_payable_thugs() {
         state.players[0].influence_points = 2;
         state.players[0]
             .units
-            .push(make_test_player_unit("unit_thug", UNIT_THUGS, 1));
+            .push(crate::make_unit("unit_thug", UNIT_THUGS, 1, false));
         crate::combat::execute_enter_combat(
             &mut state,
             0,
@@ -6817,7 +6797,7 @@ fn issue_1262_block_to_assign_damage_enters_interactive_for_payable_thugs() {
         state.players[0].influence_points = 0;
         state.players[0]
             .units
-            .push(make_test_player_unit("unit_thug", UNIT_THUGS, 1));
+            .push(crate::make_unit("unit_thug", UNIT_THUGS, 1, false));
         crate::combat::execute_enter_combat(
             &mut state,
             0,

@@ -7,12 +7,13 @@ use super::skills_complex::{
     mark_dueling_unit_involvement, resolve_dueling_fame_bonus,
 };
 use crate::legal_actions::enumerate_legal_actions_with_undo;
+use crate::make_unit;
 use crate::setup::create_solo_game;
 use mk_data::cards::CARD_MARCH;
 use mk_data::enemies::get_enemy;
 use mk_types::effect::CardEffect;
 use mk_types::enums::*;
-use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, PlayerId, SkillId, UnitId, UnitInstanceId};
+use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, PlayerId, SkillId, UnitId};
 use mk_types::legal_action::{LegalAction, TacticDecisionData};
 use mk_types::state::*;
 use mk_types::pending::{
@@ -167,26 +168,6 @@ pub(super) fn setup_combat_with_skill(hero: Hero, skill_id: &str, enemy_ids: &[&
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
     (state, undo)
-}
-
-/// Helper: construct a Ready `PlayerUnit` for action-pipeline tests.
-pub(super) fn make_unit(
-    instance_id: &str,
-    unit_id: &str,
-    level: u8,
-    wounded: bool,
-) -> PlayerUnit {
-    PlayerUnit {
-        instance_id: UnitInstanceId::from(instance_id),
-        unit_id: UnitId::from(unit_id),
-        level,
-        state: UnitState::Ready,
-        wounded,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: Vec::new(),
-        mana_token: None,
-    }
 }
 
 /// Helper: resolve a pending choice for player 0.

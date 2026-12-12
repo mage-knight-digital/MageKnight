@@ -14,6 +14,8 @@ use mk_types::legal_action::{CardEndTurnDecision, LegalAction, TacticDecisionDat
 use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
 use mk_types::state::{Crystals, GameState, PlayerState};
 
+use crate::movement::player_site_type;
+
 use super::ApplyResult;
 
 const INTERACTION_HEAL: &str = "Heal";
@@ -595,14 +597,6 @@ fn capture_action_events(
     }
 
     (pre_events, post_event)
-}
-
-pub(super) fn player_site_type(state: &GameState, player_idx: usize) -> Option<SiteType> {
-    state.players[player_idx]
-        .position
-        .and_then(|hex| state.map.hexes.get(&hex.key()))
-        .and_then(|h| h.site.as_ref())
-        .map(|s| s.site_type)
 }
 
 fn count_player_wounds(player: &PlayerState) -> usize {

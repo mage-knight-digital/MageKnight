@@ -918,6 +918,84 @@ fn subset_select_and_confirm_undo_and_event_contracts() {
 }
 
 #[test]
+fn subset_select_first_invalid_index_preserves_pending_and_undo() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].combat_accumulator.attack.normal = 10;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 10;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+
+    // Invalid first index must fail before installing an empty SubsetSelection,
+    // leaving pending.active, epoch, and undo stack untouched.
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 1 },
+        epoch,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "rejected first SubsetSelect must not leave an empty SubsetSelection installed"
+    );
+    assert_eq!(state.action_epoch, epoch);
+    assert_eq!(undo.depth(), 0);
+    assert!(!undo.is_checkpoint_active());
+
+    // Valid index 0 still starts and auto-confirms the single-enemy selection.
+    let enemy_id = state.combat.as_ref().unwrap().enemies[0]
+        .instance_id
+        .clone();
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.action_epoch, epoch + 1);
+    assert_eq!(undo.depth(), 1);
+    assert!(state.players[0].pending.active.is_none());
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.declared_attack_targets, Some(vec![enemy_id]));
+    assert_eq!(combat.declared_attack_type, Some(CombatType::Melee));
+    assert!(res
+        .events
+        .iter()
+        .any(|e| matches!(e, GameEvent::SubsetSelectionStarted { .. })));
+}
+
+#[test]
+fn end_combat_phase_in_attack_phase_checkpoints_undo() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    assert_eq!(state.action_epoch, epoch + 1);
+    assert!(state.combat.is_none(), "Attack-phase EndCombatPhase must end combat");
+    assert_eq!(
+        undo.depth(),
+        0,
+        "Attack-phase EndCombatPhase must clear prior reversible undo snapshots"
+    );
+    assert!(
+        undo.is_checkpoint_active(),
+        "Attack-phase EndCombatPhase must activate an undo checkpoint"
+    );
+}
+
+#[test]
 fn end_combat_phase_rejects_unresolved_cooperative_damage_preserving_state_and_undo() {
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
         Hero::Norowas,

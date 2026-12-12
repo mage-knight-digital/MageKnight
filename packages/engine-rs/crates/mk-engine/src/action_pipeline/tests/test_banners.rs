@@ -1246,10 +1246,10 @@ fn unit_destroyed_in_combat_detaches_banner_to_discard() {
 
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
     state.players[0].bonds_of_loyalty_unit_instance_id = Some(destroyed_iid.clone());
 
     state.players[0].attached_banners.push(BannerAttachment {
@@ -1311,7 +1311,7 @@ fn unit_disbanded_cleans_up_banner_attachment() {
 
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
 
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
@@ -1441,10 +1441,6 @@ const UNIT_INSTANCE_0: &str = "unit_0";
 const UNIT_INSTANCE_1: &str = "unit_1";
 const MOD_ONE_UNIT_ARMOR: &str = "mod_one_unit_armor";
 
-fn make_ready_unit(instance_id: &str, unit_id: &str, level: u8) -> PlayerUnit {
-    make_unit(instance_id, unit_id, level, false)
-}
-
 fn push_mana_token(state: &mut GameState, player_idx: usize, color: ManaColor) {
     state.players[player_idx].pure_mana.push(ManaToken {
         color,
@@ -1462,7 +1458,7 @@ fn banner_of_glory_powered_applies_printed_bonuses_and_fame() {
     state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0].fame = 0;
 
     let mut undo = UndoStack::new();
@@ -1544,10 +1540,10 @@ fn banner_of_glory_powered_awards_fame_once_per_distinct_unit_and_persists_throu
     let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY, CARD_MARCH]);
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
     state.players[0].fame = 0;
 
     let mut undo = UndoStack::new();
@@ -1724,10 +1720,10 @@ fn banner_of_glory_powered_credits_earlier_unit_attacks_and_blocks_retroactively
     state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_UTEM_CROSSBOWMEN, 2));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_UTEM_CROSSBOWMEN, 2, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
     state.players[0].fame = 0;
 
     let mut undo = UndoStack::new();
@@ -1830,10 +1826,10 @@ fn banner_of_glory_basic_assigned_grants_armor_attack_block_and_repeatable_fame_
     let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY]);
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
     state.players[0].fame = 0;
 
     let mut undo = UndoStack::new();
@@ -2003,7 +1999,7 @@ fn banner_of_glory_covers_all_attack_and_block_unit_ability_variants() {
         let unit_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
         state.players[0]
             .units
-            .push(make_ready_unit(UNIT_INSTANCE_0, unit_id, level));
+            .push(make_unit(UNIT_INSTANCE_0, unit_id, level, false));
         state.players[0].attached_banners.push(BannerAttachment {
             banner_id: CardId::from(CARD_BANNER_OF_GLORY),
             unit_instance_id: unit_iid.clone(),
@@ -2138,7 +2134,7 @@ fn banner_of_glory_does_not_trigger_on_non_attack_or_block_abilities() {
         let unit_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
         state.players[0]
             .units
-            .push(make_ready_unit(UNIT_INSTANCE_0, unit_id, level));
+            .push(make_unit(UNIT_INSTANCE_0, unit_id, level, false));
         state.players[0].attached_banners.push(BannerAttachment {
             banner_id: CardId::from(CARD_BANNER_OF_GLORY),
             unit_instance_id: unit_iid.clone(),
@@ -2181,7 +2177,7 @@ fn banner_of_glory_does_not_trigger_on_non_attack_or_block_abilities() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid.clone(), ability_index: 0 }, epoch).unwrap();
     state.players[0].units[0].state = UnitState::Ready;
-    let mut spent_peasants = make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1);
+    let mut spent_peasants = make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false);
     spent_peasants.state = UnitState::Spent;
     state.players[0].units.push(spent_peasants);
     let epoch = state.action_epoch;
@@ -2288,7 +2284,7 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
     let mut state = setup_combat_game(&[ENEMY_MUMMY]);
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_GLORY),
         unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
@@ -2317,7 +2313,7 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
     state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_GLORY),
         unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
@@ -2376,10 +2372,10 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
     let pid = state.players[0].id.clone();
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from(MOD_ONE_UNIT_ARMOR),
         source: ModifierSource::Card {
@@ -2428,7 +2424,7 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
     mp_state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
     mp_state.players[1]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     mp_state.players[0].fame = 0;
     mp_state.players[1].fame = 0;
     let epoch = mp_state.action_epoch;
@@ -2500,7 +2496,7 @@ fn banner_of_glory_basic_and_powered_stack_and_undo_restores_tracking() {
     state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_GLORY),
         unit_instance_id: unit_iid.clone(),
@@ -2599,7 +2595,7 @@ fn banner_of_glory_powered_applies_to_call_to_arms_borrowed_unit() {
     state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY), CardId::from(CARD_CALL_TO_ARMS)];
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     // Attach basic Banner of Glory to recruited unit_0 — borrowed unit must NOT receive attached bonus.
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_GLORY),
@@ -2671,7 +2667,7 @@ fn banner_of_glory_retroactive_call_to_arms_non_combat_and_forfeit_expiry() {
     ];
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
     push_mana_token(&mut state, 0, ManaColor::White);
     state.players[0].fame = 0;
@@ -2744,7 +2740,7 @@ fn banner_of_glory_retroactive_call_to_arms_non_combat_and_forfeit_expiry() {
     state.players[0].deck.clear();
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0].fame = 0;
 
     let epoch = state.action_epoch;
@@ -2814,10 +2810,10 @@ fn assigned_banner_not_returned_to_hand_by_time_bending() {
     state.players[0].discard.clear();
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -2922,10 +2918,10 @@ fn assigned_banner_not_shuffled_into_deck_on_round_reset() {
     state.players[0].discard.clear();
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
     // Trigger round end immediately after this final turn.
     state.end_of_round_announced_by = Some(state.players[0].id.clone());
 
@@ -2992,7 +2988,7 @@ fn assigning_another_banner_to_same_unit_discards_previous_banner() {
     let mut state = setup_playing_game(vec![CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FORTITUDE]);
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -3065,10 +3061,10 @@ fn disband_unit_for_reward_detaches_banner_rejects_bonds_unit_and_reindexes_modi
     state.players[0].command_tokens = 2;
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
     state.players[0].bonds_of_loyalty_unit_instance_id = Some(unit_1.clone());
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
@@ -3196,7 +3192,7 @@ fn unit_destroyed_with_mysterious_box_banner_does_not_duplicate_card() {
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
     state.players[0].mysterious_box_state = Some(MysteriousBoxState {
         revealed_artifact_id: CardId::from(CARD_BANNER_OF_COURAGE),
@@ -3259,7 +3255,7 @@ fn assigned_banner_counts_for_greatest_loot_without_double_counting_mysterious_b
     state.players[0].crystals = Crystals::default();
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -3289,7 +3285,7 @@ fn assigned_banner_counts_for_greatest_loot_without_double_counting_mysterious_b
     // Temporary Mysterious Box attached to a live unit while also in play_area scores once.
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
     state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
@@ -3317,7 +3313,7 @@ fn assign_banner_supports_all_six_banners_and_validates_before_mutating_undo() {
         let iid = format!("unit_{}", i);
         state.players[0]
             .units
-            .push(make_ready_unit(&iid, UNIT_PEASANTS, 1));
+            .push(make_unit(&iid, UNIT_PEASANTS, 1, false));
     }
 
     let mut undo = UndoStack::new();
@@ -3343,7 +3339,7 @@ fn assign_banner_supports_all_six_banners_and_validates_before_mutating_undo() {
     let mut reject_state = setup_playing_game(vec![CARD_MARCH, CARD_BANNER_OF_COURAGE]);
     reject_state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     let mut reject_undo = UndoStack::new();
 
     // Non-banner card rejected
@@ -3458,10 +3454,10 @@ fn assign_banner_capacity_guard_matches_enumeration_and_allows_replacement() {
     let mut state = setup_playing_game(vec![CARD_BANNER_OF_FORTITUDE]);
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
     state.players[0]
         .units
-        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+        .push(make_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1, false));
 
     // Fill attached_banners to MAX_BANNERS on unit_0 while leaving unit_1 unbannered.
     for _ in 0..MAX_BANNERS {

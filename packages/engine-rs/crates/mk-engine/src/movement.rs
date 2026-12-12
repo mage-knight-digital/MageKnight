@@ -23,6 +23,15 @@ use crate::modifiers::{is_rule_active, modifiers_for, ModifierTarget};
 use crate::combat;
 use crate::combat::{CombatEnemyEntry, CombatError};
 
+/// Site type on the hex currently occupied by `player_idx`, if any.
+pub(crate) fn player_site_type(state: &GameState, player_idx: usize) -> Option<SiteType> {
+    state.players[player_idx]
+        .position
+        .and_then(|hex| state.map.hexes.get(&hex.key()))
+        .and_then(|h| h.site.as_ref())
+        .map(|s| s.site_type)
+}
+
 // =============================================================================
 // Error / result types
 // =============================================================================
