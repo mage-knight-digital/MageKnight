@@ -4489,13 +4489,14 @@ mod tests {
         }));
 
         let p1_actions = enumerate_legal_actions(&state, 1).actions;
-        assert!(
-            p1_actions
-                .iter()
-                .all(|a| matches!(a, LegalAction::ResolveChoice { .. })),
-            "immediate blocking pending must take priority over RespondToCooperativeProposal, got {p1_actions:?}"
+        assert_eq!(
+            p1_actions,
+            vec![
+                LegalAction::ResolveChoice { choice_index: 0 },
+                LegalAction::ResolveChoice { choice_index: 1 },
+            ],
+            "immediate blocking pending must take priority over RespondToCooperativeProposal"
         );
-        assert_eq!(p1_actions.len(), 2);
         assert_eq!(
             enumerate_legal_actions(&state, 0).actions,
             Vec::<LegalAction>::new(),
@@ -4635,11 +4636,13 @@ mod tests {
             enumerate_legal_actions(&state, 2).actions,
             Vec::<LegalAction>::new()
         );
-        assert!(
-            enumerate_legal_actions(&state, 1)
-                .actions
-                .iter()
-                .all(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+        assert_eq!(
+            enumerate_legal_actions(&state, 1).actions,
+            vec![
+                LegalAction::ResolveChoice { choice_index: 0 },
+                LegalAction::ResolveChoice { choice_index: 1 },
+            ],
+            "immediate pending owner must receive both ResolveChoice options"
         );
         state.players[1].pending.active = None;
 

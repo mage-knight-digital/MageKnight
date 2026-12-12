@@ -5958,12 +5958,9 @@ mod tests {
                         .all(|p| p.position != Some(coord))
             })
             .expect("free adjacent hex");
-        session
-            .state
-            .map
-            .hexes
-            .entry(move_target.key())
-            .or_insert_with(|| HexState {
+        session.state.map.hexes.insert(
+            move_target.key(),
+            HexState {
                 coord: move_target,
                 terrain: Terrain::Plains,
                 tile_id: TileId::StartingA,
@@ -5972,7 +5969,8 @@ mod tests {
                 enemies: Default::default(),
                 ruins_token: None,
                 shield_tokens: Vec::new(),
-            });
+            },
+        );
         session.state.players[0].move_points = 4;
         session.state.players[0]
             .flags
@@ -6040,12 +6038,16 @@ mod tests {
         let pending_update = serde_json::to_value(session.make_update()).unwrap();
         assert_eq!(pending_update["state"]["viewerPlayerId"], TEST_PLAYER_2);
         let pending_actions = pending_update["legal_actions"].as_array().unwrap();
-        assert!(
-            pending_actions
-                .iter()
-                .all(|a| a.get("ResolveChoice").is_some()),
-            "immediate pending owner must only receive ResolveChoice actions, got {pending_actions:?}"
+        assert_eq!(
+            pending_actions,
+            &vec![
+                serde_json::json!({ "ResolveChoice": { "choice_index": 0 } }),
+                serde_json::json!({ "ResolveChoice": { "choice_index": 1 } }),
+            ],
+            "immediate pending owner must receive both ResolveChoice options in StateUpdate"
         );
+        let advertised_choice: LegalAction =
+            serde_json::from_value(pending_actions[0].clone()).unwrap();
         let pre_cancel_reject = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
         assert_eq!(
             session
@@ -6066,11 +6068,9 @@ mod tests {
             pre_cancel_reject
         );
 
-        // Resolving Player 2's immediate pending restores focus to responder Player 1, after
-        // which proposer Player 0's CancelCooperativeProposal succeeds.
-        session
-            .apply_action(&LegalAction::ResolveChoice { choice_index: 0 }, e1)
-            .unwrap();
+        // Resolving Player 2's advertised pending choice restores focus to responder Player 1,
+        // after which proposer Player 0's CancelCooperativeProposal succeeds.
+        session.apply_action(&advertised_choice, e1).unwrap();
         let after_choice = serde_json::to_value(session.make_update()).unwrap();
         assert_eq!(after_choice["state"]["viewerPlayerId"], TEST_PLAYER_1);
         let e2 = session.state.action_epoch;
@@ -6081,6 +6081,15 @@ mod tests {
         assert_eq!(
             serde_json::to_value(session.make_update()).unwrap()["state"]["viewerPlayerId"],
             DEFAULT_PLAYER_ID
+        );
+
+        // Perform a genuinely reversible action on Player 0's turn so undo_stack.can_undo()
+        // is verified true independently of CancelCooperativeProposal's undo policy.
+        let e_move = session.state.action_epoch;
+        session.apply_action(&move_action, e_move).unwrap();
+        assert!(
+            session.undo_stack.can_undo(),
+            "reversible Move must populate undo_stack before testing immediate-pending rejection"
         );
 
         // Same non-masking proof when Player 1 owns an immediate blocking pending (no proposal):
@@ -6107,6 +6116,7 @@ mod tests {
                 CheckedApplyError::ActionNotLegal
             );
             assert_eq!(session.state.action_epoch, e3);
+            assert!(session.undo_stack.can_undo());
             assert_eq!(
                 serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
                 pre_p1_pending
