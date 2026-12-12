@@ -1148,6 +1148,7 @@ fn advance_turn_with_round_end_candidates(
                         return EndTurnResult::GameEnded;
                     }
                     if state.end_of_round_announced_by.is_some()
+                        && state.players.len() > 1
                         && state.players_with_final_turn.is_empty()
                     {
                         return finish_round(state);
