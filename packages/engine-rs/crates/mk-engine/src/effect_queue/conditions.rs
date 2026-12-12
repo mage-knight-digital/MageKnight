@@ -510,41 +510,20 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
 
         EffectCondition::InInteraction => {
             // Simplified: check if player is at a site (full check needs site properties)
-            player.position.as_ref().is_some_and(|pos| {
-                state
-                    .map
-                    .hexes
-                    .get(&pos.key())
-                    .and_then(|hex| hex.site.as_ref())
-                    .is_some()
-            })
+            crate::movement::player_site_type(state, player_idx).is_some()
         }
 
         EffectCondition::AtFortifiedSite => {
             // Simplified: check if player is at keep, mage tower, or city
-            player.position.as_ref().is_some_and(|pos| {
-                state
-                    .map
-                    .hexes
-                    .get(&pos.key())
-                    .and_then(|hex| hex.site.as_ref())
-                    .is_some_and(|site| {
-                        matches!(
-                            site.site_type,
-                            SiteType::Keep | SiteType::MageTower | SiteType::City
-                        )
-                    })
-            })
+            matches!(
+                crate::movement::player_site_type(state, player_idx),
+                Some(SiteType::Keep | SiteType::MageTower | SiteType::City)
+            )
         }
 
-        EffectCondition::AtMagicalGlade => player.position.as_ref().is_some_and(|pos| {
-            state
-                .map
-                .hexes
-                .get(&pos.key())
-                .and_then(|hex| hex.site.as_ref())
-                .is_some_and(|site| site.site_type == SiteType::MagicalGlade)
-        }),
+        EffectCondition::AtMagicalGlade => {
+            crate::movement::player_site_type(state, player_idx) == Some(SiteType::MagicalGlade)
+        }
     }
 }
 

@@ -71,32 +71,17 @@ fn is_heal_unit_target(unit: &PlayerUnit) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use mk_types::ids::{UnitId, UnitInstanceId};
-
     use super::*;
     use mk_data::units::UNIT_PEASANTS;
 
-    fn unit(level: u8, state: UnitState, wounded: bool, instance: &str) -> PlayerUnit {
-        PlayerUnit {
-            instance_id: UnitInstanceId::from(instance),
-            unit_id: UnitId::from(UNIT_PEASANTS),
-            level,
-            state,
-            wounded,
-            poisoned: false,
-            used_resistance_this_combat: false,
-            used_ability_indices: Vec::new(),
-            mana_token: None,
-        }
-    }
-
     #[test]
     fn ready_unit_targets_require_spent_state_and_respect_level_cap() {
-        let units = vec![
-            unit(1, UnitState::Spent, false, "spent_in_cap"),
-            unit(1, UnitState::Ready, false, "ready_in_cap"),
-            unit(3, UnitState::Spent, false, "spent_over_cap"),
-        ];
+        let mut spent_in_cap = crate::make_unit("spent_in_cap", UNIT_PEASANTS, 1, false);
+        spent_in_cap.state = UnitState::Spent;
+        let ready_in_cap = crate::make_unit("ready_in_cap", UNIT_PEASANTS, 1, false);
+        let mut spent_over_cap = crate::make_unit("spent_over_cap", UNIT_PEASANTS, 3, false);
+        spent_over_cap.state = UnitState::Spent;
+        let units = vec![spent_in_cap, ready_in_cap, spent_over_cap];
 
         assert_eq!(ready_unit_target_indices(&units, 1), vec![0]);
         assert!(has_ready_unit_target(&units, 1));
@@ -106,9 +91,9 @@ mod tests {
     #[test]
     fn heal_unit_targets_require_wounds_and_respect_level_cap() {
         let units = vec![
-            unit(1, UnitState::Ready, true, "wounded_in_cap"),
-            unit(1, UnitState::Ready, false, "healthy_in_cap"),
-            unit(3, UnitState::Ready, true, "wounded_over_cap"),
+            crate::make_unit("wounded_in_cap", UNIT_PEASANTS, 1, true),
+            crate::make_unit("healthy_in_cap", UNIT_PEASANTS, 1, false),
+            crate::make_unit("wounded_over_cap", UNIT_PEASANTS, 3, true),
         ];
 
         assert_eq!(heal_unit_target_indices(&units, 1), vec![0]);

@@ -196,7 +196,7 @@ Modifiers expire automatically at phase boundaries.
 Snapshot-based (replaces TS closure-based undo):
 - `save()` = reversible checkpoint (most card plays, movement)
 - `set_checkpoint()` = irreversible (tile reveals, RNG, conquest) — clears stack
-- `undo()` returns `Option<GameState>` — assign result, don't pass `&mut state`
+- `restore_preserving_epoch(&mut state)` / `restore_next_epoch(&mut state)` restore in place while keeping `action_epoch` monotonic (used by `action_pipeline` and `mk-python`); `peek_snapshot()` inspects the top snapshot read-only
 
 ### Pending State
 

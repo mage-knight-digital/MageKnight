@@ -118,6 +118,60 @@ class TestGameEngine(unittest.TestCase):
             "GameEngine.undo() must retain rl_mode filtering of Undo actions",
         )
 
+    def test_game_engine_undo_advances_epoch_monotonically(self) -> None:
+        from mk_python import GameEngine
+        import json
+
+        engine = GameEngine(seed=42, hero="arythea")
+
+        # Select Early Bird (no pending choice, human goes first) to enter normal turn.
+        actions = json.loads(engine.legal_actions_json())
+        tactic_idx = next(
+            i
+            for i, a in enumerate(actions)
+            if isinstance(a, dict)
+            and a.get("SelectTactic", {}).get("tactic_id") == "early_bird"
+        )
+        engine.apply_action(tactic_idx)
+
+        # Perform a guaranteed-reversible sideways card play.
+        actions = json.loads(engine.legal_actions_json())
+        sideways_idx = next(
+            i
+            for i, a in enumerate(actions)
+            if isinstance(a, dict) and "PlayCardSideways" in a
+        )
+        epoch_before_play = engine.epoch()
+        engine.apply_action(sideways_idx)
+        epoch_after_play = engine.epoch()
+        self.assertEqual(epoch_after_play, epoch_before_play + 1)
+
+        # Direct Python undo() must advance epoch monotonically by 1 and emit Undone.
+        self.assertTrue(engine.undo())
+        epoch_after_undo = engine.epoch()
+        self.assertEqual(
+            epoch_after_undo,
+            epoch_after_play + 1,
+            "GameEngine.undo() must advance action_epoch by 1 instead of rolling it back",
+        )
+        undo_events = json.loads(engine.events_json())
+        self.assertEqual(len(undo_events), 1)
+        self.assertEqual(undo_events[0]["type"], "undone")
+
+        # Empty undo stack returns False without mutating epoch.
+        self.assertFalse(engine.undo())
+        self.assertEqual(engine.epoch(), epoch_after_undo)
+
+        # Applying a refreshed legal action after undo succeeds and advances epoch again.
+        refreshed_actions = json.loads(engine.legal_actions_json())
+        next_idx = next(
+            i
+            for i, a in enumerate(refreshed_actions)
+            if isinstance(a, dict) and "PlayCardSideways" in a
+        )
+        engine.apply_action(next_idx)
+        self.assertEqual(engine.epoch(), epoch_after_undo + 1)
+
     def test_game_engine_auto_resolve_commerce_updates_accounting_and_rl_mode(self) -> None:
         from mk_python import GameEngine
         import json

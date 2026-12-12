@@ -6120,18 +6120,32 @@ fn combat_actions_without_active_combat_return_err() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.combat = None;
     let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
 
     assert!(super::combat_actions::apply_auto_damage(&mut state, 0).is_err());
     assert!(super::combat_actions::apply_end_combat_phase(&mut state, 0, &mut undo).is_err());
-    assert!(super::combat_actions::apply_resolve_attack(&mut state, 0, &mut undo).is_err());
+    assert!(super::combat_actions::apply_resolve_attack(&mut state, 0).is_err());
     assert!(super::combat_actions::apply_declare_block(
         &mut state,
         0,
         &CombatInstanceId::from("enemy_0"),
         0,
-        &mut undo,
     )
     .is_err());
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from("enemy_0"),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).is_err());
+    assert_eq!(state.action_epoch, epoch);
     assert!(!undo.can_undo());
     assert!(!undo.is_checkpoint_active());
 }

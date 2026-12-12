@@ -41,7 +41,6 @@ pub(super) fn apply_declare_block(
     player_idx: usize,
     enemy_instance_id: &CombatInstanceId,
     attack_index: usize,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
 
@@ -86,8 +85,6 @@ pub(super) fn apply_declare_block(
         attack.element,
         attack.is_swift,
     );
-
-    undo_stack.save(state);
 
     if block_result.success {
         {
@@ -335,7 +332,6 @@ fn apply_shield_bash_on_block(
 pub(super) fn apply_resolve_attack(
     state: &mut GameState,
     player_idx: usize,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let combat = state
         .combat
@@ -357,8 +353,6 @@ pub(super) fn apply_resolve_attack(
         attack_type,
     )
     .ok_or_else(|| ApplyError::InternalError("ResolveAttack: invalid targets".into()))?;
-
-    undo_stack.save(state);
 
     let combat = combat_mut(state, "ResolveAttack")?;
     combat.declared_attack_targets = None;
@@ -706,6 +700,12 @@ pub(super) fn apply_end_combat_phase(
     player_idx: usize,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    if crate::cooperative_assault::cooperative_damage_assignee(state).is_some() {
+        return Err(ApplyError::InternalError(
+            "EndCombatPhase: cooperative damage still unresolved".into(),
+        ));
+    }
+
     let player_id = state.players[player_idx].id.clone();
     let mut phase_events: Vec<GameEvent> = Vec::new();
 
@@ -717,7 +717,6 @@ pub(super) fn apply_end_combat_phase(
 
     match phase {
         CombatPhase::RangedSiege => {
-            undo_stack.save(state);
             // Clear any active attack declaration (player chose to end phase, abandoning the attack)
             {
                 let combat = combat_mut(state, "EndCombatPhase")?;
@@ -793,7 +792,6 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Block => {
-            undo_stack.save(state);
             {
                 let combat = combat_mut(state, "EndCombatPhase")?;
                 combat.declared_attack_targets = None;
@@ -935,7 +933,6 @@ pub(super) fn apply_end_combat_phase(
             }
         }
         CombatPhase::AssignDamage => {
-            undo_stack.save(state);
             {
                 let combat = combat_mut(state, "EndCombatPhase")?;
                 combat.declared_attack_targets = None;
@@ -989,9 +986,8 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Attack => {
-            // Combat completion is unconditionally irreversible (conquest rewards,
-            // RNG rolls, token reconciliation, and scenario end).
-            undo_stack.set_checkpoint();
+            // Combat completion is unconditionally irreversible (classified as Checkpoint
+            // by undo_policy: conquest rewards, RNG rolls, token reconciliation, scenario end).
             combat_end::end_combat(state, player_idx);
             return Ok(ApplyResult {
                 needs_reenumeration: true,
@@ -1118,9 +1114,9 @@ pub(crate) fn apply_auto_damage(
         };
 
         let result = if let Some(unit_id) = forced_unit_id {
-            apply_assign_damage_to_unit(state, player_idx, enemy_idx, attack_index, &unit_id, None)?
+            apply_assign_damage_to_unit(state, player_idx, enemy_idx, attack_index, &unit_id)?
         } else {
-            apply_assign_damage_to_hero(state, player_idx, enemy_idx, attack_index, None)?
+            apply_assign_damage_to_hero(state, player_idx, enemy_idx, attack_index)?
         };
         damage_events.extend(result.events);
     }
@@ -1215,7 +1211,6 @@ pub(super) fn apply_assign_damage_to_hero(
     player_idx: usize,
     enemy_index: usize,
     attack_index: usize,
-    undo_stack: Option<&mut UndoStack>,
 ) -> Result<ApplyResult, ApplyError> {
     let (enemy_id, attack) = {
         let (_combat, enemy, attack, options) = validate_damage_assignment_target(
@@ -1232,10 +1227,6 @@ pub(super) fn apply_assign_damage_to_hero(
         }
         (enemy.enemy_id.clone(), attack)
     };
-
-    if let Some(undo) = undo_stack {
-        undo.save(state);
-    }
 
     let is_turn_player = crate::legal_actions::is_active_player(state, player_idx);
     let is_poison = attack.is_poison;
@@ -1345,7 +1336,6 @@ pub(super) fn apply_assign_damage_to_unit(
     enemy_index: usize,
     attack_index: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
-    undo_stack: Option<&mut UndoStack>,
 ) -> Result<ApplyResult, ApplyError> {
     let (enemy_id, attack) = {
         let (combat, enemy, attack, options) = validate_damage_assignment_target(
@@ -1404,10 +1394,6 @@ pub(super) fn apply_assign_damage_to_unit(
             unit_id.as_str()
         ))
     })?;
-
-    if let Some(undo) = undo_stack {
-        undo.save(state);
-    }
 
     let unit = &state.players[player_idx].units[unit_idx];
 

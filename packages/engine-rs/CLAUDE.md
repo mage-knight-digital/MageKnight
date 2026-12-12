@@ -77,9 +77,9 @@ All core game systems are implemented:
 | `mana.rs` | `reroll_die()`, `return_die_without_reroll()`, `return_player_dice()`, `gain_crystal()`, depletion rules |
 | `end_turn.rs` | `end_turn()`, `process_card_flow()`, `reset_player_turn()`, `advance_turn()`, `end_round()`, level-up processing, end-turn artifact steps |
 | `legal_actions/` | `get_legal_actions()` top-level dispatch, card playability, move targets, combat actions, site interactions, rewards |
-| `action_pipeline/` | Action handlers organized by domain (cards, combat, movement, sites, skills, turns) |
+| `action_pipeline/` | `apply_legal_action()` dispatch (`mod.rs`), event synthesis & state-delta diffing (`event_synthesis.rs`), exhaustive error-safe undo classification (`undo_policy.rs`), and domain handlers (`choices`, `combat_actions`, `combat_end`, `conversions`, `sites`, `tactics`, `turn_flow`, `units`) |
 | `combat/` | Combat resolution, city bonuses, elemental calculations, enemy abilities |
-| `undo.rs` | `UndoStack` (snapshot-based), save/undo/checkpoint/clear |
+| `undo.rs` | `UndoStack` (snapshot-based): `save`, monotonic-epoch `restore_preserving_epoch` / `restore_next_epoch`, `peek_snapshot`, `set_checkpoint`, `clear` |
 
 ### mk-data Module Guide
 
@@ -136,7 +136,7 @@ The queue is ephemeral (created per-action, not persisted). When resolution paus
 RngState { seed: u32, counter: u32 } with `next_f64()`, `next_int()`, `shuffle()`. Counter starts at 0, increments by 1 each call. Input to mulberry32 is `seed.wrapping_add(counter)`.
 
 ### 8. Snapshot-Based Undo
-Replaces TS closure-based undo. `save()` stores full GameState clone. `set_checkpoint()` clears stack for irreversible actions (tile reveals, RNG, conquest). `undo()` returns `Option<GameState>`.
+Replaces TS closure-based undo. `save()` stores full GameState clone. `set_checkpoint()` clears stack for irreversible actions (tile reveals, RNG, conquest). `restore_preserving_epoch()` and `restore_next_epoch()` restore in place while keeping `action_epoch` monotonic; `peek_snapshot()` inspects the top snapshot read-only.
 
 ## Build Notes
 

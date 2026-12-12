@@ -7,12 +7,15 @@ use super::skills_complex::{
     mark_dueling_unit_involvement, resolve_dueling_fame_bonus,
 };
 use crate::legal_actions::enumerate_legal_actions_with_undo;
+use crate::make_unit;
 use crate::setup::create_solo_game;
 use mk_data::cards::CARD_MARCH;
 use mk_data::enemies::get_enemy;
 use mk_types::effect::CardEffect;
-use mk_types::ids::{CardId, EnemyTokenId, SkillId};
+use mk_types::enums::*;
+use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, PlayerId, SkillId, UnitId};
 use mk_types::legal_action::{LegalAction, TacticDecisionData};
+use mk_types::state::*;
 use mk_types::pending::{
     ActivePending, BookOfWisdomPhase, DeferredPending, EffectMode,
     PendingTacticDecision, SiteReward, MAX_REWARDS,
@@ -191,3 +194,4 @@ mod test_multiplayer;
 mod test_banners;
 mod test_artifacts;
 mod test_roster_events;
+mod test_pipeline_contracts;

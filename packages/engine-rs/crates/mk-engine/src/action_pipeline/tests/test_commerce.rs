@@ -53,20 +53,6 @@ fn place_site(
     coord
 }
 
-fn make_unit(instance_id: &str, unit_id: &str, level: u8, wounded: bool) -> PlayerUnit {
-    PlayerUnit {
-        instance_id: UnitInstanceId::from(instance_id),
-        unit_id: UnitId::from(unit_id),
-        level,
-        state: UnitState::Ready,
-        wounded,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: Vec::new(),
-        mana_token: None,
-    }
-}
-
 fn commerce_actions(actions: &[LegalAction]) -> Vec<LegalAction> {
     actions
         .iter()
@@ -776,6 +762,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
         ];
 
         let mut undo = UndoStack::new();
+        let saved_state = serde_json::to_value(&state).expect("serialize saved state");
         undo.save(&state);
 
         assert_rejected_preserves_state_and_undo(
@@ -876,7 +863,11 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
 
         // Undo snapshot saved before all rejected attempts is still intact and usable
         assert_eq!(undo.depth(), 1);
-        assert!(undo.undo().is_some());
+        assert!(undo.restore_preserving_epoch(&mut state));
+        assert_eq!(
+            serde_json::to_value(&state).expect("serialize restored state"),
+            saved_state
+        );
     }
 
     // 2. InteractSite & HealUnitAtSite rejections keep undo stack intact

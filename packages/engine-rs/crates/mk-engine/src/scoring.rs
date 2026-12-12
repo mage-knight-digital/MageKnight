@@ -120,9 +120,7 @@ fn calculate_greatest_adventurer(player: &PlayerState, state: &GameState) -> i32
 
 /// Greatest Beating: -2 per wound in deck (penalty).
 fn calculate_greatest_beating(player: &PlayerState) -> i32 {
-    let wound_count = owned_player_cards(player)
-        .filter(|c| c.as_str() == CARD_WOUND)
-        .count() as i32;
+    let wound_count = count_player_wounds(player) as i32;
     wound_count * POINTS_PER_WOUND
 }
 
@@ -174,6 +172,13 @@ pub(crate) fn owned_player_cards(player: &PlayerState) -> impl Iterator<Item = &
         )
         .chain(player.tactic_state.sparing_power_stored.iter())
         .chain(player.time_bending_set_aside_cards.iter())
+}
+
+/// Count wound cards owned by a player across all deck zones.
+pub(crate) fn count_player_wounds(player: &PlayerState) -> usize {
+    owned_player_cards(player)
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count()
 }
 
 // =============================================================================
