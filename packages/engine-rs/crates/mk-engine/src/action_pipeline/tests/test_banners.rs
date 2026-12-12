@@ -1004,9 +1004,12 @@ fn fortitude_prevents_wound_from_damage_assignment() {
 
 #[test]
 fn fortitude_prevents_wound_only_once_per_round() {
-    // After first wound is negated, second wound goes through.
+    // First combat: Fortitude prevents the wound on Peasants (3 of 4 absorbed, 1 carries over),
+    // and locks Peasants out for the rest of that combat.
+    // Second combat in the same round: combat lockout clears, but Fortitude is still spent,
+    // so the wound goes through.
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
@@ -1028,7 +1031,7 @@ fn fortitude_prevents_wound_only_once_per_round() {
 
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
-    // First damage assignment — fortitude should prevent
+    // First combat — fortitude prevents the wound, 1 leftover damage goes to hero
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
@@ -1041,13 +1044,37 @@ fn fortitude_prevents_wound_only_once_per_round() {
     ).unwrap();
     assert!(!state.players[0].units[0].wounded); // prevented
     assert!(state.players[0].attached_banners[0].is_used_this_round);
+    assert!(state.players[0].units[0].used_resistance_this_combat);
 
-    // Second damage assignment — fortitude already used, wound goes through
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state, &mut undo, 0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    ).unwrap();
+    // End AssignDamage -> Attack -> end combat (resets combat lockout, keeps Fortitude used this round)
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+    assert!(!state.players[0].units[0].used_resistance_this_combat);
+    assert!(state.players[0].attached_banners[0].is_used_this_round);
+
+    // Second combat in the same round — fortitude already used, wound goes through
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_2"))];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::AssignDamageToUnit {
-            enemy_index: 1,
+            enemy_index: 0,
             attack_index: 0,
             unit_instance_id: unit_iid.clone(),
         },
@@ -1486,10 +1513,11 @@ fn banner_of_glory_powered_applies_printed_bonuses_and_fame() {
         Some("Units +1 Attack/+1 Block, Units +1 Armor, +1 Fame per Unit that attacks or blocks")
     );
 
-    // AssignDamage: Prowlers deals 4 damage vs Peasants base armor 3 + 1 (Banner of Glory) = 4 -> no wound
+    // AssignDamage: Prowlers deals 4 damage vs Peasants base armor 3 + 1 (Banner of Glory) = 4.
+    // Non-resistant Peasants is wounded, and +1 Armor absorbs all 4 damage with 0 leftover.
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let dmg_res = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -1501,12 +1529,22 @@ fn banner_of_glory_powered_applies_printed_bonuses_and_fame() {
         epoch,
     )
     .unwrap();
+    assert!(state.players[0].units[0].wounded);
     assert!(
-        !state.players[0].units[0].wounded,
-        "Powered Banner of Glory +1 Armor should let Peasants (base 3) absorb 4 damage unwounded"
+        state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+        "Powered Banner of Glory +1 Armor should let Peasants (base 3 -> 4) absorb all 4 damage with 0 carryover"
     );
+    assert!(dmg_res.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned {
+            damage: 4,
+            wounds: 1,
+            ..
+        }
+    )));
 
-    // Attack: Peasants base Attack 2 + 1 (Banner of Glory) = 3, and +1 Fame on attack
+    // Heal Peasants to verify Attack phase bonus: base Attack 2 + 1 (Banner of Glory) = 3, and +1 Fame on attack
+    state.players[0].units[0].wounded = false;
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -1896,11 +1934,11 @@ fn banner_of_glory_basic_assigned_grants_armor_attack_block_and_repeatable_fame_
     assert_eq!(state.players[0].fame, 1);
 
     // AssignDamage:
-    // - Prowlers (4 dmg) -> unit_0 (base 3 + 1 attached = 4): absorbed unwounded.
-    // - Prowlers (4 dmg) -> unit_1 (base 3, unattached): wounded.
+    // - Prowlers (4 dmg) -> unit_0 (base 3 + 1 attached = 4): wounded, absorbs all 4 (0 leftover).
+    // - Prowlers (4 dmg) -> unit_1 (base 3, unattached): wounded, absorbs 3 (1 leftover).
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res_u0 = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -1912,10 +1950,15 @@ fn banner_of_glory_basic_assigned_grants_armor_attack_block_and_repeatable_fame_
         epoch,
     )
     .unwrap();
-    assert!(!state.players[0].units[0].wounded);
+    assert!(state.players[0].units[0].wounded);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+    assert!(res_u0.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned { damage: 4, .. }
+    )));
 
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res_u1 = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -1928,10 +1971,19 @@ fn banner_of_glory_basic_assigned_grants_armor_attack_block_and_repeatable_fame_
     )
     .unwrap();
     assert!(state.players[0].units[1].wounded);
+    assert!(
+        !state.combat.as_ref().unwrap().enemies[1].attacks_damage_assigned[0],
+        "Unattached unit_1 (armor 3) must leave 1 carryover from Prowlers (4 dmg)"
+    );
+    assert!(res_u1.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned { damage: 3, .. }
+    )));
 
-    // Gargoyle (5 dmg > 4 effective armor) -> unit_0 IS wounded (proves boundary is base+1).
+    // Heal unit_0 to test upper boundary: Gargoyle (5 dmg > 4 effective armor) leaves 1 carryover.
+    state.players[0].units[0].wounded = false;
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res_garg = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -1944,6 +1996,14 @@ fn banner_of_glory_basic_assigned_grants_armor_attack_block_and_repeatable_fame_
     )
     .unwrap();
     assert!(state.players[0].units[0].wounded);
+    assert!(
+        !state.combat.as_ref().unwrap().enemies[2].attacks_damage_assigned[0],
+        "Gargoyle (5 dmg) vs effective armor 4 must leave 1 carryover"
+    );
+    assert!(res_garg.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned { damage: 4, .. }
+    )));
 
     // Heal & ready both units in Attack phase: attached unit_0 attacks again -> +1 Attack (3) and +1 Fame AGAIN (1 -> 2).
     state.players[0].units[0].wounded = false;
@@ -2279,12 +2339,12 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
 
     let mut undo = UndoStack::new();
 
-    // 1. Poison boundary: Mummy (Attack 4 Physical Poison) vs Peasants (base 3) + Banner of Glory (+1 -> 4)
-    // Absorbed completely: no wound AND no poison.
+    // 1. Poison boundary: Mummy (Attack 4 Physical Poison) vs Guardian Golems (base 3, Physical resist)
+    // + Banner of Glory (+1 -> 4). Absorbed completely via resistance: no wound AND no poison.
     let mut state = setup_combat_game(&[ENEMY_MUMMY]);
     state.players[0]
         .units
-        .push(make_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1, false));
+        .push(make_unit(UNIT_INSTANCE_0, mk_data::units::UNIT_GUARDIAN_GOLEMS, 2, false));
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_GLORY),
         unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
@@ -2306,9 +2366,11 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
     .unwrap();
     assert!(!state.players[0].units[0].wounded);
     assert!(!state.players[0].units[0].poisoned);
+    assert!(state.players[0].units[0].used_resistance_this_combat);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
 
-    // 2. Stacking attached + powered Banner of Glory: Peasants (base 3) + 1 + 1 = 5
-    // Absorbs Gargoyle (5 dmg) unwounded, but Medusa (6 dmg Paralyze) destroys it.
+    // 2. Stacking attached + powered Banner of Glory: Peasants (base 3) + 1 + 1 = 5.
+    // Absorbs Gargoyle (5 dmg) completely (0 carryover); Medusa (6 dmg Paralyze) destroys it and leaves 1.
     let mut state = setup_combat_game(&[ENEMY_GARGOYLE, ENEMY_MEDUSA]);
     state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
     state.players[0]
@@ -2335,7 +2397,7 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res_garg = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -2347,10 +2409,20 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
         epoch,
     )
     .unwrap();
-    assert!(!state.players[0].units[0].wounded, "5 damage should be absorbed by effective armor 5");
+    assert!(state.players[0].units[0].wounded);
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+        "5 damage should be completely absorbed by effective armor 5"
+    );
+    assert!(res_garg.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned { damage: 5, .. }
+    )));
 
+    // Heal Peasants before Medusa (6 Paralyze) to verify effective armor 5 absorbs 5 and leaves 1.
+    state.players[0].units[0].wounded = false;
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res_medusa = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -2364,8 +2436,16 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
     .unwrap();
     assert!(
         state.players[0].units.is_empty(),
-        "6 Paralyze damage (> effective armor 5) should destroy Peasants"
+        "6 Paralyze damage must destroy Peasants"
     );
+    assert!(
+        !state.combat.as_ref().unwrap().enemies[1].attacks_damage_assigned[0],
+        "Medusa (6 dmg) vs effective armor 5 must leave 1 carryover"
+    );
+    assert!(res_medusa.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned { damage: 5, .. }
+    )));
 
     // 3. OneUnit-scoped UnitArmorBonus protects only the targeted unit.
     let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
@@ -2415,8 +2495,14 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
         epoch,
     )
     .unwrap();
-    assert!(state.players[0].units[0].wounded, "Unit 0 is outside OneUnit(1) scope");
-    assert!(!state.players[0].units[1].wounded, "Unit 1 is inside OneUnit(1) scope");
+    assert!(
+        !state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+        "Unit 0 (armor 3, outside OneUnit(1) scope) must leave 1 carryover from Prowlers (4 dmg)"
+    );
+    assert!(
+        state.combat.as_ref().unwrap().enemies[1].attacks_damage_assigned[0],
+        "Unit 1 (armor 4, inside OneUnit(1) scope) must absorb all 4 damage with 0 carryover"
+    );
 
     // 4. Multiplayer isolation: Player 0's powered Banner of Glory does NOT buff or grant Fame for Player 1.
     let mut mp_state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);

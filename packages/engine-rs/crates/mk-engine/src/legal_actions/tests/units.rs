@@ -3468,8 +3468,8 @@ fn assign_damage_poison_gives_unit_two_wounds() {
 
 #[test]
 fn assign_damage_unit_absorbs_within_armor() {
-    // Altem Guardians: level 4, armor 7. Diggers: 3 attack.
-    // 3 <= 7 → fully absorbed, no wound.
+    // Altem Guardians: level 4, armor 7, no printed resistance. Diggers: 3 Physical attack.
+    // Per rulebook: non-resistant unit is wounded on any damage > 0, absorbing all 3 with 0 leftover.
     let (mut state, mut undo) = setup_damage_assignment_combat(UNIT_ALTEM_GUARDIANS, "unit_ag", &[ENEMY_DIGGERS]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -3477,9 +3477,13 @@ fn assign_damage_unit_absorbs_within_armor() {
         LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, .. }
     )).unwrap();
 
-    let _ = apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch);
+    let _ = apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch).unwrap();
     assert_eq!(state.players[0].units.len(), 1, "Unit should survive");
-    assert!(!state.players[0].units[0].wounded, "Unit should NOT be wounded (damage <= armor)");
+    assert!(state.players[0].units[0].wounded, "Non-resistant unit must be wounded on any assigned damage > 0");
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+        "3 damage absorbed by Armor 7 leaves 0 leftover"
+    );
 }
 
 #[test]
@@ -4971,9 +4975,10 @@ fn shocktroops_taunt_redirects_damage_through_combat_completion() {
         "EndCombatPhase must wait for redirected damage assignment"
     );
 
-    // Assign damage to Shocktroops (4 - 3 = 1 <= armor 3 -> absorbed without wound), then advance to Attack
+    // Assign damage to Shocktroops (4 - 3 = 1 Physical wounds non-resistant Shocktroops, 0 leftover), then advance to Attack
     apply_legal_action(&mut state, &mut undo, 0, &assign_redirect, legal.epoch).unwrap();
-    assert!(!state.players[0].units[0].wounded);
+    assert!(state.players[0].units[0].wounded);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let end_assign = legal
@@ -5212,7 +5217,30 @@ fn shocktroops_taunt_multi_attack_wounding_redirect_falls_back_for_second_attack
     apply_legal_action(&mut state, &mut undo, 0, &attack0, legal.epoch).unwrap();
     assert!(state.players[0].units[0].wounded, "4 damage should wound Shocktroops (armor 3)");
 
-    // Attack 1 (damage 2): Shocktroops is now wounded -> falls back to Hero + Peasants
+    // Remaining 1 damage from Attack 0 falls back to Hero + Peasants (Shocktroops is now wounded)
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 })));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+        if unit_instance_id.as_str() == INST_PEASANTS
+    )));
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        legal.epoch,
+    )
+    .unwrap();
+
+    // Attack 1 (damage 2): Shocktroops is wounded -> falls back to Hero + Peasants
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal
         .actions
@@ -5273,7 +5301,8 @@ fn shocktroops_taunt_multi_attack_non_wounding_and_blocked_first_attack() {
         .clone();
     apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
 
-    // Branch A: both attacks unblocked, neither wounds Shocktroops (2 <= armor 3) -> both forced to Shocktroops
+    // Branch A: both attacks unblocked. Attack 0 (2 Fire) is forced to Shocktroops and wounds it
+    // (absorbing all 2, 0 leftover). Attack 1 (2 Ice) then falls back to Hero + Peasants.
     let mut both_unblocked_state = state.clone();
     let mut both_unblocked_undo = undo.clone();
     let legal = enumerate_legal_actions_with_undo(&both_unblocked_state, 0, &both_unblocked_undo);
@@ -5285,27 +5314,44 @@ fn shocktroops_taunt_multi_attack_non_wounding_and_blocked_first_attack() {
         .clone();
     apply_legal_action(&mut both_unblocked_state, &mut both_unblocked_undo, 0, &end_block, legal.epoch).unwrap();
 
-    for expected_attack_idx in [0, 1] {
-        let legal = enumerate_legal_actions_with_undo(&both_unblocked_state, 0, &both_unblocked_undo);
-        assert!(!legal
-            .actions
-            .iter()
-            .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })));
-        let assign = legal
-            .actions
-            .iter()
-            .find(|a| {
-                matches!(
-                    a,
-                    LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index, unit_instance_id }
-                    if *attack_index == expected_attack_idx && unit_instance_id.as_str() == INST_SHOCKTROOPS
-                )
-            })
-            .expect("Both attacks must redirect to unwounded Shocktroops")
-            .clone();
-        apply_legal_action(&mut both_unblocked_state, &mut both_unblocked_undo, 0, &assign, legal.epoch).unwrap();
-        assert!(!both_unblocked_state.players[0].units[0].wounded);
-    }
+    let legal = enumerate_legal_actions_with_undo(&both_unblocked_state, 0, &both_unblocked_undo);
+    assert!(!legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })));
+    let assign_atk0 = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS
+            )
+        })
+        .expect("Attack 0 must redirect to unwounded Shocktroops")
+        .clone();
+    apply_legal_action(&mut both_unblocked_state, &mut both_unblocked_undo, 0, &assign_atk0, legal.epoch).unwrap();
+    assert!(both_unblocked_state.players[0].units[0].wounded);
+
+    let legal = enumerate_legal_actions_with_undo(&both_unblocked_state, 0, &both_unblocked_undo);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 1 })));
+    let assign_atk1 = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 1, unit_instance_id }
+                if unit_instance_id.as_str() == INST_PEASANTS
+            )
+        })
+        .expect("Attack 1 must fall back to Peasants once Shocktroops is wounded")
+        .clone();
+    apply_legal_action(&mut both_unblocked_state, &mut both_unblocked_undo, 0, &assign_atk1, legal.epoch).unwrap();
     let legal = enumerate_legal_actions_with_undo(&both_unblocked_state, 0, &both_unblocked_undo);
     assert!(legal
         .actions
@@ -5426,6 +5472,20 @@ fn shocktroops_taunt_wounded_or_destroyed_redirect_target_falls_back() {
     apply_legal_action(&mut state, &mut undo, 0, &wound_st, legal.epoch).unwrap();
     assert!(state.players[0].units[0].wounded);
 
+    // Assign remaining 4 carryover from enemy 0 (7 - 3 = 4) to Hero so enemy 1 comes up next.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        legal.epoch,
+    )
+    .unwrap();
+
     // Now enemy 1 (Prowlers) falls back to Hero + Peasants
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal
@@ -5506,6 +5566,20 @@ fn shocktroops_taunt_wounded_or_destroyed_redirect_target_falls_back() {
         .units
         .iter()
         .any(|u| u.instance_id.as_str() == INST_SHOCKTROOPS));
+
+    // Finish Medusa's remaining 3 carryover damage on Hero so enemy 1 comes up next.
+    let legal = enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
+    apply_legal_action(
+        &mut state_b,
+        &mut undo_b,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        legal.epoch,
+    )
+    .unwrap();
 
     let legal = enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
     assert!(legal
@@ -6786,7 +6860,7 @@ fn issue_1262_thugs_damage_payment_before_after_unrelated_and_multiple_thugs() {
     )
     .is_err());
 
-    // Assign enemy 0 damage to paid thug_1 -> succeeds
+    // Assign enemy 0 (Ironclads Brutal 8) to paid thug_1 (armor 5) -> wounds thug_1, leaves 3 carryover
     let assign_thug_1 = legal
         .actions
         .iter()
@@ -6800,20 +6874,21 @@ fn issue_1262_thugs_damage_payment_before_after_unrelated_and_multiple_thugs() {
     apply_legal_action(&mut state, &mut undo, 0, &assign_thug_1, legal.epoch).unwrap();
     assert!(state.players[0].units[0].wounded);
 
-    // Unrelated unit (Peasants) absorbs enemy 1 damage without any extra payment
+    // Unrelated unit (Peasants, armor 3) absorbs remaining 3 carryover of enemy 0 without any extra payment
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let assign_peas = legal
         .actions
         .iter()
         .find(|a| matches!(
             a,
-            LegalAction::AssignDamageToUnit { enemy_index: 1, attack_index: 0, unit_instance_id }
+            LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
             if unit_instance_id.as_str() == "unit_peas"
         ))
         .unwrap()
         .clone();
     apply_legal_action(&mut state, &mut undo, 0, &assign_peas, legal.epoch).unwrap();
     assert!(state.players[0].units[2].wounded);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
 }
 
 #[test]
@@ -7003,6 +7078,19 @@ fn issue_1262_thugs_cooperative_multiplayer_player_isolation() {
         .unwrap()
         .clone();
     apply_legal_action(&mut state, &mut undo, 0, &p0_assign, p0_legal.epoch).unwrap();
+    // Ironclads (Brutal 8) vs Thugs (armor 5) leaves 3 carryover; Player 0 finishes assigning it to Hero.
+    let p0_carryover_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        p0_carryover_legal.epoch,
+    )
+    .unwrap();
 
     // Now Player 1 becomes the cooperative damage assignee.
     // Even though Player 0 paid for "unit_thug", Player 1's "unit_thug" MUST still be unpaid & blocked!

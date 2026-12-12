@@ -1722,7 +1722,10 @@ fn vampiric_growth_requires_an_actual_unit_wound_and_an_active_ability() {
     for (unit, level, nullify, wounded, expected_growth) in [
         (UNIT_PEASANTS, 1, false, true, Some(1)),
         (UNIT_PEASANTS, 1, true, true, None),
-        (UNIT_ICE_MAGES, 3, false, false, None),
+        // Ice Mages (Armor 4, Ice resist only) do NOT resist Physical -> wounded (+1 Vampiric).
+        (UNIT_ICE_MAGES, 3, false, true, Some(1)),
+        // Fire Golems (Armor 4, Physical + Fire resist) absorb 4 Physical unwounded (+0 Vampiric).
+        (mk_data::units::UNIT_FIRE_GOLEMS, 3, false, false, None),
     ] {
         let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_GIBBERING_GHOULS, 1)]);
         if nullify {
@@ -1905,6 +1908,18 @@ fn assassination_allows_unit_assignment_to_the_redirect_target() {
         unit_instance_id,
     };
     apply_enumerated(&mut state, &mut undo, |action| *action == assignment);
+    assert!(state.players[0].units[0].wounded);
+    // Orc Tracker deals 4 Physical; Shocktroops (Armor 3) absorbs 3 and leaves 1 carryover for Hero.
+    assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0
+            }
+        )
+    });
     assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
 }
 

@@ -149,6 +149,7 @@ pub struct UnitDefinition {
     pub level: u8,
     pub influence_cost: u32,
     pub armor: u32,
+    pub resistances: &'static [ResistanceElement],
     pub recruit_sites: &'static [RecruitSite],
     pub copies: u32,
     /// Thugs: reputation modifier is reversed.
@@ -178,6 +179,10 @@ const P: Element = Element::Physical;
 const F: Element = Element::Fire;
 const I: Element = Element::Ice;
 const CF: Element = Element::ColdFire;
+
+const RP: ResistanceElement = ResistanceElement::Physical;
+const RF: ResistanceElement = ResistanceElement::Fire;
+const RI: ResistanceElement = ResistanceElement::Ice;
 
 // =============================================================================
 // SelectCombatEnemy templates (10 const values)
@@ -331,7 +336,7 @@ const STRIP_DEFENSES_TEMPLATE: SelectEnemyTemplate = SelectEnemyTemplate {
 // =============================================================================
 
 static PEASANTS: UnitDefinition = UnitDefinition {
-    id: UNIT_PEASANTS, name: "Peasants", level: 1, influence_cost: 4, armor: 3,
+    id: UNIT_PEASANTS, name: "Peasants", level: 1, influence_cost: 4, armor: 3, resistances: &[],
     recruit_sites: &[RecruitSite::Village],
     copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -343,7 +348,7 @@ static PEASANTS: UnitDefinition = UnitDefinition {
 };
 
 static FORESTERS: UnitDefinition = UnitDefinition {
-    id: UNIT_FORESTERS, name: "Foresters", level: 1, influence_cost: 5, armor: 4,
+    id: UNIT_FORESTERS, name: "Foresters", level: 1, influence_cost: 5, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Village],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -360,7 +365,7 @@ static FORESTERS: UnitDefinition = UnitDefinition {
 };
 
 static HERBALIST: UnitDefinition = UnitDefinition {
-    id: UNIT_HERBALIST, name: "Herbalist", level: 1, influence_cost: 3, armor: 2,
+    id: UNIT_HERBALIST, name: "Herbalist", level: 1, influence_cost: 3, armor: 2, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Monastery],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -371,7 +376,7 @@ static HERBALIST: UnitDefinition = UnitDefinition {
 };
 
 static SCOUTS: UnitDefinition = UnitDefinition {
-    id: UNIT_SCOUTS, name: "Scouts", level: 1, influence_cost: 4, armor: 2,
+    id: UNIT_SCOUTS, name: "Scouts", level: 1, influence_cost: 4, armor: 2, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::MageTower, RecruitSite::Monastery, RecruitSite::City],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -382,7 +387,7 @@ static SCOUTS: UnitDefinition = UnitDefinition {
 };
 
 static THUGS: UnitDefinition = UnitDefinition {
-    id: UNIT_THUGS, name: "Thugs", level: 1, influence_cost: 5, armor: 5,
+    id: UNIT_THUGS, name: "Thugs", level: 1, influence_cost: 5, armor: 5, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep],
     copies: 2, reversed_reputation: true, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -393,7 +398,7 @@ static THUGS: UnitDefinition = UnitDefinition {
 };
 
 static UTEM_CROSSBOWMEN: UnitDefinition = UnitDefinition {
-    id: UNIT_UTEM_CROSSBOWMEN, name: "Utem Crossbowmen", level: 2, influence_cost: 6, armor: 4,
+    id: UNIT_UTEM_CROSSBOWMEN, name: "Utem Crossbowmen", level: 2, influence_cost: 6, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -404,7 +409,7 @@ static UTEM_CROSSBOWMEN: UnitDefinition = UnitDefinition {
 };
 
 static UTEM_GUARDSMEN: UnitDefinition = UnitDefinition {
-    id: UNIT_UTEM_GUARDSMEN, name: "Utem Guardsmen", level: 2, influence_cost: 5, armor: 5,
+    id: UNIT_UTEM_GUARDSMEN, name: "Utem Guardsmen", level: 2, influence_cost: 5, armor: 5, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -414,7 +419,7 @@ static UTEM_GUARDSMEN: UnitDefinition = UnitDefinition {
 };
 
 static UTEM_SWORDSMEN: UnitDefinition = UnitDefinition {
-    id: UNIT_UTEM_SWORDSMEN, name: "Utem Swordsmen", level: 2, influence_cost: 6, armor: 4,
+    id: UNIT_UTEM_SWORDSMEN, name: "Utem Swordsmen", level: 2, influence_cost: 6, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Keep],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -425,7 +430,7 @@ static UTEM_SWORDSMEN: UnitDefinition = UnitDefinition {
 };
 
 static GUARDIAN_GOLEMS: UnitDefinition = UnitDefinition {
-    id: UNIT_GUARDIAN_GOLEMS, name: "Guardian Golems", level: 2, influence_cost: 7, armor: 3,
+    id: UNIT_GUARDIAN_GOLEMS, name: "Guardian Golems", level: 2, influence_cost: 7, armor: 3, resistances: &[RP],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Keep],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -437,7 +442,7 @@ static GUARDIAN_GOLEMS: UnitDefinition = UnitDefinition {
 };
 
 static ILLUSIONISTS: UnitDefinition = UnitDefinition {
-    id: UNIT_ILLUSIONISTS, name: "Illusionists", level: 2, influence_cost: 7, armor: 2,
+    id: UNIT_ILLUSIONISTS, name: "Illusionists", level: 2, influence_cost: 7, armor: 2, resistances: &[RP],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -448,7 +453,7 @@ static ILLUSIONISTS: UnitDefinition = UnitDefinition {
 };
 
 static SHOCKTROOPS: UnitDefinition = UnitDefinition {
-    id: UNIT_SHOCKTROOPS, name: "Shocktroops", level: 2, influence_cost: 6, armor: 3,
+    id: UNIT_SHOCKTROOPS, name: "Shocktroops", level: 2, influence_cost: 6, armor: 3, resistances: &[],
     recruit_sites: &[RecruitSite::Keep],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -459,7 +464,7 @@ static SHOCKTROOPS: UnitDefinition = UnitDefinition {
 };
 
 static RED_CAPE_MONKS: UnitDefinition = UnitDefinition {
-    id: UNIT_RED_CAPE_MONKS, name: "Red Cape Monks", level: 2, influence_cost: 7, armor: 4,
+    id: UNIT_RED_CAPE_MONKS, name: "Red Cape Monks", level: 2, influence_cost: 7, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Monastery],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -471,7 +476,7 @@ static RED_CAPE_MONKS: UnitDefinition = UnitDefinition {
 };
 
 static NORTHERN_MONKS: UnitDefinition = UnitDefinition {
-    id: UNIT_NORTHERN_MONKS, name: "Northern Monks", level: 2, influence_cost: 7, armor: 4,
+    id: UNIT_NORTHERN_MONKS, name: "Northern Monks", level: 2, influence_cost: 7, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Monastery],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -483,7 +488,7 @@ static NORTHERN_MONKS: UnitDefinition = UnitDefinition {
 };
 
 static SAVAGE_MONKS: UnitDefinition = UnitDefinition {
-    id: UNIT_SAVAGE_MONKS, name: "Savage Monks", level: 2, influence_cost: 7, armor: 4,
+    id: UNIT_SAVAGE_MONKS, name: "Savage Monks", level: 2, influence_cost: 7, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Monastery],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -494,7 +499,7 @@ static SAVAGE_MONKS: UnitDefinition = UnitDefinition {
 };
 
 static MAGIC_FAMILIARS: UnitDefinition = UnitDefinition {
-    id: UNIT_MAGIC_FAMILIARS, name: "Magic Familiars", level: 2, influence_cost: 6, armor: 5,
+    id: UNIT_MAGIC_FAMILIARS, name: "Magic Familiars", level: 2, influence_cost: 6, armor: 5, resistances: &[],
     recruit_sites: &[RecruitSite::Monastery, RecruitSite::MageTower, RecruitSite::MagicalGlade],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: true, is_hero: false,
     abilities: &[
@@ -510,7 +515,7 @@ static MAGIC_FAMILIARS: UnitDefinition = UnitDefinition {
 // =============================================================================
 
 static FIRE_MAGES: UnitDefinition = UnitDefinition {
-    id: UNIT_FIRE_MAGES, name: "Fire Mages", level: 3, influence_cost: 9, armor: 4,
+    id: UNIT_FIRE_MAGES, name: "Fire Mages", level: 3, influence_cost: 9, armor: 4, resistances: &[RF],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -522,7 +527,7 @@ static FIRE_MAGES: UnitDefinition = UnitDefinition {
 };
 
 static ICE_MAGES: UnitDefinition = UnitDefinition {
-    id: UNIT_ICE_MAGES, name: "Ice Mages", level: 3, influence_cost: 9, armor: 4,
+    id: UNIT_ICE_MAGES, name: "Ice Mages", level: 3, influence_cost: 9, armor: 4, resistances: &[RI],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -534,7 +539,7 @@ static ICE_MAGES: UnitDefinition = UnitDefinition {
 };
 
 static FIRE_GOLEMS: UnitDefinition = UnitDefinition {
-    id: UNIT_FIRE_GOLEMS, name: "Fire Golems", level: 3, influence_cost: 8, armor: 4,
+    id: UNIT_FIRE_GOLEMS, name: "Fire Golems", level: 3, influence_cost: 8, armor: 4, resistances: &[RP, RF],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::MageTower],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -545,7 +550,7 @@ static FIRE_GOLEMS: UnitDefinition = UnitDefinition {
 };
 
 static ICE_GOLEMS: UnitDefinition = UnitDefinition {
-    id: UNIT_ICE_GOLEMS, name: "Ice Golems", level: 3, influence_cost: 8, armor: 4,
+    id: UNIT_ICE_GOLEMS, name: "Ice Golems", level: 3, influence_cost: 8, armor: 4, resistances: &[RP, RI],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::MageTower],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -556,7 +561,7 @@ static ICE_GOLEMS: UnitDefinition = UnitDefinition {
 };
 
 static SORCERERS: UnitDefinition = UnitDefinition {
-    id: UNIT_SORCERERS, name: "Sorcerers", level: 3, influence_cost: 9, armor: 4,
+    id: UNIT_SORCERERS, name: "Sorcerers", level: 3, influence_cost: 9, armor: 4, resistances: &[RF, RI],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -567,7 +572,7 @@ static SORCERERS: UnitDefinition = UnitDefinition {
 };
 
 static CATAPULTS: UnitDefinition = UnitDefinition {
-    id: UNIT_CATAPULTS, name: "Catapults", level: 3, influence_cost: 9, armor: 4,
+    id: UNIT_CATAPULTS, name: "Catapults", level: 3, influence_cost: 9, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::City],
     copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -578,7 +583,7 @@ static CATAPULTS: UnitDefinition = UnitDefinition {
 };
 
 static AMOTEP_GUNNERS: UnitDefinition = UnitDefinition {
-    id: UNIT_AMOTEP_GUNNERS, name: "Amotep Gunners", level: 3, influence_cost: 8, armor: 6,
+    id: UNIT_AMOTEP_GUNNERS, name: "Amotep Gunners", level: 3, influence_cost: 8, armor: 6, resistances: &[],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::City],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -589,7 +594,7 @@ static AMOTEP_GUNNERS: UnitDefinition = UnitDefinition {
 };
 
 static AMOTEP_FREEZERS: UnitDefinition = UnitDefinition {
-    id: UNIT_AMOTEP_FREEZERS, name: "Amotep Freezers", level: 3, influence_cost: 8, armor: 6,
+    id: UNIT_AMOTEP_FREEZERS, name: "Amotep Freezers", level: 3, influence_cost: 8, armor: 6, resistances: &[],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::City],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -600,7 +605,7 @@ static AMOTEP_FREEZERS: UnitDefinition = UnitDefinition {
 };
 
 static HEROES: UnitDefinition = UnitDefinition {
-    id: UNIT_HEROES, name: "Heroes", level: 3, influence_cost: 9, armor: 5,
+    id: UNIT_HEROES, name: "Heroes", level: 3, influence_cost: 9, armor: 5, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -611,7 +616,7 @@ static HEROES: UnitDefinition = UnitDefinition {
 };
 
 static HERO_BLUE: UnitDefinition = UnitDefinition {
-    id: UNIT_HERO_BLUE, name: "Hero (Blue)", level: 3, influence_cost: 9, armor: 4,
+    id: UNIT_HERO_BLUE, name: "Hero (Blue)", level: 3, influence_cost: 9, armor: 4, resistances: &[RI],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: true,
     abilities: &[
@@ -623,7 +628,7 @@ static HERO_BLUE: UnitDefinition = UnitDefinition {
 };
 
 static HERO_RED: UnitDefinition = UnitDefinition {
-    id: UNIT_HERO_RED, name: "Hero (Red)", level: 3, influence_cost: 9, armor: 4,
+    id: UNIT_HERO_RED, name: "Hero (Red)", level: 3, influence_cost: 9, armor: 4, resistances: &[RF],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: true,
     abilities: &[
@@ -635,7 +640,7 @@ static HERO_RED: UnitDefinition = UnitDefinition {
 };
 
 static HERO_GREEN: UnitDefinition = UnitDefinition {
-    id: UNIT_HERO_GREEN, name: "Hero (Green)", level: 3, influence_cost: 9, armor: 3,
+    id: UNIT_HERO_GREEN, name: "Hero (Green)", level: 3, influence_cost: 9, armor: 3, resistances: &[RP],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: true,
     abilities: &[
@@ -647,7 +652,7 @@ static HERO_GREEN: UnitDefinition = UnitDefinition {
 };
 
 static HERO_WHITE: UnitDefinition = UnitDefinition {
-    id: UNIT_HERO_WHITE, name: "Hero (White)", level: 3, influence_cost: 9, armor: 6,
+    id: UNIT_HERO_WHITE, name: "Hero (White)", level: 3, influence_cost: 9, armor: 6, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: true,
     abilities: &[
@@ -659,7 +664,7 @@ static HERO_WHITE: UnitDefinition = UnitDefinition {
 };
 
 static ALTEM_MAGES: UnitDefinition = UnitDefinition {
-    id: UNIT_ALTEM_MAGES, name: "Altem Mages", level: 4, influence_cost: 12, armor: 5,
+    id: UNIT_ALTEM_MAGES, name: "Altem Mages", level: 4, influence_cost: 12, armor: 5, resistances: &[RF, RI],
     recruit_sites: &[RecruitSite::City],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -672,7 +677,7 @@ static ALTEM_MAGES: UnitDefinition = UnitDefinition {
 };
 
 static ALTEM_GUARDIANS: UnitDefinition = UnitDefinition {
-    id: UNIT_ALTEM_GUARDIANS, name: "Altem Guardians", level: 4, influence_cost: 11, armor: 7,
+    id: UNIT_ALTEM_GUARDIANS, name: "Altem Guardians", level: 4, influence_cost: 11, armor: 7, resistances: &[],
     recruit_sites: &[RecruitSite::City],
     copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -683,7 +688,7 @@ static ALTEM_GUARDIANS: UnitDefinition = UnitDefinition {
 };
 
 static DELPHANA_MASTERS: UnitDefinition = UnitDefinition {
-    id: UNIT_DELPHANA_MASTERS, name: "Delphana Masters", level: 4, influence_cost: 13, armor: 3,
+    id: UNIT_DELPHANA_MASTERS, name: "Delphana Masters", level: 4, influence_cost: 13, armor: 3, resistances: &[RP, RF, RI],
     recruit_sites: &[RecruitSite::City],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -1111,5 +1116,45 @@ mod tests {
                 .unwrap_or_else(|| panic!("exported unit constant '{constant}' did not resolve"));
             assert_eq!(def.id, expected_wire);
         }
+    }
+
+    #[test]
+    fn printed_unit_resistances_match_card_scans() {
+        let expected: &[(&str, &[ResistanceElement])] = &[
+            (UNIT_GUARDIAN_GOLEMS, &[ResistanceElement::Physical]),
+            (UNIT_ILLUSIONISTS, &[ResistanceElement::Physical]),
+            (UNIT_HERO_GREEN, &[ResistanceElement::Physical]),
+            (UNIT_FIRE_MAGES, &[ResistanceElement::Fire]),
+            (UNIT_HERO_RED, &[ResistanceElement::Fire]),
+            (UNIT_ICE_MAGES, &[ResistanceElement::Ice]),
+            (UNIT_HERO_BLUE, &[ResistanceElement::Ice]),
+            (UNIT_FIRE_GOLEMS, &[ResistanceElement::Physical, ResistanceElement::Fire]),
+            (UNIT_ICE_GOLEMS, &[ResistanceElement::Physical, ResistanceElement::Ice]),
+            (UNIT_ALTEM_MAGES, &[ResistanceElement::Fire, ResistanceElement::Ice]),
+            (UNIT_SORCERERS, &[ResistanceElement::Fire, ResistanceElement::Ice]),
+            (
+                UNIT_DELPHANA_MASTERS,
+                &[ResistanceElement::Physical, ResistanceElement::Fire, ResistanceElement::Ice],
+            ),
+        ];
+        assert_eq!(expected.len(), 12);
+
+        let mut resistant_count = 0usize;
+        for &id in REGULAR_UNIT_IDS.iter().chain(ELITE_UNIT_IDS.iter()) {
+            let def = get_unit(id).unwrap();
+            let expected_res = expected
+                .iter()
+                .find(|&&(uid, _)| uid == id)
+                .map(|&(_, r)| r)
+                .unwrap_or(&[]);
+            assert_eq!(
+                def.resistances, expected_res,
+                "printed resistances mismatch for unit '{id}'"
+            );
+            if !def.resistances.is_empty() {
+                resistant_count += 1;
+            }
+        }
+        assert_eq!(resistant_count, 12, "exactly 12 units should have printed resistances");
     }
 }
