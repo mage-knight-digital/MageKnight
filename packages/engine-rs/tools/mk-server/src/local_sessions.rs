@@ -212,47 +212,32 @@ impl GameSession {
         make_player_state_update(&self.state, &self.undo_stack, player_idx, missed_events)
     }
 
+    fn resolve_action_player_idx(&self, action: &LegalAction) -> usize {
+        if matches!(self.view, SessionView::Hotseat)
+            && matches!(action, LegalAction::CancelCooperativeProposal)
+        {
+            if let Some(proposal) = self.state.pending_cooperative_assault.as_ref() {
+                if proposal.proposer_idx < self.state.players.len() {
+                    return proposal.proposer_idx;
+                }
+            }
+        }
+        self.view_player_idx()
+    }
+
     pub(crate) fn apply_action(
         &mut self,
         action: &LegalAction,
         epoch: u64,
     ) -> Result<(), CheckedApplyError> {
-        let player_idx = self.view_player_idx();
-        let result = match apply_checked_action(
+        let player_idx = self.resolve_action_player_idx(action);
+        let result = apply_checked_action(
             &mut self.state,
             &mut self.undo_stack,
             player_idx,
             action,
             epoch,
-        ) {
-            Ok(result) => Ok(result),
-            Err(CheckedApplyError::ActionNotLegal)
-                if matches!(self.view, SessionView::Hotseat)
-                    && matches!(action, LegalAction::ReturnInteractiveSkill { .. }) =>
-            {
-                let mut fallback = Err(CheckedApplyError::ActionNotLegal);
-                for other_idx in 0..self.state.players.len() {
-                    if other_idx == player_idx {
-                        continue;
-                    }
-                    match apply_checked_action(
-                        &mut self.state,
-                        &mut self.undo_stack,
-                        other_idx,
-                        action,
-                        epoch,
-                    ) {
-                        Err(CheckedApplyError::ActionNotLegal) => continue,
-                        other => {
-                            fallback = other;
-                            break;
-                        }
-                    }
-                }
-                fallback
-            }
-            Err(err) => Err(err),
-        }?;
+        )?;
         self.pending_events = result.events;
         Ok(())
     }
