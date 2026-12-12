@@ -5784,13 +5784,15 @@ mod tests {
         assert_eq!(state.round, 2);
         assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
         assert_eq!(state.current_tactic_selector, Some(p1_id.clone()));
-        assert!(
-            apply.events.iter().any(|ev| matches!(
+        let has_selector_turn_started = apply.events.iter().any(|ev| {
+            matches!(
                 ev,
                 GameEvent::TurnStarted { player_id, round: 2, .. } if *player_id == p1_id
-            )),
-            "RoundEnded TurnStarted event must name current_tactic_selector ({p1_id}), got {:?}",
-            apply.events
+            )
+        });
+        assert!(
+            has_selector_turn_started,
+            "RoundEnded TurnStarted event must name current_tactic_selector"
         );
     }
 }
