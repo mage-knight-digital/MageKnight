@@ -88,6 +88,8 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 }
 
                 player.end_turn_step = EndTurnStage::ScheduledEffects;
+                // Any unanswered cooperative assault proposal expires when the proposer ends turn.
+                state.pending_cooperative_assault = None;
                 if apply_magical_glade_wound(state, player_idx) {
                     return Ok(EndTurnResult::AwaitingEndTurnChoice);
                 }
@@ -426,6 +428,9 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
     if player_idx >= state.players.len() {
         return Err(EndTurnError::InvalidPlayerIndex);
     }
+
+    // Clear any unanswered cooperative assault proposal before forfeiting turn.
+    state.pending_cooperative_assault = None;
 
     // Minimal turn cleanup (return dice, expire Turn modifiers, reset flags/mana) —
     // no site benefits and no card draw.
@@ -1472,6 +1477,7 @@ pub(crate) fn end_round(state: &mut GameState) {
     // 7. Clear round-end state
     state.end_of_round_announced_by = None;
     state.players_with_final_turn.clear();
+    state.pending_cooperative_assault = None;
     state.pending_cooperative_assault_end_turn = None;
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 
@@ -5854,6 +5860,68 @@ mod tests {
                 .flags
                 .contains(PlayerFlags::IS_TIME_BENT_TURN),
             "Suppressed Time Bending must not set IS_TIME_BENT_TURN"
+        );
+    }
+
+    #[test]
+    fn end_turn_and_forfeit_clear_pending_cooperative_proposal() {
+        use crate::legal_actions::enumerate_legal_actions;
+        use mk_types::legal_action::LegalAction;
+
+        let make_proposal = || CooperativeAssaultProposal {
+            proposer_idx: 0,
+            hex_coord: mk_types::hex::HexCoord::new(2, 0),
+            invited_player_idxs: vec![1],
+            distribution: vec![(0, 1), (1, 1)],
+            accepted_player_idxs: Vec::new(),
+        };
+
+        // 1) Ending turn clears any unanswered cooperative assault proposal so invitees cannot
+        // accept on a later player's turn and misattribute Step 8 / combat-end flags.
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.pending_cooperative_assault = Some(make_proposal());
+
+        let res = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(res, EndTurnResult::NextPlayer { next_player_idx: 1 }));
+        assert!(
+            state.pending_cooperative_assault.is_none(),
+            "end_turn must clear pending_cooperative_assault"
+        );
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        assert!(
+            !p1_legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::RespondToCooperativeProposal { .. })),
+            "Invitee must not see stale RespondToCooperativeProposal after proposer ended turn"
+        );
+
+        // 2) Forfeiting turn also clears any unanswered cooperative assault proposal.
+        state.current_player_index = 0;
+        state.pending_cooperative_assault = Some(make_proposal());
+        let res_forfeit = forfeit_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            res_forfeit,
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(
+            state.pending_cooperative_assault.is_none(),
+            "forfeit_turn must clear pending_cooperative_assault"
+        );
+
+        // 3) end_round also clears any leftover pending_cooperative_assault.
+        state.pending_cooperative_assault = Some(make_proposal());
+        end_round(&mut state);
+        assert!(
+            state.pending_cooperative_assault.is_none(),
+            "end_round must clear pending_cooperative_assault"
         );
     }
 }
