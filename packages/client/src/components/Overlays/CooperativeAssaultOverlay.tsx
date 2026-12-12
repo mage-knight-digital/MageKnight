@@ -470,7 +470,7 @@ function CooperativeAssaultView({
           </div>
 
           <p className="coop-assault-panel__note">
-            Accepting flips your Round Order token and skips your next turn.
+            If all invitees accept, your Round Order token flips and you skip your next turn.
           </p>
 
           <div className="coop-assault-panel__actions">

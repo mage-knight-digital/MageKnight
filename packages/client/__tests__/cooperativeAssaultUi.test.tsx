@@ -569,6 +569,10 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
       mounted.dom.clickText("button", "Reveal turn");
       expect(mounted.dom.container.textContent).toContain("Goldyx (You)");
+      // An accepted invitee keeps their next turn if a later invitee declines
+      expect(mounted.dom.container.textContent).toContain(
+        "If all invitees accept, your Round Order token flips and you skip your next turn.",
+      );
       expect(Object.is(document.activeElement, mounted.dom.queryButton("coop-decline-btn"))).toBe(
         true,
       );
