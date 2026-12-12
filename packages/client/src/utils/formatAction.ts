@@ -1,5 +1,11 @@
-import type { LegalAction } from "../rust/types";
-import { actionType, actionData } from "../rust/types";
+import {
+  ACTION_CANCEL_COOPERATIVE_PROPOSAL,
+  ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  type LegalAction,
+  actionData,
+  actionType,
+} from "../rust/types";
 
 /** Convert underscore_case ID to Title Case display name. */
 function humanizeId(id: unknown): string {
@@ -27,9 +33,21 @@ export function formatAction(action: LegalAction): string {
         return "Declare Rest";
       case "ForfeitTurn":
         return "Forfeit Turn";
+      case ACTION_CANCEL_COOPERATIVE_PROPOSAL:
+        return "Cancel cooperative assault";
       default:
         return humanizeVariant(action);
     }
+  }
+
+  if (ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
+    const coord = action.ProposeCooperativeAssault.hex_coord;
+    return `Propose cooperative assault (${coord.q},${coord.r})`;
+  }
+  if (ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL in action) {
+    return action.RespondToCooperativeProposal.accept
+      ? "Accept cooperative assault"
+      : "Decline cooperative assault";
   }
 
   if ("PlayCardBasic" in action) {
