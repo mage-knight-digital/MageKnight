@@ -1239,14 +1239,6 @@ impl<'a> EnemyModifiers<'a> {
         })
     }
 
-    fn has_effective_ability(&self, ability: EnemyAbilityType) -> bool {
-        self.nullifiers(ability).next().is_none()
-            && (has_ability(self.def, ability)
-                || self.applicable().any(|m| {
-                    matches!(m.effect, ModifierEffect::GrantEnemyAbility { ability: a } if a == ability)
-                }))
-    }
-
     fn attack_has_ability(
         &self,
         attack_index: usize,
@@ -1272,31 +1264,22 @@ impl<'a> EnemyModifiers<'a> {
     }
 }
 
-fn effective_enemy_has_ability(
+/// Check whether an enemy effectively has `ability` (either printed on `def` or
+/// granted by an applicable `GrantEnemyAbility` modifier, and not suppressed by an
+/// applicable `AbilityNullifier` modifier).
+pub(crate) fn effective_enemy_has_ability(
     def: &EnemyDefinition,
     enemy_id: &str,
     player_id: Option<&PlayerId>,
     ability: EnemyAbilityType,
     modifiers: &[ActiveModifier],
 ) -> bool {
-    has_ability(def, ability)
-        && EnemyModifiers::new(def, enemy_id, modifiers, player_id)
-            .nullifiers(ability)
-            .next()
-            .is_none()
-}
-
-/// Check whether an enemy effectively has `ability` (either printed on `def` or
-/// granted by an applicable `GrantEnemyAbility` modifier, and not suppressed by an
-/// applicable `AbilityNullifier` modifier).
-pub(crate) fn enemy_has_effective_ability(
-    def: &EnemyDefinition,
-    enemy_id: &str,
-    ability: EnemyAbilityType,
-    modifiers: &[ActiveModifier],
-    acting_player_id: Option<&PlayerId>,
-) -> bool {
-    EnemyModifiers::new(def, enemy_id, modifiers, acting_player_id).has_effective_ability(ability)
+    let effects = EnemyModifiers::new(def, enemy_id, modifiers, player_id);
+    effects.nullifiers(ability).next().is_none()
+        && (has_ability(def, ability)
+            || effects.applicable().any(|m| {
+                matches!(m.effect, ModifierEffect::GrantEnemyAbility { ability: a } if a == ability)
+            }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1672,8 +1655,13 @@ pub(crate) fn next_cumbersome_attack(
     player_id: &PlayerId,
 ) -> Option<usize> {
     let def = get_enemy(enemy.enemy_id.as_str())?;
-    let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
-    if !effects.has_effective_ability(EnemyAbilityType::Cumbersome) {
+    if !effective_enemy_has_ability(
+        def,
+        enemy.instance_id.as_str(),
+        Some(player_id),
+        EnemyAbilityType::Cumbersome,
+        modifiers,
+    ) {
         return None;
     }
     (0..attack_count(def)).find(|&index| {
@@ -1708,8 +1696,13 @@ pub(crate) fn has_cumbersome_enemy_in_combat(
         let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
             return false;
         };
-        let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
-        effects.has_effective_ability(EnemyAbilityType::Cumbersome)
+        effective_enemy_has_ability(
+            def,
+            enemy.instance_id.as_str(),
+            Some(player_id),
+            EnemyAbilityType::Cumbersome,
+            modifiers,
+        )
     })
 }
 
@@ -2962,7 +2955,7 @@ mod tests {
     }
 
     #[test]
-    fn enemy_has_effective_ability_handles_printed_granted_nullified_and_arcane_immune() {
+    fn effective_enemy_has_ability_handles_printed_granted_nullified_and_arcane_immune() {
         use mk_data::enemies::EnemyDefinition;
         use mk_types::ids::{CardId, ModifierId};
         use mk_types::modifier::*;
@@ -3005,24 +2998,24 @@ mod tests {
             defend: None,
             copies: 1,
         };
-        assert!(enemy_has_effective_ability(
+        assert!(effective_enemy_has_ability(
             &printed_def,
             TEST_TOKEN_ID,
+            None,
             EnemyAbilityType::Ambush,
             &[],
-            None,
         ));
 
         let plain_def = EnemyDefinition {
             abilities: &[],
             ..printed_def
         };
-        assert!(!enemy_has_effective_ability(
+        assert!(!effective_enemy_has_ability(
             &plain_def,
             TEST_TOKEN_ID,
+            None,
             EnemyAbilityType::Ambush,
             &[],
-            None,
         ));
 
         let grant = make_mod(
@@ -3034,12 +3027,12 @@ mod tests {
                 ability: EnemyAbilityType::Ambush,
             },
         );
-        assert!(enemy_has_effective_ability(
+        assert!(effective_enemy_has_ability(
             &plain_def,
             TEST_TOKEN_ID,
+            None,
             EnemyAbilityType::Ambush,
             std::slice::from_ref(&grant),
-            None,
         ));
 
         let nullify = make_mod(
@@ -3052,31 +3045,31 @@ mod tests {
                 ignore_arcane_immunity: false,
             },
         );
-        assert!(!enemy_has_effective_ability(
+        assert!(!effective_enemy_has_ability(
             &printed_def,
             TEST_TOKEN_ID,
+            None,
             EnemyAbilityType::Ambush,
             std::slice::from_ref(&nullify),
-            None,
         ));
-        assert!(!enemy_has_effective_ability(
+        assert!(!effective_enemy_has_ability(
             &plain_def,
             TEST_TOKEN_ID,
+            None,
             EnemyAbilityType::Ambush,
             &[grant, nullify.clone()],
-            None,
         ));
 
         let immune_def = EnemyDefinition {
             abilities: &[EnemyAbilityType::Ambush, EnemyAbilityType::ArcaneImmunity],
             ..printed_def
         };
-        assert!(enemy_has_effective_ability(
+        assert!(effective_enemy_has_ability(
             &immune_def,
             TEST_TOKEN_ID,
+            None,
             EnemyAbilityType::Ambush,
             &[nullify],
-            None,
         ));
 
         let nullify_ignore_ai = make_mod(
@@ -3087,12 +3080,12 @@ mod tests {
                 ignore_arcane_immunity: true,
             },
         );
-        assert!(!enemy_has_effective_ability(
+        assert!(!effective_enemy_has_ability(
             &immune_def,
             TEST_TOKEN_ID,
+            None,
             EnemyAbilityType::Ambush,
             &[nullify_ignore_ai],
-            None,
         ));
     }
 }

@@ -386,12 +386,12 @@ pub fn evaluate_move_entry(
 pub fn hex_enemy_has_ambush(state: &GameState, enemy: &HexEnemy) -> bool {
     let enemy_id = enemy_id_from_token(&enemy.token_id);
     get_enemy(&enemy_id).is_some_and(|def| {
-        combat_resolution::enemy_has_effective_ability(
+        combat_resolution::effective_enemy_has_ability(
             def,
             enemy.token_id.as_str(),
+            None,
             EnemyAbilityType::Ambush,
             &state.active_modifiers,
-            None,
         )
     })
 }
