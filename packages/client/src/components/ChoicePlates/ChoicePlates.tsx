@@ -1,0 +1,113 @@
+/**
+ * ChoicePlates - a question the rules ask, answered by picking one plate.
+ *
+ * Used beside a card that offers a choice, and on its own for choices that
+ * come from skills, units and sites. The wording is the engine's, shortened.
+ */
+
+import { useId } from "react";
+import { ManaPiece } from "../ManaPiece";
+import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
+import { getChoicePicture } from "./choicePicture";
+import { getAnswerTexts } from "./answerWords";
+import "./ChoicePlates.css";
+
+/** Past this many options the plates stand in two columns. */
+const SINGLE_COLUMN_LIMIT = 5;
+
+export interface ChoicePlate {
+  readonly id: string;
+  readonly text: string;
+  /** What it does, in smaller words under the text. */
+  readonly detail?: string;
+  /** Given for plates that are gathered before confirming. */
+  readonly isPicked?: boolean;
+  readonly isDisabled?: boolean;
+  readonly testId?: string;
+}
+
+interface ChoicePlatesProps {
+  readonly question: string;
+  readonly note?: string;
+  readonly plates: readonly ChoicePlate[];
+  readonly onSelect: (id: string) => void;
+  /** Takes the last play back. Left out when the engine allows no undo. */
+  readonly onUndo?: () => void;
+  readonly undoTestId?: string;
+  /** Settles a question whose plates are gathered one by one. */
+  readonly confirm?: { readonly label: string; readonly onConfirm: () => void; readonly testId?: string };
+  /** Puts the question away unanswered, for questions the player opened. */
+  readonly onCancel?: () => void;
+}
+
+function PlatePicture({ text }: { readonly text: string }) {
+  const picture = getChoicePicture(text);
+  if (!picture) return null;
+  return picture.kind === "mana" ? (
+    <ManaPiece className="choice-plates__picture" color={picture.color} />
+  ) : (
+    <TableGlyph name={picture.name} className="choice-plates__picture" />
+  );
+}
+
+export function ChoicePlates({
+  question,
+  note,
+  plates,
+  onSelect,
+  onUndo,
+  undoTestId,
+  confirm,
+  onCancel,
+}: ChoicePlatesProps) {
+  const questionId = useId();
+  const isWide = plates.length > SINGLE_COLUMN_LIMIT;
+  const answers = getAnswerTexts(plates.map(({ text }) => text));
+
+  return (
+    <div className="choice-plates" role="group" aria-labelledby={questionId}>
+      <h2 className="choice-plates__question" id={questionId}>{question}</h2>
+      {note && <p className="choice-plates__note">{note}</p>}
+      <div className={`choice-plates__list ${isWide ? "choice-plates__list--wide" : ""}`}>
+        {plates.map((plate, index) => (
+          <button
+            key={plate.id}
+            type="button"
+            className="choice-plates__plate"
+            onClick={() => onSelect(plate.id)}
+            disabled={plate.isDisabled}
+            aria-pressed={plate.isPicked}
+            data-testid={plate.testId}
+          >
+            <PlatePicture text={plate.text} />
+            <span>
+              {answers[index]}
+              {plate.detail && <small className="choice-plates__detail">{plate.detail}</small>}
+            </span>
+          </button>
+        ))}
+      </div>
+      {confirm && (
+        <button
+          type="button"
+          className="choice-plates__plate choice-plates__plate--confirm"
+          onClick={confirm.onConfirm}
+          data-testid={confirm.testId}
+        >
+          {confirm.label}
+        </button>
+      )}
+      {onUndo && (
+        <button type="button" className="choice-plates__undo" onClick={onUndo} data-testid={undoTestId}>
+          <TableGlyph name={TABLE_GLYPH_UNDO} />
+          Undo
+        </button>
+      )}
+      {onCancel && (
+        <button type="button" className="choice-plates__undo" onClick={onCancel}>
+          Not yet
+        </button>
+      )}
+    </div>
+  );
+}

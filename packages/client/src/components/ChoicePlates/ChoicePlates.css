@@ -1,0 +1,96 @@
+.choice-plates {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: max-content;
+  max-width: min(34rem, 92vw);
+  max-height: 80vh;
+  padding: 1rem 1.1rem 1.1rem;
+  background: var(--table-ground);
+  border: 1px solid var(--table-line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-3);
+}
+
+.choice-plates__question {
+  margin-bottom: 0.2rem;
+  font-family: var(--font-title);
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.choice-plates__note {
+  max-width: 28rem;
+  margin-bottom: 0.4rem;
+  font-size: 1.05rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.choice-plates__list {
+  display: grid;
+  gap: 0.4rem;
+  overflow-y: auto;
+}
+.choice-plates__list--wide { grid-template-columns: 1fr 1fr; }
+
+/* Two 13rem columns plus gap and panel padding need 28.6rem (~92vw at 31.1rem). */
+@media (max-width: 32rem) {
+  .choice-plates__list--wide { grid-template-columns: 1fr; }
+  .choice-plates__plate { min-width: 0; }
+}
+
+.choice-plates__plate {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 13rem;
+  min-height: 3rem;
+  padding: 0.45rem 0.9rem;
+  font-family: var(--font-ui);
+  font-size: 1.1rem;
+  line-height: 1.25;
+  text-align: left;
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.choice-plates__plate:enabled:hover { color: var(--accent-ink); background: var(--accent); }
+.choice-plates__plate:disabled { color: var(--text-faint); background: var(--table-deep); cursor: default; }
+.choice-plates__plate[aria-pressed="true"] { color: var(--text-primary); box-shadow: inset 0 0 0 2px var(--accent); }
+.choice-plates__plate--confirm {
+  justify-content: center;
+  margin-top: 0.3rem;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.choice-plates__plate--confirm:enabled:hover { filter: brightness(1.1); }
+/* Inside the plate, since the list would cut off anything around it. */
+.choice-plates__plate:focus-visible,
+.choice-plates__undo:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.choice-plates__detail { display: block; font-size: 0.95rem; opacity: 0.85; }
+
+.choice-plates__picture { flex: none; width: 2rem; height: 2rem; }
+
+.choice-plates__undo {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  font-family: var(--font-ui);
+  font-size: 1rem;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.choice-plates__undo:hover { color: var(--text-primary); background: var(--table-lit); }

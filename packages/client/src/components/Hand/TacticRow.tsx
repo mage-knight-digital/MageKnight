@@ -1,0 +1,133 @@
+/**
+ * TacticRow - the round's tactics, dealt side by side where the hand lies.
+ *
+ * Whole cards, so each one can be read before you pick. The map, the Source
+ * and (by its tab) your hand stay in reach, since the choice depends on them.
+ */
+
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { formatEntityName, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import type { TacticId } from "../../rust/types";
+import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
+import { useGameIntro } from "../../contexts/GameIntroContext";
+import { useGame } from "../../hooks/useGame";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useViewport } from "../../hooks/useViewport";
+import { extractTacticOptions, type TacticOption } from "../../rust/legalActionUtils";
+import { playSound } from "../../utils/audioManager";
+import { getTacticSpriteStyle } from "../../utils/cardAtlas";
+import { CARD_FAN_BASE_SCALE, TACTIC_ASPECT_RATIO, type CardFanViewMode } from "../../utils/cardFanLayout";
+import { getTableMiddle } from "../../utils/tableLayout";
+import "./TacticRow.css";
+
+const TACTIC_GAP = 10;
+const FOCUS_HEIGHT_SHARE = 0.46;
+const FOCUS_WIDTH_SHARE = 0.94;
+const RAISED_HEIGHT_SHARE = 0.46;
+/** The picked card stays up for a moment before the round goes on. */
+const PICK_MS = 500;
+
+interface TacticRowProps {
+  readonly viewMode: CardFanViewMode;
+  /** Whether the tactics are on show, not the hand, units or offers. */
+  readonly isActive: boolean;
+}
+
+interface Pick {
+  /** The deal it was picked from. A new round deals a new list. */
+  readonly options: readonly TacticOption[];
+  readonly tacticId: string;
+}
+
+export function TacticRow({ viewMode, isActive }: TacticRowProps) {
+  const { state, legalActions, epoch, sendAction } = useGame();
+  const player = useMyPlayer();
+  const viewport = useViewport();
+  const { phase, shouldRevealUI } = useGameIntro();
+  const { emit } = useAnimationDispatcher();
+  const options = useMemo(() => extractTacticOptions(legalActions), [legalActions]);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const pickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (pickTimerRef.current) {
+      clearTimeout(pickTimerRef.current);
+      pickTimerRef.current = null;
+    }
+  }, [options, epoch]);
+
+  // The opening goes on once a tactic is picked, or when there is none to pick.
+  const hasOptions = options.length > 0;
+  useEffect(() => {
+    if (phase === "tactics" && !hasOptions) emit("tactics-complete");
+  }, [phase, hasOptions, emit]);
+
+  if (!isActive || viewMode === "board" || !shouldRevealUI || !hasOptions || !player || player.selectedTactic !== null) {
+    return null;
+  }
+
+  const picked = pick?.options === options ? pick.tacticId : null;
+  const isFocus = viewMode === "focus";
+  const tableLeft = isFocus ? 0 : getTableMiddle(viewport).left;
+  const tableWidth = isFocus ? viewport.width * FOCUS_WIDTH_SHARE : viewport.width - tableLeft - TACTIC_GAP * 2;
+  const widest = tableWidth / options.length - TACTIC_GAP;
+  const tallest = viewport.height * (isFocus ? FOCUS_HEIGHT_SHARE : CARD_FAN_BASE_SCALE);
+  const height = Math.round(Math.min(tallest, widest / TACTIC_ASPECT_RATIO));
+  const raiseBy = Math.max(1, (viewport.height * RAISED_HEIGHT_SHARE) / height);
+
+  const handlePick = (option: TacticOption) => {
+    if (picked) return;
+    const pickedEpoch = epoch;
+    setPick({ options, tacticId: option.tacticId });
+    playSound("cardPlay");
+    if (pickTimerRef.current) clearTimeout(pickTimerRef.current);
+    pickTimerRef.current = setTimeout(() => {
+      pickTimerRef.current = null;
+      sendAction(option.action, pickedEpoch);
+    }, PICK_MS);
+  };
+
+  return (
+    <section
+      className={`tactic-row ${isFocus ? "tactic-row--focus" : ""}`}
+      style={{ left: tableLeft }}
+      aria-labelledby="tactic-row-title"
+    >
+      <header className="tactic-row__heading">
+        <h2 className="tactic-row__title" id="tactic-row-title">
+          {`Choose a tactic for the ${state?.timeOfDay === TIME_OF_DAY_NIGHT ? "night" : "day"}`}
+        </h2>
+        <p className="tactic-row__note">The lowest number plays first this round.</p>
+      </header>
+      <ul className="tactic-row__cards" style={{ gap: TACTIC_GAP }}>
+        {options.map((option, index) => {
+          const name = formatEntityName(option.tacticId);
+          const isPicked = picked === option.tacticId;
+          const style = {
+            width: Math.round(height * TACTIC_ASPECT_RATIO),
+            height,
+            ...getTacticSpriteStyle(option.tacticId as TacticId, height),
+            "--deal-order": index,
+            "--raise-by": raiseBy,
+            // A raised card grows towards the middle, so the outer ones stay in the window.
+            "--raise-from": options.length > 1 ? `${(index / (options.length - 1)) * 100}%` : "50%",
+          } as CSSProperties;
+          return (
+            <li key={option.tacticId} className={picked && !isPicked ? "tactic-row__place--left" : undefined}>
+              <button
+                type="button"
+                className={isPicked ? "tactic-row__card tactic-row__card--picked" : "tactic-row__card"}
+                style={style}
+                aria-label={name}
+                aria-pressed={isPicked}
+                data-testid={`tactic-${option.tacticId}`}
+                onPointerEnter={() => !picked && playSound("cardHover")}
+                onClick={() => handlePick(option)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

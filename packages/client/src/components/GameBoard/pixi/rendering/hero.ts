@@ -14,6 +14,7 @@ import type { HexCoord } from "@mage-knight/shared";
 import { getHeroTokenUrl } from "../../../../assets/assetPaths";
 import type { WorldLayers } from "../types";
 import { HEX_SIZE, HERO_TOKEN_RADIUS } from "../types";
+import { PIXI_FONT_UI } from "../../../../utils/pixiFonts";
 
 /** Offset radius when multiple heroes share a hex */
 const SAME_HEX_OFFSET = HEX_SIZE * 0.35;
@@ -131,7 +132,7 @@ export async function renderHeroIntoContainer(
     // Non-local players: add name label
     if (!isLocal && heroName) {
       const style = new TextStyle({
-        fontFamily: "serif",
+        fontFamily: PIXI_FONT_UI,
         fontSize: 11,
         fill: 0xffffff,
         stroke: { color: 0x000000, width: 3 },

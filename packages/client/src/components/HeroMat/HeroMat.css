@@ -1,0 +1,246 @@
+/* Your side of the table, left corner. Everything on it is sized in
+   --table-unit, so the mat keeps its proportions at any window size. */
+.hero-mat {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  z-index: 160;
+  box-sizing: border-box;
+  width: 25em;
+  padding: 0.8em 1em 0.8em 0.9em;
+  font-size: var(--table-unit);
+  color: var(--text-primary);
+  background: var(--table-deep);
+}
+
+.hero-mat--arriving { animation: hero-mat-arrive 0.45s var(--ease-out-expo); }
+
+@keyframes hero-mat-arrive {
+  from { transform: translateY(100%); }
+}
+
+/* --- Index tabs --- */
+
+.hero-mat__tabs {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  display: flex;
+  gap: 2px;
+}
+
+.hero-mat__tab {
+  padding: 0.35em 0.9em 0.45em;
+  font-family: var(--font-ui);
+  font-size: 1em;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  background: var(--table-lit);
+  border: 0;
+  cursor: pointer;
+}
+
+.hero-mat__tab:hover { color: var(--text-primary); }
+.hero-mat__tab[aria-pressed="true"] { color: var(--text-primary); background: var(--table-deep); }
+.hero-mat__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* --- Skills --- */
+
+.hero-mat__skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  margin-bottom: 0.7em;
+}
+
+.hero-mat__skill {
+  width: 4.2em;
+  height: 2.8em;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+.hero-mat__skill img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+/* Gold edge: can be used now. Without it, the token has been used or has to wait. */
+.hero-mat__skill[aria-disabled="false"] { box-shadow: 0 0 0 2px var(--accent); }
+.hero-mat__skill[aria-disabled="false"]:hover { transform: translateY(-0.2em); }
+.hero-mat__skill[aria-disabled="true"] { cursor: default; }
+.hero-mat__skill[aria-disabled="true"] img { filter: brightness(0.62); }
+.hero-mat__skill:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 3px; }
+
+/* --- A closer look at a token or the tactic, above the tabs --- */
+
+.hero-mat__closer {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 2.4em);
+  z-index: 1;
+  display: none;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.8em 1em 0.9em;
+  font-size: 1em;
+  line-height: 1.4;
+  color: var(--text-primary);
+  background: var(--table-deep);
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+
+:is(.hero-mat__skill, .hero-mat__tactic):is(:hover, :focus-visible) + .hero-mat__closer { display: block; }
+
+.hero-mat__closer-name {
+  display: block;
+  margin-bottom: 0.2em;
+  font-family: var(--font-title);
+  font-size: 1.3em;
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+.hero-mat__closer--card {
+  left: auto;
+  right: 0;
+  width: auto;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* --- Hero --- */
+
+.hero-mat__body {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8em;
+}
+
+.hero-mat__portrait {
+  flex: none;
+  width: 6em;
+  height: 6.9em;
+  background: var(--table-line);
+  clip-path: var(--hex-clip);
+}
+
+.hero-mat__portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.12);
+}
+
+.hero-mat__facts { flex: 1; min-width: 0; }
+
+.hero-mat__name {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: 1.6em;
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+.hero-mat__level {
+  margin: 0.1em 0 0.4em;
+  font-size: 0.95em;
+  line-height: 1.25;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.hero-mat__pieces { display: flex; align-items: center; gap: 0.5em; }
+
+/* The number stands on the piece, as it does on the board. */
+.hero-mat__piece {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2em;
+  height: 2.1em;
+  padding-top: 0.15em;
+  font-size: 1.5em;
+  font-weight: 600;
+  font-variant-numeric: lining-nums;
+  line-height: 1;
+  color: #fffdf0;
+  text-shadow: 0 0 3px #10162a, 0 1px 2px #10162a;
+  background: center / contain no-repeat;
+}
+
+.hero-mat__piece--fame { padding: 0 0 0.15em; width: 1.6em; }
+
+.hero-mat__next { font-size: 0.85em; line-height: 1.2; color: var(--text-muted); }
+
+/* --- Tactic --- */
+
+.hero-mat__tactic {
+  position: relative;
+  flex: none;
+  padding: 0;
+  overflow: hidden;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.hero-mat__tactic[aria-disabled="true"] { cursor: default; }
+.hero-mat__tactic[aria-disabled="false"] { box-shadow: 0 0 0 2px var(--accent); }
+.hero-mat__tactic--spent .hero-mat__tactic-art { filter: brightness(0.55); }
+.hero-mat__tactic:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 3px; }
+
+.hero-mat__tactic-art { display: block; }
+
+.hero-mat__tactic-use {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 0.2em 0 0.3em;
+  font-family: var(--font-title);
+  font-size: 1.15em;
+  line-height: 1;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+/* --- Crystals --- */
+
+.hero-mat__crystals {
+  display: flex;
+  justify-content: space-between;
+  margin: 0.7em 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hero-mat__crystals li { display: flex; gap: 0.15em; }
+
+/* Three places for each colour, as printed on the hero card. */
+.hero-mat__crystal-slot {
+  display: grid;
+  place-items: center;
+  width: 1.65em;
+  height: 1.9em;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--crystal-color) 38%, var(--table-deep));
+  clip-path: var(--hex-clip);
+}
+
+.hero-mat__crystals li[data-color="red"] { --crystal-color: var(--mana-red); }
+.hero-mat__crystals li[data-color="blue"] { --crystal-color: var(--mana-blue); }
+.hero-mat__crystals li[data-color="green"] { --crystal-color: var(--mana-green); }
+.hero-mat__crystals li[data-color="white"] { --crystal-color: var(--mana-white); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-mat--arriving { animation: none; }
+}

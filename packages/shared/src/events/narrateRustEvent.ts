@@ -16,6 +16,7 @@ import {
   COMBAT_PHASE_RANGED_SIEGE,
 } from "../combatPhases.js";
 import { EVENT_CATEGORY, type EventCategory } from "./categories.js";
+import { formatEntityName } from "./entityName.js";
 
 // ============================================================================
 // NARRATION & RUST EVENT TYPES
@@ -58,11 +59,10 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Turn a snake_case id into Title Case: "orc_warriors" → "Orc Warriors" */
-function formatId(id: string): string {
-  return id
-    .replace(/[_-]/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+/** The engine's text for an effect: "Discard card → Move 3 OR Attack 3" as "Discard card: Move 3 or Attack 3". */
+function effectField(event: RustEvent, snakeCase: string, camelCase: string): string | undefined {
+  const description = field(event, snakeCase, camelCase) as string | undefined;
+  return description?.replaceAll(" → ", ": ").replaceAll(" OR ", " or ");
 }
 
 /** Look up hero display name from player list */
@@ -82,30 +82,33 @@ function formatTimeOfDay(tod: string): string {
     case "night":
       return "Night";
     default:
-      return formatId(tod);
+      return formatEntityName(tod);
   }
 }
 
-/** Format a subset selection kind for display */
-function formatSubsetKind(kind: string | undefined): string {
+/** What a finished selection of cards, dice or enemies was for */
+function describeSelection(kind: string | undefined, count: number | undefined): string {
   switch (kind) {
     case "rethink":
-      return "Rethink (redraw cards)";
+      return "used Rethink";
     case "midnight_meditation":
-      return "Midnight Meditation";
+      return "used Midnight Meditation";
     case "mana_search":
-      return "Mana Search (reroll dice)";
+      return "used Mana Search";
     case "attack_targets":
-      return "attack target selection";
+      return "chose who to attack";
     case "rest_wound_discard":
-      return "wound discard (rest)";
+      return count === 0 ? "kept their Wounds while resting" : "discarded Wounds while resting";
     default:
-      return kind ? formatId(kind) : "a selection";
+      return "made a selection";
   }
 }
 
-/** Format an action type string into a human-readable description */
-function formatActionType(actionType: string): string {
+/** Steps of a selection. What it came to is told by subsetSelectionConfirmed. */
+const SELECTION_STEPS: ReadonlySet<string> = new Set(["SubsetSelect", "SubsetConfirm"]);
+
+/** What the hero did, for actions without an event of their own. Null when it isn't known here. */
+function describeAction(actionType: string): string | null {
   switch (actionType) {
     case "BeginInteraction":
       return "began site interaction";
@@ -201,9 +204,47 @@ function formatActionType(actionType: string): string {
       return "paid altar tribute";
     case "PayThugsDamageInfluence":
       return "paid Thugs damage influence";
+    case "AssignBanner":
+      return "gave a Unit a banner";
+    case "UseBannerCourage":
+      return "used the Banner of Courage";
+    case "UseBannerFear":
+      return "used the Banner of Fear";
+    case "BeginPeacefulMomentHealing":
+      return "turned Influence into Healing";
+    case "SpendHealingOnUnit":
+    case "HealUnitAtSite":
+      return "healed a Unit";
+    case "ResolveUnitMaintenance":
+      return "paid for a Unit's upkeep";
+    case "DisbandUnitForReward":
+      return "let a Unit go to make room";
+    case "ResolveDecompose":
+      return "decomposed a card";
+    case "ResolveDiscardForBonus":
+      return "discarded cards for a bonus";
+    case "LongNightActivate":
+      return "used Long Night";
+    case "LongNightSkip":
+      return "kept Long Night for later";
+    case "ReturnInteractiveSkill":
+      return "used a skill from the middle of the table";
     default:
-      return formatId(actionType);
+      return null;
   }
+}
+
+/** "SomethingAddedLater" as "something added later". */
+function splitPascalCase(id: string): string {
+  return id.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+}
+
+const MANA_PAYMENT = /^Spend (.+)$/;
+
+/** "Spend Gold Die" as "a gold die". Null when the choice wasn't about paying. */
+function describePayment(choice: string): string | null {
+  const paid = MANA_PAYMENT.exec(choice)?.[1];
+  return paid && /\b(?:die|token|crystal)\b/i.test(paid) ? `a ${paid.toLowerCase()}` : null;
 }
 
 const PASCAL_PHASE_RANGED_SIEGE = "RangedSiege" as const;
@@ -216,18 +257,18 @@ export function formatCombatPhase(phase: string): string {
   switch (phase) {
     case COMBAT_PHASE_RANGED_SIEGE:
     case PASCAL_PHASE_RANGED_SIEGE:
-      return "Ranged & Siege";
+      return "Ranged and siege";
     case COMBAT_PHASE_BLOCK:
     case PASCAL_PHASE_BLOCK:
       return "Block";
     case COMBAT_PHASE_ASSIGN_DAMAGE:
     case PASCAL_PHASE_ASSIGN_DAMAGE:
-      return "Assign Damage";
+      return "Damage";
     case COMBAT_PHASE_ATTACK:
     case PASCAL_PHASE_ATTACK:
       return "Attack";
     default:
-      return formatId(phase);
+      return formatEntityName(phase);
   }
 }
 
@@ -324,7 +365,7 @@ export function narrateRustEvent(
     case "gameEnded": {
       const reason = event["reason"] as string | undefined;
       return msg(
-        reason ? `Game ended — ${formatId(reason)}` : "Game ended",
+        reason ? `The game ended: ${formatEntityName(reason)}` : "The game ended",
         EVENT_CATEGORY.LIFECYCLE,
       );
     }
@@ -334,8 +375,8 @@ export function narrateRustEvent(
     case "tacticSelected": {
       const name = pid ? heroName(players, pid) : "Hero";
       const tacticId = field(event, "tactic_id", "tacticId") as string | undefined;
-      const tacticLabel = tacticId ? formatId(tacticId) : "a tactic";
-      return msg(`${name} selected tactic: ${tacticLabel}`, EVENT_CATEGORY.TACTICS, pid);
+      const tacticLabel = tacticId ? formatEntityName(tacticId) : "a tactic";
+      return msg(`${name} took the tactic ${tacticLabel}`, EVENT_CATEGORY.TACTICS, pid);
     }
 
     // ---- Cards ----
@@ -344,18 +385,18 @@ export function narrateRustEvent(
       const name = pid ? heroName(players, pid) : "Hero";
       const cardId = field(event, "card_id", "cardId") as string | undefined;
       const mode = event["mode"] as string | { sideways: string } | undefined;
-      const effectDesc = field(event, "effect_description", "effectDescription") as string | undefined;
+      const effectDesc = effectField(event, "effect_description", "effectDescription");
       const manaColor = field(event, "mana_color", "manaColor") as string | undefined;
-      const cardLabel = cardId ? formatId(cardId) : "a card";
+      const cardLabel = cardId ? formatEntityName(cardId) : "a card";
       let modeLabel = "";
       if (mode === "basic") {
-        modeLabel = effectDesc ? ` — ${effectDesc}` : "";
+        modeLabel = effectDesc ? ` for ${effectDesc}` : "";
       } else if (mode === "powered") {
-        const colorLabel = manaColor ? ` by ${formatId(manaColor)}` : "";
-        modeLabel = effectDesc ? ` (powered${colorLabel}) — ${effectDesc}` : ` (powered${colorLabel})`;
+        const colorLabel = manaColor ? ` with ${manaColor} mana` : " with mana";
+        modeLabel = effectDesc ? `${colorLabel} for ${effectDesc}` : colorLabel;
       } else if (typeof mode === "object" && mode !== null && "sideways" in mode) {
         const sidewaysAs = (mode as { sideways: string }).sideways;
-        modeLabel = effectDesc ? ` → ${effectDesc}` : ` → ${formatId(sidewaysAs)} 1`;
+        modeLabel = ` sideways for ${effectDesc ?? `${formatEntityName(sidewaysAs)} 1`}`;
       }
       return msg(`${name} played ${cardLabel}${modeLabel}`, EVENT_CATEGORY.CARDS, pid);
     }
@@ -363,7 +404,7 @@ export function narrateRustEvent(
     case "cardGained": {
       const name = pid ? heroName(players, pid) : "Hero";
       const cardId = field(event, "card_id", "cardId") as string | undefined;
-      const cardLabel = cardId ? formatId(cardId) : "a card";
+      const cardLabel = cardId ? formatEntityName(cardId) : "a card";
       return msg(`${name} gained ${cardLabel}`, EVENT_CATEGORY.CARDS, pid);
     }
 
@@ -371,37 +412,29 @@ export function narrateRustEvent(
 
     case "playerMoved": {
       const name = pid ? heroName(players, pid) : "Hero";
-      const to = event["to"] as { q: number; r: number } | undefined;
-      const toLabel = to ? `(${to.q}, ${to.r})` : "a new hex";
-      return msg(`${name} moved to ${toLabel}`, EVENT_CATEGORY.MOVEMENT, pid);
+      return msg(`${name} moved`, EVENT_CATEGORY.MOVEMENT, pid);
     }
 
     case "tileExplored": {
       const name = pid ? heroName(players, pid) : "Hero";
-      const direction = event["direction"] as string | undefined;
-      const tileId = field(event, "tile_id", "tileId") as string | undefined;
-      const tileLabel = tileId ? formatId(tileId) : "new territory";
-      const dirLabel = direction ? ` (${direction})` : "";
-      return msg(`${name} explored ${tileLabel}${dirLabel}`, EVENT_CATEGORY.MOVEMENT, pid);
+      return msg(`${name} explored new land`, EVENT_CATEGORY.MOVEMENT, pid);
     }
 
     // ---- Combat ----
 
     case "combatStarted": {
       const name = pid ? heroName(players, pid) : "Hero";
-      const hex = event["hex"] as { q: number; r: number } | undefined;
       const enemyIds = field(event, "enemy_ids", "enemyIds") as string[] | undefined;
-      const hexLabel = hex ? ` at (${hex.q}, ${hex.r})` : "";
-      const enemyList = enemyIds?.length ? ` vs ${enemyIds.map(formatId).join(", ")}` : "";
-      return msg(`${name} enters combat${hexLabel}${enemyList}!`, EVENT_CATEGORY.COMBAT, pid);
+      const enemyList = enemyIds?.length ? ` ${enemyIds.map(formatEntityName).join(", ")}` : "";
+      return msg(`${name} fights${enemyList}!`, EVENT_CATEGORY.COMBAT, pid);
     }
 
     case "combatEnded": {
       const totalFame = field(event, "total_fame_gained", "totalFameGained") as number | undefined;
       const defeated = field(event, "enemies_defeated", "enemiesDefeated") as number | undefined;
-      let summary = "Combat ended";
-      if (totalFame != null && totalFame > 0) summary += ` — +${totalFame} fame`;
-      if (defeated != null) summary += ` (${defeated} defeated)`;
+      let summary = "The fight is over";
+      if (defeated != null) summary += `, ${defeated} defeated`;
+      if (totalFame != null && totalFame > 0) summary += `, ${totalFame} Fame gained`;
       return msg(summary, EVENT_CATEGORY.COMBAT, pid);
     }
 
@@ -410,7 +443,7 @@ export function narrateRustEvent(
       const phaseLabel = phase ? formatCombatPhase(phase) : "next phase";
       const summary = event["summary"] as string | undefined;
       return msg(
-        summary ? `— ${phaseLabel} Phase — ${summary}` : `— ${phaseLabel} Phase —`,
+        summary ? `${phaseLabel} phase: ${summary}` : `${phaseLabel} phase`,
         EVENT_CATEGORY.COMBAT,
       );
     }
@@ -426,26 +459,22 @@ export function narrateRustEvent(
         return msg(`${name}: ${summary}`, EVENT_CATEGORY.COMBAT, pid);
       }
       const phaseLabel = phase ? formatCombatPhase(phase) : "combat";
-      return msg(`${name} ended ${phaseLabel} phase`, EVENT_CATEGORY.COMBAT, pid);
+      return msg(`${name} ended the ${phaseLabel.toLowerCase()} phase`, EVENT_CATEGORY.COMBAT, pid);
     }
 
     case "blockDeclared": {
       const name = pid ? heroName(players, pid) : "Hero";
       const enemyId = field(event, "enemy_id", "enemyId") as string | undefined;
-      const enemyLabel = enemyId ? formatId(enemyId) : "enemy";
+      const enemyLabel = enemyId ? formatEntityName(enemyId) : "enemy";
       const attackIndex = field(event, "attack_index", "attackIndex") as number | undefined;
       const blockUsed = field(event, "block_used", "blockUsed") as number | undefined;
       const requiredBlock = field(event, "required_block", "requiredBlock") as number | undefined;
       const success = event["success"] as boolean | undefined;
       const enemyFullyBlocked = field(event, "enemy_fully_blocked", "enemyFullyBlocked") as boolean | undefined;
       const blockStats =
-        blockUsed != null && requiredBlock != null ? ` (${blockUsed}/${requiredBlock} block)` : "";
+        blockUsed != null && requiredBlock != null ? ` (Block ${blockUsed} of ${requiredBlock})` : "";
       if (success && enemyFullyBlocked) {
-        const detail =
-          blockUsed != null && requiredBlock != null
-            ? ` (${blockUsed}/${requiredBlock} block — fully blocked)`
-            : " (fully blocked)";
-        return msg(`${name} blocked ${enemyLabel}${detail}`, EVENT_CATEGORY.COMBAT, pid);
+        return msg(`${name} fully blocked ${enemyLabel}${blockStats}`, EVENT_CATEGORY.COMBAT, pid);
       }
       if (success) {
         const atkNum = attackIndex != null ? ` attack ${attackIndex + 1}` : "";
@@ -464,26 +493,26 @@ export function narrateRustEvent(
       const fameGained = field(event, "fame_gained", "fameGained") as number | undefined;
       const attackLabel =
         attackType === "ranged"
-          ? "ranged attack"
+          ? "Ranged Attack"
           : attackType === "siege"
-            ? "siege attack"
-            : "attack";
-      const targets = enemyIds?.length ? enemyIds.map(formatId).join(", ") : "enemies";
+            ? "Siege Attack"
+            : "Attack";
+      const targets = enemyIds?.length ? enemyIds.map(formatEntityName).join(", ") : "enemies";
       const stats =
         effectiveAttack != null && totalArmor != null
-          ? `: ${effectiveAttack} ${attackLabel} vs ${totalArmor} armor`
+          ? ` (${attackLabel} ${effectiveAttack} against Armor ${totalArmor})`
           : "";
       if (defeated) {
-        const fameSuffix = fameGained != null && fameGained > 0 ? ` (+${fameGained} fame)` : "";
-        return msg(`${name} attacked ${targets}${stats} — DEFEATED${fameSuffix}`, EVENT_CATEGORY.COMBAT, pid);
+        const fameSuffix = fameGained != null && fameGained > 0 ? ` for ${fameGained} Fame` : "";
+        return msg(`${name} defeated ${targets}${fameSuffix}${stats}`, EVENT_CATEGORY.COMBAT, pid);
       }
-      return msg(`${name} attacked ${targets}${stats} — insufficient`, EVENT_CATEGORY.COMBAT, pid);
+      return msg(`${name} could not defeat ${targets}${stats}`, EVENT_CATEGORY.COMBAT, pid);
     }
 
     case "damageAssigned": {
       const name = pid ? heroName(players, pid) : "Hero";
       const enemyId = field(event, "enemy_id", "enemyId") as string | undefined;
-      const enemyLabel = enemyId ? formatId(enemyId) : "enemy";
+      const enemyLabel = enemyId ? formatEntityName(enemyId) : "enemy";
       const damage = event["damage"] as number | undefined;
       const targetUnitId = field(event, "target_unit_id", "targetUnitId") as string | undefined;
       const wounds = (event["wounds"] as number | undefined) ?? 0;
@@ -496,7 +525,7 @@ export function narrateRustEvent(
       const traitNote = traits.length > 0 ? `, ${traits.join(", ")}` : "";
       const dmgLabel = damage != null ? `${damage} ` : "";
       if (targetUnitId) {
-        const unitLabel = formatId(targetUnitId);
+        const unitLabel = formatEntityName(targetUnitId);
         const outcome = unitDestroyed
           ? "destroyed"
           : wounds > 0
@@ -515,7 +544,7 @@ export function narrateRustEvent(
         );
       }
       return msg(
-        `${name} took ${dmgLabel}damage from ${enemyLabel} (${wounds} wound${wounds === 1 ? "" : "s"}${traitNote})`,
+        `${name} took ${dmgLabel}damage from ${enemyLabel} (${wounds} ${wounds === 1 ? "Wound" : "Wounds"}${traitNote})`,
         EVENT_CATEGORY.HEALTH,
         pid,
       );
@@ -523,28 +552,26 @@ export function narrateRustEvent(
 
     case "enemyDefeated": {
       const enemyId = field(event, "enemy_id", "enemyId") as string | undefined;
-      const enemyLabel = enemyId ? formatId(enemyId) : "Enemy";
+      const enemyLabel = enemyId ? formatEntityName(enemyId) : "Enemy";
       const fameGained = field(event, "fame_gained", "fameGained") as number | undefined;
-      const fameSuffix = fameGained != null && fameGained > 0 ? ` (+${fameGained} fame)` : "";
-      return msg(`${enemyLabel} defeated!${fameSuffix}`, EVENT_CATEGORY.COMBAT, pid);
+      const fameSuffix = fameGained != null && fameGained > 0 ? ` for ${fameGained} Fame` : "";
+      return msg(`${enemyLabel} defeated${fameSuffix}`, EVENT_CATEGORY.COMBAT, pid);
     }
 
     // ---- Sites ----
 
     case "siteEntered": {
       const name = pid ? heroName(players, pid) : "Hero";
-      const hex = event["hex"] as { q: number; r: number } | undefined;
       const siteType = field(event, "site_type", "siteType") as string | undefined;
-      const siteLabel = siteType ? formatId(siteType) : "a site";
-      const hexLabel = hex ? ` at (${hex.q}, ${hex.r})` : "";
-      return msg(`${name} entered ${siteLabel}${hexLabel}`, EVENT_CATEGORY.SITES, pid);
+      const siteLabel = siteType ? formatEntityName(siteType) : "a site";
+      return msg(`${name} entered ${siteLabel}`, EVENT_CATEGORY.SITES, pid);
     }
 
     case "siteInteractionStarted": {
       const name = pid ? heroName(players, pid) : "Hero";
       const siteType = field(event, "site_type", "siteType") as string | undefined;
-      const siteLabel = siteType ? formatId(siteType) : "site";
-      return msg(`${name} began interacting with ${siteLabel}`, EVENT_CATEGORY.SITES, pid);
+      const siteLabel = siteType ? formatEntityName(siteType) : "site";
+      return msg(`${name} talks to the locals at the ${siteLabel}`, EVENT_CATEGORY.SITES, pid);
     }
 
     case "siteInteractionCompleted": {
@@ -553,8 +580,8 @@ export function narrateRustEvent(
       const interaction = event["interaction"] as string | undefined;
       const cardId = field(event, "card_id", "cardId") as string | undefined;
       const healing = event["healing"] as number | undefined;
-      const siteLabel = siteType ? formatId(siteType) : "site";
-      const cardLabel = cardId ? formatId(cardId) : null;
+      const siteLabel = siteType ? formatEntityName(siteType) : "site";
+      const cardLabel = cardId ? formatEntityName(cardId) : null;
 
       switch (interaction) {
         case "BuySpell":
@@ -593,15 +620,15 @@ export function narrateRustEvent(
     case "siteConquered": {
       const name = pid ? heroName(players, pid) : "Hero";
       const siteType = field(event, "site_type", "siteType") as string | undefined;
-      const siteLabel = siteType ? formatId(siteType) : "a site";
+      const siteLabel = siteType ? formatEntityName(siteType) : "a site";
       return msg(`${name} conquered ${siteLabel}!`, EVENT_CATEGORY.SITES, pid);
     }
 
     case "rewardSelected": {
       const name = pid ? heroName(players, pid) : "Hero";
       const cardId = field(event, "card_id", "cardId") as string | undefined;
-      const cardLabel = cardId ? formatId(cardId) : "a reward";
-      return msg(`${name} selected reward: ${cardLabel}`, EVENT_CATEGORY.SITES, pid);
+      const cardLabel = cardId ? formatEntityName(cardId) : "a reward";
+      return msg(`${name} took the reward ${cardLabel}`, EVENT_CATEGORY.SITES, pid);
     }
 
     // ---- Choices ----
@@ -612,11 +639,15 @@ export function narrateRustEvent(
       const choiceSkillId = field(event, "skill_id", "skillId") as string | undefined;
       let source = "";
       if (choiceCardId) {
-        source = ` (${formatId(choiceCardId)})`;
+        source = ` (${formatEntityName(choiceCardId)})`;
       } else if (choiceSkillId) {
-        source = ` (${formatId(choiceSkillId)})`;
+        source = ` (${formatEntityName(choiceSkillId)})`;
       }
-      const chosenDesc = field(event, "chosen_description", "chosenDescription") as string | undefined;
+      const chosenDesc = effectField(event, "chosen_description", "chosenDescription");
+      const payment = chosenDesc && choiceCardId ? describePayment(chosenDesc) : null;
+      if (payment && choiceCardId) {
+        return msg(`${name} paid for ${formatEntityName(choiceCardId)} with ${payment}`, EVENT_CATEGORY.LIFECYCLE, pid);
+      }
       if (chosenDesc) {
         return msg(`${name} chose ${chosenDesc}${source}`, EVENT_CATEGORY.LIFECYCLE, pid);
       }
@@ -628,7 +659,7 @@ export function narrateRustEvent(
     case "fameGained": {
       const name = pid ? heroName(players, pid) : "Hero";
       const amount = event["amount"] as number | undefined;
-      return msg(`${name} +${amount ?? "?"} fame`, EVENT_CATEGORY.PROGRESSION, pid);
+      return msg(`${name} gained ${amount ?? "some"} Fame`, EVENT_CATEGORY.PROGRESSION, pid);
     }
 
     case "levelUp": {
@@ -644,7 +675,7 @@ export function narrateRustEvent(
     case "skillGained": {
       const name = pid ? heroName(players, pid) : "Hero";
       const skillId = field(event, "skill_id", "skillId") as string | undefined;
-      const skillLabel = skillId ? formatId(skillId) : "a skill";
+      const skillLabel = skillId ? formatEntityName(skillId) : "a skill";
       return msg(`${name} learned ${skillLabel}`, EVENT_CATEGORY.PROGRESSION, pid);
     }
 
@@ -653,22 +684,20 @@ export function narrateRustEvent(
       const oldVal = field(event, "old_value", "oldValue") as number | undefined;
       const newVal = field(event, "new_value", "newValue") as number | undefined;
       if (oldVal != null && newVal != null) {
-        const delta = newVal - oldVal;
-        const arrow = delta > 0 ? "+" : "";
         return msg(
-          `${name} reputation ${arrow}${delta} (now ${newVal})`,
+          `${name} now has Reputation ${newVal}`,
           EVENT_CATEGORY.PROGRESSION,
           pid,
         );
       }
-      return msg(`${name} reputation changed`, EVENT_CATEGORY.PROGRESSION, pid);
+      return msg(`${name}'s Reputation changed`, EVENT_CATEGORY.PROGRESSION, pid);
     }
 
     // ---- Health ----
 
     case "woundTaken": {
       const name = pid ? heroName(players, pid) : "Hero";
-      return msg(`${name} took a wound`, EVENT_CATEGORY.HEALTH, pid);
+      return msg(`${name} took a Wound`, EVENT_CATEGORY.HEALTH, pid);
     }
 
     // ---- Units ----
@@ -676,28 +705,28 @@ export function narrateRustEvent(
     case "unitRecruited": {
       const name = pid ? heroName(players, pid) : "Hero";
       const unitId = field(event, "unit_id", "unitId") as string | undefined;
-      const unitLabel = unitId ? formatId(unitId) : "a unit";
+      const unitLabel = unitId ? formatEntityName(unitId) : "a unit";
       return msg(`${name} recruited ${unitLabel}`, EVENT_CATEGORY.UNITS, pid);
     }
 
     case "unitActivated": {
       const name = pid ? heroName(players, pid) : "Hero";
       const unitId = field(event, "unit_id", "unitId") as string | undefined;
-      const unitLabel = unitId ? formatId(unitId) : "a unit";
-      const effectDesc = field(event, "effect_description", "effectDescription") as string | undefined;
-      const suffix = effectDesc ? ` — ${effectDesc}` : "";
-      return msg(`${name} activated ${unitLabel}${suffix}`, EVENT_CATEGORY.UNITS, pid);
+      const unitLabel = unitId ? formatEntityName(unitId) : "a unit";
+      const effectDesc = effectField(event, "effect_description", "effectDescription");
+      const suffix = effectDesc ? `: ${effectDesc}` : "";
+      return msg(`${name} used ${unitLabel}${suffix}`, EVENT_CATEGORY.UNITS, pid);
     }
 
     case "unitWounded": {
       const unitId = field(event, "unit_id", "unitId") as string | undefined;
-      const unitLabel = unitId ? formatId(unitId) : "Unit";
+      const unitLabel = unitId ? formatEntityName(unitId) : "Unit";
       return msg(`${unitLabel} was wounded`, EVENT_CATEGORY.UNITS, pid);
     }
 
     case "unitDestroyed": {
       const unitId = field(event, "unit_id", "unitId") as string | undefined;
-      const unitLabel = unitId ? formatId(unitId) : "Unit";
+      const unitLabel = unitId ? formatEntityName(unitId) : "Unit";
       return msg(`${unitLabel} was destroyed`, EVENT_CATEGORY.UNITS, pid);
     }
 
@@ -717,12 +746,12 @@ export function narrateRustEvent(
 
     case "rested": {
       const name = pid ? heroName(players, pid) : "Hero";
-      return msg(`${name} declared rest`, EVENT_CATEGORY.LIFECYCLE, pid);
+      return msg(`${name} rests`, EVENT_CATEGORY.LIFECYCLE, pid);
     }
 
     case "restCompleted": {
       const name = pid ? heroName(players, pid) : "Hero";
-      return msg(`${name} discarded a card for rest`, EVENT_CATEGORY.LIFECYCLE, pid);
+      return msg(`${name} finished resting`, EVENT_CATEGORY.LIFECYCLE, pid);
     }
 
     // ---- Skills ----
@@ -730,35 +759,31 @@ export function narrateRustEvent(
     case "skillUsed": {
       const name = pid ? heroName(players, pid) : "Hero";
       const skillId = field(event, "skill_id", "skillId") as string | undefined;
-      const skillLabel = skillId ? formatId(skillId) : "a skill";
-      const effectDesc = field(event, "effect_description", "effectDescription") as string | undefined;
-      const suffix = effectDesc ? ` — ${effectDesc}` : "";
-      return msg(`${name} used ${skillLabel}${suffix}`, EVENT_CATEGORY.PROGRESSION, pid);
+      const skillLabel = skillId ? formatEntityName(skillId) : "a skill";
+      return msg(`${name} used ${skillLabel}`, EVENT_CATEGORY.PROGRESSION, pid);
     }
 
     case "interactiveSkillReturned": {
       const name = pid ? heroName(players, pid) : "Hero";
       const skillId = field(event, "skill_id", "skillId") as string | undefined;
-      const skillLabel = skillId ? formatId(skillId) : "a skill";
+      const skillLabel = skillId ? formatEntityName(skillId) : "a skill";
       return msg(`${name} returned ${skillLabel}`, EVENT_CATEGORY.PROGRESSION, pid);
     }
 
     // ---- Subset Selection ----
 
-    case "subsetSelectionStarted": {
-      const name = pid ? heroName(players, pid) : "Hero";
-      const kind = event["kind"] as string | undefined;
-      const label = formatSubsetKind(kind);
-      return msg(`${name} started ${label}`, EVENT_CATEGORY.TACTICS, pid);
-    }
+    // Only the outcome is news. It comes as subsetSelectionConfirmed.
+    case "subsetSelectionStarted":
+      return null;
 
     case "subsetSelectionConfirmed": {
       const name = pid ? heroName(players, pid) : "Hero";
-      const kind = event["kind"] as string | undefined;
       const count = event["count"] as number | undefined;
-      const label = formatSubsetKind(kind);
-      const countLabel = count != null ? ` (${count} selected)` : "";
-      return msg(`${name} confirmed ${label}${countLabel}`, EVENT_CATEGORY.TACTICS, pid);
+      return msg(
+        `${name} ${describeSelection(event["kind"] as string | undefined, count)}`,
+        EVENT_CATEGORY.TACTICS,
+        pid,
+      );
     }
 
     // ---- Generic fallback ----
@@ -767,22 +792,27 @@ export function narrateRustEvent(
       const name = pid ? heroName(players, pid) : "Hero";
       const actionTypeStr = field(event, "action_type", "actionType") as string | undefined;
       const detail = event["detail"] as string | undefined;
-      const label = actionTypeStr ? formatActionType(actionTypeStr) : "took an action";
-      const suffix = detail ? ` — ${detail}` : "";
-      return msg(`${name} ${label}${suffix}`, EVENT_CATEGORY.LIFECYCLE, pid);
+      if (actionTypeStr && SELECTION_STEPS.has(actionTypeStr)) return null;
+      const label = actionTypeStr ? describeAction(actionTypeStr) : "took an action";
+      const suffix = detail ? `: ${detail}` : "";
+      return msg(
+        label ? `${name} ${label}${suffix}` : `${name}: ${splitPascalCase(actionTypeStr ?? "")}${suffix}`,
+        EVENT_CATEGORY.LIFECYCLE,
+        pid,
+      );
     }
 
     // ---- Undo ----
 
     case "undone": {
       const name = pid ? heroName(players, pid) : "Hero";
-      return msg(`${name} undid last action`, EVENT_CATEGORY.UNDO, pid);
+      return msg(`${name} took back the last move`, EVENT_CATEGORY.UNDO, pid);
     }
 
     // ---- Everything else — show raw type so nothing is silently dropped ----
     default: {
       const name = pid ? heroName(players, pid) : "Hero";
-      return msg(`${name}: ${formatId(event.type)}`, EVENT_CATEGORY.LIFECYCLE, pid);
+      return msg(`${name}: ${formatEntityName(event.type)}`, EVENT_CATEGORY.LIFECYCLE, pid);
     }
   }
 }

@@ -1,262 +1,361 @@
 /**
- * UnifiedCardMenu - Main unified card interaction component
+ * UnifiedCardMenu - playing the card you are holding up.
  *
- * Renders the appropriate pie menu based on card interaction state:
- * - action-select: Basic/Powered/Sideways options
- * - mana-select: Mana source selection (for powered effects)
- * - effect-choice: Engine choice selection (when card returns pendingChoice)
- *
- * The card stays in center throughout all states, providing a seamless
- * interaction experience.
+ * The hand carries the card to the stage (see cardStageGeometry). This lays
+ * buttons over the two effects printed on it and stands its sideways plays
+ * beside it. If the play then asks a question, the card stays up with the
+ * answers next to it.
  */
 
-import { useCallback, useMemo, useEffect } from "react";
+import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { formatEntityName, type BasicManaColor, type SidewaysAs } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
+import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { hasAction, extractChoiceOptions } from "../../rust/legalActionUtils";
+import { useViewport } from "../../hooks/useViewport";
+import { extractChoiceOptions, hasAction, type ChoiceOption } from "../../rust/legalActionUtils";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
-import { useCardMenuPosition } from "../../context/CardMenuPositionContext";
 import { playSound } from "../../utils/audioManager";
-import { useCardInteraction } from "./useCardInteraction";
-import { PieMenuRenderer } from "./PieMenuRenderer";
-import { selectCardPlay } from "./cardPlaySelection";
-import { CARD_INTERACTION_CLOSE_MENU, CARD_INTERACTION_STATE_ACTION_SELECT, CARD_INTERACTION_STATE_MANA_SELECT } from "./types";
 import {
-  buildActionSelectConfig,
-  buildEffectChoiceConfig,
-  type ActionSelectWedge,
-  type EffectChoiceWedge,
-} from "./wedgeConfigs";
+  CARD_CATEGORY_ARTIFACTS,
+  CARD_CATEGORY_SPELLS,
+  CARD_CATEGORY_WOUND,
+  getCardCategory,
+  getCardColor,
+  getCardSpriteStyle,
+} from "../../utils/cardAtlas";
+import { ChoicePlates, getChoiceQuestion, getOnlyPayment } from "../ChoicePlates";
+import { ManaPiece } from "../ManaPiece";
+import {
+  TableGlyph,
+  TABLE_GLYPH_ATTACK,
+  TABLE_GLYPH_BLOCK,
+  TABLE_GLYPH_INFLUENCE,
+  TABLE_GLYPH_MOVE,
+  type TableGlyphName,
+} from "../TableGlyph";
+import { buildCardPlayOptions, type CardPlayOption } from "./cardPlayOptions";
+import { resolvePlayAnswer } from "./cardPlayAnswer";
+import { selectCardPlay } from "./cardPlaySelection";
+import {
+  CARD_ASPECT,
+  getCardPanels,
+  getCardStageAsideLayout,
+  getCardStageRect,
+  type CardPanel,
+} from "./cardStageGeometry";
+import { useCardInteraction } from "./useCardInteraction";
+import {
+  CARD_INTERACTION_ACTION_COMPLETED,
+  CARD_INTERACTION_CLOSE_MENU,
+  CARD_INTERACTION_ENGINE_CHOICE_REQUIRED,
+  CARD_INTERACTION_SELECT_BASIC,
+  CARD_INTERACTION_SELECT_CHOICE,
+  CARD_INTERACTION_SELECT_SIDEWAYS,
+  CARD_INTERACTION_STATE_ACTION_SELECT,
+  CARD_INTERACTION_STATE_MANA_SELECT,
+} from "./types";
+import "./UnifiedCardMenu.css";
 
-// ============================================================================
-// Constants - must match PixiFloatingHand calculations
-// ============================================================================
+const ACTION_UNDO = "Undo";
+const UNANSWERED_PLAY_MS = 5000;
+const NOT_PLAYABLE_NOW = "Can't be used now";
+/** A sideways card beside the stage is this share of the held card's height. */
+const SIDEWAYS_CARD_SHARE = 0.3;
 
-const CARD_ASPECT = 0.667;
-const CARD_FAN_BASE_SCALE = 0.25;
-const MENU_CARD_SCALE = 1.4;
+const SIDEWAYS_LABELS: Record<SidewaysAs, { readonly label: string; readonly glyph: TableGlyphName }> = {
+  move: { label: "Move", glyph: TABLE_GLYPH_MOVE },
+  influence: { label: "Influence", glyph: TABLE_GLYPH_INFLUENCE },
+  attack: { label: "Attack", glyph: TABLE_GLYPH_ATTACK },
+  block: { label: "Block", glyph: TABLE_GLYPH_BLOCK },
+};
 
-// ============================================================================
-// Component
-// ============================================================================
+function panelStyle(panel: CardPanel): CSSProperties {
+  return {
+    top: `${panel.top}%`,
+    left: `${panel.left}%`,
+    width: `${panel.width}%`,
+    height: `${panel.height}%`,
+  };
+}
+
+/** Why the powered panel is dark, in terms of what the card prints beside it. */
+function describeMissingPower(cardId: CardId, canPlayBasic: boolean): string {
+  const color = getCardColor(cardId);
+  const category = getCardCategory(cardId);
+  if (!canPlayBasic || !color || category === CARD_CATEGORY_ARTIFACTS) return NOT_PLAYABLE_NOW;
+  return category === CARD_CATEGORY_SPELLS ? `Needs ${color} and black mana` : `Needs ${color} mana`;
+}
+
+function describePayment(manaColor: BasicManaColor | null | undefined): string {
+  return manaColor ? `with ${manaColor} mana` : "for free";
+}
+
+function getAnswers(choices: readonly ChoiceOption[], texts: readonly string[]) {
+  return choices.map((choice) => ({
+    ...choice,
+    id: String(choice.choiceIndex),
+    text: texts[choice.choiceIndex] ?? `Option ${choice.choiceIndex + 1}`,
+  }));
+}
+
+/** The table stays in view around the raised card, but out of reach. */
+function CardStage({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  const heldKeyboard = useHeldKeyboard();
+  return (
+    <div {...heldKeyboard} className="card-stage" role="dialog" aria-label={label}>
+      {children}
+    </div>
+  );
+}
 
 export function UnifiedCardMenu() {
-  const { state: gameState, sendAction, legalActions, epoch } = useGame();
+  const { sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { state: interactionState, dispatch } = useCardInteraction();
-  const { setPosition, visualScale } = useCardMenuPosition();
+  const viewport = useViewport();
 
-  // Register as overlay when menu is open
-  const isMenuOpen = interactionState.type !== "idle";
-  useRegisterOverlay(isMenuOpen);
+  useRegisterOverlay(interactionState.type !== "idle");
 
-  // Determine if we're in combat
-  const isInCombat = gameState?.combat !== null;
+  const canUndo = hasAction(legalActions, ACTION_UNDO);
+  const choiceOptions = useMemo(() => extractChoiceOptions(legalActions), [legalActions]);
 
-  // Can undo (for effect choice state) — derive from legalActions
-  const canUndo = hasAction(legalActions, "Undo");
-
-  // A menu belongs to the snapshot that supplied its actions.
+  // A held card belongs to the snapshot that supplied its actions.
   useEffect(() => {
-    if ((interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT || interactionState.type === CARD_INTERACTION_STATE_MANA_SELECT) &&
-        interactionState.snapshotEpoch !== epoch) {
+    if (
+      (interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT ||
+        interactionState.type === CARD_INTERACTION_STATE_MANA_SELECT) &&
+      interactionState.snapshotEpoch !== epoch
+    ) {
       dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
     }
   }, [interactionState, epoch, dispatch]);
 
-  // Save position for ChoiceSelection fallback (during transition)
+  // Once a play is sent, either the rules ask a question or the play is over.
   useEffect(() => {
-    if (
-      interactionState.type !== "idle" &&
-      "sourceRect" in interactionState
-    ) {
-      const rect = interactionState.sourceRect;
-      setPosition({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-    }
-  }, [interactionState, setPosition]);
+    const answer = resolvePlayAnswer(interactionState, {
+      epoch,
+      hasChoices: choiceOptions.length > 0,
+      pending: player?.pending ?? null,
+    });
+    if (!answer) return;
+    dispatch(answer);
+    if (answer.type !== CARD_INTERACTION_ENGINE_CHOICE_REQUIRED) return;
 
-  // Derive choice options from legalActions (must be before the useEffect that references it)
-  const choiceOptions = useMemo(() => extractChoiceOptions(legalActions), [legalActions]);
+    // Only auto-pay when there is a single actual payment option and no Undo
+    // choice would be skipped.
+    if (canUndo) return;
+    const payment = getOnlyPayment(getAnswers(choiceOptions, answer.pendingChoice.options));
+    if (!payment) return;
+    if (sendAction(payment.action, epoch) === false) return;
+    dispatch({ type: CARD_INTERACTION_SELECT_CHOICE, choiceIndex: payment.choiceIndex, snapshotEpoch: epoch });
+  }, [interactionState, epoch, choiceOptions, player?.pending, canUndo, dispatch, sendAction]);
 
-  // Watch for pending choices from the Rust engine or complete the action.
-  // We use choiceOptions (derived from legalActions) rather than player.pending
-  // because legalActions update atomically with server responses, avoiding races
-  // where stale player.pending re-triggers the effect-choice state.
+  // If keyboard Undo or another update clears the pending choice while the card is held up, release it.
   useEffect(() => {
-    if (interactionState.type === "completing") {
-      if (choiceOptions.length > 0 && player?.pending) {
-        // Server responded with new choice options — transition to effect-choice
-        dispatch({
-          type: "ENGINE_CHOICE_REQUIRED",
-          pendingChoice: player.pending,
-        });
-      } else if (choiceOptions.length === 0 && !player?.pending) {
-        // No pending and no choice actions — action fully completed
-        dispatch({ type: "ACTION_COMPLETED" });
-      }
-      // Otherwise: still waiting for server response (stale state), do nothing
+    if (interactionState.type === "effect-choice" && (!player?.pending || choiceOptions.length === 0)) {
+      dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED });
     }
-  }, [interactionState.type, choiceOptions.length, player?.pending, dispatch]);
+  }, [interactionState.type, player?.pending, choiceOptions.length, dispatch]);
 
-  // Handle cancel
+  // A play the server never answers must not hold the hand hostage. Each new
+  // completing epoch gets its own full timeout window.
+  const completingEpoch = interactionState.type === "completing" ? interactionState.snapshotEpoch : null;
+  useEffect(() => {
+    if (completingEpoch === null) return;
+    const timeout = setTimeout(() => dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED }), UNANSWERED_PLAY_MS);
+    return () => clearTimeout(timeout);
+  }, [completingEpoch, dispatch]);
+
+  const handleUndo = useCallback(() => {
+    sendAction(ACTION_UNDO);
+    dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED });
+  }, [sendAction, dispatch]);
+
   const handleCancel = useCallback(() => {
-    if (interactionState.type === "mana-select") {
-      dispatch({ type: "BACK_TO_ACTION_SELECT" });
+    if (interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT) {
+      dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
     } else if (interactionState.type === "effect-choice" && canUndo) {
-      sendAction("Undo");
-      dispatch({ type: "ACTION_COMPLETED" });
-    } else {
-      dispatch({ type: "CLOSE_MENU" });
+      handleUndo();
     }
-  }, [interactionState.type, canUndo, dispatch, sendAction]);
+  }, [interactionState.type, canUndo, dispatch, handleUndo]);
 
-  // Handle action selection
-  const handleActionSelect = useCallback(
-    (_wedgeId: string, wedge: ActionSelectWedge) => {
-      if (interactionState.type !== "action-select") return;
-      const selection = selectCardPlay(interactionState, wedge, epoch);
+  useEffect(() => {
+    if (interactionState.type === "idle") return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") handleCancel();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [interactionState.type, handleCancel]);
+
+  const handlePlay = useCallback(
+    (option: CardPlayOption) => {
+      const selection = selectCardPlay(interactionState, option, epoch);
       if (!selection) {
         dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
         return;
       }
-
+      if (sendAction(selection.action, selection.epoch) === false) return;
       playSound("cardPlay");
-      sendAction(selection.action, selection.epoch);
-
-      if (wedge.actionType === "basic") {
-        dispatch({ type: "SELECT_BASIC" });
-      } else if (wedge.actionType === "powered") {
-        dispatch({ type: "SELECT_BASIC" }); // Mana payment is encoded in the action.
-      } else if (wedge.actionType === "sideways" && wedge.sidewaysAs) {
-        dispatch({ type: "SELECT_SIDEWAYS", as: wedge.sidewaysAs });
-      }
+      // Payment is part of the action, so a powered play completes like a basic one.
+      dispatch(
+        option.sidewaysAs
+          ? { type: CARD_INTERACTION_SELECT_SIDEWAYS, as: option.sidewaysAs }
+          : { type: CARD_INTERACTION_SELECT_BASIC }
+      );
     },
     [interactionState, dispatch, sendAction, epoch]
   );
 
-  // Handle effect choice selection — send the actual LegalAction from legalActions
-  const handleChoiceSelect = useCallback(
-    (_wedgeId: string, wedge: EffectChoiceWedge) => {
-      if (interactionState.type !== "effect-choice") return;
-
-      playSound("cardPlay");
-
-      // Find the actual legal action for this choice index
-      const option = choiceOptions.find(o => o.choiceIndex === wedge.choiceIndex);
-      if (option) {
-        sendAction(option.action);
-      }
-      dispatch({ type: "SELECT_CHOICE", choiceIndex: wedge.choiceIndex });
-    },
-    [interactionState.type, dispatch, sendAction, choiceOptions]
-  );
-
-  // Build wedge config based on state
-  const menuConfig = useMemo(() => {
-    if (interactionState.type === "action-select") {
-      return {
-        type: "action" as const,
-        config: buildActionSelectConfig(
-          interactionState.playability,
-          isInCombat,
-          interactionState.cardActions.powered
-        ),
-      };
-    }
-
-    if (interactionState.type === "effect-choice") {
-      return {
-        type: "choice" as const,
-        config: buildEffectChoiceConfig(interactionState.pendingChoice, canUndo),
-      };
-    }
-
-    return null;
-  }, [interactionState, isInCombat, canUndo]);
-
-  // Handle wedge selection
-  const handleSelect = useCallback(
+  const handleChoice = useCallback(
     (id: string) => {
-      if (!menuConfig) return;
-
-      if (menuConfig.type === "action") {
-        const wedge = menuConfig.config.wedges.find((w) => w.id === id);
-        if (wedge && !wedge.disabled) {
-          handleActionSelect(id, wedge);
-        }
-      } else if (menuConfig.type === "choice") {
-        const wedge = menuConfig.config.wedges.find((w) => w.id === id);
-        if (wedge) {
-          handleChoiceSelect(id, wedge);
-        }
-      }
+      const option = choiceOptions.find((entry) => String(entry.choiceIndex) === id);
+      if (!option) return;
+      if (sendAction(option.action) === false) return;
+      playSound("cardPlay");
+      dispatch({ type: CARD_INTERACTION_SELECT_CHOICE, choiceIndex: option.choiceIndex, snapshotEpoch: epoch });
     },
-    [menuConfig, handleActionSelect, handleChoiceSelect]
+    [choiceOptions, sendAction, dispatch, epoch]
   );
 
-  // Menu position: screen center (card animates to center when menu opens)
-  const menuPosition = useMemo(() => {
-    if (interactionState.type === "idle") return undefined;
-    return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-  }, [interactionState.type]);
-
-  // Calculate sizes based on viewport and card
-  // Must match PixiFloatingHand's actual card size, which varies by view mode
-  // visualScale is set by PixiFloatingHand: 1.0 for ready mode, ~2.0 for focus mode
-  const sizes = useMemo(() => {
-    const screenHeight = window.innerHeight;
-    const screenWidth = window.innerWidth;
-    const vmin = Math.min(screenWidth, screenHeight);
-    // Base card size is what ready mode uses
-    const baseCardHeight = screenHeight * CARD_FAN_BASE_SCALE * MENU_CARD_SCALE;
-    // Scale up for focus mode (visualScale > 1)
-    const cardHeight = Math.round(baseCardHeight * visualScale);
-    const cardWidth = Math.round(cardHeight * CARD_ASPECT);
-    // Card covers a circular area roughly equal to its half-diagonal
-    const cardCoverRadius = Math.max(cardWidth, cardHeight) / 2;
-    // Outer radius: extend past the card with visible wedge area
-    // Scale the wedge thickness with visualScale so it stays proportional
-    const wedgeVisibleThickness = Math.max(90, vmin * 0.13) * visualScale;
-    const outerRadius = cardCoverRadius + wedgeVisibleThickness;
-    // Font sizes scale with viewport and visualScale
-    const labelFontSize = Math.round(Math.max(16, vmin * 0.018) * visualScale);
-    const sublabelFontSize = Math.round(Math.max(12, vmin * 0.012) * visualScale);
-    return { outerRadius, cardCoverRadius, labelFontSize, sublabelFontSize, cardWidth, cardHeight };
-  }, [visualScale]);
-
-  // Don't render if idle or completing
-  if (
-    interactionState.type === "idle" ||
-    interactionState.type === "completing" ||
-    !menuConfig
-  ) {
+  if (interactionState.type !== CARD_INTERACTION_STATE_ACTION_SELECT && interactionState.type !== "effect-choice") {
     return null;
   }
 
-  // For effect-choice state, we need to render the card in the center since it's no longer in the hand
-  const showCenterCard = interactionState.type === "effect-choice";
-  const centerCardId = showCenterCard ? interactionState.cardId : undefined;
+  const { cardId } = interactionState;
+  const cardName = formatEntityName(cardId);
+  const stage = getCardStageRect(viewport);
+  const aside = getCardStageAsideLayout(viewport, stage);
+  const asideClassName = [
+    "card-stage__beside",
+    aside.placement === "above" && "card-stage__beside--above",
+    aside.isNarrow && "card-stage__beside--narrow",
+    aside.isShort && "card-stage__beside--short",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const asideStyle: CSSProperties =
+    aside.placement === "beside"
+      ? { left: aside.left, top: aside.top, maxWidth: aside.maxWidth, maxHeight: aside.maxHeight }
+      : { left: aside.left, top: aside.top, width: aside.maxWidth, height: aside.maxHeight };
+
+  if (interactionState.type === "effect-choice") {
+    const pendingChoice = player?.pending ?? interactionState.pendingChoice;
+    const answers = getAnswers(choiceOptions, pendingChoice.options);
+    return (
+      <CardStage label={cardName}>
+        <div className="card-stage__card" style={{ ...stage }}>
+          <div className="card-stage__face" style={getCardSpriteStyle(cardId, stage.height) ?? undefined} />
+        </div>
+        <div className={asideClassName} style={asideStyle}>
+          <ChoicePlates
+            question={getChoiceQuestion(pendingChoice.label, answers)}
+            plates={answers}
+            onSelect={handleChoice}
+            onUndo={canUndo ? handleUndo : undefined}
+          />
+        </div>
+      </CardStage>
+    );
+  }
+
+  const options = buildCardPlayOptions(interactionState.cardActions);
+  const category = getCardCategory(cardId);
+  const panels = getCardPanels(category);
+  const printsEffects = category !== CARD_CATEGORY_WOUND;
+  const baseSidewaysWidth = Math.round(stage.height * SIDEWAYS_CARD_SHARE);
+  const sidewaysWidth =
+    aside.placement === "above"
+      ? Math.min(baseSidewaysWidth, Math.max(80, Math.floor((aside.maxWidth - 16) / 2)))
+      : Math.min(baseSidewaysWidth, Math.max(80, aside.maxWidth - 24));
+  const sidewaysHeight = Math.round(sidewaysWidth * CARD_ASPECT);
 
   return (
-    <PieMenuRenderer
-      wedges={menuConfig.config.wedges}
-      onSelect={handleSelect}
-      onCancel={handleCancel}
-      position={menuPosition}
-      outerRadius={sizes.outerRadius}
-      innerRadius={0}
-      labelInnerRadius={sizes.cardCoverRadius}
-      labelFontSize={sizes.labelFontSize}
-      sublabelFontSize={sizes.sublabelFontSize}
-      overlayOpacity={isInCombat ? 0.4 : 0.7}
-      centerLabel={
-        menuConfig.type === "choice"
-          ? menuConfig.config.centerLabel
-          : undefined
-      }
-      centerCardId={centerCardId}
-      cardWidth={sizes.cardWidth}
-      cardHeight={sizes.cardHeight}
-    />
+    <CardStage label={`Play ${cardName}`}>
+      <button type="button" className="card-stage__away" onClick={handleCancel} aria-label={`Put ${cardName} back`} />
+
+      <div className="card-stage__card card-stage__card--landing" style={{ ...stage }}>
+        {printsEffects && (
+          <>
+            <button
+              type="button"
+              className="card-stage__panel"
+              style={panelStyle(panels.basic)}
+              disabled={!options.basic.isLegal}
+              onClick={() => handlePlay(options.basic)}
+              aria-label="Play the basic effect"
+            >
+              {!options.basic.isLegal && <span className="card-stage__reason">{NOT_PLAYABLE_NOW}</span>}
+            </button>
+
+            {options.powered.length === 1 ? (
+              options.powered.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className="card-stage__panel"
+                  style={panelStyle(panels.powered)}
+                  disabled={!option.isLegal}
+                  onClick={() => handlePlay(option)}
+                  aria-label={option.isLegal ? `Play the powered effect ${describePayment(option.manaColor)}` : "Powered effect"}
+                >
+                  {!option.isLegal && (
+                    <span className="card-stage__reason">{describeMissingPower(cardId, options.basic.isLegal)}</span>
+                  )}
+                </button>
+              ))
+            ) : (
+              // Cards that take any basic color ask which one, on the panel it powers.
+              <div className="card-stage__payments" style={panelStyle(panels.powered)} role="group" aria-label="Play the powered effect with">
+                {options.powered.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className="card-stage__payment"
+                    onClick={() => handlePlay(option)}
+                    aria-label={option.manaColor ? `${option.manaColor} mana` : "No mana"}
+                  >
+                    {option.manaColor ? <ManaPiece color={option.manaColor} /> : "Free"}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {options.sideways.length > 0 && (
+        <div className={asideClassName} style={asideStyle}>
+          <div className="card-stage__sideways">
+            <p className="card-stage__sideways-title">Or turn it sideways</p>
+            {options.sideways.map((option) => {
+              const sideways = option.sidewaysAs && SIDEWAYS_LABELS[option.sidewaysAs];
+              if (!sideways) return null;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  className="card-stage__sideways-play"
+                  style={{ width: sidewaysWidth, height: sidewaysHeight }}
+                  onClick={() => handlePlay(option)}
+                >
+                  <span
+                    className="card-stage__sideways-card"
+                    style={getCardSpriteStyle(cardId, sidewaysWidth) ?? undefined}
+                    aria-hidden="true"
+                  />
+                  <span className="card-stage__sideways-label">
+                    <TableGlyph name={sideways.glyph} />
+                    {sideways.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </CardStage>
   );
 }

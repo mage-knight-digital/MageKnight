@@ -1,158 +1,133 @@
 /**
- * RestCompletionOverlay - Card selection UI for completing rest
+ * RestCompletionOverlay - what you discard when you rest.
  *
- * Shown when player is in resting state (isResting === true).
- * Allows selecting cards to discard based on rest type:
- * - Standard Rest: select 1 non-wound + any number of wounds
- * - Slow Recovery: select exactly 1 wound (when hand is all wounds)
- * - Empty Hand: confirm completion with 0 cards (when all wounds healed during rest)
+ * - Standard Rest: one card other than a Wound, then any number of Wounds.
+ * - Slow Recovery: one Wound, when you hold nothing else.
+ * - If you healed your last card away while resting, there is nothing to discard.
  */
 
-import { useCallback } from "react";
-import { CARD_WOUND } from "@mage-knight/shared";
+import { CARD_WOUND, formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
-import { CardSelectionOverlay } from "./CardSelectionOverlay";
-import { actionData, type CardId } from "../../rust/types";
-import { findAction, hasAction } from "../../rust/legalActionUtils";
+import { extractSiteActions, extractSubsetSelectOptions, findAction } from "../../rust/legalActionUtils";
+import { actionData, isAction } from "../../rust/types";
+import { ChoicePlates } from "../ChoicePlates";
+import { PIECE_CARD, PiecePicker } from "../PiecePicker";
+import { TableQuestion } from "../TableQuestion";
 
-export function RestCompletionOverlay() {
+const PENDING_KIND_REST_WOUND_DISCARD = "rest_wound_discard";
+const ACTION_COMPLETE_REST = "CompleteRest";
+const ACTION_CONFIRM = "SubsetConfirm";
+const ACTION_UNDO = "Undo";
+const FINISH_RESTING = "Finish resting";
+const HEAL_UNIT_PLATE_ID = "heal-unit";
+const HEAL_UNIT_LABEL = "Heal a Unit";
+
+export interface RestCompletionOverlayProps {
+  readonly onOpenHealing?: () => void;
+  readonly isHealingOpen?: boolean;
+}
+
+function describeWoundDiscard(count: number): string {
+  if (count === 0) return "Keep the Wounds";
+  return count === 1 ? "Discard one Wound" : `Discard ${count} Wounds`;
+}
+
+export function RestCompletionOverlay({ onOpenHealing, isHealingOpen = false }: RestCompletionOverlayProps = {}) {
   const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
+  if (!player || isHealingOpen) return null;
 
-  // Check if we're in resting state — use player.isResting from Rust client state
-  const isResting = player?.isResting ?? false;
-  const isActive = isResting && !!player;
+  const hand = Array.isArray(player.hand) ? player.hand : [];
+  const undoAction = findAction(legalActions, ACTION_UNDO);
+  const undo = undoAction && { label: "Undo", onClick: () => sendAction(undoAction) };
 
-  // Register this overlay to disable background interactions when active
-  useRegisterOverlay(isActive);
-
-  // Find CompleteRest legal actions (one per valid discard index)
-  const completeRestActions = legalActions.filter(
-    (a) => typeof a !== "string" && "CompleteRest" in a
-  );
-  const canUndo = hasAction(legalActions, "Undo");
-
-  const handleSelect = useCallback(
-    (selectedCards: readonly CardId[]) => {
-      if (selectedCards.length === 0) {
-        // Empty hand — send CompleteRest with null index
-        const action = findAction(legalActions, "CompleteRest");
-        if (action) sendAction(action);
-        return;
-      }
-      // Find the hand index for the selected card
-      const cardId = selectedCards[0];
-      const hand = player?.hand ?? [];
-      const handIndex = cardId ? hand.indexOf(cardId) : -1;
-      if (handIndex >= 0) {
-        const action = completeRestActions.find(
-          (a) => actionData(a)?.["discard_hand_index"] === handIndex
-        );
-        if (action) sendAction(action);
-      }
-    },
-    [sendAction, legalActions, completeRestActions, player]
-  );
-
-  const handleUndo = useCallback(() => {
-    const undoAction = findAction(legalActions, "Undo");
-    if (undoAction) sendAction(undoAction);
-  }, [sendAction, legalActions]);
-
-  if (!isActive) {
-    return null;
-  }
-
-  const hand = player.hand;
-
-  // Determine rest type based on hand composition
-  const hasNonWound = hand.some((cardId) => cardId !== CARD_WOUND);
-
-  // Edge case: If hand is empty (all wounds healed during rest),
-  // show simple confirmation dialog for Slow Recovery with 0 discards
-  if (hand.length === 0) {
-    const handleEmptyHandComplete = () => {
-      const action = findAction(legalActions, "CompleteRest");
-      if (action) sendAction(action);
-    };
-
+  if (player.pending?.kind === PENDING_KIND_REST_WOUND_DISCARD) {
+    // The engine counts the Wounds alone, not their place in the hand.
+    const wounds = hand.filter((cardId) => cardId === CARD_WOUND);
+    const picked = new Set(player.pending.selected ?? []);
+    const options = new Map(extractSubsetSelectOptions(legalActions).map(({ index, action }) => [index, action]));
+    const confirmAction = findAction(legalActions, ACTION_CONFIRM);
     return (
-      <div className="overlay">
-        <div className="overlay__content choice-selection">
-          <h2 className="choice-selection__title">Complete Rest</h2>
-          <p style={{ color: "#999", marginBottom: "1rem", textAlign: "center" }}>
-            Your hand is empty (all wounds healed during rest).
-          </p>
-          <p style={{ color: "#3498db", marginBottom: "1.5rem", textAlign: "center" }}>
-            Click Complete to finish your Slow Recovery rest.
-          </p>
-          <div style={{ display: "flex", gap: "1rem", justifyContent: "center" }}>
-            <button
-              type="button"
-              onClick={handleUndo}
-              style={{
-                padding: "0.75rem 1.5rem",
-                borderRadius: "6px",
-                background: "var(--surface-hover-lift)",
-                color: "var(--text-secondary)",
-                border: "2px solid var(--border-on-raised)",
-                cursor: "pointer",
-                fontSize: "1rem",
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={handleEmptyHandComplete}
-              style={{
-                padding: "0.75rem 2rem",
-                borderRadius: "6px",
-                background: "#2ecc71",
-                color: "#fff",
-                border: "2px solid #27ae60",
-                cursor: "pointer",
-                fontSize: "1rem",
-                fontWeight: 600,
-              }}
-            >
-              Complete Rest
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Standard Rest: select 1 non-wound card to discard (wounds are auto-discarded)
-  if (hasNonWound) {
-    // Only show non-wound cards as selectable (wounds go automatically)
-    const nonWoundCards = hand.filter((cardId) => cardId !== CARD_WOUND);
-    return (
-      <CardSelectionOverlay
-        cards={nonWoundCards}
-        instruction="Standard Rest: Select a non-wound card to discard"
-        minSelect={1}
-        maxSelect={1}
-        onSelect={handleSelect}
-        onUndo={canUndo ? handleUndo : undefined}
-        filterMessage="Select 1 non-wound card (all wounds are discarded automatically)"
+      <PiecePicker
+        question="Discard any Wounds as well?"
+        note="They go to your discard pile, so they will come back when you shuffle."
+        groups={[{
+          id: PENDING_KIND_REST_WOUND_DISCARD,
+          pieces: wounds.map((cardId, index) => {
+            const action = options.get(index);
+            return {
+              id: String(index),
+              kind: PIECE_CARD,
+              artId: cardId,
+              name: formatEntityName(cardId),
+              isPicked: picked.has(index),
+              onPick: action ? () => sendAction(action) : undefined,
+            };
+          }),
+        }]}
+        confirm={confirmAction && { label: describeWoundDiscard(picked.size), onClick: () => sendAction(confirmAction) }}
+        undo={undo}
       />
     );
   }
 
-  // Slow Recovery: exactly 1 wound (hand is all wounds)
+  const restActions = player.isResting ? legalActions.filter((action) => isAction(action, ACTION_COMPLETE_REST)) : [];
+  const [firstAction] = restActions;
+  if (!firstAction) return null;
+
+  const siteActions = extractSiteActions(legalActions);
+  const canHealUnits = Boolean(onOpenHealing) && (siteActions.canHealAtSite || siteActions.spendHealingUnitActions.length > 0);
+  const healUnitButton = canHealUnits && onOpenHealing ? { label: HEAL_UNIT_LABEL, onClick: onOpenHealing } : undefined;
+
+  const pieces = restActions.flatMap((action) => {
+    const handIndex = actionData(action)?.["discard_hand_index"] as number | null | undefined;
+    const cardId = handIndex == null ? undefined : hand[handIndex];
+    if (!cardId) return [];
+    return [{
+      id: String(handIndex),
+      kind: PIECE_CARD,
+      artId: cardId,
+      name: formatEntityName(cardId),
+      onPick: () => sendAction(action),
+    }];
+  });
+
+  if (pieces.length === 0) {
+    const plates = [
+      { id: ACTION_COMPLETE_REST, text: FINISH_RESTING },
+      ...(healUnitButton ? [{ id: HEAL_UNIT_PLATE_ID, text: HEAL_UNIT_LABEL }] : []),
+    ];
+    return (
+      <TableQuestion>
+        <ChoicePlates
+          question="Your hand is empty"
+          note="There is nothing left to discard."
+          plates={plates}
+          onSelect={(id) => {
+            if (id === HEAL_UNIT_PLATE_ID) healUnitButton?.onClick();
+            else sendAction(firstAction);
+          }}
+          onUndo={undo?.onClick}
+        />
+      </TableQuestion>
+    );
+  }
+
+  const isSlowRecovery = hand.every((cardId) => cardId === CARD_WOUND);
   return (
-    <CardSelectionOverlay
-      cards={hand}
-      instruction="Slow Recovery: Select 1 wound card"
-      minSelect={1}
-      maxSelect={1}
-      onSelect={handleSelect}
-      onUndo={canUndo ? handleUndo : undefined}
-      filterMessage="Your hand contains only wounds - select one to discard"
+    <PiecePicker
+      question={isSlowRecovery ? "Rest: discard one Wound" : "Rest: discard one card"}
+      note={
+        isSlowRecovery
+          ? "You hold nothing but Wounds, so you recover slowly."
+          : hand.includes(CARD_WOUND)
+            ? "After that you can discard any of your Wounds too."
+            : undefined
+      }
+      groups={[{ id: ACTION_COMPLETE_REST, pieces }]}
+      extraAction={healUnitButton}
+      undo={undo}
     />
   );
 }

@@ -1,88 +1,48 @@
+/**
+ * HexCostReductionOverlay - asks you to point at a space on the map. The map
+ * itself lights the spaces up and takes the click.
+ */
+
 import { useCallback, useEffect } from "react";
 import { useGame } from "../../hooks/useGame";
-import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
-import { hasAction, findAction } from "../../rust/legalActionUtils";
+import { findAction } from "../../rust/legalActionUtils";
+import { isAction } from "../../rust/types";
+import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
+import "./HexCostReductionOverlay.css";
+
+const ACTION_RESOLVE_HEX_COST_REDUCTION = "ResolveHexCostReduction";
+const ACTION_UNDO = "Undo";
 
 export function HexCostReductionOverlay() {
   const { sendAction, legalActions } = useGame();
-  const player = useMyPlayer();
-
-  // Active when pending state is hex cost reduction (user clicks highlighted hex on map)
-  const isActive = player?.pending?.kind === "terrain_cost_reduction"
-    || legalActions.some((a) => typeof a !== "string" && "ResolveHexCostReduction" in a);
-
-  const canUndo = hasAction(legalActions, "Undo");
-
-  useRegisterOverlay(isActive);
+  const isActive = legalActions.some((action) => isAction(action, ACTION_RESOLVE_HEX_COST_REDUCTION));
+  const undoAction = findAction(legalActions, ACTION_UNDO);
 
   const handleUndo = useCallback(() => {
-    const action = findAction(legalActions, "Undo");
-    if (action) sendAction(action);
-  }, [sendAction, legalActions]);
+    if (undoAction) sendAction(undoAction);
+  }, [sendAction, undoAction]);
 
-  // Escape key for undo
   useEffect(() => {
-    if (!isActive || !canUndo) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        handleUndo();
-      }
+    if (!isActive) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") handleUndo();
     };
-
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, canUndo, handleUndo]);
+  }, [isActive, handleUndo]);
 
   if (!isActive) return null;
 
   return (
-    <div
-      className="overlay"
-      style={{ background: "rgba(0, 0, 0, 0.5)", pointerEvents: "none" }}
-    >
-      <div
-        className="overlay__content"
-        style={{
-          pointerEvents: "auto",
-          position: "absolute",
-          top: "1.5rem",
-          left: "50%",
-          transform: "translateX(-50%)",
-          textAlign: "center",
-          padding: "1rem 2rem",
-        }}
-      >
-        <h2 style={{ margin: "0 0 0.5rem", fontSize: "1.1rem", color: "#c8b8ff" }}>
-          Select Hex for Cost Reduction
-        </h2>
-        <p style={{ margin: "0 0 0.5rem", color: "#aaa", fontSize: "0.9rem" }}>
-          {player?.pending?.label ?? "Reduces terrain cost for a hex"}
-        </p>
-        <p style={{ margin: 0, color: "#888", fontSize: "0.85rem" }}>
-          Click a highlighted hex
-        </p>
-        {canUndo && (
-          <button
-            type="button"
-            onClick={handleUndo}
-            style={{
-              marginTop: "0.75rem",
-              padding: "0.4rem 1.2rem",
-              borderRadius: "6px",
-              background: "#444",
-              color: "#fff",
-              border: "1px solid #666",
-              cursor: "pointer",
-              fontSize: "0.85rem",
-            }}
-          >
-            Undo (Esc)
-          </button>
-        )}
-      </div>
+    <div className="map-prompt" role="status">
+      <h2 className="map-prompt__title">Pick a space on the map</h2>
+      <p className="map-prompt__note">Moving into it costs less this turn.</p>
+      {undoAction && (
+        <button type="button" className="map-prompt__undo" onClick={handleUndo}>
+          <TableGlyph name={TABLE_GLYPH_UNDO} />
+          Undo
+        </button>
+      )}
     </div>
   );
 }

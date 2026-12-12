@@ -33,6 +33,12 @@ import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useHexHover } from "../../hooks/useHexHover";
 import { HexTooltip } from "../HexTooltip";
 import { SitePanel } from "../SitePanel";
+import {
+  OFFER_PANE_ADVANCED_ACTIONS,
+  OFFER_PANE_SPELLS,
+  OFFER_PANE_UNITS,
+  type OfferPane,
+} from "../OfferView";
 import { SiteActionList, type SiteAction } from "../SiteActionList";
 import { extractSiteActions } from "../../rust/legalActionUtils";
 
@@ -59,10 +65,8 @@ import {
 } from "./pixi/rendering";
 
 export interface PixiHexGridProps {
-  /** Callback when user wants to navigate to unit offer panel */
-  onNavigateToUnitOffer?: () => void;
-  /** Callback when user wants to navigate to spell offer panel */
-  onNavigateToSpellOffer?: () => void;
+  /** Lays an offer out over the map */
+  onOpenOffer?: (pane: OfferPane) => void;
   /** Callback when user wants to open the healing allocation overlay */
   onOpenHealing?: () => void;
 }
@@ -71,8 +75,7 @@ export interface PixiHexGridProps {
  * PixiJS Hex Grid Component
  */
 export function PixiHexGrid({
-  onNavigateToUnitOffer,
-  onNavigateToSpellOffer,
+  onOpenOffer,
   onOpenHealing,
 }: PixiHexGridProps = {}) {
   // Refs for PixiJS objects
@@ -204,6 +207,8 @@ export function PixiHexGrid({
     setActionListPosition(null);
   }, []);
 
+  const handleOpenUnitOffer = useCallback(() => onOpenOffer?.(OFFER_PANE_UNITS), [onOpenOffer]);
+
   // Handler for site action list actions
   const handleSiteAction = useCallback((action: SiteAction) => {
     // Block interaction if not player's turn
@@ -222,17 +227,17 @@ export function PixiHexGrid({
         onOpenHealing?.();
         break;
       case "openUnitOffer":
-        onNavigateToUnitOffer?.();
+        onOpenOffer?.(OFFER_PANE_UNITS);
         break;
       case "openSpellOffer":
-        onNavigateToSpellOffer?.();
+        onOpenOffer?.(OFFER_PANE_SPELLS);
         break;
       case "openAAOffer":
-        onNavigateToUnitOffer?.();
+        onOpenOffer?.(OFFER_PANE_ADVANCED_ACTIONS);
         break;
     }
     handleCloseSiteActionList();
-  }, [isMyTurn, sendAction, playerPosition, handleOpenSitePanel, handleCloseSiteActionList, onNavigateToUnitOffer, onNavigateToSpellOffer, onOpenHealing]);
+  }, [isMyTurn, sendAction, playerPosition, handleOpenSitePanel, handleCloseSiteActionList, onOpenOffer, onOpenHealing]);
 
   // Calculate screen position for hero (for action list)
   const getHeroScreenPosition = useCallback((): { x: number; y: number } | null => {
@@ -503,21 +508,20 @@ export function PixiHexGrid({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: "rgba(10, 10, 18, 0.85)",
+            backgroundColor: "var(--table-deep)",
             zIndex: 100,
             pointerEvents: "none",
           }}
         >
           <div
             style={{
-              color: "rgba(255, 248, 220, 0.8)",
-              fontSize: "max(1rem, 2.5vw)",
-              fontFamily: "serif",
-              letterSpacing: "0.1em",
+              color: "var(--text-primary)",
+              fontSize: "max(1.4rem, 3vw)",
+              fontFamily: "var(--font-title)",
               animation: "pulse-opacity 2.5s ease-in-out infinite",
             }}
           >
-            Preparing the realm...
+            Setting up the map
           </div>
           <style>{`
             @keyframes pulse-opacity {
@@ -548,7 +552,7 @@ export function PixiHexGrid({
         onClose={handleCloseSitePanel}
         isArrivalMode={false}
         timeOfDay={state?.timeOfDay}
-        onNavigateToUnitOffer={onNavigateToUnitOffer}
+        onNavigateToUnitOffer={handleOpenUnitOffer}
         canHealNow={
           isMyTurn &&
           siteInfo.canHealAtSite &&

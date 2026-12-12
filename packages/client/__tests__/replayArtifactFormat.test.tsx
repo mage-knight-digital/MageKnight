@@ -164,10 +164,10 @@ describe("replay artifact boundary validation and format fixtures", () => {
 
       const text = mounted.container.textContent ?? "";
       expect(text).toContain("The tale opens with Krang.");
-      expect(text).toContain("Krang selected tactic: Early Bird");
+      expect(text).toContain("Krang took the tactic Early Bird");
       expect(text).toContain("Round 1, Day: Krang's turn");
-      expect(text).toContain("Krang played March — Move 2");
-      expect(text).toContain("Krang moved to (1, -1)");
+      expect(text).toContain("Krang played March for Move 2");
+      expect(text).toContain("Krang moved");
       expect(text).toContain("Krang ended their turn");
       expect(text).toContain("Round 1 ended");
     } finally {

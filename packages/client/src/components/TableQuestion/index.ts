@@ -1,0 +1,1 @@
+export { TableQuestion } from "./TableQuestion";

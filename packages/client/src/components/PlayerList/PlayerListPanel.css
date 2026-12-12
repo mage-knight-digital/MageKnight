@@ -1,57 +1,25 @@
-/* ============================================
-   Player List Panel - Multiplayer Turn Order
-   ============================================ */
+/* Hangs from the top edge beside the round board, in turn order. */
+.player-list-panel--intro-reveal { animation: player-list-arrive 0.4s var(--ease-out-expo); }
 
-/* Intro animation: slide in from right */
-@keyframes player-list-slide {
-  0% {
-    opacity: 0;
-    transform: translateX(20px);
-  }
-  70% {
-    opacity: 1;
-    transform: translateX(-2px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0);
-  }
+@keyframes player-list-arrive {
+  from { transform: translateY(-100%); }
 }
 
-.player-list-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding-left: var(--space-5);
-  border-left: 1px solid var(--border-default);
-  will-change: transform, opacity;
-}
-
-.player-list-panel--intro-reveal {
-  animation: player-list-slide 0.4s var(--ease-bounce) forwards;
-}
-
-/* Turn indicator */
-.player-list-panel__indicator {
-  font-size: 0.65rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--stat-fame);
-  text-align: center;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
-}
-
-/* Player entries container */
 .player-list-panel__entries {
   display: flex;
-  gap: var(--space-3);
+  flex-wrap: wrap;
 }
 
-/* Responsive: stack vertically on narrow screens */
-@media (max-width: 900px) {
-  .player-list-panel__entries {
-    flex-direction: column;
-    gap: var(--space-1);
-  }
+/* The lit plate already says whose turn it is; this says it to a screen reader. */
+.player-list-panel__turn {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-list-panel--intro-reveal { animation: none; }
 }

@@ -35,34 +35,15 @@
 }
 
 .hex-tooltip__content {
-  /* Parchment/aged paper aesthetic */
   background:
-    linear-gradient(135deg,
-      rgba(45, 36, 28, 0.97) 0%,
-      rgba(35, 28, 22, 0.98) 50%,
-      rgba(40, 32, 25, 0.97) 100%);
-  border: 2px solid #5c4a3a;
-  border-radius: 4px;
+    var(--table-ground);
+  border: 2px solid var(--table-line);
+  border-radius: var(--radius-sm);
   padding: 0.85em;
   /* Responsive width - scales with viewport for high-DPI displays (reduced ~15%) */
   min-width: clamp(220px, 24vw, 425px);
   max-width: clamp(305px, 32vw, 595px);
-  box-shadow:
-    0 4px 16px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 240, 200, 0.08),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.3);
-  /* Subtle texture overlay */
-  position: relative;
-}
-
-.hex-tooltip__content::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: url("data:image/svg+xml,%3Csvg viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
-  opacity: 0.03;
-  pointer-events: none;
-  border-radius: 2px;
+  box-shadow: var(--elev-2);
 }
 
 /* ============================================
@@ -87,27 +68,23 @@
 .site-tooltip__name {
   font-weight: 700;
   font-size: clamp(0.95rem, 1.7vw, 1.5rem);
-  color: #f0e6d2;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-  letter-spacing: 0.02em;
+  color: var(--text-primary);
 }
 
 .site-tooltip__status {
   font-size: 0.7em;
   padding: 0.15em 0.4em;
-  border-radius: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  border-radius: var(--radius-sm);
 }
 
 .site-tooltip__status--conquered {
-  background: #27ae60;
-  color: #fff;
+  color: var(--text-primary);
+  background: var(--table-lit);
 }
 
 .site-tooltip__divider {
   height: 1px;
-  background: linear-gradient(90deg, transparent, #6b5344, transparent);
+  background: var(--border-subtle);
   margin: 0.3rem 0;
 
   /* Staggered animation */
@@ -119,8 +96,8 @@
   display: flex;
   align-items: flex-start;
   gap: 0.5em;
-  font-size: clamp(0.8rem, 1.3vw, 1.1rem);
-  color: #d4c4a8;
+  font-size: clamp(0.9rem, 1.3vw, 1.1rem);
+  color: var(--text-secondary);
   line-height: 1.4;
 
   /* Staggered animation */
@@ -129,8 +106,8 @@
 }
 
 .site-tooltip__line--special {
-  color: #e8c476;
-  font-size: clamp(0.72rem, 1.1vw, 0.98rem);
+  color: var(--accent);
+  font-size: clamp(0.9rem, 1.1vw, 0.98rem);
   font-style: italic;
 }
 
@@ -156,7 +133,7 @@
 .site-tooltip__shields {
   margin-top: 0.25rem;
   padding-top: 0.4rem;
-  border-top: 1px solid rgba(107, 83, 68, 0.5);
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -167,11 +144,9 @@
 }
 
 .site-tooltip__shields-title {
-  font-size: clamp(0.7rem, 1.05vw, 0.9rem);
+  font-size: clamp(0.9rem, 1.05vw, 0.95rem);
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #e8c476;
+  color: var(--accent);
 }
 
 /* ============================================
@@ -184,14 +159,12 @@
 }
 
 .enemy-tooltip__header {
-  font-size: clamp(0.65rem, 1vw, 0.8rem);
+  font-size: clamp(0.9rem, 1vw, 0.95rem);
   font-weight: 600;
-  color: #a89878;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  color: var(--parchment-text-faint);
   margin-top: 0.5rem;
   padding-top: 0.5rem;
-  border-top: 1px solid rgba(92, 74, 58, 0.5);
+  border-top: 1px solid var(--border-default);
 
   /* Staggered animation */
   opacity: 0;
@@ -208,7 +181,7 @@
 
 /* Rampaging enemy - subtle left border accent */
 .enemy-tooltip__enemy--rampaging {
-  border-left: 3px solid rgba(160, 60, 45, 0.8);
+  border-left: 3px solid var(--alert-bg);
   padding-left: clamp(0.4rem, 0.7vw, 0.6rem);
 }
 
@@ -230,8 +203,7 @@
 .enemy-tooltip__enemy-name {
   font-weight: 700;
   font-size: clamp(0.95rem, 1.7vw, 1.5rem);
-  color: #f0e6d2;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  color: var(--text-primary);
 }
 
 .enemy-tooltip__enemy-stats {
@@ -260,7 +232,7 @@
 .enemy-tooltip__stat-value {
   font-weight: 700;
   font-size: clamp(0.95rem, 1.7vw, 1.5rem);
-  color: #f0e6d2;
+  color: var(--text-primary);
 }
 
 .enemy-tooltip__attack-groups {
@@ -278,21 +250,18 @@
 
 .enemy-tooltip__attack-separator {
   font-weight: 700;
-  color: rgba(240, 230, 210, 0.8);
+  color: var(--text-secondary);
   margin: 0 clamp(0.1rem, 0.3vw, 0.2rem);
 }
 
 /* Rampaging badge - inline with enemy name */
 .enemy-tooltip__rampaging-badge {
-  font-size: clamp(0.6rem, 1vw, 0.9rem);
+  font-size: clamp(0.9rem, 1vw, 0.95rem);
   font-weight: 600;
-  color: #f0d0c0;
-  background: rgba(120, 40, 30, 0.7);
-  border: 1px solid rgba(160, 60, 45, 0.6);
+  color: var(--alert-text);
+  background: var(--alert-bg);
   padding: 0.12em 0.5em;
-  border-radius: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  border-radius: var(--radius-sm);
   margin-left: auto;
 }
 
@@ -307,8 +276,8 @@
   display: flex;
   align-items: center;
   gap: clamp(0.35rem, 0.7vw, 0.5rem);
-  font-size: clamp(0.8rem, 1.35vw, 1.15rem);
-  color: #d4c4a8;
+  font-size: clamp(0.9rem, 1.35vw, 1.15rem);
+  color: var(--text-secondary);
   cursor: help;
 }
 
@@ -326,12 +295,12 @@
 
 .enemy-tooltip__ability-name {
   font-weight: 600;
-  color: #f0e6d2;
+  color: var(--text-primary);
 }
 
 .enemy-tooltip__ability-desc {
-  color: #a89878;
-  font-size: clamp(0.68rem, 1.1vw, 0.98rem);
+  color: var(--parchment-text-faint);
+  font-size: clamp(0.9rem, 1.1vw, 0.98rem);
   margin-left: 0.2rem;
   font-style: italic;
 }
@@ -345,34 +314,29 @@
 }
 
 .enemy-tooltip__resistance-label {
-  font-size: clamp(0.6rem, 0.95vw, 0.72rem);
-  color: #a89878;
+  font-size: clamp(0.9rem, 0.95vw, 0.95rem);
+  color: var(--parchment-text-faint);
 }
 
 .enemy-tooltip__resistance {
-  font-size: clamp(0.6rem, 0.95vw, 0.72rem);
+  font-size: clamp(0.9rem, 0.95vw, 0.95rem);
   padding: clamp(0.12rem, 0.3vw, 0.2rem) clamp(0.3rem, 0.6vw, 0.4rem);
-  background: rgba(60, 50, 40, 0.6);
-  border: 1px solid rgba(92, 74, 58, 0.5);
+  background: var(--table-deep);
   border-radius: 3px;
-  color: #d4c4a8;
+  color: var(--text-secondary);
 }
 
 .enemy-tooltip__resistance--fire {
-  background: rgba(139, 50, 40, 0.7);
-  border-color: #a04030;
-  color: #f0d0c0;
+  color: var(--resist-fire);
 }
 
 .enemy-tooltip__resistance--ice {
-  background: rgba(40, 80, 120, 0.7);
-  border-color: #3070a0;
-  color: #c0e0f0;
+  color: var(--resist-ice);
 }
 
 .enemy-tooltip__unrevealed {
-  font-size: clamp(0.72rem, 1.1vw, 0.85rem);
-  color: #a89878;
+  font-size: clamp(0.9rem, 1.1vw, 0.95rem);
+  color: var(--parchment-text-faint);
   font-style: italic;
   text-align: center;
   padding: 0.35rem;
@@ -414,12 +378,10 @@
 .hex-tooltip__hint {
   margin-top: 0.5rem;
   padding-top: 0.4rem;
-  border-top: 1px solid rgba(92, 74, 58, 0.4);
-  color: #8a7a68;
-  font-size: 0.75em;
-  font-style: italic;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.9em;
   text-align: center;
-  letter-spacing: 0.02em;
 
   /* Staggered animation */
   opacity: 0;

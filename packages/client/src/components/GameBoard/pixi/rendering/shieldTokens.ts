@@ -13,6 +13,7 @@ import { getConqueredCityLeaderId, getShieldAppearance } from "../../../../utils
 import { hexToPixel } from "../hexMath";
 import type { WorldLayers } from "../types";
 import { HEX_SIZE } from "../types";
+import { PIXI_FONT_UI } from "../../../../utils/pixiFonts";
 
 const SHIELD_HALF_WIDTH = 9;
 const SHIELD_HALF_HEIGHT = 11;
@@ -130,7 +131,7 @@ export function renderShieldTokens(
       const initialText = new Text({
         text: appearance.initial,
         style: new TextStyle({
-          fontFamily: "serif",
+          fontFamily: PIXI_FONT_UI,
           fontSize: 10,
           fontWeight: "bold",
           fill: 0xffffff,

@@ -1,0 +1,134 @@
+/**
+ * HotkeyHelp - every key the table listens for.
+ */
+
+import { Fragment, useEffect, useId } from "react";
+import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
+import "./HotkeyHelp.css";
+
+interface KeyGroup {
+  readonly title: string;
+  readonly keys: readonly (readonly [key: string, meaning: string])[];
+}
+
+const KEY_GROUPS: readonly KeyGroup[] = [
+  {
+    title: "Your side of the table",
+    keys: [
+      ["1", "Hold your cards up to read them"],
+      ["2", "Lower them to the edge of the table"],
+      ["3", "Put them away to see the whole map"],
+      ["Q", "The tactics, when there is one to choose"],
+      ["W", "Your hand"],
+      ["E", "Your units"],
+    ],
+  },
+  {
+    title: "Offers",
+    keys: [
+      ["4", "Open the offers"],
+      ["Q", "Units on offer"],
+      ["W", "Spells on offer"],
+      ["E", "Advanced actions on offer"],
+    ],
+  },
+  {
+    title: "Map",
+    keys: [
+      ["Space", "What you can do at the site you stand on"],
+      ["Arrows", "Move the map"],
+      ["Scroll", "Zoom in and out"],
+      ["Right drag", "Move the map"],
+    ],
+  },
+  {
+    title: "Your turn",
+    keys: [
+      ["Ctrl or ⌘ Z", "Take back your last move"],
+      ["L", "Open the chronicle"],
+      ["Esc", "Put a card back, or close what is open"],
+    ],
+  },
+];
+
+interface HotkeyHelpProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
+  const titleId = useId();
+  const heldKeyboard = useHeldKeyboard();
+
+  // Close on Escape and block table shortcuts (Ctrl+Z, W, 1-4, L, etc.) behind the modal.
+  useEffect(() => {
+    const handleModalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      // Keep Tab reaching React's synthetic handler in useHeldKeyboard; block everything else from window.
+      if (e.key !== "Tab") {
+        e.stopPropagation();
+      }
+    };
+
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+
+    const modal = heldKeyboard.ref.current;
+    modal?.addEventListener("keydown", handleModalKeyDown);
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => {
+      modal?.removeEventListener("keydown", handleModalKeyDown);
+      window.removeEventListener("keydown", handleWindowKeyDown);
+    };
+  }, [onClose, heldKeyboard.ref]);
+
+  return (
+    <div className="hotkey-help__overlay" onClick={onClose}>
+      <div
+        {...heldKeyboard}
+        className="hotkey-help__modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="hotkey-help__header">
+          <h2 id={titleId} className="hotkey-help__title">Keys</h2>
+          <button type="button" className="hotkey-help__close" onClick={onClose} aria-label="Close">
+            &times;
+          </button>
+        </div>
+
+        <div className="hotkey-help__content">
+          {KEY_GROUPS.map(({ title, keys }) => (
+            <section key={title} className="hotkey-help__section">
+              <h3 className="hotkey-help__section-title">{title}</h3>
+              <dl className="hotkey-help__grid">
+                {keys.map(([key, meaning]) => (
+                  <Fragment key={key}>
+                    <dt className="hotkey-help__key">{key}</dt>
+                    <dd className="hotkey-help__desc">{meaning}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function HotkeyHelp({ isOpen, onClose }: HotkeyHelpProps) {
+  if (!isOpen) return null;
+  return <HotkeyHelpDialog onClose={onClose} />;
+}

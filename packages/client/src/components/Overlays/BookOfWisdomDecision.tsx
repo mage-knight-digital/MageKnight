@@ -1,7 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { extractBookOfWisdomOptions } from "../../rust/legalActionUtils";
 import {
   PENDING_KIND_BOOK_OF_WISDOM,
@@ -36,8 +35,6 @@ export function BookOfWisdomDecision() {
     [player, legalActions]
   );
 
-  useRegisterOverlay(model.isActive);
-
   const handleDispatch = useCallback(
     (action: LegalAction, actionEpoch: number) => {
       sendAction(action, actionEpoch);
@@ -50,7 +47,6 @@ export function BookOfWisdomDecision() {
       model={model}
       epoch={epoch}
       testIdPrefix="book-of-wisdom"
-      accentColor="#284164"
       onDispatch={handleDispatch}
     />
   );

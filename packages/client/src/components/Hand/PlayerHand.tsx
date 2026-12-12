@@ -1,16 +1,11 @@
 import { useState, useCallback, useMemo, useEffect } from "react";
 import { PixiFloatingHand, type CardClickInfo } from "./PixiFloatingHand";
-import { DeckDiscardIndicator } from "./DeckDiscardIndicator";
-import "./PlayerHand.css";
-import { PixiUnitCarousel, type UnitClickInfo } from "./PixiUnitCarousel";
-import { PixiTacticCarousel } from "./PixiTacticCarousel";
-import { UnitAbilityMenu } from "./UnitAbilityMenu";
-import {
-  type CardId,
-  type ManaColor,
-  type PlayableCard,
-  type SidewaysAs,
-} from "@mage-knight/shared";
+import { PixiPlayArea } from "./PixiPlayArea";
+import { countOwnTurns, getPlayedCards, withoutHeldCard } from "./playedCards";
+import { HeroMat } from "../HeroMat";
+import { UnitRow } from "./UnitRow";
+import { TacticRow } from "./TacticRow";
+import type { CardId, ManaColor, PlayableCard, SidewaysAs } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -26,17 +21,16 @@ import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 // Menu state types
 type MenuState =
   | { type: "none" }
-  | { type: "card-action"; cardIndex: number; sourceRect: DOMRect }
-  | { type: "unit-action"; unitIndex: number; unitInstanceId: string; unitId: string; sourceRect: DOMRect };
+  | { type: "card-action"; cardIndex: number }
+  | { type: "unit-action"; unitInstanceId: string };
 
 const NO_MENU_STATE: MenuState = { type: "none" };
 
-// Hand view modes (Inscryption style)
-// offer: looking up at offer tray (above board)
-// board: cards completely hidden, full board view
-// ready: cards peeking ~33%, ready to play
-// focus: cards large ~80%, studying hand
-type HandView = "offer" | "board" | "ready" | "focus";
+// Hand view modes
+// board: hand put away, the whole map in view
+// ready: hand fanned along the bottom edge, ready to play
+// focus: hand laid out side by side, to study it
+type HandView = "board" | "ready" | "focus";
 
 // Carousel axis: tactics -> cards -> units
 type CarouselPane = "tactics" | "cards" | "units";
@@ -45,11 +39,13 @@ type CarouselPane = "tactics" | "cards" | "units";
 export type { HandView };
 
 export interface PlayerHandProps {
+  /** The offers are on show, so the hand is put away. */
+  isOfferViewVisible?: boolean;
   onOfferViewChange?: (isVisible: boolean) => void;
 }
 
-export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
-  const { state, legalActions, epoch } = useGame();
+export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: PlayerHandProps = {}) {
+  const { state, legalActions, epoch, events } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { state: cardInteractionState, dispatch: cardInteractionDispatch } = useCardInteraction();
@@ -75,19 +71,12 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
   const [prevNeedsTacticSelection, setPrevNeedsTacticSelection] =
     useState<boolean | null>(null);
 
-  // Track previous view mode (excluding offer) so children don't transition when entering offer view
-  // This prevents expensive transform changes while the carousel is fading out
-  const [prevViewMode, setPrevViewMode] = useState<Exclude<HandView, "offer">>("ready");
-
-  if (handView !== "offer" && handView !== prevViewMode) {
-    setPrevViewMode(handView);
-  }
-
   // Derive the carousel pane from tactic availability during render so the UI
   // changes in the same commit as legalActions.
   if (prevNeedsTacticSelection !== needsTacticSelection) {
     if (needsTacticSelection) {
       setCarouselPane("tactics");
+      setHandView("ready");
     } else if (prevNeedsTacticSelection === true) {
       setCarouselPane("cards");
     }
@@ -96,64 +85,40 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     setCarouselPane("cards");
   }
 
-  // Notify parent when offer view state changes
-  useEffect(() => {
-    onOfferViewChange?.(handView === "offer");
-  }, [handView, onOfferViewChange]);
+  // A new turn starts with the hand, whatever was on show when the last one ended.
+  const ownTurns = useMemo(() => countOwnTurns(events, player?.id), [events, player?.id]);
+  const [shownTurn, setShownTurn] = useState(ownTurns);
+  if (shownTurn !== ownTurns) {
+    setShownTurn(ownTurns);
+    if (carouselPane === "units") setCarouselPane("cards");
+  }
 
   // Keyboard controls:
-  // 1/2/3/4 = direct view mode selection (offer/board/ready/focus)
-  // Q/W/E = direct carousel pane selection (tactics/cards/units) - disabled when in offer view
+  // 1/2/3 = study the hand, hold it ready, put it away. 4 = look at the offers.
+  // Q/W/E = tactics, cards, units. The offers use Q/W/E for themselves.
   useEffect(() => {
+    const showHand = (view: HandView) => {
+      setHandView(view);
+      onOfferViewChange?.(false);
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if user is typing in an input
-      if (isEditableHotkeyTarget(e.target)) {
-        return;
-      }
+      if (isEditableHotkeyTarget(e.target) || cardInteractionState.type !== "idle") return;
 
-      // View mode keys: 1=focus, 2=ready, 3=board (map), 4=offer
-      if (matchesHotkey(e, ["1"], ["Digit1", "Numpad1"])) {
-        setHandView("focus");
-      } else if (matchesHotkey(e, ["2"], ["Digit2", "Numpad2"])) {
-        setHandView("ready");
-      } else if (matchesHotkey(e, ["3"], ["Digit3", "Numpad3"])) {
-        setHandView("board");
-      } else if (matchesHotkey(e, ["4"], ["Digit4", "Numpad4"])) {
-        setHandView("offer");
-      } else if (
-        matchesHotkey(e, ["q"], ["KeyQ"]) ||
-        matchesHotkey(e, ["w"], ["KeyW"]) ||
-        matchesHotkey(e, ["e"], ["KeyE"])
-      ) {
-        // Q/W/E carousel navigation - only when NOT in offer view
-        // (Offer view has its own Q/W/E handling for Units/Spells/AAs)
-        setHandView(current => {
-          if (current === "offer") {
-            // Don't handle carousel navigation when in offer view
-            return current;
-          }
-
-          if (matchesHotkey(e, ["q"], ["KeyQ"])) {
-            // Tactics pane - only if tactic selection is needed
-            if (needsTacticSelection) {
-              setCarouselPane("tactics");
-            }
-          } else if (matchesHotkey(e, ["w"], ["KeyW"])) {
-            // Cards pane
-            setCarouselPane("cards");
-          } else if (matchesHotkey(e, ["e"], ["KeyE"])) {
-            // Units pane
-            setCarouselPane("units");
-          }
-
-          return current;
-        });
-      }
+      if (matchesHotkey(e, ["1"], ["Digit1", "Numpad1"])) showHand("focus");
+      else if (matchesHotkey(e, ["2"], ["Digit2", "Numpad2"])) showHand("ready");
+      else if (matchesHotkey(e, ["3"], ["Digit3", "Numpad3"])) showHand("board");
+      else if (matchesHotkey(e, ["4"], ["Digit4", "Numpad4"])) onOfferViewChange?.(true);
+      else if (isOfferViewVisible) return;
+      else if (matchesHotkey(e, ["q"], ["KeyQ"])) {
+        if (needsTacticSelection) setCarouselPane("tactics");
+      } else if (matchesHotkey(e, ["w"], ["KeyW"])) setCarouselPane("cards");
+      else if (matchesHotkey(e, ["e"], ["KeyE"])) setCarouselPane("units");
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [needsTacticSelection]);
+  }, [needsTacticSelection, isOfferViewVisible, onOfferViewChange, cardInteractionState.type]);
 
   // Derive card action groups from legalActions
   const cardActions = useMemo(
@@ -197,11 +162,6 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     [legalActions]
   );
 
-  const activatableUnitIds = useMemo(
-    () => new Set(unitActions.keys()),
-    [unitActions]
-  );
-
   const activeUnitActivations =
     menuState.type === "unit-action"
       ? (unitActions.get(menuState.unitInstanceId) ?? [])
@@ -211,8 +171,12 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     cardInteractionState.type === "idle" ||
     cardInteractionState.type === "completing" ||
     cardInteractionState.type === "effect-choice";
+  const isUnitsPaneShown = carouselPane === "units" && !isOfferViewVisible && handView !== "board";
+  if (menuState.type === "unit-action" && !isUnitsPaneShown) {
+    setMenuState(NO_MENU_STATE);
+  }
   const unitMenuIsStillAvailable =
-    menuState.type !== "unit-action" || activeUnitActivations.length > 0;
+    menuState.type !== "unit-action" || (isUnitsPaneShown && activeUnitActivations.length > 0);
   const activeMenuState: MenuState =
     (cardMenuShouldClose && menuState.type === "card-action") ||
     !unitMenuIsStillAvailable
@@ -223,14 +187,13 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
 
   const selectedCardIndex =
     activeMenuState.type === "card-action" ? activeMenuState.cardIndex : null;
-  const selectedUnitIndex =
-    activeMenuState.type === "unit-action" ? activeMenuState.unitIndex : null;
+  const openUnitId = activeMenuState.type === "unit-action" ? activeMenuState.unitInstanceId : null;
 
   const handleCardClick = useCallback((info: CardClickInfo) => {
     // Block interaction if not player's turn
     if (!isMyTurn) return;
 
-    const { index, rect } = info;
+    const { index } = info;
     const cardId = handArray[index];
     if (!cardId) return;
 
@@ -248,7 +211,7 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
       cardInteractionDispatch({ type: "CLOSE_MENU" });
     } else if (activeMenuState.type !== "card-action" || activeMenuState.cardIndex !== index) {
       // Show card action menu - dispatch to new unified system
-      setMenuState({ type: "card-action", cardIndex: index, sourceRect: rect });
+      setMenuState({ type: "card-action", cardIndex: index });
       cardInteractionDispatch({
         type: "OPEN_MENU",
         cardId,
@@ -256,45 +219,37 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
         snapshotEpoch: epoch,
         playability,
         cardActions: actions,
-        sourceRect: rect,
       });
     }
   }, [isMyTurn, handArray, playableCardMap, cardActions, activeMenuState, cardInteractionDispatch, epoch]);
 
-  const playerUnits = player?.units;
+  const handleOpenUnit = useCallback(
+    (unitInstanceId: string | null) => {
+      if (isMyTurn) setMenuState(unitInstanceId ? { type: "unit-action", unitInstanceId } : NO_MENU_STATE);
+    },
+    [isMyTurn]
+  );
 
-  // Handle unit click - show ability selection menu
-  const handleUnitClick = useCallback((info: UnitClickInfo) => {
-    // Block interaction if not player's turn
-    if (!isMyTurn) return;
+  const heldCardId =
+    cardInteractionState.type === "completing" || cardInteractionState.type === "effect-choice"
+      ? cardInteractionState.cardId
+      : null;
+  const playArea = player?.playArea;
+  const playerId = player?.id;
+  const playedCards = useMemo(
+    () => (playArea && playerId ? getPlayedCards(playArea, events, playerId) : []),
+    [playArea, events, playerId]
+  );
+  const cardsOnTable = useMemo(() => withoutHeldCard(playedCards, heldCardId), [playedCards, heldCardId]);
 
-    const { unitIndex, unitInstanceId, rect } = info;
-    const unit = playerUnits?.[unitIndex];
-    if (!unit) return;
-
-    // Find legal activations for this unit
-    const activations = unitActions.get(unitInstanceId);
-    if (!activations || activations.length === 0) return;
-
-    if (activeMenuState.type === "unit-action" && activeMenuState.unitInstanceId === unitInstanceId) {
-      // Clicking same unit again closes menu
-      setMenuState({ type: "none" });
-    } else {
-      // Show unit ability menu
-      setMenuState({
-        type: "unit-action",
-        unitIndex,
-        unitInstanceId,
-        unitId: unit.unitId,
-        sourceRect: rect,
-      });
+  const showPane = (pane: CarouselPane) => {
+    onOfferViewChange?.(false);
+    setHandView("ready");
+    setCarouselPane(pane);
+    if (pane !== "units") {
+      setMenuState((prev) => (prev.type === "unit-action" ? NO_MENU_STATE : prev));
     }
-  }, [isMyTurn, playerUnits, unitActions, activeMenuState]);
-
-  // Close unit menu callback
-  const handleCloseUnitMenu = useCallback(() => {
-    setMenuState({ type: "none" });
-  }, []);
+  };
 
   // Early return after all hooks
   if (!player || !state) {
@@ -303,72 +258,78 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
 
   return (
     <>
-      {/* PixiJS Tactic Carousel - renders to overlay layer, visibility controlled by isActive */}
-      <PixiTacticCarousel
-        viewMode={handView === "offer" ? prevViewMode : handView}
-        isActive={carouselPane === "tactics"}
-      />
+      <TacticRow viewMode={handView} isActive={carouselPane === "tactics" && !isOfferViewVisible} />
 
-      {/* PixiJS Floating Hand - renders to overlay layer, visibility controlled by isActive */}
       <PixiFloatingHand
         hand={handArray}
         playableCards={playableCardMap}
         selectedIndex={selectedCardIndex}
         onCardClick={handleCardClick}
-        deckCount={player.deckCount}
-        discardCount={player.discardCount}
-        viewMode={handView === "offer" ? prevViewMode : handView}
-        isActive={carouselPane === "cards"}
+        viewMode={handView}
+        isActive={carouselPane === "cards" && !isOfferViewVisible}
         inCombat={state.combat != null}
       />
 
-      {/* PixiJS Unit Carousel - renders to overlay layer, visibility controlled by isActive */}
-      <PixiUnitCarousel
-        units={player.units}
-        viewMode={handView === "offer" ? prevViewMode : handView}
-        commandTokens={player.commandTokens}
-        isActive={carouselPane === "units"}
-        activatableUnitIds={activatableUnitIds}
-        onUnitClick={handleUnitClick}
-        selectedIndex={selectedUnitIndex}
-      />
-
-      {/* Unit Ability Menu - shown when a unit with activatable abilities is clicked */}
-      {activeMenuState.type === "unit-action" && (
-        <UnitAbilityMenu
-          unitInstanceId={activeMenuState.unitInstanceId}
-          unitId={activeMenuState.unitId}
-          activations={activeUnitActivations}
-          sourceRect={activeMenuState.sourceRect}
-          onClose={handleCloseUnitMenu}
+      {carouselPane === "units" && !isOfferViewVisible && (
+        <UnitRow
+          units={player.units}
+          commandTokens={player.commandTokens}
+          viewMode={handView}
+          activations={unitActions}
+          openUnitId={openUnitId}
+          onOpenChange={handleOpenUnit}
         />
       )}
 
-      {/* Carousel track - slides horizontally between tactics, cards, and units */}
-      {/* All panes now render via PixiJS overlay; track is kept for structure but empty */}
-      {/* Hidden when in offer view */}
-      <div className={`carousel-track carousel-track--${carouselPane} ${handView === "offer" ? "carousel-track--hidden" : ""}`}>
-        {/* Tactics pane (leftmost position) - rendered via PixiJS overlay */}
-        <div className="carousel-track__pane carousel-track__pane--tactics">
-          {/* PixiTacticCarousel renders above */}
-        </div>
+      <PixiPlayArea
+        cards={cardsOnTable}
+        viewMode={handView}
+        isVisible={handView !== "focus" && !isOfferViewVisible}
+      />
 
-        {/* Cards pane (middle position) - rendered via PixiJS overlay */}
-        <div className="carousel-track__pane carousel-track__pane--cards">
-          {/* PixiFloatingHand renders above */}
-        </div>
-
-        {/* Units pane (rightmost position) - rendered via PixiJS overlay */}
-        <div className="carousel-track__pane carousel-track__pane--units">
-          {/* PixiUnitCarousel renders above */}
-        </div>
-      </div>
-
-      {/* Deck/Discard - fixed position outside carousel, hidden in offer/board/focus view */}
-      <DeckDiscardIndicator
-        deckCount={player.deckCount}
-        discardCount={player.discardCount}
-        isHidden={handView === "focus" || handView === "offer" || handView === "board"}
+      <HeroMat
+        tabs={
+          <>
+            {needsTacticSelection && (
+              <button
+                type="button"
+                className="hero-mat__tab"
+                aria-pressed={!isOfferViewVisible && carouselPane === "tactics" && handView !== "board"}
+                title="The tactics to choose from (Q)"
+                onClick={() => showPane("tactics")}
+              >
+                Tactics
+              </button>
+            )}
+            <button
+              type="button"
+              className="hero-mat__tab"
+              aria-pressed={!isOfferViewVisible && carouselPane === "cards" && handView !== "board"}
+              title="Your hand (W)"
+              onClick={() => showPane("cards")}
+            >
+              {`Hand ${handArray.length}`}
+            </button>
+            <button
+              type="button"
+              className="hero-mat__tab"
+              aria-pressed={!isOfferViewVisible && carouselPane === "units" && handView !== "board"}
+              title={`Your units, ${player.units.length} of ${player.commandTokens} command tokens used (E)`}
+              onClick={() => showPane("units")}
+            >
+              {`Units ${player.units.length} of ${player.commandTokens}`}
+            </button>
+            <button
+              type="button"
+              className="hero-mat__tab"
+              aria-pressed={isOfferViewVisible}
+              title="Units, spells and advanced actions on offer (4)"
+              onClick={() => onOfferViewChange?.(!isOfferViewVisible)}
+            >
+              Offers
+            </button>
+          </>
+        }
       />
     </>
   );

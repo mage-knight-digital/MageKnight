@@ -1,0 +1,64 @@
+.round-board {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 160;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  max-width: 100vw;
+  font-size: var(--table-unit);
+  pointer-events: none;
+}
+
+.round-board > * { pointer-events: auto; }
+
+.round-board--arriving { animation: round-board-arrive 0.4s var(--ease-out-expo); }
+
+@keyframes round-board-arrive {
+  from { transform: translateY(-100%); }
+}
+
+/* The castle half of the printed board. The scan is at full strength; only the
+   strip under the words is darkened. */
+.round-board__sky {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 14em;
+  height: 6.4em;
+  padding: 0 0.8em 0.4em;
+  color: #fffdf0;
+  background-color: var(--table-ground);
+  background-size: 178% auto;
+  background-position: 100% 22%;
+  box-shadow: inset 0 -3.4em 1.6em -1.4em rgb(16 22 36 / 0.85), var(--elev-2);
+}
+
+.round-board__time {
+  font-family: var(--font-title);
+  font-size: 1.5em;
+  line-height: 1;
+}
+
+.round-board__round {
+  font-size: 0.95em;
+  line-height: 1.3;
+}
+
+.round-board__help {
+  padding: 0.3em 0.8em 0.4em;
+  font-family: var(--font-ui);
+  font-size: 0.9em;
+  color: var(--text-secondary);
+  background: var(--table-deep);
+  border: 0;
+  cursor: pointer;
+}
+
+.round-board__help:hover { color: var(--text-primary); background: var(--table-lit); }
+.round-board__help:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .round-board--arriving { animation: none; }
+}

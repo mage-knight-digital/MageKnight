@@ -212,6 +212,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             ClientStolenDie {
                 die_id: d.die_id.clone(),
                 color: d.color,
+                is_used: player.tactic_state.mana_steal_used_this_turn.then_some(true),
             }
         }),
 
@@ -538,16 +539,57 @@ fn to_client_combat(
     state: &GameState,
     current_player_id: &PlayerId,
 ) -> ClientCombatState {
+    let active_player = state
+        .players
+        .iter()
+        .find(|player| player.id == *current_player_id);
+
     let declared_attack_armor_needed =
         combat.declared_attack_targets.as_ref().and_then(|targets| {
             let attack_type = combat.declared_attack_type?;
-            let player = state
-                .players
-                .iter()
-                .find(|player| player.id == *current_player_id)?;
+            let player = active_player?;
             crate::combat_resolution::evaluate_attack(state, player, targets, attack_type)
                 .map(|evaluation| evaluation.result.total_armor)
         });
+
+    let pending_damage_enemy_id = if combat.phase == CombatPhase::AssignDamage {
+        crate::combat_resolution::unassigned_attacks(
+            combat,
+            current_player_id,
+            &state.active_modifiers,
+        )
+        .next()
+        .and_then(|(enemy_index, _, _)| combat.enemies.get(enemy_index))
+        .map(|enemy| enemy.instance_id.clone())
+    } else {
+        None
+    };
+
+    let eligible_attack_targets = match active_player.and_then(|p| p.pending.active.as_ref()) {
+        Some(ActivePending::SubsetSelection(ss)) => match &ss.kind {
+            SubsetSelectionKind::AttackTargets {
+                eligible_instance_ids,
+                ..
+            } => Some(eligible_instance_ids.clone()),
+            _ => None,
+        },
+        None if active_player.is_some() && combat.declared_attack_targets.is_none() => {
+            let attack_type = match combat.phase {
+                CombatPhase::RangedSiege => Some(CombatType::Siege),
+                CombatPhase::Attack => Some(CombatType::Melee),
+                _ => None,
+            };
+            attack_type.map(|at| {
+                crate::legal_actions::combat::eligible_attack_targets(
+                    combat,
+                    at,
+                    &state.active_modifiers,
+                    Some(current_player_id.as_str()),
+                )
+            })
+        }
+        _ => None,
+    };
 
     ClientCombatState {
         phase: combat.phase,
@@ -563,6 +605,8 @@ fn to_client_combat(
         declared_attack_targets: combat.declared_attack_targets.clone(),
         declared_attack_type: combat.declared_attack_type,
         declared_attack_armor_needed,
+        pending_damage_enemy_id,
+        eligible_attack_targets,
     }
 }
 
@@ -597,6 +641,22 @@ fn hydrate_combat_enemy(
         })
         .unwrap_or(armor);
 
+    let effective_resistances = def.map(|d| {
+        d.resistances
+            .iter()
+            .copied()
+            .filter(|&resist| {
+                crate::combat_resolution::enemy_has_resistance(
+                    &state.active_modifiers,
+                    &enemy.instance_id,
+                    &enemy.enemy_id,
+                    resist,
+                    Some(acting_player_id),
+                )
+            })
+            .collect()
+    });
+
     ClientCombatEnemy {
         instance_id: enemy.instance_id.clone(),
         enemy_id: enemy.enemy_id.clone(),
@@ -611,6 +671,7 @@ fn hydrate_combat_enemy(
         resistances: def
             .map(|d| d.resistances.to_vec())
             .unwrap_or_default(),
+        effective_resistances,
         abilities: def.map(|d| d.abilities.to_vec()).unwrap_or_default(),
         attacks: def.and_then(|d| {
             d.attacks.map(|atks| {
@@ -1607,5 +1668,237 @@ mod tests {
         let enemies_p0 = &view_p0.combat.as_ref().unwrap().enemies;
         assert_eq!(enemies_p0[0].effective_armor, 1);
         assert_eq!(enemies_p0[1].effective_armor, 4);
+    }
+
+    #[test]
+    fn pending_damage_enemy_id_advances_between_two_unblocked_summons() {
+        use mk_data::enemies::{ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_WOLF_RIDERS};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::ids::{CombatInstanceId, EnemyId};
+        use mk_types::legal_action::LegalAction;
+
+        const SUMMON_A: &str = "summon_0";
+        const SUMMON_B: &str = "summon_1";
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let player_id = state.players[0].id.clone();
+
+        crate::combat::execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[crate::combat::CombatEnemyEntry::encounter_only(
+                format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1).into(),
+                true,
+            )],
+            false,
+            None,
+            crate::combat::EnterCombatOptions::default(),
+        )
+        .unwrap();
+
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+            combat.enemies[0].is_summoner_hidden = true;
+            let summoner_id = combat.enemies[0].instance_id.clone();
+            combat.enemies.push(CombatEnemy {
+                instance_id: CombatInstanceId::from(SUMMON_A),
+                enemy_id: EnemyId::from(ENEMY_PROWLERS),
+                is_blocked: false,
+                is_defeated: false,
+                damage_assigned: false,
+                is_required_for_conquest: false,
+                summoned_by_instance_id: Some(summoner_id.clone()),
+                is_summoner_hidden: false,
+                attacks_blocked: vec![false],
+                attacks_damage_assigned: vec![false],
+                attacks_cancelled: vec![false],
+                origin: CombatEnemyOrigin::default(),
+            });
+            combat.enemies.push(CombatEnemy {
+                instance_id: CombatInstanceId::from(SUMMON_B),
+                enemy_id: EnemyId::from(ENEMY_WOLF_RIDERS),
+                is_blocked: false,
+                is_defeated: false,
+                damage_assigned: false,
+                is_required_for_conquest: false,
+                summoned_by_instance_id: Some(summoner_id),
+                is_summoner_hidden: false,
+                attacks_blocked: vec![false],
+                attacks_damage_assigned: vec![false],
+                attacks_cancelled: vec![false],
+                origin: CombatEnemyOrigin::default(),
+            });
+        }
+
+        let before_first = to_client_state(&state, &player_id);
+        assert_eq!(
+            before_first.combat.as_ref().unwrap().pending_damage_enemy_id,
+            Some(CombatInstanceId::from(SUMMON_A)),
+        );
+
+        let mut undo = crate::undo::UndoStack::new();
+        let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let assign_first = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::AssignDamageToHero { .. }))
+            .cloned()
+            .expect("expected hero damage assignment for first summon");
+        crate::action_pipeline::apply_legal_action(&mut state, &mut undo, 0, &assign_first, legal.epoch)
+            .unwrap();
+
+        let after_first = to_client_state(&state, &player_id);
+        assert_eq!(
+            after_first.combat.as_ref().unwrap().pending_damage_enemy_id,
+            Some(CombatInstanceId::from(SUMMON_B)),
+        );
+    }
+
+    #[test]
+    fn eligible_attack_targets_and_effective_resistances_reflect_expose_modifiers() {
+        use mk_data::cards::CARD_EXPOSE;
+        use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_IRONCLADS, ENEMY_PROWLERS};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::ids::{CombatInstanceId, ModifierId};
+        use mk_types::legal_action::LegalAction;
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+
+        const ENEMY_0: &str = "enemy_0";
+        const ENEMY_1: &str = "enemy_1";
+        const ENEMY_2: &str = "enemy_2";
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let player_id = state.players[0].id.clone();
+
+        // Fortified site: Diggers (Fortified) starts doubly fortified, Prowlers & Ironclads singly fortified.
+        crate::combat::execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[
+                crate::combat::CombatEnemyEntry::encounter_only(
+                    format_enemy_token_id(ENEMY_DIGGERS, 1).into(),
+                    true,
+                ),
+                crate::combat::CombatEnemyEntry::encounter_only(
+                    format_enemy_token_id(ENEMY_PROWLERS, 1).into(),
+                    true,
+                ),
+                crate::combat::CombatEnemyEntry::encounter_only(
+                    format_enemy_token_id(ENEMY_IRONCLADS, 1).into(),
+                    true,
+                ),
+            ],
+            true,
+            None,
+            crate::combat::EnterCombatOptions::default(),
+        )
+        .unwrap();
+
+        // Expose removes enemy_0's Fortified ability and removes enemy_2's Physical resistance.
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("mod_expose_fort"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_EXPOSE),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: ENEMY_0.to_string(),
+            },
+            effect: ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Fortified),
+                ignore_arcane_immunity: false,
+            },
+            created_at_round: state.round,
+            created_by_player_id: player_id.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("mod_expose_res"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_EXPOSE),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: ENEMY_2.to_string(),
+            },
+            effect: ModifierEffect::RemoveResistances,
+            created_at_round: state.round,
+            created_by_player_id: player_id.clone(),
+        });
+
+        let view = to_client_state(&state, &player_id);
+        let combat_view = view.combat.as_ref().unwrap();
+        assert_eq!(
+            combat_view.eligible_attack_targets,
+            Some(vec![
+                CombatInstanceId::from(ENEMY_0),
+                CombatInstanceId::from(ENEMY_1),
+                CombatInstanceId::from(ENEMY_2),
+            ]),
+        );
+        // Ironclads retains printed Physical resistance while effective_resistances is empty.
+        assert_eq!(combat_view.enemies[2].resistances, vec![ResistanceElement::Physical]);
+        assert_eq!(combat_view.enemies[2].effective_resistances, Some(vec![]));
+
+        // Selecting index 1 (enemy_1) and confirming must declare enemy_1, not enemy_0.
+        let mut undo = crate::undo::UndoStack::new();
+        let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SubsetSelect { index: 1 },
+            legal.epoch,
+        )
+        .unwrap();
+        let legal_confirm = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SubsetConfirm,
+            legal_confirm.epoch,
+        )
+        .unwrap();
+        assert_eq!(
+            state.combat.as_ref().unwrap().declared_attack_targets,
+            Some(vec![CombatInstanceId::from(ENEMY_1)]),
+        );
+    }
+
+    #[test]
+    fn stolen_mana_die_marks_is_used_after_spending() {
+        use mk_types::ids::SourceDieId;
+
+        const DIE_ID: &str = "die_stolen_red";
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let player_id = state.players[0].id.clone();
+
+        state.source.dice.push(SourceDie {
+            id: SourceDieId::from(DIE_ID),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: Some(player_id.clone()),
+        });
+        state.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
+            die_id: SourceDieId::from(DIE_ID),
+            color: ManaColor::Red,
+        });
+
+        let before = to_client_state(&state, &player_id);
+        let die_before = before.players[0].stolen_mana_die.as_ref().unwrap();
+        assert_eq!(die_before.is_used, None);
+
+        assert!(crate::mana::spend_source_die(&mut state, 0, DIE_ID, false));
+        let after = to_client_state(&state, &player_id);
+        let die_after = after.players[0].stolen_mana_die.as_ref().unwrap();
+        assert_eq!(die_after.is_used, Some(true));
     }
 }

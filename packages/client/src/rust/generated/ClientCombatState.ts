@@ -19,4 +19,12 @@ declaredAttackType: CombatType | null,
 /**
  * Total armor the player needs to overcome for the declared targets.
  */
-declaredAttackArmorNeeded: number | null, };
+declaredAttackArmorNeeded: number | null, 
+/**
+ * Instance ID of the enemy whose unassigned attack is next to assign in AssignDamage.
+ */
+pendingDamageEnemyId?: CombatInstanceId, 
+/**
+ * Ordered eligible enemy instance IDs matching `SubsetSelect { index }` during RangedSiege/Attack.
+ */
+eligibleAttackTargets?: Array<CombatInstanceId>, };

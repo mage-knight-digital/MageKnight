@@ -1,104 +1,42 @@
-import { useCallback } from "react";
+/**
+ * PlunderDecisionOverlay - you start your turn in a village and may plunder it.
+ */
+
 import { useGame } from "../../hooks/useGame";
 import { findAction } from "../../rust/legalActionUtils";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
+import type { LegalAction } from "../../rust/types";
+import { ChoicePlates } from "../ChoicePlates";
+import { TableQuestion } from "../TableQuestion";
+
+const ACTION_PLUNDER = "PlunderSite";
+const ACTION_DECLINE = "DeclinePlunder";
 
 export function PlunderDecisionOverlay() {
   const { legalActions, sendAction } = useGame();
 
-  const plunderAction = findAction(legalActions, "PlunderSite");
-  const declineAction = findAction(legalActions, "DeclinePlunder");
-  const isActive = plunderAction != null || declineAction != null;
-
-  useRegisterOverlay(isActive);
-
-  const handlePlunder = useCallback(() => {
-    if (plunderAction) sendAction(plunderAction);
-  }, [sendAction, plunderAction]);
-
-  const handleDecline = useCallback(() => {
-    if (declineAction) sendAction(declineAction);
-  }, [sendAction, declineAction]);
-
-  if (!isActive) return null;
+  const answers: readonly { id: string; text: string; detail?: string; action: LegalAction | undefined }[] = [
+    {
+      id: ACTION_PLUNDER,
+      text: "Plunder it",
+      detail: "Draw two cards and lose 1 reputation.",
+      action: findAction(legalActions, ACTION_PLUNDER),
+    },
+    { id: ACTION_DECLINE, text: "Leave it in peace", action: findAction(legalActions, ACTION_DECLINE) },
+  ];
+  const plates = answers.filter(({ action }) => action !== undefined);
+  if (plates.length === 0) return null;
 
   return (
-    <div className="overlay">
-      <div className="overlay__content choice-selection">
-        <h2 className="choice-selection__title">Plunder Site</h2>
-        <p style={{ color: "#999", marginBottom: "1rem", textAlign: "center" }}>
-          Plundering draws two cards and costs 1 reputation. The village remains
-          usable for recruiting and healing.
-        </p>
-        <div
-          className="choice-selection__options"
-          style={{
-            display: "flex",
-            gap: "1rem",
-            justifyContent: "center",
-            flexWrap: "wrap",
-          }}
-        >
-          {plunderAction && (
-            <button
-              className="choice-selection__option"
-              onClick={handlePlunder}
-              type="button"
-              style={{
-                padding: "1.5rem 2rem",
-                borderRadius: "8px",
-                background: "#8b1a1a",
-                color: "#fff",
-                fontWeight: 700,
-                fontSize: "1rem",
-                border: "3px solid transparent",
-                cursor: "pointer",
-                transition: "all 0.2s ease",
-                minWidth: "8rem",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.border = "3px solid #fff";
-                e.currentTarget.style.transform = "scale(1.05)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.border = "3px solid transparent";
-                e.currentTarget.style.transform = "scale(1)";
-              }}
-            >
-              Plunder
-            </button>
-          )}
-          {declineAction && (
-            <button
-              className="choice-selection__option"
-              onClick={handleDecline}
-              type="button"
-              style={{
-                padding: "1.5rem 2rem",
-                borderRadius: "8px",
-                background: "#555",
-                color: "#fff",
-                fontWeight: 700,
-                fontSize: "1rem",
-                border: "3px solid transparent",
-                cursor: "pointer",
-                transition: "all 0.2s ease",
-                minWidth: "8rem",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.border = "3px solid #fff";
-                e.currentTarget.style.transform = "scale(1.05)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.border = "3px solid transparent";
-                e.currentTarget.style.transform = "scale(1)";
-              }}
-            >
-              Decline
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+    <TableQuestion>
+      <ChoicePlates
+        question="Plunder this village?"
+        note="You can still recruit and heal here afterwards."
+        plates={plates}
+        onSelect={(id) => {
+          const action = answers.find((answer) => answer.id === id)?.action;
+          if (action) sendAction(action);
+        }}
+      />
+    </TableQuestion>
   );
 }

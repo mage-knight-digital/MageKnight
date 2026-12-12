@@ -8,7 +8,6 @@ import {
 } from "@mage-knight/shared";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { GameView } from "../src/components/GameView";
-import { CardMenuPositionProvider } from "../src/context/CardMenuPositionContext";
 import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { CinematicProvider } from "../src/contexts/CinematicContext";
@@ -83,7 +82,9 @@ describe("cooperative assault controls in the live game view", () => {
             value={createMockGameContext(
               { ...state, viewerPlayerId: viewer },
               legalActions,
-              (action) => dispatched.push(action),
+              (action) => {
+                dispatched.push(action);
+              },
               { myPlayerId: viewer, epoch: 1 }
             )}
           >
@@ -93,11 +94,9 @@ describe("cooperative assault controls in the live game view", () => {
                   <OverlayProvider>
                     <DebugDisplayProvider>
                       <PixiAppProvider>
-                        <CardMenuPositionProvider>
-                          <CardInteractionProvider>
-                            <GameView />
-                          </CardInteractionProvider>
-                        </CardMenuPositionProvider>
+                        <CardInteractionProvider>
+                          <GameView />
+                        </CardInteractionProvider>
                       </PixiAppProvider>
                     </DebugDisplayProvider>
                   </OverlayProvider>
@@ -116,6 +115,9 @@ describe("cooperative assault controls in the live game view", () => {
 
     try {
       await renderGameView(baseState, PROPOSER, [PROPOSE, "EndTurn"]);
+      const turnPlate = harness.host.querySelector('[aria-label="Your turn"]');
+      expect(turnPlate).not.toBeNull();
+      expect(turnPlate!.querySelector('[data-testid="coop-propose-open-btn"]')).not.toBeNull();
       await click("coop-propose-open-btn");
       await click("coop-propose-submit-btn");
 

@@ -1,7 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { extractTrainingOptions } from "../../rust/legalActionUtils";
 import {
   PENDING_KIND_TRAINING,
@@ -36,8 +35,6 @@ export function TrainingDecision() {
     [player, legalActions]
   );
 
-  useRegisterOverlay(model.isActive);
-
   const handleDispatch = useCallback(
     (action: LegalAction, actionEpoch: number) => {
       sendAction(action, actionEpoch);
@@ -50,7 +47,6 @@ export function TrainingDecision() {
       model={model}
       epoch={epoch}
       testIdPrefix="training"
-      accentColor="#2e5a4b"
       onDispatch={handleDispatch}
     />
   );

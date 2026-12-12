@@ -18,6 +18,7 @@ import type { LegalAction } from "./generated";
 export type {
   AchievementCategory,
   CardId,
+  ClientCombatAccumulator,
   ClientCombatEnemy,
   ClientCombatState,
   ClientCooperativeAssaultProposal,
@@ -35,6 +36,7 @@ export type {
   ClientTilePlacement,
   ClientTileSlot,
   CreateGameRequest,
+  ElementalValues,
   FinalScoreResult,
   GameEvent,
   Hero,

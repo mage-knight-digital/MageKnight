@@ -1,19 +1,19 @@
 import { describe, expect, it } from "bun:test";
+import { act } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_BLOCK,
+  ELEMENT_FIRE,
   HERO_ARYTHEA,
   UNIT_STATE_READY,
   UNIT_THUGS,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
-import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
-import { GameIntroProvider } from "../src/contexts/GameIntroContext";
+import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
-import {
-  CombatOverlay,
-  shouldOpenDamageAssignmentPanel,
-} from "../src/components/Combat/CombatOverlay";
+import { CombatOverlay, shouldOpenDamageAssignmentPanel } from "../src/components/Combat/CombatOverlay";
 import { DamageAssignmentPanel } from "../src/components/Combat/DamageAssignmentPanel";
+import { CombatMoves } from "../src/components/TurnActions/CombatMoves";
 import type { ClientCombatState, LegalAction } from "../src/rust/types";
 import {
   createMinimalPlayer,
@@ -116,26 +116,25 @@ describe("Thugs damage payment combat UI", () => {
       unitActions: { unitInstanceId: string; action: LegalAction }[],
       thugsPaymentActions: { unitInstanceId: string; action: LegalAction }[],
     ) => (
-      <GameContext.Provider
-        value={createMockGameContext(state, [], (action) => {
-          sentActions.push(action);
-        })}
-      >
-        <DamageAssignmentPanel
-          enemyIndex={0}
-          attackIndex={0}
-          enemyName="Ironclads"
-          heroAction={heroAction}
-          unitActions={unitActions}
-          thugsPaymentActions={thugsPaymentActions}
-          onPayThugsInfluence={(action) => paymentCalls.push(action)}
-          onSendAction={(action) => assignCalls.push(action)}
-          onCancel={() => {
-            cancelCalls += 1;
-          }}
-          combat={combat}
-        />
-      </GameContext.Provider>
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(state, [], (action) => {
+            sentActions.push(action);
+          })}
+        >
+          <DamageAssignmentPanel
+            enemyName="Ironclads"
+            heroAction={heroAction}
+            unitActions={unitActions}
+            thugsPaymentActions={thugsPaymentActions}
+            onPayThugsInfluence={(action) => paymentCalls.push(action)}
+            onSendAction={(action) => assignCalls.push(action)}
+            onCancel={() => {
+              cancelCalls += 1;
+            }}
+          />
+        </GameContext.Provider>
+      </OverlayProvider>
     );
 
     const dom = mountInDom(
@@ -171,7 +170,7 @@ describe("Thugs damage payment combat UI", () => {
     }
   });
 
-  it("renders PayThugsDamageInfluence dock button in CombatOverlay during AssignDamage", () => {
+  it("offers PayThugsDamageInfluence on the turn plate during AssignDamage", () => {
     const sentActions: LegalAction[] = [];
     const combat = createCombatState();
     const state = createThugsCombatState(combat);
@@ -184,24 +183,132 @@ describe("Thugs damage payment combat UI", () => {
     ];
 
     const dom = mountInDom(
-      <AnimationDispatcherProvider>
-        <GameIntroProvider>
-          <PixiAppProvider>
-            <GameContext.Provider
-              value={createMockGameContext(state, legalActions, (action) => {
-                sentActions.push(action);
-              })}
-            >
-              <CombatOverlay combat={combat} />
-            </GameContext.Provider>
-          </PixiAppProvider>
-        </GameIntroProvider>
-      </AnimationDispatcherProvider>,
+      <GameContext.Provider
+        value={createMockGameContext(state, legalActions, (action) => {
+          sentActions.push(action);
+        })}
+      >
+        <CombatMoves />
+      </GameContext.Provider>,
     );
     try {
       expect(dom.queryButton("dock-pay-thugs-unit_thug_0")).not.toBeNull();
       dom.clickButton("dock-pay-thugs-unit_thug_0");
       expect(sentActions).toEqual([payThugsAction]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("opens DamageAssignmentPanel from CombatOverlay without prematurely assigning hero damage and clears it on phase change", () => {
+    const sentActions: LegalAction[] = [];
+    const combat = createCombatState();
+    const heroAction: LegalAction = { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } };
+    const payThugsAction: LegalAction = {
+      PayThugsDamageInfluence: { unit_instance_id: "unit_thug_0" },
+    };
+
+    const renderOverlay = (currentCombat: ClientCombatState, actions: LegalAction[]) => (
+      <OverlayProvider>
+        <PixiAppProvider>
+          <GameContext.Provider
+            value={createMockGameContext(createThugsCombatState(currentCombat), actions, (action) => {
+              sentActions.push(action);
+            })}
+          >
+            <CombatOverlay combat={currentCombat} />
+          </GameContext.Provider>
+        </PixiAppProvider>
+      </OverlayProvider>
+    );
+
+    const dom = mountInDom(renderOverlay(combat, [heroAction, payThugsAction]));
+    try {
+      expect(dom.queryButton("pay-thugs-unit_thug_0") === null).toBe(true);
+      dom.clickText("button", "Take the damage: Ironclads");
+
+      // Panel opens with combat-wide Thugs wording and hero damage was NOT dispatched yet
+      expect(sentActions).toEqual([]);
+      const thugsBtn = dom.queryButton("pay-thugs-unit_thug_0");
+      expect(thugsBtn !== null).toBe(true);
+      expect(thugsBtn?.textContent).toContain("can take damage this combat");
+
+      // Undo restores Block phase -> clears damageQuestion; returning to AssignDamage must NOT auto-reopen it
+      dom.render(renderOverlay({ ...combat, phase: COMBAT_PHASE_BLOCK }, []));
+      expect(dom.queryButton("pay-thugs-unit_thug_0") === null).toBe(true);
+
+      dom.render(renderOverlay(combat, [heroAction, payThugsAction]));
+      expect(dom.queryButton("pay-thugs-unit_thug_0") === null).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders neutral damage assignment when two unblocked summons lack pendingDamageEnemyId", () => {
+    const sentActions: LegalAction[] = [];
+    const base = createCombatState();
+    const summonA = { ...base.enemies[0]!, instanceId: "summon_0", name: "Prowlers" };
+    const summonB = { ...base.enemies[0]!, instanceId: "summon_1", name: "Wolf Riders" };
+    const combat: ClientCombatState = { ...base, enemies: [summonA, summonB] };
+    const heroAction: LegalAction = { AssignDamageToHero: { enemy_index: 2, attack_index: 0 } };
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <PixiAppProvider>
+          <GameContext.Provider
+            value={createMockGameContext(createThugsCombatState(combat), [heroAction], (action) => {
+              sentActions.push(action);
+            })}
+          >
+            <CombatOverlay combat={combat} />
+          </GameContext.Provider>
+        </PixiAppProvider>
+      </OverlayProvider>,
+    );
+    try {
+      // Must show neutral prompt (no wrong enemy name) and allow taking the damage
+      const panel = dom.happyWindow.document.body.querySelector('[data-testid="damage-assignment-panel"]');
+      expect(panel !== null).toBe(true);
+      expect(panel?.textContent).toContain("Who takes the damage?");
+      expect(panel?.textContent).not.toContain("from Prowlers");
+      dom.clickButton("damage-take-all-btn");
+      expect(sentActions).toEqual([heroAction]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders and dispatches phaseMove and fire ApplyBlockBoost from CombatMoves with epoch", () => {
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const combat: ClientCombatState = { ...createCombatState(), phase: COMBAT_PHASE_BLOCK };
+    const state = createThugsCombatState(combat);
+    const boostFire: LegalAction = { ApplyBlockBoost: { element: ELEMENT_FIRE } };
+    const endPhase: LegalAction = "EndCombatPhase";
+
+    const dom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(
+          state,
+          [boostFire, endPhase],
+          (action, epoch) => {
+            sent.push({ action, epoch });
+          },
+          { epoch: 9 },
+        )}
+      >
+        <CombatMoves phaseMove={{ label: "End combat", action: endPhase }} />
+      </GameContext.Provider>,
+    );
+    try {
+      const buttons = dom.queryAll("button");
+      const boostBtn = buttons.find((b) => b.textContent?.includes("Add your bonus to fire block"));
+      expect(boostBtn !== undefined).toBe(true);
+      act(() => boostBtn?.click());
+      dom.clickText("button", "End combat");
+      expect(sent).toEqual([
+        { action: boostFire, epoch: 9 },
+        { action: endPhase, epoch: 9 },
+      ]);
     } finally {
       dom.unmount();
     }

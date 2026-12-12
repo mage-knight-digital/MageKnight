@@ -1,0 +1,87 @@
+import {
+  COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
+  COMBAT_PHASE_RANGED_SIEGE,
+  type CombatPhase,
+} from "@mage-knight/shared";
+import {
+  TableGlyph,
+  TABLE_GLYPH_ATTACK,
+  TABLE_GLYPH_BLOCK,
+  TABLE_GLYPH_RANGED,
+  TABLE_GLYPH_WOUND,
+  type TableGlyphName,
+} from "../TableGlyph";
+import "./CombatPhaseTrack.css";
+
+interface PhaseStep {
+  readonly phase: CombatPhase;
+  readonly name: string;
+  readonly glyph: TableGlyphName;
+  readonly instruction: string;
+}
+
+const PHASE_STEPS: readonly PhaseStep[] = [
+  {
+    phase: COMBAT_PHASE_RANGED_SIEGE,
+    name: "Ranged and siege",
+    glyph: TABLE_GLYPH_RANGED,
+    instruction: "Strike before they reach you. Siege gets past one fortification; double fortification stops both.",
+  },
+  {
+    phase: COMBAT_PHASE_BLOCK,
+    name: "Block",
+    glyph: TABLE_GLYPH_BLOCK,
+    instruction: "Match an attack in full to stop it. Falling short does nothing.",
+  },
+  {
+    phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+    name: "Take damage",
+    glyph: TABLE_GLYPH_WOUND,
+    instruction: "Every attack you didn't block lands on you or your units.",
+  },
+  {
+    phase: COMBAT_PHASE_ATTACK,
+    name: "Attack",
+    glyph: TABLE_GLYPH_ATTACK,
+    instruction: "Match an enemy's armor to defeat it.",
+  },
+];
+
+const FIGHT_WON = "No enemy is left standing.";
+
+interface CombatPhaseTrackProps {
+  readonly phase: CombatPhase;
+  /** Every enemy is defeated, so all that's left is to leave the field. */
+  readonly isWon?: boolean;
+}
+
+/** The four steps of a fight, along the top edge of the table, and what to do in this one. */
+export function CombatPhaseTrack({ phase, isWon = false }: CombatPhaseTrackProps) {
+  const currentIndex = PHASE_STEPS.findIndex((step) => step.phase === phase);
+
+  return (
+    <section className="phase-track" aria-label="Combat phase">
+      <ol className="phase-track__steps">
+        {PHASE_STEPS.map((step, index) => {
+          const isCurrent = index === currentIndex;
+          const state = isCurrent ? "now" : index < currentIndex ? "done" : "next";
+          return (
+            <li
+              key={step.phase}
+              className={`phase-track__step phase-track__step--${state}`}
+              aria-current={isCurrent ? "step" : undefined}
+            >
+              <span className="phase-track__hex"><TableGlyph name={step.glyph} /></span>
+              {step.name}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="phase-track__instruction" aria-live="polite">
+        {isWon ? FIGHT_WON : PHASE_STEPS[currentIndex]?.instruction}
+      </p>
+    </section>
+  );
+}

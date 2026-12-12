@@ -183,6 +183,10 @@ pub struct ClientCombatAccumulator {
 pub struct ClientStolenDie {
     pub die_id: SourceDieId,
     pub color: ManaColor,
+    /// True after the player has already spent their Mana Steal die this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub is_used: Option<bool>,
 }
 
 /// Client-visible unit info.
@@ -361,6 +365,14 @@ pub struct ClientCombatState {
     pub declared_attack_type: Option<CombatType>,
     /// Total armor the player needs to overcome for the declared targets.
     pub declared_attack_armor_needed: Option<u32>,
+    /// Instance ID of the enemy whose unassigned attack is next to assign in AssignDamage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pending_damage_enemy_id: Option<CombatInstanceId>,
+    /// Ordered eligible enemy instance IDs matching `SubsetSelect { index }` during RangedSiege/Attack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub eligible_attack_targets: Option<Vec<CombatInstanceId>>,
 }
 
 /// Combat enemy with hydrated definition fields.
@@ -382,6 +394,10 @@ pub struct ClientCombatEnemy {
     pub effective_armor: u32,
     pub fame: u32,
     pub resistances: Vec<ResistanceElement>,
+    /// Effective resistances after active resistance-removal modifiers (e.g. Expose, Know Your Prey).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub effective_resistances: Option<Vec<ResistanceElement>>,
     pub abilities: Vec<EnemyAbilityType>,
     /// Multi-attack info (None for single-attack enemies).
     pub attacks: Option<Vec<ClientEnemyAttack>>,

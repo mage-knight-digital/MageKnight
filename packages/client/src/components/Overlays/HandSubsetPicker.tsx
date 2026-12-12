@@ -1,0 +1,59 @@
+/**
+ * HandSubsetPicker - pick cards from your hand, up to a limit, to swap for
+ * others. The engine keeps track of what has been picked.
+ */
+
+import { formatEntityName } from "@mage-knight/shared";
+import { useGame } from "../../hooks/useGame";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { extractSubsetSelectOptions, findAction } from "../../rust/legalActionUtils";
+import { PIECE_CARD, PiecePicker } from "../PiecePicker";
+
+const ACTION_CONFIRM = "SubsetConfirm";
+
+interface HandSubsetPickerProps {
+  readonly pendingKind: string;
+  readonly question: string;
+  readonly note: string;
+}
+
+function describeSwap(count: number): string {
+  if (count === 0) return "Keep this hand";
+  return `Swap ${count} ${count === 1 ? "card" : "cards"}`;
+}
+
+export function HandSubsetPicker({ pendingKind, question, note }: HandSubsetPickerProps) {
+  const { legalActions, sendAction } = useGame();
+  const player = useMyPlayer();
+
+  if (player?.pending?.kind !== pendingKind || legalActions.length === 0) return null;
+
+  const hand = Array.isArray(player.hand) ? player.hand : [];
+  const picked = new Set(player.pending.selected ?? []);
+  const options = new Map(extractSubsetSelectOptions(legalActions).map((option) => [option.index, option.action]));
+  const confirmAction = findAction(legalActions, ACTION_CONFIRM);
+
+  return (
+    <PiecePicker
+      question={question}
+      note={hand.length > 0 ? note : "Your hand is empty."}
+      groups={[{
+        id: pendingKind,
+        pieces: hand.map((cardId, index) => {
+          const action = options.get(index);
+          const name = formatEntityName(cardId);
+          return {
+            id: `${cardId}-${index}`,
+            kind: PIECE_CARD,
+            artId: cardId,
+            name,
+            caption: name,
+            isPicked: picked.has(index),
+            onPick: action ? () => sendAction(action) : undefined,
+          };
+        }),
+      }]}
+      confirm={confirmAction && { label: describeSwap(picked.size), onClick: () => sendAction(confirmAction) }}
+    />
+  );
+}

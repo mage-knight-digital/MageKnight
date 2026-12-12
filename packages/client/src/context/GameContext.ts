@@ -26,7 +26,7 @@ export interface ActionLogEntry {
 export interface GameContextValue {
   state: ClientGameState | null;
   events: readonly RustEvent[];
-  sendAction: (action: LegalAction, actionEpoch?: number) => void;
+  sendAction: (action: LegalAction, actionEpoch?: number) => boolean | void;
   myPlayerId: string;
   /** Debug action/event log */
   actionLog: ActionLogEntry[];

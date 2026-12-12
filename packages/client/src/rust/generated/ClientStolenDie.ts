@@ -5,4 +5,8 @@ import type { SourceDieId } from "./SourceDieId";
 /**
  * Stolen mana die info.
  */
-export type ClientStolenDie = { dieId: SourceDieId, color: ManaColor, };
+export type ClientStolenDie = { dieId: SourceDieId, color: ManaColor, 
+/**
+ * True after the player has already spent their Mana Steal die this turn.
+ */
+isUsed?: boolean, };

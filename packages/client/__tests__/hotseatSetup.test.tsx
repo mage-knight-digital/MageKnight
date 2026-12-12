@@ -85,7 +85,7 @@ describe("hotseat setup", () => {
 
   it("renders the hotseat pass screen for the next active player", () => {
     const html = renderToStaticMarkup(
-      <HotseatPassScreen playerId="player_1" hero="tovak" onContinue={() => {}} />
+      <HotseatPassScreen hero="tovak" onContinue={() => {}} />
     );
 
     expect(html).toContain("Pass to Tovak");
