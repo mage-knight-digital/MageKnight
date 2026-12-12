@@ -1,13 +1,23 @@
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+  HERO_ARYTHEA,
+  HERO_GOLDYX,
+  HERO_TOVAK,
+  SCENARIO_FULL_CONQUEST_2P,
+  SCENARIO_FULL_CONQUEST_3P,
+} from "@mage-knight/shared";
 import { mountInDom, setClipboardMock } from "./helpers/domTestHarness";
+import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 import {
   ERR_GAME_ALREADY_STARTED,
   ERR_GAME_FULL,
   ERR_GAME_NOT_FOUND,
+  ERR_HERO_ALREADY_TAKEN,
   ERR_HERO_NOT_AVAILABLE,
   LOBBY_STATUS_LOBBY,
+  LOBBY_STATUS_STARTED,
   OnlineRoomApiError,
   buildGamePath,
   buildShareableGameUrl,
@@ -20,8 +30,11 @@ import {
   loadOnlineSession,
   parseGameCodeInput,
   saveOnlineSession,
+  type ConnectionStatus,
+  type LobbySlot,
   type LobbyState,
 } from "../src/rust";
+import { SERVER_MSG_LOBBY_UPDATE } from "../src/rust/types";
 import {
   JoinGame,
   LobbyScreen,
@@ -111,11 +124,11 @@ describe("online session storage", () => {
 describe("online room HTTP API", () => {
   const sampleLobby: LobbyState = {
     gameId: "ABC123",
-    scenarioId: "full_conquest_2p",
+    scenarioId: SCENARIO_FULL_CONQUEST_2P,
     playerCount: 2,
     status: LOBBY_STATUS_LOBBY,
     slots: [
-      { playerId: "player_0", heroId: "arythea", ready: true },
+      { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
       { playerId: null, heroId: null, ready: false },
     ],
   };
@@ -154,7 +167,7 @@ describe("online room HTTP API", () => {
             lobby: {
               ...sampleLobby,
               slots: [
-                { playerId: "player_0", heroId: "arythea", ready: true },
+                { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
                 { playerId: "player_1", heroId: null, ready: false },
               ],
             },
@@ -167,7 +180,7 @@ describe("online room HTTP API", () => {
 
     const created = await createOnlineRoom(
       "ws://localhost:3030/ws",
-      { playerCount: 2, scenarioId: "full_conquest_2p", heroId: "arythea" },
+      { playerCount: 2, scenarioId: SCENARIO_FULL_CONQUEST_2P, heroId: HERO_ARYTHEA },
       mockFetch
     );
     expect(created.gameId).toBe("ABC123");
@@ -255,19 +268,19 @@ describe("online setup & lobby UI rendering", () => {
       />
     );
 
-    expect(html).toContain("Join Online Game");
-    expect(html).toContain("Room Code or Invite Link");
-    expect(html).toContain("Find Game");
+    expect(html).toContain("Join Game");
+    expect(html).toContain("Room code or invite link");
+    expect(html).toContain("Find room");
   });
 
   it("renders JoinGame hero picker with taken hero disabled", () => {
     const lobby: LobbyState = {
       gameId: "ABC123",
-      scenarioId: "full_conquest_2p",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
       playerCount: 2,
       status: LOBBY_STATUS_LOBBY,
       slots: [
-        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
         { playerId: null, heroId: null, ready: false },
       ],
     };
@@ -283,18 +296,169 @@ describe("online setup & lobby UI rendering", () => {
 
     expect(html).toContain("ABC123");
     expect(html).toContain("Arythea");
-    expect(html).toContain("P1");
-    expect(html).toContain("is-disabled");
+    expect(html).toContain("Player 1");
+    expect(html).toContain("Player 2 (you)");
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(1);
+  });
+
+  describe("picking a hero to join with", () => {
+    const lobbyWith = (hostHero: LobbySlot["heroId"]): LobbyState => ({
+      gameId: "ABC123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: hostHero, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    });
+    function mountJoin(hostHero: LobbySlot["heroId"]) {
+      const dom = mountInDom(
+        <JoinGame
+          serverUrl="ws://localhost:3030/ws"
+          initialLobby={lobbyWith(hostHero)}
+          onJoined={() => {}}
+          onBackToMenu={() => {}}
+        />
+      );
+      const button = (label: string) =>
+        dom.queryAll("button").find((b) => b.textContent?.startsWith(label)) as HTMLButtonElement;
+      const mySeat = () => dom.query('.setup-party__seats [aria-current="true"]')?.textContent;
+      return { dom, button, mySeat };
+    }
+
+    it("only lets a free hero join", () => {
+      const { dom, button, mySeat } = mountJoin(HERO_ARYTHEA);
+      try {
+        act(() => button("Arythea").click());
+        expect(button("Join game").disabled).toBe(true);
+        expect(mySeat()).toContain("Choosing a hero");
+
+        act(() => button("Goldyx").click());
+        expect(button("Join game").disabled).toBe(false);
+        expect(mySeat()).toContain("Goldyx");
+      } finally {
+        dom.unmount();
+      }
+    });
+
+    it("gives up a hero someone else took while joining failed", async () => {
+      const { dom, button, mySeat } = mountJoin(HERO_ARYTHEA);
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === "POST"
+          ? Response.json({ error: "Try again." }, { status: 503 })
+          : Response.json({ lobby: lobbyWith(HERO_GOLDYX) })) as typeof fetch;
+      try {
+        act(() => button("Goldyx").click());
+        await act(async () => {
+          button("Join game").click();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(mySeat()).toContain("Choosing a hero");
+        expect(button("Join game").disabled).toBe(true);
+        expect(dom.query('[role="alert"]')?.textContent).toBe(
+          formatOnlineError(ERR_HERO_ALREADY_TAKEN)
+        );
+      } finally {
+        globalThis.fetch = origFetch;
+        dom.unmount();
+      }
+    });
+
+    describe("while the room is watched for other players' picks", () => {
+      /** Stands in for the timer, the server and the request time limit. */
+      function watchRoom() {
+        const original = {
+          setInterval: globalThis.setInterval,
+          fetch: globalThis.fetch,
+          timeout: AbortSignal.timeout,
+        };
+        const ticks: Array<() => void> = [];
+        const requests: Array<(response: Response) => void> = [];
+        const timeLimits: AbortController[] = [];
+        globalThis.setInterval = ((tick: () => void) =>
+          ticks.push(tick)) as unknown as typeof setInterval;
+        AbortSignal.timeout = () => {
+          const limit = new AbortController();
+          timeLimits.push(limit);
+          return limit.signal;
+        };
+        globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((resolve, reject) => {
+            requests.push(resolve);
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          })) as unknown as typeof fetch;
+        const joining = mountJoin(HERO_ARYTHEA);
+        const settle = (change: () => void) =>
+          act(async () => {
+            change();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          });
+        return {
+          ...joining,
+          requests,
+          hostSeat: () => joining.dom.query(".setup-party__seats li")?.textContent,
+          tick: () => ticks[0]!(),
+          answer: (index: number, hostHero: LobbySlot["heroId"]) =>
+            settle(() => requests[index]!(Response.json({ lobby: lobbyWith(hostHero) }))),
+          runOutOfTime: (index: number) => settle(() => timeLimits[index]!.abort()),
+          stop: () => {
+            joining.dom.unmount();
+            globalThis.setInterval = original.setInterval;
+            globalThis.fetch = original.fetch;
+            AbortSignal.timeout = original.timeout;
+          },
+        };
+      }
+
+      it("waits for one answer before asking again, so none arrive out of order", async () => {
+        const { tick, answer, requests, hostSeat, button, mySeat, stop } = watchRoom();
+        try {
+          act(() => button("Goldyx").click());
+          tick();
+          tick();
+          expect(requests).toHaveLength(1);
+
+          await answer(0, HERO_TOVAK);
+          expect(hostSeat()).toContain("Tovak");
+          expect(mySeat()).toContain("Goldyx");
+
+          tick();
+          expect(requests).toHaveLength(2);
+          await answer(1, HERO_GOLDYX);
+          expect(hostSeat()).toContain("Goldyx");
+          expect(mySeat()).toContain("Choosing a hero");
+          expect(button("Join game").disabled).toBe(true);
+        } finally {
+          stop();
+        }
+      });
+
+      it("gives up on a request that hangs and asks again", async () => {
+        const { tick, answer, runOutOfTime, requests, hostSeat, stop } = watchRoom();
+        try {
+          tick();
+          await runOutOfTime(0);
+          tick();
+          expect(requests).toHaveLength(2);
+          await answer(1, HERO_TOVAK);
+          expect(hostSeat()).toContain("Tovak");
+        } finally {
+          stop();
+        }
+      });
+    });
   });
 
   it("renders LobbyScreen with all player slots, waiting count, and copy link button", () => {
     const lobby: LobbyState = {
       gameId: "K9M2PQ",
-      scenarioId: "full_conquest_3p",
+      scenarioId: SCENARIO_FULL_CONQUEST_3P,
       playerCount: 3,
       status: LOBBY_STATUS_LOBBY,
       slots: [
-        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
         { playerId: "player_1", heroId: null, ready: false },
         { playerId: null, heroId: null, ready: false },
       ],
@@ -312,24 +476,25 @@ describe("online setup & lobby UI rendering", () => {
     );
 
     expect(html).toContain("K9M2PQ");
-    expect(html).toContain("Waiting for 1 more player...");
-    expect(html).toContain("Copy Link");
+    expect(html).toContain("Waiting for one more player");
+    expect(html).toContain("Copy link");
     expect(html).toContain("/game/K9M2PQ");
     expect(html).toContain("Arythea");
     expect(html).toContain("Player 1");
     expect(html).toContain("Player 2");
     expect(html).toContain("Player 3");
-    expect(html).toContain("1 / 3 ready");
+    expect(html).toContain("Choosing a hero");
+    expect(html).toContain("Open seat");
   });
 
-  it("wires LobbyScreen Copy Link through writeToClipboard on success, failure, and reset timer", async () => {
+  it("wires LobbyScreen Copy link through writeToClipboard on success, failure, and reset timer", async () => {
     const lobby: LobbyState = {
       gameId: "K9M2PQ",
-      scenarioId: "full_conquest_3p",
+      scenarioId: SCENARIO_FULL_CONQUEST_3P,
       playerCount: 3,
       status: LOBBY_STATUS_LOBBY,
       slots: [
-        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
         { playerId: "player_1", heroId: null, ready: false },
         { playerId: null, heroId: null, ready: false },
       ],
@@ -354,20 +519,20 @@ describe("online setup & lobby UI rendering", () => {
     );
 
     try {
-      // Clipboard failure leaves button label at "Copy Link" without showing "Copied!"
+      // Clipboard failure leaves button label at "Copy link" without showing "Copied"
       setClipboardMock(dom.happyWindow, {
         writeText: async () => Promise.reject(new Error("denied")),
       });
       await act(async () => {
-        const copyBtn = dom.queryAll("button").find((b) => b.textContent?.trim() === "Copy Link");
+        const copyBtn = dom.queryAll("button").find((b) => b.textContent?.trim() === "Copy link");
         expect(copyBtn).toBeDefined();
         copyBtn?.click();
         await Promise.resolve();
       });
-      expect(dom.container.textContent).toContain("Copy Link");
-      expect(dom.container.textContent).not.toContain("Copied!");
+      expect(dom.container.textContent).toContain("Copy link");
+      expect(dom.container.textContent).not.toContain("Copied");
 
-      // Clipboard success copies share URL, updates label to "Copied!", and resets after timer
+      // Clipboard success copies share URL, updates label to "Copied", and resets after timer
       let copiedText = "";
       setClipboardMock(dom.happyWindow, {
         writeText: async (text: string) => {
@@ -375,23 +540,151 @@ describe("online setup & lobby UI rendering", () => {
         },
       });
       await act(async () => {
-        const copyBtn = dom.queryAll("button").find((b) => b.textContent?.trim() === "Copy Link");
+        const copyBtn = dom.queryAll("button").find((b) => b.textContent?.trim() === "Copy link");
         copyBtn?.click();
         await Promise.resolve();
       });
       expect(copiedText).toContain("/game/K9M2PQ");
-      expect(dom.container.textContent).toContain("Copied!");
+      expect(dom.container.textContent).toContain("Copied");
       expect(scheduledTimers).toHaveLength(1);
       expect(scheduledTimers[0]?.ms).toBe(2000);
 
       act(() => {
         scheduledTimers[0]?.fn();
       });
-      expect(dom.container.textContent).toContain("Copy Link");
-      expect(dom.container.textContent).not.toContain("Copied!");
+      expect(dom.container.textContent).toContain("Copy link");
+      expect(dom.container.textContent).not.toContain("Copied");
     } finally {
       globalThis.setTimeout = origSetTimeout;
       dom.unmount();
+    }
+  });
+
+  it("explains why a full or started room cannot be joined", () => {
+    const fullLobby: LobbyState = {
+      gameId: "ABC123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: "player_1", heroId: null, ready: false },
+      ],
+    };
+    const render = (lobby: LobbyState) =>
+      renderToStaticMarkup(
+        <JoinGame
+          serverUrl="ws://localhost:3030/ws"
+          initialLobby={lobby}
+          onJoined={() => {}}
+          onBackToMenu={() => {}}
+        />
+      );
+
+    expect(render(fullLobby)).toContain("Room Full");
+    expect(render({ ...fullLobby, status: LOBBY_STATUS_STARTED })).toContain("Game Started");
+  });
+
+  it("lets the local player switch to free heroes only, and only while connected", () => {
+    const lobby: LobbyState = {
+      gameId: "K9M2PQ",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: "player_1", heroId: HERO_TOVAK, ready: true },
+      ],
+    };
+    const picked: string[] = [];
+    const lobbyScreen = (connectionStatus: ConnectionStatus) => (
+      <LobbyScreen
+        lobby={lobby}
+        myPlayerId="player_0"
+        connectionStatus={connectionStatus}
+        errorMessage={null}
+        onSelectHero={(heroId) => picked.push(heroId)}
+        onLeave={() => {}}
+      />
+    );
+    const dom = mountInDom(lobbyScreen("connected"));
+    const hero = (name: string) =>
+      dom.queryAll("button").find((b) => b.textContent?.startsWith(name)) as HTMLButtonElement;
+
+    try {
+      act(() => hero("Tovak").click());
+      expect(picked).toEqual([]);
+      act(() => hero("Goldyx").click());
+      expect(picked).toEqual([HERO_GOLDYX]);
+
+      dom.render(lobbyScreen("reconnecting"));
+      expect(hero("Goldyx").disabled).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("says who the lobby is waiting for once every seat is filled", () => {
+    const render = (heroIds: readonly LobbySlot["heroId"][]) =>
+      renderToStaticMarkup(
+        <LobbyScreen
+          lobby={{
+            gameId: "K9M2PQ",
+            scenarioId: SCENARIO_FULL_CONQUEST_3P,
+            playerCount: 3,
+            status: LOBBY_STATUS_LOBBY,
+            slots: heroIds.map((heroId, index) => ({
+              playerId: `player_${index}`,
+              heroId,
+              ready: heroId !== null,
+            })),
+          }}
+          myPlayerId="player_0"
+          connectionStatus="connected"
+          errorMessage={null}
+          onSelectHero={() => {}}
+          onLeave={() => {}}
+        />
+      );
+
+    expect(render([HERO_ARYTHEA, null, null])).toContain("Waiting for two players to pick a hero");
+    expect(render([null, HERO_TOVAK, HERO_GOLDYX])).toContain("Pick your hero");
+
+    expect(render([HERO_ARYTHEA, null, null])).not.toContain("Invite link");
+  });
+
+  it("leaves the lobby when the last pick starts the game", () => {
+    const room = (heroId: LobbySlot["heroId"], status: LobbyState["status"]): LobbyState => ({
+      gameId: "K9M2PQ",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: "player_1", heroId, ready: heroId !== null },
+      ],
+    });
+    const choosing = room(null, LOBBY_STATUS_LOBBY);
+    const { dom, sockets, dispose } = mountGameProviderHarness({
+      onlineSession: {
+        gameId: choosing.gameId,
+        playerId: "player_0",
+        sessionToken: "token",
+        initialLobby: choosing,
+      },
+      children: null,
+    });
+    try {
+      sockets[0]!.open();
+      expect(dom.container.textContent).toContain("Waiting for one player to pick a hero");
+
+      sockets[0]!.deliver({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: room(HERO_TOVAK, LOBBY_STATUS_STARTED),
+      });
+      expect(dom.container.textContent).toBe("Starting game...");
+    } finally {
+      dispose();
     }
   });
 });

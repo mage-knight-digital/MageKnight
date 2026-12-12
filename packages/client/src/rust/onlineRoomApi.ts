@@ -160,13 +160,14 @@ export async function createOnlineRoom(
 export async function fetchOnlineRoomLobby(
   wsServerUrl: string,
   gameId: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<LobbyState> {
   const baseUrl = getRustServerHttpUrl(wsServerUrl);
   const normalized = encodeURIComponent(gameId.trim().toUpperCase());
   const resp = await requestJson<RoomStateResponse>(
     `${baseUrl}/games/${normalized}`,
-    { method: "GET" },
+    { method: "GET", signal },
     fetchImpl
   );
   return resp.lobby;

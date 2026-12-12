@@ -20,6 +20,7 @@ pub mod cooperative_assault;
 pub mod dummy_player;
 pub mod effect_queue;
 pub mod end_turn;
+pub mod example_map;
 pub mod legal_actions;
 pub mod mana;
 pub mod modifiers;

@@ -1,21 +1,19 @@
 /**
- * Beat II — Take Your Seats (the heart of the muster).
+ * Beat II — Take Your Seats.
  *
- * Player count and hero pick are unified into one moment: a row of seats across
- * the top fills one hero at a time. The active seat is spotlit; selecting a hero
- * from the roster filmstrip (bottom) seats them and advances to the next open
- * seat. A persistent status bar always says where you are and what's next.
+ * The roster is one map tile made of heroes. Pointing at a hex introduces that
+ * hero; clicking it seats them. With more than one local player, a list on the
+ * left says who is choosing and lets anyone change their mind.
  */
 
-import { useMemo, useState } from "react";
 import type { HeroId } from "@mage-knight/shared";
-import { getHeroTokenUrl } from "../../assets/assetPaths";
-import { MANA_COLOR, MANA_LABEL, metaFor } from "./heroMeta";
+import { HeroChoices, HeroIntro, SeatList } from "./HeroPicker";
+import { getHeroDisplayName } from "./heroMeta";
+import { seatName, useShownHero } from "./seats";
 
 interface MusterStepProps {
   readonly availableHeroes: readonly HeroId[];
   readonly seats: readonly (HeroId | null)[];
-  readonly playerCount: number;
   readonly activeSeatIndex: number;
   readonly allSelected: boolean;
   readonly onlineRoomSize?: number;
@@ -30,7 +28,6 @@ interface MusterStepProps {
 export function MusterStep({
   availableHeroes,
   seats,
-  playerCount,
   activeSeatIndex,
   allSelected,
   onlineRoomSize,
@@ -41,274 +38,106 @@ export function MusterStep({
   onClearSeat,
   onNext,
 }: MusterStepProps) {
-  // Scrubbing the roster (hover/focus) previews a hero in the spotlight without
-  // committing anything — mirrors a fighting-game character-select screen where
-  // browsing and locking in are distinct gestures.
-  const [previewHeroId, setPreviewHeroId] = useState<HeroId | null>(null);
+  const { shownHeroId, setPointedHeroId, setFocusedHeroId } = useShownHero({
+    heroes: availableHeroes,
+    seats,
+    mySeatIndex: activeSeatIndex,
+  });
 
-  // The hero featured in the spotlight: whatever's being previewed, else the
-  // active seat's pick, else the first hero not yet seated, else the first hero.
-  const defaultSpotlightId = useMemo<HeroId>(() => {
-    const active = activeSeatIndex >= 0 ? seats[activeSeatIndex] : null;
-    if (active) return active;
-    const free = availableHeroes.find((h) => !seats.includes(h));
-    return free ?? availableHeroes[0]!;
-  }, [activeSeatIndex, seats, availableHeroes]);
-
-  const spotlightId = previewHeroId ?? defaultSpotlightId;
-  const spotlight = metaFor(spotlightId);
-  const spotlightSeat = seats.indexOf(spotlightId);
-  const spotlightTaken = spotlightSeat >= 0;
-
-  // Committing to a seat (assign/select/clear) drops any stale hover preview
-  // so the spotlight snaps back to reflect the new committed state.
-  const selectSeat = (index: number) => {
-    setPreviewHeroId(null);
-    onSelectSeat(index);
-  };
-  const assignHero = (hero: HeroId) => {
-    setPreviewHeroId(null);
-    onAssignHero(hero);
-  };
-  const clearSeat = (index: number) => {
-    setPreviewHeroId(null);
-    onClearSeat(index);
-  };
-
-  const isOnlineCreator = typeof onlineRoomSize === "number";
+  const isOnlineCreator = onlineRoomSize !== undefined;
+  const isShared = seats.length > 1;
+  const pointAway = () => setPointedHeroId(null);
 
   return (
     <div
-      className="setup-beat setup-beat--enter setup-muster"
-      onMouseLeave={() => setPreviewHeroId(null)}
+      className={`setup-beat setup-beat--enter setup-party ${isShared ? "setup-party--shared" : ""}`}
     >
-      {errorMessage && (
-        <div className="setup-alert" role="alert">
-          {errorMessage}
-        </div>
+      {isShared && (
+        <SeatList
+          onPointAway={pointAway}
+          onBlur={() => setFocusedHeroId(null)}
+          seats={seats.map((heroId, index) => {
+            const isActive = index === activeSeatIndex;
+            return {
+              name: seatName(index),
+              note: heroId
+                ? getHeroDisplayName(heroId)
+                : isActive
+                  ? "Choosing a hero"
+                  : "No hero yet",
+              isActive,
+              onSelect: () => {
+                pointAway();
+                onSelectSeat(index);
+              },
+              onPointAt: () => setPointedHeroId(heroId),
+              onFocus: () => setFocusedHeroId(heroId),
+              onClear: heroId
+                ? () => {
+                    pointAway();
+                    setFocusedHeroId(null);
+                    onClearSeat(index);
+                  }
+                : undefined,
+            };
+          })}
+        />
       )}
 
-      {/* seats */}
-      <div className="setup-seats" aria-label="Player seats">
-        {Array.from({ length: playerCount }, (_, index) => {
-          const heroId = seats[index] ?? null;
-          const meta = heroId ? metaFor(heroId) : null;
-          const isActive = index === activeSeatIndex;
-          return (
-            <button
-              key={`seat-${index}`}
-              type="button"
-              className={`setup-seat ${heroId ? "is-filled" : ""} ${
-                isActive ? "is-active" : ""
-              }`}
-              onClick={() => selectSeat(index)}
-              onMouseEnter={() => heroId && setPreviewHeroId(heroId)}
-              onFocus={() => heroId && setPreviewHeroId(heroId)}
-              aria-label={`Seat ${index + 1}${meta ? `: ${meta.name}` : ": open"}`}
-            >
-              <span className="setup-seat__no">
-                {isOnlineCreator ? "Your Seat" : `Seat ${index + 1}`}
-              </span>
-              <span className="setup-seat__art">
-                {heroId ? (
-                  <img
-                    key={heroId}
-                    className="setup-seat__token"
-                    src={getHeroTokenUrl(heroId)}
-                    alt={meta?.name ?? heroId}
-                  />
-                ) : (
-                  <span className="setup-seat__empty" aria-hidden="true">
-                    <VacantGlyph />
-                  </span>
-                )}
-              </span>
-              <span className={`setup-seat__name ${heroId ? "" : "is-vacant"}`}>
-                {meta ? meta.name : "Open seat"}
-              </span>
-              <span className="setup-seat__role">
-                {isOnlineCreator ? `Player 1 of ${onlineRoomSize}` : `Player ${index + 1}`}
-              </span>
-              {heroId && (
-                <span
-                  className="setup-seat__remove"
-                  role="button"
-                  tabIndex={0}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    clearSeat(index);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      clearSeat(index);
-                    }
-                  }}
-                  aria-label={`Remove ${meta?.name ?? "hero"} from seat ${index + 1}`}
-                >
-                  ×
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      <HeroIntro heroId={shownHeroId} />
 
-      {/* roster spotlight */}
-      <div className="setup-roster">
-        <div
-          className="setup-roster__bg"
-          key={`bg-${spotlightId}`}
-          style={{ backgroundImage: `url(${getHeroTokenUrl(spotlightId)})` }}
-          aria-hidden="true"
-        />
-        <div className="setup-roster__scrim" aria-hidden="true" />
-        <div className="setup-roster__inner">
-          <div className="setup-roster__figure">
-            <img
-              key={spotlightId}
-              className="setup-roster__token"
-              src={getHeroTokenUrl(spotlightId)}
-              alt={spotlight.name}
-            />
-          </div>
-          <div className="setup-roster__detail" key={`detail-${spotlightId}`}>
-            <span className="setup-roster__mana">
-              <i
-                style={{
-                  color: MANA_COLOR[spotlight.mana],
-                  background: MANA_COLOR[spotlight.mana],
-                }}
-              />
-              <span>{MANA_LABEL[spotlight.mana]}</span>
-            </span>
-            <h2 className="setup-roster__name">{spotlight.name}</h2>
-            <p className="setup-roster__title">{spotlight.title}</p>
-            <p className="setup-roster__lore">{spotlight.flavor}</p>
-            <div className="setup-roster__cta">
-              {spotlightTaken ? (
-                <>
-                  <span className="setup-roster__taken">
-                    {isOnlineCreator ? "Your chosen hero" : `Seated — Player ${spotlightSeat + 1}`}
-                  </span>
-                  <button
-                    type="button"
-                    className="setup-button setup-button--ghost"
-                    onClick={() => clearSeat(spotlightSeat)}
-                  >
-                    {isOnlineCreator ? "Change hero" : "Open this seat"}
-                  </button>
-                </>
-              ) : activeSeatIndex >= 0 ? (
-                <button
-                  type="button"
-                  className="setup-button setup-button--primary"
-                  onClick={() => assignHero(spotlightId)}
-                >
-                  {isOnlineCreator
-                    ? `Claim ${spotlight.name}`
-                    : `Seat as Player ${activeSeatIndex + 1}`}
-                </button>
-              ) : (
-                <span className="setup-roster__taken setup-roster__taken--muted">
-                  Every seat is filled
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      <HeroChoices
+        heroes={availableHeroes}
+        seats={seats}
+        mySeatIndex={activeSeatIndex}
+        seatNote={(seat) => (isShared ? seatName(seat) : null)}
+        shownHeroId={shownHeroId}
+        disabled={isSubmitting}
+        onPick={onAssignHero}
+        onPointAt={setPointedHeroId}
+        onFocusHero={setFocusedHeroId}
+      />
 
-      {/* status + advance bar */}
-      <div className="setup-muster__bar">
-        <span className="setup-muster__status">
-          {isOnlineCreator ? (
-            allSelected ? (
-              <>
-                <b>Hero claimed.</b> Create your {onlineRoomSize}-player room to get an invite link.
-              </>
-            ) : (
-              <>
-                <b>Choose your hero.</b> Other players will pick theirs after joining your link.
-              </>
-            )
-          ) : allSelected ? (
-            <>
-              <b>Party assembled.</b> {playerCount} {playerCount === 1 ? "knight" : "knights"} ready
-              to march.
-            </>
-          ) : activeSeatIndex >= 0 ? (
-            <>
-              <b>Seating Player {activeSeatIndex + 1}.</b> Choose a hero from the roster below.
-            </>
-          ) : (
-            <>Select an open seat to assign a hero.</>
-          )}
-        </span>
+      <div className="setup-party__next">
+        {errorMessage && (
+          <div className="setup-alert" role="alert">
+            {errorMessage}
+          </div>
+        )}
+        <p className="setup-party__status" role="status">
+          {statusText({ allSelected, activeSeatIndex, isShared, onlineRoomSize })}
+        </p>
         <button
           type="button"
           className="setup-button setup-button--primary"
           disabled={!allSelected || isSubmitting}
           onClick={onNext}
         >
-          {isOnlineCreator
-            ? isSubmitting
-              ? "Creating Room..."
-              : "Create Room & Get Link →"
-            : "Review the muster →"}
+          {isOnlineCreator ? (isSubmitting ? "Creating room" : "Create room") : "Review the muster"}
         </button>
-      </div>
-
-      {/* filmstrip */}
-      <div className="setup-strip" role="listbox" aria-label="Hero roster">
-        {availableHeroes.map((heroId) => {
-          const meta = metaFor(heroId);
-          const seatOf = seats.indexOf(heroId);
-          const taken = seatOf >= 0;
-          const disabledForActive = taken && seatOf !== activeSeatIndex;
-          return (
-            <button
-              key={heroId}
-              type="button"
-              className={`setup-strip__hero ${
-                spotlightId === heroId ? "is-spot" : ""
-              } ${disabledForActive ? "is-disabled" : ""}`}
-              onClick={() => {
-                if (!taken && activeSeatIndex >= 0) assignHero(heroId);
-                else if (taken) selectSeat(seatOf);
-              }}
-              onMouseEnter={() => setPreviewHeroId(heroId)}
-              onFocus={() => setPreviewHeroId(heroId)}
-              aria-selected={spotlightId === heroId}
-            >
-              <span className="setup-strip__fig">
-                <img src={getHeroTokenUrl(heroId)} alt="" />
-                <span className="setup-strip__name">{meta.name}</span>
-              </span>
-              {taken && (
-                <span className="setup-strip__badge">
-                  {isOnlineCreator ? "You" : `P${seatOf + 1}`}
-                </span>
-              )}
-            </button>
-          );
-        })}
       </div>
     </div>
   );
 }
 
-function VacantGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none">
-      <circle cx="12" cy="8.5" r="3.6" stroke="currentColor" strokeWidth="1.6" />
-      <path
-        d="M5 20c0-3.9 3.1-6.4 7-6.4s7 2.5 7 6.4"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+interface StatusTextParams {
+  readonly allSelected: boolean;
+  readonly activeSeatIndex: number;
+  readonly isShared: boolean;
+  readonly onlineRoomSize?: number;
+}
+
+function statusText({
+  allSelected,
+  activeSeatIndex,
+  isShared,
+  onlineRoomSize,
+}: StatusTextParams): string {
+  if (onlineRoomSize !== undefined) {
+    return allSelected
+      ? "Next you get a link to invite the others."
+      : "Pick your hero. The others pick theirs when they join.";
+  }
+  if (allSelected) return "";
+  return isShared ? `${seatName(activeSeatIndex)}, pick a hero.` : "Pick a hero to continue.";
 }

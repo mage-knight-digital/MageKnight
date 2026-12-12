@@ -119,7 +119,7 @@ fn is_player_near_target_tile(
 /// rule"). `Open3`/`Open4`/`Open5` maps bound column width and exclude hexes behind
 /// StartingB's coastline via `tile_slots`, without banning Core tiles on outer columns
 /// (which would softlock 3- and 4-column Open maps).
-fn is_coastline_slot(
+pub(crate) fn is_coastline_slot(
     slot: &mk_types::state::TileSlot,
     map_shape: mk_types::enums::MapShape,
     all_slots: &std::collections::BTreeMap<String, mk_types::state::TileSlot>,
@@ -128,15 +128,21 @@ fn is_coastline_slot(
         return false;
     }
 
-    // Wedge: find the min and max columns in this row
-    let (min_col, max_col) = all_slots
+    let (min_col, max_col) = row_column_bounds(slot.row, all_slots);
+    slot.column == min_col || slot.column == max_col
+}
+
+/// The first and last columns of a row of tile slots.
+pub(crate) fn row_column_bounds(
+    row: u32,
+    all_slots: &std::collections::BTreeMap<String, mk_types::state::TileSlot>,
+) -> (i32, i32) {
+    all_slots
         .values()
-        .filter(|s| s.row == slot.row)
+        .filter(|s| s.row == row)
         .fold((i32::MAX, i32::MIN), |(min, max), s| {
             (min.min(s.column), max.max(s.column))
-        });
-
-    slot.column == min_col || slot.column == max_col
+        })
 }
 
 /// Collect the set of distinct tile IDs that are adjacent to a tile placed at `target_center`.
