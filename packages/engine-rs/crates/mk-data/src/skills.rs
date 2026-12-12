@@ -1330,7 +1330,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
     }
     if id == SKILL_BRAEVALAR_NATURES_VENGEANCE {
         return Some(format!(
-            "Enemy Attack -{NATURES_VENGEANCE_ATTACK_REDUCTION} and Cumbersome; place in center (+{NATURES_VENGEANCE_CENTER_ATTACK_BONUS} enemy Attack to others)"
+            "Enemy Attack -{NATURES_VENGEANCE_ATTACK_REDUCTION} and Cumbersome; place in center (+{NATURES_VENGEANCE_CENTER_ATTACK_BONUS} enemy Attack to others not yet implemented)"
         ));
     }
 
@@ -1382,7 +1382,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
             Some("Rotate chaos shield clockwise for a color-based effect")
         }
         SKILL_KRANG_MANA_ENHANCEMENT => {
-            Some("When spending basic mana, gain that crystal; place in center (returner gains 1 mana)")
+            Some("On powered card play or mana-powered unit/effect payment, gain that basic crystal; place in center (returner gains 1 mana)")
         }
         SKILL_BRAEVALAR_FORKED_LIGHTNING => {
             Some("Ranged ColdFire Attack 1 against up to 3 different enemies")
@@ -1406,9 +1406,11 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         .and_then(|def| def.effect)
         .and_then(|effect| describe_skill_effect(&effect))?;
 
-    // Battle Frenzy's face-down flip on option 1 is applied in engine choice resolution.
+    // Engine-level skill nuances not encoded in `CardEffect`.
     if id == SKILL_KRANG_BATTLE_FRENZY {
         desc.push_str(" (flips face-down)");
+    } else if id == SKILL_NOROWAS_LEADERSHIP {
+        desc.push_str(" (this turn; unit bonuses not yet implemented)");
     }
 
     let passives: Vec<String> = get_passive_modifiers(id)
@@ -1427,16 +1429,11 @@ pub fn get_skill_description(id: &str) -> Option<String> {
 fn describe_skill_modifier(effect: &ModifierEffect) -> Option<String> {
     match effect {
         ModifierEffect::HeroDamageReduction { amount, elements } => {
-            let elems: Vec<&str> = elements
-                .iter()
-                .map(|e| match e {
-                    Element::Physical => "Physical",
-                    Element::Fire => "Fire",
-                    Element::Ice => "Ice",
-                    Element::ColdFire => "ColdFire",
-                })
-                .collect();
-            Some(format!("Reduce {} damage by {amount}", elems.join("/")))
+            let elems: Vec<&str> = elements.iter().map(|e| e.label()).collect();
+            Some(format!(
+                "Reduce next matching {} hit assigned to hero by {amount}",
+                elems.join("/")
+            ))
         }
         ModifierEffect::TerrainCost {
             terrain: TerrainOrAll::All,
@@ -1446,14 +1443,19 @@ fn describe_skill_modifier(effect: &ModifierEffect) -> Option<String> {
         ModifierEffect::ExploreCostReduction { amount } => Some(format!("Explore cost -{amount}")),
         ModifierEffect::RuleOverride {
             rule: RuleOverride::GarrisonRevealDistance2,
-        } => Some("Reveal garrisons at distance 2".to_string()),
+        } => Some("Moving reveals newly in-range garrisons at distance 2".to_string()),
         _ => None,
     }
 }
 
-/// Derive a complete skill-event description from a data-driven `CardEffect`,
-/// delegating simple leaves to `CardEffect::describe()` without altering
-/// `mk_types::effect::CardEffect::describe()`.
+/// Thin skill-scoped extension over `CardEffect::describe()`.
+///
+/// `CardEffect::describe()` in `mk-types` is shared with card/unit choice labels
+/// and `public_choice_event.rs` privacy invariants, so we keep it untouched and
+/// only handle the branches it drops or renders generically for skill logs
+/// (`Conditional`, `Scaling`, `SelectCombatEnemy`, `DiscardCost { wounds_only }`,
+/// and four skill-only `ApplyModifier` variants). Everything else delegates
+/// directly to `CardEffect::describe()`.
 fn describe_skill_effect(effect: &CardEffect) -> Option<String> {
     match effect {
         CardEffect::Compound { effects } => {
@@ -1595,24 +1597,8 @@ fn describe_skill_effect(effect: &CardEffect) -> Option<String> {
             ..
         } => describe_skill_effect(then_effect).map(|d| format!("Discard Wound → {d}")),
         CardEffect::ApplyModifier {
-            effect: mod_effect,
-            duration,
-            ..
-        } => {
-            if let ModifierEffect::LeadershipBonus { bonus_type, amount } = mod_effect {
-                let label = match bonus_type {
-                    LeadershipBonusType::Block => "Block",
-                    LeadershipBonusType::Attack => "Attack",
-                    LeadershipBonusType::RangedAttack => "Ranged Attack",
-                };
-                let dur = match duration {
-                    ModifierDuration::Turn => " this turn",
-                    _ => "",
-                };
-                return Some(format!("Units {label} +{amount}{dur}"));
-            }
-            describe_skill_modifier(mod_effect).or_else(|| effect.describe())
-        }
+            effect: mod_effect, ..
+        } => describe_skill_modifier(mod_effect).or_else(|| effect.describe()),
         _ => effect.describe(),
     }
 }
@@ -2040,14 +2026,14 @@ mod tests {
             (SKILL_NOROWAS_BRIGHT_NEGOTIATION, "Influence 3 (Day) or Influence 2 (Night/Underground)"),
             (SKILL_NOROWAS_LEAVES_IN_THE_WIND, "Green Crystal, White Mana 1"),
             (SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS, "White Crystal, Green Mana 1"),
-            (SKILL_NOROWAS_LEADERSHIP, "Units Block +3 this turn OR Units Attack +2 this turn OR Units Ranged Attack +1 this turn"),
+            (SKILL_NOROWAS_LEADERSHIP, "Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (this turn; unit bonuses not yet implemented)"),
             (SKILL_NOROWAS_BONDS_OF_LOYALTY, "Extra command slot and -5 Influence unit recruit discount (passive)"),
             (SKILL_NOROWAS_MOTIVATION, "Draw 2, White Mana 1 if lowest Fame"),
             (SKILL_NOROWAS_PRAYER_OF_WEATHER, "Terrain costs -2 (min 1) this turn; place in center (returner gets -1)"),
             // Wolfhawk (10)
             (SKILL_WOLFHAWK_REFRESHING_BATH, "Healing 1, Blue Crystal"),
             (SKILL_WOLFHAWK_REFRESHING_BREEZE, "Healing 1, White Crystal"),
-            (SKILL_WOLFHAWK_HAWK_EYES, "Move 1, Reveal garrisons at distance 2 (Day) or Explore cost -1 (Night/Underground)"),
+            (SKILL_WOLFHAWK_HAWK_EYES, "Move 1, Moving reveals newly in-range garrisons at distance 2 (Day) or Explore cost -1 (Night/Underground)"),
             (SKILL_WOLFHAWK_ON_HER_OWN, "Influence 3 (if no unit recruited this turn) or Influence 1"),
             (SKILL_WOLFHAWK_DEADLY_AIM, "Ranged Attack 1 (Ranged/Siege phase) or Attack 2 (Attack phase)"),
             (SKILL_WOLFHAWK_KNOW_YOUR_PREY, "Remove an enemy ability, resistance, or elemental attack property"),
@@ -2057,7 +2043,7 @@ mod tests {
             (SKILL_WOLFHAWK_WOLFS_HOWL, "Play cards sideways as 4 + empty command slots"),
             // Krang (10)
             (SKILL_KRANG_SPIRIT_GUIDES, "Move 1, Block +1"),
-            (SKILL_KRANG_BATTLE_HARDENED, "Reduce Physical damage by 2 OR Reduce Fire/Ice/ColdFire damage by 1"),
+            (SKILL_KRANG_BATTLE_HARDENED, "Reduce next matching Physical hit assigned to hero by 2 OR Reduce next matching Fire/Ice/ColdFire hit assigned to hero by 1"),
             (SKILL_KRANG_BATTLE_FRENZY, "Attack 2 OR Attack 4 (flips face-down)"),
             (SKILL_KRANG_SHAMANIC_RITUAL, "Red Mana 1 OR Blue Mana 1 OR Green Mana 1 OR White Mana 1 OR Gold Mana 1 OR Black Mana 1"),
             (SKILL_KRANG_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)"),
@@ -2065,9 +2051,9 @@ mod tests {
             (SKILL_KRANG_PUPPET_MASTER, "Use a defeated enemy as Attack or Block"),
             (SKILL_KRANG_MASTER_OF_CHAOS, "Rotate chaos shield clockwise for a color-based effect"),
             (SKILL_KRANG_CURSE, "Enemy Attack -1 (min 0), or Armor -1 (min 1, not Arcane Immune)"),
-            (SKILL_KRANG_MANA_ENHANCEMENT, "When spending basic mana, gain that crystal; place in center (returner gains 1 mana)"),
+            (SKILL_KRANG_MANA_ENHANCEMENT, "On powered card play or mana-powered unit/effect payment, gain that basic crystal; place in center (returner gains 1 mana)"),
             // Braevalar (10)
-            (SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE, "Reduce Fire/Ice damage by 2 OR Reduce Physical/ColdFire damage by 1"),
+            (SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE, "Reduce next matching Fire/Ice hit assigned to hero by 2 OR Reduce next matching Physical/ColdFire hit assigned to hero by 1"),
             (SKILL_BRAEVALAR_FERAL_ALLIES, "Attack 1 OR Enemy Attack -1 (passive: Explore cost -1)"),
             (SKILL_BRAEVALAR_THUNDERSTORM, "(Green Mana 1 OR Blue Mana 1), (Green Mana 1 OR White Mana 1)"),
             (SKILL_BRAEVALAR_LIGHTNING_STORM, "(Blue Mana 1 OR Green Mana 1), (Blue Mana 1 OR Red Mana 1)"),
@@ -2076,7 +2062,7 @@ mod tests {
             (SKILL_BRAEVALAR_SHAPESHIFT, "Select a Basic Action card's target type (transformation not yet implemented)"),
             (SKILL_BRAEVALAR_SECRET_WAYS, "Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)"),
             (SKILL_BRAEVALAR_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Green/Gold mana or strictly lowest Fame in multiplayer)"),
-            (SKILL_BRAEVALAR_NATURES_VENGEANCE, "Enemy Attack -1 and Cumbersome; place in center (+1 enemy Attack to others)"),
+            (SKILL_BRAEVALAR_NATURES_VENGEANCE, "Enemy Attack -1 and Cumbersome; place in center (+1 enemy Attack to others not yet implemented)"),
         ];
 
         let all_hero_skills: Vec<&str> = crate::heroes::ALL_HEROES

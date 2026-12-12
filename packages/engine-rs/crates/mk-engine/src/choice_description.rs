@@ -648,14 +648,6 @@ fn altem_mana_cost(cost: mk_types::pending::AltemMagesManaScaling) -> &'static s
 
 pub(crate) fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoiceOption) -> String {
     use mk_types::pending::UnitAbilityChoiceOption;
-    fn elem(e: &Element) -> &str {
-        match e {
-            Element::Physical => "Physical",
-            Element::Fire => "Fire",
-            Element::Ice => "Ice",
-            Element::ColdFire => "ColdFire",
-        }
-    }
     fn color(c: &BasicManaColor) -> &str {
         match c {
             BasicManaColor::White => "White",
@@ -668,10 +660,10 @@ pub(crate) fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoice
         UnitAbilityChoiceOption::GainMove { value } => format!("Move {}", value),
         UnitAbilityChoiceOption::GainInfluence { value } => format!("Influence {}", value),
         UnitAbilityChoiceOption::GainAttack { value, element } => {
-            format!("Attack {} {}", value, elem(element))
+            format!("Attack {} {}", value, element.label())
         }
         UnitAbilityChoiceOption::GainBlock { value, element } => {
-            format!("Block {} {}", value, elem(element))
+            format!("Block {} {}", value, element.label())
         }
         UnitAbilityChoiceOption::GainManaToken { color: c } => format!("Gain {} Mana", color(c)),
         UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
