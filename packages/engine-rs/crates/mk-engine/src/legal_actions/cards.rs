@@ -22,19 +22,38 @@ fn is_combat_only(categories: &[CardCategory]) -> bool {
     !categories.is_empty() && categories.iter().all(|c| *c == CardCategory::Combat)
 }
 
-/// Check if the player has an active attack conversion modifier
-/// (TransformAttacksColdFire or AddSiegeToAttacks) that makes sideways melee
-/// attacks useful in RangedSiege phase.
-fn has_attack_conversion_modifier(state: &GameState, player_idx: usize) -> bool {
+fn has_player_modifier(
+    state: &GameState,
+    player_idx: usize,
+    predicate: impl Fn(&ModifierEffect) -> bool,
+) -> bool {
     let player_id = &state.players[player_idx].id;
     crate::modifiers::modifiers_for(
         &state.active_modifiers,
         crate::modifiers::ModifierTarget::Player(player_id),
     )
-    .any(|m| {
+    .any(|m| predicate(&m.effect))
+}
+
+/// Check if the player has an active attack conversion modifier
+/// (TransformAttacksColdFire or AddSiegeToAttacks) that makes sideways melee
+/// attacks useful in RangedSiege phase.
+fn has_attack_conversion_modifier(state: &GameState, player_idx: usize) -> bool {
+    has_player_modifier(state, player_idx, |effect| {
         matches!(
-            m.effect,
+            effect,
             ModifierEffect::TransformAttacksColdFire | ModifierEffect::AddSiegeToAttacks
+        )
+    })
+}
+
+/// Check if the player has an active modifier that converts/mirrors Ranged attacks
+/// into Siege attacks during `RangedSiege` (`AddSiegeToAttacks` or `BowAttackTransformation`).
+fn has_ranged_to_siege_modifier(state: &GameState, player_idx: usize) -> bool {
+    has_player_modifier(state, player_idx, |effect| {
+        matches!(
+            effect,
+            ModifierEffect::AddSiegeToAttacks | ModifierEffect::BowAttackTransformation
         )
     })
 }
@@ -50,14 +69,18 @@ fn has_cumbersome_enemy(state: &GameState, player_idx: usize) -> bool {
     })
 }
 
-/// Returns `(has_non_fortified_enemy, has_non_arcane_immune_enemy)` across active
+/// Returns `(has_ranged_hittable_enemy, has_non_arcane_immune_enemy)` across active
 /// undefeated enemies faced by `player_idx`.
-fn combat_enemy_targetability(state: &GameState, player_idx: usize) -> (bool, bool) {
+fn combat_enemy_targetability(
+    state: &GameState,
+    player_idx: usize,
+    has_ranged_to_siege: bool,
+) -> (bool, bool) {
     let Some(combat) = state.combat.as_ref() else {
         return (false, false);
     };
     let player_id = &state.players[player_idx].id;
-    let mut has_non_fortified_enemy = false;
+    let mut has_ranged_hittable_enemy = false;
     let mut has_non_arcane_immune_enemy = false;
 
     for enemy in &combat.enemies {
@@ -70,26 +93,27 @@ fn combat_enemy_targetability(state: &GameState, player_idx: usize) -> (bool, bo
         let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
             continue;
         };
-        if combat_resolution::enemy_fortification(
+        let fortification = combat_resolution::enemy_fortification(
             combat,
             enemy,
             def,
             &state.active_modifiers,
             Some(player_id),
-        )
-        .allows(CombatType::Ranged)
+        );
+        if fortification.allows(CombatType::Ranged)
+            || (has_ranged_to_siege && fortification.allows(CombatType::Siege))
         {
-            has_non_fortified_enemy = true;
+            has_ranged_hittable_enemy = true;
         }
         if !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity) {
             has_non_arcane_immune_enemy = true;
         }
-        if has_non_fortified_enemy && has_non_arcane_immune_enemy {
+        if has_ranged_hittable_enemy && has_non_arcane_immune_enemy {
             break;
         }
     }
 
-    (has_non_fortified_enemy, has_non_arcane_immune_enemy)
+    (has_ranged_hittable_enemy, has_non_arcane_immune_enemy)
 }
 
 /// State-dependent flags governing normal-turn card enumeration and pruning.
@@ -154,7 +178,7 @@ pub(super) struct CombatPlayabilityContext {
     phase: CombatPhase,
     has_attack_conversion: bool,
     has_cumbersome_enemy: bool,
-    has_non_fortified_enemy: bool,
+    has_ranged_hittable_enemy: bool,
     has_non_arcane_immune_enemy: bool,
     move_cards_in_combat: bool,
     influence_cards_in_combat: bool,
@@ -168,12 +192,13 @@ impl CombatPlayabilityContext {
     ) -> Self {
         let in_ranged_siege = phase == CombatPhase::RangedSiege;
         let in_block = phase == CombatPhase::Block;
-        let (has_non_fortified_enemy, has_non_arcane_immune_enemy) =
+        let has_ranged_to_siege = in_ranged_siege && has_ranged_to_siege_modifier(state, player_idx);
+        let (has_ranged_hittable_enemy, has_non_arcane_immune_enemy) =
             if matches!(
                 phase,
                 CombatPhase::RangedSiege | CombatPhase::Block | CombatPhase::Attack
             ) {
-                combat_enemy_targetability(state, player_idx)
+                combat_enemy_targetability(state, player_idx, has_ranged_to_siege)
             } else {
                 (false, false)
             };
@@ -182,7 +207,7 @@ impl CombatPlayabilityContext {
             has_attack_conversion: in_ranged_siege
                 && has_attack_conversion_modifier(state, player_idx),
             has_cumbersome_enemy: in_block && has_cumbersome_enemy(state, player_idx),
-            has_non_fortified_enemy,
+            has_ranged_hittable_enemy,
             has_non_arcane_immune_enemy,
             move_cards_in_combat: (in_ranged_siege || in_block)
                 && is_rule_active(state, player_idx, RuleOverride::MoveCardsInCombat),
@@ -1139,7 +1164,7 @@ fn has_combat_useful_leaf(effect: &CardEffect, ctx: &CombatPlayabilityContext) -
         ClassifiedEffect::Leaf(class) => class.is_useful_in_combat_phase(ctx),
         ClassifiedEffect::Compound(effects) => {
             if ctx.phase == CombatPhase::RangedSiege && is_expose_style_compound(effects) {
-                return ctx.has_non_fortified_enemy || ctx.has_non_arcane_immune_enemy;
+                return ctx.has_ranged_hittable_enemy || ctx.has_non_arcane_immune_enemy;
             }
             effects.iter().any(|e| has_combat_useful_leaf(e, ctx))
         }

@@ -2995,3 +2995,72 @@ fn magic_talent_gates_expose_offer_against_fortified_arcane_immune() {
         "Magic Talent basic should offer Expose against non-AI enemy at fortified site"
     );
 }
+
+#[test]
+fn expose_playable_in_ranged_siege_with_ranged_to_siege_modifiers() {
+    // Fortified Shadow (Fortification::Single + ArcaneImmunity):
+    // 1. AddSiegeToAttacks allows Expose's Ranged Attack to hit via Siege (hand + Magic Talent).
+    for (label, modifier) in [
+        ("AddSiegeToAttacks", ModifierEffect::AddSiegeToAttacks),
+        ("BowAttackTransformation", ModifierEffect::BowAttackTransformation),
+    ] {
+        let (mut state, undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW]);
+        state.combat.as_mut().unwrap().is_at_fortified_site = true;
+        give_strong_spell_mana(&mut state, ManaColor::White);
+        add_player_modifier(&mut state, "mod_ranged_siege", modifier.clone());
+
+        let (basic, powered) = expose_playability(&state, 0, &undo);
+        assert!(basic, "{label}: Expose basic must be playable vs single-fortified Shadow");
+        assert!(powered, "{label}: Mass Expose powered must be playable vs single-fortified Shadow");
+
+        let (mut mt_state, mt_undo) = setup_card_combat(CARD_MAGIC_TALENT, &[ENEMY_SHADOW]);
+        mt_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+        mt_state.offers.spells = vec![CardId::from(CARD_EXPOSE)];
+        mt_state.players[0].hand.push(CardId::from(CARD_SWIFTNESS));
+        give_strong_spell_mana(&mut mt_state, ManaColor::White);
+        add_player_modifier(&mut mt_state, "mod_ranged_siege_mt", modifier);
+
+        let mt_legal = enumerate_legal_actions_with_undo(&mt_state, 0, &mt_undo);
+        let has_mt = mt_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MAGIC_TALENT)
+        });
+        assert!(has_mt, "{label}: Magic Talent basic should offer Expose vs single-fortified Shadow");
+    }
+
+    // 2. BowAttackTransformation must NOT unlock Melee cards or sideways Attack in RangedSiege.
+    let (mut bow_melee_state, bow_melee_undo) = setup_card_combat(CARD_RAGE, &[ENEMY_SHADOW]);
+    bow_melee_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    add_player_modifier(
+        &mut bow_melee_state,
+        "mod_bow_only",
+        ModifierEffect::BowAttackTransformation,
+    );
+    let bow_legal = enumerate_legal_actions_with_undo(&bow_melee_state, 0, &bow_melee_undo);
+    assert!(
+        !bow_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RAGE
+        )),
+        "BowAttackTransformation must not unlock Melee cards in RangedSiege"
+    );
+    assert!(
+        !bow_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { sideways_as: SidewaysAs::Attack, .. }
+        )),
+        "BowAttackTransformation must not unlock sideways Attack in RangedSiege"
+    );
+
+    // 3. TransformAttacksColdFire alone does NOT convert Ranged to Siege, so Expose stays pruned.
+    let (mut cf_state, cf_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW]);
+    cf_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut cf_state, ManaColor::White);
+    add_player_modifier(&mut cf_state, "mod_coldfire", ModifierEffect::TransformAttacksColdFire);
+    let (cf_basic, cf_powered) = expose_playability(&cf_state, 0, &cf_undo);
+    assert!(!cf_basic, "TransformAttacksColdFire alone must not unlock Expose basic vs fortified AI");
+    assert!(!cf_powered, "TransformAttacksColdFire alone must not unlock Mass Expose vs fortified AI");
+
+    // 4. Fortification::Double rejects Siege (no base-game enemy combines printed Fortified + AI,
+    //    so verify Fortification::Double.allows(CombatType::Siege) is false directly).
+    assert!(!crate::combat_resolution::Fortification::Double.allows(CombatType::Siege));
+}
