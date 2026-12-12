@@ -969,3 +969,153 @@ fn sword_of_justice_other_player_keep_half_fame_and_undo_parity() {
     super::test_combat::assert_combat_ended(&res_end.events, true, 1, 3);
 }
 
+#[test]
+fn book_of_wisdom_preserves_internal_error_messages_on_invalid_phase_and_index() {
+    let mut state = setup_playing_game(vec![CARD_FIREBALL, CARD_MARCH]);
+    let mut undo = UndoStack::new();
+
+    // No active pending
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveBookOfWisdom { selection_index: 0 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError(
+            "ResolveBookOfWisdom: no active BookOfWisdom pending".to_string()
+        )
+    );
+
+    // SelectCard: ineligible card (Spell)
+    state.players[0].pending.active = Some(ActivePending::BookOfWisdom(
+        mk_types::pending::PendingBookOfWisdom {
+            source_card_id: CardId::from(CARD_BOOK_OF_WISDOM),
+            mode: EffectMode::Basic,
+            phase: BookOfWisdomPhase::SelectCard,
+            thrown_card_color: None,
+            available_offer_cards: Default::default(),
+        },
+    ));
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveBookOfWisdom { selection_index: 0 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError(
+            "ResolveBookOfWisdom: hand index is not an eligible card".to_string()
+        )
+    );
+
+    // SelectFromOffer: out of range
+    state.players[0].pending.active = Some(ActivePending::BookOfWisdom(
+        mk_types::pending::PendingBookOfWisdom {
+            source_card_id: CardId::from(CARD_BOOK_OF_WISDOM),
+            mode: EffectMode::Basic,
+            phase: BookOfWisdomPhase::SelectFromOffer,
+            thrown_card_color: Some(BasicManaColor::Green),
+            available_offer_cards: [CardId::from(CARD_REFRESHING_WALK)].into_iter().collect(),
+        },
+    ));
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveBookOfWisdom { selection_index: 3 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError(
+            "ResolveBookOfWisdom: offer selection index out of range".to_string()
+        )
+    );
+}
+
+#[test]
+fn tome_of_all_spells_preserves_internal_error_messages_on_invalid_phase_and_index() {
+    let mut state = setup_playing_game(vec![CARD_FIREBALL, CARD_MARCH]);
+    let mut undo = UndoStack::new();
+
+    // No active pending
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError(
+            "ResolveTomeOfAllSpells: no active TomeOfAllSpells pending".to_string()
+        )
+    );
+
+    // SelectCard: ineligible card (Spell)
+    state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
+        mk_types::pending::PendingTomeOfAllSpells {
+            source_card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
+            mode: EffectMode::Basic,
+            phase: mk_types::pending::TomeOfAllSpellsPhase::SelectCard,
+            discarded_color: None,
+            available_spells: Vec::new(),
+        },
+    ));
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError(
+            "ResolveTomeOfAllSpells: hand index is not an eligible card".to_string()
+        )
+    );
+
+    // SelectSpell: out of range
+    state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
+        mk_types::pending::PendingTomeOfAllSpells {
+            source_card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
+            mode: EffectMode::Basic,
+            phase: mk_types::pending::TomeOfAllSpellsPhase::SelectSpell,
+            discarded_color: Some(BasicManaColor::Red),
+            available_spells: vec![CardId::from(CARD_FIREBALL)],
+        },
+    ));
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTomeOfAllSpells { selection_index: 4 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError(
+            "ResolveTomeOfAllSpells: spell selection_index out of range".to_string()
+        )
+    );
+}
+

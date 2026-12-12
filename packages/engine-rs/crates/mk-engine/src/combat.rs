@@ -465,6 +465,73 @@ fn consume_scout_fame_bonus(
 }
 
 // =============================================================================
+// Combat accumulator helpers
+// =============================================================================
+
+/// Apply attack to accumulator, respecting `TransformAttacksColdFire` and
+/// `AddSiegeToAttacks` modifiers.
+pub(crate) fn apply_attack_with_modifiers(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+    combat_type: CombatType,
+    element: Element,
+) {
+    use mk_types::modifier::ModifierEffect;
+    let player_id = &state.players[player_idx].id;
+
+    let has_coldfire_transform = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, ModifierEffect::TransformAttacksColdFire));
+    let has_siege_add = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, ModifierEffect::AddSiegeToAttacks));
+
+    let effective_element = if has_coldfire_transform {
+        Element::ColdFire
+    } else {
+        element
+    };
+
+    let acc = &mut state.players[player_idx].combat_accumulator.attack;
+    match combat_type {
+        CombatType::Melee => {
+            acc.normal += amount;
+            add_to_elemental(&mut acc.normal_elements, effective_element, amount);
+        }
+        CombatType::Ranged => {
+            acc.ranged += amount;
+            add_to_elemental(&mut acc.ranged_elements, effective_element, amount);
+        }
+        CombatType::Siege => {
+            acc.siege += amount;
+            add_to_elemental(&mut acc.siege_elements, effective_element, amount);
+        }
+    }
+
+    // AddSiegeToAttacks: also add same amount to siege pool
+    if has_siege_add {
+        let acc = &mut state.players[player_idx].combat_accumulator.attack;
+        acc.siege += amount;
+        add_to_elemental(&mut acc.siege_elements, effective_element, amount);
+    }
+}
+
+/// Add `amount` to the appropriate element field of `ElementalValues`.
+pub(crate) fn add_to_elemental(ev: &mut ElementalValues, element: Element, amount: u32) {
+    match element {
+        Element::Physical => ev.physical += amount,
+        Element::Fire => ev.fire += amount,
+        Element::Ice => ev.ice += amount,
+        Element::ColdFire => ev.cold_fire += amount,
+    }
+}
+
+// =============================================================================
 // Tests
 // =============================================================================
 

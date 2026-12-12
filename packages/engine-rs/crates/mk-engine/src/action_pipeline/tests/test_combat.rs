@@ -6923,3 +6923,64 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
     }
 }
+
+#[test]
+fn sideways_and_unit_attacks_apply_coldfire_and_siege_modifiers_via_combat_helper() {
+    const PEASANTS_INSTANCE_ID: &str = "peasants_1";
+    const MOD_CF: &str = "altem_cf";
+    const MOD_SIEGE: &str = "altem_siege";
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0]
+        .units
+        .push(crate::make_unit(PEASANTS_INSTANCE_ID, UNIT_PEASANTS, 1, false));
+    let pid = state.players[0].id.clone();
+    for (mod_id, effect) in [
+        (MOD_CF, mk_types::modifier::ModifierEffect::TransformAttacksColdFire),
+        (MOD_SIEGE, mk_types::modifier::ModifierEffect::AddSiegeToAttacks),
+    ] {
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(mod_id),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from(UNIT_ALTEM_MAGES),
+                player_id: pid.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect,
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardSideways {
+                sideways_as: SidewaysAs::Attack,
+                ..
+            }
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ActivateUnit {
+                unit_instance_id,
+                ability_index: 0,
+            } if unit_instance_id.as_str() == PEASANTS_INSTANCE_ID
+        )
+    });
+
+    // Sideways Attack (1) + Peasants Attack (2) = 3 normal ColdFire + 3 siege ColdFire.
+    let atk = &state.players[0].combat_accumulator.attack;
+    assert_eq!(atk.normal, 3);
+    assert_eq!(atk.normal_elements.cold_fire, 3);
+    assert_eq!(atk.normal_elements.physical, 0);
+    assert_eq!(atk.siege, 3);
+    assert_eq!(atk.siege_elements.cold_fire, 3);
+    assert_eq!(atk.siege_elements.physical, 0);
+}

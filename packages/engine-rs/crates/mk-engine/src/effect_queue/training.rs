@@ -1,8 +1,7 @@
 //! Training's card-local effect, saved choice and legal-action workflow.
 //! The legacy pending types, selection indices, and action boundaries remain unchanged.
 
-use super::{eligible_action_hand_indices, ResolveResult};
-use crate::action_result::{ApplyError, ApplyResult};
+use super::{eligible_action_hand_indices, ResolveChoiceError, ResolveResult};
 use crate::undo::UndoStack;
 use arrayvec::ArrayVec;
 use mk_data::cards::CARD_TRAINING;
@@ -50,12 +49,12 @@ pub(crate) fn apply_resolve_training(
     player_idx: usize,
     selection_index: usize,
     undo_stack: &mut UndoStack,
-) -> Result<ApplyResult, ApplyError> {
+) -> Result<(), ResolveChoiceError> {
     let pending = match state.players[player_idx].pending.active.take() {
         Some(ActivePending::Training(t)) => t,
         other => {
             state.players[player_idx].pending.active = other;
-            return Err(ApplyError::InternalError(
+            return Err(ResolveChoiceError::InternalError(
                 "ResolveTraining: no active Training pending".to_string(),
             ));
         }
@@ -68,14 +67,14 @@ pub(crate) fn apply_resolve_training(
             if selection_index >= player.hand.len() {
                 // Restore pending and error
                 player.pending.active = Some(ActivePending::Training(pending));
-                return Err(ApplyError::InternalError(
+                return Err(ResolveChoiceError::InternalError(
                     "ResolveTraining: hand index out of range".to_string(),
                 ));
             }
 
             if !super::utils::is_action_card(&player.hand[selection_index]) {
                 player.pending.active = Some(ActivePending::Training(pending));
-                return Err(ApplyError::InternalError(
+                return Err(ResolveChoiceError::InternalError(
                     "ResolveTraining: hand card is not an action card".to_string(),
                 ));
             }
@@ -103,11 +102,7 @@ pub(crate) fn apply_resolve_training(
 
             if available.is_empty() {
                 // No matching AAs — just clear pending, card was still thrown away
-                Ok(ApplyResult {
-                    needs_reenumeration: true,
-                    game_ended: false,
-                    events: Vec::new(),
-                })
+                Ok(())
             } else if available.len() == 1 {
                 // Auto-select the only option
                 let aa_id = available[0].clone();
@@ -126,11 +121,7 @@ pub(crate) fn apply_resolve_training(
                     mk_types::pending::EffectMode::Powered => player.hand.push(aa_id),
                     mk_types::pending::EffectMode::Basic => player.discard.push(aa_id),
                 }
-                Ok(ApplyResult {
-                    needs_reenumeration: true,
-                    game_ended: false,
-                    events: Vec::new(),
-                })
+                Ok(())
             } else {
                 // Multiple matching AAs — set phase to SelectFromOffer
                 state.players[player_idx].pending.active =
@@ -140,18 +131,14 @@ pub(crate) fn apply_resolve_training(
                         available_offer_cards: available,
                         ..pending
                     }));
-                Ok(ApplyResult {
-                    needs_reenumeration: true,
-                    game_ended: false,
-                    events: Vec::new(),
-                })
+                Ok(())
             }
         }
         BookOfWisdomPhase::SelectFromOffer => {
             // Phase 2: Player selects an AA from the available offer cards
             if selection_index >= pending.available_offer_cards.len() {
                 state.players[player_idx].pending.active = Some(ActivePending::Training(pending));
-                return Err(ApplyError::InternalError(
+                return Err(ResolveChoiceError::InternalError(
                     "ResolveTraining: offer selection index out of range".to_string(),
                 ));
             }
@@ -175,11 +162,7 @@ pub(crate) fn apply_resolve_training(
                 mk_types::pending::EffectMode::Basic => player.discard.push(aa_id),
             }
 
-            Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            })
+            Ok(())
         }
     }
 }

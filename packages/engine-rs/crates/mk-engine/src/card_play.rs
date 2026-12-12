@@ -553,7 +553,7 @@ fn apply_sideways_effect(
         }
         SidewaysAs::Attack => {
             // Sideways attack: physical melee, but modifiers may transform it
-            crate::action_pipeline::apply_attack_with_modifiers(
+            crate::combat::apply_attack_with_modifiers(
                 state, player_idx, value, CombatType::Melee, Element::Physical,
             );
         }
