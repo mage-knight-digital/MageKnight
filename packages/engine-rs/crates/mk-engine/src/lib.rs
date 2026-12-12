@@ -31,6 +31,7 @@ mod select_enemy;
 mod skills;
 pub mod setup;
 pub mod undo;
+mod unit_abilities;
 mod unit_eligibility;
 
 #[cfg(test)]

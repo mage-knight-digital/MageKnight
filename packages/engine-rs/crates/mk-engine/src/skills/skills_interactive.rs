@@ -202,7 +202,7 @@ pub(crate) fn expire_solo_interactive_skills(state: &mut GameState, player_id: &
 /// held by unsettled returners so allowances such as `ExtraSourceDie` cannot leak into the next round.
 pub(crate) fn clear_interactive_skill_center_for_round(state: &mut GameState) {
     for entry in &state.pending_source_opening_returns {
-        crate::action_pipeline::expire_modifiers_turn_end(
+        crate::modifiers::expire_modifiers_turn_end(
             &mut state.active_modifiers,
             &entry.returning_player_id,
         );

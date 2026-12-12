@@ -390,7 +390,7 @@ pub(super) fn enumerate_conversion_actions(
                     continue;
                 }
 
-                let Some(cost_per_point) = crate::action_pipeline::effective_move_to_attack_cost(
+                let Some(cost_per_point) = crate::modifiers::effective_move_to_attack_cost(
                     &state.active_modifiers,
                     player_id,
                     *attack_type,
@@ -426,7 +426,7 @@ pub(super) fn enumerate_conversion_actions(
                 seen_elements.push(*element);
 
                 let Some(cost_per_point) =
-                    crate::action_pipeline::effective_influence_to_block_cost(
+                    crate::modifiers::effective_influence_to_block_cost(
                         &state.active_modifiers,
                         player_id,
                         *element,

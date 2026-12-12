@@ -274,16 +274,6 @@ pub(super) fn to_basic_mana_color(color: ManaColor) -> Option<BasicManaColor> {
     }
 }
 
-/// Add amount to the appropriate element field of ElementalValues.
-pub(super) fn add_to_elemental(values: &mut ElementalValues, element: Element, amount: u32) {
-    match element {
-        Element::Physical => values.physical += amount,
-        Element::Fire => values.fire += amount,
-        Element::Ice => values.ice += amount,
-        Element::ColdFire => values.cold_fire += amount,
-    }
-}
-
 /// Return true if a combat enemy is active, visible, and not Arcane Immune.
 pub(super) fn is_spell_targetable_enemy(enemy: &CombatEnemy) -> bool {
     !enemy.is_defeated

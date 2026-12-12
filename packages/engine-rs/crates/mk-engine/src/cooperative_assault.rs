@@ -14,7 +14,7 @@ use mk_types::hex::HexCoord;
 use mk_types::ids::*;
 use mk_types::state::*;
 
-use crate::action_pipeline::ApplyError;
+use crate::action_result::ApplyError;
 use crate::combat;
 
 // =============================================================================
