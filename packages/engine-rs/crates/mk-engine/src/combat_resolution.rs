@@ -1182,6 +1182,24 @@ pub(crate) fn player_faces_enemy(
     )
 }
 
+/// Active (undefeated, non-hidden) combat enemies with resolved definitions,
+/// optionally filtered to those faced by `player_id`.
+pub(crate) fn active_faced_enemies<'a>(
+    combat: &'a CombatState,
+    player_id: Option<&'a str>,
+) -> impl Iterator<Item = (&'a CombatEnemy, &'a EnemyDefinition)> + 'a {
+    combat.enemies.iter().filter_map(move |enemy| {
+        if enemy.is_defeated || enemy.is_summoner_hidden {
+            return None;
+        }
+        if player_id.is_some_and(|id| !player_faces_enemy(combat, id, enemy)) {
+            return None;
+        }
+        let def = get_enemy(enemy.enemy_id.as_str())?;
+        Some((enemy, def))
+    })
+}
+
 struct EnemyModifiers<'a> {
     def: &'a EnemyDefinition,
     enemy_id: &'a str,

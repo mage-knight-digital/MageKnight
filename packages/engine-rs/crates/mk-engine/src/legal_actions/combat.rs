@@ -6,7 +6,7 @@ use mk_types::enums::*;
 use mk_types::legal_action::LegalAction;
 use mk_types::state::*;
 
-use crate::combat_resolution::{self, attack_is_prevented, can_attack_player, has_ability, player_faces_enemy};
+use crate::combat_resolution::{self, attack_is_prevented, can_attack_player, has_ability};
 
 // =============================================================================
 // Block enumeration
@@ -269,20 +269,8 @@ pub fn eligible_attack_targets(
     player_id: Option<&str>,
 ) -> Vec<mk_types::ids::CombatInstanceId> {
     let player_id_owned = player_id.map(mk_types::ids::PlayerId::from);
-    combat
-        .enemies
-        .iter()
-        .filter(|enemy| {
-            if enemy.is_defeated {
-                return false;
-            }
-            if player_id.is_some_and(|id| !player_faces_enemy(combat, id, enemy)) {
-                return false;
-            }
-            let def = match get_enemy(enemy.enemy_id.as_str()) {
-                Some(d) => d,
-                None => return false,
-            };
+    combat_resolution::active_faced_enemies(combat, player_id)
+        .filter(|(enemy, def)| {
             combat.phase != CombatPhase::RangedSiege
                 || combat_resolution::enemy_fortification(
                     combat,
@@ -293,7 +281,7 @@ pub fn eligible_attack_targets(
                 )
                 .allows(attack_type)
         })
-        .map(|e| e.instance_id.clone())
+        .map(|(e, _)| e.instance_id.clone())
         .collect()
 }
 

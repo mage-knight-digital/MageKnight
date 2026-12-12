@@ -2756,18 +2756,27 @@ fn expose_playable_when_fortified_enemy_lacks_arcane_immunity() {
     assert!(printed_basic, "Expose basic should strip printed Fortified");
     assert!(printed_powered, "Mass Expose powered should strip printed Fortified");
 
-    // Site-fortified without ArcaneImmunity (Diggers at fortified site).
-    let (mut site_state, site_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_DIGGERS]);
+    // Site-level Single fortification without printed Fortified or ArcaneImmunity (Prowlers at fortified site).
+    let (mut site_state, site_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_PROWLERS]);
     site_state.combat.as_mut().unwrap().is_at_fortified_site = true;
     give_strong_spell_mana(&mut site_state, ManaColor::White);
     let (site_basic, site_powered) = expose_playability(&site_state, 0, &site_undo);
-    assert!(site_basic, "Expose basic should strip site-level Fortified");
-    assert!(site_powered, "Mass Expose powered should strip site-level Fortified");
+    assert!(site_basic, "Expose basic should strip site-level Single fortification");
+    assert!(site_powered, "Mass Expose powered should strip site-level Single fortification");
+
+    // Double-fortified (printed Fortified + fortified site) without ArcaneImmunity (Diggers at fortified site).
+    let (mut double_state, double_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_DIGGERS]);
+    double_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut double_state, ManaColor::White);
+    let (double_basic, double_powered) = expose_playability(&double_state, 0, &double_undo);
+    assert!(double_basic, "Expose basic should strip printed Fortified on non-AI Diggers");
+    assert!(double_powered, "Mass Expose powered should strip Fortified on non-AI Diggers");
 }
 
 #[test]
 fn expose_playable_when_any_enemy_is_not_fortified_or_arcane_immune() {
-    // Scenario 3: fortified + AI alongside unfortified enemy -> Ranged Attack hits unfortified enemy.
+    // Scenario 1/3 (mixed): site-fortified ArcaneImmunity (Shadow) alongside site-fortified non-AI (Prowlers)
+    // -> Expose can strip Prowlers' site fortification.
     let (mut mixed_state, mixed_undo) =
         setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW, ENEMY_PROWLERS]);
     mixed_state.combat.as_mut().unwrap().is_at_fortified_site = true;
@@ -2775,6 +2784,15 @@ fn expose_playable_when_any_enemy_is_not_fortified_or_arcane_immune() {
     let (mixed_basic, mixed_powered) = expose_playability(&mixed_state, 0, &mixed_undo);
     assert!(mixed_basic);
     assert!(mixed_powered);
+
+    // Scenario 3 (all AI, at least one unfortified): fortified Shadow + unfortified Grim Legionnaries at fortified site.
+    let (mut ai_mixed_state, ai_mixed_undo) =
+        setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW, ENEMY_GRIM_LEGIONNARIES]);
+    ai_mixed_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut ai_mixed_state, ManaColor::White);
+    let (ai_mixed_basic, ai_mixed_powered) = expose_playability(&ai_mixed_state, 0, &ai_mixed_undo);
+    assert!(ai_mixed_basic, "Ranged Attack hits unfortified Grim Legionnaries");
+    assert!(ai_mixed_powered, "Mass Expose Ranged Attack hits unfortified Grim Legionnaries");
 
     // Scenario 4: all enemies ArcaneImmunity, none fortified -> Ranged Attack works normally.
     let (mut unfortified_ai_state, unfortified_ai_undo) =

@@ -1,7 +1,6 @@
 use mk_data::cards::{
     get_card, CardCategory, CardDefinition, PoweredBy, CARD_SPACE_BENDING, CARD_WOUND,
 };
-use mk_data::enemies::get_enemy;
 use mk_types::effect::CardEffect;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -69,52 +68,10 @@ fn has_cumbersome_enemy(state: &GameState, player_idx: usize) -> bool {
     })
 }
 
-/// Returns `(has_ranged_hittable_enemy, has_non_arcane_immune_enemy)` across active
-/// undefeated enemies faced by `player_idx`.
-fn combat_enemy_targetability(
-    state: &GameState,
-    player_idx: usize,
-    has_ranged_to_siege: bool,
-) -> (bool, bool) {
-    let Some(combat) = state.combat.as_ref() else {
-        return (false, false);
-    };
-    let player_id = &state.players[player_idx].id;
-    let mut has_ranged_hittable_enemy = false;
-    let mut has_non_arcane_immune_enemy = false;
-
-    for enemy in &combat.enemies {
-        if enemy.is_defeated
-            || enemy.is_summoner_hidden
-            || !combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
-        {
-            continue;
-        }
-        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
-            continue;
-        };
-        let fortification = combat_resolution::enemy_fortification(
-            combat,
-            enemy,
-            def,
-            &state.active_modifiers,
-            Some(player_id),
-        );
-        if fortification.allows(CombatType::Ranged)
-            || (has_ranged_to_siege && fortification.allows(CombatType::Siege))
-        {
-            has_ranged_hittable_enemy = true;
-        }
-        if !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity) {
-            has_non_arcane_immune_enemy = true;
-        }
-        if has_ranged_hittable_enemy && has_non_arcane_immune_enemy {
-            break;
-        }
-    }
-
-    (has_ranged_hittable_enemy, has_non_arcane_immune_enemy)
-}
+const NON_ARCANE_IMMUNE_TEMPLATE: SelectEnemyTemplate = SelectEnemyTemplate {
+    exclude_arcane_immune: true,
+    ..SelectEnemyTemplate::new()
+};
 
 /// State-dependent flags governing normal-turn card enumeration and pruning.
 #[derive(Debug, Clone, Copy)]
@@ -193,15 +150,33 @@ impl CombatPlayabilityContext {
         let in_ranged_siege = phase == CombatPhase::RangedSiege;
         let in_block = phase == CombatPhase::Block;
         let has_ranged_to_siege = in_ranged_siege && has_ranged_to_siege_modifier(state, player_idx);
-        let (has_ranged_hittable_enemy, has_non_arcane_immune_enemy) =
-            if matches!(
-                phase,
-                CombatPhase::RangedSiege | CombatPhase::Block | CombatPhase::Attack
-            ) {
-                combat_enemy_targetability(state, player_idx, has_ranged_to_siege)
-            } else {
-                (false, false)
-            };
+        let combat = state.combat.as_deref();
+        let has_ranged_hittable_enemy = in_ranged_siege
+            && combat.is_some_and(|c| {
+                let attack_type = if has_ranged_to_siege {
+                    CombatType::Siege
+                } else {
+                    CombatType::Ranged
+                };
+                !super::combat::eligible_attack_targets(
+                    c,
+                    attack_type,
+                    &state.active_modifiers,
+                    Some(state.players[player_idx].id.as_str()),
+                )
+                .is_empty()
+            });
+        let has_non_arcane_immune_enemy = matches!(
+            phase,
+            CombatPhase::RangedSiege | CombatPhase::Block | CombatPhase::Attack
+        ) && combat.is_some_and(|c| {
+            crate::select_enemy::select_enemy_has_target(
+                state,
+                player_idx,
+                c,
+                &NON_ARCANE_IMMUNE_TEMPLATE,
+            )
+        });
         Self {
             phase,
             has_attack_conversion: in_ranged_siege
