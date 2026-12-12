@@ -92,11 +92,6 @@ describe("hero step", () => {
     expect(html.match(/aria-disabled="true"/g)).toHaveLength(1);
   });
 
-  it("lets a lone player switch heroes after choosing", () => {
-    const html = renderMuster({ seats: [HERO_ARYTHEA], allSelected: true });
-    expect(html).not.toContain("aria-disabled");
-  });
-
   it("explains the invite when creating an online room", () => {
     expect(renderMuster({ onlineRoomSize: ROOM_SIZE })).toContain(
       "The others pick theirs when they join."

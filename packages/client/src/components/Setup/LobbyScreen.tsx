@@ -50,11 +50,9 @@ function getWaitingMessage(lobby: LobbyState, openSeats: number): string {
   if (openSeats > 0) {
     return `Waiting for ${COUNT_WORDS[openSeats] ?? openSeats} more ${openSeats === 1 ? "player" : "players"}`;
   }
+  // The last pick starts the game, so here at least one player is still choosing.
   const choosing = lobby.slots.filter((slot) => slot.heroId === null).length;
-  if (choosing > 0) {
-    return `Waiting for ${COUNT_WORDS[choosing] ?? choosing} ${choosing === 1 ? "player" : "players"} to pick a hero`;
-  }
-  return "Starting the game";
+  return `Waiting for ${COUNT_WORDS[choosing] ?? choosing} ${choosing === 1 ? "player" : "players"} to pick a hero`;
 }
 
 export function LobbyScreen({

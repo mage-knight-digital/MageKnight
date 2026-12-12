@@ -24,6 +24,7 @@ import { getScenarioDisplayTitle } from "./heroMeta";
 import { onlineSeatNote, onlineSeatRows, seatName, useShownHero } from "./seats";
 
 const LOBBY_POLL_INTERVAL_MS = 3000;
+const LOBBY_POLL_TIMEOUT_MS = 10_000;
 
 interface JoinGameProps {
   readonly serverUrl: string;
@@ -161,18 +162,23 @@ export function JoinGame({
     }
 
     let cancelled = false;
-    let lastAsked = 0;
-    let lastShown = 0;
+    // One request at a time, so that answers cannot arrive out of order.
+    let isWaiting = false;
     const interval = setInterval(async () => {
-      const asked = ++lastAsked;
+      if (isWaiting) return;
+      isWaiting = true;
       try {
-        const updated = await fetchOnlineRoomLobby(serverUrl, activeLobbyId);
-        // A slow answer must not undo a newer one.
-        if (cancelled || asked < lastShown) return;
-        lastShown = asked;
-        updateLobby(updated);
+        const updated = await fetchOnlineRoomLobby(
+          serverUrl,
+          activeLobbyId,
+          fetch,
+          AbortSignal.timeout(LOBBY_POLL_TIMEOUT_MS)
+        );
+        if (!cancelled) updateLobby(updated);
       } catch {
         // Ignore transient poll errors while waiting to join.
+      } finally {
+        isWaiting = false;
       }
     }, LOBBY_POLL_INTERVAL_MS);
 
