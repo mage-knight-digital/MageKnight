@@ -416,6 +416,7 @@ export interface ClientCombatEnemy {
   readonly attack: number;
   readonly attackElement: Element;
   readonly armor: number;
+  readonly effectiveArmor?: number;
   readonly fame: number;
   readonly abilities: readonly EnemyAbilityType[];
   readonly resistances: EnemyResistances;
