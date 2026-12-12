@@ -6004,6 +6004,7 @@ mod tests {
         // While focus is on player_1, player_0's Move, EndTurn, and Undo are all rejected
         // without mutating state, action_epoch, undo_stack, or retained_event_batches.
         let e1 = session.state.action_epoch;
+        let pre_undo_depth = session.undo_stack.depth();
         let pre_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
         for forbidden in [&move_action, &LegalAction::EndTurn, &LegalAction::Undo] {
             assert_eq!(
@@ -6013,6 +6014,7 @@ mod tests {
             );
             assert_eq!(session.state.action_epoch, e1);
             assert!(session.undo_stack.can_undo());
+            assert_eq!(session.undo_stack.depth(), pre_undo_depth);
             assert_eq!(
                 serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
                 pre_snapshot
@@ -6049,6 +6051,7 @@ mod tests {
         let advertised_choice: LegalAction =
             serde_json::from_value(pending_actions[0].clone()).unwrap();
         let pre_cancel_reject = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        let pre_cancel_undo_depth = session.undo_stack.depth();
         assert_eq!(
             session
                 .apply_action(&LegalAction::CancelCooperativeProposal, e1)
@@ -6063,6 +6066,7 @@ mod tests {
             CheckedApplyError::ActionNotLegal,
             "proposer EndTurn must be blocked while immediate pending is active"
         );
+        assert_eq!(session.undo_stack.depth(), pre_cancel_undo_depth);
         assert_eq!(
             serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
             pre_cancel_reject
@@ -6109,6 +6113,7 @@ mod tests {
         let _ = session.make_update();
         assert_eq!(session.hotseat_active_player_id().as_str(), TEST_PLAYER_1);
         let e3 = session.state.action_epoch;
+        let pre_p1_undo_depth = session.undo_stack.depth();
         let pre_p1_pending = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
         for forbidden in [&LegalAction::EndTurn, &LegalAction::Undo] {
             assert_eq!(
@@ -6117,6 +6122,7 @@ mod tests {
             );
             assert_eq!(session.state.action_epoch, e3);
             assert!(session.undo_stack.can_undo());
+            assert_eq!(session.undo_stack.depth(), pre_p1_undo_depth);
             assert_eq!(
                 serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
                 pre_p1_pending
