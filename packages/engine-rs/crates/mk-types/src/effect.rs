@@ -783,6 +783,9 @@ impl CardEffect {
             CardEffect::DiscardForAttack { .. } => Some("Discard card for attack".to_string()),
             CardEffect::SelectCombatEnemy { template } => {
                 let mut parts = Vec::new();
+                if template.skip_attack {
+                    parts.push("Skip enemy attack".to_string());
+                }
                 if template.attack_change != 0 {
                     let sign = if template.attack_change > 0 { "+" } else { "" };
                     parts.push(format!("Enemy Attack {sign}{}", template.attack_change));
@@ -793,12 +796,16 @@ impl CardEffect {
                     } else {
                         ""
                     };
+                    let fortified = match template.fortified_armor_change {
+                        Some(fortified) => format!("/{fortified} if fortified"),
+                        None => String::new(),
+                    };
                     let mut qualifiers = vec![format!("min {}", template.armor_minimum)];
                     if template.exclude_arcane_immune {
                         qualifiers.push("not Arcane Immune".to_string());
                     }
                     parts.push(format!(
-                        "Enemy Armor {}{per_res} ({})",
+                        "Enemy Armor {}{fortified}{per_res} ({})",
                         template.armor_change,
                         qualifiers.join(", ")
                     ));
@@ -1124,6 +1131,44 @@ mod tests {
         assert_eq!(
             enemy_debuff.describe().as_deref(),
             Some("Enemy Armor -1 per resistance (min 1, not Arcane Immune)")
+        );
+        assert_eq!(
+            CardEffect::SelectCombatEnemy {
+                template: crate::pending::SelectEnemyTemplate {
+                    armor_change: -3,
+                    armor_minimum: 1,
+                    fortified_armor_change: Some(-6),
+                    ..crate::pending::SelectEnemyTemplate::new()
+                },
+            }
+            .describe()
+            .as_deref(),
+            Some("Enemy Armor -3/-6 if fortified (min 1)")
+        );
+        assert_eq!(
+            CardEffect::SelectCombatEnemy {
+                template: crate::pending::SelectEnemyTemplate {
+                    exclude_arcane_immune: true,
+                    skip_attack: true,
+                    armor_change: -4,
+                    armor_minimum: 1,
+                    ..crate::pending::SelectEnemyTemplate::new()
+                },
+            }
+            .describe()
+            .as_deref(),
+            Some("Skip enemy attack, Enemy Armor -4 (min 1, not Arcane Immune)")
+        );
+        assert_eq!(
+            CardEffect::SelectCombatEnemy {
+                template: crate::pending::SelectEnemyTemplate {
+                    skip_attack: true,
+                    ..crate::pending::SelectEnemyTemplate::new()
+                },
+            }
+            .describe()
+            .as_deref(),
+            Some("Skip enemy attack")
         );
         assert_eq!(
             CardEffect::SelectCombatEnemy {

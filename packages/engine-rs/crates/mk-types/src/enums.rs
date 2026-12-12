@@ -167,6 +167,21 @@ impl Terrain {
             Self::Lake | Self::Mountain | Self::Ocean => None,
         }
     }
+
+    /// Display label for this terrain type.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Plains => "Plains",
+            Self::Hills => "Hills",
+            Self::Forest => "Forest",
+            Self::Wasteland => "Wasteland",
+            Self::Desert => "Desert",
+            Self::Swamp => "Swamp",
+            Self::Lake => "Lake",
+            Self::Mountain => "Mountain",
+            Self::Ocean => "Ocean",
+        }
+    }
 }
 
 // =============================================================================

@@ -523,6 +523,16 @@ impl ModifierEffect {
                 coordinate: None,
                 ..
             } => Some(format!("All terrain cost {cost}")),
+            ModifierEffect::TerrainProhibition {
+                prohibited_terrains,
+            } => {
+                if prohibited_terrains.is_empty() {
+                    None
+                } else {
+                    let names: Vec<&str> = prohibited_terrains.iter().map(|t| t.label()).collect();
+                    Some(format!("Prohibit {}", names.join("/")))
+                }
+            }
             ModifierEffect::ExploreCostReduction { amount } => {
                 Some(format!("Explore cost -{amount}"))
             }
@@ -663,6 +673,19 @@ mod tests {
             .as_deref(),
             Some("All terrain cost 0")
         );
+        assert_eq!(
+            ModifierEffect::TerrainProhibition {
+                prohibited_terrains: vec![Terrain::Hills, Terrain::Mountain],
+            }
+            .describe()
+            .as_deref(),
+            Some("Prohibit Hills/Mountain")
+        );
+        assert!(ModifierEffect::TerrainProhibition {
+            prohibited_terrains: Vec::new(),
+        }
+        .describe()
+        .is_none());
         assert!(ModifierEffect::TerrainCost {
             terrain: TerrainOrAll::Specific(Terrain::Swamp),
             amount: 0,
