@@ -9,6 +9,20 @@ use mk_types::rng::RngState;
 use mk_types::state::EnemyTokenPiles;
 
 use crate::enemies::{all_enemy_ids_for_color, get_enemy};
+use crate::pile_helpers::{create_shuffled_pile, TokenPileStore};
+
+impl TokenPileStore<EnemyColor, EnemyTokenId> for EnemyTokenPiles {
+    fn piles_mut(&mut self, color: EnemyColor) -> (&mut Vec<EnemyTokenId>, &mut Vec<EnemyTokenId>) {
+        match color {
+            EnemyColor::Green => (&mut self.green_draw, &mut self.green_discard),
+            EnemyColor::Gray => (&mut self.gray_draw, &mut self.gray_discard),
+            EnemyColor::Brown => (&mut self.brown_draw, &mut self.brown_discard),
+            EnemyColor::Violet => (&mut self.violet_draw, &mut self.violet_discard),
+            EnemyColor::White => (&mut self.white_draw, &mut self.white_discard),
+            EnemyColor::Red => (&mut self.red_draw, &mut self.red_discard),
+        }
+    }
+}
 
 /// Sentinel token ID placed face-down on a Mine when both brown draw and discard piles are empty.
 /// Replaced with a real brown enemy token when the mine is entered (`EnterSite`).
@@ -30,7 +44,7 @@ pub fn create_enemy_token_piles(rng: &mut RngState) -> EnemyTokenPiles {
         EnemyColor::Violet, EnemyColor::White, EnemyColor::Red,
     ] {
         let ids = all_enemy_ids_for_color(color);
-        let tokens = crate::pile_helpers::create_shuffled_pile(
+        let tokens = create_shuffled_pile(
             ids.iter().map(|&id| (id, get_enemy(id).map(|e| e.copies).unwrap_or(2))),
             |id| {
                 counter += 1;
@@ -39,7 +53,7 @@ pub fn create_enemy_token_piles(rng: &mut RngState) -> EnemyTokenPiles {
             rng,
         );
 
-        let (draw, _) = get_piles_mut(&mut piles, color);
+        let (draw, _) = piles.piles_mut(color);
         *draw = tokens;
     }
 
@@ -82,8 +96,7 @@ pub fn draw_enemy_token(
     color: EnemyColor,
     rng: &mut RngState,
 ) -> Option<EnemyTokenId> {
-    let (draw, discard) = get_piles_mut(piles, color);
-    crate::pile_helpers::draw_from_piles(draw, discard, rng)
+    piles.draw_token(color, rng)
 }
 
 // =============================================================================
@@ -153,26 +166,7 @@ pub fn get_draw_pile(piles: &EnemyTokenPiles, color: EnemyColor) -> &[EnemyToken
 
 /// Discard an enemy token to its color's discard pile.
 pub fn discard_enemy_token(piles: &mut EnemyTokenPiles, token_id: &EnemyTokenId, color: EnemyColor) {
-    let (_, discard) = get_piles_mut(piles, color);
-    crate::pile_helpers::discard_to_pile(discard, token_id);
-}
-
-// =============================================================================
-// Internal helpers
-// =============================================================================
-
-fn get_piles_mut(
-    piles: &mut EnemyTokenPiles,
-    color: EnemyColor,
-) -> (&mut Vec<EnemyTokenId>, &mut Vec<EnemyTokenId>) {
-    match color {
-        EnemyColor::Green => (&mut piles.green_draw, &mut piles.green_discard),
-        EnemyColor::Gray => (&mut piles.gray_draw, &mut piles.gray_discard),
-        EnemyColor::Brown => (&mut piles.brown_draw, &mut piles.brown_discard),
-        EnemyColor::Violet => (&mut piles.violet_draw, &mut piles.violet_discard),
-        EnemyColor::White => (&mut piles.white_draw, &mut piles.white_discard),
-        EnemyColor::Red => (&mut piles.red_draw, &mut piles.red_discard),
-    }
+    piles.discard_token(color, token_id);
 }
 
 // =============================================================================

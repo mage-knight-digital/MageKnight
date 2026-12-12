@@ -1746,6 +1746,23 @@ impl KeyEncoder {
         }
     }
 
+    fn write_faction_token_piles(&mut self, piles: &mk_types::state::FactionTokenPiles) {
+        let mk_types::state::FactionTokenPiles {
+            elementalist_draw,
+            elementalist_discard,
+            dark_crusaders_draw,
+            dark_crusaders_discard,
+        } = piles;
+        for list in [
+            elementalist_draw,
+            elementalist_discard,
+            dark_crusaders_draw,
+            dark_crusaders_discard,
+        ] {
+            self.write_slice(list, |e, id| e.write_str(id.as_str()));
+        }
+    }
+
     fn write_game_decks(&mut self, decks: &mk_types::state::GameDecks) {
         let mk_types::state::GameDecks {
             spell_deck,
@@ -1940,7 +1957,7 @@ fn build_combat_transposition_key(
         offers,
         enemy_tokens,
         ruins_tokens: _,
-        faction_tokens: _,
+        faction_tokens: faction_token_piles,
         decks,
         active_modifiers,
         rng,
@@ -2532,6 +2549,12 @@ fn build_combat_transposition_key(
     enc.write_if_changed(root.is_some_and(|r| *enemy_tokens == r.enemy_tokens), |e| {
         e.write_enemy_token_piles(enemy_tokens);
     });
+    enc.write_if_changed(
+        root.is_some_and(|r| *faction_token_piles == r.faction_tokens),
+        |e| {
+            e.write_faction_token_piles(faction_token_piles);
+        },
+    );
     enc.write_if_changed(root.is_some_and(|r| *decks == r.decks), |e| {
         e.write_game_decks(decks);
     });
@@ -6110,6 +6133,43 @@ mod tests {
             combat_transposition_key(&order_ab),
             combat_transposition_key(&order_ba),
             "transposition key must be permutation-invariant over faction_tokens order"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_shared_faction_pile_orders() {
+        use mk_data::faction_tokens::{FIRE_GEM, ICE_SHARD, VAMPIRIC_CHALICE, VIAL_OF_TOXIN};
+        use mk_types::ids::FactionTokenId;
+
+        let fire_gem = FactionTokenId::from(FIRE_GEM);
+        let ice_shard = FactionTokenId::from(ICE_SHARD);
+        let chalice = FactionTokenId::from(VAMPIRIC_CHALICE);
+        let vial = FactionTokenId::from(VIAL_OF_TOXIN);
+
+        let mut order_ab = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        order_ab.faction_tokens.elementalist_draw = vec![fire_gem.clone(), ice_shard.clone()];
+        order_ab.faction_tokens.dark_crusaders_discard = vec![chalice.clone(), vial.clone()];
+
+        let mut order_ba = order_ab.clone();
+        order_ba.faction_tokens.elementalist_draw = vec![ice_shard, fire_gem];
+
+        let mut discard_ba = order_ab.clone();
+        discard_ba.faction_tokens.dark_crusaders_discard = vec![vial, chalice];
+
+        assert_ne!(
+            combat_transposition_key(&order_ab),
+            combat_transposition_key(&order_ba),
+            "Elementalist draw pile order must produce distinct standalone transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&order_ab),
+            combat_transposition_key(&discard_ba),
+            "Dark Crusaders discard pile order must produce distinct standalone transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&order_ab, &order_ab),
+            combat_transposition_key_with_root(&order_ba, &order_ab),
+            "with_root must distinguish changed shared faction piles from root"
         );
     }
 }

@@ -8,7 +8,22 @@ use mk_types::ids::FactionTokenId;
 use mk_types::rng::RngState;
 use mk_types::state::FactionTokenPiles;
 
-use crate::pile_helpers;
+use crate::pile_helpers::{create_shuffled_pile, TokenPileStore};
+
+impl TokenPileStore<Faction, FactionTokenId> for FactionTokenPiles {
+    fn piles_mut(
+        &mut self,
+        faction: Faction,
+    ) -> (&mut Vec<FactionTokenId>, &mut Vec<FactionTokenId>) {
+        match faction {
+            Faction::Elementalist => (&mut self.elementalist_draw, &mut self.elementalist_discard),
+            Faction::DarkCrusaders => (
+                &mut self.dark_crusaders_draw,
+                &mut self.dark_crusaders_discard,
+            ),
+        }
+    }
+}
 
 // =============================================================================
 // Token ID Constants (No Magic Strings)
@@ -166,30 +181,17 @@ pub fn all_faction_tokens_for(
 // Pile Creation, Draw, & Discard
 // =============================================================================
 
-fn get_piles_mut(
-    piles: &mut FactionTokenPiles,
-    faction: Faction,
-) -> (&mut Vec<FactionTokenId>, &mut Vec<FactionTokenId>) {
-    match faction {
-        Faction::Elementalist => (&mut piles.elementalist_draw, &mut piles.elementalist_discard),
-        Faction::DarkCrusaders => (
-            &mut piles.dark_crusaders_draw,
-            &mut piles.dark_crusaders_discard,
-        ),
-    }
-}
-
 /// Create shuffled draw piles for both factions (12 tokens per faction, 24 total).
 pub fn create_faction_token_piles(rng: &mut RngState) -> FactionTokenPiles {
     let mut piles = FactionTokenPiles::default();
 
     for faction in [Faction::Elementalist, Faction::DarkCrusaders] {
-        let tokens = pile_helpers::create_shuffled_pile(
+        let tokens = create_shuffled_pile(
             all_faction_tokens_for(faction).map(|def| (def.id, def.copies)),
             FactionTokenId::from,
             rng,
         );
-        let (draw, _) = get_piles_mut(&mut piles, faction);
+        let (draw, _) = piles.piles_mut(faction);
         *draw = tokens;
     }
 
@@ -205,8 +207,7 @@ pub fn draw_faction_token(
     faction: Faction,
     rng: &mut RngState,
 ) -> Option<FactionTokenId> {
-    let (draw, discard) = get_piles_mut(piles, faction);
-    pile_helpers::draw_from_piles(draw, discard, rng)
+    piles.draw_token(faction, rng)
 }
 
 /// Discard a used faction token to `faction`'s discard pile.
@@ -215,8 +216,7 @@ pub fn discard_faction_token(
     token_id: &FactionTokenId,
     faction: Faction,
 ) {
-    let (_, discard) = get_piles_mut(piles, faction);
-    pile_helpers::discard_to_pile(discard, token_id);
+    piles.discard_token(faction, token_id);
 }
 
 // =============================================================================
@@ -254,8 +254,34 @@ mod tests {
         assert_eq!(total_copies, 24);
         assert_eq!(elementalist_copies, 12);
         assert_eq!(dark_crusaders_copies, 12);
-        assert_eq!(all_faction_tokens_for(Faction::Elementalist).count(), 6);
-        assert_eq!(all_faction_tokens_for(Faction::DarkCrusaders).count(), 6);
+        let elementalist_ids: Vec<&str> = all_faction_tokens_for(Faction::Elementalist)
+            .map(|def| def.id)
+            .collect();
+        let dark_crusaders_ids: Vec<&str> = all_faction_tokens_for(Faction::DarkCrusaders)
+            .map(|def| def.id)
+            .collect();
+        assert_eq!(
+            elementalist_ids,
+            [
+                HEALING_HERBS,
+                ICE_SHARD,
+                FIRE_GEM,
+                MYSTICAL_MAP,
+                CLOAK_OF_SHIELDING,
+                TOME_OF_RELEARNING,
+            ]
+        );
+        assert_eq!(
+            dark_crusaders_ids,
+            [
+                VIAL_OF_TOXIN,
+                VAMPIRIC_CHALICE,
+                GHOSTLY_ELIXIR,
+                STAFF_OF_CONCEALMENT,
+                AMULET_OF_REAWAKENING,
+                ORB_OF_TWILIGHT,
+            ]
+        );
         assert!(get_faction_token("unknown_token").is_none());
     }
 
@@ -263,8 +289,45 @@ mod tests {
     fn create_piles_produces_12_shuffled_tokens_per_faction() {
         let mut rng = RngState::new(42);
         let piles = create_faction_token_piles(&mut rng);
+        assert_eq!(rng.counter, 22);
         assert_eq!(piles.elementalist_draw.len(), 12);
         assert_eq!(piles.dark_crusaders_draw.len(), 12);
+        let expected_elementalist: Vec<FactionTokenId> = [
+            HEALING_HERBS,
+            FIRE_GEM,
+            ICE_SHARD,
+            CLOAK_OF_SHIELDING,
+            MYSTICAL_MAP,
+            ICE_SHARD,
+            MYSTICAL_MAP,
+            FIRE_GEM,
+            TOME_OF_RELEARNING,
+            HEALING_HERBS,
+            CLOAK_OF_SHIELDING,
+            TOME_OF_RELEARNING,
+        ]
+        .into_iter()
+        .map(FactionTokenId::from)
+        .collect();
+        assert_eq!(piles.elementalist_draw, expected_elementalist);
+        let expected_dark_crusaders: Vec<FactionTokenId> = [
+            STAFF_OF_CONCEALMENT,
+            GHOSTLY_ELIXIR,
+            VIAL_OF_TOXIN,
+            ORB_OF_TWILIGHT,
+            AMULET_OF_REAWAKENING,
+            AMULET_OF_REAWAKENING,
+            VAMPIRIC_CHALICE,
+            ORB_OF_TWILIGHT,
+            STAFF_OF_CONCEALMENT,
+            VIAL_OF_TOXIN,
+            GHOSTLY_ELIXIR,
+            VAMPIRIC_CHALICE,
+        ]
+        .into_iter()
+        .map(FactionTokenId::from)
+        .collect();
+        assert_eq!(piles.dark_crusaders_draw, expected_dark_crusaders);
         assert!(piles.elementalist_discard.is_empty());
         assert!(piles.dark_crusaders_discard.is_empty());
     }

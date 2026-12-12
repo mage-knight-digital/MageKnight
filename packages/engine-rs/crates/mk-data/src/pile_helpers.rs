@@ -2,6 +2,44 @@
 
 use mk_types::rng::RngState;
 
+/// Key-indexed pair of `(draw, discard)` token vectors with shared draw-with-reshuffle and discard operations.
+pub(crate) trait TokenPileStore<K, T> {
+    fn piles_mut(&mut self, key: K) -> (&mut Vec<T>, &mut Vec<T>);
+
+    /// Draw the top token (index 0) from `key`'s draw pile.
+    ///
+    /// If `draw` is empty and `discard` is non-empty, reshuffles `discard` into `draw`
+    /// before drawing. Returns `None` when both piles are empty.
+    fn draw_token(&mut self, key: K, rng: &mut RngState) -> Option<T> {
+        let (draw, discard) = self.piles_mut(key);
+        if !draw.is_empty() {
+            return Some(draw.remove(0));
+        }
+        if discard.is_empty() {
+            return None;
+        }
+
+        let mut reshuffled = std::mem::take(discard);
+        rng.shuffle(&mut reshuffled);
+        *draw = reshuffled;
+
+        if draw.is_empty() {
+            None
+        } else {
+            Some(draw.remove(0))
+        }
+    }
+
+    /// Push a discarded token onto `key`'s discard pile.
+    fn discard_token(&mut self, key: K, token: &T)
+    where
+        T: Clone,
+    {
+        let (_, discard) = self.piles_mut(key);
+        discard.push(token.clone());
+    }
+}
+
 /// Expand `(item, copies)` pairs via `make_token`, shuffle with `rng`, and return the draw pile.
 pub(crate) fn create_shuffled_pile<T, I: Copy>(
     items: impl IntoIterator<Item = (I, u32)>,
@@ -16,36 +54,4 @@ pub(crate) fn create_shuffled_pile<T, I: Copy>(
     }
     rng.shuffle(&mut tokens);
     tokens
-}
-
-/// Draw the top token (index 0) from `draw`.
-///
-/// If `draw` is empty and `discard` is non-empty, reshuffles `discard` into `draw`
-/// before drawing. Returns `None` when both piles are empty.
-pub(crate) fn draw_from_piles<T>(
-    draw: &mut Vec<T>,
-    discard: &mut Vec<T>,
-    rng: &mut RngState,
-) -> Option<T> {
-    if !draw.is_empty() {
-        return Some(draw.remove(0));
-    }
-    if discard.is_empty() {
-        return None;
-    }
-
-    let mut reshuffled = std::mem::take(discard);
-    rng.shuffle(&mut reshuffled);
-    *draw = reshuffled;
-
-    if draw.is_empty() {
-        None
-    } else {
-        Some(draw.remove(0))
-    }
-}
-
-/// Push a discarded token onto `discard`.
-pub(crate) fn discard_to_pile<T: Clone>(discard: &mut Vec<T>, token: &T) {
-    discard.push(token.clone());
 }

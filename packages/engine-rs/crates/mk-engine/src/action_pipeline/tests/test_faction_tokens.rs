@@ -6,7 +6,8 @@ use arrayvec::ArrayVec;
 use mk_data::cards::{CARD_MARCH, CARD_SHIELD_BASH, CARD_WHIRLWIND, CARD_WOUND};
 use mk_data::enemies::{
     ENEMY_AIR_ELEMENTAL, ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS,
-    ENEMY_FIRE_ELEMENTAL, ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_VAMPIRE,
+    ENEMY_FIRE_ELEMENTAL, ENEMY_GIBBERING_GHOULS, ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS,
+    ENEMY_VAMPIRE,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::faction_tokens::{
@@ -14,10 +15,10 @@ use mk_data::faction_tokens::{
     FACTION_TOKEN_INTERACTION_INFLUENCE, FIRE_GEM, ICE_SHARD, VAMPIRIC_CHALICE, VIAL_OF_TOXIN,
 };
 use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
-use mk_data::units::{UnitAbility, UnitAbilitySlot, UNIT_DELPHANA_MASTERS};
+use mk_data::units::UNIT_DELPHANA_MASTERS;
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{EnemyId, FactionTokenId, UnitInstanceId};
+use mk_types::ids::{EnemyId, FactionTokenId, UnitId, UnitInstanceId};
 
 const TEST_SUMMONED_INSTANCE: &str = "summoned_0";
 const TEST_SUMMONER_INSTANCE: &str = "summoner_0";
@@ -25,10 +26,10 @@ const TEST_MOD_BURNING_SHIELD: &str = "burning_shield";
 const TEST_MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked";
 const TEST_ENEMY_INSTANCE_0: &str = "enemy_0";
 const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
+const TEST_UNIT_INSTANCE_0: &str = "unit_0";
 use mk_types::modifier::{
     BurningShieldMode, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
 };
-use mk_types::pending::SelectEnemyTemplate;
 use mk_types::scoring::{
     AchievementMode, AchievementsConfig, BaseScoreMode, ExpansionId, ScenarioScoringConfig,
 };
@@ -421,6 +422,8 @@ fn summoned_faction_enemy_draws_no_token_and_reshuffle_with_undo_checkpoint() {
     state.players[0].combat_accumulator = Default::default();
     state.players[0].combat_accumulator.attack.normal = 20;
     state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    undo.save(&state);
+    assert!(undo.can_undo());
     let epoch = state.action_epoch;
     let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
         .unwrap();
@@ -436,6 +439,10 @@ fn summoned_faction_enemy_draws_no_token_and_reshuffle_with_undo_checkpoint() {
         .events
         .iter()
         .any(|e| matches!(e, GameEvent::FactionTokenDrawn { .. })));
+    assert!(
+        undo.can_undo(),
+        "Defeating faction enemy when both piles are empty drew no token, so undo remains available"
+    );
 }
 
 #[test]
@@ -624,67 +631,108 @@ fn other_defeat_paths_set_checkpoint_and_interaction_discard_is_reversible_via_u
     }
 
     {
-        // C3: Real unit SelectCombatEnemy activation path (execute_unit_ability: 1 eligible auto-resolve & 2 eligible pending)
-        let defeat_slot = UnitAbilitySlot {
-            ability: UnitAbility::SelectCombatEnemy(SelectEnemyTemplate {
-                defeat: true,
-                ..SelectEnemyTemplate::new()
-            }),
-            mana_cost: None,
+        // C3: Real ActivateUnit on registered UNIT_DELPHANA_MASTERS (red defeat_if_blocked, index 1):
+        // 1 eligible auto-resolve & 2 eligible pending selection.
+        // Selecting target applies DefeatIfBlocked without drawing a token; blocking + ending
+        // Block phase defeats the enemy, draws 1 Elementalist token, emits FactionTokenDrawn, and clears Undo.
+        let unit_inst = UnitInstanceId::from(TEST_UNIT_INSTANCE_0);
+        let setup_delphana_block = |seed: u32, enemies: &[&str]| {
+            let mut state = setup_sot_playing_game(seed, vec![CARD_MARCH]);
+            enter_combat_with(&mut state, 0, enemies);
+            state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+            state.players[0].units.push(PlayerUnit {
+                instance_id: unit_inst.clone(),
+                unit_id: UnitId::from(UNIT_DELPHANA_MASTERS),
+                level: 4,
+                state: UnitState::Ready,
+                wounded: false,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            state.players[0].combat_accumulator.block = 20;
+            state.players[0].combat_accumulator.block_elements.physical = 20;
+            state
         };
 
-        // 1 eligible enemy -> auto-resolve branch at units::apply_select_combat_enemy_activation
-        let mut state_one = setup_sot_playing_game(16, vec![CARD_MARCH]);
-        enter_combat_with(&mut state_one, 0, &[ENEMY_CENTAUR_OUTRIDERS]);
-        let unit_inst = UnitInstanceId::from("unit_0");
+        // 1 eligible enemy -> ActivateUnit auto-resolves without drawing a token;
+        // blocking + EndCombatPhase defeats and checkpoints Undo.
+        let mut state_one = setup_delphana_block(16, &[ENEMY_CENTAUR_OUTRIDERS]);
         let mut undo_one = UndoStack::new();
         undo_one.save(&state_one);
         assert!(undo_one.can_undo());
 
-        super::units::execute_unit_ability(
+        let epoch = state_one.action_epoch;
+        apply_legal_action(
             &mut state_one,
+            &mut undo_one,
             0,
-            super::units::UnitAbilityActor {
-                instance_id: &unit_inst,
-                unit_idx: Some(0),
-                unit_id: UNIT_DELPHANA_MASTERS,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: unit_inst.clone(),
+                ability_index: 1,
             },
-            &defeat_slot,
-            Some(&mut undo_one),
+            epoch,
         )
         .unwrap();
+        assert!(state_one.players[0].pending.active.is_none());
+        assert!(state_one.players[0].faction_tokens.is_empty());
+        assert!(undo_one.can_undo());
+
+        let enemy_0 = state_one.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        let epoch = state_one.action_epoch;
+        apply_legal_action(
+            &mut state_one,
+            &mut undo_one,
+            0,
+            &LegalAction::DeclareBlock {
+                enemy_instance_id: enemy_0,
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(state_one.players[0].faction_tokens.is_empty());
+        assert!(undo_one.can_undo());
+
+        let epoch = state_one.action_epoch;
+        let end_res =
+            apply_legal_action(&mut state_one, &mut undo_one, 0, &LegalAction::EndCombatPhase, epoch)
+                .unwrap();
         assert!(state_one.combat.as_ref().unwrap().enemies[0].is_defeated);
         assert_eq!(state_one.players[0].faction_tokens.len(), 1);
-        assert!(state_one.event_buffer.iter().any(|e| matches!(
+        assert!(end_res.events.iter().any(|e| matches!(
             e,
             GameEvent::FactionTokenDrawn { faction: Faction::Elementalist, .. }
         )));
         assert!(
             !undo_one.can_undo(),
-            "Unit SelectCombatEnemy auto-resolve defeat must forward undo and checkpoint"
+            "Defeating blocked target from Delphana Masters must checkpoint undo"
         );
 
-        // 2 eligible enemies -> pending ActivePending::SelectCombatEnemy -> ResolveChoice
-        let mut state_two = setup_sot_playing_game(17, vec![CARD_MARCH]);
-        enter_combat_with(
-            &mut state_two,
-            0,
-            &[ENEMY_CENTAUR_OUTRIDERS, ENEMY_ELVEN_PROTECTORS],
-        );
+        // 2 eligible enemies -> ActivateUnit sets pending SelectCombatEnemy -> ResolveChoice
+        // targets enemy 0 without drawing; blocking + EndCombatPhase reveals token & clears Undo.
+        let mut state_two =
+            setup_delphana_block(17, &[ENEMY_CENTAUR_OUTRIDERS, ENEMY_GIBBERING_GHOULS]);
         let mut undo_two = UndoStack::new();
         undo_two.save(&state_two);
         assert!(undo_two.can_undo());
 
-        super::units::execute_unit_ability(
+        let epoch = state_two.action_epoch;
+        apply_legal_action(
             &mut state_two,
+            &mut undo_two,
             0,
-            super::units::UnitAbilityActor {
-                instance_id: &unit_inst,
-                unit_idx: Some(0),
-                unit_id: UNIT_DELPHANA_MASTERS,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: unit_inst.clone(),
+                ability_index: 1,
             },
-            &defeat_slot,
-            Some(&mut undo_two),
+            epoch,
         )
         .unwrap();
         assert!(matches!(
@@ -695,7 +743,7 @@ fn other_defeat_paths_set_checkpoint_and_interaction_discard_is_reversible_via_u
         assert!(undo_two.can_undo());
 
         let epoch = state_two.action_epoch;
-        let resolve_res = apply_legal_action(
+        apply_legal_action(
             &mut state_two,
             &mut undo_two,
             0,
@@ -703,15 +751,39 @@ fn other_defeat_paths_set_checkpoint_and_interaction_discard_is_reversible_via_u
             epoch,
         )
         .unwrap();
+        assert!(state_two.players[0].pending.active.is_none());
+        assert!(
+            state_two.players[0].faction_tokens.is_empty(),
+            "Target selection sets DefeatIfBlocked without drawing a token yet"
+        );
+        assert!(undo_two.can_undo());
+
+        let enemy_0 = state_two.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        let epoch = state_two.action_epoch;
+        apply_legal_action(
+            &mut state_two,
+            &mut undo_two,
+            0,
+            &LegalAction::DeclareBlock {
+                enemy_instance_id: enemy_0,
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state_two.action_epoch;
+        let end_res =
+            apply_legal_action(&mut state_two, &mut undo_two, 0, &LegalAction::EndCombatPhase, epoch)
+                .unwrap();
         assert!(state_two.combat.as_ref().unwrap().enemies[0].is_defeated);
         assert_eq!(state_two.players[0].faction_tokens.len(), 1);
-        assert!(resolve_res.events.iter().any(|e| matches!(
+        assert!(end_res.events.iter().any(|e| matches!(
             e,
             GameEvent::FactionTokenDrawn { faction: Faction::Elementalist, .. }
         )));
         assert!(
             !undo_two.can_undo(),
-            "Resolving unit SelectCombatEnemy pending must forward undo and checkpoint"
+            "Defeating blocked pending target from Delphana Masters must checkpoint undo"
         );
     }
 
