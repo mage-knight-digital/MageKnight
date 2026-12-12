@@ -1,24 +1,34 @@
 //! Tests for coordinate-specific terrain cost modifiers (#749).
 
-use mk_data::cards::CARD_BRAEVALAR_DRUIDIC_PATHS;
+use mk_data::{
+    cards::{CARD_BRAEVALAR_DRUIDIC_PATHS, CARD_SWIFTNESS},
+    enemies::{ENEMY_PROWLERS, ENEMY_ZOMBIE_HORDE},
+    enemy_piles::format_enemy_token_id,
+};
 use mk_engine::{
-    action_pipeline::{apply_legal_action, expire_modifiers_turn_end},
+    action_pipeline::{
+        apply_checked_action, apply_legal_action, expire_modifiers_turn_end, ApplyError,
+        CheckedApplyError,
+    },
+    combat::execute_enter_combat,
+    effect_queue::{DrainResult, EffectQueue},
     legal_actions::enumerate_legal_actions_with_undo,
     movement::{evaluate_move_entry, get_effective_terrain_cost},
     setup::{create_solo_game, create_two_player_game},
     undo::UndoStack,
 };
 use mk_types::{
-    enums::{BasicManaColor, Hero, ManaColor, RoundPhase, Terrain, TileId, TimeOfDay},
+    effect::CardEffect,
+    enums::{BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, Terrain, TileId, TimeOfDay},
     hex::HexCoord,
-    ids::{CardId, ModifierId, PlayerId},
+    ids::{CardId, EnemyTokenId, ModifierId, PlayerId},
     legal_action::LegalAction,
     modifier::{
         ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
-        TerrainOrAll,
+        RuleOverride, TerrainOrAll,
     },
     pending::{ActivePending, PendingTerrainCostReduction, TerrainCostReductionMode},
-    state::{GameState, HexState, ManaToken, ManaTokenSource},
+    state::{GameState, HexState, ManaToken, ManaTokenSource, PlayerFlags},
 };
 
 const PLAYER_0_ID: &str = "player_0";
@@ -215,6 +225,7 @@ fn resolve_hex_cost_reduction_clamps_minimum_and_keeps_impassable_blocked() {
             mode: TerrainCostReductionMode::Hex,
             reduction: -1,
             minimum_cost: 2,
+            source_card_id: Some(CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)),
             available_coordinates: vec![target_forest],
             available_terrains: Vec::new(),
         },
@@ -239,6 +250,7 @@ fn resolve_hex_cost_reduction_clamps_minimum_and_keeps_impassable_blocked() {
             mode: TerrainCostReductionMode::Hex,
             reduction: -1,
             minimum_cost: 2,
+            source_card_id: Some(CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)),
             available_coordinates: vec![target_mountain],
             available_terrains: Vec::new(),
         },
@@ -326,6 +338,7 @@ fn invalid_cost_reduction_resolution_leaves_state_and_undo_unchanged() {
             mode: TerrainCostReductionMode::Hex,
             reduction: -2,
             minimum_cost: 2,
+            source_card_id: Some(CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)),
             available_coordinates: vec![valid_hex, missing_hex],
             available_terrains: Vec::new(),
         },
@@ -362,6 +375,7 @@ fn invalid_cost_reduction_resolution_leaves_state_and_undo_unchanged() {
             mode: TerrainCostReductionMode::Terrain,
             reduction: -2,
             minimum_cost: 2,
+            source_card_id: Some(CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)),
             available_coordinates: Vec::new(),
             available_terrains: vec![Terrain::Forest],
         },
@@ -973,4 +987,615 @@ fn undo_after_cost_reduction_restores_pending_and_allows_reselection() {
     apply_legal_action(&mut state, &mut undo, 0, &resolve_desert, epoch).unwrap();
     assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(5));
     assert_eq!(evaluate_move_entry(&state, 0, desert).cost, Some(4));
+}
+
+fn assert_checked_rejected_preserving_state(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    action: &LegalAction,
+    expected_epoch: u64,
+    expect_stale: bool,
+) {
+    let pending_before = state.players[0].pending.active.clone();
+    let epoch_before = state.action_epoch;
+    let modifiers_before = state.active_modifiers.len();
+    let undo_before = undo.can_undo();
+    let undo_depth_before = undo.depth();
+
+    let err = apply_checked_action(state, undo, player_idx, action, expected_epoch)
+        .expect_err("expected apply_checked_action to reject invalid action");
+
+    if expect_stale {
+        assert!(
+            matches!(
+                err,
+                CheckedApplyError::StaleActionSet {
+                    expected,
+                    got
+                } if expected == epoch_before && got == expected_epoch
+            ),
+            "expected StaleActionSet, got {err:?}"
+        );
+    } else {
+        assert!(
+            matches!(err, CheckedApplyError::ActionNotLegal),
+            "expected ActionNotLegal, got {err:?}"
+        );
+    }
+
+    assert_eq!(state.action_epoch, epoch_before);
+    assert_eq!(state.active_modifiers.len(), modifiers_before);
+    assert_eq!(undo.can_undo(), undo_before);
+    assert_eq!(undo.depth(), undo_depth_before);
+    match (&pending_before, &state.players[0].pending.active) {
+        (None, None) => {}
+        (
+            Some(ActivePending::TerrainCostReduction(before)),
+            Some(ActivePending::TerrainCostReduction(after)),
+        ) => {
+            assert_eq!(before.mode, after.mode);
+            assert_eq!(before.reduction, after.reduction);
+            assert_eq!(before.minimum_cost, after.minimum_cost);
+            assert_eq!(before.source_card_id, after.source_card_id);
+            assert_eq!(before.available_coordinates, after.available_coordinates);
+            assert_eq!(before.available_terrains, after.available_terrains);
+        }
+        _ => panic!("pending.active changed on rejected checked action"),
+    }
+}
+
+#[test]
+fn apply_checked_action_rejects_invalid_and_allows_valid_cost_reductions() {
+    let origin = HexCoord::new(0, 0);
+    let target_swamp = HexCoord::new(1, 0);
+    let lake_hex = HexCoord::new(0, 1);
+    let desert_hex = HexCoord::new(-1, 0);
+
+    // 1. Hex mode rejections + valid checked completion in two-player game.
+    let mut state = create_two_player_game(42, Hero::Braevalar, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)];
+    state.players[0].position = Some(origin);
+    state.map.hexes.clear();
+    insert_hex(&mut state, origin, Terrain::Plains);
+    insert_hex(&mut state, target_swamp, Terrain::Swamp);
+    insert_hex(&mut state, lake_hex, Terrain::Lake);
+    insert_hex(&mut state, desert_hex, Terrain::Desert);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+
+    // Missing pending -> ActionNotLegal.
+    assert_checked_rejected_preserving_state(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: target_swamp,
+        },
+        epoch,
+        false,
+    );
+    assert_checked_rejected_preserving_state(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Swamp,
+        },
+        epoch,
+        false,
+    );
+
+    // Play basic via checked action -> installs Hex mode pending.
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    // Stale epoch -> StaleActionSet.
+    assert_checked_rejected_preserving_state(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: target_swamp,
+        },
+        epoch.saturating_sub(1),
+        true,
+    );
+    // Out-of-turn player -> ActionNotLegal.
+    assert_checked_rejected_preserving_state(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: target_swamp,
+        },
+        epoch,
+        false,
+    );
+    // Cross-mode mismatch -> ActionNotLegal.
+    assert_checked_rejected_preserving_state(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Swamp,
+        },
+        epoch,
+        false,
+    );
+    // Map-present disallowed coordinates (player_pos and Lake) -> ActionNotLegal.
+    assert_checked_rejected_preserving_state(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHexCostReduction { coordinate: origin },
+        epoch,
+        false,
+    );
+    assert_checked_rejected_preserving_state(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: lake_hex,
+        },
+        epoch,
+        false,
+    );
+
+    // Direct apply_legal_action (bypassing checked enumeration) also rejects map-present disallowed coords.
+    let mut direct_state = state.clone();
+    let mut direct_undo = UndoStack::new();
+    let direct_epoch = direct_state.action_epoch;
+    let direct_err = apply_legal_action(
+        &mut direct_state,
+        &mut direct_undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: lake_hex,
+        },
+        direct_epoch,
+    )
+    .expect_err("direct apply_resolve_hex_cost_reduction must reject Lake hex");
+    assert!(matches!(direct_err, ApplyError::InternalError(_)));
+    assert!(direct_state.players[0].pending.active.is_some());
+    assert!(direct_state.active_modifiers.is_empty());
+    assert!(!direct_undo.can_undo());
+
+    // Valid checked hex resolution succeeds.
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: target_swamp,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(evaluate_move_entry(&state, 0, target_swamp).cost, Some(4));
+
+    // 2. Terrain mode rejections + valid checked completion.
+    let mut t_state = create_two_player_game(42, Hero::Braevalar, Hero::Tovak);
+    t_state.round_phase = RoundPhase::PlayerTurns;
+    t_state.time_of_day = TimeOfDay::Day;
+    t_state.source.dice.clear();
+    t_state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)];
+    t_state.players[0].position = Some(origin);
+    t_state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    t_state.map.hexes.clear();
+    insert_hex(&mut t_state, origin, Terrain::Plains);
+    insert_hex(&mut t_state, desert_hex, Terrain::Desert);
+
+    let mut t_undo = UndoStack::new();
+    let epoch = t_state.action_epoch;
+    apply_checked_action(
+        &mut t_state,
+        &mut t_undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = t_state.action_epoch;
+    // Cross-mode mismatch in Terrain mode -> ActionNotLegal.
+    assert_checked_rejected_preserving_state(
+        &mut t_state,
+        &mut t_undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: desert_hex,
+        },
+        epoch,
+        false,
+    );
+    // Out-of-turn player in Terrain mode -> ActionNotLegal.
+    assert_checked_rejected_preserving_state(
+        &mut t_state,
+        &mut t_undo,
+        1,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Desert,
+        },
+        epoch,
+        false,
+    );
+    // Unavailable terrains -> ActionNotLegal.
+    for blocked_terrain in [Terrain::Ocean, Terrain::Lake, Terrain::Mountain] {
+        assert_checked_rejected_preserving_state(
+            &mut t_state,
+            &mut t_undo,
+            0,
+            &LegalAction::ResolveTerrainCostReduction {
+                terrain: blocked_terrain,
+            },
+            epoch,
+            false,
+        );
+    }
+
+    // Direct apply_legal_action (bypassing checked enumeration) also rejects unavailable terrains.
+    let mut direct_t_state = t_state.clone();
+    let mut direct_t_undo = UndoStack::new();
+    let direct_t_epoch = direct_t_state.action_epoch;
+    let direct_t_err = apply_legal_action(
+        &mut direct_t_state,
+        &mut direct_t_undo,
+        0,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Lake,
+        },
+        direct_t_epoch,
+    )
+    .expect_err("direct apply_resolve_terrain_cost_reduction must reject Lake");
+    assert!(matches!(direct_t_err, ApplyError::InternalError(_)));
+    assert!(direct_t_state.players[0].pending.active.is_some());
+    assert!(direct_t_state.active_modifiers.is_empty());
+    assert!(!direct_t_undo.can_undo());
+    assert_eq!(direct_t_undo.depth(), 0);
+
+    // Valid checked terrain resolution succeeds.
+    apply_checked_action(
+        &mut t_state,
+        &mut t_undo,
+        0,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Desert,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(t_state.players[0].pending.active.is_none());
+    assert_eq!(evaluate_move_entry(&t_state, 0, desert_hex).cost, Some(4));
+}
+
+#[test]
+fn parameterized_cost_reduction_and_custom_source_card_id_propagate_to_modifier() {
+    let origin = HexCoord::new(0, 0);
+    let swamp_hex = HexCoord::new(1, 0);
+    let plains_hex = HexCoord::new(0, 1);
+    let custom_source = CardId::from(CARD_SWIFTNESS);
+
+    // 1. Parameterized Hex reduction (-2, min 1) with custom source_card_id.
+    let mut hex_state = setup_braevalar_state(&[
+        (origin, Terrain::Plains),
+        (swamp_hex, Terrain::Swamp),
+        (plains_hex, Terrain::Plains),
+    ]);
+    let mut queue = EffectQueue::new();
+    queue.push(
+        CardEffect::SelectHexForCostReduction {
+            reduction: -2,
+            minimum_cost: 1,
+        },
+        Some(custom_source.clone()),
+    );
+    assert!(matches!(
+        queue.drain(&mut hex_state, 0),
+        DrainResult::PendingSet
+    ));
+    let Some(ActivePending::TerrainCostReduction(ref tcr)) = hex_state.players[0].pending.active
+    else {
+        panic!("expected TerrainCostReduction pending");
+    };
+    assert_eq!(tcr.reduction, -2);
+    assert_eq!(tcr.minimum_cost, 1);
+    assert_eq!(tcr.source_card_id.as_ref(), Some(&custom_source));
+
+    let mut undo = UndoStack::new();
+    let epoch = hex_state.action_epoch;
+    apply_checked_action(
+        &mut hex_state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: plains_hex,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(evaluate_move_entry(&hex_state, 0, plains_hex).cost, Some(1));
+    assert_eq!(evaluate_move_entry(&hex_state, 0, swamp_hex).cost, Some(5));
+    assert_eq!(hex_state.active_modifiers.len(), 1);
+    assert!(
+        matches!(
+            &hex_state.active_modifiers[0].source,
+            ModifierSource::Card { card_id, player_id }
+                if *card_id == custom_source && *player_id == hex_state.players[0].id
+        ),
+        "unexpected modifier source: {:?}",
+        hex_state.active_modifiers[0].source
+    );
+    assert!(
+        matches!(
+            &hex_state.active_modifiers[0].effect,
+            ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::All,
+                amount: -2,
+                minimum: 1,
+                replace_cost: None,
+                coordinate: Some(coord),
+            } if *coord == plains_hex
+        ),
+        "unexpected modifier effect: {:?}",
+        hex_state.active_modifiers[0].effect
+    );
+
+    // 2. Parameterized Terrain reduction (-2, min 1) with custom source_card_id.
+    let mut terrain_state = setup_braevalar_state(&[
+        (origin, Terrain::Plains),
+        (swamp_hex, Terrain::Swamp),
+        (plains_hex, Terrain::Plains),
+    ]);
+    let mut queue = EffectQueue::new();
+    queue.push(
+        CardEffect::SelectTerrainForCostReduction {
+            reduction: -2,
+            minimum_cost: 1,
+        },
+        Some(custom_source.clone()),
+    );
+    assert!(matches!(
+        queue.drain(&mut terrain_state, 0),
+        DrainResult::PendingSet
+    ));
+    let Some(ActivePending::TerrainCostReduction(ref tcr)) =
+        terrain_state.players[0].pending.active
+    else {
+        panic!("expected TerrainCostReduction pending");
+    };
+    assert_eq!(tcr.reduction, -2);
+    assert_eq!(tcr.minimum_cost, 1);
+    assert_eq!(tcr.source_card_id.as_ref(), Some(&custom_source));
+
+    let mut undo = UndoStack::new();
+    let epoch = terrain_state.action_epoch;
+    apply_checked_action(
+        &mut terrain_state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Swamp,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(evaluate_move_entry(&terrain_state, 0, swamp_hex).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&terrain_state, 0, plains_hex).cost, Some(2));
+    assert_eq!(terrain_state.active_modifiers.len(), 1);
+    assert!(
+        matches!(
+            &terrain_state.active_modifiers[0].source,
+            ModifierSource::Card { card_id, player_id }
+                if *card_id == custom_source && *player_id == terrain_state.players[0].id
+        ),
+        "unexpected modifier source: {:?}",
+        terrain_state.active_modifiers[0].source
+    );
+    assert!(
+        matches!(
+            &terrain_state.active_modifiers[0].effect,
+            ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::Specific(Terrain::Swamp),
+                amount: -2,
+                minimum: 1,
+                replace_cost: None,
+                coordinate: None,
+            }
+        ),
+        "unexpected modifier effect: {:?}",
+        terrain_state.active_modifiers[0].effect
+    );
+}
+
+#[test]
+fn druidic_paths_powered_reduces_night_plains_from_3_to_2() {
+    let origin = HexCoord::new(0, 0);
+    let target_plains = HexCoord::new(1, 0);
+    let target_forest = HexCoord::new(0, 1);
+    let mut state = setup_braevalar_state(&[
+        (origin, Terrain::Plains),
+        (target_plains, Terrain::Plains),
+        (target_forest, Terrain::Forest),
+    ]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    assert_eq!(evaluate_move_entry(&state, 0, target_plains).cost, Some(3));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal
+        .actions
+        .contains(&LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Plains,
+        }));
+
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Plains,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(evaluate_move_entry(&state, 0, target_plains).cost, Some(2));
+    assert_eq!(evaluate_move_entry(&state, 0, target_forest).cost, Some(5));
+}
+
+#[test]
+fn druidic_paths_playability_gating_interaction_and_combat() {
+    let has_basic = |state: &GameState, undo: &UndoStack| {
+        enumerate_legal_actions_with_undo(state, 0, undo)
+            .actions
+            .iter()
+            .any(|a| {
+                matches!(
+                    a,
+                    LegalAction::PlayCardBasic { card_id, .. }
+                        if card_id.as_str() == CARD_BRAEVALAR_DRUIDIC_PATHS
+                )
+            })
+    };
+    let has_powered = |state: &GameState, undo: &UndoStack| {
+        enumerate_legal_actions_with_undo(state, 0, undo)
+            .actions
+            .iter()
+            .any(|a| {
+                matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. }
+                        if card_id.as_str() == CARD_BRAEVALAR_DRUIDIC_PATHS
+                )
+            })
+    };
+
+    // 1. Suppressed while interacting (pure-Move card).
+    let mut interacting_state = setup_braevalar_state(&[(HexCoord::new(0, 0), Terrain::Plains)]);
+    interacting_state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let undo = UndoStack::new();
+    assert!(has_basic(&interacting_state, &undo));
+    assert!(has_powered(&interacting_state, &undo));
+
+    interacting_state.players[0]
+        .flags
+        .insert(PlayerFlags::IS_INTERACTING);
+    assert!(!has_basic(&interacting_state, &undo));
+    assert!(!has_powered(&interacting_state, &undo));
+
+    // 2. Dominated in RangedSiege / Block / Attack against non-cumbersome enemy without MoveCardsInCombat.
+    let mut combat_state = setup_braevalar_state(&[(HexCoord::new(0, 0), Terrain::Plains)]);
+    combat_state.players[0].units.clear();
+    combat_state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let prowlers = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
+    execute_enter_combat(&mut combat_state, 0, &prowlers, false, None, Default::default())
+        .unwrap();
+
+    assert!(!has_basic(&combat_state, &undo));
+    assert!(!has_powered(&combat_state, &undo));
+
+    combat_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    assert!(!has_basic(&combat_state, &undo));
+    assert!(!has_powered(&combat_state, &undo));
+
+    combat_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(!has_basic(&combat_state, &undo));
+    assert!(!has_powered(&combat_state, &undo));
+
+    // MoveCardsInCombat rule override unlocks play in RangedSiege and Block (while Attack remains dominated).
+    let pid = combat_state.players[0].id.clone();
+    combat_state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_A),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SWIFTNESS),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::MoveCardsInCombat,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    assert!(!has_basic(&combat_state, &undo));
+    assert!(!has_powered(&combat_state, &undo));
+    combat_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    assert!(has_basic(&combat_state, &undo));
+    assert!(has_powered(&combat_state, &undo));
+    combat_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    assert!(has_basic(&combat_state, &undo));
+    assert!(has_powered(&combat_state, &undo));
+
+    // 3. Playable in Block phase against a Cumbersome enemy (move points can cancel attack).
+    let mut cumb_state = setup_braevalar_state(&[(HexCoord::new(0, 0), Terrain::Plains)]);
+    cumb_state.players[0].units.clear();
+    cumb_state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let zombies = vec![EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_ZOMBIE_HORDE,
+        1,
+    ))];
+    execute_enter_combat(&mut cumb_state, 0, &zombies, false, None, Default::default())
+        .unwrap();
+    cumb_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    assert!(has_basic(&cumb_state, &undo));
+    assert!(has_powered(&cumb_state, &undo));
 }

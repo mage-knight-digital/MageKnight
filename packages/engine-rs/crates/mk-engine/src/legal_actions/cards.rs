@@ -842,7 +842,10 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         }
 
         // === Movement leaves ===
-        CardEffect::GainMove { .. } | CardEffect::SongOfWindPowered => {
+        CardEffect::GainMove { .. }
+        | CardEffect::SongOfWindPowered
+        | CardEffect::SelectHexForCostReduction { .. }
+        | CardEffect::SelectTerrainForCostReduction { .. } => {
             ClassifiedEffect::Leaf(EffectLeafClass::Move)
         }
 

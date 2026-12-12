@@ -45,7 +45,9 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         | CardEffect::GainMana { .. }
         | CardEffect::GainCrystal { .. }
         | CardEffect::TakeWound
-        | CardEffect::Noop => true,
+        | CardEffect::Noop
+        | CardEffect::SelectHexForCostReduction { .. }
+        | CardEffect::SelectTerrainForCostReduction { .. } => true,
 
         // Only in combat
         CardEffect::GainAttack { .. }
