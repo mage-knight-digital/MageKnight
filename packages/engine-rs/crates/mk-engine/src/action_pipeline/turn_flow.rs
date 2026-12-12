@@ -152,10 +152,14 @@ pub(crate) fn end_turn_result_to_apply(
             events.push(GameEvent::RoundEnded {
                 round: new_round.saturating_sub(1),
             });
-            // After round end, a new turn starts for the first player
-            if let Some(player) = state.players.first() {
+            // After round end, a new round starts for the active player (current_tactic_selector
+            // during TacticsSelection, falling back to the first player).
+            if let Some(player_id) = crate::legal_actions::active_player_id(state)
+                .cloned()
+                .or_else(|| state.players.first().map(|p| p.id.clone()))
+            {
                 events.push(GameEvent::TurnStarted {
-                    player_id: player.id.clone(),
+                    player_id,
                     round: state.round,
                     time_of_day: state.time_of_day,
                 });

@@ -3103,6 +3103,28 @@ mod tests {
             "Proposer p1 (unflipped) should still be allowed to activate The Right Moment"
         );
         assert!(!p1_legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+        // Exercise the Step 8 announcement guard directly on the UNFLIPPED proposer (independent of
+        // ROUND_ORDER_TOKEN_FLIPPED) with an empty deck so no earlier guard masks the check.
+        let p1_announce_err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::AnnounceEndOfRound,
+            p1_legal.epoch,
+        )
+        .expect_err("Direct AnnounceEndOfRound must be rejected for unflipped Step 8 proposer");
+        assert!(
+            matches!(
+                &p1_announce_err,
+                crate::action_result::ApplyError::InternalError(msg)
+                    if msg.contains("AnnounceEndOfRound: forbidden")
+            ),
+            "Unexpected proposer AnnounceEndOfRound error: {p1_announce_err:?}"
+        );
+        assert!(
+            state.end_of_round_announced_by.is_none(),
+            "Rejected proposer AnnounceEndOfRound must leave end_of_round_announced_by unchanged"
+        );
         let client_before_skip = to_client_state(&state, &p1_id);
         assert_eq!(client_before_skip.current_player_id, p1_id);
         assert!(

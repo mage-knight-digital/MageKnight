@@ -1015,11 +1015,15 @@ fn advance_turn_with_round_end_candidates(
     is_time_bending: bool,
     round_end_candidates: &[PlayerId],
 ) -> EndTurnResult {
-    // If this was the very last final turn of the game, end immediately before
+    let has_extra_turn =
+        state.players[current_player_idx].tactic_state.extra_turn_pending || is_time_bending;
+
+    // If this was the very last final turn of the game (and the player does not have
+    // a pending extra turn from The Right Moment / Time Bending), end immediately before
     // `check_round_end` can auto-announce End of Round when the player empties
     // their hand + deck on their final turn (which would spuriously cancel the
     // +5 "End of Round not announced" time efficiency bonus).
-    if state.scenario_end_triggered && state.final_turns_remaining == Some(1) {
+    if state.scenario_end_triggered && state.final_turns_remaining == Some(1) && !has_extra_turn {
         finalize_game_end(state);
         return EndTurnResult::GameEnded;
     }
@@ -1038,8 +1042,10 @@ fn advance_turn_with_round_end_candidates(
         };
     }
 
-    // Final turns countdown (scenario end was triggered, e.g. city revealed)
-    if state.scenario_end_triggered {
+    // Final turns countdown (scenario end was triggered, e.g. city revealed).
+    // Each player's turn+extra-turn (The Right Moment / Time Bending) consumes a single
+    // final-turn step only once they finish all consecutive extra turns and hand off.
+    if state.scenario_end_triggered && !has_extra_turn {
         if let Some(ref mut remaining) = state.final_turns_remaining {
             *remaining = remaining.saturating_sub(1);
             if *remaining == 0 {
@@ -5651,6 +5657,138 @@ mod tests {
             ),
             "ManaSteal must remain active when an eligible basic die exists in the Source, got {:?}",
             state.players[1].pending.active
+        );
+    }
+
+    #[test]
+    fn faq_s17_extra_turn_does_not_double_decrement_final_turns_remaining() {
+        use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
+        // 3P (P0, P1 flipped, P2 unflipped) with scenario_end_triggered and final_turns_remaining = Some(3).
+        // P0 activates The Right Moment: P0's regular turn + extra turn must consume only 1 step total
+        // (3 -> 2), P1's skip consumes 1 step (2 -> 1), and P2 still receives their final turn.
+        // Then P2 plays Time Bending on final_turns_remaining == Some(1): P2 still gets their
+        // Time Bending extra turn, and the game ends only when P2 finishes that extra turn.
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(3);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[0].tactic_state.extra_turn_pending = true;
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        // P0 finishes first turn -> takes extra turn, final_turns_remaining stays 3.
+        let r1 = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(r1, EndTurnResult::NextPlayer { next_player_idx: 0 }));
+        assert!(!state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(3));
+
+        // P0 finishes extra turn -> decrements 3 -> 2, P1 skipped (2 -> 1), P2 gets final turn.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let r2 = end_turn(&mut state, 0).unwrap();
+        assert!(
+            matches!(r2, EndTurnResult::NextPlayer { next_player_idx: 2 }),
+            "P2 must still receive their final turn after P0's extra turn and P1's skip, got {r2:?}"
+        );
+        assert!(!state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(1));
+
+        // P2 uses Time Bending on final_turns_remaining == Some(1) -> gets extra turn first.
+        const MOD_P2_TIME_BENDING: &str = "mod_p2_time_bending";
+        let p2_id = state.players[2].id.clone();
+        state.players[2]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_P2_TIME_BENDING),
+            source: ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id: p2_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: state.round,
+            created_by_player_id: p2_id,
+        });
+        let r3 = end_turn(&mut state, 2).unwrap();
+        assert!(
+            matches!(r3, EndTurnResult::NextPlayer { next_player_idx: 2 }),
+            "Time Bending on the final turn must grant the extra turn before ending the game, got {r3:?}"
+        );
+        assert!(!state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(1));
+
+        // P2 finishes the Time Bending extra turn -> game ends cleanly.
+        state.players[2]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let r4 = end_turn(&mut state, 2).unwrap();
+        assert!(matches!(r4, EndTurnResult::GameEnded));
+        assert!(state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(0));
+    }
+
+    #[test]
+    fn round_end_from_skip_emits_turn_started_for_current_tactic_selector() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone()];
+        state.current_player_index = 0;
+
+        // Give P1 an earlier Round 1 tactic than P0 so in Round 2 TacticsSelection P1 selects first.
+        state.players[0].selected_tactic =
+            Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT));
+        state.players[1].selected_tactic =
+            Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_EARLY_BIRD));
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&state, 0);
+        let apply = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, legal.epoch)
+            .unwrap();
+
+        assert_eq!(state.round, 2);
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        assert_eq!(state.current_tactic_selector, Some(p1_id.clone()));
+        assert!(
+            apply.events.iter().any(|ev| matches!(
+                ev,
+                GameEvent::TurnStarted { player_id, round: 2, .. } if *player_id == p1_id
+            )),
+            "RoundEnded TurnStarted event must name current_tactic_selector ({p1_id}), got {:?}",
+            apply.events
         );
     }
 }
