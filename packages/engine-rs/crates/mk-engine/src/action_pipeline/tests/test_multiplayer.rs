@@ -1636,3 +1636,237 @@ fn faq_s17_cooperative_city_conquest_skips_flipped_final_turns() {
     assert_eq!(state.final_turns_remaining, Some(0));
 }
 
+fn select_tactics_for_all_players(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    tactics: &[&str],
+) {
+    assert_eq!(tactics.len(), state.players.len());
+    for &tactic_id in tactics {
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        let selector_id = state
+            .current_tactic_selector
+            .clone()
+            .expect("expected active tactic selector");
+        let selector_idx = state
+            .players
+            .iter()
+            .position(|p| p.id == selector_id)
+            .expect("selector must exist in players");
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            state,
+            undo,
+            selector_idx,
+            &LegalAction::SelectTactic {
+                tactic_id: TacticId::from(tactic_id),
+            },
+            epoch,
+        )
+        .unwrap();
+    }
+}
+
+fn make_coop_test_config(
+    tactic_removal_mode: TacticRemovalMode,
+    dummy_tactic_order: DummyTacticOrder,
+    use_coop_scoring: bool,
+) -> ScenarioConfig {
+    use mk_types::scoring::{
+        AchievementMode, AchievementsConfig, BaseScoreMode, ScenarioScoringConfig,
+    };
+    let mut cfg = mk_data::scenarios::full_conquest_4p();
+    cfg.pvp_enabled = false;
+    cfg.tactic_removal_mode = tactic_removal_mode;
+    cfg.dummy_tactic_order = dummy_tactic_order;
+    cfg.scoring_config = use_coop_scoring.then(|| ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::LowestFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::CoopBestOnly,
+            overrides: std::collections::BTreeMap::new(),
+        },
+        modules: vec![],
+    });
+    cfg
+}
+
+#[test]
+fn four_player_cooperative_preserves_all_tactics_across_three_rounds() {
+    use mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P;
+    use mk_data::tactics::{
+        TACTIC_FROM_THE_DUSK, TACTIC_GREAT_START, TACTIC_LONG_NIGHT, TACTIC_MANA_SEARCH,
+        TACTIC_MIDNIGHT_MEDITATION,
+    };
+
+    let four_heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+    let configs = [
+        make_coop_test_config(
+            TacticRemovalMode::VoteOne,
+            DummyTacticOrder::BeforeHumans,
+            true,
+        ),
+        make_coop_test_config(
+            TacticRemovalMode::RemoveOne,
+            DummyTacticOrder::BeforeHumans,
+            false,
+        ),
+        make_coop_test_config(
+            TacticRemovalMode::AllUsed,
+            DummyTacticOrder::None,
+            true,
+        ),
+    ];
+
+    let day_picks = [
+        TACTIC_EARLY_BIRD,
+        TACTIC_PLANNING,
+        TACTIC_GREAT_START,
+        TACTIC_THE_RIGHT_MOMENT,
+    ];
+    let night_picks = [
+        TACTIC_FROM_THE_DUSK,
+        TACTIC_LONG_NIGHT,
+        TACTIC_MANA_SEARCH,
+        TACTIC_MIDNIGHT_MEDITATION,
+    ];
+
+    for cfg in configs {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &four_heroes,
+            cfg,
+            SCENARIO_FULL_CONQUEST_4P,
+        );
+        let mut undo = UndoStack::new();
+
+        assert_eq!(
+            state.scenario_config.tactic_removal_mode,
+            TacticRemovalMode::None
+        );
+
+        // Round 1 (Day 1) -> Round 2 (Night 1) -> Round 3 (Day 2)
+        for (expected_round, expected_time, picks) in [
+            (1, TimeOfDay::Day, day_picks),
+            (2, TimeOfDay::Night, night_picks),
+            (3, TimeOfDay::Day, day_picks),
+        ] {
+            assert_eq!(state.round, expected_round);
+            assert_eq!(state.time_of_day, expected_time);
+            assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+            assert_eq!(state.available_tactics.len(), 6);
+            assert!(state.removed_tactics.is_empty());
+
+            select_tactics_for_all_players(&mut state, &mut undo, &picks);
+
+            assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+            assert!(state.current_tactic_selector.is_none());
+            assert_eq!(state.available_tactics.len(), 2);
+            assert!(state.removed_tactics.is_empty());
+
+            if expected_round < 3 {
+                crate::end_turn::end_round(&mut state);
+            }
+        }
+    }
+}
+
+#[test]
+fn three_player_cooperative_preserves_vote_one_mode() {
+    use mk_data::scenarios::SCENARIO_FULL_CONQUEST_3P;
+
+    let cfg = make_coop_test_config(
+        TacticRemovalMode::VoteOne,
+        DummyTacticOrder::BeforeHumans,
+        true,
+    );
+    let state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        cfg,
+        SCENARIO_FULL_CONQUEST_3P,
+    );
+
+    assert_eq!(
+        state.scenario_config.tactic_removal_mode,
+        TacticRemovalMode::VoteOne
+    );
+}
+
+#[test]
+fn four_player_competitive_removes_tactic_on_selection() {
+    use mk_data::scenarios::{SCENARIO_BLITZ_CONQUEST_4P, SCENARIO_FULL_CONQUEST_4P};
+    use mk_data::tactics::TACTIC_GREAT_START;
+    use mk_types::scoring::{
+        AchievementMode, AchievementsConfig, BaseScoreMode, ScenarioScoringConfig,
+    };
+
+    let four_heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+
+    // Built-in 4p competitive scenarios retain their default mode (None).
+    let full = crate::setup::create_multiplayer_game(
+        42,
+        &four_heroes,
+        mk_data::scenarios::full_conquest_4p(),
+        SCENARIO_FULL_CONQUEST_4P,
+    );
+    assert_eq!(
+        full.scenario_config.tactic_removal_mode,
+        TacticRemovalMode::None
+    );
+
+    let blitz = crate::setup::create_multiplayer_game(
+        42,
+        &four_heroes,
+        mk_data::scenarios::blitz_conquest_4p(),
+        SCENARIO_BLITZ_CONQUEST_4P,
+    );
+    assert_eq!(
+        blitz.scenario_config.tactic_removal_mode,
+        TacticRemovalMode::None
+    );
+
+    // Custom 4p competitive scenario requesting RemoveOne must preserve RemoveOne
+    // and remove 1 unclaimed tactic after all 4 players select.
+    let mut comp_cfg = mk_data::scenarios::full_conquest_4p();
+    comp_cfg.pvp_enabled = true;
+    comp_cfg.tactic_removal_mode = TacticRemovalMode::RemoveOne;
+    comp_cfg.scoring_config = Some(ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides: std::collections::BTreeMap::new(),
+        },
+        modules: vec![],
+    });
+
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &four_heroes,
+        comp_cfg,
+        SCENARIO_FULL_CONQUEST_4P,
+    );
+    let mut undo = UndoStack::new();
+
+    assert_eq!(
+        state.scenario_config.tactic_removal_mode,
+        TacticRemovalMode::RemoveOne
+    );
+
+    select_tactics_for_all_players(
+        &mut state,
+        &mut undo,
+        &[
+            TACTIC_EARLY_BIRD,
+            TACTIC_PLANNING,
+            TACTIC_GREAT_START,
+            TACTIC_THE_RIGHT_MOMENT,
+        ],
+    );
+
+    assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+    assert_eq!(state.removed_tactics.len(), 1);
+    assert_eq!(state.available_tactics.len(), 1);
+}
+
