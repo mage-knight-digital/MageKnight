@@ -622,7 +622,10 @@ fn greedy_state_value(
                 - (projected_incoming_wounds(state) - projected_avoided_wounds(state))
                     * weights.wound
         }
-        CombatPhase::AssignDamage => projected_future_attack_fame(state)? * weights.fame,
+        CombatPhase::AssignDamage => {
+            projected_future_attack_fame(state)? * weights.fame
+                - projected_incoming_wounds(state) * weights.wound
+        }
     };
     Ok(base + projection)
 }
@@ -2202,6 +2205,7 @@ fn build_combat_transposition_key(
             per_enemy_attack,
             cumbersome_reductions,
             cumbersome_attack_reductions,
+            attack_damage_absorbed,
             used_defend,
             defend_bonuses,
             vampiric_armor_bonus,
@@ -2256,13 +2260,15 @@ fn build_combat_transposition_key(
                 e.write_u32(*v);
             }
         }
-        e.write_usize(cumbersome_attack_reductions.len());
-        for (enemy_id, per_attack) in cumbersome_attack_reductions {
-            e.write_str(enemy_id);
-            e.write_usize(per_attack.len());
-            for (&attack_idx, &reduction) in per_attack {
-                e.write_usize(attack_idx);
-                e.write_u32(reduction);
+        for map_per_attack in [cumbersome_attack_reductions, attack_damage_absorbed] {
+            e.write_usize(map_per_attack.len());
+            for (enemy_id, per_attack) in map_per_attack {
+                e.write_str(enemy_id);
+                e.write_usize(per_attack.len());
+                for (&attack_idx, &amount) in per_attack {
+                    e.write_usize(attack_idx);
+                    e.write_u32(amount);
+                }
             }
         }
         for map_str in [used_defend, damage_redirects] {

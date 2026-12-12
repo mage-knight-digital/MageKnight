@@ -934,6 +934,21 @@ pub(super) fn apply_end_combat_phase(
         }
         CombatPhase::AssignDamage => {
             {
+                let combat = combat_ref(state, "EndCombatPhase")?;
+                if combat_resolution::unassigned_attacks(
+                    combat,
+                    &player_id,
+                    &state.active_modifiers,
+                )
+                .next()
+                .is_some()
+                {
+                    return Err(ApplyError::InternalError(
+                        "EndCombatPhase: unassigned enemy damage remains".into(),
+                    ));
+                }
+            }
+            {
                 let combat = combat_mut(state, "EndCombatPhase")?;
                 combat.declared_attack_targets = None;
                 combat.declared_attack_type = None;
@@ -1201,6 +1216,11 @@ fn validate_damage_assignment_target<'a>(
         &state.active_modifiers,
         player_id,
     );
+    if attack.remaining_damage() == 0 {
+        return Err(ApplyError::InternalError(format!(
+            "{action_name}: enemy attack has no remaining damage"
+        )));
+    }
     let options = combat_resolution::damage_assignment_options(combat, player, enemy, &attack);
     Ok((combat, enemy, attack, options))
 }
@@ -1288,9 +1308,9 @@ pub(super) fn apply_assign_damage_to_hero(
         attack.vampiric_growth(resolution.hand_wounds),
     );
 
-    // Mark attack as assigned
+    // Mark attack as assigned and recompute enemy-level completion
     combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
-    combat.enemies[enemy_index].damage_assigned = true;
+    recompute_enemy_damage_assigned(&mut combat.enemies[enemy_index]);
 
     let paralyze_triggered = is_paralyze && resolution.hand_wounds > 0;
     if paralyze_triggered {
@@ -1319,6 +1339,12 @@ pub(super) fn apply_assign_damage_to_hero(
     })
 }
 
+fn recompute_enemy_damage_assigned(enemy: &mut CombatEnemy) {
+    enemy.damage_assigned = (0..enemy.attacks_damage_assigned.len()).all(|idx| {
+        combat_resolution::attack_is_prevented(enemy, idx) || enemy.attacks_damage_assigned[idx]
+    });
+}
+
 fn record_vampiric_growth(combat: &mut CombatState, enemy_index: usize, growth: u32) {
     if growth > 0 {
         let enemy = &combat.enemies[enemy_index];
@@ -1337,7 +1363,7 @@ pub(super) fn apply_assign_damage_to_unit(
     attack_index: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
-    let (enemy_id, attack) = {
+    let (enemy_id, enemy_instance_id, attack) = {
         let (combat, enemy, attack, options) = validate_damage_assignment_target(
             state,
             player_idx,
@@ -1350,8 +1376,7 @@ pub(super) fn apply_assign_damage_to_unit(
             let unpaid_thugs = player.units.iter().any(|u| {
                 u.instance_id == *unit_instance_id
                     && mk_data::units::requires_damage_influence_payment(u.unit_id.as_str())
-                    && matches!(u.state, UnitState::Ready | UnitState::Spent)
-                    && !u.wounded
+                    && combat_resolution::unit_is_healthy_for_damage(u)
                     && !combat.has_paid_thugs_damage_influence(&player.id, &u.instance_id)
             });
             let message = if options.forced_unit_id.is_some() {
@@ -1368,12 +1393,12 @@ pub(super) fn apply_assign_damage_to_unit(
             };
             return Err(ApplyError::InternalError(message.into()));
         }
-        (enemy.enemy_id.clone(), attack)
+        (enemy.enemy_id.clone(), enemy.instance_id.clone(), attack)
     };
     let attack_element = attack.element;
     let is_poison = attack.is_poison;
     let is_paralyze = attack.is_paralyze;
-    let effective_damage = attack.damage_to_target();
+    let remaining_damage = attack.remaining_damage();
 
     // Find the unit
     let unit_idx = state.players[player_idx]
@@ -1407,7 +1432,7 @@ pub(super) fn apply_assign_damage_to_unit(
     let effective_armor =
         combat_resolution::effective_unit_armor(state, player_idx, unit_idx, unit_def.armor);
     let damage_result = combat_resolution::calculate_unit_damage(
-        effective_damage,
+        remaining_damage,
         attack_element,
         is_poison,
         is_paralyze,
@@ -1421,6 +1446,7 @@ pub(super) fn apply_assign_damage_to_unit(
     let mut actually_destroyed = false;
     let mut actually_wounded = false;
     let mut actually_poisoned = false;
+    let mut fortitude_negated = false;
     if damage_result.unit_destroyed {
         // Banner of Fortitude: "when the Unit is about to get wounded, flip this card
         // to ignore the wound and any additional effects from it" (including Paralyze).
@@ -1431,31 +1457,31 @@ pub(super) fn apply_assign_damage_to_unit(
         if !negated {
             super::units::remove_player_unit(state, player_idx, unit_idx);
             actually_destroyed = true;
-        } else if damage_result.resistance_used {
-            state.players[player_idx].units[unit_idx].used_resistance_this_combat = true;
+        } else {
+            fortitude_negated = true;
         }
-    } else {
-        if damage_result.unit_wounded {
-            // Banner of Fortitude: negate the wound (and Poison if applicable)
-            let negated =
-                sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
-            if !negated {
-                actually_wounded = true;
-                actually_poisoned = damage_result.unit_poisoned;
-                let target_unit = &mut state.players[player_idx].units[unit_idx];
-                if damage_result.unit_poisoned {
-                    target_unit.apply_poison_wound();
-                } else {
-                    target_unit.wounded = true;
-                }
+    } else if damage_result.unit_wounded {
+        // Banner of Fortitude: negate the wound (and Poison if applicable)
+        let negated =
+            sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
+        if !negated {
+            actually_wounded = true;
+            actually_poisoned = damage_result.unit_poisoned;
+            let target_unit = &mut state.players[player_idx].units[unit_idx];
+            if damage_result.unit_poisoned {
+                target_unit.apply_poison_wound();
+            } else {
+                target_unit.wounded = true;
             }
-        }
-        if damage_result.resistance_used {
-            state.players[player_idx].units[unit_idx].used_resistance_this_combat = true;
+        } else {
+            fortitude_negated = true;
         }
     }
+    if !actually_destroyed && (damage_result.resistance_used || fortitude_negated) {
+        state.players[player_idx].units[unit_idx].used_resistance_this_combat = true;
+    }
 
-    // Mark attack as assigned
+    // Record absorbed damage and mark attack complete only when no carryover remains
     let combat = combat_mut(state, "AssignDamageToUnit")?;
     let unit_took_wound = actually_wounded || actually_destroyed;
     record_vampiric_growth(
@@ -1463,8 +1489,18 @@ pub(super) fn apply_assign_damage_to_unit(
         enemy_index,
         attack.vampiric_growth(u32::from(unit_took_wound)),
     );
-    combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
-    combat.enemies[enemy_index].damage_assigned = true;
+    if damage_result.damage_absorbed > 0 {
+        *combat
+            .attack_damage_absorbed
+            .entry(enemy_instance_id.as_str().to_string())
+            .or_default()
+            .entry(attack_index)
+            .or_insert(0) += damage_result.damage_absorbed;
+    }
+    if damage_result.remaining_damage == 0 {
+        combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
+    }
+    recompute_enemy_damage_assigned(&mut combat.enemies[enemy_index]);
 
     let player_id = state.players[player_idx].id.clone();
     let wounds = if unit_took_wound {
@@ -1484,7 +1520,7 @@ pub(super) fn apply_assign_damage_to_unit(
             player_id,
             enemy_id,
             attack_index,
-            damage: effective_damage,
+            damage: damage_result.damage_absorbed,
             target_unit_id: Some(unit_id),
             wounds,
             unit_destroyed: actually_destroyed,

@@ -3346,7 +3346,7 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
         e,
         GameEvent::DamageAssigned {
             target_unit_id: Some(uid),
-            damage: 4,
+            damage: 3,
             wounds: 1,
             unit_destroyed: false,
             ..
@@ -3384,7 +3384,7 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
         e,
         GameEvent::DamageAssigned {
             target_unit_id: Some(uid),
-            damage: 6,
+            damage: 3,
             wounds: 1,
             unit_destroyed: true,
             paralyze: true,
@@ -3633,7 +3633,8 @@ fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color()
 #[test]
 fn issue_1209_assign_damage_uses_unit_armor_not_level() {
     // Diggers: 3 Physical attack. Peasants: level 1, armor 3.
-    // 3 <= 3 -> damage should be fully absorbed without wounding Peasants.
+    // Non-resistant Peasants is wounded and absorbs all 3 damage using armor 3 (0 leftover,
+    // whereas using level 1 would leave 2 damage unassigned).
     let mut state = setup_combat_game(&[ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].units.push(PlayerUnit {
@@ -3650,7 +3651,7 @@ fn issue_1209_assign_damage_uses_unit_armor_not_level() {
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
 
-    apply_legal_action(
+    let res = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -3664,67 +3665,85 @@ fn issue_1209_assign_damage_uses_unit_armor_not_level() {
     .unwrap();
 
     assert!(
-        !state.players[0].units[0].wounded,
-        "Peasants (armor 3) should absorb 3 damage without being wounded"
+        state.players[0].units[0].wounded,
+        "Non-resistant Peasants must be wounded by 3 Physical damage"
     );
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+        "Peasants (armor 3, not level 1) must absorb all 3 damage with 0 leftover"
+    );
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned { damage: 3, wounds: 1, .. }
+    )));
 }
 
 #[test]
 fn issue_1209_assign_damage_respects_one_unit_resistance() {
-    // Prowlers: 4 Physical attack. Peasants: level 1, armor 3.
-    // Force of Nature basic grants Physical resistance via ModifierScope::OneUnit { unit_index: 0 }.
-    // With resistance: ceil(4 / 2) = 2 <= armor 3 -> not wounded and resistance marked used.
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
-    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
-    state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from(UNIT_PEASANTS),
-        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
-        level: 1,
-        state: UnitState::Ready,
-        wounded: false,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: vec![],
-        mana_token: None,
-    });
-    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
-        id: mk_types::ids::ModifierId::from("select_unit_mod_unit_0"),
-        source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from(CARD_FORCE_OF_NATURE),
-            player_id: state.players[0].id.clone(),
-        },
-        duration: mk_types::modifier::ModifierDuration::Combat,
-        scope: mk_types::modifier::ModifierScope::OneUnit { unit_index: 0 },
-        effect: mk_types::modifier::ModifierEffect::GrantResistances {
-            resistances: vec![ResistanceElement::Physical],
-        },
-        created_at_round: 1,
-        created_by_player_id: state.players[0].id.clone(),
-    });
+    // Diggers (3 Physical) & Prowlers (4 Physical) vs Peasants (armor 3) with OneUnit Physical resistance:
+    // - 3 Physical <= armor 3 resisted -> 0 wounds, 0 left, resistance marked used.
+    // - 4 Physical -> 4 - 3 = 1 > 0 -> wounded, absorbs all 4 (2×3 = 6 >= 4, 0 left), resistance marked used.
+    for (enemy_id, expect_wounded, expected_absorbed) in [
+        (ENEMY_DIGGERS, false, 3),
+        (ENEMY_PROWLERS, true, 4),
+    ] {
+        let mut state = setup_combat_game(&[enemy_id]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        state.players[0].units.push(PlayerUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("select_unit_mod_unit_0"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from(CARD_FORCE_OF_NATURE),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::OneUnit { unit_index: 0 },
+            effect: mk_types::modifier::ModifierEffect::GrantResistances {
+                resistances: vec![ResistanceElement::Physical],
+            },
+            created_at_round: 1,
+            created_by_player_id: state.players[0].id.clone(),
+        });
 
-    let mut undo = UndoStack::new();
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::AssignDamageToUnit {
-            enemy_index: 0,
-            attack_index: 0,
-            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
-        },
-        epoch,
-    )
-    .unwrap();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let res = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            },
+            epoch,
+        )
+        .unwrap();
 
-    assert!(
-        !state.players[0].units[0].wounded,
-        "Unit with OneUnit Physical resistance should halve 4 -> 2 <= armor 3"
-    );
-    assert!(
-        state.players[0].units[0].used_resistance_this_combat,
-        "OneUnit resistance should be marked used"
-    );
+        assert_eq!(state.players[0].units[0].wounded, expect_wounded);
+        assert!(
+            state.players[0].units[0].used_resistance_this_combat,
+            "OneUnit resistance should be marked used"
+        );
+        assert!(
+            state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+            "OneUnit resistance (2×armor 3 = 6) must absorb all {expected_absorbed} damage with 0 leftover"
+        );
+        assert!(res.events.iter().any(|e| matches!(
+            e,
+            mk_types::events::GameEvent::DamageAssigned { damage, .. } if *damage == expected_absorbed
+        )));
+    }
 }
 
 #[test]
@@ -3853,17 +3872,20 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::AssignDamageToHero {
-            enemy_index: 0,
-            attack_index: 0,
-        },
-        epoch,
-    )
-    .unwrap();
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .is_err(),
+        "Cursed attack 0 reduced to 0 damage must be rejected (matches enumeration skipping it)"
+    );
     let wounds_after_0 = state.players[0]
         .hand
         .iter()
@@ -4140,13 +4162,13 @@ fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
 
 #[test]
 fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction() {
-    // Two units: unit_0 (Herbalist, armor 2, no resistance) and unit_1 (Peasants, armor 3,
+    // Two units: unit_0 (Peasants, armor 3, no resistance) and unit_1 (Peasants, armor 3,
     // OneUnit Physical resistance).
-    // 1) Medusa (6 Physical, Paralyze) hits unit_0 (peasants, armor 3): if OneUnit { unit_index: 1 } leaked to unit_0,
-    //    ceil(6/2) = 3 <= 3 would absorb; instead 6 > 3 + Paralyze destroys unit_0, shifting unit_1 to index 0.
-    // 2) Prowlers (4 Physical) hits unit_1 -> still has OneUnit Physical resistance:
-    //    ceil(4/2) = 2 <= armor 3 -> unwounded and resistance marked used.
-    let mut state = setup_combat_game(&[ENEMY_MEDUSA, ENEMY_PROWLERS]);
+    // 1) Medusa (6 Physical, Paralyze) hits unit_0: destroys unit_0 (absorbing 3, leaving 3)
+    //    and shifts unit_1 to index 0 (if OneUnit { unit_index: 1 } leaked to unit_0, wait: 6 > 3 would still destroy,
+    //    so verify unit_0 did not absorb 6 and shifted unit_1 retains its OneUnit Physical resistance).
+    // 2) Diggers (3 Physical) hits shifted unit_1 -> unwounded and resistance marked used.
+    let mut state = setup_combat_game(&[ENEMY_MEDUSA, ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].units.push(PlayerUnit {
         unit_id: UnitId::from(UNIT_PEASANTS),
@@ -4392,8 +4414,19 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
 
     // Also verify AssignDamageToUnit respects Curse attack_index:
     // Add +1 attack to all enemies so Hydra's attacks become:
-    // - attack 0 (cursed -2): max(0, 2 + 1 - 2) = 1 <= Herbalist armor 2 (unwounded)
-    // - attack 1 (uncursed):  2 + 1 = 3 > Herbalist armor 2 (wounded)
+    // - attack 0 (cursed -2): max(0, 2 + 1 - 2) = 1 -> Herbalist (armor 2) absorbs 1 (0 leftover)
+    // - attack 1 (uncursed):  2 + 1 = 3 -> second Herbalist (armor 2) absorbs 2 (1 leftover)
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from(UNIT_HERBALIST),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("test_atk_plus_1"),
         source: mk_types::modifier::ModifierSource::Card {
@@ -4416,7 +4449,7 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
     });
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res_0 = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -4428,27 +4461,37 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
         epoch,
     )
     .unwrap();
+    assert!(state.players[0].units[0].wounded);
     assert!(
-        !state.players[0].units[0].wounded,
-        "Cursed attack 0 (2 + 1 - 2 = 1 <= armor 2) should not wound Herbalist"
+        state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+        "Cursed attack 0 (2 + 1 - 2 = 1) must be fully absorbed by Herbalist (armor 2)"
     );
+    assert!(res_0.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned { damage: 1, .. }
+    )));
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res_1 = apply_legal_action(
         &mut state,
         &mut undo,
         0,
         &LegalAction::AssignDamageToUnit {
             enemy_index: 0,
             attack_index: 1,
-            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
         },
         epoch,
     )
     .unwrap();
+    assert!(state.players[0].units[1].wounded);
     assert!(
-        state.players[0].units[0].wounded,
-        "Uncursed attack 1 (2 + 1 = 3 > armor 2) must wound Herbalist"
+        !state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[1],
+        "Uncursed attack 1 (2 + 1 = 3) must leave 1 carryover after Herbalist (armor 2)"
     );
+    assert!(res_1.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::DamageAssigned { damage: 2, .. }
+    )));
 }
 
 #[test]
@@ -5846,12 +5889,12 @@ fn auto_damage_honors_taunt_redirect_and_multi_attack_fallback() {
     }
 
     let events = super::combat_actions::apply_auto_damage(&mut state, 0).unwrap();
-    assert_eq!(events.len(), 2);
+    assert_eq!(events.len(), 3);
     assert!(matches!(
         &events[0],
         GameEvent::DamageAssigned {
             attack_index: 0,
-            damage: 4,
+            damage: 3,
             target_unit_id: Some(uid),
             wounds: 1,
             ..
@@ -5859,6 +5902,16 @@ fn auto_damage_honors_taunt_redirect_and_multi_attack_fallback() {
     ));
     assert!(matches!(
         &events[1],
+        GameEvent::DamageAssigned {
+            attack_index: 0,
+            damage: 1,
+            target_unit_id: None,
+            wounds: 1,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &events[2],
         GameEvent::DamageAssigned {
             attack_index: 1,
             damage: 2,
@@ -5868,7 +5921,7 @@ fn auto_damage_honors_taunt_redirect_and_multi_attack_fallback() {
         }
     ));
     assert!(state.players[0].units[0].wounded);
-    assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 2);
 }
 
 #[test]

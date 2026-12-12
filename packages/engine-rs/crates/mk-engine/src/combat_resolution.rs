@@ -403,7 +403,7 @@ pub(crate) fn evaluate_hero_damage(
     prior_wounds_to_hand: u32,
     modifiers: &[ActiveModifier],
 ) -> HeroDamageResolution {
-    let raw_damage = attack.damage_to_target();
+    let raw_damage = attack.remaining_damage();
     let mut effective_damage = raw_damage;
     let mut consumed_damage_reduction_id = None;
 
@@ -914,6 +914,10 @@ pub struct UnitDamageResult {
     pub unit_poisoned: bool,
     /// Whether a resistance was consumed for this damage calculation.
     pub resistance_used: bool,
+    /// Amount of incoming damage absorbed by this unit.
+    pub damage_absorbed: u32,
+    /// Unabsorbed leftover damage that must still be assigned to another unit or the hero.
+    pub remaining_damage: u32,
 }
 
 /// Count copies of basic (attached) Banner of Glory assigned to `unit_instance_id`.
@@ -991,18 +995,19 @@ pub(crate) fn effective_unit_armor(
     (base_armor as i32 + modifier_bonus + attached_bonus).max(0) as u32
 }
 
-/// Calculate result of assigning an enemy attack to a unit.
+/// Calculate result of assigning remaining enemy attack damage to a unit.
 ///
-/// - Unit armor = `unit_armor` (from `UnitDefinition.armor`)
-/// - If unit has matching resistance and hasn't used it: halve damage (ceiling)
-/// - If effective_damage <= armor → fully absorbed (no wound, Poison/Paralyze do not trigger)
-/// - Otherwise (unit would be wounded):
-///   - Paralyze or already wounded → destroyed
-///   - Poison → wounded with 2 Wound cards (must be healed twice)
-///   - Normal → wounded with 1 Wound card
+/// Per Mage Knight rulebook (Assign Damage Phase, steps 4 & 6):
+/// - Zero damage is a no-op.
+/// - Resistant unwounded unit (resistance unused this combat):
+///   1. Subtract `unit_armor` without wounding. If 0 remains, no Wound and no Poison/Paralyze.
+///   2. Otherwise wound (or destroy if Paralyze) and subtract `unit_armor` a second time (2×Armor total).
+/// - Non-resistant unit:
+///   - Any damage > 0 wounds the unit (2 Wounds if Poison; destroyed if Paralyze or already wounded)
+///     and subtracts `unit_armor`, carrying over any excess.
 #[allow(clippy::too_many_arguments)] // attack + unit properties are cohesive
 pub fn calculate_unit_damage(
-    attack_damage: u32,
+    remaining_damage: u32,
     attack_element: Element,
     is_poison: bool,
     is_paralyze: bool,
@@ -1011,38 +1016,56 @@ pub fn calculate_unit_damage(
     used_resistance_this_combat: bool,
     unit_resistances: &[ResistanceElement],
 ) -> UnitDamageResult {
-    // Check if unit has matching resistance and can use it
-    let can_resist = !used_resistance_this_combat
-        && is_attack_resisted(attack_element, unit_resistances);
-
-    let effective_damage = if can_resist {
-        attack_damage.div_ceil(2)
-    } else {
-        attack_damage
-    };
-
-    if effective_damage <= unit_armor {
+    if remaining_damage == 0 {
         return UnitDamageResult {
             unit_destroyed: false,
             unit_wounded: false,
             unit_poisoned: false,
-            resistance_used: can_resist && attack_damage > 0,
+            resistance_used: false,
+            damage_absorbed: 0,
+            remaining_damage: 0,
         };
     }
 
+    let can_resist = !unit_wounded
+        && !used_resistance_this_combat
+        && is_attack_resisted(attack_element, unit_resistances);
+
+    let leftover = if can_resist {
+        let after_resist = remaining_damage.saturating_sub(unit_armor);
+        if after_resist == 0 {
+            return UnitDamageResult {
+                unit_destroyed: false,
+                unit_wounded: false,
+                unit_poisoned: false,
+                resistance_used: true,
+                damage_absorbed: remaining_damage,
+                remaining_damage: 0,
+            };
+        }
+        after_resist.saturating_sub(unit_armor)
+    } else {
+        remaining_damage.saturating_sub(unit_armor)
+    };
+
+    let damage_absorbed = remaining_damage - leftover;
     if is_paralyze || unit_wounded {
         UnitDamageResult {
             unit_destroyed: true,
             unit_wounded: false,
             unit_poisoned: false,
-            resistance_used: can_resist && attack_damage > 0,
+            resistance_used: can_resist,
+            damage_absorbed,
+            remaining_damage: leftover,
         }
     } else {
         UnitDamageResult {
             unit_destroyed: false,
             unit_wounded: true,
             unit_poisoned: is_poison,
-            resistance_used: can_resist && attack_damage > 0,
+            resistance_used: can_resist,
+            damage_absorbed,
+            remaining_damage: leftover,
         }
     }
 }
@@ -1321,14 +1344,21 @@ pub(crate) struct DamageAssignmentOptions {
     pub forced_unit_id: Option<UnitInstanceId>,
 }
 
+/// Base unit eligibility for absorbing combat damage: Ready or Spent, unwounded,
+/// and has not already absorbed non-wounding damage this combat (via resistance or Banner of Fortitude).
+pub(crate) fn unit_is_healthy_for_damage(unit: &PlayerUnit) -> bool {
+    matches!(unit.state, UnitState::Ready | UnitState::Spent)
+        && !unit.wounded
+        && !unit.used_resistance_this_combat
+}
+
 fn unit_can_absorb_damage(
     combat: &CombatState,
     player_id: &PlayerId,
     unit: &PlayerUnit,
 ) -> bool {
     combat.units_allowed
-        && matches!(unit.state, UnitState::Ready | UnitState::Spent)
-        && !unit.wounded
+        && unit_is_healthy_for_damage(unit)
         && (!mk_data::units::requires_damage_influence_payment(unit.unit_id.as_str())
             || combat.has_paid_thugs_damage_influence(player_id, &unit.instance_id))
 }
@@ -1409,7 +1439,7 @@ fn thugs_unit_can_absorb_pending_attack(
     if !mk_data::units::requires_damage_influence_payment(unit.unit_id.as_str()) {
         return Err("PayThugsDamageInfluence: unit is not Thugs");
     }
-    if !matches!(unit.state, UnitState::Ready | UnitState::Spent) || unit.wounded {
+    if !unit_is_healthy_for_damage(unit) {
         return Err("PayThugsDamageInfluence: unit cannot absorb damage");
     }
     if combat.has_paid_thugs_damage_influence(&player.id, &unit.instance_id) {
@@ -1557,6 +1587,7 @@ pub(crate) fn damage_assignment_options(
 pub(crate) struct EffectiveEnemyAttack {
     pub damage: u32,
     pub reduced_to_zero: bool,
+    pub absorbed_damage: u32,
     pub element: Element,
     pub is_swift: bool,
     pub is_poison: bool,
@@ -1588,6 +1619,10 @@ impl EffectiveEnemyAttack {
         }
     }
 
+    pub(crate) fn remaining_damage(&self) -> u32 {
+        self.damage_to_target().saturating_sub(self.absorbed_damage)
+    }
+
     pub(crate) fn vampiric_growth(&self, wounds: u32) -> u32 {
         wounds * u32::from(self.is_vampiric)
     }
@@ -1596,7 +1631,7 @@ impl EffectiveEnemyAttack {
         if armor == 0 {
             0
         } else {
-            self.damage_to_target().div_ceil(armor)
+            self.remaining_damage().div_ceil(armor)
         }
     }
 }
@@ -1666,9 +1701,16 @@ pub(crate) fn effective_enemy_attack(
             reduction.saturating_add(legacy_total.saturating_sub(earlier_damage).min(base_damage));
     }
     let damage = modified_damage.saturating_sub(reduction);
+    let absorbed_damage = combat
+        .attack_damage_absorbed
+        .get(id)
+        .and_then(|attacks| attacks.get(&attack_index))
+        .copied()
+        .unwrap_or(0);
     EffectiveEnemyAttack {
         damage,
         reduced_to_zero: damage == 0 && modified_damage.max(base_damage) > 0,
+        absorbed_damage,
         element,
         is_swift: has_ability(EnemyAbilityType::Swift),
         is_poison: has_ability(EnemyAbilityType::Poison),
@@ -1800,7 +1842,7 @@ pub(crate) fn unassigned_attacks<'a>(
                         }
                         let attack =
                             effective_enemy_attack(combat, enemy, def, attack_index, modifiers, player_id);
-                        (attack.damage > 0).then_some((enemy_index, attack_index, attack))
+                        (attack.remaining_damage() > 0).then_some((enemy_index, attack_index, attack))
                     })
                 })
         })
@@ -2881,6 +2923,7 @@ mod tests {
         let make_attack = |damage: u32, is_poison: bool| EffectiveEnemyAttack {
             damage,
             reduced_to_zero: false,
+            absorbed_damage: 0,
             element: Element::Physical,
             is_swift: false,
             is_poison,
