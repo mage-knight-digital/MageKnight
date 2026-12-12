@@ -160,7 +160,8 @@ When resolution pauses, remaining queue entries become a source-attributed conti
 
 4-phase combat: **Ranged/Siege → Block → Assign Damage → Attack**
 
-- `CombatState` (boxed — large, uncommon) tracks enemies, phase, damage, fortification, city_color, enemy_assignments (cooperative)
+- `CombatState` (boxed — large, uncommon) tracks enemies, phase, damage, `attack_damage_absorbed` (per-attack unit damage carryover), fortification, city_color, enemy_assignments (cooperative)
+- Unit damage assignment: non-resistant units take a Wound on any assigned damage > 0 and carry over excess above effective Armor; resistant units (`UnitDefinition.resistances` ∪ `GrantResistances`) subtract Armor without wounding first, then wound and subtract Armor again (`2×Armor` total); any non-wounding absorption (resistance or Banner of Fortitude) sets `PlayerUnit.used_resistance_this_combat` to lock the unit out for the rest of combat
 - City defender bonuses by color: White (+1 Armor), Blue (+2 Attack Ice/Fire), Red (Brutal on Physical), Green (Poison on Physical)
 - Dungeons/Tombs: units cannot participate, night mana rules apply
 - Enemy abilities: Fortified, Unfortified, Swift, Brutal, Poison, Paralyze, Summon, SummonGreen, Cumbersome, Vampiric, ColdFireAttack, IceAttack, FireAttack, Elusive, ArcaneImmunity, Assassination, Defend, Resistance
