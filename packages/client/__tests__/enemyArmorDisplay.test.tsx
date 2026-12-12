@@ -65,6 +65,18 @@ function getArmorStatContent(body: Document["body"]): HTMLElement {
   return content!;
 }
 
+function expectStrikeCrossesText(strike: Graphics, baseText: Text): void {
+  expect(strike).toBeInstanceOf(Graphics);
+  const strikeBounds = strike.getLocalBounds();
+  const baseBounds = baseText.getLocalBounds();
+  expect(strikeBounds.width).toBeGreaterThan(0);
+  expect(strikeBounds.height).toBeGreaterThan(0);
+  expect(strikeBounds.minX).toBeLessThanOrEqual(baseText.x + baseBounds.minX);
+  expect(strikeBounds.maxX).toBeGreaterThanOrEqual(baseText.x + baseBounds.maxX);
+  expect(strikeBounds.minY).toBeGreaterThanOrEqual(baseText.y + baseBounds.minY);
+  expect(strikeBounds.maxY).toBeLessThanOrEqual(baseText.y + baseBounds.maxY);
+}
+
 describe("EnemyDetailPanel effective armor display", () => {
   it("renders plain base armor when unmodified", () => {
     const mounted = mountInDom(
@@ -267,10 +279,10 @@ describe("PixiEnemyCard modified armor badge", () => {
 
       const reducedBadge = reducedCard.children[badgeIdx] as Container;
       const reducedBase = reducedBadge.children.find((c) => c.label === "armor-base") as Text;
-      const reducedStrike = reducedBadge.children.find((c) => c.label === "armor-strike");
+      const reducedStrike = reducedBadge.children.find((c) => c.label === "armor-strike") as Graphics;
       const reducedEffective = reducedBadge.children.find((c) => c.label === "armor-effective") as Text;
       expect(reducedBase.text).toBe("5");
-      expect(reducedStrike).toBeInstanceOf(Graphics);
+      expectStrikeCrossesText(reducedStrike, reducedBase);
       expect(reducedEffective.text).toBe("2");
       expect(reducedEffective.style.fill).toBe(0x7dd87d);
 
@@ -281,8 +293,10 @@ describe("PixiEnemyCard modified armor badge", () => {
 
       const increasedBadge = increasedCard.children[incBadgeIdx] as Container;
       const incBase = increasedBadge.children.find((c) => c.label === "armor-base") as Text;
+      const incStrike = increasedBadge.children.find((c) => c.label === "armor-strike") as Graphics;
       const incEffective = increasedBadge.children.find((c) => c.label === "armor-effective") as Text;
       expect(incBase.text).toBe("3");
+      expectStrikeCrossesText(incStrike, incBase);
       expect(incEffective.text).toBe("6");
       expect(incEffective.style.fill).toBe(0xd4a574);
 
