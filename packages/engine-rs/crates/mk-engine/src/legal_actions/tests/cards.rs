@@ -3082,3 +3082,52 @@ fn expose_playable_in_ranged_siege_with_ranged_to_siege_modifiers() {
     //    so verify Fortification::Double.allows(CombatType::Siege) is false directly).
     assert!(!crate::combat_resolution::Fortification::Double.allows(CombatType::Siege));
 }
+
+#[test]
+fn pending_choice_prunes_expose_against_fortified_arcane_immune_keeps_ranged() {
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    let expose_def = mk_data::cards::get_card(CARD_EXPOSE).unwrap();
+    let standalone_ranged = CardEffect::GainAttack {
+        amount: 3,
+        combat_type: CombatType::Ranged,
+        element: Element::Physical,
+    };
+
+    let choice_indices = |enemy_id: &str, expose_effect: &CardEffect| -> Vec<usize> {
+        let (mut state, undo) = setup_card_combat(CARD_MARCH, &[enemy_id]);
+        state.combat.as_mut().unwrap().is_at_fortified_site = true;
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![expose_effect.clone(), standalone_ranged.clone()],
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .into_iter()
+            .filter_map(|a| match a {
+                LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Site-fortified ArcaneImmunity (Shadow): Expose basic and Mass Expose powered options
+    // are pruned while standalone Ranged Attack (index 1) remains.
+    assert_eq!(choice_indices(ENEMY_SHADOW, &expose_def.basic_effect), vec![1]);
+    assert_eq!(choice_indices(ENEMY_SHADOW, &expose_def.powered_effect), vec![1]);
+
+    // Control with non-immune enemy (site-fortified Prowlers): both options remain.
+    assert_eq!(
+        choice_indices(ENEMY_PROWLERS, &expose_def.basic_effect),
+        vec![0, 1]
+    );
+    assert_eq!(
+        choice_indices(ENEMY_PROWLERS, &expose_def.powered_effect),
+        vec![0, 1]
+    );
+}
