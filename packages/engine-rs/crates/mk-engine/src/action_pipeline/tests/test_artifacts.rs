@@ -2,8 +2,12 @@ use super::*;
 use mk_data::cards::{
     CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_FIREBALL, CARD_MARCH, CARD_MYSTERIOUS_BOX,
     CARD_REFRESHING_WALK, CARD_SOUL_HARVESTER, CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS,
+    CARD_WOUND,
 };
-use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_PROWLERS};
+use mk_data::enemies::{
+    ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_PROWLERS, ENEMY_SHOCKTROOPS_GRAY, ENEMY_THUGS_GRAY,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
 
 
 #[test]
@@ -724,5 +728,244 @@ fn bow_phase_fame_fires_before_combat_modifier_expiry() {
         ),
         "BowPhaseFameTracking should persist through phase transitions (Combat duration)"
     );
+}
+
+// =========================================================================
+// Sword of Justice — retroactive & mixed per-enemy Fame tests (#1367)
+// =========================================================================
+
+const TEST_ENEMY_0: &str = "enemy_0";
+const TEST_ENEMY_1: &str = "enemy_1";
+const TEST_SUMMONER_ID: &str = "enemy_summoner";
+const TEST_MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked_test";
+
+fn play_sword_of_justice(state: &mut GameState, undo: &mut UndoStack, mode: EffectMode) {
+    apply_enumerated(state, undo, |action| match mode {
+        EffectMode::Basic => matches!(
+            action,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+        ),
+        EffectMode::Powered => matches!(
+            action,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+        ),
+    });
+}
+
+#[test]
+fn sword_of_justice_awards_retroactive_fame_after_ranged_siege_defeat() {
+    for (mode, hand) in [
+        (EffectMode::Basic, vec![CARD_SWORD_OF_JUSTICE]),
+        (EffectMode::Basic, vec![CARD_SWORD_OF_JUSTICE, CARD_WOUND]),
+        (EffectMode::Basic, vec![CARD_SWORD_OF_JUSTICE, CARD_MARCH]),
+        (EffectMode::Powered, vec![CARD_SWORD_OF_JUSTICE]),
+    ] {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_THUGS_GRAY]);
+        state.players[0].fame = 0;
+        state.players[0].hand = hand.into_iter().map(CardId::from).collect();
+        state.players[0].combat_accumulator.attack.ranged = 3;
+        state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
+
+        let mut undo = UndoStack::new();
+        execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+        assert_eq!(state.players[0].fame, 2);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+
+        // RangedSiege -> Block, block second enemy to avoid extra wounds, -> AssignDamage -> Attack
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+        state.players[0].combat_accumulator.block_elements.physical = 5;
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 } if enemy_instance_id.as_str() == TEST_ENEMY_1)
+        });
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+
+        play_sword_of_justice(&mut state, &mut undo, mode);
+        assert_eq!(state.players[0].fame, 3);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
+    }
+}
+
+#[test]
+fn sword_of_justice_block_phase_retroactive_fame_and_summoned_exclusion() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    // 1. BurningShieldMode::Destroy in Block phase -> Attack-phase basic Sword of Justice
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_THUGS_GRAY]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        state.players[0].fame = 0;
+        state.players[0].hand = vec![CardId::from(CARD_SWORD_OF_JUSTICE)];
+        super::test_combat::push_burning_shield_modifier(
+            &mut state, 0, BurningShieldMode::Destroy, 0,
+        );
+        state.players[0].combat_accumulator.block_elements.physical = 10;
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 } if enemy_instance_id.as_str() == TEST_ENEMY_0)
+        });
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, 2);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+
+        play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
+        assert_eq!(state.players[0].fame, 3);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
+    }
+
+    // 2. DefeatIfBlocked in Block phase: non-summoned (+1 retroactive) vs summoned (0 retroactive)
+    for (is_summoned, expected_fame) in [(false, 3u32), (true, 0u32)] {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_THUGS_GRAY]);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Block;
+            if is_summoned {
+                combat.enemies[0].summoned_by_instance_id =
+                    Some(CombatInstanceId::from(TEST_SUMMONER_ID));
+            }
+        }
+        state.players[0].fame = 0;
+        state.players[0].hand = vec![CardId::from(CARD_SWORD_OF_JUSTICE)];
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_DEFEAT_IF_BLOCKED),
+            source: ModifierSource::Unit { unit_index: 0, player_id: pid.clone() },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy { enemy_id: TEST_ENEMY_0.to_string() },
+            effect: ModifierEffect::DefeatIfBlocked,
+            created_at_round: state.round,
+            created_by_player_id: pid,
+        });
+        state.players[0].combat_accumulator.block_elements.physical = 10;
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 } if enemy_instance_id.as_str() == TEST_ENEMY_0)
+        });
+        state.players[0].combat_accumulator.block_elements.physical = 10;
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 } if enemy_instance_id.as_str() == TEST_ENEMY_1)
+        });
+        // Block -> AssignDamage settles DefeatIfBlocked; AssignDamage -> Attack
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+
+        play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
+        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, expected_fame);
+    }
+}
+
+#[test]
+fn sword_of_justice_mixed_retroactive_and_subsequent_defeats_no_double_count() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_THUGS_GRAY]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].fame = 0;
+    state.players[0].hand = vec![CardId::from(CARD_SWORD_OF_JUSTICE)];
+    state.players[0].combat_accumulator.attack.normal = 10;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 10;
+
+    let mut undo = UndoStack::new();
+    // Defeat enemy 1 (prowlers, base fame 2) before playing Sword of Justice
+    execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+
+    // Play Sword of Justice -> +1 retroactive (no double counting of enemy 1)
+    play_sword_of_justice(&mut state, &mut undo, EffectMode::Powered);
+    assert_eq!(state.players[0].fame, 3);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
+
+    // Defeat enemy 2 (thugs_gray, base fame 2) -> +2 base + 1 forward-looking = +3
+    state.players[0].combat_accumulator.attack.normal += 10;
+    state.players[0].combat_accumulator.attack.normal_elements.physical += 10;
+    execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+    assert_eq!(state.players[0].fame, 6);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 6);
+}
+
+#[test]
+fn sword_of_justice_other_player_keep_half_fame_and_undo_parity() {
+    use mk_types::hex::HexCoord;
+
+    let origin = HexCoord::new(0, 0);
+    let keep_hex = HexCoord::new(1, 0);
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    super::test_combat::clear_all_hexes_for_plains(&mut state);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 10;
+    state.players[0].fame = 0;
+    state.players[0].hand = vec![CardId::from(CARD_SWORD_OF_JUSTICE)];
+    state.players[1].position = Some(HexCoord::new(-1, 0));
+
+    // Stack gray draw pile so Keep garrison is Shocktroops (fame = 3, unfortified, armor_elusive = 6).
+    let shocktroops_token = format_enemy_token_id(ENEMY_SHOCKTROOPS_GRAY, 1);
+    state.enemy_tokens.gray_draw.retain(|t| t.as_str() != shocktroops_token);
+    state.enemy_tokens.gray_draw.insert(0, EnemyTokenId::from(shocktroops_token));
+
+    let keep = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
+    keep.site = Some(Site {
+        site_type: SiteType::Keep,
+        owner: Some(state.players[1].id.clone()),
+        is_conquered: true,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    keep.shield_tokens.push(state.players[1].id.clone());
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target: keep_hex, cost: 2 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().combat_context, CombatContext::OtherPlayerKeep);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_required_for_conquest);
+
+    // Defeat Shocktroops in RangedSiege with Siege attack
+    state.players[0].combat_accumulator.attack.siege = 10;
+    state.players[0].combat_accumulator.attack.siege_elements.physical = 10;
+    execute_attack(&mut state, &mut undo, CombatType::Siege, 1);
+    assert_eq!(state.players[0].fame, 3);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
+
+    for _ in 0..3 {
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    }
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+
+    // Play basic Sword of Justice -> +1 retroactive, then Undo restores pre-play values
+    play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
+    assert_eq!(state.players[0].fame, 4);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 4);
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::Undo));
+    assert_eq!(state.players[0].fame, 3);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
+
+    // Re-play basic Sword of Justice and end combat
+    play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
+    assert_eq!(state.players[0].fame, 4);
+
+    let epoch = state.action_epoch;
+    let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    // Shocktroops base fame (3 -> ceil(3/2) = 2) + Sword of Justice bonus (1, unhalved) = 3
+    assert_eq!(state.players[0].fame, 3);
+    super::test_combat::assert_combat_ended(&res_end.events, true, 1, 3);
 }
 

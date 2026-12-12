@@ -6337,6 +6337,38 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
+    fn fame_per_enemy_defeated_awards_retroactive_fame_for_earlier_defeats() {
+        let mut state = test_state();
+        state.players[0].play_area.push(CardId::from(CARD_SWORD_OF_JUSTICE));
+        state.players[0].fame = 3;
+        state.players[0].enemies_defeated_this_turn = 2;
+        state.combat = Some(Box::new(CombatState {
+            fame_gained: 3,
+            ..CombatState::default()
+        }));
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::FamePerEnemyDefeated {
+                amount: 1,
+                exclude_summoned: true,
+            },
+            None,
+        );
+        let result = queue.drain(&mut state, 0);
+        assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].fame, 5);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 5);
+        assert!(matches!(
+            &state.active_modifiers.last().unwrap().effect,
+            ModifierEffect::FamePerEnemyDefeated {
+                fame_per_enemy: 1,
+                exclude_summoned: true,
+            }
+        ));
+    }
+
+    #[test]
     fn roll_die_for_wound_produces_wounds() {
         let mut state = test_state();
         // Set up RNG to produce known results

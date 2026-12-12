@@ -49,6 +49,16 @@ pub(super) fn apply_fame_per_enemy_defeated(
     amount: u32,
     exclude_summoned: bool,
 ) -> ResolveResult {
+    // Credit retroactive bonus fame for non-summoned enemies already defeated by this player this turn.
+    let retroactive_bonus =
+        amount.saturating_mul(state.players[player_idx].enemies_defeated_this_turn);
+    if retroactive_bonus > 0 {
+        state.players[player_idx].fame += retroactive_bonus;
+        if let Some(combat) = state.combat.as_deref_mut() {
+            combat.fame_gained += retroactive_bonus;
+        }
+    }
+
     // Apply as a combat-duration modifier that tracks fame per enemy defeated.
     let player_id = state.players[player_idx].id.clone();
     let source_card = state.players[player_idx]
