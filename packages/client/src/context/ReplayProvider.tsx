@@ -73,6 +73,30 @@ interface ReplayFrame {
   policyInfo?: PolicyInfo;
 }
 
+function normalizeReplayState(state: ClientGameState): ClientGameState {
+  const tiles = state.map?.tiles;
+  if (!Array.isArray(tiles)) return state;
+  // Pre-#88 Rust replay artifacts omit `rotation` on tiles; normalize at the JSON boundary
+  // so downstream renderers and signature checks always see `ClientTilePlacement.rotation: number`.
+  const needsNormalization = tiles.some(
+    (tile) => typeof tile.rotation !== "number" || !Number.isFinite(tile.rotation)
+  );
+  if (!needsNormalization) return state;
+  return {
+    ...state,
+    map: {
+      ...state.map,
+      tiles: tiles.map((tile) => ({
+        ...tile,
+        rotation:
+          typeof tile.rotation === "number" && Number.isFinite(tile.rotation)
+            ? tile.rotation
+            : 0,
+      })),
+    },
+  };
+}
+
 function extractFrames(artifact: ArtifactData, playerId: string): ReplayFrame[] {
   const frames: ReplayFrame[] = [];
   for (const entry of artifact.messageLog) {
@@ -85,7 +109,7 @@ function extractFrames(artifact: ArtifactData, playerId: string): ReplayFrame[] 
         ? entry.payload.events
         : [];
       frames.push({
-        state: entry.payload.state,
+        state: normalizeReplayState(entry.payload.state),
         events: rawEvents.filter(
           (event): event is RustEvent =>
             isRustEvent(event) && isValidReplayEventPayload(event)
