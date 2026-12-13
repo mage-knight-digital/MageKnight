@@ -33,6 +33,7 @@ pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
             tile_id,
             center_coord: free_slots.remove(index).coord,
             revealed: true,
+            rotation: 0,
         });
     }
     placed
@@ -45,7 +46,6 @@ mod tests {
     use mk_data::scenarios::{get_scenario, ALL_SCENARIO_IDS};
     use mk_data::tiles::get_tile_hexes;
     use mk_types::enums::{Hero, TileId};
-    use mk_types::hex::HexCoord;
     use mk_types::state::ScenarioConfig;
     use std::collections::BTreeSet;
 
@@ -87,9 +87,10 @@ mod tests {
             let mut covered = BTreeSet::new();
             for tile in &placed {
                 for hex in get_tile_hexes(tile.tile_id).unwrap() {
-                    let coord = HexCoord::new(
-                        tile.center_coord.q + hex.local.q,
-                        tile.center_coord.r + hex.local.r,
+                    let coord = crate::movement::rotated_world_coord(
+                        tile.center_coord,
+                        hex.local,
+                        0,
                     );
                     assert!(covered.insert(coord.key()), "{id} overlaps at {coord:?}");
                 }

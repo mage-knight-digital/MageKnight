@@ -63,6 +63,7 @@ function createCityMap(
         centerCoord: { q: 0, r: 0 },
         revealed: true,
         tileId: TILE_STARTING_A,
+        rotation: 0,
       },
     ],
     hexes: {
@@ -552,6 +553,7 @@ describe("useGameBoardRenderer shield layer behavior", () => {
             centerCoord: { q: 1, r: -3 },
             revealed: true,
             tileId: TILE_COUNTRYSIDE_1,
+            rotation: 0,
           },
         ],
         hexes: {

@@ -19,6 +19,7 @@ import {
   validateReplayArtifact,
   type ArtifactData,
 } from "../src/context/ReplayProvider";
+import { GameContext } from "../src/context/GameContext";
 import { ReplayContext } from "../src/context/ReplayContext";
 import { ActivityFeed } from "../src/components/ActivityFeed/ActivityFeed";
 import {
@@ -451,5 +452,61 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     });
     expect(stringCardIdAndUnknownTag.ok).toBe(true);
+  });
+
+  it("normalizes missing tile rotation in pre-#88 replay frames to 0 at the JSON boundary", () => {
+    const baseState = createMinimalState();
+    const legacyTile = JSON.parse(
+      JSON.stringify({ centerCoord: { q: 0, r: 0 }, revealed: true, tileId: "starting_a" })
+    ) as typeof baseState.map.tiles[number];
+    const rotatedTile = {
+      centerCoord: { q: 1, r: -3 },
+      revealed: true,
+      tileId: "countryside_1" as const,
+      rotation: 3,
+    };
+    const artifact: ArtifactData = {
+      run: { seed: 42, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [{ type: "gameStarted", seed: 42, hero: "krang" }],
+            state: {
+              ...baseState,
+              map: {
+                ...baseState.map,
+                tiles: [legacyTile, rotatedTile],
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    let observedTiles: typeof baseState.map.tiles = [];
+    function TilesProbe() {
+      const ctx = useContext(GameContext);
+      observedTiles = ctx?.state?.map.tiles ?? [];
+      return null;
+    }
+
+    const validation = validateReplayArtifact(artifact);
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+
+    const mounted = mountInDom(
+      <ReplayProvider artifact={validation.artifact} playerId="player_0">
+        <TilesProbe />
+      </ReplayProvider>
+    );
+    try {
+      expect(observedTiles).toHaveLength(2);
+      expect(observedTiles[0]?.rotation).toBe(0);
+      expect(observedTiles[1]?.rotation).toBe(3);
+    } finally {
+      mounted.unmount();
+    }
   });
 });

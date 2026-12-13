@@ -31,6 +31,7 @@ function createBaseMap(): ClientMapState {
         centerCoord: { q: 0, r: 0 },
         revealed: true,
         tileId: "starting_a",
+        rotation: 0,
       },
     ],
     hexes: {
@@ -210,6 +211,7 @@ describe("boardRenderState", () => {
           centerCoord: { q: 1, r: -3 },
           revealed: true,
           tileId: "countryside_1",
+          rotation: 0,
         },
       ],
       tileSlots: {
@@ -480,6 +482,7 @@ describe("boardRenderState", () => {
           centerCoord: { q: 1, r: -3 },
           revealed: true,
           tileId: "countryside_1",
+          rotation: 0,
         },
       ],
     };
@@ -530,6 +533,7 @@ describe("boardRenderState", () => {
           centerCoord: { q: 1, r: -3 },
           revealed: true,
           tileId: "countryside_1",
+          rotation: 0,
         },
       ],
       hexes: {
@@ -589,5 +593,33 @@ describe("boardRenderState", () => {
         revealingHexCount: 7,
       })
     ).toBe(false);
+  });
+
+  it("changes tile signature across rotations 0..=5", () => {
+    const baseMap = createBaseMap();
+    const signatures = [0, 1, 2, 3, 4, 5].map((rotation) =>
+      computeMapRenderSignatures({
+        ...baseMap,
+        tiles: [
+          {
+            centerCoord: { q: 0, r: 0 },
+            revealed: true,
+            tileId: "starting_a",
+            rotation,
+          },
+        ],
+      })
+    );
+
+    expect(new Set(signatures.map((s) => s.tiles)).size).toBe(6);
+
+    for (let r = 1; r <= 5; r++) {
+      expect(planBoardLayerUpdates(signatures[0]!, signatures[r]!)).toEqual({
+        renderBoardShape: false,
+        renderTiles: true,
+        renderEnemies: false,
+        renderShields: false,
+      });
+    }
   });
 });

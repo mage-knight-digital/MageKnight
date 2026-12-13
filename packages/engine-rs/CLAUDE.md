@@ -58,7 +58,7 @@ All core game systems are implemented:
 |--------|-------------|
 | `ids.rs` | 13 ID newtypes via `define_id!` macro (CardId, SkillId, UnitId, EnemyId, etc.) |
 | `enums.rs` | All game enums (ManaColor, Element, Terrain, GamePhase, CombatPhase, Hero, EnemyColor, SiteType, TileId, etc.) |
-| `hex.rs` | HexCoord {q,r}, HexDirection, tile placement offsets |
+| `hex.rs` | HexCoord {q,r}, HexDirection, `rotate_hex_offset()`, tile placement offsets |
 | `legal_action.rs` | Executable `LegalAction` enum and payload types, including `ManaSourceInfo` |
 | `state.rs` | GameState, PlayerState, CombatState, MapState, PlayerFlags bitfield (22 bools → u32) |
 | `pending.rs` | ActivePending (28 variants) + DeferredPending (4 variants) + PendingQueue |
@@ -73,7 +73,7 @@ All core game systems are implemented:
 | `effect_queue/` | EffectQueue (VecDeque-based), all atomic resolvers, Compound/Choice/Conditional/Scaling handlers, `resolve_pending_choice()`, is_resolvable filter |
 | `setup.rs` | `create_solo_game()`, `create_mana_source()`, `create_player()`, `place_starting_tile()` |
 | `card_play.rs` | `play_card(basic/powered)`, `play_card_sideways()`, `consume_mana_payment()` (token > gold > crystal priority) |
-| `movement.rs` | `evaluate_move_entry()`, `execute_move()`, `execute_explore()`, terrain costs, provocation, tile placement |
+| `movement.rs` | `evaluate_move_entry()`, `execute_move()`, `execute_explore()`, `execute_explore_with_rotation()`, terrain costs, provocation, tile placement |
 | `mana.rs` | `reroll_die()`, `return_die_without_reroll()`, `return_player_dice()`, `gain_crystal()`, depletion rules |
 | `end_turn.rs` | `end_turn()`, `process_card_flow()`, `reset_player_turn()`, `advance_turn()`, `end_round()`, level-up processing, end-turn artifact steps |
 | `legal_actions/` | `get_legal_actions()` top-level dispatch, card playability, move targets, combat actions, site interactions, rewards |

@@ -768,12 +768,19 @@ pub struct HexState {
     pub shield_tokens: Vec<PlayerId>,
 }
 
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
 /// Where a tile was placed on the map.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TilePlacement {
     pub tile_id: TileId,
     pub center_coord: HexCoord,
     pub revealed: bool,
+    /// Clockwise 60° rotation steps (`0..=5`, normalized mod 6).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub rotation: u8,
 }
 
 /// Tile slot for constrained map shapes.
@@ -1231,6 +1238,33 @@ mod tests {
         let map = MapState::default();
         assert!(map.hexes.is_empty());
         assert!(map.tiles.is_empty());
+    }
+
+    #[test]
+    fn tile_placement_rotation_serde_default_and_roundtrip() {
+        let legacy_json = json!({
+            "tile_id": "starting_a",
+            "center_coord": { "q": 0, "r": 0 },
+            "revealed": true
+        });
+        let legacy: TilePlacement = serde_json::from_value(legacy_json.clone()).unwrap();
+        assert_eq!(legacy.rotation, 0);
+        // rotation == 0 omits "rotation" for baseline GameState snapshot compatibility
+        assert_eq!(serde_json::to_value(&legacy).unwrap(), legacy_json);
+
+        for r in 1..=5u8 {
+            let placement = TilePlacement {
+                tile_id: TileId::Countryside1,
+                center_coord: HexCoord::new(1, -3),
+                revealed: true,
+                rotation: r,
+            };
+            let serialized = serde_json::to_value(&placement).unwrap();
+            let restored: TilePlacement = serde_json::from_value(serialized).unwrap();
+            assert_eq!(restored.rotation, r);
+            assert_eq!(restored.tile_id, TileId::Countryside1);
+            assert_eq!(restored.center_coord, HexCoord::new(1, -3));
+        }
     }
 
     #[test]

@@ -43,7 +43,7 @@ export function computeMapRenderSignatures(
   const tiles = map.tiles
     .map(
       (t) =>
-        `${t.centerCoord.q},${t.centerCoord.r}:${t.revealed ? 1 : 0}:${t.tileId ?? ""}`
+        `${t.centerCoord.q},${t.centerCoord.r}:${t.revealed ? 1 : 0}:${t.tileId ?? ""}:${t.rotation}`
     )
     .join("|");
 

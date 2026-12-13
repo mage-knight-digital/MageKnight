@@ -472,6 +472,7 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                 } else {
                     None
                 },
+                rotation: if t.revealed { t.rotation } else { 0 },
             })
             .collect(),
 
@@ -1939,5 +1940,35 @@ mod tests {
         let after = to_client_state(&state, &player_id);
         let die_after = after.players[0].stolen_mana_die.as_ref().unwrap();
         assert_eq!(die_after.is_used, Some(true));
+    }
+
+    #[test]
+    fn client_tile_placement_redacts_rotation_when_unrevealed() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+
+        state.map.tiles.push(mk_types::state::TilePlacement {
+            tile_id: TileId::Countryside1,
+            center_coord: mk_types::hex::HexCoord::new(1, -3),
+            revealed: false,
+            rotation: 4,
+        });
+        state.map.tiles.push(mk_types::state::TilePlacement {
+            tile_id: TileId::Countryside2,
+            center_coord: mk_types::hex::HexCoord::new(3, -2),
+            revealed: true,
+            rotation: 4,
+        });
+
+        let client = to_client_state(&state, &player_id);
+        let hidden = &client.map.tiles[1];
+        assert!(!hidden.revealed);
+        assert_eq!(hidden.tile_id, None);
+        assert_eq!(hidden.rotation, 0);
+
+        let visible = &client.map.tiles[2];
+        assert!(visible.revealed);
+        assert_eq!(visible.tile_id, Some(TileId::Countryside2));
+        assert_eq!(visible.rotation, 4);
     }
 }
