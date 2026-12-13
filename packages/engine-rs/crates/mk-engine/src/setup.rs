@@ -2,7 +2,7 @@
 //!
 //! Matches the TS `createGameWithPlayers` flow in `GameServer.ts`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arrayvec::ArrayVec;
 use mk_data::heroes::{
@@ -27,24 +27,6 @@ use crate::dummy_player;
 // =============================================================================
 // Mana source creation
 // =============================================================================
-
-/// All 6 mana colors in dice-roll order.
-const ALL_MANA_COLORS_ARRAY: [ManaColor; 6] = [
-    ManaColor::Red,
-    ManaColor::Blue,
-    ManaColor::Green,
-    ManaColor::White,
-    ManaColor::Gold,
-    ManaColor::Black,
-];
-
-/// Roll a single die: pick a random color from 6 options.
-/// Matches TS: `Math.floor(value * 6)` with uniform distribution.
-fn roll_die_color(rng: &mut RngState) -> ManaColor {
-    let value = rng.next_f64();
-    let index = (value * 6.0) as usize;
-    ALL_MANA_COLORS_ARRAY[index]
-}
 
 /// Create the ruins token draw pile (shuffled) with empty discard.
 pub fn create_ruins_token_piles(rng: &mut RngState) -> RuinsTokenPiles {
@@ -71,7 +53,9 @@ pub fn create_mana_source(
     let min_basic = dice_count.div_ceil(2); // ceil(dice_count / 2)
 
     // Initial roll
-    let mut colors: Vec<ManaColor> = (0..dice_count).map(|_| roll_die_color(rng)).collect();
+    let mut colors: Vec<ManaColor> = (0..dice_count)
+        .map(|_| crate::mana::roll_die_color(rng))
+        .collect();
 
     // Reroll gold/black until enough basic colors
     loop {
@@ -81,7 +65,7 @@ pub fn create_mana_source(
         }
         for color in colors.iter_mut() {
             if !color.is_basic() {
-                *color = roll_die_color(rng);
+                *color = crate::mana::roll_die_color(rng);
             }
         }
     }
@@ -248,6 +232,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         tiles,
         tile_deck: TileDeck::default(),
         tile_slots: BTreeMap::new(),
+        walls: BTreeSet::new(),
     }
 }
 
@@ -445,6 +430,7 @@ pub fn create_solo_game_with_scenario(
         pending_source_opening_returns: Vec::new(),
 
         dummy_player: Some(dummy),
+        volkare: None,
 
         turn_number: 0,
 
@@ -619,6 +605,7 @@ pub fn create_multiplayer_game(
         pending_source_opening_returns: Vec::new(),
 
         dummy_player: None,
+        volkare: None,
 
         turn_number: 0,
 

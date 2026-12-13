@@ -10,9 +10,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::*;
-use crate::hex::HexCoord;
+use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
-use crate::state::{AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, KeptEnemyToken};
+use crate::state::{
+    AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, KeptEnemyToken,
+    VolkareMovementMode,
+};
 
 // =============================================================================
 // Top-level client state
@@ -51,6 +54,9 @@ pub struct ClientGameState {
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,
     pub total_rounds: u32,
     pub dummy_player: Option<ClientDummyPlayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub volkare: Option<ClientVolkareState>,
     /// Pending cooperative city assault proposal visible to participants and table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -260,6 +266,8 @@ pub struct ClientMapState {
     /// Available tile slot positions (wedge shape ghost outlines), keyed by hex coord string.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tile_slots: std::collections::BTreeMap<String, ClientTileSlot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walls: Vec<HexEdge>,
 }
 
 /// A tile slot position for rendering ghost outlines on the map.
@@ -457,6 +465,23 @@ pub struct ClientDummyPlayer {
     pub deck_count: usize,
     pub discard_count: usize,
     pub tactic_id: Option<TacticId>,
+}
+
+// =============================================================================
+// Volkare
+// =============================================================================
+
+/// Client-visible Volkare state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientVolkareState {
+    pub position: Option<HexCoord>,
+    pub movement_mode: VolkareMovementMode,
+    pub mana_die: ManaColor,
+    pub selected_tactic: Option<TacticId>,
+    pub round_order_token_flipped: bool,
+    pub is_defeated: bool,
 }
 
 #[cfg(test)]

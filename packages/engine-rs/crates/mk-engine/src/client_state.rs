@@ -78,6 +78,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         },
         total_rounds: state.scenario_config.total_rounds,
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
+        volkare: state.volkare.as_ref().map(to_client_volkare),
         pending_cooperative_assault: state
             .pending_cooperative_assault
             .as_ref()
@@ -490,6 +491,8 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                 )
             })
             .collect(),
+
+        walls: map.walls.iter().copied().collect(),
     }
 }
 
@@ -712,6 +715,17 @@ fn to_client_dummy(dummy: &DummyPlayer, tactic_id: &Option<TacticId>) -> ClientD
         deck_count: dummy.deck.len(),
         discard_count: dummy.discard.len(),
         tactic_id: tactic_id.clone(),
+    }
+}
+
+fn to_client_volkare(volkare: &VolkareState) -> ClientVolkareState {
+    ClientVolkareState {
+        position: volkare.position,
+        movement_mode: volkare.movement_mode,
+        mana_die: volkare.mana_die,
+        selected_tactic: volkare.selected_tactic.clone(),
+        round_order_token_flipped: volkare.round_order_token_flipped,
+        is_defeated: volkare.is_defeated,
     }
 }
 

@@ -6,7 +6,7 @@ use mk_data::tactics::{
 };
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
-use mk_types::ids::{CardId, CombatInstanceId, PlayerId};
+use mk_types::ids::{CardId, CombatInstanceId};
 use mk_types::legal_action::TacticDecisionData;
 use mk_types::pending::{
     ActivePending, PendingTacticDecision,
@@ -24,6 +24,14 @@ use super::turn_flow;
 // =============================================================================
 // Action implementations
 // =============================================================================
+
+fn draw_auto_tactic(state: &mut GameState) -> Option<mk_types::ids::TacticId> {
+    if state.available_tactics.is_empty() {
+        return None;
+    }
+    let idx = state.rng.random_index(state.available_tactics.len())?;
+    Some(state.available_tactics.remove(idx))
+}
 
 pub(super) fn apply_select_tactic(
     state: &mut GameState,
@@ -62,14 +70,22 @@ pub(super) fn apply_select_tactic(
     // Auto-select dummy tactic if in solo mode
     if state.dummy_player.is_some()
         && state.scenario_config.dummy_tactic_order == DummyTacticOrder::AfterHumans
-        && !state.available_tactics.is_empty()
     {
-        let idx = state
-            .rng
-            .random_index(state.available_tactics.len())
-            .expect("Available tactics should not be empty");
-        let dummy_tactic = state.available_tactics.remove(idx);
-        state.dummy_player_tactic = Some(dummy_tactic);
+        if let Some(dummy_tactic) = draw_auto_tactic(state) {
+            state.dummy_player_tactic = Some(dummy_tactic);
+        }
+    }
+
+    // Auto-select moving Volkare tactic
+    let should_pick_volkare_tactic = state.volkare.as_ref().is_some_and(|v| {
+        v.movement_mode == VolkareMovementMode::Moving && !v.is_defeated
+    });
+    if should_pick_volkare_tactic {
+        if let Some(volkare_tactic) = draw_auto_tactic(state) {
+            if let Some(ref mut volkare) = state.volkare {
+                volkare.selected_tactic = Some(volkare_tactic);
+            }
+        }
     }
 
     // Post-selection tactic removal (multiplayer)
@@ -96,7 +112,7 @@ pub(super) fn apply_select_tactic(
     state.current_tactic_selector = None;
 
     // Sort turn order by tactic number (lower goes first)
-    // Dummy player uses its auto-selected tactic for sorting
+    // Dummy player and moving Volkare use their auto-selected tactics for sorting.
     state.turn_order.sort_by_key(|pid| {
         if let Some(p) = state.players.iter().find(|p| p.id == *pid) {
             p.selected_tactic
@@ -109,30 +125,27 @@ pub(super) fn apply_select_tactic(
                 .as_ref()
                 .and_then(|t| tactic_turn_order(t.as_str()))
                 .unwrap_or(99)
+        } else if crate::volkare::is_volkare_actor(pid.as_str()) {
+            state
+                .volkare
+                .as_ref()
+                .filter(|v| v.movement_mode == VolkareMovementMode::Moving && !v.is_defeated)
+                .and_then(|v| v.selected_tactic.as_ref())
+                .and_then(|t| tactic_turn_order(t.as_str()))
+                .unwrap_or(99)
         } else {
             99
         }
     });
     state.current_player_index = 0;
 
-    // If dummy is first in turn order, auto-execute their first turn
-    if crate::dummy_player::is_dummy_player(
-        state.turn_order[state.current_player_index as usize].as_str(),
-    ) {
-        if let Some(ref mut dummy) = state.dummy_player {
-            if crate::dummy_player::execute_dummy_turn(dummy).is_none() {
-                state.end_of_round_announced_by =
-                    Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
-                state.players_with_final_turn =
-                    state.players.iter().map(|p| p.id.clone()).collect();
-            }
-        }
-        state.current_player_index =
-            (state.current_player_index + 1) % state.turn_order.len() as u32;
-    }
-
-    // On-pick tactic effects for the final selector
+    // On-pick tactic effects for the final selector before any initial non-player turns.
     apply_tactic_on_pick_effects(state, player_idx, tactic_id);
+
+    // Advance past any leading non-player turns (dummy / moving Volkare).
+    let mut next_turn_idx = state.current_player_index as usize;
+    end_turn::advance_past_non_player_turns(state, &mut next_turn_idx);
+    state.current_player_index = next_turn_idx as u32;
 
     Ok(ApplyResult {
         needs_reenumeration: true,

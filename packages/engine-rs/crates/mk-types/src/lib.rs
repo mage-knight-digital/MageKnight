@@ -20,6 +20,6 @@ pub mod state;
 // Re-export commonly used types at crate root
 pub use enums::*;
 pub use events::GameEvent;
-pub use hex::{HexCoord, HexDirection};
+pub use hex::{HexCoord, HexDirection, HexEdge};
 pub use ids::*;
 pub use rng::RngState;

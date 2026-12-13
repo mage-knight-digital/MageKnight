@@ -10,7 +10,7 @@ use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
 
 use crate::enums::*;
-use crate::hex::HexCoord;
+use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
 use crate::modifier::ActiveModifier;
 use crate::pending::*;
@@ -807,6 +807,8 @@ pub struct MapState {
     pub tiles: Vec<TilePlacement>,
     pub tile_deck: TileDeck,
     pub tile_slots: BTreeMap<String, TileSlot>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub walls: BTreeSet<HexEdge>,
 }
 
 // =============================================================================
@@ -975,6 +977,29 @@ pub struct PrecomputedDummyTurn {
     pub deck_remaining_after: usize,
 }
 
+/// Volkare's actor ID in `turn_order`.
+pub const VOLKARE_ACTOR_ID: &str = "__volkare__";
+
+/// Volkare figure movement mode across Lost Legion scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareMovementMode {
+    Static,
+    Moving,
+}
+
+/// Volkare entity state (Lost Legion antagonist).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareState {
+    pub position: Option<HexCoord>,
+    pub movement_mode: VolkareMovementMode,
+    pub mana_die: ManaColor,
+    pub selected_tactic: Option<TacticId>,
+    pub round_order_token_flipped: bool,
+    pub is_defeated: bool,
+}
+
 /// Dummy player for solo mode.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DummyPlayer {
@@ -1128,6 +1153,10 @@ pub struct GameState {
 
     // Solo mode
     pub dummy_player: Option<DummyPlayer>,
+
+    // Lost Legion antagonist
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volkare: Option<VolkareState>,
 
     /// Monotonically increasing turn counter (incremented each time a real player starts a turn).
     /// Used for solo interactive skill self-return window tracking.
@@ -1315,5 +1344,26 @@ mod tests {
         restored.record_thugs_damage_influence_payment(&p0, &thug);
         assert!(restored.has_paid_thugs_damage_influence(&p0, &thug));
         assert!(!restored.has_paid_thugs_damage_influence(&p1, &thug));
+    }
+
+    #[test]
+    fn map_state_walls_serde_defaults_and_skips_empty() {
+        let empty_map = MapState::default();
+        let mut serialized = serde_json::to_value(&empty_map).unwrap();
+        assert!(
+            serialized.get("walls").is_none(),
+            "empty walls should be omitted from serialized MapState"
+        );
+        let obj = serialized.as_object_mut().unwrap();
+        obj.remove("walls");
+        let restored: MapState = serde_json::from_value(serialized).unwrap();
+        assert!(restored.walls.is_empty());
+
+        let mut walled_map = MapState::default();
+        walled_map.walls.insert(HexEdge::new(HexCoord::new(0, 0), HexCoord::new(1, 0)));
+        let walled_json = serde_json::to_value(&walled_map).unwrap();
+        assert!(walled_json.get("walls").is_some());
+        let restored_walled: MapState = serde_json::from_value(walled_json).unwrap();
+        assert_eq!(restored_walled.walls, walled_map.walls);
     }
 }

@@ -83,6 +83,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             interactive_skill_center: Vec::new(),
             pending_source_opening_returns: Vec::new(),
             dummy_player: None,
+            volkare: None,
             turn_number: 0,
             event_buffer: Vec::new(),
             completed_combat: None,

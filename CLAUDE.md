@@ -270,11 +270,11 @@ In turn_order but NOT in `state.players`. Auto-executes turns.
 ### Borrow Checker Patterns
 When processing effects that read and mutate state: collect from read-only → process draws → apply mutations (3 phases).
 
-### Volkare/Entity Support (Future)
-The Lost Legion expansion adds Volkare, an AI-controlled antagonist. When implementing new features:
-- Avoid hardcoding player index where a generic actor ID could work
-- Keep combat state extensible (initiator/defender tracking may be needed)
-- Don't assume `Player` object exists without considering entity case
+### Volkare/Entity Support (Lost Legion)
+The Lost Legion expansion adds Volkare, a non-player antagonist entity stored in `GameState::volkare: Option<VolkareState>` (with constant actor ID `VOLKARE_ACTOR_ID` in `turn_order` when `VolkareMovementMode::Moving`) and map hex-edge walls in `MapState::walls: BTreeSet<HexEdge>`:
+- Lifecycle, mana die, movement, and turn dispatch live in `mk-engine::volkare` (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`, `roll_volkare_mana_die`, `execute_volkare_move`, `execute_volkare_turn(state: &mut GameState)`)
+- `advance_past_non_player_turns` (`end_turn.rs`) and `apply_select_tactic` (`action_pipeline/tactics.rs`) handle both `DUMMY_PLAYER_ID` and `VOLKARE_ACTOR_ID`
+- Avoid hardcoding player index where a generic actor ID could work, keep combat state extensible (initiator/defender tracking), and don't assume a `PlayerState` exists without checking for `DummyPlayer` or `VolkareState`
 
 ---
 

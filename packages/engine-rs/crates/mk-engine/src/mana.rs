@@ -30,7 +30,7 @@ const ALL_MANA_COLORS_ARRAY: [ManaColor; 6] = [
 ];
 
 /// Roll a single die: pick a random color from 6 options.
-fn roll_die_color(rng: &mut RngState) -> ManaColor {
+pub(crate) fn roll_die_color(rng: &mut RngState) -> ManaColor {
     let value = rng.next_f64();
     let index = (value * 6.0) as usize;
     ALL_MANA_COLORS_ARRAY[index]

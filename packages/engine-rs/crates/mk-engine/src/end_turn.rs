@@ -983,30 +983,45 @@ fn complete_player_end_turn(
     advance_turn(state, player_idx, is_time_bending)
 }
 
-/// Auto-execute any consecutive dummy player turns starting at `*next_turn_idx`.
-fn advance_past_dummy_turns(state: &mut GameState, next_turn_idx: &mut usize) {
+/// Auto-execute any consecutive non-player turns (dummy player or moving Volkare)
+/// starting at `*next_turn_idx`.
+pub(crate) fn advance_past_non_player_turns(state: &mut GameState, next_turn_idx: &mut usize) {
     let turn_order_len = state.turn_order.len();
+    if turn_order_len == 0 {
+        return;
+    }
     let mut safety = 0;
-    while safety < turn_order_len
-        && crate::dummy_player::is_dummy_player(state.turn_order[*next_turn_idx].as_str())
-    {
-        // The Dummy player never takes final turns after the scenario end is
-        // triggered (Solo Conquest: "you have one last turn, the Dummy does not").
-        if !state.scenario_end_triggered {
-            if let Some(ref mut dummy) = state.dummy_player {
-                if crate::dummy_player::execute_dummy_turn(dummy).is_none()
-                    && state.end_of_round_announced_by.is_none()
-                {
-                    // Dummy deck exhausted → announce end of round
-                    state.end_of_round_announced_by =
-                        Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
-                    state.players_with_final_turn =
-                        state.players.iter().map(|p| p.id.clone()).collect();
+    while safety < turn_order_len {
+        let actor_id = state.turn_order[*next_turn_idx].as_str();
+        if crate::dummy_player::is_dummy_player(actor_id) {
+            // The Dummy player never takes final turns after the scenario end is
+            // triggered (Solo Conquest: "you have one last turn, the Dummy does not").
+            if !state.scenario_end_triggered {
+                if let Some(ref mut dummy) = state.dummy_player {
+                    if crate::dummy_player::execute_dummy_turn(dummy).is_none()
+                        && state.end_of_round_announced_by.is_none()
+                    {
+                        // Dummy deck exhausted → announce end of round
+                        state.end_of_round_announced_by =
+                            Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
+                        state.players_with_final_turn =
+                            state.players.iter().map(|p| p.id.clone()).collect();
+                    }
                 }
             }
+            *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
+            safety += 1;
+        } else if crate::volkare::is_volkare_actor(actor_id) {
+            // Volkare neither announces End of Round nor takes turns after a player
+            // announces End of Round or scenario end triggers (#506).
+            if !state.scenario_end_triggered && state.end_of_round_announced_by.is_none() {
+                crate::volkare::execute_volkare_turn(state);
+            }
+            *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
+            safety += 1;
+        } else {
+            break;
         }
-        *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
-        safety += 1;
     }
 }
 
@@ -1111,8 +1126,8 @@ fn advance_turn_with_round_end_candidates(
     let turn_order_len = state.turn_order.len();
     let mut next_turn_idx = (state.current_player_index as usize + 1) % turn_order_len;
 
-    // Auto-execute dummy player turns before checking real players (FAQ S17)
-    advance_past_dummy_turns(state, &mut next_turn_idx);
+    // Auto-execute non-player turns (dummy / moving Volkare) before checking real players (FAQ S17)
+    advance_past_non_player_turns(state, &mut next_turn_idx);
 
     // Auto-skip players with flipped round-order tokens (from cooperative assaults)
     {
@@ -1163,9 +1178,9 @@ fn advance_turn_with_round_end_candidates(
                         return finish_round(state);
                     }
 
-                    // 5. Advance past this player, skip any dummies
+                    // 5. Advance past this player, skip any non-player actors
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-                    advance_past_dummy_turns(state, &mut next_turn_idx);
+                    advance_past_non_player_turns(state, &mut next_turn_idx);
 
                     safety += 1;
                     continue;
@@ -1198,7 +1213,7 @@ fn advance_turn_with_round_end_candidates(
     // Expire interactive skill center placements owned by the next player
     {
         let next_pid = state.players[next_player_idx].id.clone();
-        if state.dummy_player.is_some() {
+        if state.players.len() == 1 {
             crate::skills::skills_interactive::expire_solo_interactive_skills(state, &next_pid);
         } else {
             crate::skills::skills_interactive::expire_interactive_skills_for_player(
@@ -1530,6 +1545,10 @@ pub(crate) fn end_round(state: &mut GameState) {
         }
     }
     state.dummy_player_tactic = None;
+    if let Some(ref mut volkare) = state.volkare {
+        volkare.selected_tactic = None;
+        volkare.round_order_token_flipped = false;
+    }
 
     state.round_phase = RoundPhase::TacticsSelection;
     // Tactic selection order: sort by previous tactic's turn order number (ascending).
@@ -1538,7 +1557,10 @@ pub(crate) fn end_round(state: &mut GameState) {
         .turn_order
         .iter()
         .enumerate()
-        .filter(|(_, pid)| !crate::dummy_player::is_dummy_player(pid.as_str()))
+        .filter(|(_, pid)| {
+            !crate::dummy_player::is_dummy_player(pid.as_str())
+                && !crate::volkare::is_volkare_actor(pid.as_str())
+        })
         .map(|(idx, pid)| {
             let prev_order = previous_tactic_orders
                 .iter()
