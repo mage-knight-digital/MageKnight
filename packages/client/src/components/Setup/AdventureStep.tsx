@@ -27,7 +27,11 @@ import {
 } from "@mage-knight/shared";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
-import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
+import {
+  formatScenarioRounds,
+  type SetupScenarioKey,
+  type SetupScenarioOption,
+} from "./SetupScreen";
 
 export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
   TIME_OF_DAY_DAY,
@@ -131,7 +135,7 @@ export function AdventureStep({
   const customPreviewRounds =
     dayNightSequence?.mode === DAY_NIGHT_MODE_CUSTOM
       ? resolveDayNightSequenceForRounds(
-          scenario.roundCount ?? DEFAULT_PREVIEW_ROUNDS,
+          typeof scenario.rounds === "number" ? scenario.rounds : DEFAULT_PREVIEW_ROUNDS,
           dayNightSequence
         )
       : [];
@@ -152,7 +156,7 @@ export function AdventureStep({
   );
   const facts = [
     { term: "Goal", value: scenario.objective },
-    { term: "Length", value: scenario.rounds },
+    { term: "Length", value: formatScenarioRounds(scenario.rounds) },
     { term: "Time", value: scenario.tableLength },
   ];
 

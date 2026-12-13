@@ -127,11 +127,17 @@ export interface SetupScenarioOption {
   readonly launchVariants?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
   readonly minPlayers: number;
   readonly maxPlayers: number;
-  readonly rounds: string;
-  /** Numeric round count for full scenarios (omitted for open/training drills). */
-  readonly roundCount?: number;
+  /** Numeric round count for timed scenarios, or descriptive length label for drills. */
+  readonly rounds: number | string;
   readonly tableLength: string;
   readonly objective: string;
+}
+
+/** Display label for a scenario's length fact (e.g. `6` → `"6 rounds"`). */
+export function formatScenarioRounds(rounds: number | string): string {
+  return typeof rounds === "number"
+    ? `${rounds} ${rounds === 1 ? "round" : "rounds"}`
+    : rounds;
 }
 
 /**
@@ -149,8 +155,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     launchConfig: { scenarioId: SCENARIO_FIRST_RECONNAISSANCE },
     minPlayers: 1,
     maxPlayers: 1,
-    rounds: "4 rounds",
-    roundCount: 4,
+    rounds: 4,
     tableLength: "About 45 minutes",
     objective: "Reveal a city",
   },
@@ -164,8 +169,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     launchConfig: { scenarioId: SCENARIO_SOLO_CONQUEST },
     minPlayers: 1,
     maxPlayers: 1,
-    rounds: "6 rounds",
-    roundCount: 6,
+    rounds: 6,
     tableLength: "About 2 hours",
     objective: "Conquer every city",
   },
@@ -183,8 +187,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     },
     minPlayers: 2,
     maxPlayers: 4,
-    rounds: "6 rounds",
-    roundCount: 6,
+    rounds: 6,
     tableLength: "2 to 3 hours",
     objective: "Conquer every city",
   },
@@ -202,8 +205,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     },
     minPlayers: 2,
     maxPlayers: 4,
-    rounds: "4 rounds",
-    roundCount: 4,
+    rounds: 4,
     tableLength: "60 to 90 minutes",
     objective: "First to conquer",
   },
@@ -221,8 +223,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     },
     minPlayers: 2,
     maxPlayers: 4,
-    rounds: "4 rounds",
-    roundCount: 4,
+    rounds: 4,
     tableLength: "60 to 90 minutes",
     objective: "Liberate every mine",
   },

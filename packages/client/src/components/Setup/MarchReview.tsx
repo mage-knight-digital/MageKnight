@@ -14,7 +14,7 @@ import {
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
-import type { SetupScenarioOption } from "./SetupScreen";
+import { formatScenarioRounds, type SetupScenarioOption } from "./SetupScreen";
 import { seatName } from "./seats";
 
 interface MarchReviewProps {
@@ -51,7 +51,7 @@ export function MarchReview({
           </div>
           <div>
             <dt>Length</dt>
-            <dd>{scenario.rounds}</dd>
+            <dd>{formatScenarioRounds(scenario.rounds)}</dd>
           </div>
           {enabledExpansions.length > 0 && (
             <div>

@@ -292,7 +292,6 @@ pub(crate) fn create_session_from_new_game(params: NewGameParams) -> Result<Game
     let seed = resolve_seed(params.seed);
     let enabled_expansions = params.enabled_expansions.unwrap_or_default();
     let day_night_sequence = params.day_night_sequence.unwrap_or_default();
-    day_night_sequence.validate().map_err(str::to_string)?;
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {

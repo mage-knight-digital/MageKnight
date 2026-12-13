@@ -1291,13 +1291,29 @@ mod tests {
             );
         }
 
-        // Legacy ScenarioConfig JSON fixtures without `day_night_sequence` must deserialize as Standard.
-        let mut value = serde_json::to_value(solo_conquest()).unwrap();
-        value
-            .as_object_mut()
-            .unwrap()
-            .remove("day_night_sequence");
-        let parsed: ScenarioConfig = serde_json::from_value(value).unwrap();
-        assert_eq!(parsed.day_night_sequence, DayNightSequence::Standard);
+        // Standard day_night_sequence is omitted on serialization, and legacy JSON without
+        // `day_night_sequence` deserializes as Standard.
+        let standard_value = serde_json::to_value(solo_conquest()).unwrap();
+        assert!(
+            standard_value.get("day_night_sequence").is_none(),
+            "Standard day_night_sequence must be omitted from serialized ScenarioConfig JSON"
+        );
+        let parsed_standard: ScenarioConfig = serde_json::from_value(standard_value).unwrap();
+        assert_eq!(parsed_standard.day_night_sequence, DayNightSequence::Standard);
+
+        // Non-standard sequence is serialized; stripping it simulates a legacy fixture.
+        let mut custom_config = solo_conquest();
+        custom_config.day_night_sequence = DayNightSequence::AllNight;
+        let mut custom_value = serde_json::to_value(custom_config).unwrap();
+        assert!(
+            custom_value
+                .as_object_mut()
+                .unwrap()
+                .remove("day_night_sequence")
+                .is_some(),
+            "non-standard day_night_sequence must be serialized"
+        );
+        let parsed_legacy: ScenarioConfig = serde_json::from_value(custom_value).unwrap();
+        assert_eq!(parsed_legacy.day_night_sequence, DayNightSequence::Standard);
     }
 }

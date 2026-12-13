@@ -166,37 +166,37 @@ describe("hotseat setup", () => {
     const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
     const drillLaunch = getSetupScenarioLaunchConfig("recon_explore", 1)!;
 
-    expect(
-      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], {
-        mode: DAY_NIGHT_MODE_STANDARD,
-      })?.dayNightSequence
-    ).toBeUndefined();
+    const standardConfig = createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], {
+      mode: DAY_NIGHT_MODE_STANDARD,
+    });
+    expect(standardConfig).not.toBeNull();
+    expect(standardConfig!.dayNightSequence).toBeUndefined();
 
-    expect(
-      createGameConfigForSetup(1, [HERO_ARYTHEA], drillLaunch, [], {
-        mode: DAY_NIGHT_MODE_ALL_NIGHT,
-      })?.dayNightSequence
-    ).toBeUndefined();
+    const drillConfig = createGameConfigForSetup(1, [HERO_ARYTHEA], drillLaunch, [], {
+      mode: DAY_NIGHT_MODE_ALL_NIGHT,
+    });
+    expect(drillConfig).not.toBeNull();
+    expect(drillConfig!.dayNightSequence).toBeUndefined();
 
-    expect(
-      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], {
-        mode: DAY_NIGHT_MODE_ALL_DAY,
-      })?.dayNightSequence
-    ).toEqual({ mode: DAY_NIGHT_MODE_ALL_DAY });
+    const allDayConfig = createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], {
+      mode: DAY_NIGHT_MODE_ALL_DAY,
+    });
+    expect(allDayConfig).not.toBeNull();
+    expect(allDayConfig!.dayNightSequence).toEqual({ mode: DAY_NIGHT_MODE_ALL_DAY });
 
     const custom = {
       mode: DAY_NIGHT_MODE_CUSTOM,
       pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
     } as const;
-    expect(
-      createGameConfigForSetup(
-        2,
-        [HERO_ARYTHEA, HERO_TOVAK],
-        { scenarioId: SCENARIO_FULL_CONQUEST_2P },
-        [],
-        custom
-      )?.dayNightSequence
-    ).toEqual(custom);
+    const customConfig = createGameConfigForSetup(
+      2,
+      [HERO_ARYTHEA, HERO_TOVAK],
+      { scenarioId: SCENARIO_FULL_CONQUEST_2P },
+      [],
+      custom
+    );
+    expect(customConfig).not.toBeNull();
+    expect(customConfig!.dayNightSequence).toEqual(custom);
   });
 });
 

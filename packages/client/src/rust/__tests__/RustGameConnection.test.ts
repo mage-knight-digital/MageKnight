@@ -83,6 +83,7 @@ import { createMinimalState } from "../../../__tests__/helpers/clientStateFixtur
 import {
   PROTOCOL_VERSION,
   SERVER_MSG_HELLO,
+  SERVER_MSG_LOBBY_UPDATE,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
   SESSION_MODE_LOCAL,
@@ -173,8 +174,8 @@ function openConnection(
     onStatusChange: mock(() => {}),
     onLocalSessionCreated: mock(() => {}),
     onLocalSessionLost: mock(() => {}),
-    onSessionJoined: mock(() => {}),
-    onLobbyUpdate: mock(() => {}),
+    onSessionJoined: mock<NonNullable<RustGameConnectionOptions["onSessionJoined"]>>(),
+    onLobbyUpdate: mock<NonNullable<RustGameConnectionOptions["onLobbyUpdate"]>>(),
     onGameStarted: mock(() => {}),
     onTerminalClose: mock(() => {}),
   };
@@ -465,6 +466,70 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     );
     expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(1);
     expect(conn.options.onError).toHaveBeenCalledTimes(1);
+
+    // 6. decodeServerMessage validates dayNightSequence inside session_joined and lobby_update frames.
+    const customLobbySequence: DayNightSequence = {
+      mode: DAY_NIGHT_MODE_CUSTOM,
+      pattern: [TIME_OF_DAY_NIGHT, TIME_OF_DAY_DAY],
+    };
+    const baseLobby = {
+      gameId: "LOB123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_SESSION_JOINED,
+        gameId: "LOB123",
+        playerId: "player_0",
+        sessionToken: "tok_0",
+        lobby: { ...baseLobby, dayNightSequence: customLobbySequence },
+      })
+    );
+    expect(conn.options.onSessionJoined).toHaveBeenCalledTimes(1);
+    expect(conn.options.onSessionJoined.mock.calls[0]?.[3].dayNightSequence).toEqual(
+      customLobbySequence
+    );
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, dayNightSequence: customLobbySequence },
+      })
+    );
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onLobbyUpdate.mock.calls[0]?.[0].dayNightSequence).toEqual(
+      customLobbySequence
+    );
+
+    // Malformed lobby dayNightSequence (empty custom pattern) triggers onError without invoking callbacks.
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, dayNightSequence: { mode: DAY_NIGHT_MODE_CUSTOM, pattern: [] } },
+      })
+    );
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onError).toHaveBeenCalledTimes(2);
+
+    // Malformed session_joined dayNightSequence (invalid slot value) triggers onError without invoking callbacks.
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_SESSION_JOINED,
+        gameId: "LOB123",
+        playerId: "player_0",
+        sessionToken: "tok_0",
+        lobby: { ...baseLobby, dayNightSequence: { mode: DAY_NIGHT_MODE_CUSTOM, pattern: ["dusk"] } },
+      })
+    );
+    expect(conn.options.onSessionJoined).toHaveBeenCalledTimes(1);
+    expect(conn.options.onError).toHaveBeenCalledTimes(3);
   } finally {
     conn.connection.disconnect();
   }
