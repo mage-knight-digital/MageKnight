@@ -1,0 +1,95 @@
+/* In the hand's place between the corner plates. Over the combat canvas (150). */
+.unit-row {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  z-index: 158;
+  display: flex;
+  align-items: flex-end;
+  margin: 0;
+  padding: 0 0 0.6rem;
+  list-style: none;
+  transform: translateX(-50%);
+}
+.unit-row--focus { bottom: 24vh; }
+
+.unit-row > li { position: relative; }
+.unit-row__place--raised { z-index: 1; }
+
+.unit-row__unit {
+  display: block;
+  position: relative;
+  padding: 0;
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  border: 0;
+  border-radius: 8px;
+  box-shadow: var(--elev-2);
+  cursor: default;
+  transform-origin: 50% 100%;
+  transition: transform var(--dur-fast) var(--ease-out-expo), box-shadow var(--dur-fast);
+}
+
+/* The same light rim as a playable card in the hand. */
+.unit-row__unit--ready { box-shadow: 0 0 0 2px var(--text-primary), var(--elev-2); cursor: pointer; }
+
+/* Raised far enough to read, like a card of the hand. */
+.unit-row__unit:hover,
+.unit-row__unit:focus-visible { transform: scale(var(--raise-by)); }
+.unit-row__unit--open,
+.unit-row__unit--open:hover { box-shadow: 0 0 0 3px var(--accent), var(--elev-3); transform: none; }
+.unit-row__unit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.unit-row__unit--out { filter: saturate(0.55) brightness(0.72); }
+.unit-row__unit--out:hover,
+.unit-row__unit--out:focus-visible { filter: none; }
+
+.unit-row__condition {
+  position: absolute;
+  top: 46%;
+  right: 0;
+  left: 0;
+  padding: 0.15rem 0.3rem 0.25rem;
+  font-size: 0.95rem;
+  line-height: 1.15;
+  text-align: center;
+  background: var(--table-deep);
+}
+
+.unit-row__empty {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0.6rem;
+  font-size: 1rem;
+  line-height: 1.25;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--text-muted);
+  background: rgb(16 22 36 / 0.35);
+  border: 2px solid var(--border-default);
+  border-radius: 8px;
+}
+
+.unit-ability-menu {
+  position: absolute;
+  bottom: calc(100% + 0.8rem);
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+}
+.unit-ability-menu--viewport {
+  position: fixed;
+  top: 50%;
+  bottom: auto;
+  left: 50%;
+  z-index: 260;
+  transform: translate(-50%, -50%);
+}
+.unit-ability-menu .choice-plates {
+  max-height: var(--unit-menu-max-height, 80vh);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unit-row__unit { transition: none; }
+}

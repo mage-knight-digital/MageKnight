@@ -1,0 +1,14 @@
+/* Over the board, the combat canvas (150) and the corner plates (160). */
+.table-question {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  background: rgb(16 22 36 / 0.28);
+}
+
+/* It only holds the keyboard until an answer takes it. */
+.table-question:focus { outline: none; }
+.table-question--spread { background: var(--scrim-overlay); }

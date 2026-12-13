@@ -8,7 +8,15 @@
 
 import { useContext } from "react";
 import { CardInteractionContext } from "./CardInteractionContext";
-import type { CardInteractionState, CardInteractionAction } from "./types";
+import {
+  CARD_INTERACTION_STATE_ACTION_SELECT,
+  CARD_INTERACTION_STATE_COMPLETING,
+  CARD_INTERACTION_STATE_EFFECT_CHOICE,
+  CARD_INTERACTION_STATE_IDLE,
+  CARD_INTERACTION_STATE_MANA_SELECT,
+  type CardInteractionAction,
+  type CardInteractionState,
+} from "./types";
 
 interface UseCardInteractionResult {
   /** Current state of the card interaction state machine */
@@ -47,11 +55,11 @@ export function useCardInteraction(): UseCardInteractionResult {
   return {
     state,
     dispatch,
-    isMenuOpen: state.type !== "idle",
-    isActionSelect: state.type === "action-select",
-    isManaSelect: state.type === "mana-select",
-    isEffectChoice: state.type === "effect-choice",
-    isCompleting: state.type === "completing",
+    isMenuOpen: state.type !== CARD_INTERACTION_STATE_IDLE,
+    isActionSelect: state.type === CARD_INTERACTION_STATE_ACTION_SELECT,
+    isManaSelect: state.type === CARD_INTERACTION_STATE_MANA_SELECT,
+    isEffectChoice: state.type === CARD_INTERACTION_STATE_EFFECT_CHOICE,
+    isCompleting: state.type === CARD_INTERACTION_STATE_COMPLETING,
   };
 }
 
@@ -71,10 +79,10 @@ export function useCardInteractionOptional(): UseCardInteractionResult | null {
   return {
     state,
     dispatch,
-    isMenuOpen: state.type !== "idle",
-    isActionSelect: state.type === "action-select",
-    isManaSelect: state.type === "mana-select",
-    isEffectChoice: state.type === "effect-choice",
-    isCompleting: state.type === "completing",
+    isMenuOpen: state.type !== CARD_INTERACTION_STATE_IDLE,
+    isActionSelect: state.type === CARD_INTERACTION_STATE_ACTION_SELECT,
+    isManaSelect: state.type === CARD_INTERACTION_STATE_MANA_SELECT,
+    isEffectChoice: state.type === CARD_INTERACTION_STATE_EFFECT_CHOICE,
+    isCompleting: state.type === CARD_INTERACTION_STATE_COMPLETING,
   };
 }

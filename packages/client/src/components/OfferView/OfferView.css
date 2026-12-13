@@ -1,0 +1,52 @@
+/* Over the map and the fight, under the plates at the corners of the table. */
+.offer-view {
+  position: fixed;
+  inset: 0;
+  z-index: 155;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: max(5.5rem, 10vh);
+  background: var(--scrim-overlay);
+}
+
+.offer-view__away {
+  position: absolute;
+  inset: 0;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+
+.offer-view__tabs,
+.offer-view__note,
+.offer-view__row { position: relative; }
+
+.offer-view__tabs { display: flex; gap: 2rem; }
+
+.offer-view__tab {
+  padding: 0 0.2rem 0.15rem;
+  font-family: var(--font-title);
+  font-size: 1.75rem;
+  line-height: 1.2;
+  color: var(--text-faint);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.offer-view__tab:hover { color: var(--text-primary); }
+.offer-view__tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--text-primary); }
+.offer-view__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+.offer-view__note {
+  margin: 0.6rem 1rem 1.5rem;
+  font-size: 1.05rem;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--text-secondary);
+}
+
+/* Clicks between the cards go back to the map. */
+.offer-view__row { pointer-events: none; }
+.offer-view__row .piece { pointer-events: auto; }

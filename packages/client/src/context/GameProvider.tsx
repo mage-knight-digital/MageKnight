@@ -587,7 +587,7 @@ export function GameProvider(props: GameProviderProps) {
     rustConnectionRef.current?.sendSelectHero(heroId);
   }, []);
 
-  const sendAction = useCallback((action: GameAction, actionEpoch?: number) => {
+  const sendAction = useCallback((action: GameAction, actionEpoch?: number): boolean => {
     const decision = evaluateActionDispatch({
       actionEpoch,
       currentEpoch: epochRef.current,
@@ -596,7 +596,7 @@ export function GameProvider(props: GameProviderProps) {
       isSessionReady: isSessionReadyRef.current,
     });
     if (!decision.allowed) {
-      return;
+      return false;
     }
 
     if (isActionLogEnabledRef.current) {
@@ -613,8 +613,10 @@ export function GameProvider(props: GameProviderProps) {
       inFlightEpochRef.current = decision.targetEpoch;
       if (!rustConnectionRef.current.sendAction(action, decision.targetEpoch)) {
         inFlightEpochRef.current = null;
+        return false;
       }
     }
+    return true;
   }, []);
 
   const clearActionLog = useCallback(() => {
@@ -845,7 +847,6 @@ export function GameProvider(props: GameProviderProps) {
       {children}
       {pendingHotseatUpdate && pendingHotseatPlayerId && (
         <HotseatPassScreen
-          playerId={pendingHotseatPlayerId}
           hero={pendingPlayer?.hero}
           onContinue={handleHotseatContinue}
         />

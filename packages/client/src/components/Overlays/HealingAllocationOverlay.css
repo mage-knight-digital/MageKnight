@@ -1,299 +1,72 @@
-/* ============================================
-   Healing Allocation Overlay
-   ============================================ */
-
-.healing-allocation {
-  width: min(560px, 92vw);
-  max-height: 85vh;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
+.healing {
+  width: min(32rem, 92vw);
+  padding: 1.1rem 1.2rem 1.2rem;
   color: var(--text-primary);
+  background: var(--table-ground);
+  border: 1px solid var(--table-line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-3);
 }
 
-.healing-allocation__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-}
+.healing__title { font-family: var(--font-title); font-size: 1.6rem; font-weight: 400; line-height: 1.15; }
+.healing__budget { margin-top: 0.3rem; font-size: 1.05rem; line-height: 1.35; color: var(--text-secondary); }
 
-.healing-allocation__title {
-  margin: 0;
-  font-size: 1.4rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.healing-allocation__subtitle {
-  margin: 0.25rem 0 0;
-  font-size: 0.9rem;
-  color: var(--text-muted);
-}
-
-.healing-allocation__close {
-  background: transparent;
-  border: 1px solid var(--border-on-raised);
-  border-radius: 6px;
-  color: var(--text-muted);
-  width: 32px;
-  height: 32px;
-  font-size: 1.25rem;
-  line-height: 1;
-  cursor: pointer;
+.healing__rows {
   display: grid;
-  place-items: center;
-  transition: border-color 0.15s, color 0.15s;
-}
-
-.healing-allocation__close:hover:not(:disabled) {
-  border-color: var(--text-primary);
-  color: var(--text-primary);
-}
-
-.healing-allocation__budget {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
-  background: var(--surface-canvas);
-  border: 1px solid var(--border-on-raised);
-  border-radius: 8px;
-}
-
-.healing-allocation__stat {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.healing-allocation__stat-label {
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-faint);
-}
-
-.healing-allocation__stat-value {
-  font-size: 1.15rem;
-  font-weight: 700;
-}
-
-.healing-allocation__stat-value--heal {
-  color: #48c048;
-}
-
-.healing-allocation__stat-value--influence {
-  color: var(--stat-influence, #3498db);
-}
-
-.healing-allocation__stat-detail {
-  font-size: 0.78rem;
-  color: var(--text-muted);
-}
-
-.healing-allocation__targets {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  overflow-y: auto;
-  max-height: 45vh;
-  padding-right: 0.25rem;
-}
-
-.healing-allocation__section {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.healing-allocation__section-title {
-  margin: 0;
-  font-size: 0.8rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-faint);
-}
-
-.healing-allocation__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.75rem 0.9rem;
-  background: var(--surface-canvas);
-  border: 1px solid var(--border-on-raised);
-  border-radius: 8px;
-  transition: border-color 0.15s, background-color 0.15s;
-}
-
-.healing-allocation__row--active {
-  border-color: #48c048;
-  background: var(--surface-hover-lift);
-}
-
-.healing-allocation__target-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.healing-allocation__target-name {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 0.4rem;
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--text-primary);
+  max-height: 50vh;
+  margin: 0.9rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
 }
 
-.healing-allocation__target-meta {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-
-.healing-allocation__badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.1rem 0.45rem;
-  border-radius: 4px;
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.healing-allocation__badge--level {
-  background: rgba(232, 196, 118, 0.16);
-  color: #e8c476;
-}
-
-.healing-allocation__badge--wound {
-  background: rgba(231, 76, 60, 0.2);
-  color: #f1948a;
-}
-
-.healing-allocation__badge--poison {
-  background: rgba(102, 187, 106, 0.22);
-  color: #81c784;
-  border: 1px solid rgba(102, 187, 106, 0.4);
-}
-
-.healing-allocation__badge--spent {
-  background: rgba(149, 165, 166, 0.18);
-  color: var(--text-muted);
-}
-
-.healing-allocation__controls {
+.healing__row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  flex-shrink: 0;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem 0.5rem 0.9rem;
+  background: var(--table-deep);
+  border-radius: var(--radius-sm);
 }
+.healing__row--picked { background: var(--table-lit); }
 
-.healing-allocation__step-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  border: 1px solid var(--border-on-raised);
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  font-size: 1.1rem;
-  font-weight: 700;
+.healing__name { flex: 1; font-size: 1.1rem; line-height: 1.25; }
+.healing__name small { display: block; font-size: 0.95rem; color: var(--text-muted); }
+
+.healing__count { min-width: 1.8rem; font-size: 1.4rem; font-weight: 600; text-align: center; }
+
+.healing__step {
+  width: 2.6rem;
+  height: 2.9rem;
+  font-family: var(--font-ui);
+  font-size: 1.5rem;
   line-height: 1;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition: border-color 0.15s, background-color 0.15s;
-}
-
-.healing-allocation__step-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--surface-hover-lift);
-}
-
-.healing-allocation__step-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.healing-allocation__count {
-  min-width: 1.75rem;
-  text-align: center;
-  font-size: 1rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.healing-allocation__empty {
-  margin: 0.5rem 0;
-  text-align: center;
-  color: var(--text-muted);
-}
-
-.healing-allocation__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border-on-raised);
-}
-
-.healing-allocation__summary-text {
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
-
-.healing-allocation__buttons {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.healing-allocation__btn {
-  border-radius: 6px;
-  padding: 0.5rem 1rem;
-  font-size: 0.88rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.healing-allocation__btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.healing-allocation__btn--ghost {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-muted);
-}
-
-.healing-allocation__btn--ghost:hover:not(:disabled) {
   color: var(--text-primary);
+  background: var(--table-line);
+  border: 0;
+  clip-path: var(--hex-clip);
+  cursor: pointer;
 }
+.healing__step:enabled:hover { color: var(--accent-ink); background: var(--accent); }
+.healing__step:disabled { color: var(--text-faint); background: var(--table-ground); cursor: default; }
+/* An outline would be cut off by the hexagon. */
+.healing__step:focus-visible { outline: none; color: var(--accent-ink); background: #fffdf0; }
 
-.healing-allocation__btn--secondary {
-  background: transparent;
-  border: 1px solid var(--border-on-raised);
+.healing__buttons { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1rem; }
+
+.healing__button {
+  min-height: 2.9rem;
+  padding: 0.4rem 1.3rem;
+  font-family: var(--font-ui);
+  font-size: 1.1rem;
   color: var(--text-primary);
+  background: var(--table-lit);
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
 }
-
-.healing-allocation__btn--secondary:hover:not(:disabled) {
-  border-color: var(--text-primary);
-}
-
-.healing-allocation__btn--confirm {
-  background: #3ca03c;
-  border: 1px solid #48c048;
-  color: #ffffff;
-}
-
-.healing-allocation__btn--confirm:hover:not(:disabled) {
-  background: #48c048;
-}
+.healing__button:enabled:hover { filter: brightness(1.12); }
+.healing__button:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.healing__button--confirm { font-weight: 600; color: var(--accent-ink); background: var(--accent); }
+.healing__button--confirm:disabled { color: var(--text-faint); background: var(--table-deep); cursor: default; }

@@ -9,7 +9,9 @@ import {
   MANA_GREEN,
   MANA_RED,
   MANA_WHITE,
+  TIME_OF_DAY_NIGHT,
   type ManaColor,
+  type TimeOfDay,
 } from "@mage-knight/shared";
 
 /** Default web path for static game assets (served as `/assets` in dev and production). */
@@ -121,4 +123,8 @@ export function getManaIconUrl(color: ManaColor, variant: ManaIconVariant = "fla
 export function getHeroTokenUrl(heroId: string): string {
   // Octagonal agon portrait tokens used on the board and setup splash (not circular chips).
   return assetUrl(`heroes/${heroId}_card.png`);
+}
+
+export function getBoardImageUrl(timeOfDay: TimeOfDay): string {
+  return assetUrl(timeOfDay === TIME_OF_DAY_NIGHT ? "heroes/night_board.png" : "heroes/day_board.png");
 }

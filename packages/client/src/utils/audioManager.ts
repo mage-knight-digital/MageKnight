@@ -90,7 +90,7 @@ function getAudio(src: string): HTMLAudioElement {
  * Play a sound effect by event name
  */
 export function playSound(event: SoundEvent): void {
-  if (isMuted) return;
+  if (isMuted || typeof Audio === "undefined") return;
 
   const assignment = currentAssignments[event];
   if (!assignment || assignment.soundIds.length === 0) return;
@@ -115,7 +115,7 @@ export function playSound(event: SoundEvent): void {
  * Play a specific sound by ID (for preview in debug panel)
  */
 export function playSoundById(soundId: SoundId, volume: number = 0.5): void {
-  if (isMuted) return;
+  if (isMuted || typeof Audio === "undefined") return;
 
   const src = getSoundSrc(soundId);
   if (!src) return;

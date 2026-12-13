@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { HERO_NAMES } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useGameIntro, UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
 import { PlayerEntry } from "./PlayerEntry";
@@ -53,8 +54,8 @@ export function PlayerListPanel() {
     .filter((p): p is NonNullable<typeof p> => p != null);
 
   const currentPlayerId = state.currentPlayerId;
-  const isMyTurn = currentPlayerId === myPlayerId;
-  const currentPlayer = playerList.find(p => p.id === currentPlayerId);
+  const currentPlayer = playerList.find((entry) => entry.id === currentPlayerId);
+  const currentName = currentPlayer ? HERO_NAMES[currentPlayer.hero] ?? currentPlayer.hero : "the next player";
 
   const className = [
     "player-list-panel",
@@ -63,19 +64,16 @@ export function PlayerListPanel() {
 
   return (
     <div className={className}>
-      {/* Turn indicator */}
-      <div className="player-list-panel__indicator" role="status" aria-live="polite">
-        {isMyTurn ? "YOUR TURN" : `Waiting for ${currentPlayer?.hero ?? "player"}...`}
-      </div>
-
-      {/* Player entries in turn order */}
+      <p className="player-list-panel__turn" role="status" aria-live="polite">
+        {currentPlayerId === myPlayerId ? "It is your turn" : `${currentName} is playing`}
+      </p>
       <div className="player-list-panel__entries" role="list" aria-label="Players in turn order">
-        {playerList.map(player => (
+        {playerList.map((entry) => (
           <PlayerEntry
-            key={player.id}
-            player={player}
-            isActive={player.id === currentPlayerId}
-            isLocalPlayer={player.id === myPlayerId}
+            key={entry.id}
+            player={entry}
+            isActive={entry.id === currentPlayerId}
+            isLocalPlayer={entry.id === myPlayerId}
           />
         ))}
       </div>

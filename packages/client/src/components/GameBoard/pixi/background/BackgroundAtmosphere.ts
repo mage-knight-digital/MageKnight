@@ -34,15 +34,15 @@ interface ColorPalette {
 }
 
 const DAY_PALETTE: ColorPalette = {
-  center: 0x3d3528,    // Warm brown center
-  edge: 0x1a1610,      // Dark brown edges
-  dust: [0xd4a574, 0xc9a86c, 0xa89070, 0x8b7355, 0xf0d9b5],
+  center: 0x4a5d7c,    // Day board storm cloud, lit
+  edge: 0x243049,      // --table-ground
+  dust: [0xf6f4d6, 0xdcdcc4, 0xb8c2cc, 0x94a2b8, 0xf0e0a8],
 };
 
 const NIGHT_PALETTE: ColorPalette = {
-  center: 0x1a1d2e,    // Deep blue-purple center
-  edge: 0x0a0a12,      // Near black edges
-  dust: [0x6b7b9c, 0x5a6a8a, 0x8090b0, 0x4a5a7a, 0x9aaaca],
+  center: 0x2d3966,    // Night board sky, lit
+  edge: 0x131a36,      // Night --table-deep
+  dust: [0x8f9ccc, 0x7683b4, 0xa9b8e8, 0x5e6ba0, 0xc6d0f2],
 };
 
 /** Configuration for the atmosphere */

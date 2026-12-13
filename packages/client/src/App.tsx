@@ -1,7 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { GameProvider, type OnlineSessionParams } from "./context/GameProvider";
 import { ReplayProvider, type ArtifactData } from "./context/ReplayProvider";
-import { CardMenuPositionProvider } from "./context/CardMenuPositionContext";
 import { CardInteractionProvider } from "./components/CardInteraction";
 import { GameIntroProvider } from "./contexts/GameIntroContext";
 import { AnimationDispatcherProvider } from "./contexts/AnimationDispatcherContext";
@@ -112,12 +111,10 @@ function GameShell({ onReturnToMenu }: { readonly onReturnToMenu?: () => void })
             <OverlayProvider>
               <DebugDisplayProvider>
                 <PixiAppProvider>
-                  <CardMenuPositionProvider>
-                    <CardInteractionProvider>
-                      <GameView onReturnToMenu={onReturnToMenu} />
-                      <DebugPanel />
-                    </CardInteractionProvider>
-                  </CardMenuPositionProvider>
+                  <CardInteractionProvider>
+                    <GameView onReturnToMenu={onReturnToMenu} />
+                    <DebugPanel />
+                  </CardInteractionProvider>
                 </PixiAppProvider>
               </DebugDisplayProvider>
             </OverlayProvider>

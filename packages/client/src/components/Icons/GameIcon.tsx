@@ -14,6 +14,14 @@
  */
 
 import { assetUrl } from "../../assets/assetPaths";
+import {
+  TableGlyph,
+  TABLE_GLYPH_ATTACK,
+  TABLE_GLYPH_BLOCK,
+  TABLE_GLYPH_HEAL,
+  TABLE_GLYPH_INFLUENCE,
+  type TableGlyphName,
+} from "../TableGlyph";
 import "./GameIcon.css";
 
 export type GameIconType =
@@ -48,15 +56,19 @@ export type GameIconType =
 
 const icon = (file: string): string => assetUrl(`icons/${file}`);
 
-const ICON_PATHS: Record<GameIconType, string> = {
-  attack: icon("attack.png"),
+const GLYPH_TYPES: Partial<Record<GameIconType, TableGlyphName>> = {
+  attack: TABLE_GLYPH_ATTACK,
+  block: TABLE_GLYPH_BLOCK,
+  heal: TABLE_GLYPH_HEAL,
+  influence: TABLE_GLYPH_INFLUENCE,
+  vampiric: TABLE_GLYPH_HEAL, // TODO: Add dedicated vampiric icon
+};
+
+const ICON_PATHS: Partial<Record<GameIconType, string>> = {
   combat: icon("combat.png"),
-  block: icon("block.png"),
   fortified: icon("fortified.png"),
   fame: icon("fame.png"),
-  heal: icon("heal.png"),
   spell: icon("spell.png"),
-  influence: icon("influence.png"),
   end_turn: icon("end_turn.png"),
   // Enemy abilities
   swift: icon("swift.png"),
@@ -66,7 +78,6 @@ const ICON_PATHS: Record<GameIconType, string> = {
   summon: icon("summon.png"),
   cumbersome: icon("cumbersome.png"),
   unfortified: icon("unfortified.png"),
-  vampiric: icon("heal.png"), // TODO: Add dedicated vampiric icon
   armor: icon("armor.png"),
   arcane_immune: icon("arcane_immune.png"),
   // Attack elements
@@ -94,15 +105,28 @@ export interface GameIconProps {
 }
 
 export function GameIcon({ type, size = "md", className, title }: GameIconProps) {
+  // If size is a number, use pixels; otherwise use CSS class for responsive sizing
+  const isPixelSize = typeof size === "number";
+  const sizeClass = isPixelSize ? "" : `game-icon--size-${size}`;
+
+  const glyph = GLYPH_TYPES[type];
+  if (glyph) {
+    return (
+      <span
+        className={`game-icon game-icon--${type} ${sizeClass} ${className ?? ""}`}
+        style={isPixelSize ? { width: size, height: size } : undefined}
+        title={title ?? type}
+      >
+        <TableGlyph name={glyph} />
+      </span>
+    );
+  }
+
   const path = ICON_PATHS[type];
 
   if (!path) {
     return <span className={`game-icon game-icon--fallback ${className ?? ""}`}>?</span>;
   }
-
-  // If size is a number, use pixels; otherwise use CSS class for responsive sizing
-  const isPixelSize = typeof size === "number";
-  const sizeClass = isPixelSize ? "" : `game-icon--size-${size}`;
 
   const style: React.CSSProperties = {
     ...(isPixelSize ? { width: size, height: size } : {}),

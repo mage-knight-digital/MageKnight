@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import {
   assetUrl,
   getAssetsBaseUrl,
+  getBoardImageUrl,
   setAssetsBaseUrlForSession,
 } from "../src/assets/assetPaths";
 
@@ -36,5 +38,15 @@ describe("assetUrl", () => {
     setAssetsBaseUrlForSession(null);
 
     expect(assetUrl("icons/attack.png")).toBe("/assets/icons/attack.png");
+  });
+
+  it("resolves day and night board URLs under the active asset base", () => {
+    expect(getBoardImageUrl(TIME_OF_DAY_DAY)).toBe("/assets/heroes/day_board.png");
+    expect(getBoardImageUrl(TIME_OF_DAY_NIGHT)).toBe("/assets/heroes/night_board.png");
+
+    setAssetsBaseUrlForSession("https://cdn.example.com/assets");
+    expect(getBoardImageUrl(TIME_OF_DAY_NIGHT)).toBe(
+      "https://cdn.example.com/assets/heroes/night_board.png"
+    );
   });
 });

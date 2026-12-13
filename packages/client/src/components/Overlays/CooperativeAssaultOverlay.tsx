@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   HERO_NAMES,
   hexKey,
@@ -19,6 +20,7 @@ import {
   type LegalAction,
 } from "../../rust/types";
 import { formatCityName } from "../../utils/formatCityName";
+import "../TableQuestion/TableQuestion.css";
 import "./CooperativeAssaultOverlay.css";
 
 type CooperativeParticipantStatus = "initiator" | "accepted" | "pending";
@@ -68,8 +70,9 @@ type CooperativeAssaultViewModel =
 
 const HIDDEN_MODEL: CooperativeAssaultViewModel = { mode: "hidden" };
 
+/** There is one city of each color, so the color is enough to tell them apart. */
 function formatCityLabel(coord: HexCoord, cityColor: string | null | undefined): string {
-  return `${cityColor ? formatCityName(cityColor) : "City"} (${coord.q}, ${coord.r})`;
+  return cityColor ? formatCityName(cityColor) : `City (${coord.q}, ${coord.r})`;
 }
 
 function formatEnemyCount(count: number): string {
@@ -219,7 +222,7 @@ export function buildCooperativeAssaultModel(
         (p) =>
           `${p.heroName}${p.isSelf ? " (You)" : ""}: ${formatEnemyCount(p.enemyCount)}`,
       )
-      .join(" · ");
+      .join(", ");
 
     const distKey = `${opt.distribution.map(([idx, count]) => `${idx}:${count}`).join(",")}#${group.distributions.length}`;
     group.distributions.push({
@@ -309,6 +312,7 @@ interface CooperativeAssaultViewProps {
   readonly onDispatch: (action: LegalAction, actionEpoch: number) => void;
   readonly isProposeModalOpen: boolean;
   readonly onProposeModalOpenChange: (isOpen: boolean) => void;
+  readonly launcherHost?: HTMLElement | null;
 }
 
 function CooperativeAssaultView({
@@ -318,6 +322,7 @@ function CooperativeAssaultView({
   onDispatch,
   isProposeModalOpen: proposeModalRequestedOpen,
   onProposeModalOpenChange,
+  launcherHost,
 }: CooperativeAssaultViewProps) {
   const [selectedCityKey, setSelectedCityKey] = useState<string | null>(null);
   const [selectedDistKey, setSelectedDistKey] = useState<string | null>(null);
@@ -442,18 +447,15 @@ function CooperativeAssaultView({
       <div
         key="coop-respond"
         ref={dialogRef}
-        className="overlay"
+        className="table-question"
         data-testid="cooperative-assault-response-overlay"
         role="dialog"
         aria-modal="true"
         aria-labelledby="coop-response-title"
         tabIndex={-1}
       >
-        <div className="overlay__content coop-assault-panel">
-          <div className="coop-assault-panel__header">
-            <span className="coop-assault-panel__eyebrow">
-              Cooperative City Assault
-            </span>
+        <div className="coop-assault-panel">
+          <div>
             <h2 id="coop-response-title" className="coop-assault-panel__title">
               Assault Invitation: {model.cityName}
             </h2>
@@ -464,7 +466,7 @@ function CooperativeAssaultView({
 
           <div className="coop-assault-panel__section">
             <span className="coop-assault-panel__section-title">
-              Proposed Enemy Split
+              How the enemies are split
             </span>
             <ParticipantStatusList participants={model.participants} />
           </div>
@@ -477,7 +479,7 @@ function CooperativeAssaultView({
             {model.declineAction && (
               <button
                 type="button"
-                className="coop-assault-panel__btn coop-assault-panel__btn--secondary"
+                className="coop-assault-panel__btn"
                 data-testid="coop-decline-btn"
                 onClick={() => {
                   if (model.declineAction) {
@@ -499,7 +501,7 @@ function CooperativeAssaultView({
                   }
                 }}
               >
-                Accept Assault
+                Accept
               </button>
             )}
           </div>
@@ -513,18 +515,15 @@ function CooperativeAssaultView({
       <div
         key="coop-waiting"
         ref={dialogRef}
-        className="overlay"
+        className="table-question"
         data-testid="cooperative-assault-pending-overlay"
         role="dialog"
         aria-modal="true"
         aria-labelledby="coop-pending-title"
         tabIndex={-1}
       >
-        <div className="overlay__content coop-assault-panel">
-          <div className="coop-assault-panel__header">
-            <span className="coop-assault-panel__eyebrow">
-              Cooperative City Assault
-            </span>
+        <div className="coop-assault-panel">
+          <div>
             <h2 id="coop-pending-title" className="coop-assault-panel__title">
               Proposal Pending: {model.cityName}
             </h2>
@@ -535,7 +534,7 @@ function CooperativeAssaultView({
 
           <div className="coop-assault-panel__section">
             <span className="coop-assault-panel__section-title">
-              Participant Status
+              Who has answered
             </span>
             <ParticipantStatusList participants={model.participants} />
           </div>
@@ -544,7 +543,7 @@ function CooperativeAssaultView({
             <div className="coop-assault-panel__actions">
               <button
                 type="button"
-                className="coop-assault-panel__btn coop-assault-panel__btn--danger"
+                className="coop-assault-panel__btn"
                 data-testid="coop-cancel-btn"
                 onClick={() => {
                   if (model.cancelAction) {
@@ -552,7 +551,7 @@ function CooperativeAssaultView({
                   }
                 }}
               >
-                Cancel Proposal
+                Call it off
               </button>
             </div>
           )}
@@ -577,25 +576,27 @@ function CooperativeAssaultView({
   }
 
   if (!isProposeModalOpen) {
-    return (
+    const launcher = (
       <button
         ref={launcherRef}
         type="button"
-        className="coop-assault-launcher"
+        className="turn-plate__btn"
         data-testid="coop-propose-open-btn"
         onClick={() => updateProposeModalOpen(true)}
         title="Propose a cooperative city assault with adjacent allies"
       >
-        Co-op Assault
+        Assault a city with allies
       </button>
     );
+    if (launcherHost === undefined) return launcher;
+    return launcherHost && createPortal(launcher, launcherHost);
   }
 
   return (
     <div
       key="coop-propose"
       ref={dialogRef}
-      className="overlay"
+      className="table-question"
       data-testid="cooperative-assault-propose-overlay"
       role="dialog"
       aria-modal="true"
@@ -604,13 +605,10 @@ function CooperativeAssaultView({
       onClick={() => updateProposeModalOpen(false)}
     >
       <div
-        className="overlay__content coop-assault-panel"
+        className="coop-assault-panel"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="coop-assault-panel__header">
-          <span className="coop-assault-panel__eyebrow">
-            Cooperative City Assault
-          </span>
+        <div>
           <h2 id="coop-propose-title" className="coop-assault-panel__title">
             Propose Assault: {activeCity.cityName}
           </h2>
@@ -621,7 +619,7 @@ function CooperativeAssaultView({
 
         {model.cityGroups.length > 1 && (
           <div className="coop-assault-panel__section">
-            <span className="coop-assault-panel__section-title">Target City</span>
+            <span className="coop-assault-panel__section-title">Which city</span>
             <div className="coop-assault-panel__city-tabs">
               {model.cityGroups.map((group) => (
                 <button
@@ -655,7 +653,7 @@ function CooperativeAssaultView({
 
         <div className="coop-assault-panel__section">
           <span className="coop-assault-panel__section-title">
-            Enemy Distribution
+            Who fights how many
           </span>
           <div className="coop-assault-panel__distributions">
             {activeCity.distributions.map((dist, idx) => {
@@ -679,11 +677,11 @@ function CooperativeAssaultView({
         <div className="coop-assault-panel__actions">
           <button
             type="button"
-            className="coop-assault-panel__btn coop-assault-panel__btn--secondary"
+            className="coop-assault-panel__btn"
             data-testid="coop-propose-close-btn"
             onClick={() => updateProposeModalOpen(false)}
           >
-            Close
+            Not yet
           </button>
           <button
             type="button"
@@ -691,7 +689,7 @@ function CooperativeAssaultView({
             data-testid="coop-propose-submit-btn"
             onClick={() => onDispatch(activeDistribution.action, epoch)}
           >
-            Send Proposal
+            Send proposal
           </button>
         </div>
       </div>
@@ -699,7 +697,15 @@ function CooperativeAssaultView({
   );
 }
 
-export function CooperativeAssaultOverlay() {
+interface CooperativeAssaultOverlayProps {
+  /**
+   * Where the button that opens a proposal goes: a slot on the turn plate, null
+   * until the plate is laid out. Left out, the button stays where this is rendered.
+   */
+  readonly launcherHost?: HTMLElement | null;
+}
+
+export function CooperativeAssaultOverlay({ launcherHost }: CooperativeAssaultOverlayProps = {}) {
   const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
   const player = useMyPlayer();
   const [openAtEpoch, setOpenAtEpoch] = useState<number | null>(null);
@@ -741,6 +747,7 @@ export function CooperativeAssaultOverlay() {
       onDispatch={handleDispatch}
       isProposeModalOpen={isProposeModalOpen}
       onProposeModalOpenChange={handleProposeModalOpenChange}
+      launcherHost={launcherHost}
     />
   );
 }

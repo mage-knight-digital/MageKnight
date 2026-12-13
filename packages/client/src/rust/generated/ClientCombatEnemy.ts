@@ -14,7 +14,11 @@ export type ClientCombatEnemy = { instanceId: CombatInstanceId, enemyId: EnemyId
 /**
  * Effective armor after active combat modifiers, city bonuses, Defend, Vampiric, and Elusive rules.
  */
-effectiveArmor: number, fame: number, resistances: Array<ResistanceElement>, abilities: Array<EnemyAbilityType>, 
+effectiveArmor: number, fame: number, resistances: Array<ResistanceElement>, 
+/**
+ * Effective resistances after active resistance-removal modifiers (e.g. Expose, Know Your Prey).
+ */
+effectiveResistances?: Array<ResistanceElement>, abilities: Array<EnemyAbilityType>, 
 /**
  * Multi-attack info (None for single-attack enemies).
  */

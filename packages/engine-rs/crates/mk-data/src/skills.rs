@@ -1361,7 +1361,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
             Some("Optionally reroll a Source die; place in center (returner gets +1 Source die)")
         }
         SKILL_NOROWAS_BONDS_OF_LOYALTY => {
-            Some("Extra command slot and -5 Influence unit recruit discount (passive)")
+            Some("Extra command slot, -5 Influence unit recruit discount, cannot be disbanded (passive)")
         }
         SKILL_NOROWAS_PRAYER_OF_WEATHER => {
             Some("Terrain costs -2 (min 1) this turn; place in center (returner gets -1)")
@@ -1849,7 +1849,7 @@ mod tests {
             (SKILL_NOROWAS_LEAVES_IN_THE_WIND, "Green Crystal, White Mana 1"),
             (SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS, "White Crystal, Green Mana 1"),
             (SKILL_NOROWAS_LEADERSHIP, "Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (this turn; unit bonuses not yet implemented)"),
-            (SKILL_NOROWAS_BONDS_OF_LOYALTY, "Extra command slot and -5 Influence unit recruit discount (passive)"),
+            (SKILL_NOROWAS_BONDS_OF_LOYALTY, "Extra command slot, -5 Influence unit recruit discount, cannot be disbanded (passive)"),
             (SKILL_NOROWAS_MOTIVATION, "Draw 2, White Mana 1 if lowest Fame"),
             (SKILL_NOROWAS_PRAYER_OF_WEATHER, "Terrain costs -2 (min 1) this turn; place in center (returner gets -1)"),
             // Wolfhawk (10)

@@ -10,6 +10,7 @@ import {
   CARD_WOUND,
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
+  formatEntityName,
   getUnit,
   type UnitState,
 } from "@mage-knight/shared";
@@ -17,6 +18,8 @@ import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  ACTION_SUBSET_CONFIRM,
+  ACTION_UNDO,
   type ClientGameState,
   type ClientPlayer,
   type LegalAction,
@@ -189,7 +192,7 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
     } else if (type === "DeclareRest") {
       result.canDeclareRest = true;
       result.declareRestAction = action;
-    } else if (type === "Undo") {
+    } else if (type === ACTION_UNDO) {
       result.canUndo = true;
       result.undoAction = action;
     } else if (type === "ActivateTactic") {
@@ -248,7 +251,7 @@ export function extractBannerProtectionOptions(actions: LegalAction[]): BannerPr
       } else if (data?.["remove_all"] === false) {
         result.keepAction = action;
       }
-    } else if (type === "Undo") {
+    } else if (type === ACTION_UNDO) {
       result.undoAction = action;
     }
   }
@@ -317,9 +320,9 @@ export function extractManaSearchOptions(actions: LegalAction[]): ManaSearchOpti
       if (typeof index === "number") {
         result.selectOptions.push({ index, action });
       }
-    } else if (type === "SubsetConfirm") {
+    } else if (type === ACTION_SUBSET_CONFIRM) {
       result.confirmAction = action;
-    } else if (type === "Undo") {
+    } else if (type === ACTION_UNDO) {
       result.undoAction = action;
     }
   }
@@ -589,6 +592,20 @@ export function extractConvertInfluenceToBlock(actions: LegalAction[]): ConvertI
   return result;
 }
 
+export interface BlockBoostOption {
+  element: string;
+  action: LegalAction;
+}
+
+export function extractBlockBoosts(actions: LegalAction[]): BlockBoostOption[] {
+  const result: BlockBoostOption[] = [];
+  for (const action of actions) {
+    if (actionType(action) !== "ApplyBlockBoost") continue;
+    result.push({ element: actionData(action)!["element"] as string, action });
+  }
+  return result;
+}
+
 // =============================================================================
 // Combat: Thugs damage payment
 // =============================================================================
@@ -607,31 +624,6 @@ export function extractThugsDamagePayment(actions: LegalAction[]): ThugsDamagePa
       unitInstanceId: data["unit_instance_id"] as string,
       action,
     });
-  }
-  return result;
-}
-
-// =============================================================================
-// Tactic decisions: Mana Steal
-// =============================================================================
-
-export interface ManaStealOption {
-  dieIndex: number;
-  action: LegalAction;
-}
-
-export function extractManaStealOptions(actions: LegalAction[]): ManaStealOption[] {
-  const result: ManaStealOption[] = [];
-  for (const action of actions) {
-    if (actionType(action) !== "ResolveTacticDecision") continue;
-    const data = actionData(action)!;
-    const td = data["data"] as { type: string; die_index?: number };
-    if (td.type === "mana_steal" && td.die_index != null) {
-      result.push({
-        dieIndex: td.die_index,
-        action,
-      });
-    }
   }
   return result;
 }
@@ -1002,12 +994,8 @@ export interface HealingAllocationEvaluation {
   readonly canConfirm: boolean;
 }
 
-function formatUnitDisplayName(unitId: string): string {
-  return getUnit(unitId)?.name
-    ?? unitId
-      .split("_")
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(" ");
+export function formatUnitDisplayName(unitId: string): string {
+  return getUnit(unitId)?.name ?? formatEntityName(unitId);
 }
 
 /** Compute healing budget and targets for the Healing Allocation UI. */

@@ -1,15 +1,12 @@
 /**
- * ManaSourceOverlay - Displays mana source dice in a corner of the game board
+ * ManaSourceOverlay - the shared mana dice, in the corner of the table.
  *
- * Shows the shared mana dice pool that all players can see.
- * Positioned in the top-right corner of the hex grid area.
- * Animates dice when they are rerolled (color changes).
- *
- * Intro animation: The overlay slides in from the right, then dice "cast"
- * onto the tray one by one with a satisfying bounce.
+ * The dice only show what the Source holds. One is used up by powering a card,
+ * so there is nothing to press here. They tumble when they are rerolled, and
+ * land one by one when the game opens.
  */
 
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import {
@@ -17,15 +14,8 @@ import {
   UI_REVEAL_TIMING,
 } from "../../contexts/GameIntroContext";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
-import {
-  MANA_RED,
-  MANA_BLUE,
-  MANA_GREEN,
-  MANA_WHITE,
-  BASIC_MANA_COLORS,
-} from "@mage-knight/shared";
-import type { ManaColor, AvailableDie } from "@mage-knight/shared";
-import { getManaIconUrl } from "../../assets/assetPaths";
+import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import { ManaPiece } from "../ManaPiece";
 import "./ManaSourceOverlay.css";
 
 // Animation durations must match CSS
@@ -39,9 +29,6 @@ export function ManaSourceOverlay() {
   const player = useMyPlayer();
   const { shouldRevealManaSource, isIntroComplete } = useGameIntro();
   const { emit: emitAnimationEvent } = useAnimationDispatcher();
-
-  // Color picker state for multi-color dice (gold/black)
-  const [colorPickerDieId, setColorPickerDieId] = useState<string | null>(null);
 
   // Track intro animation state
   // If intro is already complete (replay mode, hot reload), start visible immediately
@@ -131,30 +118,6 @@ export function ManaSourceOverlay() {
     }
   }, [isIntroComplete]);
 
-  // Derive available dice from source state — untaken dice are clickable
-  const availableDice: readonly AvailableDie[] = useMemo(() => {
-    if (!dice) return [];
-    return dice
-      .filter((d) => !d.takenByPlayerId)
-      .map((d) => ({ dieId: d.id, color: d.color }));
-  }, [dice]);
-
-  const handleDieClick = useCallback((_dieId: string, dieColor: ManaColor) => {
-    // Basic color dice: no standalone action needed (mana sourced inline via card play)
-    const isBasic = (BASIC_MANA_COLORS as readonly string[]).includes(dieColor);
-    if (isBasic) {
-      setColorPickerDieId(null);
-      return;
-    }
-
-    // Gold or black dice can produce multiple colors - show picker for display
-    setColorPickerDieId(_dieId);
-  }, []);
-
-  const handleColorPickerSelect = useCallback((_color: ManaColor) => {
-    setColorPickerDieId(null);
-  }, []);
-
   if (!state) return null;
 
   const myId = player?.id;
@@ -172,102 +135,42 @@ export function ManaSourceOverlay() {
     .join(" ");
 
   return (
-    <div className={overlayClassNames} data-testid="mana-source-overlay">
-      <div className="mana-source-overlay__label">Source</div>
+    <div className={overlayClassNames} data-testid="mana-source-overlay" role="group" aria-label="The Source">
+      <span className="mana-source-overlay__label">Source</span>
       <div className="mana-source-overlay__dice">
         {state.source.dice.map((die) => {
           const isTakenByMe = die.takenByPlayerId === myId;
-          const isTakenByOther = die.takenByPlayerId !== null && !isTakenByMe;
-          const isStolen = die.isStolenByTactic;
-          const isStolenByMe = isStolen && isTakenByMe;
-          const isStolenByOther = isStolen && isTakenByOther;
-          // Stolen dice get different treatment than normally used dice
-          const isUnavailable =
-            die.isDepleted || isTakenByMe || isTakenByOther;
+          const isTaken = die.takenByPlayerId !== null;
           const isRolling = rollingDieIds.has(die.id);
-          const isTakenAnimating = takenDieIds.has(die.id);
-          const staggerIndex = rollingDieArray.indexOf(die.id);
-          const staggerDelay =
-            staggerIndex >= 0 ? staggerIndex * STAGGER_DELAY_MS : 0;
-
-          // Check if this die is available to click
-          const isClickable = availableDice.some((d) => d.dieId === die.id);
+          const staggerDelay = Math.max(rollingDieArray.indexOf(die.id), 0) * STAGGER_DELAY_MS;
 
           const classNames = [
             "mana-source-overlay__die",
-            // Stolen dice get distinct "stolen" styling instead of generic "unavailable"
-            isStolen
-              ? "mana-source-overlay__die--stolen"
-              : isUnavailable && "mana-source-overlay__die--unavailable",
+            isTaken && "mana-source-overlay__die--gone",
+            !isTaken && die.isDepleted && "mana-source-overlay__die--depleted",
             isRolling && "mana-source-overlay__die--rolling",
-            isTakenAnimating && "mana-source-overlay__die--taken",
-            isClickable && "mana-source-overlay__die--clickable",
+            takenDieIds.has(die.id) && "mana-source-overlay__die--taken",
           ]
             .filter(Boolean)
             .join(" ");
 
-          // Build tooltip text based on die state
-          let titleText: string = die.color;
-          if (die.isDepleted) {
-            titleText = `${die.color} (depleted)`;
-          } else if (isStolenByMe) {
-            titleText = `${die.color} (stolen by you - on tactic card)`;
-          } else if (isStolenByOther) {
-            titleText = `${die.color} (stolen by another player)`;
-          } else if (isTakenByMe) {
-            titleText = `${die.color} (used by you)`;
-          } else if (isTakenByOther) {
-            titleText = `${die.color} (taken)`;
-          } else if (isClickable) {
-            titleText = `Click to use ${die.color} mana`;
+          let title = `${die.color} die, free to use`;
+          if (isTaken) {
+            title = `${die.color} die, taken by ${isTakenByMe ? "you" : "another player"}`;
+          } else if (die.isDepleted) {
+            title = `${die.color} die, no use by ${state.timeOfDay === TIME_OF_DAY_NIGHT ? "night" : "day"}`;
           }
 
           return (
-            <div
+            <span
               key={die.id}
               className={classNames}
               data-testid="mana-die"
-              style={
-                isRolling ? { animationDelay: `${staggerDelay}ms` } : undefined
-              }
-              title={titleText}
-              onClick={isClickable ? () => handleDieClick(die.id, die.color) : undefined}
-              role={isClickable ? "button" : undefined}
-              tabIndex={isClickable ? 0 : undefined}
-              onKeyDown={isClickable ? (e) => { if (e.key === "Enter" || e.key === " ") handleDieClick(die.id, die.color); } : undefined}
+              style={isRolling ? { animationDelay: `${staggerDelay}ms` } : undefined}
+              title={title}
             >
-              <img
-                src={getManaIconUrl(die.color)}
-                alt={die.color}
-                className="mana-source-overlay__die-icon"
-                style={
-                  isRolling
-                    ? { animationDelay: `${staggerDelay}ms` }
-                    : undefined
-                }
-              />
-              {isStolen && (
-                <span className="mana-source-overlay__die-badge" title="On tactic card">
-                  📜
-                </span>
-              )}
-              {/* Color picker popup for gold/black dice */}
-              {colorPickerDieId === die.id && (
-                <div className="mana-source-overlay__color-picker">
-                  {[MANA_RED, MANA_BLUE, MANA_GREEN, MANA_WHITE].map((color) => (
-                    <button
-                      key={color}
-                      className={`mana-source-overlay__color-option mana-source-overlay__color-option--${color}`}
-                      onClick={(e) => { e.stopPropagation(); handleColorPickerSelect(color); }}
-                      title={color}
-                      type="button"
-                    >
-                      <img src={getManaIconUrl(color)} alt={color} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+              <ManaPiece color={die.color} alt={title} />
+            </span>
           );
         })}
       </div>

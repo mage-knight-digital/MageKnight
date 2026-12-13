@@ -1,622 +1,287 @@
 /**
- * PixiEnemyCard - PixiJS-based interactive UI for each enemy during combat
+ * PixiEnemyCard - what hangs under each enemy token: its name, how it stands,
+ * and the moves you can make against it.
  *
- * Renders the allocation UI below each enemy token using PixiJS.
- * Wired to Rust LegalActions — each enemy card receives pre-filtered
- * legal actions and sends them directly via onSendAction().
- *
- * Features:
- * - Enemy name with click handler for detail panel
- * - Status badges (DEFEATED, BLOCKED)
- * - Block: DeclareBlock buttons per enemy
- * - Attack: SubsetSelect toggles per enemy during target selection
- * - Damage: "Take Damage" button per enemy (delegates to hero/unit panel)
+ * Drawn on the canvas so a card lifted from the hand passes over it. The same
+ * moves are listed in the page for keyboards and screen readers (CombatOverlay).
  */
 
-import { useEffect, useRef, useCallback, useId } from "react";
-import { Container, Graphics, Text } from "pixi.js";
+import { useCallback, useEffect, useId, useRef } from "react";
+import { Container, Graphics, Text, type TextStyleOptions } from "pixi.js";
 import "@pixi/layout";
+import type { ClientCombatEnemy } from "../../rust/types";
 import { usePixiApp } from "../../contexts/PixiAppContext";
-import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
-import {
-  ENEMY_CARD_CONSTANTS,
-  enemyCardRootLayout,
-  enemyCardBadgeLayout,
-} from "../../utils/pixiLayout";
-import type { ClientCombatEnemy, LegalAction } from "../../rust/types";
-import type {
-  BlockActionOption,
-  CumbersomeActionOption,
-  BannerFearActionOption,
-  DamageToHeroOption,
-  DamageToUnitOption,
-  SubsetSelectOption,
-} from "../../rust/legalActionUtils";
-
-// ============================================================================
-// Constants
-// ============================================================================
+import { enemyCardBadgeLayout, enemyCardRootLayout } from "../../utils/pixiLayout";
+import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import type { EnemyMove } from "./enemyMoves";
 
 const COLORS = {
-  // Backgrounds
-  CARD_BG: 0x1a1d2e,
-  CARD_BG_ALPHA: 0.94,
-  CARD_BORDER: 0xb87333,
-
-  // Status badges
-  BADGE_DEFEATED_BG: 0x000000,
-  BADGE_DEFEATED_TEXT: 0x888888,
-  BADGE_BLOCKED_BG: 0x2e6b5a,
-  BADGE_BLOCKED_TEXT: 0xe8e0d0,
-  BADGE_TARGETED_BG: 0xd4a574, // Antique gold
-  BADGE_TARGETED_TEXT: 0x2a2010,
-  BADGE_ARMOR_BG: 0x1a1d2e,
-  BADGE_ARMOR_REDUCED: 0x7dd87d,
-  BADGE_ARMOR_INCREASED: 0xd4a574,
-
-  // Buttons
-  BTN_READY_BG: 0x3a6a58,
-  BTN_DISABLED_BG: 0x28262d,
-  BTN_DISABLED_TEXT: 0x707580,
-  BTN_DAMAGE_BG: 0x8b4030,
-  BTN_WARNING_BG: 0xa07040,
-  BTN_TARGET_BG: 0x3a5a8a,
-  BTN_TARGET_ACTIVE_BG: 0x4a7aaa,
-
-  // Text
-  TEXT_PRIMARY: 0xffffff,
-  TEXT_SECONDARY: 0xb0a090,
-  TEXT_MUTED: 0x888888,
-
-  // Can defeat glow
-  CAN_DEFEAT_GLOW: 0x5a8a70,
+  PLATE: 0x1b2438,
+  PLATE_EDGE: 0x7d8ba3,
+  TEXT: 0xf6f4d6,
+  TEXT_QUIET: 0xc8d0d6,
+  ARMOR_REDUCED: 0x7dd87d,
+  ARMOR_INCREASED: 0xd4a574,
+  MOVE: 0xefc337,
+  MOVE_HOVER: 0xffd95c,
+  MOVE_QUIET: 0x3d4d6e,
+  MOVE_QUIET_HOVER: 0x50638a,
+  MOVE_TEXT: 0x1b2438,
+  MOVE_FOCUS: 0xfffdf0,
 };
 
-// Layout constants
-const { CARD_WIDTH, BTN_RADIUS, BADGE_HEIGHT, COMMIT_BTN_HEIGHT } =
-  ENEMY_CARD_CONSTANTS;
+const PLATE_RADIUS = 3;
+const NAME_HEIGHT = 30;
+const BADGE_HEIGHT = 24;
+const BADGE_MIN_WIDTH = 92;
+const BADGE_PADDING = 10;
+const BADGE_GAP = 6;
+const MOVE_HEIGHT = 34;
+const TOKEN_TO_PLATE_GAP = 14;
 
-// ============================================================================
-// Types
-// ============================================================================
+const ENTRY_DELAY_MS = 200;
+const ENTRY_DURATION_MS = 300;
 
 export interface EnemyCardData {
-  enemy: ClientCombatEnemy;
-  position: { x: number; y: number };
-  tokenRadius: number;
-
-  // Block phase
-  isBlockPhase?: boolean;
-  blockActions: BlockActionOption[];
-  cumbersomeAction?: CumbersomeActionOption;
-  bannerFearActions: BannerFearActionOption[];
-
-  // Damage phase
-  isDamagePhase?: boolean;
-  damageToHeroAction?: DamageToHeroOption;
-  damageToUnitActions: DamageToUnitOption[];
-
-  // Attack phase
-  isAttackPhase?: boolean;
-  isRangedSiegePhase?: boolean;
-
-  // Target selection (SubsetSelect/SubsetConfirm)
-  isSelectingTargets?: boolean;
-  subsetSelectAction?: SubsetSelectOption;
-
-  canDefeat?: boolean;
-  isTargeted?: boolean;
+  readonly enemy: ClientCombatEnemy;
+  readonly position: { readonly x: number; readonly y: number };
+  readonly tokenRadius: number;
+  readonly width: number;
+  readonly isTargeted: boolean;
+  readonly moves: readonly EnemyMove[];
+  /** Whether the enemy details button has keyboard focus in the page. */
+  readonly isNameFocused?: boolean;
+  /** The move that has keyboard focus in the page. */
+  readonly focusedMoveId?: string;
 }
 
 interface PixiEnemyCardProps {
-  enemies: EnemyCardData[];
+  enemies: readonly EnemyCardData[];
   onEnemyClick?: (instanceId: string) => void;
-  onSendAction?: (action: LegalAction) => void;
-  onAssignDamage?: (enemyIndex: number) => void;
-  onTriggerEffect?: (effect: "damage" | "block" | "attack") => void;
+  onMove?: (enemy: ClientCombatEnemy, move: EnemyMove) => void;
 }
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-function createRoundedRect(
-  g: Graphics,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-  fillColor: number,
-  fillAlpha = 1,
-  strokeColor?: number,
-  strokeWidth?: number
-): void {
-  g.roundRect(x, y, width, height, radius);
-  g.fill({ color: fillColor, alpha: fillAlpha });
-  if (strokeColor !== undefined && strokeWidth !== undefined) {
-    g.stroke({ color: strokeColor, width: strokeWidth });
-  }
-}
-
-interface CreateButtonOptions {
-  label: string;
-  width: number;
-  height: number;
-  bgColor: number;
-  textColor: number;
-  onClick: () => void;
-  disabled?: boolean;
-  fontSize?: number;
-  useLayout?: boolean;
-}
-
-function createButton(options: CreateButtonOptions): Container {
-  const {
-    label,
-    width,
-    height,
-    bgColor,
-    textColor,
-    onClick,
-    disabled = false,
-    fontSize = 12,
-    useLayout = false,
-  } = options;
-
-  const container = new Container();
-
-  if (useLayout) {
-    container.layout = { width, height };
-  }
-
-  const bg = new Graphics();
-  createRoundedRect(bg, 0, 0, width, height, BTN_RADIUS, bgColor, disabled ? 0.6 : 1);
-  container.addChild(bg);
-
-  const text = new Text({
-    text: label,
-    style: {
-      fontFamily: "Arial, sans-serif",
-      fontSize,
-      fontWeight: "bold",
-      fill: textColor,
-    },
+function createText(text: string, style: TextStyleOptions): Text {
+  return new Text({
+    text,
+    style: { fontFamily: PIXI_FONT_UI, fontSize: 15, fontWeight: "600", fill: COLORS.TEXT, ...style },
+    resolution: Math.max(window.devicePixelRatio ?? 1, 2),
   });
-  text.anchor.set(0.5);
-  text.position.set(width / 2, height / 2);
-  if (disabled) text.alpha = 0.6;
-  container.addChild(text);
-
-  if (!disabled) {
-    container.eventMode = "static";
-    container.cursor = "pointer";
-    container.on("pointertap", (e) => {
-      e.stopPropagation();
-      onClick();
-    });
-    container.on("pointerenter", () => {
-      container.scale.set(1.05);
-    });
-    container.on("pointerleave", () => {
-      container.scale.set(1);
-    });
-  }
-
-  return container;
 }
 
-// ============================================================================
-// Component
-// ============================================================================
+function createPlate(width: number, height: number, fill: number, stroke?: number, strokeWidth = 1): Graphics {
+  const plate = new Graphics();
+  plate.roundRect(0, 0, width, height, PLATE_RADIUS);
+  plate.fill({ color: fill });
+  if (stroke !== undefined) plate.stroke({ color: stroke, width: strokeWidth });
+  return plate;
+}
 
-export function PixiEnemyCard({
-  enemies,
-  onEnemyClick,
-  onSendAction,
-  onAssignDamage,
-  onTriggerEffect,
-}: PixiEnemyCardProps) {
+/** Fit a badge inside its enemy card column without letting adjacent cards overlap. */
+export function fitBadgeWidth(contentWidth: number, maxWidth: number): { width: number; scale: number } {
+  const minWidth = Math.min(BADGE_MIN_WIDTH, maxWidth);
+  const naturalWidth = Math.ceil(contentWidth + BADGE_PADDING * 2);
+  const width = Math.min(maxWidth, Math.max(minWidth, naturalWidth));
+  const innerBudget = Math.max(width - BADGE_PADDING, 1);
+  const scale = contentWidth > innerBudget ? innerBudget / contentWidth : 1;
+  return { width, scale };
+}
+
+function createNamePlate(
+  enemy: ClientCombatEnemy,
+  width: number,
+  isFocused: boolean,
+  onClick: () => void,
+): Container {
+  const section = new Container();
+  section.label = "name-section";
+  section.layout = { width, height: NAME_HEIGHT };
+  section.addChild(
+    createPlate(
+      width,
+      NAME_HEIGHT,
+      COLORS.PLATE,
+      isFocused ? COLORS.MOVE_FOCUS : undefined,
+      isFocused ? 2 : 1,
+    ),
+  );
+
+  const name = createText(enemy.name, { fontSize: 17, align: "center" });
+  name.anchor.set(0.5);
+  name.scale.set(Math.min(1, (width - BADGE_PADDING * 2) / Math.max(name.width, 1)));
+  name.position.set(width / 2, NAME_HEIGHT / 2);
+  section.addChild(name);
+
+  section.eventMode = "static";
+  section.cursor = "pointer";
+  section.on("pointertap", onClick);
+  return section;
+}
+
+/** Shows the printed armor struck out beside what it is worth now. */
+function createArmorBadge(baseArmor: number, effectiveArmor: number, maxWidth: number): Container {
+  const badge = new Container();
+  badge.label = "armor-badge";
+  const accent = effectiveArmor < baseArmor ? COLORS.ARMOR_REDUCED : COLORS.ARMOR_INCREASED;
+
+  const label = createText("Armor", { fontWeight: "500", fill: COLORS.TEXT_QUIET });
+  label.label = "armor-label";
+  const base = createText(String(baseArmor), { fill: COLORS.TEXT_QUIET });
+  base.label = "armor-base";
+  const effective = createText(String(effectiveArmor), { fontSize: 17, fontWeight: "700", fill: accent });
+  effective.label = "armor-effective";
+
+  const parts = [label, base, effective];
+  const contentWidth = parts.reduce((total, part) => total + part.width, 0) + BADGE_GAP * (parts.length - 1);
+  const { width, scale } = fitBadgeWidth(contentWidth, maxWidth);
+  badge.layout = { ...enemyCardBadgeLayout(), width, height: BADGE_HEIGHT };
+  badge.addChild(createPlate(width, BADGE_HEIGHT, COLORS.PLATE, accent));
+
+  let x = (width - contentWidth * scale) / 2;
+  for (const part of parts) {
+    part.anchor.set(0, 0.5);
+    part.scale.set(scale);
+    part.position.set(x, BADGE_HEIGHT / 2);
+    x += (part.width + BADGE_GAP * scale);
+    badge.addChild(part);
+  }
+
+  const strike = new Graphics();
+  strike.label = "armor-strike";
+  strike.moveTo(base.x - 1, BADGE_HEIGHT / 2);
+  strike.lineTo(base.x + base.width + 1, BADGE_HEIGHT / 2);
+  strike.stroke({ color: COLORS.TEXT_QUIET, width: 1.5 });
+  badge.addChildAt(strike, badge.getChildIndex(effective));
+  return badge;
+}
+
+interface EnemyStanding {
+  readonly label: string;
+  readonly text: string;
+}
+
+function getStanding({ enemy, isTargeted }: EnemyCardData): EnemyStanding | null {
+  if (enemy.isDefeated) return { label: "defeated-badge", text: "Defeated" };
+  if (isTargeted) return { label: "targeted-badge", text: "Your target" };
+  return enemy.isBlocked ? { label: "blocked-badge", text: "Blocked" } : null;
+}
+
+function createStandingBadge({ label, text }: EnemyStanding, maxWidth: number): Container {
+  const badge = new Container();
+  badge.label = label;
+  const words = createText(text, {});
+  const { width, scale } = fitBadgeWidth(words.width, maxWidth);
+  badge.layout = { ...enemyCardBadgeLayout(), width, height: BADGE_HEIGHT };
+  badge.addChild(createPlate(width, BADGE_HEIGHT, COLORS.PLATE));
+  words.anchor.set(0.5);
+  words.scale.set(scale);
+  words.position.set(width / 2, BADGE_HEIGHT / 2);
+  badge.addChild(words);
+  return badge;
+}
+
+function createMoveButton(move: EnemyMove, width: number, isFocused: boolean, onClick: () => void): Container {
+  const button = new Container();
+  button.label = `move-${move.id}`;
+  button.layout = { width, height: MOVE_HEIGHT };
+
+  const restColor = move.isQuiet ? COLORS.MOVE_QUIET : COLORS.MOVE;
+  const rest = createPlate(width, MOVE_HEIGHT, isFocused ? COLORS.MOVE_FOCUS : restColor);
+  const hover = createPlate(width, MOVE_HEIGHT, move.isQuiet ? COLORS.MOVE_QUIET_HOVER : COLORS.MOVE_HOVER);
+  hover.visible = false;
+  button.addChild(rest, hover);
+
+  const text = createText(move.label, { fontSize: 16, fill: move.isQuiet && !isFocused ? COLORS.TEXT : COLORS.MOVE_TEXT });
+  text.anchor.set(0.5);
+  text.scale.set(Math.min(1, (width - BADGE_PADDING) / Math.max(text.width, 1)));
+  text.position.set(width / 2, MOVE_HEIGHT / 2);
+  button.addChild(text);
+
+  button.eventMode = "static";
+  button.cursor = "pointer";
+  button.on("pointertap", (event) => {
+    event.stopPropagation();
+    onClick();
+  });
+  button.on("pointerenter", () => { hover.visible = true; });
+  button.on("pointerleave", () => { hover.visible = false; });
+  return button;
+}
+
+export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardProps) {
   const uniqueId = useId();
   const { app, overlayLayer } = usePixiApp();
 
-  const rootContainerRef = useRef<Container | null>(null);
-  const animManagerRef = useRef<AnimationManager | null>(null);
-  const cardContainersRef = useRef<Map<string, Container>>(new Map());
-  const isDestroyedRef = useRef(false);
-
-  // Stable callback refs
+  // Enemies whose plate has already faded in, so later redraws don't flicker.
+  const arrivedRef = useRef<Set<string>>(new Set());
   const onEnemyClickRef = useRef(onEnemyClick);
-  const onSendActionRef = useRef(onSendAction);
-  const onAssignDamageRef = useRef(onAssignDamage);
-  const onTriggerEffectRef = useRef(onTriggerEffect);
-
+  const onMoveRef = useRef(onMove);
   useEffect(() => {
     onEnemyClickRef.current = onEnemyClick;
-    onSendActionRef.current = onSendAction;
-    onAssignDamageRef.current = onAssignDamage;
-    onTriggerEffectRef.current = onTriggerEffect;
+    onMoveRef.current = onMove;
   });
 
-  // Build UI for a single enemy card
-  const buildEnemyCard = useCallback(
-    (data: EnemyCardData, animManager: AnimationManager, enemyIndex: number): Container => {
-      const { enemy, position, tokenRadius } = data;
-      const container = new Container();
-      container.label = `enemy-card-${enemy.instanceId}`;
-      container.sortableChildren = true;
+  const buildEnemyCard = useCallback((data: EnemyCardData): Container => {
+    const { enemy, position, tokenRadius, width, moves, isNameFocused = false, focusedMoveId } = data;
+    const card = new Container();
+    card.label = `enemy-card-${enemy.instanceId}`;
+    card.position.set(position.x - width / 2, position.y + tokenRadius + TOKEN_TO_PLATE_GAP);
+    card.layout = { ...enemyCardRootLayout(), width };
 
-      container.x = position.x - CARD_WIDTH / 2;
-      container.y = position.y + tokenRadius + 14;
+    card.addChild(createNamePlate(enemy, width, isNameFocused, () => onEnemyClickRef.current?.(enemy.instanceId)));
 
-      container.layout = {
-        ...enemyCardRootLayout(),
-        width: CARD_WIDTH,
-      };
+    const effectiveArmor = enemy.effectiveArmor;
+    if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
+      card.addChild(createArmorBadge(enemy.armor, effectiveArmor, width));
+    }
+    const standing = getStanding(data);
+    if (standing) card.addChild(createStandingBadge(standing, width));
+    for (const move of moves) {
+      card.addChild(createMoveButton(move, width, move.id === focusedMoveId, () => onMoveRef.current?.(enemy, move)));
+    }
+    return card;
+  }, []);
 
-      // ========================================
-      // Enemy Name (clickable)
-      // ========================================
-      const nameContainer = new Container();
-      nameContainer.label = "name-section";
-      nameContainer.layout = {
-        height: 24,
-        alignItems: "center",
-        justifyContent: "center",
-      };
-
-      const nameText = new Text({
-        text: enemy.name,
-        style: {
-          fontFamily: "Arial, sans-serif",
-          fontSize: 13,
-          fontWeight: "600",
-          fill: COLORS.TEXT_PRIMARY,
-          wordWrap: true,
-          wordWrapWidth: CARD_WIDTH,
-          align: "center",
-        },
-      });
-      nameText.layout = {};
-      nameText.eventMode = "static";
-      nameText.cursor = "pointer";
-      nameText.on("pointertap", () => {
-        onEnemyClickRef.current?.(enemy.instanceId);
-      });
-      nameContainer.addChild(nameText);
-      container.addChild(nameContainer);
-
-      // ========================================
-      // Modified Armor Badge (only when live effective armor differs from base)
-      // ========================================
-      const effectiveArmor = enemy.effectiveArmor;
-      if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
-        const isReduced = effectiveArmor < enemy.armor;
-        const accentColor = isReduced
-          ? COLORS.BADGE_ARMOR_REDUCED
-          : COLORS.BADGE_ARMOR_INCREASED;
-
-        const badge = new Container();
-        badge.label = "armor-badge";
-
-        const labelText = new Text({
-          text: "ARM",
-          style: {
-            fontFamily: "Arial, sans-serif",
-            fontSize: 9,
-            fontWeight: "700",
-            fill: COLORS.TEXT_SECONDARY,
-            letterSpacing: 0.5,
-          },
-        });
-        labelText.label = "armor-label";
-        labelText.anchor.set(0, 0.5);
-
-        const baseText = new Text({
-          text: String(enemy.armor),
-          style: {
-            fontFamily: "Arial, sans-serif",
-            fontSize: 11,
-            fontWeight: "600",
-            fill: COLORS.TEXT_MUTED,
-          },
-        });
-        baseText.label = "armor-base";
-        baseText.anchor.set(0, 0.5);
-
-        const effectiveText = new Text({
-          text: String(effectiveArmor),
-          style: {
-            fontFamily: "Arial, sans-serif",
-            fontSize: 12,
-            fontWeight: "700",
-            fill: accentColor,
-          },
-        });
-        effectiveText.label = "armor-effective";
-        effectiveText.anchor.set(0, 0.5);
-
-        const padX = 8;
-        const gap = 5;
-        const contentWidth = labelText.width + gap + baseText.width + gap + effectiveText.width;
-        const badgeWidth = Math.max(80, Math.ceil(contentWidth + padX * 2));
-        badge.layout = { ...enemyCardBadgeLayout(), width: badgeWidth };
-
-        const bg = new Graphics();
-        createRoundedRect(
-          bg,
-          0,
-          0,
-          badgeWidth,
-          BADGE_HEIGHT,
-          4,
-          COLORS.BADGE_ARMOR_BG,
-          0.92,
-          accentColor,
-          1
-        );
-        badge.addChild(bg);
-
-        const startX = (badgeWidth - contentWidth) / 2;
-        const centerY = BADGE_HEIGHT / 2;
-
-        labelText.position.set(startX, centerY);
-        const baseX = startX + labelText.width + gap;
-        baseText.position.set(baseX, centerY);
-
-        const strikeLine = new Graphics();
-        strikeLine.label = "armor-strike";
-        strikeLine.moveTo(baseX - 1, centerY);
-        strikeLine.lineTo(baseX + baseText.width + 1, centerY);
-        strikeLine.stroke({ color: COLORS.TEXT_SECONDARY, width: 1.5 });
-
-        const effectiveX = baseX + baseText.width + gap;
-        effectiveText.position.set(effectiveX, centerY);
-
-        badge.addChild(labelText);
-        badge.addChild(baseText);
-        badge.addChild(strikeLine);
-        badge.addChild(effectiveText);
-        container.addChild(badge);
-      }
-
-      // ========================================
-      // Status Badges
-      // ========================================
-      if (enemy.isDefeated) {
-        const badge = new Container();
-        badge.label = "defeated-badge";
-        badge.layout = enemyCardBadgeLayout();
-
-        const bg = new Graphics();
-        createRoundedRect(bg, 0, 0, 80, BADGE_HEIGHT, 4, COLORS.BADGE_DEFEATED_BG, 0.8);
-        badge.addChild(bg);
-
-        const text = new Text({
-          text: "DEFEATED",
-          style: {
-            fontFamily: "Arial, sans-serif",
-            fontSize: 11,
-            fontWeight: "700",
-            fill: COLORS.BADGE_DEFEATED_TEXT,
-            letterSpacing: 1,
-          },
-        });
-        text.anchor.set(0.5);
-        text.position.set(40, BADGE_HEIGHT / 2);
-        badge.addChild(text);
-        container.addChild(badge);
-      } else if (enemy.isBlocked) {
-        const badge = new Container();
-        badge.label = "blocked-badge";
-        badge.layout = enemyCardBadgeLayout();
-
-        const bg = new Graphics();
-        createRoundedRect(bg, 0, 0, 80, BADGE_HEIGHT, 4, COLORS.BADGE_BLOCKED_BG, 0.9);
-        badge.addChild(bg);
-
-        const text = new Text({
-          text: "BLOCKED",
-          style: {
-            fontFamily: "Arial, sans-serif",
-            fontSize: 11,
-            fontWeight: "700",
-            fill: COLORS.BADGE_BLOCKED_TEXT,
-            letterSpacing: 1,
-          },
-        });
-        text.anchor.set(0.5);
-        text.position.set(40, BADGE_HEIGHT / 2);
-        badge.addChild(text);
-        container.addChild(badge);
-      } else if (data.isTargeted) {
-        const badge = new Container();
-        badge.label = "targeted-badge";
-        badge.layout = enemyCardBadgeLayout();
-
-        const bg = new Graphics();
-        createRoundedRect(bg, 0, 0, 80, BADGE_HEIGHT, 4, COLORS.BADGE_TARGETED_BG, 0.9);
-        badge.addChild(bg);
-
-        const text = new Text({
-          text: "TARGETED",
-          style: {
-            fontFamily: "Arial, sans-serif",
-            fontSize: 11,
-            fontWeight: "700",
-            fill: COLORS.BADGE_TARGETED_TEXT,
-            letterSpacing: 1,
-          },
-        });
-        text.anchor.set(0.5);
-        text.position.set(40, BADGE_HEIGHT / 2);
-        badge.addChild(text);
-        container.addChild(badge);
-      }
-
-      // ========================================
-      // Block Phase: DeclareBlock buttons
-      // ========================================
-      if (data.isBlockPhase && !enemy.isDefeated && !enemy.isBlocked) {
-        for (const blockAction of data.blockActions) {
-          const btn = createButton({
-            label: `Block (attack #${blockAction.attackIndex + 1})`,
-            width: CARD_WIDTH,
-            height: COMMIT_BTN_HEIGHT,
-            bgColor: COLORS.BTN_READY_BG,
-            textColor: COLORS.TEXT_PRIMARY,
-            onClick: () => {
-              onTriggerEffectRef.current?.("block");
-              onSendActionRef.current?.(blockAction.action);
-            },
-            fontSize: 12,
-            useLayout: true,
-          });
-          container.addChild(btn);
-        }
-
-        // Single-attack shortcut: show "Block" instead of "Block (attack #1)"
-        // Handled above — if there's only 1 attack, the label is fine
-
-        // Cumbersome button
-        if (data.cumbersomeAction) {
-          const cumbAction = data.cumbersomeAction;
-          const cumbBtn = createButton({
-            label: "Spend Move (Cumbersome)",
-            width: CARD_WIDTH,
-            height: COMMIT_BTN_HEIGHT,
-            bgColor: COLORS.BTN_WARNING_BG,
-            textColor: COLORS.TEXT_PRIMARY,
-            onClick: () => onSendActionRef.current?.(cumbAction.action),
-            fontSize: 11,
-            useLayout: true,
-          });
-          container.addChild(cumbBtn);
-        }
-
-        // Banner Fear buttons
-        for (const bannerAction of data.bannerFearActions) {
-          const btn = createButton({
-            label: `Banner Fear (attack #${bannerAction.attackIndex + 1})`,
-            width: CARD_WIDTH,
-            height: COMMIT_BTN_HEIGHT,
-            bgColor: COLORS.BTN_READY_BG,
-            textColor: COLORS.TEXT_PRIMARY,
-            onClick: () => {
-              onTriggerEffectRef.current?.("block");
-              onSendActionRef.current?.(bannerAction.action);
-            },
-            fontSize: 11,
-            useLayout: true,
-          });
-          container.addChild(btn);
-        }
-      }
-
-      // ========================================
-      // Damage Phase: "Take N Damage" button
-      // ========================================
-      if (
-        data.isDamagePhase &&
-        !enemy.isDefeated &&
-        (Boolean(data.damageToHeroAction) || data.damageToUnitActions.length > 0)
-      ) {
-        const damageBtn = createButton({
-          label: "Take Damage",
-          width: CARD_WIDTH,
-          height: COMMIT_BTN_HEIGHT,
-          bgColor: COLORS.BTN_DAMAGE_BG,
-          textColor: COLORS.TEXT_PRIMARY,
-          onClick: () => onAssignDamageRef.current?.(enemyIndex),
-          fontSize: 13,
-          useLayout: true,
-        });
-        container.addChild(damageBtn);
-      }
-
-      // ========================================
-      // Attack Phase: SubsetSelect toggle
-      // ========================================
-      if (data.isSelectingTargets && data.subsetSelectAction && !enemy.isDefeated) {
-        const ssAction = data.subsetSelectAction;
-        const toggleBtn = createButton({
-          label: "Select Target",
-          width: CARD_WIDTH,
-          height: COMMIT_BTN_HEIGHT,
-          bgColor: COLORS.BTN_TARGET_BG,
-          textColor: COLORS.TEXT_PRIMARY,
-          onClick: () => {
-            onSendActionRef.current?.(ssAction.action);
-          },
-          fontSize: 12,
-          useLayout: true,
-        });
-        container.addChild(toggleBtn);
-      }
-
-      return container;
-    },
-    []
-  );
-
-  // Main effect to build all enemy cards
   useEffect(() => {
     if (!app || !overlayLayer) return;
-    isDestroyedRef.current = false;
+    const arrived = arrivedRef.current;
 
-    const cardContainers = cardContainersRef.current;
-
-    const rootContainer = new Container();
-    rootContainer.label = `enemy-cards-${uniqueId}`;
-    rootContainer.zIndex = PIXI_Z_INDEX.ENEMY_CARDS;
-    rootContainer.sortableChildren = true;
-
-    overlayLayer.addChild(rootContainer);
+    const root = new Container();
+    root.label = `enemy-cards-${uniqueId}`;
+    root.zIndex = PIXI_Z_INDEX.ENEMY_CARDS;
+    overlayLayer.addChild(root);
     overlayLayer.sortChildren();
-    rootContainerRef.current = rootContainer;
 
-    const animManager = new AnimationManager();
-    animManager.attach(app.ticker);
-    animManagerRef.current = animManager;
+    const animationManager = new AnimationManager();
+    animationManager.attach(app.ticker);
+    const timers: ReturnType<typeof setTimeout>[] = [];
 
-    enemies.forEach((data, index) => {
-      const card = buildEnemyCard(data, animManager, index);
-      rootContainer.addChild(card);
-      cardContainers.set(data.enemy.instanceId, card);
+    for (const data of enemies) {
+      const card = buildEnemyCard(data);
+      root.addChild(card);
+      const id = data.enemy.instanceId;
+      if (arrived.has(id) || prefersReducedMotion()) continue;
 
-      // Entry animation
       card.alpha = 0;
-      card.scale.set(0.9);
-      setTimeout(() => {
-        if (isDestroyedRef.current || !card.parent) return;
-        animManager.animate(`card-entry-${data.enemy.instanceId}`, card, {
+      timers.push(setTimeout(() => {
+        arrived.add(id);
+        animationManager.animate(`card-entry-${id}`, card, {
           endAlpha: 1,
-          endScale: 1,
-          duration: 300,
+          duration: ENTRY_DURATION_MS,
           easing: Easing.easeOutQuad,
         });
-      }, 200);
-    });
+      }, ENTRY_DELAY_MS));
+    }
 
     return () => {
-      isDestroyedRef.current = true;
-
-      if (animManagerRef.current) {
-        animManagerRef.current.cancelAll();
-        animManagerRef.current.detach();
-        animManagerRef.current = null;
-      }
-
-      if (rootContainerRef.current) {
-        if (rootContainerRef.current.parent) {
-          rootContainerRef.current.parent.removeChild(rootContainerRef.current);
-        }
-        rootContainerRef.current.destroy({ children: true });
-        rootContainerRef.current = null;
-      }
-
-      cardContainers.clear();
+      timers.forEach(clearTimeout);
+      animationManager.cancelAll();
+      animationManager.detach();
+      root.parent?.removeChild(root);
+      root.destroy({ children: true });
     };
   }, [app, overlayLayer, uniqueId, enemies, buildEnemyCard]);
 

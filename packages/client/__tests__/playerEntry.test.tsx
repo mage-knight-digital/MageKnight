@@ -9,7 +9,7 @@ import {
 } from "./helpers/clientStateFixtures";
 
 describe("PlayerEntry round-order token flipped indicator", () => {
-  it("renders the SKIP NEXT badge and accessible title when roundOrderTokenFlipped is true", () => {
+  it("says the next turn is skipped when roundOrderTokenFlipped is true", () => {
     const player = createMinimalPlayer({
       id: TEST_PLAYER_1,
       hero: HERO_TOVAK,
@@ -21,13 +21,10 @@ describe("PlayerEntry round-order token flipped indicator", () => {
     );
 
     expect(html).toContain("player-entry--token-flipped");
-    expect(html).toContain("player-entry__badge--flipped");
-    expect(html).toContain("SKIP NEXT");
-    expect(html).toContain("YOU");
-    expect(html).toContain("Round Order token flipped — next turn skipped");
-    expect(html).toContain(
-      "tovak - Waiting (Round Order token flipped — next turn skipped)"
-    );
+    expect(html).toContain("Skips the next turn");
+    expect(html).toContain("Tovak");
+    expect(html).toContain(">you<");
+    expect(html).not.toContain("aria-current");
   });
 
   it("renders cleanly alongside active turn state (e.g., cooperative Step 8)", () => {
@@ -43,10 +40,8 @@ describe("PlayerEntry round-order token flipped indicator", () => {
 
     expect(html).toContain("player-entry--active");
     expect(html).toContain("player-entry--token-flipped");
-    expect(html).toContain("SKIP NEXT");
-    expect(html).toContain(
-      "arythea - Active Turn (Round Order token flipped — next turn skipped)"
-    );
+    expect(html).toContain("Skips the next turn");
+    expect(html).toContain('aria-current="true"');
   });
 
   it("omits flipped badge and class when roundOrderTokenFlipped is false", () => {
@@ -61,9 +56,8 @@ describe("PlayerEntry round-order token flipped indicator", () => {
     );
 
     expect(html).not.toContain("player-entry--token-flipped");
-    expect(html).not.toContain("player-entry__badge--flipped");
-    expect(html).not.toContain("SKIP NEXT");
-    expect(html).toContain("YOU");
-    expect(html).toContain('title="arythea - Active Turn"');
+    expect(html).not.toContain("Skips the next turn");
+    expect(html).toContain("Arythea");
+    expect(html).toContain(">you<");
   });
 });

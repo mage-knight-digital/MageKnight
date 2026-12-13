@@ -7,6 +7,7 @@
  */
 
 import { useMemo } from "react";
+import { ACTION_RESOLVE_ATTACK, ACTION_SUBSET_CONFIRM } from "../rust/types";
 import { useGame } from "./useGame";
 import {
   extractBlockActions,
@@ -17,6 +18,7 @@ import {
   extractDamageToUnitOptions,
   extractConvertMoveToAttack,
   extractConvertInfluenceToBlock,
+  extractBlockBoosts,
   extractThugsDamagePayment,
   extractTurnOptions,
   findAction,
@@ -29,6 +31,7 @@ import {
   type DamageToUnitOption,
   type ConvertMoveToAttackOption,
   type ConvertInfluenceToBlockOption,
+  type BlockBoostOption,
   type ThugsDamagePaymentOption,
 } from "../rust/legalActionUtils";
 import type { LegalAction } from "../rust/types";
@@ -44,6 +47,7 @@ export interface CombatActions {
   cumbersomeActions: CumbersomeActionOption[];
   bannerFearActions: BannerFearActionOption[];
   convertInfluenceToBlock: ConvertInfluenceToBlockOption[];
+  blockBoosts: BlockBoostOption[];
   payHeroesAssaultAction: LegalAction | undefined;
 
   // Attack phase
@@ -76,7 +80,7 @@ export function useCombatActions(): CombatActions {
     const turnOpts = extractTurnOptions(legalActions);
 
     const subsetSelectOptions = extractSubsetSelectOptions(legalActions);
-    const subsetConfirmAction = findAction(legalActions, "SubsetConfirm");
+    const subsetConfirmAction = findAction(legalActions, ACTION_SUBSET_CONFIRM);
 
     const combat = state?.combat;
     const declaredTargets = combat?.declaredAttackTargets ?? null;
@@ -92,15 +96,16 @@ export function useCombatActions(): CombatActions {
       cumbersomeActions: extractCumbersomeActions(legalActions),
       bannerFearActions: extractBannerFearActions(legalActions),
       convertInfluenceToBlock: extractConvertInfluenceToBlock(legalActions),
+      blockBoosts: extractBlockBoosts(legalActions),
       payHeroesAssaultAction: findAction(legalActions, "PayHeroesAssaultInfluence"),
 
       convertMoveToAttack: extractConvertMoveToAttack(legalActions),
 
-      isSelectingTargets: subsetSelectOptions.length > 0 || hasAction(legalActions, "SubsetConfirm"),
+      isSelectingTargets: subsetSelectOptions.length > 0 || hasAction(legalActions, ACTION_SUBSET_CONFIRM),
       subsetSelectOptions,
       subsetConfirmAction,
 
-      resolveAttackAction: findAction(legalActions, "ResolveAttack"),
+      resolveAttackAction: findAction(legalActions, ACTION_RESOLVE_ATTACK),
 
       hasDeclaredAttack,
       declaredAttackTargets: declaredTargets ?? [],

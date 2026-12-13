@@ -14,7 +14,7 @@ import {
   preloadCardTextures as sharedPreloadCardTextures,
   preloadAllSpriteSheets as sharedPreloadAllSpriteSheets,
 } from "../../utils/pixiTextureLoader";
-import type { CardId } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 
 export interface CardRenderInfo {
   id: string; // CardId or UnitId

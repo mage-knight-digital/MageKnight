@@ -3,37 +3,45 @@
    ============================================ */
 
 :root {
-  /* Map-room shell: warm low-chroma neutrals (OKLCH) */
-  --surface-ground: oklch(0.21 0.012 78);
-  --surface-canvas: oklch(0.17 0.011 80);
-  --surface-raised: oklch(0.265 0.013 77);
-  --surface-chrome: oklch(0.195 0.012 79);
-  --surface-hover-lift: oklch(0.22 0.013 76);
+  /* The table: flat slate sampled from the day board's storm cloud. The map,
+     card and hero art is shown at full brightness, so what surrounds it stays
+     quiet. Night swaps the ground further down this file. */
+  --table-ground: #243049;
+  --table-lit: #364763;
+  --table-deep: #1b2438;
+  --table-line: #7d8ba3;
+  --table-ink: #1b2438;
 
-  --scrim-overlay: oklch(0.12 0.012 78 / 0.86);
-  --scrim-soft: oklch(0.12 0.012 78 / 0.76);
-  --scrim-combat: oklch(0.1 0.011 78 / 0.92);
+  --surface-ground: var(--table-ground);
+  --surface-canvas: var(--table-deep);
+  --surface-raised: var(--table-ground);
+  --surface-chrome: var(--table-ground);
+  --surface-hover-lift: var(--table-lit);
 
-  --text-primary: oklch(0.93 0.008 82);
-  --text-secondary: oklch(0.86 0.01 80);
-  --text-muted: oklch(0.72 0.012 78);
-  --text-faint: oklch(0.58 0.014 76);
+  --scrim-overlay: rgb(16 22 36 / 0.72);
+  --scrim-soft: rgb(16 22 36 / 0.55);
 
-  --border-subtle: oklch(0.92 0.006 82 / 0.12);
-  --border-default: oklch(0.92 0.008 82 / 0.22);
-  --border-strong: oklch(0.92 0.01 82 / 0.3);
-  --border-on-raised: oklch(0.38 0.012 76);
+  --text-primary: #f6f4d6;
+  --text-secondary: #dfe2d6;
+  --text-muted: #c8d0d6;
+  --text-faint: #a3afc0;
 
-  --accent: oklch(0.74 0.085 72);
-  --accent-muted: oklch(0.74 0.05 72 / 0.35);
+  --border-subtle: rgb(125 139 163 / 0.35);
+  --border-default: rgb(125 139 163 / 0.6);
+  --border-on-raised: #5a6a86;
+
+  /* The sun on the day board. Only ever the thing to press next, or fame. */
+  --accent: #efc337;
+  --accent-ink: #1b2438;
+  --accent-muted: rgb(239 195 55 / 0.4);
+
+  /* Something went wrong, or hurts */
+  --alert-bg: #7a2a31;
+  --alert-text: #fff1e6;
 
   /* Game-semantic stat colors */
-  --stat-level: #9b59b6;
-  --stat-fame: #f1c40f;
-  --stat-armor: #95a5a6;
-  --stat-reputation: #3498db;
-  --stat-move: #4fc3f7;
-  --stat-influence: #e91e63;
+  --stat-fame: #efc337;
+  --stat-move: #a9d98b;
 
   /* Mana base hues */
   --mana-red: #c0392b;
@@ -43,66 +51,54 @@
   --mana-gold: #f39c12;
   --mana-black: #2d3436;
 
-  /* Day / night and elemental resistances */
-  --time-day: #f39c12;
-  --time-night: #2c3e50;
-  --resist-fire: #e8a090;
-  --resist-ice: #90c8e8;
-  --resist-physical: #c4a882;
+  /* Elemental resistances */
+  --resist-fire: #f0a78f;
+  --resist-ice: #9fd2ee;
 
-  /* Parchment and seal surfaces */
-  --parchment-bg-a: rgba(45, 36, 28, 0.98);
-  --parchment-bg-b: rgba(35, 28, 22, 0.99);
-  --parchment-border: #5c4a3a;
-  --parchment-text: #f0e6d2;
-  --parchment-text-soft: #d4c4a8;
-  --parchment-text-faint: #a89878;
-  --parchment-gold: #e8c476;
-  --seal-core-1: #8b6914;
-  --seal-core-2: #5c4a0f;
-  --seal-core-3: #3d3108;
-  --seal-rim: #a67c00;
-  --seal-gold: #f4d03f;
+  /* Panels that carry the rules text of the moment */
+  --parchment-text: #f6f4d6;
+  --parchment-text-faint: #b3bfcd;
 
   /* Motion */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
   --dur-fast: 0.15s;
-  --dur-base: 0.3s;
-  --dur-slow: 0.5s;
 
-  /* Spacing */
-  --space-1: 0.25rem;
-  --space-2: 0.35rem;
-  --space-3: 0.5rem;
-  --space-4: 0.75rem;
-  --space-5: 1rem;
-  --space-6: 1.5rem;
-  --space-7: 2rem;
-  --space-8: 3rem;
+  /* Radius: cut card, not app tile */
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-pill: 4px;
 
-  /* Radius */
-  --radius-xs: 3px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
-  --radius-pill: 999px;
-  --radius-round: 50%;
+  /* Sizes the corner plates. Must match getTableUnit in utils/tableLayout.ts. */
+  --table-unit: clamp(11px, min(1.111vw, 1.778vh), 20px);
 
-  /* Elevation */
-  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --elev-2: 0 2px 8px rgba(0, 0, 0, 0.3);
-  --elev-3: 0 4px 20px rgba(0, 0, 0, 0.5);
-  --elev-panel: -4px 0 24px rgba(0, 0, 0, 0.7);
-  --glow-fame: 0 0 10px rgba(241, 196, 15, 0.35);
-  --glow-accent: 0 0 20px rgba(166, 124, 0, 0.4);
+  /* Every hexagonal piece on the table shares the map's own outline */
+  --hex-clip: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+
+  /* Elevation: pieces resting on a table, not floating cards */
+  --elev-1: 0 1px 2px rgb(10 14 24 / 0.5);
+  --elev-2: 0 2px 5px rgb(10 14 24 / 0.5);
+  --elev-3: 0 6px 18px rgb(10 14 24 / 0.55);
 
   /* Type */
-  --font-display: "Spectral", Georgia, "Times New Roman", serif;
-  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-title: "IM Fell English SC", "Spectral", Georgia, serif;
+  --font-ui: "Spectral", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* Night: the same table under the night board's indigo sky. Set by GameView. */
+:root[data-time-of-day="night"] {
+  --table-ground: #1c2547;
+  --table-lit: #2d3966;
+  --table-deep: #131a36;
+  --table-line: #7683b4;
+  --scrim-overlay: rgb(10 13 30 / 0.76);
+  --scrim-soft: rgb(10 13 30 / 0.6);
+  --border-subtle: rgb(118 131 180 / 0.35);
+  --border-default: rgb(118 131 180 / 0.6);
+  --border-on-raised: #4f5c8e;
 }
 
 * {
@@ -112,7 +108,7 @@
 }
 
 body {
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: var(--font-ui);
   background: var(--surface-ground);
   color: var(--text-primary);
   min-height: 100vh;
@@ -152,64 +148,26 @@ body {
    App State Modifiers
    ============================================ */
 
-/* Dimming effect during tactic selection - draws focus to the tactic cards */
-.app--tactic-selection .app__main {
-  filter: brightness(0.6) saturate(0.7);
-  transition: filter 0.3s ease;
-}
-
-/* Dimming effect during combat - handled by combat overlay's dark background */
-.app--combat .app__main {
-  /* No filter here - the PixiJS world is hidden and combat overlay provides the dark background */
-  transition: filter 0.3s ease;
-}
-
 /*
- * During combat, the PixiJS canvas needs special handling:
- * - The world/background layers are hidden in PixiJS (see PixiHexGrid.tsx)
- * - Only the overlay layer (containing the hand) renders on a transparent canvas
- * - The hex-grid container needs to be above the combat overlay so the hand is visible
- * - Use pointer-events: none so clicks pass through to combat UI beneath
+ * In a fight the map is hidden in Pixi and the canvas holds the enemies, the
+ * hand and the cards you played. It moves over the battlefield, which is the
+ * page's background.
  */
 .app--combat .hex-grid {
   position: fixed !important;
   inset: 0;
   z-index: 150 !important;
   pointer-events: none;
-  background: transparent !important; /* Remove background so combat overlay shows through */
+  background: transparent !important;
 }
 
 .app--combat .hex-grid canvas {
-  pointer-events: auto; /* PixiJS phase rail and other combat UI needs canvas events */
+  pointer-events: auto;
 }
 
-/* Non-combat chrome should not accept hover/click while the combat layer is active. */
-.app--combat .top-bar,
-.app--combat .end-turn-seal,
-.app--combat .turn-actions,
+/* A replay is watched, not played, while the combat layer is up. */
 .app--combat .replay-controls {
   pointer-events: none;
-}
-
-/* Boost hand z-index during combat so it's above the combat overlay */
-.app--combat .floating-hand {
-  z-index: 150;
-}
-
-/* When hand is focused during combat, it should be ABOVE everything */
-.app--combat .floating-hand--focus {
-  z-index: 500;
-}
-
-/* Same for carousel track when in focus mode during combat */
-.app--combat .carousel-track {
-  z-index: 150;
-}
-
-/* Focused carousel panes need highest priority during combat */
-.app--combat .tactic-carousel--focus,
-.app--combat .floating-unit-carousel--focus {
-  z-index: 500;
 }
 
 /* ============================================
@@ -288,77 +246,13 @@ body {
 }
 
 /* ============================================
-   Panel Styling
-   ============================================ */
-
-.panel {
-  background: var(--surface-raised);
-  border-radius: 8px;
-  padding: 1rem;
-}
-
-/* ============================================
-   Overlay (modal-like backdrop)
-   ============================================ */
-
-.overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--scrim-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-}
-
-.overlay__content {
-  background: var(--surface-raised);
-  border-radius: 12px;
-  padding: 2rem;
-  max-width: 90vw;
-  max-height: 90vh;
-  overflow: auto;
-}
-
-/* ============================================
    Hex Grid
    ============================================ */
 
-.hex-grid {
-  background: var(--surface-canvas);
-  border-radius: 8px;
-}
+.hex-grid { background: var(--surface-canvas); }
 
-.hero-token {
-  filter: drop-shadow(0 0 4px #FF4444);
-}
-
-/* ============================================
-   Combat Overlay
-   ============================================ */
-
-.combat-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--scrim-combat);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 200;
-}
-
-/* ============================================
-   Path Line Animation
-   ============================================ */
-
-@keyframes pathFlow {
-  0% {
-    stroke-dashoffset: 0;
-  }
-  100% {
-    stroke-dashoffset: -20;
-  }
-}
+/* Inset focus indicator so keyboard focus on the full-viewport map stays visible. */
+.hex-grid:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* ============================================
    Cinematic Mode
@@ -367,32 +261,20 @@ body {
    to let the player focus on the map action.
    ============================================ */
 
-/* During cinematic mode - fade out UI elements */
-.app--cinematic .floating-hand,
-.app--cinematic .end-turn-seal,
-.app--cinematic .turn-actions,
-.app--cinematic .carousel-track,
-.app--cinematic .tactic-carousel,
-.app--cinematic .floating-unit-carousel,
+/* The table steps back while the map plays something out. */
+.app--cinematic .round-board,
+.app--cinematic .hero-mat,
+.app--cinematic .turn-plate,
 .app--cinematic .mana-source-overlay {
-  opacity: 0.15;
+  opacity: 0.35;
   pointer-events: none;
-  transform: translateY(10px);
-  transition: opacity 0.3s ease, transform 0.3s ease;
 }
 
-/* Top bar stays visible but slightly dimmed */
-.app--cinematic .top-bar {
-  opacity: 0.5;
-  pointer-events: none;
+.app .round-board,
+.app .hero-mat,
+.app .turn-plate,
+.app .mana-source-overlay {
   transition: opacity 0.3s ease;
-}
-
-/* Ghost hexes (explore targets) hidden during cinematic */
-.app--cinematic .ghost-hex-polygon {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease;
 }
 
 /* Hex overlays (movement highlights) hidden during cinematic */
@@ -401,14 +283,16 @@ body {
   pointer-events: none;
 }
 
-/* Restore elements when cinematic ends */
-.app:not(.app--cinematic) .floating-hand,
-.app:not(.app--cinematic) .end-turn-seal,
-.app:not(.app--cinematic) .turn-actions,
-.app:not(.app--cinematic) .carousel-track,
-.app:not(.app--cinematic) .tactic-carousel,
-.app:not(.app--cinematic) .floating-unit-carousel,
-.app:not(.app--cinematic) .mana-source-overlay,
-.app:not(.app--cinematic) .top-bar {
-  transition: opacity 0.3s ease, transform 0.3s ease;
+/* ============================================
+   Utilities
+   ============================================ */
+
+/* Read by screen readers and reachable by keyboard, drawn by the canvas. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

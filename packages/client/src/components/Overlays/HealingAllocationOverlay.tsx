@@ -1,5 +1,5 @@
 /**
- * HealingAllocationOverlay - Allocate healing points between hero wounds and wounded units.
+ * HealingAllocationOverlay - share healing out between your own Wounds and your wounded Units.
  *
  * Supports:
  * - Site healing at Villages (3 Inf/HP) and Monasteries (2 Inf/HP), combined with any
@@ -11,7 +11,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hexKey, UNIT_STATE_READY } from "@mage-knight/shared";
-import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import {
@@ -20,14 +19,8 @@ import {
   pickNextHealingAction,
   type HealingAllocationDraft,
 } from "../../rust/legalActionUtils";
+import { TableQuestion } from "../TableQuestion";
 import "./HealingAllocationOverlay.css";
-
-const ROMAN_LEVELS: Record<number, string> = {
-  1: "I",
-  2: "II",
-  3: "III",
-  4: "IV",
-};
 
 const EMPTY_DRAFT: HealingAllocationDraft = {
   heroWounds: 0,
@@ -47,13 +40,40 @@ export interface HealingAllocationOverlayProps {
 }
 
 export function HealingAllocationOverlay({ isOpen, onClose }: HealingAllocationOverlayProps) {
-  useRegisterOverlay(isOpen);
-
-  if (!isOpen) {
-    return null;
-  }
-
+  if (!isOpen) return null;
   return <HealingAllocationDialog onClose={onClose} />;
+}
+
+interface HealRowProps {
+  readonly name: string;
+  readonly detail: string;
+  readonly count: number;
+  readonly countTestId: string;
+  readonly canAdd: boolean;
+  readonly canRemove: boolean;
+  readonly onAdjust: (delta: number) => void;
+}
+
+function HealRow({ name, detail, count, countTestId, canAdd, canRemove, onAdjust }: HealRowProps) {
+  return (
+    <li className={`healing__row ${count > 0 ? "healing__row--picked" : ""}`}>
+      <span className="healing__name">
+        {name}
+        <small>{detail}</small>
+      </span>
+      <button type="button" className="healing__step" onClick={() => onAdjust(-1)} disabled={!canRemove} aria-label={`Heal one less: ${name}`}>
+        −
+      </button>
+      <output className="healing__count" data-testid={countTestId}>{count}</output>
+      <button type="button" className="healing__step" onClick={() => onAdjust(1)} disabled={!canAdd} aria-label={`Heal one more: ${name}`}>
+        +
+      </button>
+    </li>
+  );
+}
+
+function countWounds(count: number): string {
+  return count === 1 ? "1 Wound" : `${count} Wounds`;
 }
 
 function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
@@ -140,10 +160,6 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
     });
   }, []);
 
-  const handleReset = useCallback(() => {
-    setDraft(EMPTY_DRAFT);
-  }, []);
-
   const handleConfirm = useCallback(() => {
     if (!evaluation?.canConfirm || isSubmitting) return;
     const first = pickNextHealingAction(draft, legalActions);
@@ -181,274 +197,87 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
     return null;
   }
 
-  const title =
-    budget.mode === "site" && budget.siteName
-      ? `${budget.siteName} Healing`
-      : "Spend Healing Points";
-
-  const subtitle =
-    budget.mode === "site" && budget.healCost !== null
-      ? `${budget.healCost} Influence = 1 Healing Point`
-      : "Allocate accumulated healing points to wounded units";
-
-  const hasAnyTargets = budget.canHealHero || budget.woundedUnits.length > 0;
-  const remainingInfluence = Math.max(0, budget.effectiveInfluence - evaluation.influenceCost);
+  const isAtSite = budget.mode === "site" && budget.healCost !== null;
+  const title = isAtSite && budget.siteName ? `Healing at the ${budget.siteName}` : "Share out your healing";
+  const price = (points: number) =>
+    isAtSite && budget.healCost !== null
+      ? `${points * budget.healCost} Influence for each Wound`
+      : `${points} healing for each Wound`;
+  const hasAnyTargets = budget.heroWoundsInHand > 0 || budget.woundedUnits.length > 0;
 
   return (
-    <div
-      className="overlay healing-allocation-backdrop"
-      onClick={!isSubmitting ? onClose : undefined}
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-    >
-      <div
-        className="overlay__content healing-allocation"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="healing-allocation__header">
-          <div>
-            <h2 className="healing-allocation__title">{title}</h2>
-            <p className="healing-allocation__subtitle">{subtitle}</p>
-          </div>
+    <TableQuestion>
+      <div className="healing" role="dialog" aria-modal="true" aria-label={title}>
+        <h2 className="healing__title">{title}</h2>
+        <p className="healing__budget">
+          {isAtSite
+            ? `You have ${Math.max(0, budget.effectiveInfluence - evaluation.influenceCost)} Influence left to spend.`
+            : `You have ${evaluation.remainingPoints} healing left to give.`}
+          {isAtSite && budget.poolHealingPoints > 0 && ` ${budget.poolHealingPoints} healing from your cards covers unit wounds first.`}
+          {isAtSite && budget.reputationBonusPending !== 0 && " Your Reputation is already counted."}
+        </p>
+
+        {!hasAnyTargets && <p className="healing__budget">Nobody is wounded.</p>}
+        <ul className="healing__rows">
+          {budget.heroWoundsInHand > 0 && (
+            <HealRow
+              name={`${countWounds(budget.heroWoundsInHand)} in your hand`}
+              detail={budget.canHealHero ? price(1) : "Only healing bought at a site can remove these here"}
+              count={draft.heroWounds}
+              countTestId="hero-heal-count"
+              canAdd={canIncrementHero}
+              canRemove={draft.heroWounds > 0 && !isSubmitting}
+              onAdjust={handleAdjustHero}
+            />
+          )}
+          {budget.woundedUnits.map((unit) => {
+            const allocated = draft.unitHeals[unit.instanceId] ?? 0;
+            const playerUnit = player.units.find((entry) => entry.instanceId === unit.instanceId);
+            const readiness = playerUnit
+              ? playerUnit.state === UNIT_STATE_READY
+                ? "Ready"
+                : "Spent"
+              : null;
+            const canAdd =
+              !isSubmitting &&
+              evaluateHealingAllocation(budget, {
+                ...draft,
+                unitHeals: { ...draft.unitHeals, [unit.instanceId]: allocated + 1 },
+              }).isValid;
+            return (
+              <HealRow
+                key={unit.instanceId}
+                name={unit.name}
+                detail={[
+                  readiness,
+                  unit.isPoisoned ? "Poisoned (2 Wounds)" : null,
+                  price(unit.level),
+                ].filter(Boolean).join(" · ")}
+                count={allocated}
+                countTestId={`unit-heal-count-${unit.instanceId}`}
+                canAdd={canAdd}
+                canRemove={allocated > 0 && !isSubmitting}
+                onAdjust={(delta) => handleAdjustUnit(unit.instanceId, delta)}
+              />
+            );
+          })}
+        </ul>
+
+        <div className="healing__buttons">
+          <button type="button" className="healing__button" onClick={onClose} disabled={isSubmitting}>
+            Not now
+          </button>
           <button
             type="button"
-            className="healing-allocation__close"
-            onClick={onClose}
-            disabled={isSubmitting}
-            aria-label="Close healing dialog"
+            className="healing__button healing__button--confirm"
+            onClick={handleConfirm}
+            disabled={!evaluation.canConfirm || isSubmitting}
+            data-testid="confirm-healing-btn"
           >
-            &times;
+            {isSubmitting ? "Healing…" : "Heal"}
           </button>
         </div>
-
-        {/* Budget Summary Strip */}
-        <div className="healing-allocation__budget">
-          <div className="healing-allocation__stat">
-            <span className="healing-allocation__stat-label">Healing Points</span>
-            <span className="healing-allocation__stat-value healing-allocation__stat-value--heal">
-              {evaluation.allocatedPoints} / {budget.totalAvailablePoints} HP
-            </span>
-            {budget.poolHealingPoints > 0 && budget.mode === "site" && (
-              <span className="healing-allocation__stat-detail">
-                {budget.poolHealingPoints} pool + {budget.buyableHealingPoints} site
-              </span>
-            )}
-          </div>
-
-          {budget.mode === "site" && (
-            <div className="healing-allocation__stat">
-              <span className="healing-allocation__stat-label">Influence Cost</span>
-              <span className="healing-allocation__stat-value healing-allocation__stat-value--influence">
-                {evaluation.influenceCost} / {budget.effectiveInfluence}
-              </span>
-              <span className="healing-allocation__stat-detail">
-                {remainingInfluence} remaining
-                {budget.reputationBonusPending !== 0
-                  ? ` (incl. ${budget.reputationBonusPending > 0 ? "+" : ""}${budget.reputationBonusPending} rep)`
-                  : ""}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Target Rows */}
-        {!hasAnyTargets ? (
-          <p className="healing-allocation__empty">
-            No hero wounds or wounded units available to heal.
-          </p>
-        ) : (
-          <div className="healing-allocation__targets">
-            {/* Hero Wounds Row */}
-            {budget.heroWoundsInHand > 0 && (
-              <div className="healing-allocation__section">
-                <h3 className="healing-allocation__section-title">Hero</h3>
-                <div
-                  className={`healing-allocation__row ${
-                    draft.heroWounds > 0 ? "healing-allocation__row--active" : ""
-                  }`}
-                >
-                  <div className="healing-allocation__target-info">
-                    <div className="healing-allocation__target-name">
-                      Hero Wounds in Hand
-                      <span className="healing-allocation__badge healing-allocation__badge--wound">
-                        {budget.heroWoundsInHand} wound{budget.heroWoundsInHand !== 1 ? "s" : ""}
-                      </span>
-                    </div>
-                    <div className="healing-allocation__target-meta">
-                      {budget.canHealHero && budget.healCost !== null
-                        ? `1 HP (${budget.healCost} Inf) per wound`
-                        : "Requires site influence to buy hero healing"}
-                    </div>
-                  </div>
-
-                  <div className="healing-allocation__controls">
-                    <button
-                      type="button"
-                      className="healing-allocation__step-btn"
-                      onClick={() => handleAdjustHero(-1)}
-                      disabled={draft.heroWounds <= 0 || isSubmitting}
-                      aria-label="Decrease hero wounds healed"
-                    >
-                      -
-                    </button>
-                    <span className="healing-allocation__count" data-testid="hero-heal-count">
-                      {draft.heroWounds}
-                    </span>
-                    <button
-                      type="button"
-                      className="healing-allocation__step-btn"
-                      onClick={() => handleAdjustHero(1)}
-                      disabled={!canIncrementHero}
-                      aria-label="Increase hero wounds healed"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Wounded Units Section */}
-            {budget.woundedUnits.length > 0 && (
-              <div className="healing-allocation__section">
-                <h3 className="healing-allocation__section-title">Wounded Units</h3>
-                {budget.woundedUnits.map((unit) => {
-                  const allocated = draft.unitHeals[unit.instanceId] ?? 0;
-                  const canIncrementUnit =
-                    !isSubmitting &&
-                    evaluateHealingAllocation(budget, {
-                      ...draft,
-                      unitHeals: {
-                        ...draft.unitHeals,
-                        [unit.instanceId]: allocated + 1,
-                      },
-                    }).isValid;
-
-                  const romanLevel = ROMAN_LEVELS[unit.level] ?? String(unit.level);
-                  const costLabel =
-                    budget.mode === "site" && budget.healCost !== null
-                      ? `${unit.level} HP (${unit.level * budget.healCost} Inf) per wound`
-                      : `${unit.level} HP per wound`;
-
-                  let poisonHint: string | null = null;
-                  if (unit.isPoisoned) {
-                    if (allocated === 1) {
-                      poisonHint = "Partial heal — 1 wound will remain";
-                    } else if (allocated === 2) {
-                      poisonHint = "Full heal — removes both poison wounds";
-                    }
-                  }
-
-                  return (
-                    <div
-                      key={unit.instanceId}
-                      className={`healing-allocation__row ${
-                        allocated > 0 ? "healing-allocation__row--active" : ""
-                      }`}
-                    >
-                      <div className="healing-allocation__target-info">
-                        <div className="healing-allocation__target-name">
-                          <span>{unit.name}</span>
-                          <span className="healing-allocation__badge healing-allocation__badge--level">
-                            Lv {romanLevel}
-                          </span>
-                          <span
-                            className={`healing-allocation__badge ${
-                              unit.isPoisoned
-                                ? "healing-allocation__badge--poison"
-                                : "healing-allocation__badge--wound"
-                            }`}
-                          >
-                            {unit.isPoisoned ? "Poisoned (2 wounds)" : "1 wound"}
-                          </span>
-                          {unit.state !== UNIT_STATE_READY && (
-                            <span className="healing-allocation__badge healing-allocation__badge--spent">
-                              Spent
-                            </span>
-                          )}
-                        </div>
-                        <div className="healing-allocation__target-meta">
-                          {costLabel}
-                          {poisonHint ? ` · ${poisonHint}` : ""}
-                        </div>
-                      </div>
-
-                      <div className="healing-allocation__controls">
-                        <button
-                          type="button"
-                          className="healing-allocation__step-btn"
-                          onClick={() => handleAdjustUnit(unit.instanceId, -1)}
-                          disabled={allocated <= 0 || isSubmitting}
-                          aria-label={`Decrease wounds healed for ${unit.name}`}
-                        >
-                          -
-                        </button>
-                        <span
-                          className="healing-allocation__count"
-                          data-testid={`unit-heal-count-${unit.instanceId}`}
-                        >
-                          {allocated}
-                        </span>
-                        <button
-                          type="button"
-                          className="healing-allocation__step-btn"
-                          onClick={() => handleAdjustUnit(unit.instanceId, 1)}
-                          disabled={!canIncrementUnit}
-                          aria-label={`Increase wounds healed for ${unit.name}`}
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Footer Actions */}
-        <div className="healing-allocation__footer">
-          <div className="healing-allocation__summary-text">
-            {evaluation.allocatedPoints > 0
-              ? `Allocating ${evaluation.allocatedPoints} HP${
-                  budget.mode === "site" ? ` (${evaluation.influenceCost} Influence)` : ""
-                }`
-              : `${evaluation.remainingPoints} HP available to allocate`}
-          </div>
-
-          <div className="healing-allocation__buttons">
-            {evaluation.allocatedPoints > 0 && (
-              <button
-                type="button"
-                className="healing-allocation__btn healing-allocation__btn--ghost"
-                onClick={handleReset}
-                disabled={isSubmitting}
-              >
-                Reset
-              </button>
-            )}
-            <button
-              type="button"
-              className="healing-allocation__btn healing-allocation__btn--secondary"
-              onClick={onClose}
-              disabled={isSubmitting}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="healing-allocation__btn healing-allocation__btn--confirm"
-              onClick={handleConfirm}
-              disabled={!evaluation.canConfirm || isSubmitting}
-              data-testid="confirm-healing-btn"
-            >
-              {isSubmitting ? "Healing..." : "Confirm Healing"}
-            </button>
-          </div>
-        </div>
       </div>
-    </div>
+    </TableQuestion>
   );
 }

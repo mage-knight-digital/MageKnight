@@ -1,63 +1,32 @@
-/**
- * Turn Notification Toast styles
- *
- * Positioned at top center, non-blocking, dismissible on click
- */
-
+/* Whose turn it is, announced under the top edge of the table. Click to put it away. */
 .turn-notification-toast {
   position: fixed;
   top: 5rem;
   left: 50%;
-  transform: translateX(-50%);
   z-index: 9999;
-
-  padding: 0.75rem 1.5rem;
-  border-radius: 0.5rem;
-
-  font-family: "IM Fell English SC", serif;
-  font-size: 1.25rem;
-  font-weight: 500;
+  padding: 0.5rem 1.8rem 0.6rem;
+  font-family: var(--font-title);
+  font-size: 1.75rem;
+  line-height: 1.2;
   text-align: center;
   white-space: nowrap;
-
+  color: var(--text-primary);
+  background: var(--table-deep);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elev-3);
   cursor: pointer;
   user-select: none;
-
-  /* Subtle animation */
-  animation: toast-slide-in 0.3s ease-out;
+  transform: translateX(-50%);
+  animation: toast-slide-in 0.3s var(--ease-out-expo);
 }
-
-.turn-notification-toast--turn-change {
-  background: linear-gradient(135deg, #2d1f12 0%, #1a1209 100%);
-  border: 2px solid #8b7355;
-  color: #e8dcc4;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-}
-
-.turn-notification-toast--round-end {
-  background: linear-gradient(135deg, #1f2d12 0%, #0d1a09 100%);
-  border: 2px solid #558b55;
-  color: #c4e8c4;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-}
-
-.turn-notification-toast:hover {
-  opacity: 0.9;
-}
-
-.turn-notification-toast__message {
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
-}
+.turn-notification-toast--round-end { border-top-color: var(--text-primary); }
+.turn-notification-toast:hover { background: var(--table-ground); }
 
 @keyframes toast-slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(-20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
-  }
+  from { opacity: 0; transform: translate(-50%, -1.25rem); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-notification-toast { animation: none; }
 }
