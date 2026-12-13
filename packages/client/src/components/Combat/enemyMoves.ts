@@ -5,8 +5,8 @@
 import { COMBAT_PHASE_RANGED_SIEGE, ENEMIES } from "@mage-knight/shared";
 import type { CombatActions } from "../../hooks/useCombatActions";
 import { getEnemyDamageAssignment } from "../../rust/legalActionUtils";
-import type { ClientCombatEnemy, ClientCombatState, LegalAction } from "../../rust/types";
-import { getEnemyAttacks } from "../../utils/enemyAttacks";
+import type { ClientCombatEnemy, ClientCombatState, ClientEnemyAttackDamage, LegalAction } from "../../rust/types";
+import { formatDamageAmount, getEnemyAttacks } from "../../utils/enemyAttacks";
 
 export interface EnemyMove {
   readonly id: string;
@@ -84,7 +84,9 @@ export function getEnemyMoves(
   }
 
   const damage = getEnemyDamage(enemy, combat, actions);
-  if (damage) moves.push({ id: "damage", label: "Take the damage" });
+  if (damage) {
+    moves.push({ id: "damage", label: nameDamageMove(getAttackDamage(enemy, damage.attackIndex)) });
+  }
 
   const targetIndex = getAttackTargets(combat).indexOf(enemy);
   const target = actions.subsetSelectOptions.find((option) => option.index === targetIndex);
@@ -97,8 +99,29 @@ export function getEnemyMoves(
   return moves;
 }
 
-/** The damage this enemy is dealing now, with who may take it. */
-export function getEnemyDamage(enemy: ClientCombatEnemy, combat: ClientCombatState, actions: CombatActions) {
+/** The engine's incoming and remaining damage for one attack, absent outside AssignDamage or in old replays. */
+export function getAttackDamage(
+  enemy: ClientCombatEnemy | undefined,
+  attackIndex: number,
+): ClientEnemyAttackDamage | undefined {
+  return enemy?.attacksDamageRemaining?.[attackIndex];
+}
+
+/** "Take 8 damage", or "Take 5 of 8 damage" once units have absorbed some of it. */
+export function nameDamageMove(attackDamage: ClientEnemyAttackDamage | undefined): string {
+  return attackDamage ? `Take ${formatDamageAmount(attackDamage)}` : "Take the damage";
+}
+
+/**
+ * The damage this enemy is dealing now, with who may take it. With `expectedAttackIndex`, only
+ * while that attack is still the one awaiting assignment.
+ */
+export function getEnemyDamage(
+  enemy: ClientCombatEnemy,
+  combat: ClientCombatState,
+  actions: CombatActions,
+  expectedAttackIndex?: number,
+) {
   const engineIndex = (actions.damageToHeroOptions[0] ?? actions.damageToUnitOptions[0])?.enemyIndex;
   if (
     engineIndex === undefined ||
@@ -106,7 +129,12 @@ export function getEnemyDamage(enemy: ClientCombatEnemy, combat: ClientCombatSta
   ) {
     return null;
   }
-  return getEnemyDamageAssignment(engineIndex, actions.damageToHeroOptions, actions.damageToUnitOptions);
+  return getEnemyDamageAssignment(
+    engineIndex,
+    actions.damageToHeroOptions,
+    actions.damageToUnitOptions,
+    expectedAttackIndex,
+  );
 }
 
 /** Pending damage that could not be tied to one visible enemy card. */

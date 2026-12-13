@@ -34,6 +34,7 @@ export type {
   ClientCooperativeAssaultProposal,
   ClientCooperativeDistributionEntry,
   ClientEnemyAttack,
+  ClientEnemyAttackDamage,
   ClientGameState,
   ClientHexEnemy,
   ClientHexState,

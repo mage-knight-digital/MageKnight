@@ -2,7 +2,7 @@
  * DamageAssignmentPanel - who takes the damage when you could hide behind a unit.
  *
  * Every answer is a legal action. The engine works out what armor absorbs and
- * how many wounds are left.
+ * how many wounds are left, and says how much of the attack is still to be taken.
  */
 
 import { useCallback, useMemo } from "react";
@@ -10,7 +10,8 @@ import { createPortal } from "react-dom";
 import { HERO_NAMES, getUnit } from "@mage-knight/shared";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { formatUnitDisplayName } from "../../rust/legalActionUtils";
-import type { LegalAction } from "../../rust/types";
+import type { ClientEnemyAttackDamage, LegalAction } from "../../rust/types";
+import { formatDamageAmount, getElementInfo, hasCarryover, resistsElement } from "../../utils/enemyAttacks";
 import { ChoicePlates, type ChoicePlate } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 
@@ -21,6 +22,8 @@ interface UnitAction {
 
 interface DamageAssignmentPanelProps {
   readonly enemyName?: string;
+  /** The engine's incoming and remaining damage for this attack; absent in old replays. */
+  readonly attackDamage?: ClientEnemyAttackDamage;
   readonly heroAction?: LegalAction;
   readonly unitActions: readonly UnitAction[];
   readonly thugsPaymentActions?: readonly UnitAction[];
@@ -33,8 +36,21 @@ interface DamagePlate extends ChoicePlate {
   readonly onChoose: () => void;
 }
 
+const HERO_PLATE_ID = "hero";
+
+/** "5 of 8 Physical damage left, Brutal" or "8 Fire damage, Poison". */
+export function describeAttackDamage(attackDamage: ClientEnemyAttackDamage): string {
+  const { element, isBrutal, isPoison, isParalyze } = attackDamage;
+  const amount = formatDamageAmount(attackDamage, `${getElementInfo(element).name} damage`);
+  const left = hasCarryover(attackDamage) ? `${amount} left` : amount;
+  return [left, isBrutal && "Brutal", isPoison && "Poison", isParalyze && "Paralyze"]
+    .filter(Boolean)
+    .join(", ");
+}
+
 export function DamageAssignmentPanel({
   enemyName,
+  attackDamage,
   heroAction,
   unitActions,
   thugsPaymentActions = [],
@@ -50,12 +66,15 @@ export function DamageAssignmentPanel({
 
     const units = unitActions.map(({ unitInstanceId, action }): DamagePlate => {
       const unit = findUnit(unitInstanceId);
-      const armor = unit && getUnit(unit.unitId)?.armor;
+      const definition = unit && getUnit(unit.unitId);
+      const resists =
+        definition && attackDamage && resistsElement(definition.resistances, attackDamage.element);
       return {
         id: `unit-${unitInstanceId}`,
         text: [
           nameUnit(unitInstanceId),
-          armor !== undefined && `armor ${armor}`,
+          definition && `armor ${definition.armor}`,
+          resists && attackDamage && `resists ${getElementInfo(attackDamage.element).name.toLowerCase()}`,
           unit?.wounded && "already wounded",
         ].filter(Boolean).join(", "),
         testId: `assign-unit-${unitInstanceId}`,
@@ -73,21 +92,29 @@ export function DamageAssignmentPanel({
     const hero: readonly DamagePlate[] =
       heroAction && player
         ? [{
-            id: "hero",
+            id: HERO_PLATE_ID,
             text: `${HERO_NAMES[player.hero] ?? player.hero}, armor ${player.armor}`,
             testId: "damage-take-all-btn",
             onChoose: () => onSendAction(heroAction),
           }]
         : [];
     return [...hero, ...units, ...payments];
-  }, [heroAction, onPayThugsInfluence, onSendAction, player, thugsPaymentActions, unitActions]);
+  }, [attackDamage, heroAction, onPayThugsInfluence, onSendAction, player, thugsPaymentActions, unitActions]);
 
   const handleSelect = useCallback((id: string) => plates.find((plate) => plate.id === id)?.onChoose(), [plates]);
+
+  const isHeroOnly = plates.length > 0 && plates.every((plate) => plate.id === HERO_PLATE_ID);
+  const isPartlyTaken = attackDamage !== undefined && hasCarryover(attackDamage);
+  const note = [
+    attackDamage && describeAttackDamage(attackDamage),
+    isHeroOnly && isPartlyTaken && "Only your hero can take the rest.",
+  ].filter(Boolean).join(". ");
 
   return createPortal(
     <TableQuestion testId="damage-assignment-panel">
       <ChoicePlates
         question={enemyName ? `Who takes the damage from ${enemyName}?` : "Who takes the damage?"}
+        note={note || undefined}
         plates={plates}
         onSelect={handleSelect}
         onCancel={onCancel}

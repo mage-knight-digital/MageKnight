@@ -1713,7 +1713,7 @@ pub(crate) struct EffectiveEnemyAttack {
     pub is_poison: bool,
     pub is_paralyze: bool,
     is_assassination: bool,
-    is_brutal: bool,
+    pub is_brutal: bool,
     is_vampiric: bool,
 }
 
@@ -1909,6 +1909,38 @@ pub(crate) fn attack_is_prevented(enemy: &CombatEnemy, index: usize) -> bool {
         || enemy.attacks_cancelled.get(index).copied().unwrap_or(false)
 }
 
+/// Whether `attack_index` still needs damage assigned (not blocked, cancelled, or fully assigned).
+pub(crate) fn attack_awaits_assignment(enemy: &CombatEnemy, attack_index: usize) -> bool {
+    !attack_is_prevented(enemy, attack_index)
+        && !enemy
+            .attacks_damage_assigned
+            .get(attack_index)
+            .copied()
+            .unwrap_or(true)
+}
+
+/// Unassigned damage left on `attack_index` for `player_id`.
+///
+/// Zero when the enemy cannot attack the player (defeated, hidden, not faced, skipped) or the
+/// attack no longer awaits assignment. Built from the same predicates as [`unassigned_attacks`]
+/// and the `AssignDamageTo*` validator, so the client projection cannot diverge from either.
+pub(crate) fn unassigned_attack_damage(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    attack_index: usize,
+    attack: &EffectiveEnemyAttack,
+    player_id: &PlayerId,
+    modifiers: &[ActiveModifier],
+) -> u32 {
+    if can_attack_player(combat, enemy, player_id, modifiers)
+        && attack_awaits_assignment(enemy, attack_index)
+    {
+        attack.remaining_damage()
+    } else {
+        0
+    }
+}
+
 /// Remaining attacks in damage-assignment order for the acting player.
 pub(crate) fn unassigned_attacks<'a>(
     combat: &'a CombatState,
@@ -1925,13 +1957,7 @@ pub(crate) fn unassigned_attacks<'a>(
                 .into_iter()
                 .flat_map(move |def| {
                     (0..attack_count(def)).filter_map(move |attack_index| {
-                        if attack_is_prevented(enemy, attack_index)
-                            || enemy
-                                .attacks_damage_assigned
-                                .get(attack_index)
-                                .copied()
-                                .unwrap_or(true)
-                        {
+                        if !attack_awaits_assignment(enemy, attack_index) {
                             return None;
                         }
                         let attack =

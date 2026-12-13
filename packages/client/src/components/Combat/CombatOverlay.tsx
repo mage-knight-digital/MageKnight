@@ -17,7 +17,7 @@ import { CombatPhaseTrack } from "./CombatPhaseTrack";
 import { getEnemyRow } from "./combatLayout";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
-import { getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
+import { getAttackDamage, getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
 import { PixiEnemyCard, type EnemyCardData } from "./PixiEnemyCard";
 import { PixiEnemyTokens } from "./PixiEnemyTokens";
 import { PixiScreenEffects } from "./PixiScreenEffects";
@@ -48,7 +48,7 @@ function describeEnemy(enemy: ClientCombatEnemy, isTargeted: boolean): string {
 
 export function CombatOverlay({ combat }: CombatOverlayProps) {
   const { enemies, phase } = combat;
-  const { sendAction } = useGame();
+  const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
   const combatActions = useCombatActions();
   const viewport = useViewport();
@@ -59,16 +59,25 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   const [focusedMove, setFocusedMove] = useState<FocusedMove | null>(null);
   const detailEnemy = enemies.find((enemy) => enemy.instanceId === detailEnemyId);
 
-  // Kept with its phase and cleared as soon as combat leaves that phase, so
-  // undoing out of AssignDamage and returning later never reopens an old prompt.
-  const [damageQuestion, setDamageQuestion] = useState<{ phase: typeof phase; instanceId: string } | null>(null);
-  if (damageQuestion && damageQuestion.phase !== phase) {
+  // Kept with its phase and attack, and cleared as soon as that attack is no longer the one
+  // awaiting assignment (fully taken, moved on to the next attack, or the phase changed), so
+  // undoing back into it later never reopens an old prompt. While the session has no legal
+  // actions at all (disconnected or not ready) only a phase change clears it, so the same
+  // question comes back once the engine's actions return.
+  const [damageQuestion, setDamageQuestion] = useState<{
+    phase: typeof phase;
+    instanceId: string;
+    attackIndex: number;
+  } | null>(null);
+  const damagingEnemy = damageQuestion?.phase === phase
+    ? enemies.find((enemy) => enemy.instanceId === damageQuestion.instanceId)
+    : undefined;
+  const damage = damagingEnemy
+    ? getEnemyDamage(damagingEnemy, combat, combatActions, damageQuestion?.attackIndex)
+    : null;
+  if (damageQuestion && (damageQuestion.phase !== phase || (!damage && legalActions.length > 0))) {
     setDamageQuestion(null);
   }
-  const damagingEnemy = enemies.find(
-    (enemy) => damageQuestion?.phase === phase && enemy.instanceId === damageQuestion.instanceId,
-  );
-  const damage = damagingEnemy ? getEnemyDamage(damagingEnemy, combat, combatActions) : null;
   const unmatchedDamage = useMemo(
     () => getUnmatchedDamage(combat, combatActions),
     [combat, combatActions],
@@ -111,7 +120,7 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
     const assignment = getEnemyDamage(enemy, combat, combatActions);
     if (!assignment) return;
     if (shouldOpenDamageAssignmentPanel(assignment, combatActions.thugsDamagePayment.length)) {
-      setDamageQuestion({ phase, instanceId: enemy.instanceId });
+      setDamageQuestion({ phase, instanceId: enemy.instanceId, attackIndex: assignment.attackIndex });
     } else if (assignment.heroAction) {
       sendAction(assignment.heroAction);
     }
@@ -156,13 +165,16 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
       {damage && damagingEnemy && (
         <DamageAssignmentPanel
           enemyName={damagingEnemy.name}
+          attackDamage={getAttackDamage(damagingEnemy, damage.attackIndex)}
           heroAction={damage.heroAction}
           unitActions={damage.unitActions}
           thugsPaymentActions={combatActions.thugsDamagePayment}
           onPayThugsInfluence={(action) => sendAction(action)}
           onSendAction={(action) => {
-            sendAction(action);
-            setDamageQuestion(null);
+            // A refused dispatch (another answer still in flight) leaves the question open.
+            if (sendAction(action) === false) return;
+            // The hero takes all that is left; a unit may leave some for the next answer.
+            if (action === damage.heroAction) setDamageQuestion(null);
           }}
           onCancel={() => setDamageQuestion(null)}
         />

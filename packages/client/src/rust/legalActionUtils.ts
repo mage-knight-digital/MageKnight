@@ -574,15 +574,23 @@ export interface EnemyDamageAssignment {
   unitActions: { unitInstanceId: string; action: LegalAction }[];
 }
 
+/**
+ * The damage assignment the engine offers for `enemyIndex`. With `expectedAttackIndex`, returns
+ * null unless that exact attack is still the one awaiting assignment.
+ */
 export function getEnemyDamageAssignment(
   enemyIndex: number,
   heroOptions: DamageToHeroOption[],
   unitOptions: DamageToUnitOption[],
+  expectedAttackIndex?: number,
 ): EnemyDamageAssignment | null {
   const heroOpt = heroOptions.find((d) => d.enemyIndex === enemyIndex);
   const matchingUnits = unitOptions.filter((d) => d.enemyIndex === enemyIndex);
   const attackIndex = heroOpt?.attackIndex ?? matchingUnits[0]?.attackIndex;
   if (attackIndex === undefined) {
+    return null;
+  }
+  if (expectedAttackIndex !== undefined && attackIndex !== expectedAttackIndex) {
     return null;
   }
 

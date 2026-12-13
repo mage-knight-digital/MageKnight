@@ -443,6 +443,19 @@ describe("getEnemyDamageAssignment", () => {
     expect(getEnemyDamageAssignment(2, heroOptions, unitOptions)).toBeNull();
   });
 
+  it("returns null when the pending attack no longer matches expectedAttackIndex", () => {
+    const actions: LegalAction[] = [
+      { AssignDamageToHero: { enemy_index: 0, attack_index: 1 } },
+      { AssignDamageToUnit: { enemy_index: 0, attack_index: 1, unit_instance_id: "unit_p" } },
+    ];
+    const heroOptions = extractDamageToHeroOptions(actions);
+    const unitOptions = extractDamageToUnitOptions(actions);
+
+    expect(getEnemyDamageAssignment(0, heroOptions, unitOptions, 0)).toBeNull();
+    expect(getEnemyDamageAssignment(0, heroOptions, unitOptions, 1)?.attackIndex).toBe(1);
+    expect(getEnemyDamageAssignment(0, heroOptions, unitOptions)?.attackIndex).toBe(1);
+  });
+
   it("extracts PayThugsDamageInfluence options by unit instance ID", () => {
     const actions: LegalAction[] = [
       { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } },
