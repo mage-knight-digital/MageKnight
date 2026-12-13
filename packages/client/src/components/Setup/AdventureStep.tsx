@@ -7,11 +7,40 @@
  * are one logical moment that flows into taking seats.
  */
 
-import type { ExpansionId } from "@mage-knight/shared";
-import { ALL_EXPANSIONS, EXPANSION_DISPLAY_NAMES } from "@mage-knight/shared";
+import type {
+  DayNightMode,
+  DayNightSequenceConfig,
+  ExpansionId,
+  TimeOfDay,
+} from "@mage-knight/shared";
+import {
+  ALL_EXPANSIONS,
+  DAY_NIGHT_MODE_ALL_DAY,
+  DAY_NIGHT_MODE_ALL_NIGHT,
+  DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_STANDARD,
+  DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
+  EXPANSION_DISPLAY_NAMES,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
+  expandCustomDayNightPattern,
+  formatScenarioRounds,
+  formatTimeOfDay,
+  formatTimeOfDayGlyph,
+} from "@mage-knight/shared";
+import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
 import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
+
+const DEFAULT_PREVIEW_ROUNDS = 6;
+
+const DAY_NIGHT_MODE_OPTIONS: readonly { readonly mode: DayNightMode; readonly label: string }[] = [
+  { mode: DAY_NIGHT_MODE_STANDARD, label: "Standard" },
+  { mode: DAY_NIGHT_MODE_ALL_DAY, label: "All Day" },
+  { mode: DAY_NIGHT_MODE_ALL_NIGHT, label: "All Night" },
+  { mode: DAY_NIGHT_MODE_CUSTOM, label: "Custom" },
+];
 
 interface AdventureStepProps {
   readonly scenarios: readonly SetupScenarioOption[];
@@ -24,6 +53,9 @@ interface AdventureStepProps {
   readonly nextLabel?: string;
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly onToggleExpansion?: (expansionId: ExpansionId) => void;
+  readonly dayNightSequence?: DayNightSequenceConfig;
+  readonly savedCustomPattern?: readonly TimeOfDay[];
+  readonly onDayNightSequenceChange?: (sequence: DayNightSequenceConfig) => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -40,10 +72,66 @@ export function AdventureStep({
   nextLabel = "Take your seats",
   enabledExpansions,
   onToggleExpansion,
+  dayNightSequence,
+  savedCustomPattern = DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
+  onDayNightSequenceChange,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
 }: AdventureStepProps) {
+  const handleSelectDayNightMode = (mode: DayNightMode) => {
+    if (!onDayNightSequenceChange) return;
+    if (mode === DAY_NIGHT_MODE_CUSTOM) {
+      const pattern =
+        dayNightSequence?.mode === DAY_NIGHT_MODE_CUSTOM && dayNightSequence.pattern.length > 0
+          ? dayNightSequence.pattern
+          : savedCustomPattern;
+      onDayNightSequenceChange({ mode: DAY_NIGHT_MODE_CUSTOM, pattern });
+      return;
+    }
+    onDayNightSequenceChange({ mode });
+  };
+
+  const updateCustomPattern = (nextPattern: readonly TimeOfDay[]) => {
+    onDayNightSequenceChange?.({ mode: DAY_NIGHT_MODE_CUSTOM, pattern: nextPattern });
+  };
+
+  const togglePatternSlot = (index: number) => {
+    if (dayNightSequence?.mode !== DAY_NIGHT_MODE_CUSTOM) return;
+    const next = dayNightSequence.pattern.map((slot, i) =>
+      i === index ? (slot === TIME_OF_DAY_DAY ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY) : slot
+    );
+    updateCustomPattern(next);
+  };
+
+  const addPatternSlot = () => {
+    if (
+      dayNightSequence?.mode !== DAY_NIGHT_MODE_CUSTOM ||
+      dayNightSequence.pattern.length >= MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN
+    ) {
+      return;
+    }
+    const last = dayNightSequence.pattern[dayNightSequence.pattern.length - 1];
+    const nextSlot = last === TIME_OF_DAY_DAY ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY;
+    updateCustomPattern([...dayNightSequence.pattern, nextSlot]);
+  };
+
+  const removePatternSlot = () => {
+    if (
+      dayNightSequence?.mode !== DAY_NIGHT_MODE_CUSTOM ||
+      dayNightSequence.pattern.length <= 1
+    ) {
+      return;
+    }
+    updateCustomPattern(dayNightSequence.pattern.slice(0, -1));
+  };
+
+  const previewLength =
+    typeof scenario.rounds === "number" ? scenario.rounds : DEFAULT_PREVIEW_ROUNDS;
+  const customPreviewRounds =
+    dayNightSequence?.mode === DAY_NIGHT_MODE_CUSTOM
+      ? expandCustomDayNightPattern(dayNightSequence.pattern, previewLength)
+      : [];
   // Preserve catalog order while grouping by category.
   const groups: { category: string; items: SetupScenarioOption[] }[] = [];
   for (const option of scenarios) {
@@ -61,7 +149,7 @@ export function AdventureStep({
   );
   const facts = [
     { term: "Goal", value: scenario.objective },
-    { term: "Length", value: scenario.rounds },
+    { term: "Length", value: formatScenarioRounds(scenario.rounds) },
     { term: "Time", value: scenario.tableLength },
   ];
 
@@ -143,6 +231,92 @@ export function AdventureStep({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {dayNightSequence && onDayNightSequenceChange && (
+          <div className="setup-feature__option" role="group" aria-label="Day / Night">
+            <span className="setup-feature__option-label">Day / Night</span>
+            {DAY_NIGHT_MODE_OPTIONS.map(({ mode, label }) => {
+              const selected = dayNightSequence.mode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`setup-toggle ${selected ? "is-on" : ""}`}
+                  onClick={() => handleSelectDayNightMode(mode)}
+                  aria-pressed={selected}
+                >
+                  {label}
+                </button>
+              );
+            })}
+
+            {dayNightSequence.mode === DAY_NIGHT_MODE_CUSTOM && (
+              <div className="setup-day-night__editor">
+                <div
+                  className="setup-day-night__slots"
+                  role="group"
+                  aria-label="Custom Day / Night pattern"
+                >
+                  {dayNightSequence.pattern.map((slot, index) => {
+                    const isNight = slot === TIME_OF_DAY_NIGHT;
+                    const slotLabel = formatTimeOfDay(slot);
+                    return (
+                      <button
+                        key={`slot-${index}`}
+                        type="button"
+                        className={`setup-toggle setup-day-night__slot ${isNight ? "is-night" : "is-day"}`}
+                        onClick={() => togglePatternSlot(index)}
+                        aria-label={`Pattern slot ${index + 1}: ${slotLabel}`}
+                        title={`Slot ${index + 1}: ${slotLabel} (click to toggle)`}
+                      >
+                        {formatTimeOfDayGlyph(slot)}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="setup-toggle setup-day-night__step"
+                    onClick={removePatternSlot}
+                    disabled={dayNightSequence.pattern.length <= 1}
+                    aria-label="Remove pattern slot"
+                    title="Remove last pattern slot"
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="setup-toggle setup-day-night__step"
+                    onClick={addPatternSlot}
+                    disabled={dayNightSequence.pattern.length >= MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN}
+                    aria-label="Add pattern slot"
+                    title="Add pattern slot"
+                  >
+                    +
+                  </button>
+                </div>
+
+                <div
+                  className="setup-day-night__preview"
+                  role="img"
+                  aria-label={`Round preview: ${customPreviewRounds.map(formatTimeOfDay).join(", ")}`}
+                >
+                  <span className="setup-day-night__preview-label">Rounds</span>
+                  <span className="setup-day-night__preview-pips" aria-hidden="true">
+                    {customPreviewRounds.map((time, index) => (
+                      <span
+                        key={`preview-${index}`}
+                        className={`setup-day-night__pip ${time === TIME_OF_DAY_NIGHT ? "is-night" : "is-day"}`}
+                        title={`Round ${index + 1}: ${formatTimeOfDay(time)}`}
+                      >
+                        {formatTimeOfDayGlyph(time)}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>

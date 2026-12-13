@@ -13,9 +13,18 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
-import type { ExpansionId, GameConfig, HeroId } from "@mage-knight/shared";
+import type {
+  DayNightSequenceConfig,
+  ExpansionId,
+  GameConfig,
+  HeroId,
+  TimeOfDay,
+} from "@mage-knight/shared";
 import {
   ALL_EXPANSIONS,
+  DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_STANDARD,
+  DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -32,7 +41,9 @@ import {
   SCENARIO_MINE_LIBERATION_4P,
   SCENARIO_SOLO_CONQUEST,
   getAvailableHeroes,
+  getNonStandardDayNightSequence,
   isHeroAvailable,
+  supportsDayNightSequence,
 } from "@mage-knight/shared";
 import {
   SETUP_STEP_ADVENTURE,
@@ -119,7 +130,8 @@ export interface SetupScenarioOption {
   readonly launchVariants?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
   readonly minPlayers: number;
   readonly maxPlayers: number;
-  readonly rounds: string;
+  /** Numeric round count for timed scenarios, or descriptive length label for drills. */
+  readonly rounds: number | string;
   readonly tableLength: string;
   readonly objective: string;
 }
@@ -139,7 +151,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     launchConfig: { scenarioId: SCENARIO_FIRST_RECONNAISSANCE },
     minPlayers: 1,
     maxPlayers: 1,
-    rounds: "4 rounds",
+    rounds: 4,
     tableLength: "About 45 minutes",
     objective: "Reveal a city",
   },
@@ -153,7 +165,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     launchConfig: { scenarioId: SCENARIO_SOLO_CONQUEST },
     minPlayers: 1,
     maxPlayers: 1,
-    rounds: "6 rounds",
+    rounds: 6,
     tableLength: "About 2 hours",
     objective: "Conquer every city",
   },
@@ -171,7 +183,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     },
     minPlayers: 2,
     maxPlayers: 4,
-    rounds: "6 rounds",
+    rounds: 6,
     tableLength: "2 to 3 hours",
     objective: "Conquer every city",
   },
@@ -189,7 +201,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     },
     minPlayers: 2,
     maxPlayers: 4,
-    rounds: "4 rounds",
+    rounds: 4,
     tableLength: "60 to 90 minutes",
     objective: "First to conquer",
   },
@@ -207,7 +219,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     },
     minPlayers: 2,
     maxPlayers: 4,
-    rounds: "4 rounds",
+    rounds: 4,
     tableLength: "60 to 90 minutes",
     objective: "Liberate every mine",
   },
@@ -303,7 +315,8 @@ export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
   launchConfig: SetupScenarioLaunchConfig,
-  enabledExpansions: readonly ExpansionId[] = []
+  enabledExpansions: readonly ExpansionId[] = [],
+  dayNightSequence?: DayNightSequenceConfig
 ): GameConfig | null {
   const heroIds = selectedHeroes.slice(0, playerCount);
   if (
@@ -322,6 +335,9 @@ export function createGameConfigForSetup(
     heroId: heroId!,
     controller: GAME_SEAT_CONTROLLER_LOCAL,
   }));
+  const nonStandardDayNight = supportsDayNightSequence(launchConfig)
+    ? getNonStandardDayNightSequence(dayNightSequence)
+    : undefined;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -331,6 +347,7 @@ export function createGameConfigForSetup(
     scenarioId: launchConfig.scenarioId,
     ...(launchConfig.serverScenario ? { serverScenario: launchConfig.serverScenario } : {}),
     ...(enabledExpansions.length > 0 ? { enabledExpansions } : {}),
+    ...(nonStandardDayNight ? { dayNightSequence: nonStandardDayNight } : {}),
   };
 }
 
@@ -338,6 +355,7 @@ export interface CreateOnlineRoomParams {
   readonly playerCount: number;
   readonly scenarioId: GameConfig["scenarioId"];
   readonly heroId: HeroId;
+  readonly dayNightSequence?: DayNightSequenceConfig;
 }
 
 interface SetupScreenProps {
@@ -410,6 +428,12 @@ export function SetupScreen({
     Array.from({ length: initialSeatCount }, () => null)
   );
   const [enabledExpansions, setEnabledExpansions] = useState<ExpansionId[]>([]);
+  const [dayNightSequence, setDayNightSequence] = useState<DayNightSequenceConfig>({
+    mode: DAY_NIGHT_MODE_STANDARD,
+  });
+  const [savedCustomPattern, setSavedCustomPattern] = useState<readonly TimeOfDay[]>(
+    DEFAULT_CUSTOM_DAY_NIGHT_PATTERN
+  );
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -437,6 +461,10 @@ export function SetupScreen({
   const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
   const launchConfig = getLaunchConfig(scenario, playerCount);
   const isLaunchable = Boolean(launchConfig);
+  const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
+  const effectiveDayNightSequence = allowsDayNightSequence
+    ? getNonStandardDayNightSequence(dayNightSequence)
+    : undefined;
   const mapTiles = getSetupScenarioMap(selectedScenarioKey, playerCount);
 
   const resizeSeats = useCallback(
@@ -514,13 +542,21 @@ export function SetupScreen({
         playerCount,
         scenarioId: launchConfig.scenarioId,
         heroId,
+        ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
       });
       return;
     }
 
     setStep(SETUP_STEP_MARCH);
     setMaxStep((m) => Math.max(m, 2));
-  }, [isOnlineCreate, launchConfig, onCreateOnlineRoom, playerCount, selectedHeroes]);
+  }, [
+    effectiveDayNightSequence,
+    isOnlineCreate,
+    launchConfig,
+    onCreateOnlineRoom,
+    playerCount,
+    selectedHeroes,
+  ]);
 
   const goToStep = useCallback(
     (index: number) => {
@@ -556,16 +592,32 @@ export function SetupScreen({
     [enabledExpansions, selectedHeroes]
   );
 
+  const handleDayNightSequenceChange = useCallback((next: DayNightSequenceConfig) => {
+    setDayNightSequence(next);
+    if (next.mode === DAY_NIGHT_MODE_CUSTOM && next.pattern.length > 0) {
+      setSavedCustomPattern(next.pattern);
+    }
+  }, []);
+
   const handleLaunch = useCallback(() => {
     if (!allSelected || !launchConfig || !onComplete) return;
     const config = createGameConfigForSetup(
       playerCount,
       selectedHeroes,
       launchConfig,
-      enabledExpansions
+      enabledExpansions,
+      dayNightSequence
     );
     if (config) onComplete(config);
-  }, [allSelected, enabledExpansions, launchConfig, playerCount, selectedHeroes, onComplete]);
+  }, [
+    allSelected,
+    dayNightSequence,
+    enabledExpansions,
+    launchConfig,
+    playerCount,
+    selectedHeroes,
+    onComplete,
+  ]);
 
   return (
     <div className="setup-screen">
@@ -592,6 +644,11 @@ export function SetupScreen({
           nextLabel={isOnlineCreate ? "Choose your hero" : undefined}
           enabledExpansions={!isOnlineCreate ? enabledExpansions : undefined}
           onToggleExpansion={!isOnlineCreate ? toggleExpansion : undefined}
+          dayNightSequence={allowsDayNightSequence ? dayNightSequence : undefined}
+          savedCustomPattern={savedCustomPattern}
+          onDayNightSequenceChange={
+            allowsDayNightSequence ? handleDayNightSequenceChange : undefined
+          }
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}
@@ -620,6 +677,7 @@ export function SetupScreen({
           seats={selectedHeroes}
           mapTiles={mapTiles}
           enabledExpansions={enabledExpansions}
+          dayNightSequence={effectiveDayNightSequence}
           isLaunchable={isLaunchable}
           onBack={enterParty}
           onLaunch={handleLaunch}

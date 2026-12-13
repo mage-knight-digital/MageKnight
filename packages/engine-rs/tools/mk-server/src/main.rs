@@ -35,7 +35,7 @@ use lobby::{
 };
 use local_sessions::{
     create_session_from_new_game, AbandonTarget, AttachedLocalSession, LocalSessionError,
-    LocalSessionRegistry,
+    LocalSessionRegistry, NewGameParams,
 };
 use protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, RoomBootstrapResponse,
@@ -106,7 +106,13 @@ async fn create_game_handler(
 ) -> HttpApiResult<RoomBootstrapResponse> {
     let mut registry = state.registry.lock().await;
     let resp = registry
-        .create_room(req.player_count, req.scenario_id, req.seed, req.hero_id)
+        .create_room(
+            req.player_count,
+            req.scenario_id,
+            req.seed,
+            req.hero_id,
+            req.day_night_sequence,
+        )
         .map_err(lobby_http_error)?;
     Ok((StatusCode::CREATED, Json(resp)))
 }
@@ -761,6 +767,7 @@ async fn handle_ws_text_frame(
             scenario_id,
             players,
             enabled_expansions,
+            day_night_sequence,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -803,7 +810,7 @@ async fn handle_ws_text_frame(
                     vec![err.to_server_error()]
                 }
                 Ok(()) => {
-                    match create_session_from_new_game(
+                    match create_session_from_new_game(NewGameParams {
                         hero,
                         seed,
                         scenario,
@@ -811,7 +818,8 @@ async fn handle_ws_text_frame(
                         scenario_id,
                         players,
                         enabled_expansions,
-                    ) {
+                        day_night_sequence,
+                    }) {
                         Ok(s) => {
                             let create_res = local_sessions.lock().await.create_session_for_owner(
                                 s,
@@ -905,9 +913,10 @@ async fn handle_ws_text_frame(
             scenario_id,
             seed,
             hero_id,
+            day_night_sequence,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
-                reg.create_room(player_count, scenario_id, seed, hero_id)
+                reg.create_room(player_count, scenario_id, seed, hero_id, day_night_sequence)
             })
             .await;
             let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
@@ -1221,15 +1230,13 @@ mod tests {
 
     #[test]
     fn solo_creates_solo_conquest_session() {
-        let session = create_session_from_new_game(
-            Some(Hero::Arythea),
-            Some(42),
-            None,
-            Some(LaunchMode::Solo),
-            Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
-            None,
-            None,
-        )
+        let session = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            ..Default::default()
+        })
         .unwrap();
 
         assert_eq!(session.state.players.len(), 1);
@@ -1245,15 +1252,11 @@ mod tests {
 
     #[test]
     fn solo_without_scenario_id_defaults_to_first_reconnaissance() {
-        let session = create_session_from_new_game(
-            Some(Hero::Arythea),
-            Some(42),
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
+        let session = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            ..Default::default()
+        })
         .unwrap();
 
         assert_eq!(
@@ -1264,43 +1267,37 @@ mod tests {
 
     #[test]
     fn solo_rejects_multiplayer_scenario() {
-        let result = create_session_from_new_game(
-            Some(Hero::Arythea),
-            Some(42),
-            None,
-            Some(LaunchMode::Solo),
-            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
-            None,
-            None,
-        );
+        let result = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            ..Default::default()
+        });
 
         assert!(result.unwrap_err().contains("requires 2-2 players"));
     }
 
     #[test]
     fn solo_rejects_unknown_scenario() {
-        let result = create_session_from_new_game(
-            Some(Hero::Arythea),
-            Some(42),
-            None,
-            Some(LaunchMode::Solo),
-            Some("unknown".to_string()),
-            None,
-            None,
-        );
+        let result = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some("unknown".to_string()),
+            ..Default::default()
+        });
 
         assert!(result.unwrap_err().contains("Unknown scenarioId"));
     }
 
     #[test]
     fn hotseat_rejects_unknown_scenario() {
-        let result = create_session_from_new_game(
-            None,
-            Some(42),
-            None,
-            Some(LaunchMode::Hotseat),
-            Some("unknown".to_string()),
-            Some(vec![
+        let result = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some("unknown".to_string()),
+            players: Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
@@ -1310,21 +1307,19 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
-            None,
-        );
+            ..Default::default()
+        });
 
         assert!(result.unwrap_err().contains("Unknown scenarioId"));
     }
 
     #[test]
     fn hotseat_rejects_wrong_player_count_for_scenario() {
-        let result = create_session_from_new_game(
-            None,
-            Some(42),
-            None,
-            Some(LaunchMode::Hotseat),
-            Some(SCENARIO_FULL_CONQUEST_3P.to_string()),
-            Some(vec![
+        let result = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_3P.to_string()),
+            players: Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
@@ -1334,21 +1329,19 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
-            None,
-        );
+            ..Default::default()
+        });
 
         assert!(result.unwrap_err().contains("requires 3-3 players"));
     }
 
     #[test]
     fn hotseat_creates_full_conquest_2p_session() {
-        let session = create_session_from_new_game(
-            None,
-            Some(42),
-            None,
-            Some(LaunchMode::Hotseat),
-            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
-            Some(vec![
+        let session = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
@@ -1358,8 +1351,8 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
-            None,
-        )
+            ..Default::default()
+        })
         .unwrap();
 
         assert_eq!(session.state.players.len(), 2);
@@ -1369,13 +1362,11 @@ mod tests {
 
     #[test]
     fn hotseat_creates_blitz_conquest_2p_session() {
-        let session = create_session_from_new_game(
-            None,
-            Some(42),
-            None,
-            Some(LaunchMode::Hotseat),
-            Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()),
-            Some(vec![
+        let session = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()),
+            players: Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
@@ -1385,8 +1376,8 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
-            None,
-        )
+            ..Default::default()
+        })
         .unwrap();
 
         assert_eq!(session.state.players.len(), 2);
@@ -1396,13 +1387,11 @@ mod tests {
 
     #[test]
     fn hotseat_updates_use_current_tactic_selector() {
-        let mut session = create_session_from_new_game(
-            None,
-            Some(42),
-            None,
-            Some(LaunchMode::Hotseat),
-            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
-            Some(vec![
+        let mut session = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
@@ -1412,8 +1401,8 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
-            None,
-        )
+            ..Default::default()
+        })
         .unwrap();
 
         assert_eq!(session.view_player_idx(), 1);
@@ -1472,39 +1461,31 @@ mod tests {
     fn solo_new_game_validates_hero_expansion_and_wires_deck() {
         use mk_data::cards::{CARD_ARYTHEA_MANA_PULL, CARD_MANA_DRAW};
 
-        let err = create_session_from_new_game(
-            Some(Hero::Wolfhawk),
-            Some(42),
-            None,
-            Some(LaunchMode::Solo),
-            None,
-            None,
-            None,
-        )
+        let err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Wolfhawk),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            ..Default::default()
+        })
         .unwrap_err();
         assert!(err.contains("LostLegion"));
 
-        let ok = create_session_from_new_game(
-            Some(Hero::Wolfhawk),
-            Some(42),
-            None,
-            Some(LaunchMode::Solo),
-            None,
-            None,
-            Some(vec![ExpansionId::LostLegion]),
-        )
+        let ok = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Wolfhawk),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            enabled_expansions: Some(vec![ExpansionId::LostLegion]),
+            ..Default::default()
+        })
         .unwrap();
         assert_eq!(ok.state.players[0].hero, Hero::Wolfhawk);
 
-        let base_arythea = create_session_from_new_game(
-            Some(Hero::Arythea),
-            Some(42),
-            None,
-            Some(LaunchMode::Solo),
-            None,
-            None,
-            None,
-        )
+        let base_arythea = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            ..Default::default()
+        })
         .unwrap();
         assert!(base_arythea.state.players[0]
             .hand
@@ -1517,15 +1498,13 @@ mod tests {
             .chain(base_arythea.state.players[0].deck.iter())
             .any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
 
-        let ll_arythea = create_session_from_new_game(
-            Some(Hero::Arythea),
-            Some(42),
-            None,
-            Some(LaunchMode::Solo),
-            None,
-            None,
-            Some(vec![ExpansionId::LostLegion]),
-        )
+        let ll_arythea = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            enabled_expansions: Some(vec![ExpansionId::LostLegion]),
+            ..Default::default()
+        })
         .unwrap();
         assert!(ll_arythea.state.players[0]
             .hand
@@ -1541,13 +1520,11 @@ mod tests {
 
     #[test]
     fn hotseat_new_game_validates_hero_expansion() {
-        let err = create_session_from_new_game(
-            None,
-            Some(42),
-            None,
-            Some(LaunchMode::Hotseat),
-            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
-            Some(vec![
+        let err = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
@@ -1557,18 +1534,16 @@ mod tests {
                     hero: Hero::Krang,
                 },
             ]),
-            None,
-        )
+            ..Default::default()
+        })
         .unwrap_err();
         assert!(err.contains("Krang"));
 
-        let ok = create_session_from_new_game(
-            None,
-            Some(42),
-            None,
-            Some(LaunchMode::Hotseat),
-            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
-            Some(vec![
+        let ok = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
@@ -1578,35 +1553,33 @@ mod tests {
                     hero: Hero::Krang,
                 },
             ]),
-            Some(vec![ExpansionId::Krang]),
-        )
+            enabled_expansions: Some(vec![ExpansionId::Krang]),
+            ..Default::default()
+        })
         .unwrap();
         assert_eq!(ok.state.players[1].hero, Hero::Krang);
     }
 
     #[test]
     fn solo_drill_propagates_enabled_expansions() {
-        let err = create_session_from_new_game(
-            Some(Hero::Wolfhawk),
-            Some(42),
-            Some("exploration".to_string()),
-            Some(LaunchMode::Solo),
-            None,
-            None,
-            None,
-        )
+        let err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Wolfhawk),
+            seed: Some(42),
+            scenario: Some("exploration".to_string()),
+            launch_mode: Some(LaunchMode::Solo),
+            ..Default::default()
+        })
         .unwrap_err();
         assert!(err.contains("LostLegion"));
 
-        let ok = create_session_from_new_game(
-            Some(Hero::Wolfhawk),
-            Some(42),
-            Some("exploration".to_string()),
-            Some(LaunchMode::Solo),
-            None,
-            None,
-            Some(vec![ExpansionId::LostLegion]),
-        )
+        let ok = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Wolfhawk),
+            seed: Some(42),
+            scenario: Some("exploration".to_string()),
+            launch_mode: Some(LaunchMode::Solo),
+            enabled_expansions: Some(vec![ExpansionId::LostLegion]),
+            ..Default::default()
+        })
         .unwrap();
         assert_eq!(ok.state.players[0].hero, Hero::Wolfhawk);
         assert_eq!(
@@ -1627,11 +1600,13 @@ mod tests {
                 scenario_id,
                 seed,
                 hero_id,
+                day_night_sequence,
             } => {
                 assert_eq!(player_count, 3);
                 assert_eq!(scenario_id.as_deref(), Some(SCENARIO_BLITZ_CONQUEST_3P));
                 assert_eq!(seed, Some(77));
                 assert_eq!(hero_id, Some(Hero::Goldyx));
+                assert!(day_night_sequence.is_none());
             }
             _ => panic!("expected create_room"),
         }
@@ -1678,6 +1653,7 @@ mod tests {
                     ready: false,
                 },
             ],
+            day_night_sequence: None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -1999,6 +1975,7 @@ mod tests {
             SCENARIO_FULL_CONQUEST_2P,
             &players,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .expect("hotseat session should initialize");
         assert!(
@@ -2025,6 +2002,7 @@ mod tests {
             SCENARIO_FULL_CONQUEST_2P,
             &players,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2074,6 +2052,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2149,6 +2128,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         keep_session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2202,6 +2182,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2285,6 +2266,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2366,6 +2348,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2530,6 +2513,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2600,6 +2584,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         solo.state.round_phase = RoundPhase::PlayerTurns;
@@ -2632,7 +2617,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
         mp.state.round_phase = RoundPhase::PlayerTurns;
         mp.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         mp.state.current_player_index = 0;
@@ -2700,7 +2685,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2786,7 +2771,7 @@ mod tests {
             },
         ];
         let mut session =
-            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2890,7 +2875,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -2972,7 +2957,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -3182,6 +3167,7 @@ mod tests {
                 Hero::Arythea,
                 mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                 &[],
+                mk_types::enums::DayNightSequence::Standard,
             )
             .unwrap();
             solo_session.state.round_phase = RoundPhase::PlayerTurns;
@@ -3226,7 +3212,7 @@ mod tests {
         let (p0_boot, p1_boot) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, Some(SCENARIO_FULL_CONQUEST_2P.to_string()), Some(42), None)
+                .create_room(2, Some(SCENARIO_FULL_CONQUEST_2P.to_string()), Some(42), None, None)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -3887,6 +3873,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
 
@@ -4322,6 +4309,7 @@ mod tests {
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
+            mk_types::enums::DayNightSequence::Standard,
         )
         .unwrap();
         b_session.state.game_ended = true;
@@ -4511,6 +4499,7 @@ mod tests {
                 Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Arythea),
+                None,
             )
             .unwrap();
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
@@ -4758,7 +4747,7 @@ mod tests {
         let (p0, p1) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, None, Some(42), Some(Hero::Arythea))
+                .create_room(2, None, Some(42), Some(Hero::Arythea), None)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -5164,7 +5153,7 @@ mod tests {
         let (p0, p1) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, None, Some(42), Some(Hero::Arythea))
+                .create_room(2, None, Some(42), Some(Hero::Arythea), None)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -5679,7 +5668,7 @@ mod tests {
             },
         ];
         let mut session =
-            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![
             PlayerId::from(DEFAULT_PLAYER_ID),
@@ -5832,7 +5821,7 @@ mod tests {
         } else {
             SCENARIO_FULL_CONQUEST_3P
         };
-        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = players
             .iter()
@@ -6322,6 +6311,7 @@ mod tests {
                 Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Norowas),
+                None,
             )
             .unwrap();
         let (joined, _) = registry
@@ -6543,7 +6533,7 @@ mod tests {
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
         let p0 = {
             let mut reg = registry.lock().await;
-            reg.create_room(2, None, Some(42), Some(Hero::Arythea))
+            reg.create_room(2, None, Some(42), Some(Hero::Arythea), None)
                 .unwrap()
         };
 
@@ -6629,6 +6619,204 @@ mod tests {
         ws_send_json(&mut ws0, serde_json::json!({ "type": "ping" })).await;
         let pong = ws_recv_json(&mut ws0).await;
         assert_eq!(pong["type"], "pong");
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn day_night_sequence_propagates_and_rejects_invalid_patterns_over_ws_and_http() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use mk_data::tactics::TACTIC_FROM_THE_DUSK;
+        use mk_types::enums::{DayNightSequence, TimeOfDay, MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN};
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None);
+
+        // 1. HTTP POST /games rejects empty custom pattern with 400 + invalid_scenario.
+        let empty_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "dayNightSequence": { "mode": "custom", "pattern": [] }
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let empty_resp = app.clone().oneshot(empty_req).await.unwrap();
+        assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
+        let empty_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(empty_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(empty_body["error"], protocol::ERR_INVALID_SCENARIO);
+
+        // 2. HTTP POST /games rejects >16 custom pattern with 400 + invalid_scenario.
+        let overlong: Vec<&str> = vec!["day"; MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN + 1];
+        let overlong_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "dayNightSequence": { "mode": "custom", "pattern": overlong }
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let overlong_resp = app.clone().oneshot(overlong_req).await.unwrap();
+        assert_eq!(overlong_resp.status(), StatusCode::BAD_REQUEST);
+
+        // 3. HTTP POST /games accepts valid custom sequence and exposes it in LobbyState.
+        let ok_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "heroId": "arythea",
+                    "dayNightSequence": { "mode": "custom", "pattern": ["night", "day"] }
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let ok_resp = app.clone().oneshot(ok_req).await.unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::CREATED);
+        let ok_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ok_body["lobby"]["dayNightSequence"],
+            serde_json::json!({ "mode": "custom", "pattern": ["night", "day"] })
+        );
+
+        // 4. WebSocket NewGame & CreateRoom reject invalid patterns and apply valid ones.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        // Invalid empty custom pattern via NewGame -> invalid_payload
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "new_game",
+                "hero": "arythea",
+                "seed": 42,
+                "dayNightSequence": { "mode": "custom", "pattern": [] }
+            }),
+        )
+        .await;
+        let err_empty = ws_recv_json(&mut ws).await;
+        assert_eq!(err_empty["type"], "error");
+        assert_eq!(err_empty["errorCode"], ERR_INVALID_PAYLOAD);
+
+        // Invalid >16 custom pattern via NewGame -> invalid_payload
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "new_game",
+                "hero": "arythea",
+                "seed": 42,
+                "dayNightSequence": { "mode": "custom", "pattern": overlong }
+            }),
+        )
+        .await;
+        let err_long = ws_recv_json(&mut ws).await;
+        assert_eq!(err_long["type"], "error");
+        assert_eq!(err_long["errorCode"], ERR_INVALID_PAYLOAD);
+
+        // Valid AllNight via NewGame -> starts Round 1 at Night with Night tactics & sequence
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "new_game",
+                "hero": "arythea",
+                "seed": 42,
+                "dayNightSequence": { "mode": "all_night" }
+            }),
+        )
+        .await;
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "local_session_created");
+        let snap = ws_recv_state_update(&mut ws).await;
+        assert_eq!(snap["state"]["timeOfDay"], "night");
+        assert_eq!(
+            snap["state"]["dayNightSequence"],
+            serde_json::json!({ "mode": "all_night" })
+        );
+        assert!(snap["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["SelectTactic"]["tactic_id"] == TACTIC_FROM_THE_DUSK));
+
+        // Invalid empty custom pattern via CreateRoom -> invalid_scenario
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "dayNightSequence": { "mode": "custom", "pattern": [] }
+            }),
+        )
+        .await;
+        let err_room = ws_recv_json(&mut ws).await;
+        assert_eq!(err_room["type"], "error");
+        assert_eq!(err_room["errorCode"], protocol::ERR_INVALID_SCENARIO);
+
+        // Direct check: hotseat NewGame also applies custom DayNightSequence.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            day_night_sequence: Some(DayNightSequence::Custom {
+                pattern: vec![TimeOfDay::Night, TimeOfDay::Day],
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(hotseat.state.time_of_day, TimeOfDay::Night);
+        assert_eq!(
+            hotseat.state.scenario_config.day_night_sequence,
+            DayNightSequence::Custom {
+                pattern: vec![TimeOfDay::Night, TimeOfDay::Day],
+            }
+        );
 
         server_task.abort();
     }

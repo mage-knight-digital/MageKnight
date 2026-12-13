@@ -3,6 +3,10 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   BASE_HEROES,
+  DAY_NIGHT_MODE_ALL_DAY,
+  DAY_NIGHT_MODE_ALL_NIGHT,
+  DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_STANDARD,
   EXPANSION_KRANG,
   EXPANSION_LOST_LEGION,
   EXPANSION_SHADES_OF_TEZLA,
@@ -22,6 +26,8 @@ import {
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
   SCENARIO_SOLO_CONQUEST,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
   getAvailableHeroes,
   isHeroAvailable,
   type GameConfig,
@@ -37,6 +43,7 @@ import {
   type SetupScenarioFilter,
 } from "../src/components/Setup/SetupScreen";
 import { HotseatPassScreen } from "../src/components/HotseatPassScreen";
+import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../src/rust";
 import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
 
 describe("hotseat setup", () => {
@@ -153,6 +160,43 @@ describe("hotseat setup", () => {
     expect(hotseatKrang?.launchMode).toBe(GAME_LAUNCH_MODE_HOTSEAT);
     expect(hotseatKrang?.heroIds).toEqual([HERO_ARYTHEA, HERO_KRANG]);
     expect(hotseatKrang?.enabledExpansions).toEqual([EXPANSION_KRANG]);
+  });
+
+  it("forwards non-standard dayNightSequence and omits it for standard and drills", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const drillLaunch = getSetupScenarioLaunchConfig("recon_explore", 1)!;
+
+    const standardConfig = createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], {
+      mode: DAY_NIGHT_MODE_STANDARD,
+    });
+    expect(standardConfig).not.toBeNull();
+    expect(standardConfig!.dayNightSequence).toBeUndefined();
+
+    const drillConfig = createGameConfigForSetup(1, [HERO_ARYTHEA], drillLaunch, [], {
+      mode: DAY_NIGHT_MODE_ALL_NIGHT,
+    });
+    expect(drillConfig).not.toBeNull();
+    expect(drillConfig!.dayNightSequence).toBeUndefined();
+
+    const allDayConfig = createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], {
+      mode: DAY_NIGHT_MODE_ALL_DAY,
+    });
+    expect(allDayConfig).not.toBeNull();
+    expect(allDayConfig!.dayNightSequence).toEqual({ mode: DAY_NIGHT_MODE_ALL_DAY });
+
+    const custom = {
+      mode: DAY_NIGHT_MODE_CUSTOM,
+      pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+    } as const;
+    const customConfig = createGameConfigForSetup(
+      2,
+      [HERO_ARYTHEA, HERO_TOVAK],
+      { scenarioId: SCENARIO_FULL_CONQUEST_2P },
+      [],
+      custom
+    );
+    expect(customConfig).not.toBeNull();
+    expect(customConfig!.dayNightSequence).toEqual(custom);
   });
 });
 
@@ -323,6 +367,129 @@ describe("hotseat party step", () => {
 
       click("Norowas");
       expect(button("IIIMarch").disabled).toBe(false);
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("day / night sequence setup", () => {
+  it("hides the Day/Night selector on training drills and edits/launches a custom pattern", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Full scenario shows Day / Night selector.
+      expect(dom.query('[aria-label="Day / Night"]')).not.toBeNull();
+
+      // Switching to a training drill hides Day / Night selector.
+      click("Wedge of Exploration");
+      expect(dom.query('[aria-label="Day / Night"]')).toBeNull();
+
+      // Back to Solo Conquest (6 rounds): select Custom, verify default [day, day, night].
+      click("Solo Conquest");
+      expect(dom.query('[aria-label="Day / Night"]')).not.toBeNull();
+      click("Custom");
+
+      expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(3);
+      expect(dom.query(".setup-day-night__preview")?.getAttribute("role")).toBe("img");
+      expect(dom.query(".setup-day-night__preview")?.getAttribute("aria-label")).toBe(
+        "Round preview: Day, Day, Night, Day, Day, Night"
+      );
+
+      // Toggle slot 1 from Day -> Night: pattern becomes [night, day, night].
+      click("Pattern slot 1: Day");
+      expect(dom.query(".setup-day-night__preview")?.getAttribute("aria-label")).toBe(
+        "Round preview: Night, Day, Night, Night, Day, Night"
+      );
+
+      // Remove down to 1 disables remove button; add up to 16 disables add button.
+      click("Remove pattern slot");
+      click("Remove pattern slot");
+      expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(1);
+      expect(button("Remove pattern slot").disabled).toBe(true);
+
+      for (let i = 1; i < MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN; i++) {
+        click("Add pattern slot");
+      }
+      expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(
+        MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN
+      );
+      expect(button("Add pattern slot").disabled).toBe(true);
+
+      // Trim back to 2 slots ([night, day]) and verify MarchReview + launch config.
+      for (let i = 0; i < MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN - 2; i++) {
+        click("Remove pattern slot");
+      }
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.textContent).toContain("Custom (Night, Day)");
+
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.dayNightSequence).toEqual({
+        mode: DAY_NIGHT_MODE_CUSTOM,
+        pattern: [TIME_OF_DAY_NIGHT, TIME_OF_DAY_DAY],
+      });
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("forwards non-standard dayNightSequence when creating an online room", () => {
+    const requested: CreateOnlineRoomParams[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => void requested.push(params)}
+      />
+    );
+    const { click } = setupControls(dom);
+    try {
+      click("All Night");
+      click("Choose your hero");
+      click("Goldyx");
+      click("Create room");
+      expect(requested).toEqual([
+        {
+          playerCount: 2,
+          scenarioId: SCENARIO_FULL_CONQUEST_2P,
+          heroId: HERO_GOLDYX,
+          dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT },
+        },
+      ]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("preserves an edited custom pattern when switching modes and returning from the Party step", () => {
+    const dom = mountInDom(<SetupScreen scenarioFilter={SETUP_FILTER_SOLO} onComplete={() => {}} />);
+    const { click } = setupControls(dom);
+    try {
+      click("Solo Conquest");
+      click("Custom");
+      // Edit default [day, day, night] -> [night, day].
+      click("Pattern slot 1: Day");
+      click("Remove pattern slot");
+      expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(2);
+
+      // Switch away to Standard, visit Party step (unmounting AdventureStep), then return.
+      click("Standard");
+      click("Take your seats");
+      click("IAdventure");
+      click("Custom");
+
+      expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(2);
+      expect(dom.query(".setup-day-night__preview")?.getAttribute("aria-label")).toBe(
+        "Round preview: Night, Day, Night, Day, Night, Day"
+      );
     } finally {
       dom.unmount();
     }

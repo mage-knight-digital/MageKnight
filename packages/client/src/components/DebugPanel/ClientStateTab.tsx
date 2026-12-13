@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { formatDayNightSequenceSummary } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useReplay } from "../../hooks/useReplay";
 import { SESSION_MODE_ONLINE } from "../../rust";
@@ -190,6 +191,11 @@ export function ClientStateTab() {
           <dt>Phase</dt>
           <dd data-testid="debug-phase">
             {state.phase} / {state.roundPhase} / {state.timeOfDay}
+          </dd>
+
+          <dt>Day / Night</dt>
+          <dd data-testid="debug-day-night-sequence">
+            {formatDayNightSequenceSummary(state.dayNightSequence)}
           </dd>
 
           <dt>Current Player</dt>

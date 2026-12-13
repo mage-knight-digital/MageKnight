@@ -53,6 +53,13 @@ pub struct ClientGameState {
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,
     pub total_rounds: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub day_night_sequence: Option<DayNightSequence>,
+    /// Resolved `TimeOfDay` for each round `1..=total_rounds`, projected from `scenario_config`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub round_schedule: Option<Vec<TimeOfDay>>,
     pub dummy_player: Option<ClientDummyPlayer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

@@ -1,5 +1,13 @@
-import type { LegalAction } from "./generated";
-export { PROTOCOL_VERSION } from "./generated/protocolVersion";
+import {
+  DAY_NIGHT_MODE_CUSTOM,
+  getNonStandardDayNightSequence,
+  type DayNightSequenceConfig,
+} from "@mage-knight/shared";
+import type { DayNightSequence, LegalAction } from "./generated";
+export {
+  MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
+  PROTOCOL_VERSION,
+} from "./generated/protocolVersion";
 
 /**
  * Wire protocol types for the Rust `mk-server` WebSocket and HTTP APIs.
@@ -37,6 +45,7 @@ export type {
   ClientTilePlacement,
   ClientTileSlot,
   CreateGameRequest,
+  DayNightSequence,
   ElementalValues,
   FinalScoreResult,
   GameEvent,
@@ -126,6 +135,20 @@ export function actionType(action: LegalAction): string {
 export function actionData(action: LegalAction): Record<string, unknown> | undefined {
   if (typeof action === "string") return undefined;
   return Object.values(action)[0] as Record<string, unknown>;
+}
+
+/** Convert a shared DayNightSequenceConfig into the wire DayNightSequence (omitting Standard). */
+export function toWireDayNightSequence(
+  sequence?: DayNightSequenceConfig
+): DayNightSequence | undefined {
+  const nonStandard = getNonStandardDayNightSequence(sequence);
+  if (!nonStandard) {
+    return undefined;
+  }
+  if (nonStandard.mode === DAY_NIGHT_MODE_CUSTOM) {
+    return { mode: DAY_NIGHT_MODE_CUSTOM, pattern: [...nonStandard.pattern] };
+  }
+  return { mode: nonStandard.mode };
 }
 
 /** Check if a LegalAction matches a given variant name. */

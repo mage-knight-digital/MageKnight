@@ -8,6 +8,7 @@
 
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
+  supportsDayNightSequence,
   type GameConfig,
 } from "@mage-knight/shared";
 import { appendWsQueryParams } from "../runtime/rustServerUrl";
@@ -35,6 +36,7 @@ import {
   SERVER_MSG_STATE_UPDATE,
   SESSION_MODE_LOCAL,
   SESSION_MODE_ONLINE,
+  toWireDayNightSequence,
   type ClientGameState,
   type ClientMessage,
   type GameEvent,
@@ -596,6 +598,9 @@ function buildNewGameMessage(
     config.enabledExpansions && config.enabledExpansions.length > 0
       ? [...config.enabledExpansions]
       : undefined;
+  const dayNightSequence = supportsDayNightSequence(config)
+    ? toWireDayNightSequence(config.dayNightSequence)
+    : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -614,6 +619,7 @@ function buildNewGameMessage(
         hero: seat.heroId,
       })),
       ...(enabledExpansions ? { enabledExpansions } : {}),
+      ...(dayNightSequence ? { dayNightSequence } : {}),
       ...abandonFields,
     };
   }
@@ -625,6 +631,7 @@ function buildNewGameMessage(
     scenario: config.serverScenario,
     scenarioId: config.scenarioId,
     ...(enabledExpansions ? { enabledExpansions } : {}),
+    ...(dayNightSequence ? { dayNightSequence } : {}),
     ...abandonFields,
   };
 }

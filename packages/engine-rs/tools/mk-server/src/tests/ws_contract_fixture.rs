@@ -14,7 +14,7 @@ use mk_server::protocol::{
     PROTOCOL_VERSION_QUERY_PARAM,
 };
 use mk_types::enums::{
-    BasicManaColor, CombatPhase, CombatType, Element, EnemyColor, Faction,
+    BasicManaColor, CombatPhase, CombatType, DayNightSequence, Element, EnemyColor, Faction,
     FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor, ManaSourceType, RoundPhase,
     SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
 };
@@ -801,16 +801,31 @@ fn verify_inbound_omission_and_null_deserialization() {
     assert!(create_omitted.scenario_id.is_none());
     assert!(create_omitted.seed.is_none());
     assert!(create_omitted.hero_id.is_none());
+    assert!(create_omitted.day_night_sequence.is_none());
 
     let create_null: CreateGameRequest = serde_json::from_value(json!({
         "playerCount": 2,
         "scenarioId": null,
         "seed": null,
-        "heroId": null
+        "heroId": null,
+        "dayNightSequence": null
     }))
     .unwrap();
     assert_eq!(create_null.player_count, 2);
     assert!(create_null.hero_id.is_none());
+    assert!(create_null.day_night_sequence.is_none());
+
+    let create_custom: CreateGameRequest = serde_json::from_value(json!({
+        "playerCount": 2,
+        "dayNightSequence": { "mode": "custom", "pattern": ["day", "day", "night"] }
+    }))
+    .unwrap();
+    assert_eq!(
+        create_custom.day_night_sequence,
+        Some(DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
+        })
+    );
 
     let join_omitted: JoinGameRequest = serde_json::from_value(json!({})).unwrap();
     assert!(join_omitted.session_token.is_none());
@@ -835,11 +850,26 @@ fn verify_inbound_omission_and_null_deserialization() {
         "scenarioId": null,
         "players": null,
         "enabledExpansions": null,
+        "dayNightSequence": null,
         "abandonSessionId": null,
         "abandonSessionToken": null
     }))
     .unwrap();
     assert!(matches!(new_game_null, ClientMessage::NewGame { .. }));
+
+    let create_room_custom: ClientMessage = serde_json::from_value(json!({
+        "type": "create_room",
+        "playerCount": 2,
+        "dayNightSequence": { "mode": "all_night" }
+    }))
+    .unwrap();
+    assert!(matches!(
+        create_room_custom,
+        ClientMessage::CreateRoom {
+            day_night_sequence: Some(DayNightSequence::AllNight),
+            ..
+        }
+    ));
 
     let pay_heroes: ClientMessage = serde_json::from_value(json!({
         "type": "action",
@@ -1147,6 +1177,9 @@ async fn websocket_contract_fixture() {
                 ready: false,
             },
         ],
+        day_night_sequence: Some(DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
+        }),
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,
@@ -1180,6 +1213,22 @@ async fn websocket_contract_fixture() {
     ended_game.final_score_result = Some(score_result);
     let ended_state = mk_engine::client_state::to_client_state(&ended_game, &p0_id);
 
+    // Real Solo Conquest ClientGameState with a Custom [Day, Day, Night] sequence,
+    // locking the client's setup preview helper to Rust's authoritative roundSchedule.
+    let mut custom_day_night_cfg = mk_data::scenarios::solo_conquest();
+    custom_day_night_cfg.day_night_sequence = DayNightSequence::Custom {
+        pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
+    };
+    let custom_day_night_game = mk_engine::setup::create_solo_game_with_scenario(
+        42,
+        Hero::Arythea,
+        custom_day_night_cfg,
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    let custom_p0_id = custom_day_night_game.players[0].id.clone();
+    let custom_day_night_state =
+        mk_engine::client_state::to_client_state(&custom_day_night_game, &custom_p0_id);
+
     if let Some(path) = std::env::var_os(FIXTURE_PATH_ENV) {
         let fixture = json!({
             "hello": hello,
@@ -1204,7 +1253,8 @@ async fn websocket_contract_fixture() {
                 "httpBootstrap": http_bootstrap,
                 "httpRoomState": http_room_state,
                 "httpError": http_error,
-                "endedState": ended_state
+                "endedState": ended_state,
+                "customDayNightState": custom_day_night_state
             }
         });
         std::fs::write(path, fixture.to_string()).expect("write Rust WebSocket fixture");

@@ -5,8 +5,10 @@
  * to initialize a game with specific player and hero selections.
  */
 
+import { formatTimeOfDay } from "./events/narrateRustEvent.js";
 import type { HeroId } from "./hero.js";
 import type { ExpansionId, ScenarioId } from "./scenarios.js";
+import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "./stateConstants.js";
 
 export const GAME_LAUNCH_MODE_SOLO = "solo" as const;
 export const GAME_LAUNCH_MODE_HOTSEAT = "hotseat" as const;
@@ -20,6 +22,90 @@ export type GameLaunchMode =
 export const GAME_SEAT_CONTROLLER_LOCAL = "local" as const;
 
 export type GameSeatController = typeof GAME_SEAT_CONTROLLER_LOCAL;
+
+export const DAY_NIGHT_MODE_STANDARD = "standard" as const;
+export const DAY_NIGHT_MODE_ALL_DAY = "all_day" as const;
+export const DAY_NIGHT_MODE_ALL_NIGHT = "all_night" as const;
+export const DAY_NIGHT_MODE_CUSTOM = "custom" as const;
+
+export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
+];
+
+export type DayNightMode =
+  | typeof DAY_NIGHT_MODE_STANDARD
+  | typeof DAY_NIGHT_MODE_ALL_DAY
+  | typeof DAY_NIGHT_MODE_ALL_NIGHT
+  | typeof DAY_NIGHT_MODE_CUSTOM;
+
+export type DayNightSequenceConfig =
+  | { readonly mode: typeof DAY_NIGHT_MODE_STANDARD }
+  | { readonly mode: typeof DAY_NIGHT_MODE_ALL_DAY }
+  | { readonly mode: typeof DAY_NIGHT_MODE_ALL_NIGHT }
+  | { readonly mode: typeof DAY_NIGHT_MODE_CUSTOM; readonly pattern: readonly TimeOfDay[] };
+
+export type NonStandardDayNightSequenceConfig = Exclude<
+  DayNightSequenceConfig,
+  { readonly mode: typeof DAY_NIGHT_MODE_STANDARD }
+>;
+
+export function getNonStandardDayNightSequence(
+  sequence?: DayNightSequenceConfig
+): NonStandardDayNightSequenceConfig | undefined {
+  return sequence && sequence.mode !== DAY_NIGHT_MODE_STANDARD ? sequence : undefined;
+}
+
+/** Training drills (`serverScenario`) do not support custom Day/Night sequences. */
+export function supportsDayNightSequence(config: {
+  readonly serverScenario?: string | undefined;
+}): boolean {
+  return !config.serverScenario;
+}
+
+/** Display label for a scenario's length fact (e.g. `6` → `"6 rounds"`). */
+export function formatScenarioRounds(rounds: number | string): string {
+  return typeof rounds === "number" ? `${rounds} ${rounds === 1 ? "round" : "rounds"}` : rounds;
+}
+
+/**
+ * Expand a repeating custom Day/Night pattern across `roundCount` rounds
+ * for Setup UI preview (empty pattern falls back to Day, matching Rust).
+ */
+export function expandCustomDayNightPattern(
+  pattern: readonly TimeOfDay[],
+  roundCount: number
+): TimeOfDay[] {
+  if (!Number.isFinite(roundCount) || roundCount <= 0) {
+    return [];
+  }
+  const count = Math.floor(roundCount);
+  if (pattern.length === 0) {
+    return Array.from({ length: count }, () => TIME_OF_DAY_DAY);
+  }
+  return Array.from({ length: count }, (_, index) => pattern[index % pattern.length]!);
+}
+
+export function formatDayNightSequenceSummary(sequence?: DayNightSequenceConfig): string {
+  const nonStandard = getNonStandardDayNightSequence(sequence);
+  if (!nonStandard) {
+    return "Standard (Day / Night)";
+  }
+  switch (nonStandard.mode) {
+    case DAY_NIGHT_MODE_ALL_DAY:
+      return "All Day";
+    case DAY_NIGHT_MODE_ALL_NIGHT:
+      return "All Night";
+    case DAY_NIGHT_MODE_CUSTOM: {
+      if (nonStandard.pattern.length === 0) {
+        return "Custom";
+      }
+      const labels = nonStandard.pattern.map(formatTimeOfDay);
+      return `Custom (${labels.join(", ")})`;
+    }
+  }
+}
 
 export interface GameSeatConfig {
   readonly playerId: string;
@@ -55,4 +141,7 @@ export interface GameConfig {
 
   /** Enabled expansions for this game (defaults to base game only). */
   readonly enabledExpansions?: readonly ExpansionId[];
+
+  /** Optional Day/Night sequence override (defaults to standard alternating Day/Night). */
+  readonly dayNightSequence?: DayNightSequenceConfig;
 }

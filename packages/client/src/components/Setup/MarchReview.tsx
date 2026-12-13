@@ -5,8 +5,13 @@
  * button to begin.
  */
 
-import type { ExpansionId, HeroId } from "@mage-knight/shared";
-import { EXPANSION_DISPLAY_NAMES } from "@mage-knight/shared";
+import type { DayNightSequenceConfig, ExpansionId, HeroId } from "@mage-knight/shared";
+import {
+  EXPANSION_DISPLAY_NAMES,
+  formatDayNightSequenceSummary,
+  formatScenarioRounds,
+  getNonStandardDayNightSequence,
+} from "@mage-knight/shared";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
@@ -18,6 +23,7 @@ interface MarchReviewProps {
   readonly seats: readonly (HeroId | null)[];
   readonly mapTiles: readonly ScenarioMapTile[] | undefined;
   readonly enabledExpansions?: readonly ExpansionId[];
+  readonly dayNightSequence?: DayNightSequenceConfig;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -28,11 +34,13 @@ export function MarchReview({
   seats,
   mapTiles,
   enabledExpansions = [],
+  dayNightSequence,
   isLaunchable,
   onBack,
   onLaunch,
 }: MarchReviewProps) {
   const party = seats.filter((seat): seat is HeroId => seat !== null);
+  const nonStandardDayNight = getNonStandardDayNightSequence(dayNightSequence);
 
   return (
     <div className="setup-beat setup-beat--enter setup-march">
@@ -45,12 +53,18 @@ export function MarchReview({
           </div>
           <div>
             <dt>Length</dt>
-            <dd>{scenario.rounds}</dd>
+            <dd>{formatScenarioRounds(scenario.rounds)}</dd>
           </div>
           {enabledExpansions.length > 0 && (
             <div>
               <dt>With</dt>
               <dd>{enabledExpansions.map((id) => EXPANSION_DISPLAY_NAMES[id]).join(", ")}</dd>
+            </div>
+          )}
+          {nonStandardDayNight && (
+            <div>
+              <dt>Cycle</dt>
+              <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
             </div>
           )}
         </dl>

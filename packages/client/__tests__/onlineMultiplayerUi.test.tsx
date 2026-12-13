@@ -1,14 +1,25 @@
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  DAY_NIGHT_MODE_ALL_NIGHT,
+  DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_STANDARD,
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
 } from "@mage-knight/shared";
-import { mountInDom, setClipboardMock } from "./helpers/domTestHarness";
+import {
+  installHappyDomGlobals,
+  mountInDom,
+  setClipboardMock,
+} from "./helpers/domTestHarness";
+import { installFakeWebSocket } from "./helpers/fakeWebSocketHarness";
 import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 import {
   ERR_GAME_ALREADY_STARTED,
@@ -841,6 +852,230 @@ describe("online setup & lobby UI rendering", () => {
       });
     } finally {
       activeHarness.dispose();
+    }
+  });
+
+  it("displays non-standard dayNightSequence summary in LobbyScreen and omits it for standard", () => {
+    const baseLobby: LobbyState = {
+      gameId: "DAY123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const standardHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={baseLobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(standardHtml).not.toContain("<dt>Cycle</dt>");
+
+    const allNightHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{ ...baseLobby, dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT } }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(allNightHtml).toContain("<dt>Cycle</dt>");
+    expect(allNightHtml).toContain("All Night");
+
+    const customHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{
+          ...baseLobby,
+          dayNightSequence: {
+            mode: DAY_NIGHT_MODE_CUSTOM,
+            pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+          },
+        }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(customHtml).toContain("Custom (Day, Day, Night)");
+  });
+
+  it("displays non-standard dayNightSequence summary in JoinGame Stage 2 and omits it for standard", () => {
+    const baseLobby: LobbyState = {
+      gameId: "DAY456",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const renderJoin = (lobby: LobbyState) =>
+      renderToStaticMarkup(
+        <JoinGame
+          serverUrl="ws://localhost:3030/ws"
+          initialLobby={lobby}
+          onJoined={() => {}}
+          onBackToMenu={() => {}}
+        />
+      );
+
+    expect(renderJoin(baseLobby)).not.toContain("Cycle:");
+    expect(
+      renderJoin({ ...baseLobby, dayNightSequence: { mode: DAY_NIGHT_MODE_STANDARD } })
+    ).not.toContain("Cycle:");
+
+    expect(
+      renderJoin({ ...baseLobby, dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT } })
+    ).toContain("Cycle: All Night");
+
+    expect(
+      renderJoin({
+        ...baseLobby,
+        dayNightSequence: {
+          mode: DAY_NIGHT_MODE_CUSTOM,
+          pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+        },
+      })
+    ).toContain("Cycle: Custom (Day, Day, Night)");
+  });
+
+  it("wires App online room creation through toWireDayNightSequence in POST /games", async () => {
+    const happyDom = installHappyDomGlobals({ url: "http://localhost:3000/" });
+    const wsHarness = installFakeWebSocket({ autoHello: true });
+    const origFetch = globalThis.fetch;
+    const postBodies: Array<Record<string, unknown>> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/games") && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        postBodies.push(parsed);
+        const gameId = postBodies.length === 1 ? "CUS123" : "STD456";
+        const lobby: LobbyState = {
+          gameId,
+          scenarioId: String(parsed["scenarioId"] ?? SCENARIO_FULL_CONQUEST_2P),
+          playerCount: Number(parsed["playerCount"] ?? 2),
+          status: LOBBY_STATUS_LOBBY,
+          slots: [
+            {
+              playerId: "player_0",
+              heroId: (parsed["heroId"] as LobbySlot["heroId"] | undefined) ?? HERO_GOLDYX,
+              ready: true,
+            },
+            { playerId: null, heroId: null, ready: false },
+          ],
+          ...(parsed["dayNightSequence"]
+            ? { dayNightSequence: parsed["dayNightSequence"] as LobbyState["dayNightSequence"] }
+            : {}),
+        };
+        return new Response(
+          JSON.stringify({
+            protocolVersion: PROTOCOL_VERSION,
+            gameId,
+            playerId: "player_0",
+            sessionToken: `tok_${postBodies.length}`,
+            lobby,
+          }),
+          { status: 201 }
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const { App } = await import("../src/App");
+    const container = happyDom.happyWindow.document.createElement("div");
+    happyDom.happyWindow.document.body.appendChild(container);
+    let root: Root | null = null;
+
+    const clickButton = (label: string) => {
+      const buttons = Array.from(container.querySelectorAll("button")) as unknown as HTMLButtonElement[];
+      const match = buttons.find(
+        (btn) =>
+          btn.getAttribute("aria-label") === label ||
+          btn.textContent?.trim() === label ||
+          btn.textContent?.trim().startsWith(label)
+      );
+      if (!match) {
+        throw new Error(
+          `Button matching "${label}" not found. Available: ${buttons
+            .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim())
+            .join(", ")}`
+        );
+      }
+      act(() => {
+        match.click();
+      });
+    };
+
+    try {
+      act(() => {
+        root = createRoot(container as unknown as Element);
+        root.render(<App />);
+      });
+
+      // 1. Create an online room with a custom Day/Night pattern -> POST /games includes dayNightSequence.
+      clickButton("Create Game");
+      clickButton("Custom");
+      clickButton("Pattern slot 1: Day");
+      clickButton("Choose your hero");
+      clickButton("Goldyx");
+      await act(async () => {
+        clickButton("Create room");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(postBodies).toHaveLength(1);
+      expect(postBodies[0]).toMatchObject({
+        playerCount: 2,
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        heroId: HERO_GOLDYX,
+        dayNightSequence: {
+          mode: DAY_NIGHT_MODE_CUSTOM,
+          pattern: [TIME_OF_DAY_NIGHT, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+        },
+      });
+      expect(container.textContent).toContain("Custom (Night, Day, Night)");
+
+      // 2. Leave lobby and create a Standard room -> POST /games omits dayNightSequence.
+      clickButton("Leave");
+      clickButton("Create Game");
+      clickButton("Choose your hero");
+      clickButton("Arythea");
+      await act(async () => {
+        clickButton("Create room");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(postBodies).toHaveLength(2);
+      expect(postBodies[1]).toMatchObject({
+        playerCount: 2,
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        heroId: HERO_ARYTHEA,
+      });
+      expect(postBodies[1]).not.toHaveProperty("dayNightSequence");
+    } finally {
+      try {
+        act(() => {
+          root?.unmount();
+        });
+      } finally {
+        globalThis.fetch = origFetch;
+        wsHarness.restore();
+        happyDom.restore();
+      }
     }
   });
 });

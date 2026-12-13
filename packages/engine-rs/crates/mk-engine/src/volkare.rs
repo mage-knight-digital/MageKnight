@@ -520,8 +520,9 @@ mod tests {
         );
         assert_eq!(state.current_player_index, 1);
 
-        // Set time_of_day to Night before calling end_round so end_round rebuilds Day tactics
+        // Set round 2 (Night) before calling end_round so end_round transitions to Round 3 (Day)
         // and we can directly verify EarlyBird was NOT removed while human's TheRightMoment WAS removed.
+        state.round = 2;
         state.time_of_day = TimeOfDay::Night;
         crate::end_turn::end_round(&mut state);
         assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
