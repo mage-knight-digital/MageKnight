@@ -117,30 +117,53 @@ pub(super) fn apply_gain_block(
     ResolveResult::Applied
 }
 
-pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amount: u32) -> ResolveResult {
-    let player = &mut state.players[player_idx];
-
-    // Count wounds in hand
-    let wound_count = player
-        .hand
-        .iter()
-        .filter(|c| c.as_str() == CARD_WOUND)
-        .count() as u32;
-    let to_heal = amount.min(wound_count);
-
-    // Remove wounds from hand (back to front to preserve indices)
-    let mut healed = 0u32;
-    player.hand.retain(|c| {
-        if healed < to_heal && c.as_str() == CARD_WOUND {
-            healed += 1;
-            false // remove
+/// Remove up to `max_count` wound cards from `hand` and return the count removed.
+pub(super) fn remove_hand_wounds(hand: &mut Vec<CardId>, max_count: u32) -> u32 {
+    let mut removed = 0u32;
+    hand.retain(|c| {
+        if removed < max_count && c.as_str() == CARD_WOUND {
+            removed += 1;
+            false
         } else {
-            true // keep
+            true
         }
     });
+    removed
+}
 
-    player.healing_points += amount.saturating_sub(to_heal);
+/// Remove up to `amount` wounds from `player.hand`, record them in
+/// `wounds_healed_from_hand_this_turn`, optionally convert unused healing into
+/// `healing_points`, and return the number of wounds removed.
+pub(crate) fn remove_wounds_from_hand(
+    player: &mut PlayerState,
+    amount: u32,
+    add_overflow_to_healing_points: bool,
+) -> u32 {
+    let healed = remove_hand_wounds(&mut player.hand, amount);
+    if add_overflow_to_healing_points {
+        player.healing_points += amount.saturating_sub(healed);
+    }
     player.wounds_healed_from_hand_this_turn += healed;
+    healed
+}
+
+/// Draw 1 card per healed wound for direct (non-effect-queue) healing paths when
+/// powered Golden Grail (`GoldenGrailDrawOnHeal`) is active.
+pub(crate) fn apply_golden_grail_draw_on_heal_direct(
+    state: &mut GameState,
+    player_idx: usize,
+    healed: u32,
+    mut undo_stack: Option<&mut UndoStack>,
+) {
+    if healed > 0
+        && has_golden_grail_draw_on_heal(&state.active_modifiers, &state.players[player_idx].id)
+    {
+        apply_draw_cards(state, player_idx, healed, &mut undo_stack);
+    }
+}
+
+pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amount: u32) -> ResolveResult {
+    let healed = remove_wounds_from_hand(&mut state.players[player_idx], amount, true);
 
     // Hook: Golden Grail modifiers
     if healed > 0 {
@@ -188,7 +211,7 @@ pub(crate) fn consume_golden_grail_fame(
 }
 
 /// Check if GoldenGrailDrawOnHeal modifier is active for the given player.
-pub(crate) fn has_golden_grail_draw_on_heal(
+fn has_golden_grail_draw_on_heal(
     modifiers: &[ActiveModifier],
     player_id: &mk_types::ids::PlayerId,
 ) -> bool {

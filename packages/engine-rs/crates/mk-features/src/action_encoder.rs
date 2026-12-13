@@ -768,43 +768,41 @@ struct HeadlineValues {
     element: Option<Element>,
 }
 
-/// Headline values of a unit ability's stat effect (none for utility abilities).
+/// Headline values of a unit ability's stat effect (none for utility or choice abilities).
 fn unit_ability_headline_values(ability: &mk_data::units::UnitAbility) -> HeadlineValues {
-    use mk_data::units::UnitAbility;
-    let mut h = HeadlineValues::default();
-    let mut attack = |value: u32, combat_type: CombatType, element: Element| {
-        h.attack_val = value;
-        h.combat_type = Some(combat_type);
-        h.element = Some(element);
-    };
-    match *ability {
-        UnitAbility::Attack { value, element }
-        | UnitAbility::AttackWithRepCost { value, element, .. } => {
-            attack(value, CombatType::Melee, element)
-        }
-        UnitAbility::RangedAttack { value, element } => attack(value, CombatType::Ranged, element),
-        UnitAbility::CoordinatedFire {
-            ranged_value,
+    use mk_data::units::UnitAbilityStatEffect;
+    match ability.stat_effect() {
+        UnitAbilityStatEffect::Attack {
+            value,
+            combat_type,
             element,
-            ..
-        } => attack(ranged_value, CombatType::Ranged, element),
-        UnitAbility::SiegeAttack { value, element } => attack(value, CombatType::Siege, element),
-        UnitAbility::Block { value, element } => {
-            h.block_val = value;
-            h.element = Some(element);
+        } => HeadlineValues {
+            attack_val: value,
+            combat_type: Some(combat_type),
+            element: Some(element),
+            ..HeadlineValues::default()
+        },
+        UnitAbilityStatEffect::Block { value, element } => HeadlineValues {
+            block_val: value,
+            element: Some(element),
+            ..HeadlineValues::default()
+        },
+        UnitAbilityStatEffect::Move { value } => HeadlineValues {
+            move_val: value,
+            ..HeadlineValues::default()
+        },
+        UnitAbilityStatEffect::Influence { value } => HeadlineValues {
+            influence_val: value,
+            ..HeadlineValues::default()
+        },
+        UnitAbilityStatEffect::Heal { value } => HeadlineValues {
+            heal_val: value,
+            ..HeadlineValues::default()
+        },
+        UnitAbilityStatEffect::OptimisticAttack { .. } | UnitAbilityStatEffect::None => {
+            HeadlineValues::default()
         }
-        UnitAbility::Move { value }
-        | UnitAbility::MoveWithTerrainReduction {
-            move_value: value, ..
-        }
-        | UnitAbility::MoveWithExtendedExplore { move_value: value } => h.move_val = value,
-        UnitAbility::Influence { value } | UnitAbility::InfluenceWithRepCost { value, .. } => {
-            h.influence_val = value
-        }
-        UnitAbility::Heal { value } => h.heal_val = value,
-        _ => {}
     }
-    h
 }
 
 /// Recursively extract headline values from a CardEffect tree.

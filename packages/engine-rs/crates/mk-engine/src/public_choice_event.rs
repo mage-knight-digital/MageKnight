@@ -231,14 +231,9 @@ pub(crate) fn public_choice_description(
                 ChoiceResolution::CallToArmsAbilitySelect {
                     unit_id,
                     ability_indices,
-                } => Some(
-                    ability_indices
-                        .get(index)
-                        .and_then(|&ability_index| {
-                            crate::effect_queue::describe_call_to_arms_ability(unit_id, ability_index)
-                        })
-                        .unwrap_or_else(|| "Choose an ability".to_string()),
-                ),
+                } => ability_indices.get(index).and_then(|&ability_index| {
+                    crate::effect_queue::describe_call_to_arms_ability(unit_id, ability_index)
+                }),
                 ChoiceResolution::Standard
                 | ChoiceResolution::CrystallizeConsume
                 | ChoiceResolution::ManaDrawTakeDie { .. }
@@ -450,6 +445,60 @@ mod tests {
         assert_eq!(
             public_effect_description(&effect).as_deref(),
             Some("Target enemy")
+        );
+    }
+
+    #[test]
+    fn call_to_arms_ability_select_returns_label_or_none_without_generic_fallback() {
+        use mk_data::units::UNIT_GUARDIAN_GOLEMS;
+        use mk_types::{ids::UnitId, pending::PendingChoice};
+
+        const UNKNOWN_UNIT: &str = "unknown_unit_id";
+
+        let state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let make_pending = |unit_id: &str, ability_indices: Vec<usize>, option_count: usize| {
+            ActivePending::Choice(PendingChoice {
+                card_id: None,
+                skill_id: None,
+                unit_instance_id: None,
+                options: vec![CardEffect::Noop; option_count],
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::CallToArmsAbilitySelect {
+                    unit_id: UnitId::from(unit_id),
+                    ability_indices,
+                },
+            })
+        };
+
+        let valid = make_pending(UNIT_GUARDIAN_GOLEMS, vec![0, 2], 2);
+        assert_eq!(
+            public_choice_description(&valid, &state.players[0], &state, 0, 0).as_deref(),
+            Some("Attack 2 Physical")
+        );
+        assert_eq!(
+            public_choice_description(&valid, &state.players[0], &state, 0, 1).as_deref(),
+            Some("Block 4 Fire (Red mana)")
+        );
+
+        // `options` has an entry at index 0/1 so `choice.options.get(index)?` does not mask
+        // invalid `ability_indices` entries or unknown unit IDs.
+        let invalid_slot = make_pending(UNIT_GUARDIAN_GOLEMS, vec![99], 1);
+        assert_eq!(
+            public_choice_description(&invalid_slot, &state.players[0], &state, 0, 0),
+            None
+        );
+
+        let short_indices = make_pending(UNIT_GUARDIAN_GOLEMS, vec![0], 2);
+        assert_eq!(
+            public_choice_description(&short_indices, &state.players[0], &state, 0, 1),
+            None
+        );
+
+        let unknown_unit = make_pending(UNKNOWN_UNIT, vec![0], 1);
+        assert_eq!(
+            public_choice_description(&unknown_unit, &state.players[0], &state, 0, 0),
+            None
         );
     }
 }

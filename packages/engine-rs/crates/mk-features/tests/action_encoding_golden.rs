@@ -1384,3 +1384,336 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     assert_eq!(encoded[0].scalars[SLOT_AMOUNT], scale(3.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ELEMENT_ICE], 1.0);
 }
+
+#[test]
+fn golden_call_to_arms_ability_select_pins_all_31_units() {
+    use mk_data::units::{
+        get_unit, ELITE_UNIT_IDS, REGULAR_UNIT_IDS, UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES,
+        UNIT_AMOTEP_FREEZERS, UNIT_AMOTEP_GUNNERS, UNIT_CATAPULTS, UNIT_DELPHANA_MASTERS,
+        UNIT_FIRE_GOLEMS, UNIT_FIRE_MAGES, UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST,
+        UNIT_HEROES, UNIT_HERO_BLUE, UNIT_HERO_GREEN, UNIT_HERO_RED, UNIT_HERO_WHITE,
+        UNIT_ICE_GOLEMS, UNIT_ICE_MAGES, UNIT_ILLUSIONISTS, UNIT_MAGIC_FAMILIARS,
+        UNIT_NORTHERN_MONKS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SAVAGE_MONKS, UNIT_SCOUTS,
+        UNIT_SHOCKTROOPS, UNIT_SORCERERS, UNIT_THUGS, UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_GUARDSMEN,
+        UNIT_UTEM_SWORDSMEN,
+    };
+
+    #[derive(Clone, Copy)]
+    enum ExpectedSlot {
+        Atk(u32, CombatType, Element, bool),
+        Blk(u32, Element, bool),
+        Mov(u32, bool),
+        Inf(u32, bool),
+        Heal(u32, bool),
+        Zero(bool),
+    }
+
+    use CombatType::{Melee, Ranged, Siege};
+    use Element::{ColdFire, Fire, Ice, Physical};
+    use ExpectedSlot::{Atk, Blk, Heal, Inf, Mov, Zero};
+
+    let expected_units: &[(&str, &[ExpectedSlot])] = &[
+        // Regular (15)
+        (
+            UNIT_PEASANTS,
+            &[
+                Atk(2, Melee, Physical, false),
+                Blk(2, Physical, false),
+                Inf(2, false),
+                Mov(2, false),
+            ],
+        ),
+        (UNIT_FORESTERS, &[Blk(3, Physical, false), Mov(2, false)]),
+        (UNIT_HERBALIST, &[Heal(2, true), Zero(false), Zero(false)]),
+        (
+            UNIT_SCOUTS,
+            &[Atk(1, Siege, Physical, false), Zero(false), Mov(2, false)],
+        ),
+        (
+            UNIT_THUGS,
+            &[
+                Blk(3, Physical, false),
+                Atk(3, Melee, Physical, false),
+                Inf(4, false),
+            ],
+        ),
+        (
+            UNIT_UTEM_CROSSBOWMEN,
+            &[
+                Atk(3, Melee, Physical, false),
+                Blk(3, Physical, false),
+                Atk(2, Ranged, Physical, false),
+            ],
+        ),
+        (
+            UNIT_UTEM_GUARDSMEN,
+            &[Atk(2, Melee, Physical, false), Blk(4, Physical, false)],
+        ),
+        (
+            UNIT_UTEM_SWORDSMEN,
+            // Slot 2 is AttackOrBlockWoundSelf: OptimisticAttack 6 in combat_search, zero headline here.
+            &[
+                Atk(3, Melee, Physical, false),
+                Blk(3, Physical, false),
+                Zero(false),
+            ],
+        ),
+        (
+            UNIT_GUARDIAN_GOLEMS,
+            &[
+                Atk(2, Melee, Physical, false),
+                Blk(2, Physical, false),
+                Blk(4, Fire, true),
+                Blk(4, Ice, true),
+            ],
+        ),
+        (UNIT_ILLUSIONISTS, &[Inf(4, false), Zero(true), Zero(false)]),
+        (
+            UNIT_SHOCKTROOPS,
+            &[Atk(1, Ranged, Physical, false), Zero(false), Zero(false)],
+        ),
+        (
+            UNIT_RED_CAPE_MONKS,
+            &[
+                Atk(3, Melee, Physical, false),
+                Blk(3, Physical, false),
+                Atk(4, Melee, Fire, true),
+                Blk(4, Fire, true),
+            ],
+        ),
+        (
+            UNIT_NORTHERN_MONKS,
+            &[
+                Atk(3, Melee, Physical, false),
+                Blk(3, Physical, false),
+                Atk(4, Melee, Ice, true),
+                Blk(4, Ice, true),
+            ],
+        ),
+        (
+            UNIT_SAVAGE_MONKS,
+            &[
+                Atk(3, Melee, Physical, false),
+                Blk(3, Physical, false),
+                Atk(4, Siege, Physical, true),
+            ],
+        ),
+        (
+            UNIT_MAGIC_FAMILIARS,
+            &[
+                Atk(3, Melee, Physical, false),
+                Blk(4, Physical, false),
+                Zero(false),
+                Heal(2, false),
+            ],
+        ),
+        // Elite (16)
+        (
+            UNIT_FIRE_MAGES,
+            &[
+                Atk(3, Ranged, Fire, false),
+                Atk(6, Melee, Fire, true),
+                Blk(6, Fire, true),
+                Zero(false),
+            ],
+        ),
+        (
+            UNIT_ICE_MAGES,
+            &[
+                Atk(4, Melee, Ice, false),
+                Blk(4, Ice, false),
+                Atk(4, Siege, Ice, true),
+                Zero(false),
+            ],
+        ),
+        (
+            UNIT_FIRE_GOLEMS,
+            &[
+                Atk(3, Melee, Physical, false),
+                Blk(3, Physical, false),
+                Atk(4, Ranged, Fire, true),
+            ],
+        ),
+        (
+            UNIT_ICE_GOLEMS,
+            &[
+                Atk(3, Melee, Ice, false),
+                Blk(3, Ice, false),
+                Atk(6, Melee, Ice, true),
+            ],
+        ),
+        (
+            UNIT_SORCERERS,
+            // Slots 1 & 2 have bundled_ranged_attack == 3: OptimisticAttack 3 in combat_search, zero headline here.
+            &[Atk(3, Ranged, Physical, false), Zero(true), Zero(true)],
+        ),
+        (
+            UNIT_CATAPULTS,
+            &[
+                Atk(3, Siege, Physical, false),
+                Atk(5, Siege, Fire, true),
+                Atk(5, Siege, Ice, true),
+            ],
+        ),
+        (
+            UNIT_AMOTEP_GUNNERS,
+            &[
+                Atk(5, Melee, Physical, false),
+                Blk(5, Physical, false),
+                Atk(6, Ranged, Fire, true),
+            ],
+        ),
+        (
+            UNIT_AMOTEP_FREEZERS,
+            &[
+                Atk(5, Melee, Physical, false),
+                Blk(5, Physical, false),
+                Zero(true),
+            ],
+        ),
+        (
+            UNIT_HEROES,
+            &[
+                Atk(5, Melee, Physical, false),
+                Blk(5, Physical, false),
+                Inf(5, false),
+            ],
+        ),
+        (
+            UNIT_HERO_BLUE,
+            &[
+                Atk(5, Melee, Physical, false),
+                Blk(5, Physical, false),
+                Inf(5, false),
+                Blk(8, ColdFire, true),
+            ],
+        ),
+        (
+            UNIT_HERO_RED,
+            &[
+                Atk(5, Melee, Physical, false),
+                Blk(5, Physical, false),
+                Inf(5, false),
+                Atk(6, Melee, ColdFire, true),
+            ],
+        ),
+        (
+            UNIT_HERO_GREEN,
+            &[
+                Atk(5, Melee, Physical, false),
+                Blk(5, Physical, false),
+                Inf(5, false),
+                Heal(4, true),
+            ],
+        ),
+        (
+            UNIT_HERO_WHITE,
+            &[
+                Atk(5, Melee, Physical, false),
+                Blk(5, Physical, false),
+                Inf(5, false),
+                Atk(7, Ranged, Physical, true),
+            ],
+        ),
+        (
+            UNIT_ALTEM_MAGES,
+            // Slot 1 is AltemMagesColdFire: OptimisticAttack 9 in combat_search, zero headline here.
+            &[Zero(false), Zero(false), Zero(false)],
+        ),
+        (
+            UNIT_ALTEM_GUARDIANS,
+            &[
+                Atk(5, Melee, Physical, false),
+                Blk(8, Physical, false),
+                Zero(false),
+            ],
+        ),
+        (
+            UNIT_DELPHANA_MASTERS,
+            &[Zero(true), Zero(true), Zero(true), Zero(true)],
+        ),
+    ];
+
+    let all_ids: Vec<&str> = REGULAR_UNIT_IDS
+        .iter()
+        .chain(ELITE_UNIT_IDS.iter())
+        .copied()
+        .collect();
+    assert_eq!(expected_units.len(), 31);
+    assert_eq!(all_ids.len(), expected_units.len());
+
+    let mut state = setup_base_state();
+    for (unit_pos, &(unit_id, expected_slots)) in expected_units.iter().enumerate() {
+        assert_eq!(all_ids[unit_pos], unit_id);
+        let def = get_unit(unit_id).unwrap();
+        assert_eq!(
+            def.abilities.len(),
+            expected_slots.len(),
+            "slot count mismatch for '{unit_id}'"
+        );
+
+        let ability_indices: Vec<usize> = (0..def.abilities.len()).collect();
+        state.players[0].pending.active = Some(make_choice(
+            vec![CardEffect::Noop; def.abilities.len()],
+            ChoiceResolution::CallToArmsAbilitySelect {
+                unit_id: UnitId::from(unit_id),
+                ability_indices,
+            },
+        ));
+        let actions: Vec<LegalAction> = (0..def.abilities.len())
+            .map(|choice_index| LegalAction::ResolveChoice { choice_index })
+            .collect();
+        let encoded = encode_actions(&state, 0, &actions);
+
+        for (slot_idx, (&expected_slot, feat)) in expected_slots.iter().zip(encoded.iter()).enumerate() {
+            assert_eq!(feat.unit_id, known_unit(unit_id), "{unit_id}[{slot_idx}] unit_id");
+            let mut entries = vec![
+                (SLOT_CHOICE_INDEX, scale(slot_idx as f32, 5.0)),
+                (SLOT_HAS_UNIT, 1.0),
+            ];
+            let element_slot = |elem: Element| match elem {
+                Physical => SLOT_ELEMENT_PHYSICAL,
+                Fire => SLOT_ELEMENT_FIRE,
+                Ice => SLOT_ELEMENT_ICE,
+                ColdFire => SLOT_ELEMENT_COLD_FIRE,
+            };
+            let combat_type_slot = |ct: CombatType| match ct {
+                Melee => SLOT_COMBAT_TYPE_MELEE,
+                Ranged => SLOT_COMBAT_TYPE_RANGED,
+                Siege => SLOT_COMBAT_TYPE_SIEGE,
+            };
+            let has_cost = match expected_slot {
+                Atk(v, ct, elem, cost) => {
+                    entries.push((SLOT_AMOUNT, scale(v as f32, 10.0)));
+                    entries.push((SLOT_ATTACK_VALUE, scale(v as f32, 10.0)));
+                    entries.push((combat_type_slot(ct), 1.0));
+                    entries.push((element_slot(elem), 1.0));
+                    cost
+                }
+                Blk(v, elem, cost) => {
+                    entries.push((SLOT_AMOUNT, scale(v as f32, 10.0)));
+                    entries.push((element_slot(elem), 1.0));
+                    cost
+                }
+                Mov(v, cost) => {
+                    entries.push((SLOT_AMOUNT, scale(v as f32, 10.0)));
+                    entries.push((SLOT_MOVE_VALUE, scale(v as f32, 10.0)));
+                    cost
+                }
+                Inf(v, cost) | Heal(v, cost) => {
+                    entries.push((SLOT_AMOUNT, scale(v as f32, 10.0)));
+                    cost
+                }
+                Zero(cost) => cost,
+            };
+            if has_cost {
+                entries.push((SLOT_COST, scale(1.0, 10.0)));
+            }
+            assert_eq!(
+                feat.scalars,
+                golden_scalars(&entries),
+                "CallToArmsAbilitySelect scalar mismatch for '{unit_id}' slot {slot_idx}"
+            );
+        }
+    }
+}
