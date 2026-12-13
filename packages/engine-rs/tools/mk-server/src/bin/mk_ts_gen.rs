@@ -372,7 +372,11 @@ mod tests {
     use mk_data::enemies::ENEMY_PROWLERS;
     use mk_data::enemy_piles::format_enemy_token_id;
     use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P};
-    use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
+    use mk_data::skills::{
+        SKILL_ARYTHEA_BURNING_POWER, SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_HOT_SWORDSMANSHIP,
+        SKILL_GOLDYX_POTION_MAKING, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_RESISTANCE_BREAK,
+        SKILL_TOVAK_SHIELD_MASTERY,
+    };
     use mk_data::tactics::TACTIC_RETHINK;
     use mk_data::units::UNIT_PEASANTS;
     use mk_env::training_scenario::PRESET_EXPLORATION_TINY;
@@ -432,6 +436,26 @@ mod tests {
                     "missing or mismatched generated entry for {id}:\nexpected: {expected}"
                 );
             }
+        }
+
+        // Verify literal usage/phase prefixes independently of usage_prefix() for every variant.
+        for (skill_id, expected_prefix) in [
+            (SKILL_ARYTHEA_DARK_PATHS, "Once a turn: "),
+            (SKILL_GOLDYX_POTION_MAKING, "Once a round, outside combat: "),
+            (SKILL_TOVAK_RESISTANCE_BREAK, "Once a turn, in combat: "),
+            (SKILL_TOVAK_SHIELD_MASTERY, "Once a turn, Block phase: "),
+            (SKILL_ARYTHEA_HOT_SWORDSMANSHIP, "Once a turn, Attack phase: "),
+            (
+                SKILL_ARYTHEA_BURNING_POWER,
+                "Once a turn, Ranged/Siege or Attack phase: ",
+            ),
+            (SKILL_NOROWAS_BONDS_OF_LOYALTY, "Always: "),
+        ] {
+            let needle = format!("  {skill_id}: \"{expected_prefix}");
+            assert!(
+                descriptions.contains(&needle),
+                "expected {skill_id} to start with {expected_prefix:?}"
+            );
         }
     }
 

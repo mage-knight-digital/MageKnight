@@ -1,6 +1,6 @@
 /** The engine's answers in fewer and plainer words. */
 
-import { PAYMENT_TEXT } from "./manaPayment";
+import { parseManaPaymentText } from "@mage-knight/shared";
 
 const HEALING_TEXT = /^Healing (\d+)$/;
 const DRAW_TEXT = /^Draw (\d+)$/;
@@ -8,8 +8,9 @@ const DRAW_TEXT = /^Draw (\d+)$/;
 const OUTCOME_SEPARATOR = " → ";
 
 function toPlainWords(text: string): string {
-  if (PAYMENT_TEXT.test(text)) {
-    const payment = text.replace(/^Spend /i, "").toLowerCase();
+  const paid = parseManaPaymentText(text);
+  if (paid) {
+    const payment = paid.toLowerCase();
     return payment.charAt(0).toUpperCase() + payment.slice(1);
   }
   const healing = HEALING_TEXT.exec(text)?.[1];

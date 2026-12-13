@@ -3,6 +3,7 @@ import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
+  formatCombatPhase,
   type CombatPhase,
 } from "@mage-knight/shared";
 import {
@@ -17,7 +18,6 @@ import "./CombatPhaseTrack.css";
 
 interface PhaseStep {
   readonly phase: CombatPhase;
-  readonly name: string;
   readonly glyph: TableGlyphName;
   readonly instruction: string;
 }
@@ -25,25 +25,21 @@ interface PhaseStep {
 const PHASE_STEPS: readonly PhaseStep[] = [
   {
     phase: COMBAT_PHASE_RANGED_SIEGE,
-    name: "Ranged and siege",
     glyph: TABLE_GLYPH_RANGED,
     instruction: "Strike before they reach you. Siege gets past one fortification; double fortification stops both.",
   },
   {
     phase: COMBAT_PHASE_BLOCK,
-    name: "Block",
     glyph: TABLE_GLYPH_BLOCK,
     instruction: "Match an attack in full to stop it. Falling short does nothing.",
   },
   {
     phase: COMBAT_PHASE_ASSIGN_DAMAGE,
-    name: "Take damage",
     glyph: TABLE_GLYPH_WOUND,
     instruction: "Every attack you didn't block lands on you or your units.",
   },
   {
     phase: COMBAT_PHASE_ATTACK,
-    name: "Attack",
     glyph: TABLE_GLYPH_ATTACK,
     instruction: "Match an enemy's armor to defeat it.",
   },
@@ -74,7 +70,7 @@ export function CombatPhaseTrack({ phase, isWon = false }: CombatPhaseTrackProps
               aria-current={isCurrent ? "step" : undefined}
             >
               <span className="phase-track__hex"><TableGlyph name={step.glyph} /></span>
-              {step.name}
+              {formatCombatPhase(step.phase)}
             </li>
           );
         })}

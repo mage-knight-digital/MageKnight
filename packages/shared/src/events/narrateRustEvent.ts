@@ -239,12 +239,19 @@ function splitPascalCase(id: string): string {
   return id.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
 }
 
-const MANA_PAYMENT = /^Spend (.+)$/;
+const MANA_PAYMENT = /^Spend (.+)$/i;
+const MANA_SOURCE_WORD = /\b(?:die|token|crystal)\b/i;
+
+/** Return the mana source phrase ("Gold Die") when a choice spends mana, else null. */
+export function parseManaPaymentText(choice: string): string | null {
+  const paid = MANA_PAYMENT.exec(choice)?.[1];
+  return paid && MANA_SOURCE_WORD.test(paid) ? paid : null;
+}
 
 /** "Spend Gold Die" as "a gold die". Null when the choice wasn't about paying. */
 function describePayment(choice: string): string | null {
-  const paid = MANA_PAYMENT.exec(choice)?.[1];
-  return paid && /\b(?:die|token|crystal)\b/i.test(paid) ? `a ${paid.toLowerCase()}` : null;
+  const paid = parseManaPaymentText(choice);
+  return paid ? `a ${paid.toLowerCase()}` : null;
 }
 
 const PASCAL_PHASE_RANGED_SIEGE = "RangedSiege" as const;

@@ -4,7 +4,7 @@
  * different pools (for example a shared Source die vs. a Mana Steal die).
  */
 
-export const PAYMENT_TEXT = /^Spend .*\b(?:die|token|crystal)\b/i;
+import { parseManaPaymentText } from "@mage-knight/shared";
 
 const PAYMENT_QUESTION = "Pay with";
 
@@ -14,7 +14,7 @@ export interface AnswerOption {
 }
 
 function isPayment(options: readonly AnswerOption[]): boolean {
-  return options.length > 0 && options.every(({ text }) => PAYMENT_TEXT.test(text));
+  return options.length > 0 && options.every(({ text }) => parseManaPaymentText(text) !== null);
 }
 
 /** The question in fewer words than the engine's, when it is about paying. */
