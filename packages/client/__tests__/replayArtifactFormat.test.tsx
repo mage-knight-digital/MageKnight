@@ -588,5 +588,31 @@ describe("replay artifact boundary validation and format fixtures", () => {
     if (!malformed.ok) {
       expect(malformed.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
     }
+
+    const malformedDarknessFallen = validateReplayArtifact({
+      ...validArtifact,
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [
+              {
+                type: RUST_EVENT_DARKNESS_CHECK,
+                round: 1,
+                die_1: "red",
+                die_2: "blue",
+                darkness_fallen: "false",
+              },
+            ],
+            state: baseState,
+          },
+        },
+      ],
+    });
+    expect(malformedDarknessFallen.ok).toBe(false);
+    if (!malformedDarknessFallen.ok) {
+      expect(malformedDarknessFallen.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
   });
 });

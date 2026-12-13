@@ -331,5 +331,25 @@ describe("issue #1212 client runtime bug fixes", () => {
       message: "Darkness Check (Green, Gold) — Day continues",
       type: NOTIFICATION_ROUND_END,
     });
+
+    // Strict boolean check: non-boolean truthy value like "false" must NOT trigger Eternal Night
+    expect(
+      deriveTurnNotification(
+        [
+          {
+            type: RUST_EVENT_DARKNESS_CHECK,
+            round: 1,
+            die_1: "green",
+            die_2: "gold",
+            darkness_fallen: "false",
+          },
+        ],
+        myTurnState,
+        "player_0"
+      )
+    ).toEqual({
+      message: "Darkness Check (Green, Gold) — Day continues",
+      type: NOTIFICATION_ROUND_END,
+    });
   });
 });

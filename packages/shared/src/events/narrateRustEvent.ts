@@ -379,7 +379,7 @@ export function narrateRustEvent(
       const round = event["round"] as number | undefined;
       const die1 = field(event, "die_1", "die1") as string | undefined;
       const die2 = field(event, "die_2", "die2") as string | undefined;
-      const darknessFallen = Boolean(field(event, "darkness_fallen", "darknessFallen"));
+      const darknessFallen = field(event, "darkness_fallen", "darknessFallen") === true;
       const roundLabel = round != null ? `Round ${round}` : "Round end";
       const diceLabel =
         die1 && die2 ? ` (${formatEntityName(die1)}, ${formatEntityName(die2)})` : "";

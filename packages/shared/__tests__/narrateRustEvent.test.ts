@@ -504,5 +504,22 @@ describe("narrateRustEvent", () => {
       text: "Round 2 Darkness Check (Gold, Black): Darkness has fallen! Eternal Night begins.",
       category: "lifecycle",
     });
+
+    // Strict boolean check: non-boolean truthy value like "false" must NOT narrate Eternal Night
+    expect(
+      narrateRustEvent(
+        {
+          type: "darknessCheck",
+          round: 1,
+          die_1: "red",
+          die_2: "blue",
+          darkness_fallen: "false",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Round 1 Darkness Check (Red, Blue): No black mana rolled — another Day dawns.",
+      category: "lifecycle",
+    });
   });
 });

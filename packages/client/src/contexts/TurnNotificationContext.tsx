@@ -125,7 +125,7 @@ export function deriveTurnNotification(
     const die2 = readStringField(rec, "die_2", "die2");
     const diceSuffix =
       die1 && die2 ? ` (${formatEntityName(die1)}, ${formatEntityName(die2)})` : "";
-    const darknessFallen = Boolean(rec["darkness_fallen"] ?? rec["darknessFallen"]);
+    const darknessFallen = (rec["darkness_fallen"] ?? rec["darknessFallen"]) === true;
     if (darknessFallen) {
       return {
         message: `Darkness has fallen!${diceSuffix} — Eternal Night begins`,

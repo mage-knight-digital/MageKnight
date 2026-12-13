@@ -15,7 +15,12 @@ import {
   type ActionLogEntry,
   type GameContextValue,
 } from "./GameContext";
-import { SESSION_MODE_REPLAY, type ClientGameState, type LegalAction } from "../rust";
+import {
+  RUST_EVENT_DARKNESS_CHECK,
+  SESSION_MODE_REPLAY,
+  type ClientGameState,
+  type LegalAction,
+} from "../rust";
 import { isActionToken, isCooperativeProposal } from "../rust/decodeServerMessage";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
@@ -264,6 +269,10 @@ function isOptionalString(value: unknown): boolean {
   return value === undefined || typeof value === "string";
 }
 
+function isOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
+}
+
 function isValidStringArrayOrUndefined(value: unknown): boolean {
   return (
     value === undefined ||
@@ -310,6 +319,15 @@ function isValidReplayEventPayload(event: RustEvent): boolean {
     if (
       !isValidStringArrayOrUndefined(event["enemy_ids"]) ||
       !isValidStringArrayOrUndefined(event["enemyIds"])
+    ) {
+      return false;
+    }
+  }
+
+  if (event.type === RUST_EVENT_DARKNESS_CHECK) {
+    if (
+      !isOptionalBoolean(event["darkness_fallen"]) ||
+      !isOptionalBoolean(event["darknessFallen"])
     ) {
       return false;
     }
