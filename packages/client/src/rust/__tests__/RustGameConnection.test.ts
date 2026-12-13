@@ -17,6 +17,7 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -45,7 +46,7 @@ import {
   TACTIC_RETHINK,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
-  expandCustomDayNightPattern,
+  expandDayNightSequencePreview,
   type DayNightMode,
 } from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
@@ -302,12 +303,14 @@ test("generated wire types enforce drifted variants and optionality at compile t
       CreateGameRequest,
       CreateGameRequest,
       CreateGameRequest,
+      CreateGameRequest,
       JoinGameRequest,
       JoinGameRequest,
     ] = [
       { playerCount: 2 },
       { playerCount: 2, scenarioId: null, seed: null, heroId: null, dayNightSequence: null },
       { playerCount: 2, dayNightSequence: { mode: "custom", pattern: ["day", "night"] } },
+      { playerCount: 2, dayNightSequence: { mode: "night_arrival", rerollInitialMana: true } },
       {},
       { sessionToken: null },
     ];
@@ -315,6 +318,7 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { type: "new_game" },
       { type: "new_game", hero: null, seed: null, dayNightSequence: null },
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "all_night" } },
+      { type: "new_game", hero: "arythea", dayNightSequence: { mode: "night_arrival", rerollInitialMana: false } },
       { type: "create_room", playerCount: 2, dayNightSequence: { mode: "all_day" } },
       { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
       { type: "action", action: "Undo", epoch: 0 },
@@ -423,7 +427,39 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
       },
     });
 
-    // 4. Training drill omits dayNightSequence even if set on config.
+    // 4. Night Arrival (both rerollInitialMana true & false) is forwarded; training drill omits it.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        dayNightSequence: { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: true },
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[3]!)).toMatchObject({
+      type: "new_game",
+      dayNightSequence: { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: true },
+    });
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        dayNightSequence: { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: false },
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[4]!)).toMatchObject({
+      type: "new_game",
+      dayNightSequence: { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: false },
+    });
+
     conn.connection.sendNewGame(
       {
         launchMode: GAME_LAUNCH_MODE_SOLO,
@@ -436,7 +472,7 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
       },
       42
     );
-    expect(JSON.parse(conn.sent[3]!)).not.toHaveProperty("dayNightSequence");
+    expect(JSON.parse(conn.sent[5]!)).not.toHaveProperty("dayNightSequence");
 
     // 5. decodeServerMessage accepts valid custom dayNightSequence + roundSchedule and rejects malformed frames.
     const validState = createMinimalState({
@@ -582,6 +618,52 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     );
     expect(conn.options.onSessionJoined).toHaveBeenCalledTimes(1);
     expect(conn.options.onError).toHaveBeenCalledTimes(5);
+
+    // 7. decodeServerMessage accepts valid night_arrival (true/false) and rejects missing/non-boolean rerollInitialMana.
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...validState,
+          dayNightSequence: { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: false },
+        },
+        legal_actions: [],
+        epoch: 5,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(2);
+    expect(conn.options.onGameUpdate.mock.calls[1]?.[0].dayNightSequence).toEqual({
+      mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+      rerollInitialMana: false,
+    });
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...validState,
+          dayNightSequence: { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL },
+        },
+        legal_actions: [],
+        epoch: 6,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(2);
+    expect(conn.options.onError).toHaveBeenCalledTimes(6);
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: {
+          ...baseLobby,
+          dayNightSequence: { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: "yes" },
+        },
+      })
+    );
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onError).toHaveBeenCalledTimes(7);
   } finally {
     conn.connection.disconnect();
   }
@@ -1301,7 +1383,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     // directly against the ts-rs generated declarations under strict TypeScript.
     const samples = fixture["contractSamples"] as Record<string, unknown>;
 
-    // Lock Setup UI's expandCustomDayNightPattern directly to Rust's authoritative roundSchedule.
+    // Lock Setup UI's expandDayNightSequencePreview directly to Rust's authoritative roundSchedule.
     solo.deliver(
       JSON.stringify({
         ...validUpdate,
@@ -1320,11 +1402,40 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       throw new Error("Expected custom dayNightSequence on customDayNightState fixture");
     }
     expect(
-      expandCustomDayNightPattern(
-        customDayNightState.dayNightSequence.pattern,
+      expandDayNightSequencePreview(
+        customDayNightState.dayNightSequence,
         customDayNightState.roundSchedule!.length
       )
     ).toEqual(customDayNightState.roundSchedule!);
+
+    // Lock Setup UI's Night Arrival preview directly to Rust's authoritative roundSchedule.
+    solo.deliver(
+      JSON.stringify({
+        ...validUpdate,
+        state: samples["nightArrivalState"],
+      })
+    );
+    expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(6);
+    const [nightArrivalState] = solo.options.onGameUpdate.mock.calls[5]!;
+    expect(nightArrivalState.timeOfDay).toBe(TIME_OF_DAY_NIGHT);
+    expect(nightArrivalState.dayNightSequence).toEqual({
+      mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+      rerollInitialMana: true,
+    });
+    expect(nightArrivalState.roundSchedule).toEqual([
+      TIME_OF_DAY_NIGHT,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
+      TIME_OF_DAY_DAY,
+    ]);
+    expect(
+      expandDayNightSequencePreview(
+        nightArrivalState.dayNightSequence!,
+        nightArrivalState.roundSchedule!.length
+      )
+    ).toEqual(nightArrivalState.roundSchedule!);
 
     const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
     const contractCheckSource = `
@@ -1366,6 +1477,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       export const httpError: HttpErrorResponse = ${JSON.stringify(samples["httpError"])};
       export const endedState: ClientGameState = ${JSON.stringify(samples["endedState"])};
       export const customDayNightState: ClientGameState = ${JSON.stringify(samples["customDayNightState"])};
+      export const nightArrivalState: ClientGameState = ${JSON.stringify(samples["nightArrivalState"])};
     `;
     const diagnostics = typecheckAgainstGeneratedWireTypes(contractCheckSource);
     expect(diagnostics).toEqual([]);

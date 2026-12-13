@@ -1,5 +1,6 @@
 import {
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   getNonStandardDayNightSequence,
   type DayNightSequenceConfig,
 } from "@mage-knight/shared";
@@ -147,6 +148,12 @@ export function toWireDayNightSequence(
   }
   if (nonStandard.mode === DAY_NIGHT_MODE_CUSTOM) {
     return { mode: DAY_NIGHT_MODE_CUSTOM, pattern: [...nonStandard.pattern] };
+  }
+  if (nonStandard.mode === DAY_NIGHT_MODE_NIGHT_ARRIVAL) {
+    return {
+      mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+      rerollInitialMana: nonStandard.rerollInitialMana,
+    };
   }
   return { mode: nonStandard.mode };
 }

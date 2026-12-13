@@ -6,6 +6,7 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   EXPANSION_KRANG,
   EXPANSION_LOST_LEGION,
@@ -197,6 +198,44 @@ describe("hotseat setup", () => {
     );
     expect(customConfig).not.toBeNull();
     expect(customConfig!.dayNightSequence).toEqual(custom);
+
+    const nightArrivalDefault = {
+      mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+      rerollInitialMana: true,
+    } as const;
+    const nightArrivalConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      nightArrivalDefault
+    );
+    expect(nightArrivalConfig).not.toBeNull();
+    expect(nightArrivalConfig!.dayNightSequence).toEqual(nightArrivalDefault);
+
+    const nightArrivalStandardMana = {
+      mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+      rerollInitialMana: false,
+    } as const;
+    const nightArrivalStandardConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      nightArrivalStandardMana
+    );
+    expect(nightArrivalStandardConfig).not.toBeNull();
+    expect(nightArrivalStandardConfig!.dayNightSequence).toEqual(nightArrivalStandardMana);
+
+    const drillNightArrivalConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      drillLaunch,
+      [],
+      nightArrivalDefault
+    );
+    expect(drillNightArrivalConfig).not.toBeNull();
+    expect(drillNightArrivalConfig!.dayNightSequence).toBeUndefined();
   });
 });
 
@@ -490,6 +529,61 @@ describe("day / night sequence setup", () => {
       expect(dom.query(".setup-day-night__preview")?.getAttribute("aria-label")).toBe(
         "Round preview: Night, Day, Night, Day, Night, Day"
       );
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("selects Night Arrival, previews Night-first rounds, toggles initial mana reroll, and launches with payload", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      click("Solo Conquest");
+      click("Night Arrival");
+
+      const rerollButton = button("Reroll starting Gold / Black dice");
+      expect(rerollButton.getAttribute("aria-pressed")).toBe("true");
+      expect(dom.query(".setup-day-night__preview")?.getAttribute("aria-label")).toBe(
+        "Round preview: Night, Day, Night, Day, Night, Day"
+      );
+      const pips = dom.queryAll(".setup-day-night__pip").map((el) => el.textContent);
+      expect(pips).toEqual(["☾", "☀", "☾", "☀", "☾", "☀"]);
+
+      // Verify MarchReview summary and launch payload with default rerollInitialMana: true.
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.textContent).toContain("Night Arrival (reroll Gold/Black)");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.dayNightSequence).toEqual({
+        mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+        rerollInitialMana: true,
+      });
+
+      // Return to Adventure, toggle rerollInitialMana off, re-verify clicking Night Arrival preserves false,
+      // and confirm MarchReview + launch payload reflect rerollInitialMana: false.
+      click("IAdventure");
+      click("Reroll starting Gold / Black dice");
+      expect(button("Reroll starting Gold / Black dice").getAttribute("aria-pressed")).toBe("false");
+      click("Night Arrival");
+      expect(button("Reroll starting Gold / Black dice").getAttribute("aria-pressed")).toBe("false");
+
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.textContent).toContain("Night Arrival (standard mana)");
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.dayNightSequence).toEqual({
+        mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+        rerollInitialMana: false,
+      });
     } finally {
       dom.unmount();
     }

@@ -2042,6 +2042,45 @@ mod tests {
         assert_eq!(all_night_client.day_night_sequence, Some(DayNightSequence::AllNight));
         assert_eq!(all_night_client.round_schedule, Some(vec![TimeOfDay::Night; 6]));
 
+        for reroll_initial_mana in [true, false] {
+            let night_arrival_seq = DayNightSequence::NightArrival {
+                reroll_initial_mana,
+            };
+            let mut na_cfg = mk_data::scenarios::solo_conquest();
+            na_cfg.day_night_sequence = night_arrival_seq.clone();
+            let na_game = crate::setup::create_solo_game_with_scenario(
+                42,
+                Hero::Arythea,
+                na_cfg,
+                mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            );
+            let na_client = to_client_state(&na_game, &player_id);
+            assert_eq!(na_client.day_night_sequence, Some(night_arrival_seq));
+            assert_eq!(
+                na_client.round_schedule,
+                Some(vec![
+                    TimeOfDay::Night,
+                    TimeOfDay::Day,
+                    TimeOfDay::Night,
+                    TimeOfDay::Day,
+                    TimeOfDay::Night,
+                    TimeOfDay::Day,
+                ])
+            );
+            let na_json = serde_json::to_value(&na_client).unwrap();
+            assert_eq!(
+                na_json["dayNightSequence"],
+                serde_json::json!({
+                    "mode": "night_arrival",
+                    "rerollInitialMana": reroll_initial_mana
+                })
+            );
+            assert_eq!(
+                na_json["roundSchedule"],
+                serde_json::json!(["night", "day", "night", "day", "night", "day"])
+            );
+        }
+
         let custom_seq = DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
         };

@@ -3,11 +3,12 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
-  expandCustomDayNightPattern,
+  expandDayNightSequencePreview,
   formatDayNightSequenceSummary,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -39,6 +40,15 @@ describe("day/night sequence helpers", () => {
     expect(getNonStandardDayNightSequence({ mode: DAY_NIGHT_MODE_ALL_NIGHT })).toEqual({
       mode: DAY_NIGHT_MODE_ALL_NIGHT,
     });
+    expect(
+      getNonStandardDayNightSequence({
+        mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+        rerollInitialMana: true,
+      })
+    ).toEqual({
+      mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+      rerollInitialMana: true,
+    });
 
     expect(formatDayNightSequenceSummary()).toBe("Standard (Day / Night)");
     expect(formatDayNightSequenceSummary({ mode: DAY_NIGHT_MODE_STANDARD })).toBe(
@@ -50,6 +60,18 @@ describe("day/night sequence helpers", () => {
     expect(formatDayNightSequenceSummary({ mode: DAY_NIGHT_MODE_ALL_NIGHT })).toBe(
       "All Night"
     );
+    expect(
+      formatDayNightSequenceSummary({
+        mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+        rerollInitialMana: true,
+      })
+    ).toBe("Night Arrival (reroll Gold/Black)");
+    expect(
+      formatDayNightSequenceSummary({
+        mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+        rerollInitialMana: false,
+      })
+    ).toBe("Night Arrival (standard mana)");
     expect(
       formatDayNightSequenceSummary({
         mode: DAY_NIGHT_MODE_CUSTOM,
@@ -64,9 +86,15 @@ describe("day/night sequence helpers", () => {
     ).toBe("Custom");
   });
 
-  it("expands repeating custom patterns and falls back to Day on empty patterns", () => {
+  it("expands Setup UI previews for Night Arrival and Custom modes with edge-case fallbacks", () => {
     expect(
-      expandCustomDayNightPattern([TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT], 6)
+      expandDayNightSequencePreview(
+        {
+          mode: DAY_NIGHT_MODE_CUSTOM,
+          pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+        },
+        6
+      )
     ).toEqual([
       TIME_OF_DAY_DAY,
       TIME_OF_DAY_DAY,
@@ -75,12 +103,45 @@ describe("day/night sequence helpers", () => {
       TIME_OF_DAY_DAY,
       TIME_OF_DAY_NIGHT,
     ]);
-    expect(expandCustomDayNightPattern([], 3)).toEqual([
+    expect(
+      expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_CUSTOM, pattern: [] }, 3)
+    ).toEqual([TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_DAY]);
+    expect(
+      expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_CUSTOM, pattern: [TIME_OF_DAY_NIGHT] }, 0)
+    ).toEqual([]);
+    expect(
+      expandDayNightSequencePreview(
+        { mode: DAY_NIGHT_MODE_CUSTOM, pattern: [TIME_OF_DAY_NIGHT] },
+        -2
+      )
+    ).toEqual([]);
+    expect(
+      expandDayNightSequencePreview(
+        { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: true },
+        6
+      )
+    ).toEqual([
+      TIME_OF_DAY_NIGHT,
       TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
       TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
       TIME_OF_DAY_DAY,
     ]);
-    expect(expandCustomDayNightPattern([TIME_OF_DAY_NIGHT], 0)).toEqual([]);
-    expect(expandCustomDayNightPattern([TIME_OF_DAY_NIGHT], -2)).toEqual([]);
+    expect(
+      expandDayNightSequencePreview(
+        { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: false },
+        3
+      )
+    ).toEqual([TIME_OF_DAY_NIGHT, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT]);
+    expect(
+      expandDayNightSequencePreview(
+        { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, rerollInitialMana: true },
+        0
+      )
+    ).toEqual([]);
+    expect(expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_STANDARD }, 6)).toEqual([]);
+    expect(expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_ALL_DAY }, 6)).toEqual([]);
+    expect(expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_ALL_NIGHT }, 6)).toEqual([]);
   });
 });

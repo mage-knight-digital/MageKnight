@@ -827,6 +827,30 @@ fn verify_inbound_omission_and_null_deserialization() {
         })
     );
 
+    let create_night_arrival_default: CreateGameRequest = serde_json::from_value(json!({
+        "playerCount": 2,
+        "dayNightSequence": { "mode": "night_arrival" }
+    }))
+    .unwrap();
+    assert_eq!(
+        create_night_arrival_default.day_night_sequence,
+        Some(DayNightSequence::NightArrival {
+            reroll_initial_mana: true,
+        })
+    );
+
+    let create_night_arrival_no_reroll: CreateGameRequest = serde_json::from_value(json!({
+        "playerCount": 2,
+        "dayNightSequence": { "mode": "night_arrival", "rerollInitialMana": false }
+    }))
+    .unwrap();
+    assert_eq!(
+        create_night_arrival_no_reroll.day_night_sequence,
+        Some(DayNightSequence::NightArrival {
+            reroll_initial_mana: false,
+        })
+    );
+
     let join_omitted: JoinGameRequest = serde_json::from_value(json!({})).unwrap();
     assert!(join_omitted.session_token.is_none());
     let join_null: JoinGameRequest = serde_json::from_value(json!({
@@ -867,6 +891,37 @@ fn verify_inbound_omission_and_null_deserialization() {
         create_room_custom,
         ClientMessage::CreateRoom {
             day_night_sequence: Some(DayNightSequence::AllNight),
+            ..
+        }
+    ));
+
+    let new_game_night_arrival: ClientMessage = serde_json::from_value(json!({
+        "type": "new_game",
+        "dayNightSequence": { "mode": "night_arrival", "rerollInitialMana": false }
+    }))
+    .unwrap();
+    assert!(matches!(
+        new_game_night_arrival,
+        ClientMessage::NewGame {
+            day_night_sequence: Some(DayNightSequence::NightArrival {
+                reroll_initial_mana: false,
+            }),
+            ..
+        }
+    ));
+
+    let create_room_night_arrival_default: ClientMessage = serde_json::from_value(json!({
+        "type": "create_room",
+        "playerCount": 2,
+        "dayNightSequence": { "mode": "night_arrival" }
+    }))
+    .unwrap();
+    assert!(matches!(
+        create_room_night_arrival_default,
+        ClientMessage::CreateRoom {
+            day_night_sequence: Some(DayNightSequence::NightArrival {
+                reroll_initial_mana: true,
+            }),
             ..
         }
     ));
@@ -1229,6 +1284,45 @@ async fn websocket_contract_fixture() {
     let custom_day_night_state =
         mk_engine::client_state::to_client_state(&custom_day_night_game, &custom_p0_id);
 
+    // Real Solo Conquest ClientGameState with Night Arrival (rerollInitialMana: true),
+    // locking the client's setup preview & wire decoder to Rust's authoritative output.
+    let mut night_arrival_cfg = mk_data::scenarios::solo_conquest();
+    night_arrival_cfg.day_night_sequence = DayNightSequence::NightArrival {
+        reroll_initial_mana: true,
+    };
+    let night_arrival_game = mk_engine::setup::create_solo_game_with_scenario(
+        42,
+        Hero::Arythea,
+        night_arrival_cfg,
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    let night_arrival_p0_id = night_arrival_game.players[0].id.clone();
+    let night_arrival_state =
+        mk_engine::client_state::to_client_state(&night_arrival_game, &night_arrival_p0_id);
+    assert_eq!(night_arrival_state.time_of_day, TimeOfDay::Night);
+    assert_eq!(
+        night_arrival_state.day_night_sequence,
+        Some(DayNightSequence::NightArrival {
+            reroll_initial_mana: true,
+        })
+    );
+    assert_eq!(
+        night_arrival_state.round_schedule,
+        Some(vec![
+            TimeOfDay::Night,
+            TimeOfDay::Day,
+            TimeOfDay::Night,
+            TimeOfDay::Day,
+            TimeOfDay::Night,
+            TimeOfDay::Day,
+        ])
+    );
+    assert!(night_arrival_state
+        .source
+        .dice
+        .iter()
+        .all(|d| d.color.is_basic() && !d.is_depleted));
+
     if let Some(path) = std::env::var_os(FIXTURE_PATH_ENV) {
         let fixture = json!({
             "hello": hello,
@@ -1254,9 +1348,134 @@ async fn websocket_contract_fixture() {
                 "httpRoomState": http_room_state,
                 "httpError": http_error,
                 "endedState": ended_state,
-                "customDayNightState": custom_day_night_state
+                "customDayNightState": custom_day_night_state,
+                "nightArrivalState": night_arrival_state
             }
         });
         std::fs::write(path, fixture.to_string()).expect("write Rust WebSocket fixture");
     }
+}
+
+#[tokio::test]
+async fn night_arrival_propagates_over_http_and_websocket() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use mk_data::tactics::TACTIC_FROM_THE_DUSK;
+    use mk_server::protocol::PROTOCOL_VERSION_HEADER;
+    use tower::ServiceExt;
+
+    let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+    let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+    let app = build_router(registry.clone(), local_sessions.clone(), None);
+
+    // 1. HTTP POST /games with omitted rerollInitialMana defaults to true in LobbyState.
+    let default_req = Request::builder()
+        .method("POST")
+        .uri("/games")
+        .header("content-type", "application/json")
+        .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+        .body(Body::from(
+            json!({
+                "playerCount": 2,
+                "heroId": "arythea",
+                "dayNightSequence": { "mode": "night_arrival" }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let default_resp = app.clone().oneshot(default_req).await.unwrap();
+    assert_eq!(default_resp.status(), StatusCode::CREATED);
+    let default_body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(default_resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        default_body["lobby"]["dayNightSequence"],
+        json!({ "mode": "night_arrival", "rerollInitialMana": true })
+    );
+
+    // 2. HTTP POST /games preserves rerollInitialMana: false.
+    let false_req = Request::builder()
+        .method("POST")
+        .uri("/games")
+        .header("content-type", "application/json")
+        .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+        .body(Body::from(
+            json!({
+                "playerCount": 2,
+                "heroId": "arythea",
+                "dayNightSequence": { "mode": "night_arrival", "rerollInitialMana": false }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let false_resp = app.clone().oneshot(false_req).await.unwrap();
+    assert_eq!(false_resp.status(), StatusCode::CREATED);
+    let false_body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(false_resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        false_body["lobby"]["dayNightSequence"],
+        json!({ "mode": "night_arrival", "rerollInitialMana": false })
+    );
+
+    // 3. WebSocket NewGame initializes Round 1 Night, Night tactics, all-basic dice, and [night, day, ...] schedule.
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let addr = listener.local_addr().unwrap();
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let ws_url = format!(
+        "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+    );
+    let (mut ws, _) = connect_async(&ws_url).await.expect("connect ws");
+    let _hello = ws_recv_json(&mut ws).await;
+
+    ws_send_json(
+        &mut ws,
+        json!({
+            "type": "new_game",
+            "hero": "arythea",
+            "seed": 42,
+            "scenarioId": mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            "dayNightSequence": { "mode": "night_arrival" }
+        }),
+    )
+    .await;
+
+    let _local_session = ws_recv_json(&mut ws).await;
+    let snap = ws_recv_json(&mut ws).await;
+    assert_eq!(snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(snap["state"]["timeOfDay"], "night");
+    assert_eq!(
+        snap["state"]["dayNightSequence"],
+        json!({ "mode": "night_arrival", "rerollInitialMana": true })
+    );
+    assert_eq!(
+        snap["state"]["roundSchedule"],
+        json!(["night", "day", "night", "day", "night", "day"])
+    );
+    let dice = snap["state"]["source"]["dice"].as_array().unwrap();
+    assert!(
+        dice.iter()
+            .all(|d| d["color"] != "gold" && d["color"] != "black" && d["isDepleted"] == false),
+        "Night Arrival with default rerollInitialMana=true must emit only basic active dice: {dice:?}"
+    );
+    let actions = snap["legal_actions"].as_array().unwrap();
+    assert!(
+        actions
+            .iter()
+            .any(|a| a["SelectTactic"]["tactic_id"] == TACTIC_FROM_THE_DUSK),
+        "Round 1 Night Arrival must offer Night tactics"
+    );
+
+    server_task.abort();
 }

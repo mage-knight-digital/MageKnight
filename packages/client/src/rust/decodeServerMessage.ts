@@ -2,6 +2,7 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
@@ -52,6 +53,8 @@ function isDayNightSequence(value: unknown): boolean {
     case DAY_NIGHT_MODE_ALL_DAY:
     case DAY_NIGHT_MODE_ALL_NIGHT:
       return true;
+    case DAY_NIGHT_MODE_NIGHT_ARRIVAL:
+      return typeof value["rerollInitialMana"] === "boolean";
     case DAY_NIGHT_MODE_CUSTOM:
       return (
         Array.isArray(value["pattern"]) &&
