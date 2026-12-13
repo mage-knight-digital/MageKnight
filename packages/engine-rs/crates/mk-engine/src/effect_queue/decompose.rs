@@ -35,7 +35,7 @@ pub(super) fn apply_decompose(
     let source_card_id = source_card_id
         .cloned()
         .or_else(|| state.players[player_idx].play_area.last().cloned())
-        .unwrap_or_else(|| CardId::from("unknown"));
+        .unwrap_or_else(|| CardId::from(super::UNKNOWN_SOURCE_CARD_ID));
 
     // Set ActivePending::Decompose
     state.players[player_idx].pending.active = Some(ActivePending::Decompose(PendingDecompose {

@@ -117,6 +117,9 @@ const MIN_REPUTATION: i8 = -7;
 /// Maximum crystals per color.
 const MAX_CRYSTALS_PER_COLOR: u8 = 3;
 
+/// Fallback source card ID when a queued effect has no attributed card or play-area entry.
+pub(super) const UNKNOWN_SOURCE_CARD_ID: &str = "unknown";
+
 // =============================================================================
 // Queue types
 // =============================================================================
