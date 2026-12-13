@@ -36,7 +36,7 @@ import { CinematicProvider } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider, useOverlay, useRegisterOverlay } from "../src/contexts/OverlayContext";
-import { PixiAppProvider, usePixiApp } from "../src/contexts/PixiAppContext";
+import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { PixiHexGrid } from "../src/components/GameBoard/PixiHexGrid";
 import { useGameBoardSelectors } from "../src/components/GameBoard/hooks/useGameBoardSelectors";
 import { useHexInteraction } from "../src/components/GameBoard/hooks/useHexInteraction";
@@ -70,6 +70,7 @@ import {
 } from "./helpers/clientStateFixtures";
 import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 import {
+  PixiAppCapture,
   createPixiDomHarness,
   spyMockPixiApplicationInit,
 } from "./helpers/pixiDomHarness";
@@ -161,14 +162,6 @@ function OverlayStateSpy({ onChange }: { readonly onChange: (isActive: boolean) 
 
 function BlockingModalStub({ active }: { readonly active: boolean }) {
   useRegisterOverlay(active);
-  return null;
-}
-
-function PixiAppCapture({ onApp }: { readonly onApp: (app: Application | null) => void }) {
-  const { app } = usePixiApp();
-  useEffect(() => {
-    onApp(app);
-  }, [app, onApp]);
   return null;
 }
 

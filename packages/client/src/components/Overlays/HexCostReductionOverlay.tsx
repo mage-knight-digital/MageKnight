@@ -3,8 +3,9 @@
  * itself lights the spaces up and takes the click.
  */
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useOverlay } from "../../contexts/OverlayContext";
+import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import {
@@ -18,7 +19,6 @@ import {
   type ClientPlayer,
   type LegalAction,
 } from "../../rust/types";
-import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import "./HexCostReductionOverlay.css";
 
@@ -57,17 +57,10 @@ export function HexCostReductionOverlay() {
     if (undoAction) sendAction(undoAction, epoch);
   }, [sendAction, undoAction, epoch]);
 
-  useEffect(() => {
-    if (!isActive || !undoAction || isOverlayActive || hasDismissiblePanel) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (isUnhandledEscapeKey(event)) {
-        event.preventDefault();
-        handleUndo();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, undoAction, isOverlayActive, hasDismissiblePanel, handleUndo]);
+  useEscapeKey(
+    isActive && Boolean(undoAction) && !isOverlayActive && !hasDismissiblePanel,
+    handleUndo,
+  );
 
   if (!isActive) return null;
 

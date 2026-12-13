@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { formatEntityName } from "@mage-knight/shared";
+import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { ChoicePlates } from "../ChoicePlates";
@@ -16,7 +17,6 @@ import {
   findAction,
   type TerrainCostReductionOption,
 } from "../../rust/legalActionUtils";
-import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 
 export interface TerrainCostReductionViewModel {
   readonly isActive: boolean;
@@ -63,17 +63,7 @@ export function TerrainCostReductionOverlay() {
     if (undoAction) sendAction(undoAction, epoch);
   }, [sendAction, undoAction, epoch]);
 
-  useEffect(() => {
-    if (!isActive || !undoAction) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (isUnhandledEscapeKey(event)) {
-        event.preventDefault();
-        handleUndo();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, undoAction, handleUndo]);
+  useEscapeKey(isActive && Boolean(undoAction), handleUndo);
 
   if (!isActive) return null;
 

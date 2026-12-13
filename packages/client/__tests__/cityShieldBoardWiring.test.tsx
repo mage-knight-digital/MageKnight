@@ -19,7 +19,7 @@ import { CinematicProvider } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
-import { PixiAppProvider, usePixiApp } from "../src/contexts/PixiAppContext";
+import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { PixiHexGrid } from "../src/components/GameBoard/PixiHexGrid";
 import { useGameBoardRenderer } from "../src/components/GameBoard/hooks/useGameBoardRenderer";
 import { AnimationManager } from "../src/components/GameBoard/pixi/animations";
@@ -36,6 +36,7 @@ import {
   TEST_PLAYER_1 as PLAYER_1,
 } from "./helpers/clientStateFixtures";
 import {
+  PixiAppCapture,
   createMockPixiApp,
   createPixiDomHarness,
   spyMockPixiApplicationInit,
@@ -157,14 +158,6 @@ function RendererHarness({
     onRevealingRef?.(revealingHexKeysRef);
   }, [onRevealingRef, revealingHexKeysRef]);
 
-  return null;
-}
-
-function PixiAppCapture({ onApp }: { onApp: (app: Application | null) => void }) {
-  const { app } = usePixiApp();
-  useEffect(() => {
-    onApp(app);
-  }, [app, onApp]);
   return null;
 }
 
