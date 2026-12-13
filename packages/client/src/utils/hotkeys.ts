@@ -5,6 +5,15 @@ export function isEditableHotkeyTarget(target: EventTarget | null): boolean {
     (target instanceof HTMLElement && target.isContentEditable);
 }
 
+export function isUnhandledEscapeKey(event: KeyboardEvent): boolean {
+  return (
+    event.key === "Escape" &&
+    !event.repeat &&
+    !event.defaultPrevented &&
+    !isEditableHotkeyTarget(event.target)
+  );
+}
+
 export function matchesHotkey(
   event: KeyboardEvent,
   keys: readonly string[],

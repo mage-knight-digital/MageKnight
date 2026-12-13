@@ -28,7 +28,7 @@ import {
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import {
-  useOptionalOverlay,
+  useOverlay,
   useRegisterDismissiblePanel,
 } from "../../contexts/OverlayContext";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
@@ -36,7 +36,7 @@ import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { SiteIcon, GameIcon, type SiteIconType, type GameIconType } from "../Icons";
 import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
 import { formatCityName } from "../../utils/formatCityName";
-import { isEditableHotkeyTarget } from "../../utils/hotkeys";
+import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import "./SitePanel.css";
 
 // =============================================================================
@@ -698,7 +698,7 @@ export function SitePanel({
 
   const site = hex?.site;
   const isEffectivelyOpen = isOpen && Boolean(siteOptions || site);
-  const isBlockedByOverlay = useOptionalOverlay()?.isOverlayActive ?? false;
+  const { isOverlayActive: isBlockedByOverlay } = useOverlay();
 
   useRegisterDismissiblePanel(isEffectivelyOpen);
 
@@ -707,12 +707,7 @@ export function SitePanel({
     if (!isEffectivelyOpen || isBlockedByOverlay) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key === "Escape" &&
-        !e.repeat &&
-        !e.defaultPrevented &&
-        !isEditableHotkeyTarget(e.target)
-      ) {
+      if (isUnhandledEscapeKey(e)) {
         e.preventDefault();
         onClose();
       }

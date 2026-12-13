@@ -1,6 +1,15 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import { Assets, Graphics, Texture, type Application } from "pixi.js";
-import { act, useEffect } from "react";
+import {
+  Assets,
+  Container,
+  EventBoundary,
+  FederatedContainer,
+  Graphics,
+  Texture,
+  extensions,
+  type Application,
+} from "pixi.js";
+import { act, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -21,7 +30,7 @@ import {
   type HexCoord,
   type Terrain,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { CinematicProvider } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";
@@ -31,6 +40,7 @@ import { PixiAppProvider, usePixiApp } from "../src/contexts/PixiAppContext";
 import { PixiHexGrid } from "../src/components/GameBoard/PixiHexGrid";
 import { useGameBoardSelectors } from "../src/components/GameBoard/hooks/useGameBoardSelectors";
 import { useHexInteraction } from "../src/components/GameBoard/hooks/useHexInteraction";
+import { hexToPixel } from "../src/components/GameBoard/pixi/hexMath";
 import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
 import { renderHexOverlays, type MoveHighlight } from "../src/components/GameBoard/pixi/rendering/overlays";
 import {
@@ -230,6 +240,7 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
     const terrainSwampAction: LegalAction = {
       ResolveTerrainCostReduction: { terrain: TERRAIN_SWAMP },
     };
+    const moveHillsAction: LegalAction = { Move: { target: HEX_HILLS, cost: 3 } };
 
     const sent: Array<{ action: LegalAction; epoch?: number }> = [];
     const sendAction = mock((action: LegalAction, actionEpoch?: number) => {
@@ -245,14 +256,20 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
       pending: ClientPendingInfo | null,
       legalActions: LegalAction[],
       epoch: number,
+      myPlayerId = "player_0",
     ) => {
       const state = createMinimalState({
         timeOfDay: TIME_OF_DAY_NIGHT,
         map,
-        players: [createMinimalPlayer({ position: HEX_ORIGIN, pending })],
+        players: [
+          createMinimalPlayer({ id: "player_0", position: HEX_ORIGIN, pending }),
+          createMinimalPlayer({ id: "player_1", position: HEX_HILLS, pending: null }),
+        ],
       });
       return (
-        <GameContext.Provider value={createMockGameContext(state, legalActions, sendAction, { epoch })}>
+        <GameContext.Provider
+          value={createMockGameContext(state, legalActions, sendAction, { epoch, myPlayerId })}
+        >
           <AnimationDispatcherProvider>
             <GameIntroProvider initialComplete>
               <CinematicProvider>
@@ -358,12 +375,13 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
       expect(readGraphicsStyles(updatedHillsHex!).fill?.color).toBe(0x9966ff);
 
       // 3. Switching phase to "terrain" immediately unmounts Hex overlay, mounts Terrain overlay,
-      //    sets OverlayContext active, and dispatches exact ResolveTerrainCostReduction + epoch
+      //    sets OverlayContext active (blocking board hex clicks even when a Move action is present),
+      //    and dispatches exact ResolveTerrainCostReduction + epoch
       await act(async () => {
         harness.root.render(
           renderScene(
             makePending(PENDING_PHASE_TERRAIN_COST_REDUCTION),
-            [terrainPlainsAction, terrainSwampAction, ACTION_UNDO],
+            [terrainPlainsAction, terrainSwampAction, moveHillsAction, ACTION_UNDO],
             9
           )
         );
@@ -378,6 +396,16 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
       ).not.toBeNull();
       expect(overlayState.active).toBe(true);
 
+      // Clicking the legal Move hex while TerrainCostReductionOverlay is open must be blocked
+      const hillsDuringTerrain = hexOverlays!.getChildByLabel(
+        `hex-${hexKey(HEX_HILLS)}`
+      ) as Graphics | null;
+      expect(hillsDuringTerrain).not.toBeNull();
+      await act(async () => {
+        hillsDuringTerrain!.emit("pointerdown", { button: 0 } as never);
+      });
+      expect(sent).toHaveLength(1);
+
       const plainsBtn = harness.dom.document.querySelector(
         `button[data-testid="terrain-cost-reduction-option-${TERRAIN_PLAINS}"]`
       ) as HTMLButtonElement | null;
@@ -391,9 +419,39 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
       expect(sent[1]?.action).toBe(terrainPlainsAction);
       expect(sent[1]?.epoch).toBe(9);
 
-      // 4. Non-owner viewer (phase omitted, empty legalActions) hides both overlays and highlights
+      // Clearing Terrain pending unblocks PixiHexGrid so clicking the same Move hex dispatches it
       await act(async () => {
-        harness.root.render(renderScene(makePending(undefined), [], 10));
+        harness.root.render(renderScene(null, [moveHillsAction], 10));
+      });
+      await flushAsync();
+      expect(overlayState.active).toBe(false);
+      const hillsAfterTerrain = hexOverlays!.getChildByLabel(
+        `hex-${hexKey(HEX_HILLS)}`
+      ) as Graphics | null;
+      expect(hillsAfterTerrain).not.toBeNull();
+      await act(async () => {
+        hillsAfterTerrain!.emit("pointerdown", { button: 0 } as never);
+      });
+      expect(sent).toHaveLength(3);
+      expect(sent[2]?.action).toBe(moveHillsAction);
+      expect(sent[2]?.epoch).toBe(10);
+
+      // 4. Starting from visible Hex targets for player_0, switching to a distinct non-owning viewer
+      //    (player_1 while player_0 holds the redacted pending and legalActions is []) hides both
+      //    overlays, strips purple highlight styling, and ignores hex clicks
+      await act(async () => {
+        harness.root.render(
+          renderScene(makePending(PENDING_PHASE_HEX_COST_REDUCTION), [hexForestAction], 11, "player_0")
+        );
+      });
+      await flushAsync();
+      const ownerForestHex = hexOverlays!.getChildByLabel(
+        `hex-${hexKey(HEX_FOREST)}`
+      ) as Graphics | null;
+      expect(readGraphicsStyles(ownerForestHex!).fill?.color).toBe(0x9966ff);
+
+      await act(async () => {
+        harness.root.render(renderScene(makePending(undefined), [], 12, "player_1"));
       });
       await flushAsync();
 
@@ -404,6 +462,16 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
         harness.dom.document.querySelector('[data-testid="terrain-cost-reduction-overlay"]')
       ).toBeNull();
       expect(overlayState.active).toBe(false);
+
+      const nonOwnerForestHex = hexOverlays!.getChildByLabel(
+        `hex-${hexKey(HEX_FOREST)}`
+      ) as Graphics | null;
+      expect(nonOwnerForestHex).not.toBeNull();
+      expect(readGraphicsStyles(nonOwnerForestHex!).fill?.color).not.toBe(0x9966ff);
+      await act(async () => {
+        nonOwnerForestHex!.emit("pointerdown", { button: 0 } as never);
+      });
+      expect(sent).toHaveLength(3);
     } finally {
       try {
         await harness.cleanup();
@@ -821,35 +889,147 @@ describe("TerrainCostReductionOverlay formatting & GameProvider stale-epoch prot
     }
   });
 
-  it("drops stale-epoch clicks in mounted GameProvider while delivering current-epoch clicks", () => {
+  it("handles Escape to Undo with epoch during terrain phase while ignoring repeat, editable targets, and missing Undo", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    const plainsAction: LegalAction = { ResolveTerrainCostReduction: { terrain: TERRAIN_PLAINS } };
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const sendAction = mock((action: LegalAction, actionEpoch?: number) => {
+      sent.push({ action, epoch: actionEpoch });
+      return true;
+    });
+
+    const renderTerrain = (pending: ClientPendingInfo | null, legalActions: LegalAction[], epoch: number) => {
+      const state = createMinimalState({
+        timeOfDay: TIME_OF_DAY_NIGHT,
+        players: [createMinimalPlayer({ pending })],
+      });
+      return (
+        <OverlayProvider>
+          <GameContext.Provider value={createMockGameContext(state, legalActions, sendAction, { epoch })}>
+            <input data-testid="terrain-editable-input" />
+            <TerrainCostReductionOverlay />
+          </GameContext.Provider>
+        </OverlayProvider>
+      );
+    };
+
+    try {
+      await act(async () => {
+        harness.root.render(
+          renderTerrain(
+            makePending(PENDING_PHASE_TERRAIN_COST_REDUCTION),
+            [plainsAction, ACTION_UNDO],
+            27
+          )
+        );
+      });
+
+      // Editable input Escape is ignored
+      const inputEl = harness.dom.document.querySelector('[data-testid="terrain-editable-input"]')!;
+      await act(async () => {
+        inputEl.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+        );
+      });
+      expect(sent).toHaveLength(0);
+
+      // Repeated Escape is ignored
+      await act(async () => {
+        harness.dom.document.body.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+            repeat: true,
+          })
+        );
+      });
+      expect(sent).toHaveLength(0);
+
+      // Fresh Escape dispatches Undo with epoch and prevents default
+      const freshEscape = new harness.dom.KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        harness.dom.document.body.dispatchEvent(freshEscape);
+      });
+      expect(freshEscape.defaultPrevented).toBe(true);
+      expect(sent).toEqual([{ action: ACTION_UNDO, epoch: 27 }]);
+
+      // Without Undo in legalActions, Escape does nothing
+      await act(async () => {
+        harness.root.render(
+          renderTerrain(makePending(PENDING_PHASE_TERRAIN_COST_REDUCTION), [plainsAction], 28)
+        );
+      });
+      await act(async () => {
+        harness.dom.document.body.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+        );
+      });
+      expect(sent).toHaveLength(1);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("drops stale-epoch TerrainCostReductionOverlay clicks in mounted GameProvider while delivering current-epoch clicks", () => {
     const plainsAction: LegalAction = { ResolveTerrainCostReduction: { terrain: TERRAIN_PLAINS } };
     const sentFrames: Array<{ type: "action"; action: LegalAction; epoch: number }> = [];
     const deliveries: {
-      deliverInitial: (() => void) | null;
-      deliverNext: (() => void) | null;
+      deliverEpoch41: (() => void) | null;
+      deliverEpoch42: (() => void) | null;
+      deliverEpoch43: (() => void) | null;
     } = {
-      deliverInitial: null,
-      deliverNext: null,
+      deliverEpoch41: null,
+      deliverEpoch42: null,
+      deliverEpoch43: null,
     };
+
+    const terrainState = () =>
+      createWireState({
+        timeOfDay: TIME_OF_DAY_NIGHT,
+        players: [
+          createWirePlayer({
+            pending: makePending(PENDING_PHASE_TERRAIN_COST_REDUCTION),
+          }),
+        ],
+      });
+
+    // Latches the initial epoch-41 context (with the live GameProvider.sendAction) so we can click
+    // a genuinely stale TerrainCostReductionOverlay render after GameProvider advances to epoch 42.
+    function FrozenEpochSnapshot({ children }: { readonly children: ReactNode }) {
+      const liveCtx = useContext(GameContext);
+      const [frozenCtx, setFrozenCtx] = useState<GameContextValue | null>(null);
+      if (frozenCtx === null && liveCtx !== null) {
+        setFrozenCtx(liveCtx);
+      }
+      if (!frozenCtx) return null;
+      return <GameContext.Provider value={frozenCtx}>{children}</GameContext.Provider>;
+    }
 
     const harness = mountGameProviderHarness({
       gameConfig: SOLO_CONFIG,
       initialReadyState: 1,
       onConnect: (ctx) => {
-        deliveries.deliverInitial = () => {
+        deliveries.deliverEpoch41 = () => {
           ctx.open();
           ctx.deliverImmediate({
             type: "state_update",
-            state: createWireState({
-              timeOfDay: TIME_OF_DAY_NIGHT,
-              players: [
-                createWirePlayer({
-                  pending: makePending(PENDING_PHASE_TERRAIN_COST_REDUCTION),
-                }),
-              ],
-            }),
+            state: terrainState(),
             legal_actions: [plainsAction, ACTION_UNDO],
             epoch: 41,
+            events: [],
+          });
+        };
+        deliveries.deliverEpoch42 = () => {
+          ctx.deliverImmediate({
+            type: "state_update",
+            state: terrainState(),
+            legal_actions: [plainsAction, ACTION_UNDO],
+            epoch: 42,
             events: [],
           });
         };
@@ -857,46 +1037,72 @@ describe("TerrainCostReductionOverlay formatting & GameProvider stale-epoch prot
       onClientMessage: (msg, ctx) => {
         if (msg.type !== "action") return;
         sentFrames.push(msg);
-        deliveries.deliverNext = () => {
+        deliveries.deliverEpoch43 = () => {
           ctx.deliverImmediate({
             type: "state_update",
             state: createWireState({
               players: [createWirePlayer({ pending: null })],
             }),
             legal_actions: ["EndTurn"],
-            epoch: 42,
+            epoch: 43,
             events: [],
           });
         };
       },
       children: (
         <OverlayProvider>
-          <HexCostReductionOverlay />
-          <TerrainCostReductionOverlay />
+          <div data-testid="stale-epoch-view">
+            <FrozenEpochSnapshot>
+              <TerrainCostReductionOverlay />
+            </FrozenEpochSnapshot>
+          </div>
+          <div data-testid="live-epoch-view">
+            <HexCostReductionOverlay />
+            <TerrainCostReductionOverlay />
+          </div>
         </OverlayProvider>
       ),
     });
 
     try {
+      // Mount at epoch 41 (latches stale-epoch-view at epoch 41), then advance ONLY epoch to 42
       act(() => {
-        deliveries.deliverInitial?.();
+        deliveries.deliverEpoch41?.();
       });
-      expect(harness.getCtx()).not.toBeNull();
+      act(() => {
+        deliveries.deliverEpoch42?.();
+      });
+      expect(harness.getCtx()?.epoch).toBe(42);
 
-      // Stale epoch is rejected by GameProvider before hitting the socket
-      const staleAccepted = harness.getCtx()!.sendAction(plainsAction, 40);
-      expect(staleAccepted).toBe(false);
+      // Clicking the stale epoch-41 TerrainCostReductionOverlay plate is dropped by GameProvider
+      const stalePlainsBtn = harness.dom.query(
+        `[data-testid="stale-epoch-view"] button[data-testid="terrain-cost-reduction-option-${TERRAIN_PLAINS}"]`
+      );
+      expect(stalePlainsBtn).not.toBeNull();
+      act(() => {
+        stalePlainsBtn!.click();
+      });
       expect(sentFrames).toHaveLength(0);
 
-      // Clicking the rendered plate sends epoch 41 once; duplicate in-flight click is dropped
-      harness.dom.clickButton(`terrain-cost-reduction-option-${TERRAIN_PLAINS}`);
-      harness.dom.clickButton(`terrain-cost-reduction-option-${TERRAIN_PLAINS}`);
-      expect(sentFrames).toEqual([{ type: "action", action: plainsAction, epoch: 41 }]);
+      // Clicking the live epoch-42 plate sends epoch 42 once; duplicate in-flight click is dropped
+      const livePlainsBtn = harness.dom.query(
+        `[data-testid="live-epoch-view"] button[data-testid="terrain-cost-reduction-option-${TERRAIN_PLAINS}"]`
+      );
+      expect(livePlainsBtn).not.toBeNull();
+      act(() => {
+        livePlainsBtn!.click();
+        livePlainsBtn!.click();
+      });
+      expect(sentFrames).toEqual([{ type: "action", action: plainsAction, epoch: 42 }]);
 
       act(() => {
-        deliveries.deliverNext?.();
+        deliveries.deliverEpoch43?.();
       });
-      expect(harness.dom.queryButton(`terrain-cost-reduction-option-${TERRAIN_PLAINS}`)).toBeNull();
+      expect(
+        harness.dom.query(
+          `[data-testid="live-epoch-view"] button[data-testid="terrain-cost-reduction-option-${TERRAIN_PLAINS}"]`
+        )
+      ).toBeNull();
     } finally {
       harness.dispose();
     }
@@ -1093,5 +1299,53 @@ describe("renderHexOverlays cost_reduction styling", () => {
     expect(hoveredStyle.stroke?.color).toBe(0x9966ff);
     expect(hoveredStyle.stroke?.width).toBe(3);
     expect(hoveredStyle.stroke?.alpha).toBeCloseTo(0.95, 5);
+  });
+
+  it("constrains Pixi hit-testing to the hex fill polygon so a 3px cost_reduction stroke does not steal clicks from an adjacent excluded hex", () => {
+    // Pixi's browserAll init mixes FederatedContainer into Container; ensure it is loaded in headless bun tests.
+    if (typeof Container.prototype.isInteractive !== "function") {
+      extensions.mixin(Container, FederatedContainer);
+    }
+
+    const { layers } = createWorldLayers();
+    // Place excluded HEX_ORIGIN before hovered cost_reduction HEX_FOREST so HEX_FOREST sits on top
+    // in z-order (where an unconstrained 3px stroke would bleed 1.5 world units into HEX_ORIGIN).
+    const hexes: Record<string, ClientHexState> = {
+      [hexKey(HEX_ORIGIN)]: makeHexState(HEX_ORIGIN, TERRAIN_PLAINS),
+      [hexKey(HEX_FOREST)]: makeHexState(HEX_FOREST, TERRAIN_FOREST),
+    };
+    const getHighlight = (coord: HexCoord): MoveHighlight =>
+      coord.q === HEX_FOREST.q && coord.r === HEX_FOREST.r
+        ? { type: "cost_reduction" }
+        : { type: "none" };
+
+    renderHexOverlays(layers, hexes, getHighlight, HEX_FOREST, () => {}, () => {});
+
+    const originGraphic = layers.hexOverlays.getChildByLabel(`hex-${hexKey(HEX_ORIGIN)}`) as Graphics;
+    const forestGraphic = layers.hexOverlays.getChildByLabel(`hex-${hexKey(HEX_FOREST)}`) as Graphics;
+
+    const originCenter = hexToPixel(HEX_ORIGIN);
+    const forestCenter = hexToPixel(HEX_FOREST);
+    const edgeMid = {
+      x: (originCenter.x + forestCenter.x) / 2,
+      y: (originCenter.y + forestCenter.y) / 2,
+    };
+    const dx = forestCenter.x - originCenter.x;
+    const dy = forestCenter.y - originCenter.y;
+    const dist = Math.hypot(dx, dy);
+    const ux = dx / dist;
+    const uy = dy / dist;
+
+    // 0.5 world units inside HEX_ORIGIN is strictly within the 1.5px outer half of HEX_FOREST's 3px stroke
+    const probeInsideOrigin = { x: edgeMid.x - ux * 0.5, y: edgeMid.y - uy * 0.5 };
+    const probeInsideForest = { x: edgeMid.x + ux * 0.5, y: edgeMid.y + uy * 0.5 };
+
+    // Confirm Pixi's stroke-inclusive default Graphics.containsPoint WOULD bleed into HEX_ORIGIN
+    expect(forestGraphic.containsPoint(probeInsideOrigin)).toBe(true);
+
+    // With explicit Polygon hitArea, Pixi EventBoundary hitTest resolves each side of the shared edge accurately
+    const boundary = new EventBoundary(layers.hexOverlays);
+    expect(boundary.hitTest(probeInsideOrigin.x, probeInsideOrigin.y)).toBe(originGraphic);
+    expect(boundary.hitTest(probeInsideForest.x, probeInsideForest.y)).toBe(forestGraphic);
   });
 });

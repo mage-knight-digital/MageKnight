@@ -18,7 +18,7 @@ import {
   type ClientPlayer,
   type LegalAction,
 } from "../../rust/types";
-import { isEditableHotkeyTarget } from "../../utils/hotkeys";
+import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import "./HexCostReductionOverlay.css";
 
@@ -60,12 +60,8 @@ export function HexCostReductionOverlay() {
   useEffect(() => {
     if (!isActive || !undoAction || isOverlayActive || hasDismissiblePanel) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !event.repeat &&
-        !event.defaultPrevented &&
-        !isEditableHotkeyTarget(event.target)
-      ) {
+      if (isUnhandledEscapeKey(event)) {
+        event.preventDefault();
         handleUndo();
       }
     };

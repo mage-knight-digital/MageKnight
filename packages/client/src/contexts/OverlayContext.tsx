@@ -28,32 +28,39 @@ interface OverlayContextValue {
 
 const OverlayContext = createContext<OverlayContextValue | null>(null);
 
+function useOverlayChannel(): readonly [boolean, () => () => void] {
+  const [count, setCount] = useState(0);
+
+  const register = useCallback(() => {
+    setCount((current) => current + 1);
+    return () => {
+      setCount((current) => current - 1);
+    };
+  }, []);
+
+  return [count > 0, register] as const;
+}
+
+function useRegisterChannel(isActive: boolean, register: () => () => void): void {
+  useEffect(() => {
+    if (isActive) {
+      return register();
+    }
+  }, [isActive, register]);
+}
+
 export function OverlayProvider({ children }: { children: ReactNode }) {
-  const [activeOverlays, setActiveOverlays] = useState(0);
-  const [dismissiblePanels, setDismissiblePanels] = useState(0);
-
-  const registerOverlay = useCallback(() => {
-    setActiveOverlays((count) => count + 1);
-    return () => {
-      setActiveOverlays((count) => count - 1);
-    };
-  }, []);
-
-  const registerDismissiblePanel = useCallback(() => {
-    setDismissiblePanels((count) => count + 1);
-    return () => {
-      setDismissiblePanels((count) => count - 1);
-    };
-  }, []);
+  const [isOverlayActive, registerOverlay] = useOverlayChannel();
+  const [hasDismissiblePanel, registerDismissiblePanel] = useOverlayChannel();
 
   const value = useMemo(
     () => ({
-      isOverlayActive: activeOverlays > 0,
-      hasDismissiblePanel: dismissiblePanels > 0,
+      isOverlayActive,
+      hasDismissiblePanel,
       registerOverlay,
       registerDismissiblePanel,
     }),
-    [activeOverlays, dismissiblePanels, registerOverlay, registerDismissiblePanel]
+    [isOverlayActive, hasDismissiblePanel, registerOverlay, registerDismissiblePanel]
   );
 
   return (
@@ -69,38 +76,20 @@ export function useOverlay(): OverlayContextValue {
   return context;
 }
 
-/** Read overlay state when an OverlayProvider may be absent (e.g. standalone panel tests). */
-export function useOptionalOverlay(): OverlayContextValue | null {
-  return useContext(OverlayContext);
-}
-
 /**
  * Hook to register a component as an overlay.
  * Call this in overlays that should disable background interactions.
  */
 export function useRegisterOverlay(isActive: boolean): void {
   const { registerOverlay } = useOverlay();
-
-  useEffect(() => {
-    if (isActive) {
-      const unregister = registerOverlay();
-      return unregister;
-    }
-  }, [isActive, registerOverlay]);
+  useRegisterChannel(isActive, registerOverlay);
 }
 
 /**
  * Register a non-blocking Escape-dismissible panel (such as SitePanel) so lower-priority
  * map prompts yield Escape to it without blocking map clicks or tooltips.
- * Safe no-op when rendered outside an OverlayProvider.
  */
 export function useRegisterDismissiblePanel(isActive: boolean): void {
-  const overlay = useOptionalOverlay();
-  const registerDismissiblePanel = overlay?.registerDismissiblePanel;
-
-  useEffect(() => {
-    if (isActive && registerDismissiblePanel) {
-      return registerDismissiblePanel();
-    }
-  }, [isActive, registerDismissiblePanel]);
+  const { registerDismissiblePanel } = useOverlay();
+  useRegisterChannel(isActive, registerDismissiblePanel);
 }
