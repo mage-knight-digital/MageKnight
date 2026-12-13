@@ -77,6 +77,8 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             None
         },
         total_rounds: state.scenario_config.total_rounds,
+        day_night_sequence: (!state.scenario_config.day_night_sequence.is_standard())
+            .then(|| state.scenario_config.day_night_sequence.clone()),
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
         volkare: state.volkare.as_ref().map(to_client_volkare),
         pending_cooperative_assault: state
@@ -1992,5 +1994,37 @@ mod tests {
         assert!(visible.revealed);
         assert_eq!(visible.tile_id, Some(TileId::Countryside2));
         assert_eq!(visible.rotation, 4);
+    }
+
+    #[test]
+    fn client_state_omits_standard_day_night_sequence_and_projects_non_standard() {
+        let standard = create_solo_game(42, Hero::Arythea);
+        let player_id = standard.players[0].id.clone();
+        let standard_client = to_client_state(&standard, &player_id);
+        assert_eq!(standard_client.day_night_sequence, None);
+        let standard_json = serde_json::to_value(&standard_client).unwrap();
+        assert!(
+            standard_json.get("dayNightSequence").is_none(),
+            "Standard sequence must be omitted from ClientGameState JSON"
+        );
+
+        let custom_seq = DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
+        };
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.day_night_sequence = custom_seq.clone();
+        let custom = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        let custom_client = to_client_state(&custom, &player_id);
+        assert_eq!(custom_client.day_night_sequence, Some(custom_seq));
+        let custom_json = serde_json::to_value(&custom_client).unwrap();
+        assert_eq!(
+            custom_json["dayNightSequence"],
+            serde_json::json!({ "mode": "custom", "pattern": ["day", "day", "night"] })
+        );
     }
 }

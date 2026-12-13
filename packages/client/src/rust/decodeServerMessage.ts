@@ -1,3 +1,12 @@
+import {
+  DAY_NIGHT_MODE_ALL_DAY,
+  DAY_NIGHT_MODE_ALL_NIGHT,
+  DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_STANDARD,
+  MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
+} from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
@@ -32,6 +41,27 @@ function isHexCoord(value: unknown): boolean {
     typeof value["r"] === "number" && Number.isSafeInteger(value["r"]);
 }
 
+function isDayNightSequence(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  switch (value["mode"]) {
+    case DAY_NIGHT_MODE_STANDARD:
+    case DAY_NIGHT_MODE_ALL_DAY:
+    case DAY_NIGHT_MODE_ALL_NIGHT:
+      return true;
+    case DAY_NIGHT_MODE_CUSTOM:
+      return (
+        Array.isArray(value["pattern"]) &&
+        value["pattern"].length > 0 &&
+        value["pattern"].length <= MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN &&
+        value["pattern"].every(
+          (entry: unknown) => entry === TIME_OF_DAY_DAY || entry === TIME_OF_DAY_NIGHT
+        )
+      );
+    default:
+      return false;
+  }
+}
+
 function isLobby(value: unknown): boolean {
   return isRecord(value) &&
     isId(value["gameId"]) &&
@@ -39,6 +69,7 @@ function isLobby(value: unknown): boolean {
     (value["status"] === LOBBY_STATUS_LOBBY || value["status"] === LOBBY_STATUS_STARTED) &&
     Array.isArray(value["slots"]) &&
     value["playerCount"] === value["slots"].length &&
+    (value["dayNightSequence"] === undefined || isDayNightSequence(value["dayNightSequence"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&
@@ -84,7 +115,7 @@ function isSnapshot(value: unknown): boolean {
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
-    pendingCooperativeAssault,
+    dayNightSequence, pendingCooperativeAssault,
   } = value;
   return isId(phase) &&
     isId(roundPhase) &&
@@ -100,6 +131,7 @@ function isSnapshot(value: unknown): boolean {
     isRecord(offers) &&
     isRecord(deckCounts) &&
     (combat === null || isRecord(combat)) &&
+    (dayNightSequence === undefined || isDayNightSequence(dayNightSequence)) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault));
 }
 

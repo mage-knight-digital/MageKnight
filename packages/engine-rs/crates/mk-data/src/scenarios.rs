@@ -90,6 +90,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         day_rounds: 2,
         night_rounds: 2,
         total_rounds: 4,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 1,
         max_players: 1,
         starting_fame: 0,
@@ -141,6 +142,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         day_rounds: 2,
         night_rounds: 1,
         total_rounds: 3,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 2,
         max_players: 2,
         starting_fame: 0,
@@ -184,6 +186,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         day_rounds: 2,
         night_rounds: 1,
         total_rounds: 3,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 3,
         max_players: 3,
         starting_fame: 0,
@@ -227,6 +230,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         day_rounds: 2,
         night_rounds: 1,
         total_rounds: 3,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 4,
         max_players: 4,
         starting_fame: 0,
@@ -290,6 +294,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         day_rounds: 3,
         night_rounds: 3,
         total_rounds: 6,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 2,
         max_players: 2,
         starting_fame: 0,
@@ -333,6 +338,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         day_rounds: 3,
         night_rounds: 3,
         total_rounds: 6,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 3,
         max_players: 3,
         starting_fame: 0,
@@ -376,6 +382,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         day_rounds: 3,
         night_rounds: 3,
         total_rounds: 6,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 4,
         max_players: 4,
         starting_fame: 0,
@@ -439,6 +446,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         day_rounds: 2,
         night_rounds: 2,
         total_rounds: 4,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 2,
         max_players: 2,
         starting_fame: 1,
@@ -482,6 +490,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         day_rounds: 2,
         night_rounds: 2,
         total_rounds: 4,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 3,
         max_players: 3,
         starting_fame: 1,
@@ -526,6 +535,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         day_rounds: 2,
         night_rounds: 2,
         total_rounds: 4,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 4,
         max_players: 4,
         starting_fame: 1,
@@ -601,6 +611,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         day_rounds: 3,
         night_rounds: 3,
         total_rounds: 6,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: 1,
         max_players: 1,
         starting_fame: 0,
@@ -664,6 +675,7 @@ fn mine_liberation_base(
         day_rounds: 2,
         night_rounds: 2,
         total_rounds: 4,
+        day_night_sequence: DayNightSequence::Standard,
         min_players: player_count,
         max_players: player_count,
         starting_fame: 0,
@@ -1266,5 +1278,26 @@ mod tests {
                 other => panic!("expected Mine scoring module, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn all_scenarios_default_to_standard_day_night_and_deserialize_legacy_json() {
+        for &id in ALL_SCENARIO_IDS {
+            let config = get_scenario(id).expect("scenario must exist");
+            assert_eq!(
+                config.day_night_sequence,
+                DayNightSequence::Standard,
+                "scenario {id} should default to Standard"
+            );
+        }
+
+        // Legacy ScenarioConfig JSON fixtures without `day_night_sequence` must deserialize as Standard.
+        let mut value = serde_json::to_value(solo_conquest()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("day_night_sequence");
+        let parsed: ScenarioConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.day_night_sequence, DayNightSequence::Standard);
     }
 }

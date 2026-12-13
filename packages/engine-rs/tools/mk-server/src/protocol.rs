@@ -4,7 +4,7 @@ use mk_data::scenarios::{
     SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
 };
 use mk_types::client_state::ClientGameState;
-use mk_types::enums::Hero;
+use mk_types::enums::{DayNightSequence, Hero};
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
@@ -90,6 +90,9 @@ pub struct LobbyState {
     pub player_count: usize,
     pub status: LobbyStatus,
     pub slots: Vec<LobbySlot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub day_night_sequence: Option<DayNightSequence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +127,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub hero_id: Option<Hero>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub day_night_sequence: Option<DayNightSequence>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -191,6 +197,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "enabledExpansions")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         enabled_expansions: Option<Vec<ExpansionId>>,
+        #[serde(default, rename = "dayNightSequence")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        day_night_sequence: Option<DayNightSequence>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -215,6 +224,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "heroId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         hero_id: Option<Hero>,
+        #[serde(default, rename = "dayNightSequence")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        day_night_sequence: Option<DayNightSequence>,
     },
     JoinGame {
         #[serde(rename = "gameId")]

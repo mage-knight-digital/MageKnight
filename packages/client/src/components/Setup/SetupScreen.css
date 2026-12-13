@@ -253,7 +253,49 @@ button.setup-choice:hover,
 .setup-toggle--count { min-width: 3rem; font-size: 1.25rem; }
 .setup-toggle:hover { background: var(--day-ground-lit); }
 .setup-toggle.is-on { border-color: var(--day-accent); background: var(--day-accent); color: var(--day-accent-ink); }
+.setup-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
 .setup-toggle:focus-visible { outline: 2px solid var(--day-text); outline-offset: 2px; }
+
+.setup-day-night__editor {
+  flex-basis: 100%;
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.25rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--day-ground-lit);
+  border-radius: 4px;
+  background: rgb(27 36 56 / 0.45);
+}
+.setup-day-night__slots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.setup-day-night__slot,
+.setup-day-night__step {
+  min-width: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 1.05rem;
+  line-height: 1.2;
+}
+.setup-day-night__slot.is-day { border-color: var(--day-accent); color: var(--day-accent); }
+.setup-day-night__slot.is-night { border-color: var(--day-line); color: #b7cef4; background: var(--day-accent-ink); }
+.setup-day-night__preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+  color: var(--day-text-soft);
+}
+.setup-day-night__preview-pips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.setup-day-night__pip.is-day { color: var(--day-accent); }
+.setup-day-night__pip.is-night { color: #b7cef4; }
 
 /* ============================================================
    BEATS II AND III — THE PARTY AND THE MARCH

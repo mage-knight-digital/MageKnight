@@ -14,6 +14,15 @@ import {
   BASE_SCORE_LOWEST_FAME,
   BASE_SCORE_NONE,
   BASE_SCORE_VICTORY_POINTS,
+  DAY_NIGHT_MODE_ALL_DAY,
+  DAY_NIGHT_MODE_ALL_NIGHT,
+  DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_STANDARD,
+  GAME_LAUNCH_MODE_HOTSEAT,
+  GAME_LAUNCH_MODE_SOLO,
+  GAME_SEAT_CONTROLLER_LOCAL,
+  HERO_ARYTHEA,
+  HERO_TOVAK,
   MANA_SOURCE_CRYSTAL,
   MANA_SOURCE_DIE,
   MANA_SOURCE_TOKEN,
@@ -23,6 +32,8 @@ import {
   PLAY_SIDEWAYS_AS_INFLUENCE,
   PLAY_SIDEWAYS_AS_MOVE,
   ROUND_PHASE_TACTICS_SELECTION,
+  SCENARIO_FIRST_RECONNAISSANCE,
+  SCENARIO_FULL_CONQUEST_2P,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_MINE,
@@ -32,6 +43,9 @@ import {
   SCORING_MODULE_VOLKARE,
   type SidewaysAs as SharedSidewaysAs,
   TACTIC_RETHINK,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
+  type DayNightMode,
 } from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -43,8 +57,11 @@ import type {
   AchievementMode,
   BaseScoreMode,
   ClientGameState,
+  CreateGameRequest,
+  DayNightSequence,
   Element,
   FinalScoreResult,
+  LobbyState,
   ManaSourceType,
   ScoringModuleType,
   SidewaysAs,
@@ -196,6 +213,10 @@ export type WireContractParityChecks = [
   >,
   Assert<Equal<ClientGameState["winningPlayerId"], string | null>>,
   Assert<Equal<ClientGameState["finalScoreResult"], FinalScoreResult | undefined>>,
+  Assert<Equal<ClientGameState["dayNightSequence"], DayNightSequence | undefined>>,
+  Assert<Equal<LobbyState["dayNightSequence"], DayNightSequence | undefined>>,
+  Assert<Equal<CreateGameRequest["dayNightSequence"], DayNightSequence | null | undefined>>,
+  Assert<Equal<DayNightMode, DayNightSequence["mode"]>>,
   Assert<
     Equal<
       | typeof BASE_SCORE_INDIVIDUAL_FAME
@@ -275,17 +296,21 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const validInboundRequests: [
       CreateGameRequest,
       CreateGameRequest,
+      CreateGameRequest,
       JoinGameRequest,
       JoinGameRequest,
     ] = [
       { playerCount: 2 },
-      { playerCount: 2, scenarioId: null, seed: null, heroId: null },
+      { playerCount: 2, scenarioId: null, seed: null, heroId: null, dayNightSequence: null },
+      { playerCount: 2, dayNightSequence: { mode: "custom", pattern: ["day", "night"] } },
       {},
       { sessionToken: null },
     ];
     export const validInboundMessages: ClientMessage[] = [
       { type: "new_game" },
-      { type: "new_game", hero: null, seed: null },
+      { type: "new_game", hero: null, seed: null, dayNightSequence: null },
+      { type: "new_game", hero: "arythea", dayNightSequence: { mode: "all_night" } },
+      { type: "create_room", playerCount: 2, dayNightSequence: { mode: "all_day" } },
       { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
       { type: "action", action: "Undo", epoch: 0 },
     ];
@@ -317,16 +342,132 @@ test("generated wire types enforce drifted variants and optionality at compile t
   `);
   expect(validDiagnostics).toEqual([]);
 
-  // Guardrail: prove the virtual tsc checker actually rejects drifted shapes and null violations.
+    // Guardrail: prove the virtual tsc checker actually rejects drifted shapes and null violations.
   const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
-    import type { ClientMessage, FinalScoreResult, LegalAction, ServerMessage } from "${importPath}";
+    import type { ClientGameState, ClientMessage, FinalScoreResult, LegalAction, LobbyState, ServerMessage } from "${importPath}";
     export const wrongPayHeroes: LegalAction = { PayHeroesAssaultInfluence: {} };
     export const wrongErrorCodeNull: ServerMessage = { type: "error", message: "boom", errorCode: null };
     export const legacyUndoFrame: ClientMessage = { type: "undo" };
     export const epochlessUndo: ClientMessage = { type: "action", action: "Undo" };
     export const wrongObjectiveNull: FinalScoreResult["objectiveCompleted"] = null;
+    export const wrongStateDayNightNull: ClientGameState["dayNightSequence"] = null;
+    export const wrongLobbyDayNightNull: LobbyState["dayNightSequence"] = null;
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(5);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(7);
+});
+
+test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage validates it", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Standard sequence is omitted on the wire.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        dayNightSequence: { mode: DAY_NIGHT_MODE_STANDARD },
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("dayNightSequence");
+
+    // 2. Non-standard solo sequence is forwarded.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT },
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT },
+    });
+
+    // 3. Hotseat custom sequence is forwarded.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        dayNightSequence: {
+          mode: DAY_NIGHT_MODE_CUSTOM,
+          pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+        },
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      dayNightSequence: {
+        mode: DAY_NIGHT_MODE_CUSTOM,
+        pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+      },
+    });
+
+    // 4. Training drill omits dayNightSequence even if set on config.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        serverScenario: "exploration",
+        dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_DAY },
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[3]!)).not.toHaveProperty("dayNightSequence");
+
+    // 5. decodeServerMessage accepts valid custom dayNightSequence and rejects empty custom pattern.
+    const validState = createMinimalState({
+      dayNightSequence: {
+        mode: DAY_NIGHT_MODE_CUSTOM,
+        pattern: [TIME_OF_DAY_NIGHT, TIME_OF_DAY_DAY],
+      },
+    });
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: validState,
+        legal_actions: [],
+        epoch: 1,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onGameUpdate.mock.calls[0]?.[0].dayNightSequence).toEqual({
+      mode: DAY_NIGHT_MODE_CUSTOM,
+      pattern: [TIME_OF_DAY_NIGHT, TIME_OF_DAY_DAY],
+    });
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: { ...validState, dayNightSequence: { mode: DAY_NIGHT_MODE_CUSTOM, pattern: [] } },
+        legal_actions: [],
+        epoch: 2,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+  } finally {
+    conn.connection.disconnect();
+  }
 });
 
 test("shared scoring wire constants match ts-rs generated unions without duplicates or omissions", () => {

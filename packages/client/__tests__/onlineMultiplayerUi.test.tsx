@@ -2,11 +2,15 @@ import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  DAY_NIGHT_MODE_ALL_NIGHT,
+  DAY_NIGHT_MODE_CUSTOM,
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
 } from "@mage-knight/shared";
 import { mountInDom, setClipboardMock } from "./helpers/domTestHarness";
 import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
@@ -842,5 +846,61 @@ describe("online setup & lobby UI rendering", () => {
     } finally {
       activeHarness.dispose();
     }
+  });
+
+  it("displays non-standard dayNightSequence summary in LobbyScreen and omits it for standard", () => {
+    const baseLobby: LobbyState = {
+      gameId: "DAY123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const standardHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={baseLobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(standardHtml).not.toContain("<dt>Cycle</dt>");
+
+    const allNightHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{ ...baseLobby, dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT } }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(allNightHtml).toContain("<dt>Cycle</dt>");
+    expect(allNightHtml).toContain("All Night");
+
+    const customHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{
+          ...baseLobby,
+          dayNightSequence: {
+            mode: DAY_NIGHT_MODE_CUSTOM,
+            pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+          },
+        }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(customHtml).toContain("Custom (Day, Day, Night)");
   });
 });

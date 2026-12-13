@@ -35,6 +35,7 @@ import {
   SERVER_MSG_STATE_UPDATE,
   SESSION_MODE_LOCAL,
   SESSION_MODE_ONLINE,
+  toWireDayNightSequence,
   type ClientGameState,
   type ClientMessage,
   type GameEvent,
@@ -596,6 +597,9 @@ function buildNewGameMessage(
     config.enabledExpansions && config.enabledExpansions.length > 0
       ? [...config.enabledExpansions]
       : undefined;
+  const dayNightSequence = config.serverScenario
+    ? undefined
+    : toWireDayNightSequence(config.dayNightSequence);
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -614,6 +618,7 @@ function buildNewGameMessage(
         hero: seat.heroId,
       })),
       ...(enabledExpansions ? { enabledExpansions } : {}),
+      ...(dayNightSequence ? { dayNightSequence } : {}),
       ...abandonFields,
     };
   }
@@ -625,6 +630,7 @@ function buildNewGameMessage(
     scenario: config.serverScenario,
     scenarioId: config.scenarioId,
     ...(enabledExpansions ? { enabledExpansions } : {}),
+    ...(dayNightSequence ? { dayNightSequence } : {}),
     ...abandonFields,
   };
 }

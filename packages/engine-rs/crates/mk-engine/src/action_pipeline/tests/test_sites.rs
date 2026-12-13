@@ -1781,6 +1781,7 @@ fn move_to_non_ruins_hex_no_change() {
 #[test]
 fn dawn_reveals_all_face_down_ruins_tokens() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.round = 2;
     state.time_of_day = TimeOfDay::Night;
 
     // Place face-down ruins tokens on two hexes

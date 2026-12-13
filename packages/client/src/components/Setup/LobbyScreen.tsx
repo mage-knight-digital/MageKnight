@@ -8,7 +8,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HeroId } from "@mage-knight/shared";
-import { getAvailableHeroes } from "@mage-knight/shared";
+import {
+  DAY_NIGHT_MODE_STANDARD,
+  formatDayNightSequenceSummary,
+  getAvailableHeroes,
+} from "@mage-knight/shared";
 import type { ConnectionStatus, LobbyState } from "../../rust";
 import { buildShareableGameUrl } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";
@@ -142,6 +146,14 @@ export function LobbyScreen({
             The game starts by itself once everyone has a hero. Until then you can switch to any
             hero nobody has taken.
           </p>
+          {lobby.dayNightSequence && lobby.dayNightSequence.mode !== DAY_NIGHT_MODE_STANDARD && (
+            <dl className="setup-feature__facts">
+              <div>
+                <dt>Cycle</dt>
+                <dd>{formatDayNightSequenceSummary(lobby.dayNightSequence)}</dd>
+              </div>
+            </dl>
+          )}
           {openSeats > 0 && (
             <div className="setup-lobby__invite">
               <div className="setup-field">

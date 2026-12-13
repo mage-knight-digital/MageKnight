@@ -1061,6 +1061,8 @@ pub struct ScenarioConfig {
     pub day_rounds: u32,
     pub night_rounds: u32,
     pub total_rounds: u32,
+    #[serde(default, skip_serializing_if = "DayNightSequence::is_standard")]
+    pub day_night_sequence: DayNightSequence,
 
     // Player setup
     pub min_players: u32,

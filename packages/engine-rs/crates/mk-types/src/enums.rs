@@ -209,6 +209,68 @@ pub enum TimeOfDay {
     Night,
 }
 
+/// Maximum number of entries allowed in a custom repeating Day/Night pattern.
+pub const MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN: usize = 16;
+
+/// Controls which `TimeOfDay` applies to each round of a scenario.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum DayNightSequence {
+    #[default]
+    Standard,
+    AllDay,
+    AllNight,
+    Custom {
+        pattern: Vec<TimeOfDay>,
+    },
+}
+
+impl DayNightSequence {
+    /// Returns `true` for the default alternating Day/Night sequence.
+    pub fn is_standard(&self) -> bool {
+        matches!(self, Self::Standard)
+    }
+
+    /// Reject empty custom patterns or patterns longer than `MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN`.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Standard | Self::AllDay | Self::AllNight => Ok(()),
+            Self::Custom { pattern } => {
+                if pattern.is_empty() {
+                    Err("Custom Day/Night sequence pattern must not be empty.")
+                } else if pattern.len() > MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN {
+                    Err("Custom Day/Night sequence pattern exceeds maximum length of 16.")
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    /// Resolve the `TimeOfDay` for a 1-based round number.
+    pub fn time_of_day_for_round(&self, round: u32) -> TimeOfDay {
+        match self {
+            Self::Standard => {
+                if round % 2 == 1 {
+                    TimeOfDay::Day
+                } else {
+                    TimeOfDay::Night
+                }
+            }
+            Self::AllDay => TimeOfDay::Day,
+            Self::AllNight => TimeOfDay::Night,
+            Self::Custom { pattern } => {
+                if pattern.is_empty() {
+                    TimeOfDay::Day
+                } else {
+                    pattern[(round.saturating_sub(1) as usize) % pattern.len()]
+                }
+            }
+        }
+    }
+}
+
 // =============================================================================
 // Round Phase
 // =============================================================================
@@ -767,5 +829,96 @@ mod tests {
         assert_eq!(json, "\"ambush\"");
         let parsed: EnemyAbilityType = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, EnemyAbilityType::Ambush);
+    }
+
+    #[test]
+    fn day_night_sequence_time_of_day_for_round() {
+        assert_eq!(
+            (1..=4)
+                .map(|r| DayNightSequence::Standard.time_of_day_for_round(r))
+                .collect::<Vec<_>>(),
+            vec![
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+            ]
+        );
+        assert_eq!(
+            (1..=4)
+                .map(|r| DayNightSequence::AllDay.time_of_day_for_round(r))
+                .collect::<Vec<_>>(),
+            vec![TimeOfDay::Day; 4]
+        );
+        assert_eq!(
+            (1..=4)
+                .map(|r| DayNightSequence::AllNight.time_of_day_for_round(r))
+                .collect::<Vec<_>>(),
+            vec![TimeOfDay::Night; 4]
+        );
+
+        let custom = DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
+        };
+        assert_eq!(
+            (1..=6)
+                .map(|r| custom.time_of_day_for_round(r))
+                .collect::<Vec<_>>(),
+            vec![
+                TimeOfDay::Day,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+                TimeOfDay::Day,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+            ]
+        );
+
+        // Unvalidated empty pattern falls back safely to Day.
+        let empty = DayNightSequence::Custom { pattern: vec![] };
+        assert_eq!(empty.time_of_day_for_round(1), TimeOfDay::Day);
+    }
+
+    #[test]
+    fn day_night_sequence_validation_and_serde() {
+        assert!(DayNightSequence::Standard.validate().is_ok());
+        assert!(DayNightSequence::AllDay.validate().is_ok());
+        assert!(DayNightSequence::AllNight.validate().is_ok());
+        assert!(DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Night],
+        }
+        .validate()
+        .is_ok());
+        assert!(DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Day; MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN],
+        }
+        .validate()
+        .is_ok());
+
+        assert!(DayNightSequence::Custom { pattern: vec![] }
+            .validate()
+            .is_err());
+        assert!(DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Day; MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN + 1],
+        }
+        .validate()
+        .is_err());
+
+        for (seq, expected_json) in [
+            (DayNightSequence::Standard, r#"{"mode":"standard"}"#),
+            (DayNightSequence::AllDay, r#"{"mode":"all_day"}"#),
+            (DayNightSequence::AllNight, r#"{"mode":"all_night"}"#),
+            (
+                DayNightSequence::Custom {
+                    pattern: vec![TimeOfDay::Day, TimeOfDay::Night],
+                },
+                r#"{"mode":"custom","pattern":["day","night"]}"#,
+            ),
+        ] {
+            let encoded = serde_json::to_string(&seq).unwrap();
+            assert_eq!(encoded, expected_json);
+            let decoded: DayNightSequence = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, seq);
+        }
     }
 }

@@ -5,8 +5,12 @@
  * button to begin.
  */
 
-import type { ExpansionId, HeroId } from "@mage-knight/shared";
-import { EXPANSION_DISPLAY_NAMES } from "@mage-knight/shared";
+import type { DayNightSequenceConfig, ExpansionId, HeroId } from "@mage-knight/shared";
+import {
+  DAY_NIGHT_MODE_STANDARD,
+  EXPANSION_DISPLAY_NAMES,
+  formatDayNightSequenceSummary,
+} from "@mage-knight/shared";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
@@ -18,6 +22,7 @@ interface MarchReviewProps {
   readonly seats: readonly (HeroId | null)[];
   readonly mapTiles: readonly ScenarioMapTile[] | undefined;
   readonly enabledExpansions?: readonly ExpansionId[];
+  readonly dayNightSequence?: DayNightSequenceConfig;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -28,6 +33,7 @@ export function MarchReview({
   seats,
   mapTiles,
   enabledExpansions = [],
+  dayNightSequence,
   isLaunchable,
   onBack,
   onLaunch,
@@ -51,6 +57,12 @@ export function MarchReview({
             <div>
               <dt>With</dt>
               <dd>{enabledExpansions.map((id) => EXPANSION_DISPLAY_NAMES[id]).join(", ")}</dd>
+            </div>
+          )}
+          {dayNightSequence && dayNightSequence.mode !== DAY_NIGHT_MODE_STANDARD && (
+            <div>
+              <dt>Cycle</dt>
+              <dd>{formatDayNightSequenceSummary(dayNightSequence)}</dd>
             </div>
           )}
         </dl>

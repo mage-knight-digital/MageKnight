@@ -13,7 +13,7 @@ use mk_data::heroes::{
 use mk_data::enemy_piles::create_enemy_token_piles;
 use mk_data::faction_tokens::create_faction_token_piles;
 use mk_data::offers::{create_aa_deck_and_offer, create_spell_deck_and_offer_excluding};
-use mk_data::tactics::DAY_TACTIC_IDS;
+use mk_data::tactics::get_tactics_for_time;
 use mk_data::unit_offers::create_unit_deck_and_offer;
 use mk_data::tiles::{find_portal, get_tile_hexes, starting_tile_hexes};
 use mk_types::enums::*;
@@ -352,8 +352,10 @@ pub fn create_solo_game_with_scenario(
     );
     apply_scenario_skill_removals(&mut player, &scenario_config);
 
+    let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
+
     // Create mana source
-    let source = create_mana_source(1, scenario_config.extra_source_dice, TimeOfDay::Day, &mut rng);
+    let source = create_mana_source(1, scenario_config.extra_source_dice, initial_time, &mut rng);
 
     // Create enemy token piles
     let enemy_tokens = create_enemy_token_piles(&mut rng);
@@ -377,9 +379,11 @@ pub fn create_solo_game_with_scenario(
         &mut rng,
     );
 
-    // Day tactics
-    let available_tactics: Vec<TacticId> =
-        DAY_TACTIC_IDS.iter().map(|&s| TacticId::from(s)).collect();
+    // Initial tactics matching Round 1 time of day
+    let available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
+        .iter()
+        .map(|&s| TacticId::from(s))
+        .collect();
 
     let player_id_owned = PlayerId::from(player_id);
     let dummy_id = PlayerId::from(dummy_player::DUMMY_PLAYER_ID);
@@ -389,7 +393,7 @@ pub fn create_solo_game_with_scenario(
 
     GameState {
         phase: GamePhase::Round,
-        time_of_day: TimeOfDay::Day,
+        time_of_day: initial_time,
         round: 1,
         turn_order: vec![player_id_owned.clone(), dummy_id],
         current_player_index: 0,
@@ -539,8 +543,15 @@ pub fn create_multiplayer_game(
         players.push(player);
     }
 
+    let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
+
     // Create mana source (player_count + 2 + extra_source_dice dice)
-    let source = create_mana_source(player_count as u32, scenario_config.extra_source_dice, TimeOfDay::Day, &mut rng);
+    let source = create_mana_source(
+        player_count as u32,
+        scenario_config.extra_source_dice,
+        initial_time,
+        &mut rng,
+    );
 
     // Create enemy token piles
     let enemy_tokens = create_enemy_token_piles(&mut rng);
@@ -552,9 +563,11 @@ pub fn create_multiplayer_game(
     let (unit_deck, elite_unit_deck, unit_offer) =
         create_unit_deck_and_offer(&mut rng, player_count + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
 
-    // Day tactics
-    let available_tactics: Vec<TacticId> =
-        DAY_TACTIC_IDS.iter().map(|&s| TacticId::from(s)).collect();
+    // Initial tactics matching Round 1 time of day
+    let available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
+        .iter()
+        .map(|&s| TacticId::from(s))
+        .collect();
 
     // Turn order: all players in order
     let turn_order = player_ids.clone();
@@ -568,7 +581,7 @@ pub fn create_multiplayer_game(
 
     GameState {
         phase: GamePhase::Round,
-        time_of_day: TimeOfDay::Day,
+        time_of_day: initial_time,
         round: 1,
         turn_order,
         current_player_index: 0,
@@ -699,10 +712,11 @@ pub fn place_initial_tiles(state: &mut GameState) {
         placements.push((tile_id, new_center));
     }
 
-    // Draw enemies onto initial countryside tiles (requires full state for RNG + token piles)
+    // Draw enemies and ruins tokens onto initial countryside tiles (requires full state for RNG + token piles)
     for (tile_id, center) in placements {
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
             crate::movement::draw_enemies_on_tile(state, tile_id, center, tile_hexes, 0);
+            crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, 0);
         }
     }
 }
@@ -1808,5 +1822,239 @@ mod tests {
             mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_4P,
         );
         assert_eq!(blitz.scenario_config.tactic_removal_mode, TacticRemovalMode::None);
+    }
+
+    #[test]
+    fn round_1_night_initializes_tactics_source_ruins_movement_and_garrison_reveal() {
+        use mk_data::tactics::{DAY_TACTIC_IDS, NIGHT_TACTIC_IDS};
+        use mk_types::ids::EnemyTokenId;
+
+        let expected_night_tactics: Vec<TacticId> =
+            NIGHT_TACTIC_IDS.iter().map(|&s| TacticId::from(s)).collect();
+        let day_tactics: Vec<TacticId> =
+            DAY_TACTIC_IDS.iter().map(|&s| TacticId::from(s)).collect();
+
+        // 1. Both AllNight and Custom starting with Night initialize Night Round 1 (solo & multiplayer).
+        let night_sequences = [
+            DayNightSequence::AllNight,
+            DayNightSequence::Custom {
+                pattern: vec![TimeOfDay::Night, TimeOfDay::Day],
+            },
+        ];
+        for seq in &night_sequences {
+            let mut solo_cfg = mk_data::scenarios::solo_conquest();
+            solo_cfg.day_night_sequence = seq.clone();
+            let solo = create_solo_game_with_scenario(
+                42,
+                Hero::Arythea,
+                solo_cfg,
+                mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            );
+            assert_eq!(solo.time_of_day, TimeOfDay::Night);
+            assert_eq!(solo.available_tactics, expected_night_tactics);
+            for day_tactic in &day_tactics {
+                assert!(!solo.available_tactics.contains(day_tactic));
+            }
+
+            let mut mp_cfg = mk_data::scenarios::full_conquest_2p();
+            mp_cfg.day_night_sequence = seq.clone();
+            let mp = create_multiplayer_game(
+                42,
+                &[Hero::Arythea, Hero::Tovak],
+                mp_cfg,
+                mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+            );
+            assert_eq!(mp.time_of_day, TimeOfDay::Night);
+            assert_eq!(mp.available_tactics, expected_night_tactics);
+        }
+
+        // 2. Mana source depletes Gold dice (not Black) across seeds in Night Round 1.
+        let mut saw_depleted_gold = false;
+        let mut saw_available_black = false;
+        for seed in 1..200u32 {
+            let mut cfg = mk_data::scenarios::solo_conquest();
+            cfg.day_night_sequence = DayNightSequence::AllNight;
+            let state = create_solo_game_with_scenario(
+                seed,
+                Hero::Arythea,
+                cfg,
+                mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            );
+            for die in &state.source.dice {
+                if die.color == ManaColor::Gold {
+                    assert!(die.is_depleted, "Gold die must start depleted at Night");
+                    saw_depleted_gold = true;
+                }
+                if die.color == ManaColor::Black {
+                    assert!(!die.is_depleted, "Black die must be available at Night");
+                    saw_available_black = true;
+                }
+            }
+            if saw_depleted_gold && saw_available_black {
+                break;
+            }
+        }
+        assert!(saw_depleted_gold, "test must observe at least one Gold die");
+        assert!(saw_available_black, "test must observe at least one Black die");
+
+        // 3. Initial Ancient Ruins placed via place_initial_tiles are face-down at Night and face-up at Day.
+        let mut night_cfg = mk_data::scenarios::solo_conquest();
+        night_cfg.day_night_sequence = DayNightSequence::AllNight;
+        let mut night_state = create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            night_cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        // Ensure Countryside8 (which has an AncientRuins hex) is dealt as an initial tile.
+        night_state
+            .map
+            .tile_deck
+            .countryside
+            .retain(|&t| t != TileId::Countryside8);
+        night_state
+            .map
+            .tile_deck
+            .countryside
+            .insert(0, TileId::Countryside8);
+        place_initial_tiles(&mut night_state);
+
+        let night_ruins: Vec<_> = night_state
+            .map
+            .hexes
+            .values()
+            .filter(|h| {
+                h.site
+                    .as_ref()
+                    .is_some_and(|s| s.site_type == SiteType::AncientRuins)
+            })
+            .collect();
+        assert!(
+            !night_ruins.is_empty(),
+            "Countryside8 must place an AncientRuins hex"
+        );
+        for hex in &night_ruins {
+            let token = hex
+                .ruins_token
+                .as_ref()
+                .expect("initial AncientRuins must receive a ruins token");
+            assert!(
+                !token.is_revealed,
+                "initial AncientRuins token must be face-down on Night Round 1"
+            );
+        }
+
+        // Control: Day Round 1 places the same AncientRuins token face-up.
+        let mut day_state = create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::solo_conquest(),
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        day_state
+            .map
+            .tile_deck
+            .countryside
+            .retain(|&t| t != TileId::Countryside8);
+        day_state
+            .map
+            .tile_deck
+            .countryside
+            .insert(0, TileId::Countryside8);
+        place_initial_tiles(&mut day_state);
+        for hex in day_state.map.hexes.values().filter(|h| {
+            h.site
+                .as_ref()
+                .is_some_and(|s| s.site_type == SiteType::AncientRuins)
+        }) {
+            let token = hex
+                .ruins_token
+                .as_ref()
+                .expect("initial AncientRuins must receive a ruins token");
+            assert!(
+                token.is_revealed,
+                "initial AncientRuins token must be face-up on Day Round 1"
+            );
+        }
+
+        // 4. Night Round 1 movement costs (Forest = 5, Desert = 3) and Keep/MageTower garrison stays unrevealed.
+        let player_id = night_state.players[0].id.clone();
+        assert_eq!(
+            crate::movement::get_effective_terrain_cost(
+                Terrain::Forest,
+                night_state.time_of_day,
+                None,
+                &night_state.active_modifiers,
+                &player_id,
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            crate::movement::get_effective_terrain_cost(
+                Terrain::Desert,
+                night_state.time_of_day,
+                None,
+                &night_state.active_modifiers,
+                &player_id,
+            ),
+            Some(3)
+        );
+
+        let start = HexCoord::new(0, 0);
+        let step = HexCoord::new(1, 0);
+        let keep_coord = HexCoord::new(2, 0);
+        night_state.round_phase = RoundPhase::PlayerTurns;
+        night_state.players[0].position = Some(start);
+        night_state.players[0].move_points = 10;
+        night_state.map.hexes.insert(
+            step.key(),
+            HexState {
+                coord: step,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        let mut keep_enemies = ArrayVec::new();
+        keep_enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(mk_data::enemy_piles::format_enemy_token_id(
+                mk_data::enemies::ENEMY_GUARDSMEN,
+                1,
+            )),
+            color: EnemyColor::Gray,
+            is_revealed: false,
+        });
+        night_state.map.hexes.insert(
+            keep_coord.key(),
+            HexState {
+                coord: keep_coord,
+                terrain: Terrain::Hills,
+                tile_id: TileId::Countryside1,
+                site: Some(Site {
+                    site_type: SiteType::Keep,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: keep_enemies,
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+
+        let move_res = crate::movement::execute_move(&mut night_state, 0, step).unwrap();
+        assert_eq!(move_res.cost, 3, "Plains must cost 3 Move points at Night");
+        assert!(
+            !night_state.map.hexes[&keep_coord.key()].enemies[0].is_revealed,
+            "Keep garrison must stay unrevealed when moving adjacent on Night Round 1"
+        );
     }
 }

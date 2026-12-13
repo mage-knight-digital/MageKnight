@@ -47,6 +47,7 @@ export type { CombatType } from "./CombatType";
 export type { CombatValueType } from "./CombatValueType";
 export type { CreateGameRequest } from "./CreateGameRequest";
 export type { Crystals } from "./Crystals";
+export type { DayNightSequence } from "./DayNightSequence";
 export type { Element } from "./Element";
 export type { ElementalValues } from "./ElementalValues";
 export type { EnemyAbilityType } from "./EnemyAbilityType";

@@ -560,12 +560,30 @@ mod tests {
         assert!(
             client_state.contains("viewerPlayerId?: PlayerId,")
                 && !client_state.contains("viewerPlayerId?: PlayerId | null")
+                && client_state.contains("dayNightSequence?: DayNightSequence,")
+                && !client_state.contains("dayNightSequence?: DayNightSequence | null")
                 && client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal,")
                 && !client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal | null")
                 && client_state.contains("winningPlayerId: PlayerId | null,")
                 && client_state.contains("finalScoreResult?: FinalScoreResult,")
                 && !client_state.contains("finalScoreResult?: FinalScoreResult | null"),
             "ClientGameState skipped Option and end-game score fields mismatch:\n{client_state}"
+        );
+        let lobby_state = &files["LobbyState.ts"];
+        assert!(
+            lobby_state.contains("dayNightSequence?: DayNightSequence,")
+                && !lobby_state.contains("dayNightSequence?: DayNightSequence | null"),
+            "LobbyState.dayNightSequence must be optional without null:\n{lobby_state}"
+        );
+        let day_night_seq = files
+            .get("DayNightSequence.ts")
+            .expect("DayNightSequence.ts must be exported");
+        assert!(
+            day_night_seq.contains("{ \"mode\": \"standard\" }")
+                && day_night_seq.contains("{ \"mode\": \"all_day\" }")
+                && day_night_seq.contains("{ \"mode\": \"all_night\" }")
+                && day_night_seq.contains("{ \"mode\": \"custom\", pattern: Array<TimeOfDay>, }"),
+            "DayNightSequence.ts must export tagged snake_case variants:\n{day_night_seq}"
         );
         let coop_proposal = &files["ClientCooperativeAssaultProposal.ts"];
         assert!(
@@ -624,7 +642,8 @@ mod tests {
         assert!(
             create_req.contains("scenarioId?: string | null")
                 && create_req.contains("seed?: number | null")
-                && create_req.contains("heroId?: Hero | null"),
+                && create_req.contains("heroId?: Hero | null")
+                && create_req.contains("dayNightSequence?: DayNightSequence | null"),
             "CreateGameRequest optional fields must accept omission or null:\n{create_req}"
         );
         let join_req = &files["JoinGameRequest.ts"];

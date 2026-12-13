@@ -1,4 +1,9 @@
-import type { LegalAction } from "./generated";
+import {
+  DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_STANDARD,
+  type DayNightSequenceConfig,
+} from "@mage-knight/shared";
+import type { DayNightSequence, LegalAction } from "./generated";
 export { PROTOCOL_VERSION } from "./generated/protocolVersion";
 
 /**
@@ -37,6 +42,7 @@ export type {
   ClientTilePlacement,
   ClientTileSlot,
   CreateGameRequest,
+  DayNightSequence,
   ElementalValues,
   FinalScoreResult,
   GameEvent,
@@ -126,6 +132,19 @@ export function actionType(action: LegalAction): string {
 export function actionData(action: LegalAction): Record<string, unknown> | undefined {
   if (typeof action === "string") return undefined;
   return Object.values(action)[0] as Record<string, unknown>;
+}
+
+/** Convert a shared DayNightSequenceConfig into the wire DayNightSequence (omitting Standard). */
+export function toWireDayNightSequence(
+  sequence?: DayNightSequenceConfig
+): DayNightSequence | undefined {
+  if (!sequence || sequence.mode === DAY_NIGHT_MODE_STANDARD) {
+    return undefined;
+  }
+  if (sequence.mode === DAY_NIGHT_MODE_CUSTOM) {
+    return { mode: DAY_NIGHT_MODE_CUSTOM, pattern: [...sequence.pattern] };
+  }
+  return { mode: sequence.mode };
 }
 
 /** Check if a LegalAction matches a given variant name. */

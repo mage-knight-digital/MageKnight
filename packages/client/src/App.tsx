@@ -32,6 +32,7 @@ import {
   formatOnlineError,
   loadOnlineSession,
   saveOnlineSession,
+  toWireDayNightSequence,
 } from "./rust";
 import { getRuntimeRustServerUrl } from "./runtime/rustServerUrl";
 import type { GameConfig } from "@mage-knight/shared";
@@ -172,11 +173,13 @@ export function App() {
     setIsCreatingRoom(true);
     setCreateError(null);
     try {
+      const dayNightSequence = toWireDayNightSequence(params.dayNightSequence);
       const resp = await createOnlineRoom(RUNTIME_RUST_CONFIG.serverUrl, {
         playerCount: params.playerCount,
         scenarioId: params.scenarioId,
         seed: RUNTIME_RUST_CONFIG.seed,
         heroId: params.heroId,
+        ...(dayNightSequence ? { dayNightSequence } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

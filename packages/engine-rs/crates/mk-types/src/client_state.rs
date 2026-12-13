@@ -53,6 +53,9 @@ pub struct ClientGameState {
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,
     pub total_rounds: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub day_night_sequence: Option<DayNightSequence>,
     pub dummy_player: Option<ClientDummyPlayer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

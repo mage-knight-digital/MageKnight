@@ -1390,7 +1390,20 @@ fn count_unburned_monasteries(
 // End round
 // =============================================================================
 
-/// Process end of round: day/night toggle, mana reset, deck reshuffle, new tactics.
+/// Resolve and apply `state.time_of_day` for the upcoming round (`state.round + 1`).
+///
+/// Extension point shared by Day/Night scheduling variants (`DayNightSequence`).
+pub(crate) fn resolve_next_round_time_of_day(state: &mut GameState) -> TimeOfDay {
+    let next_round = state.round + 1;
+    let next_time = state
+        .scenario_config
+        .day_night_sequence
+        .time_of_day_for_round(next_round);
+    state.time_of_day = next_time;
+    next_time
+}
+
+/// Process end of round: day/night transition, mana reset, deck reshuffle, new tactics.
 ///
 /// Matches TS `createEndRoundCommand()` in `endRound/index.ts`.
 pub(crate) fn end_round(state: &mut GameState) {
@@ -1421,14 +1434,11 @@ pub(crate) fn end_round(state: &mut GameState) {
         }
     }
 
-    // 1. Toggle day/night
-    state.time_of_day = match state.time_of_day {
-        TimeOfDay::Day => TimeOfDay::Night,
-        TimeOfDay::Night => TimeOfDay::Day,
-    };
+    // 1. Resolve time of day for the upcoming round
+    let new_time = resolve_next_round_time_of_day(state);
 
     // Dawn effect — reveal face-down ruins tokens when transitioning to Day
-    if state.time_of_day == TimeOfDay::Day {
+    if new_time == TimeOfDay::Day {
         for hex in state.map.hexes.values_mut() {
             if let Some(ref mut ruins_token) = hex.ruins_token {
                 if !ruins_token.is_revealed {
@@ -1532,7 +1542,6 @@ pub(crate) fn end_round(state: &mut GameState) {
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 
     // 8. Set up tactics selection for new round
-    let new_time = state.time_of_day;
     let tactic_ids = get_tactics_for_time(new_time);
     state.available_tactics = tactic_ids.iter().map(|&s| TacticId::from(s)).collect();
 
@@ -1543,6 +1552,14 @@ pub(crate) fn end_round(state: &mut GameState) {
             state
                 .available_tactics
                 .retain(|t| !state.removed_tactics.contains(t));
+            // Recycle this time of day's tactics when 4+ Day or 4+ Night rounds exhaust all 6.
+            if state.available_tactics.is_empty() {
+                state
+                    .removed_tactics
+                    .retain(|t| !tactic_ids.contains(&t.as_str()));
+                state.available_tactics =
+                    tactic_ids.iter().map(|&s| TacticId::from(s)).collect();
+            }
         }
         TacticRemovalMode::None | TacticRemovalMode::VoteOne | TacticRemovalMode::RemoveOne | TacticRemovalMode::RemoveTwo => {
             // None: tactics recycled each round
@@ -5981,6 +5998,206 @@ mod tests {
         assert!(
             state.pending_cooperative_assault.is_none(),
             "end_round must clear pending_cooperative_assault"
+        );
+    }
+
+    #[test]
+    fn all_day_solo_recycles_exhausted_tactics_under_all_used_without_softlock() {
+        use crate::legal_actions::enumerate_legal_actions;
+        use mk_data::tactics::DAY_TACTIC_IDS;
+        use mk_types::legal_action::LegalAction;
+
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.day_night_sequence = DayNightSequence::AllDay;
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+
+        let expected_available_counts = [6usize, 4, 2, 6, 4];
+        for (idx, &expected_count) in expected_available_counts.iter().enumerate() {
+            let round = (idx + 1) as u32;
+            assert_eq!(state.round, round);
+            assert_eq!(state.time_of_day, TimeOfDay::Day);
+            assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+            assert_eq!(
+                state.available_tactics.len(),
+                expected_count,
+                "round {round} Day tactics count mismatch"
+            );
+            for t in &state.available_tactics {
+                assert!(
+                    DAY_TACTIC_IDS.contains(&t.as_str()),
+                    "unexpected non-Day tactic {} in round {round}",
+                    t.as_str()
+                );
+            }
+
+            // Confirm legal actions include SelectTactic (no softlock on Round 4+).
+            let legal = enumerate_legal_actions(&state, 0);
+            let select_tactic = legal
+                .actions
+                .iter()
+                .find(|a| matches!(a, LegalAction::SelectTactic { .. }))
+                .cloned()
+                .unwrap_or_else(|| panic!("Round {round} must offer at least one SelectTactic"));
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &select_tactic,
+                legal.epoch,
+            )
+            .unwrap();
+            assert!(state.players[0].selected_tactic.is_some());
+            assert!(state.dummy_player_tactic.is_some());
+
+            if round < 5 {
+                end_round(&mut state);
+            }
+        }
+    }
+
+    #[test]
+    fn recycling_day_tactics_preserves_removed_night_tactics() {
+        use mk_data::tactics::{DAY_TACTIC_IDS, TACTIC_FROM_THE_DUSK, TACTIC_LONG_NIGHT};
+
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.day_night_sequence = DayNightSequence::Custom {
+            pattern: vec![
+                TimeOfDay::Day,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+                TimeOfDay::Day,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+            ],
+        };
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+
+        // Pre-seed all 6 Day tactics + 2 Night tactics as removed, simulating round 4 ending -> round 5 Day.
+        state.round = 4;
+        state.time_of_day = TimeOfDay::Day;
+        state.removed_tactics = DAY_TACTIC_IDS[..4]
+            .iter()
+            .map(|&s| TacticId::from(s))
+            .chain([
+                TacticId::from(TACTIC_FROM_THE_DUSK),
+                TacticId::from(TACTIC_LONG_NIGHT),
+            ])
+            .collect();
+        state.players[0].selected_tactic = Some(TacticId::from(DAY_TACTIC_IDS[4]));
+        state.dummy_player_tactic = Some(TacticId::from(DAY_TACTIC_IDS[5]));
+
+        // Round 4 -> Round 5 (Day): all 6 Day tactics exhausted, so Day tactics recycle while Night removals stay.
+        end_round(&mut state);
+        assert_eq!(state.round, 5);
+        assert_eq!(state.time_of_day, TimeOfDay::Day);
+        assert_eq!(state.available_tactics.len(), 6);
+        assert_eq!(
+            state.removed_tactics,
+            vec![
+                TacticId::from(TACTIC_FROM_THE_DUSK),
+                TacticId::from(TACTIC_LONG_NIGHT),
+            ]
+        );
+
+        // Round 5 -> Round 6 (Night): the 2 previously removed Night tactics remain removed (4 available).
+        state.players[0].selected_tactic = Some(TacticId::from(DAY_TACTIC_IDS[0]));
+        state.dummy_player_tactic = Some(TacticId::from(DAY_TACTIC_IDS[1]));
+        end_round(&mut state);
+        assert_eq!(state.round, 6);
+        assert_eq!(state.time_of_day, TimeOfDay::Night);
+        assert_eq!(state.available_tactics.len(), 4);
+        assert!(!state
+            .available_tactics
+            .contains(&TacticId::from(TACTIC_FROM_THE_DUSK)));
+        assert!(!state
+            .available_tactics
+            .contains(&TacticId::from(TACTIC_LONG_NIGHT)));
+    }
+
+    #[test]
+    fn custom_pattern_cycles_across_rounds_and_reveals_ruins_only_on_day() {
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.day_night_sequence = DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
+        };
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+
+        let ruins_token_id = mk_data::ruins_tokens::all_ruins_token_ids()[0].clone();
+        let ruins_coord = HexCoord::new(10, 10);
+        let insert_face_down_ruins = |s: &mut GameState| {
+            s.map.hexes.insert(
+                ruins_coord.key(),
+                HexState {
+                    coord: ruins_coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::StartingA,
+                    site: Some(Site {
+                        site_type: SiteType::AncientRuins,
+                        owner: None,
+                        is_conquered: false,
+                        is_burned: false,
+                        city_color: None,
+                        mine_color: None,
+                        deep_mine_colors: None,
+                    }),
+                    rampaging_enemies: ArrayVec::new(),
+                    enemies: ArrayVec::new(),
+                    ruins_token: Some(RuinsToken {
+                        token_id: ruins_token_id.clone(),
+                        is_revealed: false,
+                    }),
+                    shield_tokens: Vec::new(),
+                },
+            );
+        };
+
+        let mut observed = vec![state.time_of_day];
+        for next_round in 2..=6u32 {
+            // Re-plant a face-down ruins token before each transition to verify Dawn vs Dusk/Night reveal.
+            insert_face_down_ruins(&mut state);
+            end_round(&mut state);
+            assert_eq!(state.round, next_round);
+            observed.push(state.time_of_day);
+
+            let is_revealed = state.map.hexes[&ruins_coord.key()]
+                .ruins_token
+                .as_ref()
+                .unwrap()
+                .is_revealed;
+            assert_eq!(
+                is_revealed,
+                state.time_of_day == TimeOfDay::Day,
+                "round {next_round} ({:?}) ruins reveal mismatch",
+                state.time_of_day
+            );
+        }
+
+        assert_eq!(
+            observed,
+            vec![
+                TimeOfDay::Day,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+                TimeOfDay::Day,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+            ]
         );
     }
 }

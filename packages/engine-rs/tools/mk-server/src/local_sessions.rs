@@ -12,7 +12,7 @@ use mk_engine::setup::{
 };
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{create_training_game_with_expansions, TrainingScenario};
-use mk_types::enums::Hero;
+use mk_types::enums::{DayNightSequence, Hero};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -100,7 +100,9 @@ impl GameSession {
         hero: Hero,
         scenario_id: &str,
         enabled_expansions: &[ExpansionId],
+        day_night_sequence: DayNightSequence,
     ) -> Result<Self, String> {
+        day_night_sequence.validate().map_err(str::to_string)?;
         let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
             .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
         if scenario_config.min_players > 1 {
@@ -111,6 +113,7 @@ impl GameSession {
         }
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
+        scenario_config.day_night_sequence = day_night_sequence;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
                 .map_err(|e| e.to_string())?;
@@ -132,7 +135,9 @@ impl GameSession {
         scenario_id: &str,
         players: &[NewGamePlayer],
         enabled_expansions: &[ExpansionId],
+        day_night_sequence: DayNightSequence,
     ) -> Result<Self, String> {
+        day_night_sequence.validate().map_err(str::to_string)?;
         let player_count = players.len();
         if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
             return Err(format!(
@@ -155,6 +160,7 @@ impl GameSession {
             validate_multiplayer_scenario(player_count, scenario_id).map_err(|e| e.message())?;
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
+        scenario_config.day_night_sequence = day_night_sequence;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
             .map_err(|e| e.to_string())?;
@@ -270,23 +276,32 @@ impl GameSession {
     }
 }
 
-pub(crate) fn create_session_from_new_game(
-    hero: Option<Hero>,
-    seed: Option<u32>,
-    scenario: Option<String>,
-    launch_mode: Option<LaunchMode>,
-    scenario_id: Option<String>,
-    players: Option<Vec<NewGamePlayer>>,
-    enabled_expansions: Option<Vec<ExpansionId>>,
-) -> Result<GameSession, String> {
-    let seed = resolve_seed(seed);
-    let enabled_expansions = enabled_expansions.unwrap_or_default();
-    match launch_mode.unwrap_or(LaunchMode::Solo) {
+#[derive(Debug, Default)]
+pub(crate) struct NewGameParams {
+    pub(crate) hero: Option<Hero>,
+    pub(crate) seed: Option<u32>,
+    pub(crate) scenario: Option<String>,
+    pub(crate) launch_mode: Option<LaunchMode>,
+    pub(crate) scenario_id: Option<String>,
+    pub(crate) players: Option<Vec<NewGamePlayer>>,
+    pub(crate) enabled_expansions: Option<Vec<ExpansionId>>,
+    pub(crate) day_night_sequence: Option<DayNightSequence>,
+}
+
+pub(crate) fn create_session_from_new_game(params: NewGameParams) -> Result<GameSession, String> {
+    let seed = resolve_seed(params.seed);
+    let enabled_expansions = params.enabled_expansions.unwrap_or_default();
+    let day_night_sequence = params.day_night_sequence.unwrap_or_default();
+    day_night_sequence.validate().map_err(str::to_string)?;
+
+    match params.launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {
-            let hero = hero.ok_or_else(|| "Solo new_game requires hero.".to_string())?;
+            let hero = params
+                .hero
+                .ok_or_else(|| "Solo new_game requires hero.".to_string())?;
             // A training preset (drills) takes precedence; otherwise a named
             // engine scenario; otherwise the default full game.
-            match (scenario.as_deref(), scenario_id.as_deref()) {
+            match (params.scenario.as_deref(), params.scenario_id.as_deref()) {
                 (Some(s), _) if !s.is_empty() => {
                     validate_hero_available(hero, &enabled_expansions)
                         .map_err(|e| e.to_string())?;
@@ -298,23 +313,36 @@ pub(crate) fn create_session_from_new_game(
                         &enabled_expansions,
                     ))
                 }
-                (_, Some(id)) if !id.is_empty() => {
-                    GameSession::new_solo_scenario(seed, hero, id, &enabled_expansions)
-                }
+                (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario(
+                    seed,
+                    hero,
+                    id,
+                    &enabled_expansions,
+                    day_night_sequence,
+                ),
                 _ => GameSession::new_solo_scenario(
                     seed,
                     hero,
                     mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                     &enabled_expansions,
+                    day_night_sequence,
                 ),
             }
         }
         LaunchMode::Hotseat => {
-            let scenario_id =
-                scenario_id.ok_or_else(|| "Hotseat new_game requires scenarioId.".to_string())?;
-            let players =
-                players.ok_or_else(|| "Hotseat new_game requires players.".to_string())?;
-            GameSession::new_hotseat(seed, &scenario_id, &players, &enabled_expansions)
+            let scenario_id = params
+                .scenario_id
+                .ok_or_else(|| "Hotseat new_game requires scenarioId.".to_string())?;
+            let players = params
+                .players
+                .ok_or_else(|| "Hotseat new_game requires players.".to_string())?;
+            GameSession::new_hotseat(
+                seed,
+                &scenario_id,
+                &players,
+                &enabled_expansions,
+                day_night_sequence,
+            )
         }
         LaunchMode::Online => {
             Err("Online launch mode uses POST /games or create_room / join_game.".into())

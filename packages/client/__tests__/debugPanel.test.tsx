@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { act, useContext } from "react";
 import {
   CARD_MARCH,
+  DAY_NIGHT_MODE_CUSTOM,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -9,6 +10,8 @@ import {
   HERO_TOVAK,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_SOLO_CONQUEST,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
   type CardId,
   type GameConfig,
 } from "@mage-knight/shared";
@@ -279,6 +282,32 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(harness.dom.query('[data-testid="debug-phase"]')?.textContent).toBe(
         "round / player_turns / night"
       );
+      expect(harness.dom.query('[data-testid="debug-day-night-sequence"]')?.textContent).toBe(
+        "Standard (Day / Night)"
+      );
+      harness.sockets[0]!.deliver({
+        type: "state_update",
+        state: {
+          ...wireState,
+          dayNightSequence: {
+            mode: DAY_NIGHT_MODE_CUSTOM,
+            pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+          },
+        },
+        legal_actions: actions,
+        epoch: 4,
+        events: [],
+      });
+      expect(harness.dom.query('[data-testid="debug-day-night-sequence"]')?.textContent).toBe(
+        "Custom (Day, Day, Night)"
+      );
+      harness.sockets[0]!.deliver({
+        type: "state_update",
+        state: wireState,
+        legal_actions: actions,
+        epoch: 3,
+        events: [],
+      });
       expect(harness.dom.query('[data-testid="debug-current-player"]')?.textContent).toBe(
         "player_0"
       );
