@@ -3828,7 +3828,7 @@ fn city_color_populated_on_tile_placement() {
 
     let center = HexCoord::new(0, 0);
     let hexes = mk_data::tiles::get_tile_hexes(TileId::Core5GreenCity).unwrap();
-    place_tile_on_map(&mut map, TileId::Core5GreenCity, center, hexes);
+    place_tile_on_map(&mut map, TileId::Core5GreenCity, center, hexes, 0);
 
     // Find the city hex (center of Core5GreenCity)
     let city_hex = map.hexes.values().find(|h| {

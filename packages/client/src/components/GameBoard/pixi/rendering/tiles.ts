@@ -383,11 +383,14 @@ export async function renderTiles(
       const texture = Assets.get<Texture>(imageUrl);
       const sprite = new Sprite(texture);
 
+      const rotSteps = tile.rotation % 6;
+
       sprite.anchor.set(0.5, 0.5);
       sprite.position.set(position.x, position.y);
+      // Set width/height before rotation so targetScaleX/Y capture unrotated axis scales.
       sprite.width = TILE_WIDTH;
       sprite.height = TILE_HEIGHT;
-      sprite.rotation = MAP_ROTATION; // Rotate to match map orientation
+      sprite.rotation = MAP_ROTATION + rotSteps * (Math.PI / 3); // Rotate to match map orientation
       sprite.label = `tile-${tile.tileId}`;
 
       const targetScaleX = sprite.scale.x;

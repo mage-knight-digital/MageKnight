@@ -166,11 +166,12 @@ fn explore_gap_slot_adjacent_to_player() {
 
     for (tile_id, center) in &placed_centers {
         let tile_hexes = mk_data::tiles::get_tile_hexes(*tile_id).unwrap();
-        crate::movement::place_tile_on_map(&mut state.map, *tile_id, *center, tile_hexes);
+        crate::movement::place_tile_on_map(&mut state.map, *tile_id, *center, tile_hexes, 0);
         state.map.tiles.push(mk_types::state::TilePlacement {
             tile_id: *tile_id,
             center_coord: *center,
             revealed: true,
+            rotation: 0,
         });
     }
 
@@ -238,11 +239,12 @@ fn core_tile_requires_two_adjacent_tiles() {
 
     for (tile_id, center) in &placed_centers {
         let tile_hexes = mk_data::tiles::get_tile_hexes(*tile_id).unwrap();
-        crate::movement::place_tile_on_map(&mut state.map, *tile_id, *center, tile_hexes);
+        crate::movement::place_tile_on_map(&mut state.map, *tile_id, *center, tile_hexes, 0);
         state.map.tiles.push(mk_types::state::TilePlacement {
             tile_id: *tile_id,
             center_coord: *center,
             revealed: true,
+            rotation: 0,
         });
     }
 
@@ -365,11 +367,12 @@ fn countryside_adjacency_rule_blocks_poorly_connected_slots() {
 
     for (tile_id, center) in &placed_centers {
         let tile_hexes = mk_data::tiles::get_tile_hexes(*tile_id).unwrap();
-        crate::movement::place_tile_on_map(&mut state.map, *tile_id, *center, tile_hexes);
+        crate::movement::place_tile_on_map(&mut state.map, *tile_id, *center, tile_hexes, 0);
         state.map.tiles.push(mk_types::state::TilePlacement {
             tile_id: *tile_id,
             center_coord: *center,
             revealed: true,
+            rotation: 0,
         });
     }
 
@@ -440,11 +443,12 @@ fn explore_from_adjacent_tile_edge() {
     ];
     for (tile_id, center) in &tiles_to_place {
         let tile_hexes = mk_data::tiles::get_tile_hexes(*tile_id).unwrap();
-        crate::movement::place_tile_on_map(&mut state.map, *tile_id, *center, tile_hexes);
+        crate::movement::place_tile_on_map(&mut state.map, *tile_id, *center, tile_hexes, 0);
         state.map.tiles.push(mk_types::state::TilePlacement {
             tile_id: *tile_id,
             center_coord: *center,
             revealed: true,
+            rotation: 0,
         });
     }
 
@@ -538,11 +542,12 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
     //    coastline ban), Open maps allow Core tiles on outer columns as long as
     //    they border >= 2 tiles and stay within the 5-column width bound.
     let tile_hexes_a = mk_data::tiles::get_tile_hexes(extra_tile_a).unwrap();
-    crate::movement::place_tile_on_map(&mut state.map, extra_tile_a, HexCoord::new(4, -5), tile_hexes_a);
+    crate::movement::place_tile_on_map(&mut state.map, extra_tile_a, HexCoord::new(4, -5), tile_hexes_a, 0);
     state.map.tiles.push(mk_types::state::TilePlacement {
         tile_id: extra_tile_a,
         center_coord: HexCoord::new(4, -5),
         revealed: true,
+        rotation: 0,
     });
     if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(4, -5).key()) {
         slot.filled = true;
@@ -563,11 +568,12 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
     );
 
     let tile_hexes_b = mk_data::tiles::get_tile_hexes(extra_tile_b).unwrap();
-    crate::movement::place_tile_on_map(&mut state.map, extra_tile_b, HexCoord::new(5, -1), tile_hexes_b);
+    crate::movement::place_tile_on_map(&mut state.map, extra_tile_b, HexCoord::new(5, -1), tile_hexes_b, 0);
     state.map.tiles.push(mk_types::state::TilePlacement {
         tile_id: extra_tile_b,
         center_coord: HexCoord::new(5, -1),
         revealed: true,
+        rotation: 0,
     });
     if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(5, -1).key()) {
         slot.filled = true;
@@ -628,11 +634,12 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
     // AND countryside adjacency ((2,-6) borders (1,-3) and (4,-5)), ensuring rejection
     // genuinely exercises the Open5 column-width bound.
     let tile_hexes_c = mk_data::tiles::get_tile_hexes(extra_tile_c).unwrap();
-    crate::movement::place_tile_on_map(&mut state.map, extra_tile_c, HexCoord::new(2, -6), tile_hexes_c);
+    crate::movement::place_tile_on_map(&mut state.map, extra_tile_c, HexCoord::new(2, -6), tile_hexes_c, 0);
     state.map.tiles.push(mk_types::state::TilePlacement {
         tile_id: extra_tile_c,
         center_coord: HexCoord::new(2, -6),
         revealed: true,
+        rotation: 0,
     });
     if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(2, -6).key()) {
         slot.filled = true;

@@ -315,6 +315,9 @@ pub struct ClientTilePlacement {
     pub revealed: bool,
     /// Only present when `revealed` is true.
     pub tile_id: Option<TileId>,
+    /// Clockwise 60° rotation steps (`0..=5`). Redacted to `0` when unrevealed.
+    #[serde(default)]
+    pub rotation: u8,
 }
 
 // =============================================================================
@@ -438,4 +441,35 @@ pub struct ClientDummyPlayer {
     pub deck_count: usize,
     pub discard_count: usize,
     pub tactic_id: Option<TacticId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn client_tile_placement_rotation_serde_default_and_roundtrip() {
+        let legacy_json = json!({
+            "centerCoord": { "q": 0, "r": 0 },
+            "revealed": true,
+            "tileId": "starting_a"
+        });
+        let legacy: ClientTilePlacement = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(legacy.rotation, 0);
+
+        for r in 1..=5u8 {
+            let placement = ClientTilePlacement {
+                center_coord: HexCoord::new(3, -2),
+                revealed: true,
+                tile_id: Some(TileId::Countryside2),
+                rotation: r,
+            };
+            let serialized = serde_json::to_value(&placement).unwrap();
+            let restored: ClientTilePlacement = serde_json::from_value(serialized).unwrap();
+            assert_eq!(restored.rotation, r);
+            assert_eq!(restored.tile_id, Some(TileId::Countryside2));
+            assert_eq!(restored.center_coord, HexCoord::new(3, -2));
+        }
+    }
 }

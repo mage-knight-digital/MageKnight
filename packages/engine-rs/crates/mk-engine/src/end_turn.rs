@@ -4825,6 +4825,7 @@ mod tests {
             tile_id: TileId::Core1,
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
+            rotation: 0,
         });
 
         // Set up deterministic decks
@@ -4890,6 +4891,7 @@ mod tests {
             tile_id: TileId::Core2,
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
+            rotation: 0,
         });
 
         state.decks.unit_deck = vec![
@@ -5186,6 +5188,7 @@ mod tests {
             tile_id: TileId::Core3,
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
+            rotation: 0,
         });
         assert!(has_core_tile_revealed(&state));
     }
@@ -5197,6 +5200,7 @@ mod tests {
             tile_id: TileId::Core3,
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: false,
+            rotation: 0,
         });
         assert!(!has_core_tile_revealed(&state));
     }

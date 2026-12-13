@@ -68,6 +68,20 @@ impl HexCoord {
     }
 }
 
+/// Rotate a local hex offset clockwise by `rotation` 60° steps (`rotation % 6`),
+/// matching `HexDirection::ALL` (`[NE, E, SE, SW, W, NW]`) and PixiJS y-down coordinates.
+pub const fn rotate_hex_offset(offset: HexCoord, rotation: u8) -> HexCoord {
+    match rotation % 6 {
+        0 => offset,
+        1 => HexCoord::new(-offset.r, offset.q + offset.r),
+        2 => HexCoord::new(-offset.q - offset.r, offset.q),
+        3 => HexCoord::new(-offset.q, -offset.r),
+        4 => HexCoord::new(offset.r, -offset.q - offset.r),
+        5 => HexCoord::new(offset.q + offset.r, -offset.q),
+        _ => unreachable!(),
+    }
+}
+
 impl std::fmt::Display for HexCoord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "({},{})", self.q, self.r)
@@ -234,6 +248,30 @@ mod tests {
                 ordered[i],
                 ordered[(i + 1) % ordered.len()]
             );
+        }
+    }
+
+    #[test]
+    fn rotate_hex_offset_preserves_origin_and_steps_clockwise() {
+        let origin = HexCoord::new(0, 0);
+        for r in 0..12 {
+            assert_eq!(rotate_hex_offset(origin, r), origin);
+        }
+
+        // TILE_HEX_OFFSETS[1..=6] matches HexDirection::ALL clockwise ring [NE, E, SE, SW, W, NW]
+        for (start_idx, &start_offset) in TILE_HEX_OFFSETS[1..].iter().enumerate() {
+            let (dq, dr) = HexDirection::ALL[start_idx].offset();
+            assert_eq!(start_offset, HexCoord::new(dq, dr));
+
+            for step in 0..=5u8 {
+                let expected_idx = (start_idx + step as usize) % 6;
+                let (eq, er) = HexDirection::ALL[expected_idx].offset();
+                let expected = HexCoord::new(eq, er);
+                assert_eq!(rotate_hex_offset(start_offset, step), expected);
+                // Normalization for rotation >= 6
+                assert_eq!(rotate_hex_offset(start_offset, step + 6), expected);
+                assert_eq!(rotate_hex_offset(start_offset, step + 12), expected);
+            }
         }
     }
 }
