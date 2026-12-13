@@ -397,6 +397,7 @@ describe("day / night sequence setup", () => {
       click("Custom");
 
       expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(3);
+      expect(dom.query(".setup-day-night__preview")?.getAttribute("role")).toBe("img");
       expect(dom.query(".setup-day-night__preview")?.getAttribute("aria-label")).toBe(
         "Round preview: Day, Day, Night, Day, Day, Night"
       );
@@ -463,6 +464,32 @@ describe("day / night sequence setup", () => {
           dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT },
         },
       ]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("preserves an edited custom pattern when switching modes and returning from the Party step", () => {
+    const dom = mountInDom(<SetupScreen scenarioFilter={SETUP_FILTER_SOLO} onComplete={() => {}} />);
+    const { click } = setupControls(dom);
+    try {
+      click("Solo Conquest");
+      click("Custom");
+      // Edit default [day, day, night] -> [night, day].
+      click("Pattern slot 1: Day");
+      click("Remove pattern slot");
+      expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(2);
+
+      // Switch away to Standard, visit Party step (unmounting AdventureStep), then return.
+      click("Standard");
+      click("Take your seats");
+      click("IAdventure");
+      click("Custom");
+
+      expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(2);
+      expect(dom.query(".setup-day-night__preview")?.getAttribute("aria-label")).toBe(
+        "Round preview: Night, Day, Night, Day, Night, Day"
+      );
     } finally {
       dom.unmount();
     }

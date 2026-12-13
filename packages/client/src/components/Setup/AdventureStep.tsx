@@ -7,7 +7,6 @@
  * are one logical moment that flows into taking seats.
  */
 
-import { useState } from "react";
 import type {
   DayNightMode,
   DayNightSequenceConfig,
@@ -30,7 +29,7 @@ import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
 import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
-const DEFAULT_CUSTOM_PATTERN: readonly TimeOfDay[] = [
+export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
@@ -57,6 +56,7 @@ interface AdventureStepProps {
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly onToggleExpansion?: (expansionId: ExpansionId) => void;
   readonly dayNightSequence?: DayNightSequenceConfig;
+  readonly savedCustomPattern?: readonly TimeOfDay[];
   readonly onDayNightSequenceChange?: (sequence: DayNightSequenceConfig) => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
@@ -75,17 +75,12 @@ export function AdventureStep({
   enabledExpansions,
   onToggleExpansion,
   dayNightSequence,
+  savedCustomPattern = DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   onDayNightSequenceChange,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
 }: AdventureStepProps) {
-  const [savedCustomPattern, setSavedCustomPattern] = useState<readonly TimeOfDay[]>(() =>
-    dayNightSequence?.mode === DAY_NIGHT_MODE_CUSTOM && dayNightSequence.pattern.length > 0
-      ? dayNightSequence.pattern
-      : DEFAULT_CUSTOM_PATTERN
-  );
-
   const handleSelectDayNightMode = (mode: DayNightMode) => {
     if (!onDayNightSequenceChange) return;
     if (mode === DAY_NIGHT_MODE_CUSTOM) {
@@ -100,7 +95,6 @@ export function AdventureStep({
   };
 
   const updateCustomPattern = (nextPattern: readonly TimeOfDay[]) => {
-    setSavedCustomPattern(nextPattern);
     onDayNightSequenceChange?.({ mode: DAY_NIGHT_MODE_CUSTOM, pattern: nextPattern });
   };
 
@@ -307,6 +301,7 @@ export function AdventureStep({
 
                 <div
                   className="setup-day-night__preview"
+                  role="img"
                   aria-label={`Round preview: ${customPreviewRounds
                     .map((time) => (time === TIME_OF_DAY_NIGHT ? "Night" : "Day"))
                     .join(", ")}`}

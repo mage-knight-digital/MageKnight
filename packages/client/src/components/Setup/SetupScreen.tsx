@@ -18,9 +18,11 @@ import type {
   ExpansionId,
   GameConfig,
   HeroId,
+  TimeOfDay,
 } from "@mage-knight/shared";
 import {
   ALL_EXPANSIONS,
+  DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -48,7 +50,7 @@ import {
   type SetupSpineStep,
   type SetupStepKey,
 } from "./SetupSpine";
-import { AdventureStep } from "./AdventureStep";
+import { AdventureStep, DEFAULT_CUSTOM_DAY_NIGHT_PATTERN } from "./AdventureStep";
 import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
 import { SCENARIO_MAPS, type ScenarioMapTile } from "../../rust/generated/scenarioMaps";
@@ -435,6 +437,9 @@ export function SetupScreen({
   const [dayNightSequence, setDayNightSequence] = useState<DayNightSequenceConfig>({
     mode: DAY_NIGHT_MODE_STANDARD,
   });
+  const [savedCustomPattern, setSavedCustomPattern] = useState<readonly TimeOfDay[]>(
+    DEFAULT_CUSTOM_DAY_NIGHT_PATTERN
+  );
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -594,6 +599,13 @@ export function SetupScreen({
     [enabledExpansions, selectedHeroes]
   );
 
+  const handleDayNightSequenceChange = useCallback((next: DayNightSequenceConfig) => {
+    setDayNightSequence(next);
+    if (next.mode === DAY_NIGHT_MODE_CUSTOM && next.pattern.length > 0) {
+      setSavedCustomPattern(next.pattern);
+    }
+  }, []);
+
   const handleLaunch = useCallback(() => {
     if (!allSelected || !launchConfig || !onComplete) return;
     const config = createGameConfigForSetup(
@@ -640,7 +652,10 @@ export function SetupScreen({
           enabledExpansions={!isOnlineCreate ? enabledExpansions : undefined}
           onToggleExpansion={!isOnlineCreate ? toggleExpansion : undefined}
           dayNightSequence={allowsDayNightSequence ? dayNightSequence : undefined}
-          onDayNightSequenceChange={allowsDayNightSequence ? setDayNightSequence : undefined}
+          savedCustomPattern={savedCustomPattern}
+          onDayNightSequenceChange={
+            allowsDayNightSequence ? handleDayNightSequenceChange : undefined
+          }
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}

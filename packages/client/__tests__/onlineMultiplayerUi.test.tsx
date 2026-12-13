@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_STANDARD,
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
@@ -902,5 +903,46 @@ describe("online setup & lobby UI rendering", () => {
       />
     );
     expect(customHtml).toContain("Custom (Day, Day, Night)");
+  });
+
+  it("displays non-standard dayNightSequence summary in JoinGame Stage 2 and omits it for standard", () => {
+    const baseLobby: LobbyState = {
+      gameId: "DAY456",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const renderJoin = (lobby: LobbyState) =>
+      renderToStaticMarkup(
+        <JoinGame
+          serverUrl="ws://localhost:3030/ws"
+          initialLobby={lobby}
+          onJoined={() => {}}
+          onBackToMenu={() => {}}
+        />
+      );
+
+    expect(renderJoin(baseLobby)).not.toContain("Cycle:");
+    expect(
+      renderJoin({ ...baseLobby, dayNightSequence: { mode: DAY_NIGHT_MODE_STANDARD } })
+    ).not.toContain("Cycle:");
+
+    expect(
+      renderJoin({ ...baseLobby, dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT } })
+    ).toContain("Cycle: All Night");
+
+    expect(
+      renderJoin({
+        ...baseLobby,
+        dayNightSequence: {
+          mode: DAY_NIGHT_MODE_CUSTOM,
+          pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+        },
+      })
+    ).toContain("Cycle: Custom (Day, Day, Night)");
   });
 });

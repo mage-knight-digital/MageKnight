@@ -6,7 +6,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
-import { getAvailableHeroes } from "@mage-knight/shared";
+import {
+  DAY_NIGHT_MODE_STANDARD,
+  formatDayNightSequenceSummary,
+  getAvailableHeroes,
+} from "@mage-knight/shared";
 import type { LobbyState, OnlineSessionParams } from "../../rust";
 import {
   ERR_HERO_ALREADY_TAKEN,
@@ -322,6 +326,11 @@ export function JoinGame({
   }
 
   // Stage 2: Pick an available hero from the room's remaining options
+  const dayNightSummary =
+    lobby.dayNightSequence && lobby.dayNightSequence.mode !== DAY_NIGHT_MODE_STANDARD
+      ? formatDayNightSequenceSummary(lobby.dayNightSequence)
+      : null;
+
   return (
     <div className="setup-screen">
       <header className="setup-spine">
@@ -336,6 +345,11 @@ export function JoinGame({
           <span className="setup-spine__context-value">
             {getScenarioDisplayTitle(lobby.scenarioId)}
           </span>
+          {dayNightSummary && (
+            <span className="setup-spine__context-value" title={`Cycle: ${dayNightSummary}`}>
+              Cycle: {dayNightSummary}
+            </span>
+          )}
           <button
             type="button"
             className="setup-button setup-button--ghost"
