@@ -1746,6 +1746,23 @@ impl KeyEncoder {
         }
     }
 
+    fn write_faction_token_piles(&mut self, piles: &mk_types::state::FactionTokenPiles) {
+        let mk_types::state::FactionTokenPiles {
+            elementalist_draw,
+            elementalist_discard,
+            dark_crusaders_draw,
+            dark_crusaders_discard,
+        } = piles;
+        for list in [
+            elementalist_draw,
+            elementalist_discard,
+            dark_crusaders_draw,
+            dark_crusaders_discard,
+        ] {
+            self.write_slice(list, |e, id| e.write_str(id.as_str()));
+        }
+    }
+
     fn write_game_decks(&mut self, decks: &mk_types::state::GameDecks) {
         let mk_types::state::GameDecks {
             spell_deck,
@@ -1940,6 +1957,7 @@ fn build_combat_transposition_key(
         offers,
         enemy_tokens,
         ruins_tokens: _,
+        faction_tokens: faction_token_piles,
         decks,
         active_modifiers,
         rng,
@@ -1975,6 +1993,8 @@ fn build_combat_transposition_key(
         remaining_hero_skills,
         master_of_chaos_state,
         kept_enemy_tokens,
+        faction_tokens,
+        used_faction_tokens_this_turn,
         crystals,
         spent_crystals_this_turn,
         selected_tactic,
@@ -2170,6 +2190,23 @@ fn build_combat_transposition_key(
     );
 
     enc.write_crystals(*crystals);
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *faction_tokens == rp.faction_tokens),
+        |e| {
+            let mut sorted_tokens: Vec<_> = faction_tokens.iter().collect();
+            sorted_tokens.sort_by(|a, b| {
+                a.token_id
+                    .cmp(&b.token_id)
+                    .then(a.acquired_this_turn.cmp(&b.acquired_this_turn))
+            });
+            e.write_slice(&sorted_tokens, |e, t| {
+                e.write_str(t.token_id.as_str());
+                e.write_bool(t.acquired_this_turn);
+            });
+        },
+    );
+    let sorted_used_faction_tokens = sorted_clone(used_faction_tokens_this_turn);
+    enc.write_slice(&sorted_used_faction_tokens, |e, id| e.write_str(id.as_str()));
     enc.write_crystals(*spent_crystals_this_turn);
     enc.write_if_changed(
         root_player.is_some_and(|rp| *selected_tactic == rp.selected_tactic),
@@ -2512,6 +2549,12 @@ fn build_combat_transposition_key(
     enc.write_if_changed(root.is_some_and(|r| *enemy_tokens == r.enemy_tokens), |e| {
         e.write_enemy_token_piles(enemy_tokens);
     });
+    enc.write_if_changed(
+        root.is_some_and(|r| *faction_token_piles == r.faction_tokens),
+        |e| {
+            e.write_faction_token_piles(faction_token_piles);
+        },
+    );
     enc.write_if_changed(root.is_some_and(|r| *decks == r.decks), |e| {
         e.write_game_decks(decks);
     });
@@ -5997,5 +6040,145 @@ mod tests {
         );
         assert!(!resist_end.players[0].units[0].wounded);
         assert_eq!(resist_res.wounds_taken, 0);
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_faction_tokens_and_used_cooldowns() {
+        use mk_data::faction_tokens::{FIRE_GEM, ICE_SHARD};
+        use mk_types::ids::FactionTokenId;
+        use mk_types::state::OwnedFactionToken;
+
+        let base = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        let fire_gem = FactionTokenId::from(FIRE_GEM);
+        let ice_shard = FactionTokenId::from(ICE_SHARD);
+
+        let mut with_usable = base.clone();
+        with_usable.players[0].faction_tokens.push(OwnedFactionToken {
+            token_id: fire_gem.clone(),
+            acquired_this_turn: false,
+        });
+
+        let mut with_acquired = base.clone();
+        with_acquired.players[0].faction_tokens.push(OwnedFactionToken {
+            token_id: fire_gem.clone(),
+            acquired_this_turn: true,
+        });
+
+        let mut with_other_token = base.clone();
+        with_other_token.players[0].faction_tokens.push(OwnedFactionToken {
+            token_id: ice_shard.clone(),
+            acquired_this_turn: false,
+        });
+
+        let mut with_used_cooldown = base.clone();
+        with_used_cooldown
+            .players[0]
+            .used_faction_tokens_this_turn
+            .push(fire_gem.clone());
+
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_usable),
+            "faction_tokens must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&with_usable),
+            combat_transposition_key(&with_acquired),
+            "acquired_this_turn must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&with_usable),
+            combat_transposition_key(&with_other_token),
+            "distinct faction token_id must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_used_cooldown),
+            "used_faction_tokens_this_turn must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&base, &base),
+            combat_transposition_key_with_root(&with_usable, &base),
+            "with_root must distinguish changed faction_tokens from root"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&base, &base),
+            combat_transposition_key_with_root(&with_used_cooldown, &base),
+            "with_root must distinguish used_faction_tokens_this_turn"
+        );
+
+        let mut order_ab = base.clone();
+        order_ab.players[0].faction_tokens = vec![
+            OwnedFactionToken {
+                token_id: fire_gem.clone(),
+                acquired_this_turn: false,
+            },
+            OwnedFactionToken {
+                token_id: ice_shard.clone(),
+                acquired_this_turn: true,
+            },
+        ];
+        let mut order_ba = base.clone();
+        order_ba.players[0].faction_tokens = vec![
+            OwnedFactionToken {
+                token_id: ice_shard,
+                acquired_this_turn: true,
+            },
+            OwnedFactionToken {
+                token_id: fire_gem,
+                acquired_this_turn: false,
+            },
+        ];
+        assert_eq!(
+            combat_transposition_key(&order_ab),
+            combat_transposition_key(&order_ba),
+            "transposition key must be permutation-invariant over faction_tokens order"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_shared_faction_pile_orders() {
+        use mk_data::faction_tokens::{FIRE_GEM, ICE_SHARD, VAMPIRIC_CHALICE, VIAL_OF_TOXIN};
+        use mk_types::ids::FactionTokenId;
+
+        let fire_gem = FactionTokenId::from(FIRE_GEM);
+        let ice_shard = FactionTokenId::from(ICE_SHARD);
+        let chalice = FactionTokenId::from(VAMPIRIC_CHALICE);
+        let vial = FactionTokenId::from(VIAL_OF_TOXIN);
+
+        let mut root = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        root.faction_tokens.elementalist_draw = vec![fire_gem.clone()];
+        root.faction_tokens.dark_crusaders_discard = vec![chalice.clone()];
+
+        let mut order_ab = root.clone();
+        order_ab.faction_tokens.elementalist_draw = vec![fire_gem.clone(), ice_shard.clone()];
+        order_ab.faction_tokens.dark_crusaders_discard = vec![chalice.clone(), vial.clone()];
+
+        let mut order_ba = order_ab.clone();
+        order_ba.faction_tokens.elementalist_draw = vec![ice_shard, fire_gem];
+
+        let mut discard_ba = order_ab.clone();
+        discard_ba.faction_tokens.dark_crusaders_discard = vec![vial, chalice];
+
+        assert_ne!(
+            combat_transposition_key(&order_ab),
+            combat_transposition_key(&order_ba),
+            "Elementalist draw pile order must produce distinct standalone transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&order_ab),
+            combat_transposition_key(&discard_ba),
+            "Dark Crusaders discard pile order must produce distinct standalone transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&order_ab, &root),
+            combat_transposition_key_with_root(&order_ba, &root),
+            "with_root must distinguish changed shared draw pile orders relative to a third root"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&order_ab, &root),
+            combat_transposition_key_with_root(&discard_ba, &root),
+            "with_root must distinguish changed shared discard pile orders relative to a third root"
+        );
     }
 }

@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use crate::action_result::ApplyError;
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::enemy_id_from_token;
+use mk_data::pile_helpers::TokenPileStore;
 use mk_types::enums::*;
+use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
 use mk_types::ids::*;
 use mk_types::state::*;
@@ -265,6 +267,8 @@ pub(crate) struct DefeatSettlement {
     pub non_summoned_count: u32,
     /// For each newly defeated enemy settled, whether it was summoned.
     pub defeated_summoned_flags: Vec<bool>,
+    /// Number of faction tokens drawn from defeating non-summoned faction enemies.
+    pub faction_tokens_drawn: u32,
 }
 
 /// Whether `enemy` counts as a city garrison defender that yields a shield token on defeat.
@@ -343,6 +347,7 @@ pub(crate) fn settle_defeated_enemies(
     let mut non_summoned_count = 0u32;
     let mut defeated_summoned_flags = Vec::with_capacity(enemy_indices.len());
     let mut defeated_token_ids = Vec::with_capacity(enemy_indices.len());
+    let mut defeated_factions = Vec::with_capacity(enemy_indices.len());
 
     for &idx in enemy_indices {
         let enemy = &mut combat.enemies[idx];
@@ -361,6 +366,9 @@ pub(crate) fn settle_defeated_enemies(
                 base_fame += def.fame;
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
+                if let Some(faction) = def.faction {
+                    defeated_factions.push(faction);
+                }
             }
         }
         defeated_summoned_flags.push(is_summoned);
@@ -397,11 +405,47 @@ pub(crate) fn settle_defeated_enemies(
         player.reputation = (player.reputation as i32 + rep_delta).clamp(-7, 7) as i8;
     }
 
+    let mut faction_tokens_drawn = 0u32;
+    if crate::setup::are_faction_tokens_enabled(&state.scenario_config) {
+        let player_id = state.players[player_idx].id.clone();
+        for faction in defeated_factions {
+            if let Some(token_id) =
+                state.faction_tokens.draw_token(faction, &mut state.rng)
+            {
+                state.players[player_idx]
+                    .faction_tokens
+                    .push(OwnedFactionToken {
+                        token_id: token_id.clone(),
+                        acquired_this_turn: true,
+                    });
+                state.event_buffer.push(GameEvent::FactionTokenDrawn {
+                    player_id: player_id.clone(),
+                    token_id,
+                    faction,
+                });
+                faction_tokens_drawn += 1;
+            }
+        }
+    }
+
     Ok(DefeatSettlement {
         total_fame_gained,
         non_summoned_count,
         defeated_summoned_flags,
+        faction_tokens_drawn,
     })
+}
+
+/// Set an undo checkpoint when combat enemy settlement drew one or more hidden faction tokens.
+pub(crate) fn maybe_checkpoint_faction_draw(
+    undo_stack: Option<&mut crate::undo::UndoStack>,
+    faction_tokens_drawn: u32,
+) {
+    if faction_tokens_drawn > 0 {
+        if let Some(undo) = undo_stack {
+            undo.set_checkpoint();
+        }
+    }
 }
 
 /// Count bonus fame from `FamePerEnemyDefeated` modifiers for defeated enemies.

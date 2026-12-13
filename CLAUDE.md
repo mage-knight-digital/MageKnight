@@ -264,6 +264,11 @@ Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid hea
 - City-color commerce: Blue (spells), Green (AA from offer or deck), Red (artifact blind draw), White (elite unit + all types)
 - Scenario rule flags (`ScenarioConfig`): `mines_require_liberation` (Mine guardians, Night+Units `EnterSite` liberation, +1/+2 Rep, Day/Night remote crystal grants, `Core1` exclusion), `cities_friendly_no_leader` (cities start conquered with no owner, 1 shield per player, +1 hand limit instead of +2 leader bonus), `fixed_city_tiles` (ordered city tiles instead of random shuffle), and `ScenarioEndTrigger::TilesRevealedAndMinesLiberated` (`N + 1` final turns once tile decks are empty and all mines conquered)
 
+### Faction Tokens (Shades of Tezla)
+- Gated by `setup::are_faction_tokens_enabled(&scenario_config)` (`enabled_expansions.contains(&ExpansionId::ShadesOfTezla)`): non-Shades of Tezla games leave `GameState::faction_tokens` (`FactionTokenPiles`) empty with zero setup RNG perturbation and award no tokens even if faction-tagged enemies are defeated.
+- Ownership uses `PlayerState::faction_tokens: Vec<OwnedFactionToken>` (`{ token_id, acquired_this_turn }`) + `used_faction_tokens_this_turn: Vec<FactionTokenId>`; `acquired_this_turn` is tracked per copy so acquiring a duplicate mid-turn leaves an older copy usable while locking the newly drawn copy until `reset_player_turn_inner()` clears both `acquired_this_turn` and `used_faction_tokens_this_turn`.
+- Defeating a non-summoned faction enemy in `combat::settle_defeated_enemies()` draws 1 token, pushes `GameEvent::FactionTokenDrawn`, and triggers `undo_stack.set_checkpoint()` in callers (`faction_tokens_drawn > 0`); `DiscardFactionTokenForBonus` stays reversible via `Undo` and does not satisfy `EndTurn` minimum-turn flags.
+
 ### Dummy Player (Solo Mode)
 In turn_order but NOT in `state.players`. Auto-executes turns.
 
@@ -350,6 +355,7 @@ When in doubt, fix the code to satisfy the linter rather than silencing the warn
 | Spell definitions | `engine-rs/crates/mk-data/src/spells.rs` |
 | Skill definitions | `engine-rs/crates/mk-data/src/skills/` |
 | Enemy definitions | `engine-rs/crates/mk-data/src/enemies.rs` |
+| Faction token definitions & piles | `engine-rs/crates/mk-data/src/faction_tokens.rs` |
 | Unit definitions | `engine-rs/crates/mk-data/src/units.rs` |
 | Site properties | `engine-rs/crates/mk-data/src/site_properties.rs` |
 | Tile layouts | `engine-rs/crates/mk-data/src/tiles.rs` |

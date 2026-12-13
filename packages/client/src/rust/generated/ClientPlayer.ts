@@ -2,6 +2,7 @@
 import type { BannerAttachment } from "./BannerAttachment";
 import type { CardId } from "./CardId";
 import type { ClientCombatAccumulator } from "./ClientCombatAccumulator";
+import type { ClientFactionToken } from "./ClientFactionToken";
 import type { ClientManaToken } from "./ClientManaToken";
 import type { ClientPendingInfo } from "./ClientPendingInfo";
 import type { ClientPlayerUnit } from "./ClientPlayerUnit";
@@ -25,4 +26,4 @@ hand: Array<CardId>,
 /**
  * Always set — card count (use this for other players).
  */
-handCount: number, deckCount: number, discardCount: number, playArea: Array<CardId>, units: Array<ClientPlayerUnit>, attachedBanners: Array<BannerAttachment>, skills: Array<SkillId>, crystals: Crystals, manaTokens: Array<ClientManaToken>, keptEnemyTokens: Array<KeptEnemyToken>, movePoints: number, influencePoints: number, healingPoints: number, combatAccumulator: ClientCombatAccumulator, selectedTactic: TacticId | null, tacticFlipped: boolean, stolenManaDie: ClientStolenDie | null, hasMovedThisTurn: boolean, hasTakenActionThisTurn: boolean, hasCombattedThisTurn: boolean, usedManaFromSource: boolean, playedCardFromHandThisTurn: boolean, isResting: boolean, knockedOut: boolean, isInteracting: boolean, reputationBonusAppliedThisTurn: boolean, roundOrderTokenFlipped: boolean, pending: ClientPendingInfo | null, };
+handCount: number, deckCount: number, discardCount: number, playArea: Array<CardId>, units: Array<ClientPlayerUnit>, attachedBanners: Array<BannerAttachment>, skills: Array<SkillId>, crystals: Crystals, manaTokens: Array<ClientManaToken>, keptEnemyTokens: Array<KeptEnemyToken>, factionTokens: Array<ClientFactionToken>, movePoints: number, influencePoints: number, healingPoints: number, combatAccumulator: ClientCombatAccumulator, selectedTactic: TacticId | null, tacticFlipped: boolean, stolenManaDie: ClientStolenDie | null, hasMovedThisTurn: boolean, hasTakenActionThisTurn: boolean, hasCombattedThisTurn: boolean, usedManaFromSource: boolean, playedCardFromHandThisTurn: boolean, isResting: boolean, knockedOut: boolean, isInteracting: boolean, reputationBonusAppliedThisTurn: boolean, roundOrderTokenFlipped: boolean, pending: ClientPendingInfo | null, };

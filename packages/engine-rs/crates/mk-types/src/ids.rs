@@ -138,3 +138,8 @@ define_id!(
     /// Modifier instance identifier.
     ModifierId
 );
+
+define_id!(
+    /// Faction token identifier (Shades of Tezla).
+    FactionTokenId
+);

@@ -132,6 +132,8 @@ pub struct ClientPlayer {
     pub crystals: Crystals,
     pub mana_tokens: Vec<ClientManaToken>,
     pub kept_enemy_tokens: Vec<KeptEnemyToken>,
+    #[serde(default)]
+    pub faction_tokens: Vec<ClientFactionToken>,
 
     // Turn tracking
     pub move_points: u32,
@@ -170,6 +172,15 @@ pub struct ClientPlayer {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClientManaToken {
     pub color: ManaColor,
+}
+
+/// Face-up faction token in a player's play area.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientFactionToken {
+    pub token_id: FactionTokenId,
+    pub acquired_this_turn: bool,
 }
 
 /// Filtered combat accumulator — only surface-level totals.

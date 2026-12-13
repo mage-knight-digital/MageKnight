@@ -671,12 +671,12 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertIn("exp_avg", policy._optimizer.state[param])
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "current_v4.pt"
+            path = Path(tmpdir) / "current_v5.pt"
             policy.save_checkpoint(path, metadata={"episode": 12})
             payload = torch.load(path, map_location="cpu", weights_only=True)
             self.assertEqual(payload["vocabulary_version"], CHECKPOINT_VOCABULARY_VERSION)
             self.assertEqual(payload["encoding_version"], CHECKPOINT_ENCODING_VERSION)
-            self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 4)
+            self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 5)
 
             ReinforcePolicy.validate_checkpoint(path)
             loaded, meta = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
@@ -718,9 +718,9 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             policy.save_checkpoint(path)
             payload = torch.load(path, map_location="cpu", weights_only=True)
 
-            # Pre-#1253 vocabulary versions (unversioned, v1, v2, v3) fail with a clear message
+            # Pre-#526 vocabulary versions (unversioned, v1..v4) fail with a clear message
             # even when encoding_version is current.
-            for stale_vocab in (None, 1, 2, 3):
+            for stale_vocab in (None, 1, 2, 3, 4):
                 stale_path = Path(tmpdir) / f"vocab_{stale_vocab}.pt"
                 stale_payload = dict(payload)
                 if stale_vocab is None:
@@ -774,7 +774,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         import mk_python
 
         self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 4)
-        self.assertEqual(getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None), 4)
+        self.assertEqual(getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None), 5)
 
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -783,9 +783,9 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
             # Test encoding version guard independently (vocabulary version is current).
             for stale_ext in (
-                SimpleNamespace(FEATURE_VOCABULARY_VERSION=4),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=2, FEATURE_VOCABULARY_VERSION=4),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=3, FEATURE_VOCABULARY_VERSION=4),
+                SimpleNamespace(FEATURE_VOCABULARY_VERSION=5),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=2, FEATURE_VOCABULARY_VERSION=5),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=3, FEATURE_VOCABULARY_VERSION=5),
             ):
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
                     with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
@@ -799,6 +799,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             for stale_ext in (
                 SimpleNamespace(FEATURE_ENCODING_VERSION=4),
                 SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=3),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=4),
             ):
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
                     with self.assertRaisesRegex(ValueError, "FEATURE_VOCABULARY_VERSION"):
@@ -821,12 +822,12 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            current_ckpt = root / "current_v4.pt"
+            current_ckpt = root / "current_v5.pt"
             policy.save_checkpoint(current_ckpt, metadata={"episode": 5})
 
-            # Supported evaluation policy loads a current v4 checkpoint cleanly.
-            eval_policy = CheckpointEvaluationPolicy(current_ckpt, name="v4-check", device="cpu")
-            self.assertEqual(eval_policy.metadata["policy_id"], "v4-check")
+            # Supported evaluation policy loads a current v5 checkpoint cleanly.
+            eval_policy = CheckpointEvaluationPolicy(current_ckpt, name="v5-check", device="cpu")
+            self.assertEqual(eval_policy.metadata["policy_id"], "v5-check")
 
             # Supported train_rl --resume loads saved weights and episode offset cleanly.
             with patch("mage_knight_sdk.cli.train_rl._train_ppo_native", return_value=0) as mock_train:
@@ -857,10 +858,10 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                         name,
                     )
 
-            # Build an incompatible pre-#1253 v3 checkpoint.
+            # Build an incompatible pre-#526 v4 checkpoint.
             payload = torch.load(current_ckpt, map_location="cpu", weights_only=True)
-            payload["vocabulary_version"] = 3
-            stale_ckpt = root / "stale_v3.pt"
+            payload["vocabulary_version"] = 4
+            stale_ckpt = root / "stale_v4.pt"
             torch.save(payload, stale_ckpt)
 
             # 1a. Direct train_rl --resume fails early with exit code 2 before creating run dir.
@@ -877,7 +878,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                     str(rejected_run_dir),
                 ])
             self.assertEqual(rc, 2)
-            self.assertIn("vocabulary_version=3", train_stderr.getvalue())
+            self.assertIn("vocabulary_version=4", train_stderr.getvalue())
             self.assertFalse(rejected_run_dir.exists())
 
             # 1b. Direct train_rl --resume with a missing checkpoint path fails early before creating run dir.
@@ -930,7 +931,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 2, msg=proc.stdout + proc.stderr)
-            self.assertIn("vocabulary_version=3", proc.stderr)
+            self.assertIn("vocabulary_version=4", proc.stderr)
             self.assertFalse((training_root / ".train.pid").exists())
             self.assertFalse((training_root / ".active_run").exists())
             self.assertFalse((training_root / "runs" / "legacy-run" / "train.log").exists())
@@ -963,7 +964,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             )
             self.assertEqual(override_proc.returncode, 2, msg=override_proc.stdout + override_proc.stderr)
             self.assertIn(str(stale_ckpt), override_proc.stderr)
-            self.assertIn("vocabulary_version=3", override_proc.stderr)
+            self.assertIn("vocabulary_version=4", override_proc.stderr)
             self.assertFalse((training_root / ".train.pid").exists())
             self.assertFalse((training_root / "runs" / "current-run" / "train.log").exists())
 
@@ -971,7 +972,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             stale_site = root / "stale_site"
             stale_site.mkdir()
             (stale_site / "mk_python.py").write_text(
-                "FEATURE_ENCODING_VERSION = 4\nFEATURE_VOCABULARY_VERSION = 3\n",
+                "FEATURE_ENCODING_VERSION = 4\nFEATURE_VOCABULARY_VERSION = 4\n",
                 encoding="utf-8",
             )
             stale_ext_env = {
@@ -1019,7 +1020,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             )
             self.assertEqual(venv_proc.returncode, 2, msg=venv_proc.stdout + venv_proc.stderr)
             self.assertTrue(venv_marker.exists(), "scripts/train did not prefer VIRTUAL_ENV/bin/python3")
-            self.assertIn("vocabulary_version=3", venv_proc.stderr)
+            self.assertIn("vocabulary_version=4", venv_proc.stderr)
 
             # 2d. Brand-new scripts/train start with no checkpoints/ dir completes an episode cleanly.
             import json
@@ -1135,7 +1136,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                     str(eval_out),
                 ])
             self.assertEqual(rc, 2)
-            self.assertIn("vocabulary_version=3", eval_stderr.getvalue())
+            self.assertIn("vocabulary_version=4", eval_stderr.getvalue())
             self.assertFalse(eval_out.exists())
 
             # 4. Fresh train_rl run rejects a stale mk_python extension before creating run dir.
@@ -1143,7 +1144,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
             fresh_run_dir = root / "fresh_stale_ext_dir"
             fresh_stderr = io.StringIO()
-            stale_ext = SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=3)
+            stale_ext = SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=4)
             with patch.dict(sys.modules, {"mk_python": stale_ext}), redirect_stderr(fresh_stderr):
                 rc = train_rl_main([
                     "--ppo",

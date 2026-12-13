@@ -713,6 +713,10 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::SubsetConfirm => "SubsetConfirm".to_string(),
         LegalAction::AnnounceEndOfRound => "AnnounceEndOfRound".to_string(),
         LegalAction::ForfeitTurn => "ForfeitTurn".to_string(),
+        LegalAction::UseFactionToken { .. } => "UseFactionToken".to_string(),
+        LegalAction::DiscardFactionTokenForBonus { .. } => {
+            "DiscardFactionTokenForBonus".to_string()
+        }
         LegalAction::Undo => "Undo".to_string(),
         LegalAction::BuyArtifact => "BuyArtifact".to_string(),
         LegalAction::BuyCityAdvancedAction { .. } => "BuyCityAdvancedAction".to_string(),
@@ -822,6 +826,10 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::SelectArtifact { card_id } => Some(format!("{card_id}")),
         LegalAction::AltarTribute { mana_sources } => {
             Some(format!("{} mana", mana_sources.len()))
+        }
+        LegalAction::UseFactionToken { token_id } => Some(token_id.to_string()),
+        LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
+            Some(format!("{token_id} ({bonus:?})"))
         }
         _ => None,
     }

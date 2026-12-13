@@ -252,6 +252,7 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
     ["effect_description", "effectDescription"],
   ],
   interactiveSkillReturned: [["player_id", "playerId"], ["skill_id", "skillId"]],
+  factionTokenDrawn: [["player_id", "playerId"], ["token_id", "tokenId"], ["faction"]],
   subsetSelectionStarted: [["player_id", "playerId"], ["kind"]],
   subsetSelectionConfirmed: [["player_id", "playerId"], ["kind"]],
   actionTaken: [["player_id", "playerId"], ["action_type", "actionType"], ["detail"]],

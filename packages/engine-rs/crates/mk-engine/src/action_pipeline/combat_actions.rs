@@ -2,7 +2,8 @@
 
 use mk_data::cards::{CARD_SHIELD_BASH, CARD_WOUND};
 use mk_data::enemies::{attack_count, get_enemy};
-use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
+use mk_data::enemy_piles::enemy_id_from_token;
+use mk_data::pile_helpers::TokenPileStore;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId};
@@ -41,6 +42,7 @@ pub(super) fn apply_declare_block(
     player_idx: usize,
     enemy_instance_id: &CombatInstanceId,
     attack_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
 
@@ -100,7 +102,7 @@ pub(super) fn apply_declare_block(
             enemy.is_blocked = enemy.attacks_blocked.iter().all(|&blocked| blocked);
         }
 
-        apply_burning_shield_on_block(state, player_idx, enemy_instance_id)?;
+        apply_burning_shield_on_block(state, player_idx, enemy_instance_id, undo_stack)?;
         let excess = block_result.effective_block.saturating_sub(attack.damage);
         apply_shield_bash_on_block(state, player_idx, enemy_instance_id, excess);
     }
@@ -144,6 +146,7 @@ pub(super) fn apply_burning_shield_on_block(
     state: &mut GameState,
     player_idx: usize,
     blocked_enemy_id: &CombatInstanceId,
+    undo_stack: &mut UndoStack,
 ) -> Result<(), ApplyError> {
     use mk_types::modifier::{BurningShieldMode, ModifierEffect};
 
@@ -216,7 +219,11 @@ pub(super) fn apply_burning_shield_on_block(
                 }
             };
             if let Some(enemy_idx) = destroy_idx {
-                crate::combat::settle_defeated_enemies(state, player_idx, &[enemy_idx])?;
+                let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &[enemy_idx])?;
+                crate::combat::maybe_checkpoint_faction_draw(
+                    Some(undo_stack),
+                    settlement.faction_tokens_drawn,
+                );
             }
         }
     }
@@ -332,6 +339,7 @@ fn apply_shield_bash_on_block(
 pub(super) fn apply_resolve_attack(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let combat = state
         .combat
@@ -381,6 +389,10 @@ pub(super) fn apply_resolve_attack(
         let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
         let settlement =
             crate::combat::settle_defeated_enemies(state, player_idx, &target_indices)?;
+        crate::combat::maybe_checkpoint_faction_draw(
+            Some(undo_stack),
+            settlement.faction_tokens_drawn,
+        );
         if in_ranged_siege && settlement.non_summoned_count > 0 {
             combat_mut(state, "ResolveAttack")?.ranged_siege_defeats +=
                 settlement.non_summoned_count;
@@ -517,7 +529,7 @@ pub(super) fn apply_spend_move_on_cumbersome(
 ///
 /// For enemies with per-attack Summon (like Dragon Summoner), each Summon attack
 /// triggers a separate draw.
-/// Returns `Ok(true)` iff at least one call to `draw_enemy_token` drew a token
+/// Returns `Ok(true)` iff at least one call to `TokenPileStore::draw_token` drew a token
 /// (revealing hidden information / potentially reshuffling the discard pile via RNG).
 pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError> {
     let combat = state
@@ -632,8 +644,9 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
         let mut any_summoned = false;
 
         for _ in 0..request.count {
-            let token =
-                draw_enemy_token(&mut state.enemy_tokens, request.color, &mut state.rng);
+            let token = state
+                .enemy_tokens
+                .draw_token(request.color, &mut state.rng);
 
             let token_id = match token {
                 Some(t) => {
@@ -860,7 +873,11 @@ pub(super) fn apply_end_combat_phase(
                 indices
             };
             if !defeat_indices.is_empty() {
-                crate::combat::settle_defeated_enemies(state, player_idx, &defeat_indices)?;
+                let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &defeat_indices)?;
+                crate::combat::maybe_checkpoint_faction_draw(
+                    Some(undo_stack),
+                    settlement.faction_tokens_drawn,
+                );
             }
 
             // Clear block accumulator
@@ -989,7 +1006,7 @@ pub(super) fn apply_end_combat_phase(
             }
 
             for (token_id, color) in &discarded_summons {
-                mk_data::enemy_piles::discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
+                state.enemy_tokens.discard_token(*color, token_id);
             }
 
             // Dueling: grant Attack 1 Physical at Block→Attack transition

@@ -200,6 +200,14 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             .map(|t| ClientManaToken { color: t.color })
             .collect(),
         kept_enemy_tokens: player.kept_enemy_tokens.to_vec(),
+        faction_tokens: player
+            .faction_tokens
+            .iter()
+            .map(|t| ClientFactionToken {
+                token_id: t.token_id.clone(),
+                acquired_this_turn: t.acquired_this_turn,
+            })
+            .collect(),
 
         move_points: player.move_points,
         influence_points: player.influence_points,

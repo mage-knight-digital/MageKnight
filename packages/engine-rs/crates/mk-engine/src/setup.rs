@@ -11,6 +11,7 @@ use mk_data::heroes::{
     STARTING_HAND_SIZE,
 };
 use mk_data::enemy_piles::create_enemy_token_piles;
+use mk_data::faction_tokens::create_faction_token_piles;
 use mk_data::offers::{create_aa_deck_and_offer, create_spell_deck_and_offer_excluding};
 use mk_data::tactics::DAY_TACTIC_IDS;
 use mk_data::unit_offers::create_unit_deck_and_offer;
@@ -145,6 +146,8 @@ fn create_player(
         master_of_chaos_state: None,
 
         kept_enemy_tokens: ArrayVec::new(),
+        faction_tokens: Vec::new(),
+        used_faction_tokens_this_turn: Vec::new(),
 
         crystals: Crystals::default(),
         spent_crystals_this_turn: Crystals::default(),
@@ -260,6 +263,19 @@ pub fn create_solo_game(seed: u32, hero: Hero) -> GameState {
     )
 }
 
+/// Whether Shades of Tezla faction tokens are active for `config`.
+pub fn are_faction_tokens_enabled(config: &ScenarioConfig) -> bool {
+    config.enabled_expansions.contains(&ExpansionId::ShadesOfTezla)
+}
+
+fn init_faction_tokens(config: &ScenarioConfig, rng: &mut RngState) -> FactionTokenPiles {
+    if are_faction_tokens_enabled(config) {
+        create_faction_token_piles(rng)
+    } else {
+        FactionTokenPiles::default()
+    }
+}
+
 /// Spell IDs the scenario removes from the Spell deck before shuffling.
 fn scenario_excluded_spells(config: &ScenarioConfig) -> &'static [&'static str] {
     if config.remove_competitive_spells {
@@ -368,6 +384,9 @@ pub fn create_solo_game_with_scenario(
     let player_id_owned = PlayerId::from(player_id);
     let dummy_id = PlayerId::from(dummy_player::DUMMY_PLAYER_ID);
 
+    let ruins_tokens = create_ruins_token_piles(&mut rng);
+    let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
+
     GameState {
         phase: GamePhase::Round,
         time_of_day: TimeOfDay::Day,
@@ -395,7 +414,8 @@ pub fn create_solo_game_with_scenario(
             ..GameOffers::default()
         },
         enemy_tokens,
-        ruins_tokens: create_ruins_token_piles(&mut rng),
+        ruins_tokens,
+        faction_tokens,
         decks: GameDecks {
             advanced_action_deck: aa_deck,
             spell_deck,
@@ -543,6 +563,9 @@ pub fn create_multiplayer_game(
     let tactics_selection_order: Vec<PlayerId> = player_ids.iter().rev().cloned().collect();
     let current_tactic_selector = tactics_selection_order.first().cloned();
 
+    let ruins_tokens = create_ruins_token_piles(&mut rng);
+    let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
+
     GameState {
         phase: GamePhase::Round,
         time_of_day: TimeOfDay::Day,
@@ -570,7 +593,8 @@ pub fn create_multiplayer_game(
             ..GameOffers::default()
         },
         enemy_tokens,
-        ruins_tokens: create_ruins_token_piles(&mut rng),
+        ruins_tokens,
+        faction_tokens,
         decks: GameDecks {
             advanced_action_deck: aa_deck,
             spell_deck,

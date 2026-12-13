@@ -22,6 +22,7 @@ export type { ClientCooperativeDistributionEntry } from "./ClientCooperativeDist
 export type { ClientDeckCounts } from "./ClientDeckCounts";
 export type { ClientDummyPlayer } from "./ClientDummyPlayer";
 export type { ClientEnemyAttack } from "./ClientEnemyAttack";
+export type { ClientFactionToken } from "./ClientFactionToken";
 export type { ClientGameState } from "./ClientGameState";
 export type { ClientHexEnemy } from "./ClientHexEnemy";
 export type { ClientHexState } from "./ClientHexState";
@@ -53,7 +54,10 @@ export type { EnemyColor } from "./EnemyColor";
 export type { EnemyId } from "./EnemyId";
 export type { EnemyTokenId } from "./EnemyTokenId";
 export type { ExpansionId } from "./ExpansionId";
+export type { Faction } from "./Faction";
 export type { FactionModuleConfig } from "./FactionModuleConfig";
+export type { FactionTokenDiscardBonus } from "./FactionTokenDiscardBonus";
+export type { FactionTokenId } from "./FactionTokenId";
 export type { FinalScoreResult } from "./FinalScoreResult";
 export type { GameEvent } from "./GameEvent";
 export type { GamePhase } from "./GamePhase";

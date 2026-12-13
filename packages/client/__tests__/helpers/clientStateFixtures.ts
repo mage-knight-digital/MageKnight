@@ -149,6 +149,7 @@ export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): Clie
     crystals: { red: 0, blue: 0, green: 0, white: 0 },
     manaTokens: [],
     keptEnemyTokens: [],
+    factionTokens: [],
     movePoints: 0,
     influencePoints: 0,
     healingPoints: 0,

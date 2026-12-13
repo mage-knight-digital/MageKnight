@@ -239,10 +239,11 @@ fn get_title_config(category: AchievementCategory) -> CategoryTitleConfig {
 
 /// Calculate base scores for all players based on the scoring mode.
 fn calculate_base_scores(players: &[PlayerState], mode: BaseScoreMode) -> Vec<i32> {
+    let effective_fame = |p: &PlayerState| p.fame as i32 + p.faction_tokens.len() as i32;
     match mode {
-        BaseScoreMode::IndividualFame => players.iter().map(|p| p.fame as i32).collect(),
+        BaseScoreMode::IndividualFame => players.iter().map(effective_fame).collect(),
         BaseScoreMode::LowestFame => {
-            let lowest = players.iter().map(|p| p.fame).min().unwrap_or(0) as i32;
+            let lowest = players.iter().map(effective_fame).min().unwrap_or(0);
             vec![lowest; players.len()]
         }
         BaseScoreMode::VictoryPoints | BaseScoreMode::None => vec![0; players.len()],

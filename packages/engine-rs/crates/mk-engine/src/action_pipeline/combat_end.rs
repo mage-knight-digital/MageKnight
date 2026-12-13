@@ -1,9 +1,9 @@
 //! End-of-combat processing and modifier expiration.
 
 use mk_data::enemy_piles::{
-    discard_enemy_token, draw_enemy_token, enemy_id_from_token, rampaging_enemy_color,
-    rampaging_reputation_bonus,
+    enemy_id_from_token, rampaging_enemy_color, rampaging_reputation_bonus,
 };
+use mk_data::pile_helpers::TokenPileStore;
 use mk_data::sites::{
     adventure_site_enemies, conquest_reward, replaces_defeated_enemies_on_failure,
 };
@@ -42,7 +42,7 @@ fn remove_and_discard_hex_tokens(
     for token_id in tokens_to_remove {
         if let Some(pos) = hex.enemies.iter().position(|he| he.token_id == *token_id) {
             let removed = hex.enemies.remove(pos);
-            discard_enemy_token(enemy_tokens, &removed.token_id, removed.color);
+            enemy_tokens.discard_token(removed.color, &removed.token_id);
             removed_tokens.push((removed.token_id, removed.color));
         }
     }
@@ -214,11 +214,10 @@ fn reconcile_combat_tokens(
                         if hex.enemies.is_full() {
                             break;
                         }
-                        if let Some(token) = draw_enemy_token(
-                            &mut state.enemy_tokens,
-                            replacement_color,
-                            &mut state.rng,
-                        ) {
+                        if let Some(token) = state
+                            .enemy_tokens
+                            .draw_token(replacement_color, &mut state.rng)
+                        {
                             let enemy_id_str = enemy_id_from_token(&token);
                             let color = mk_data::enemies::get_enemy(&enemy_id_str)
                                 .map(|def| def.color)
@@ -270,7 +269,7 @@ fn reconcile_combat_tokens(
     // 3. Discard any summoned enemy tokens still in combat (defeated or remaining)
     //    without touching map hexes.
     for (token_id, color) in &summary.summoned_tokens_to_discard {
-        discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
+        state.enemy_tokens.discard_token(*color, token_id);
     }
 }
 
@@ -348,7 +347,9 @@ fn resolve_site_conquest(
                                     mk_data::ruins_tokens::get_enemy_token_reward(enemy_token),
                                 );
                             }
-                            state.ruins_tokens.discard.push(ruins_token.token_id.clone());
+                            state
+                                .ruins_tokens
+                                .discard_token((), &ruins_token.token_id);
                         }
                         if let Some(ref mut site) = hex.site {
                             if !site.is_conquered {

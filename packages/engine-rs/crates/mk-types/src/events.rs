@@ -11,10 +11,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::{
-    BasicManaColor, CombatPhase, CombatType, Hero, SidewaysAs, SiteType, TileId, TimeOfDay,
+    BasicManaColor, CombatPhase, CombatType, Faction, Hero, SidewaysAs, SiteType, TileId, TimeOfDay,
 };
 use crate::hex::HexCoord;
-use crate::ids::{CardId, EnemyId, PlayerId, SkillId, TacticId, UnitId};
+use crate::ids::{CardId, EnemyId, FactionTokenId, PlayerId, SkillId, TacticId, UnitId};
 
 /// A game event emitted by the engine.
 ///
@@ -332,6 +332,13 @@ pub enum GameEvent {
     InteractiveSkillReturned {
         player_id: PlayerId,
         skill_id: SkillId,
+    },
+
+    /// A player drew a faction token from defeating a faction enemy.
+    FactionTokenDrawn {
+        player_id: PlayerId,
+        token_id: FactionTokenId,
+        faction: Faction,
     },
 
     /// A subset selection was started (Rethink, rest wound discard, mana search, etc.).

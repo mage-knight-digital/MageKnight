@@ -3,7 +3,7 @@
 //! Each enemy is a `&'static EnemyDefinition` returned by `get_enemy(id)`.
 //! Uses compile-time constants for zero-allocation lookups.
 
-use mk_types::enums::{EnemyAbilityType, EnemyColor, Element, ResistanceElement};
+use mk_types::enums::{EnemyAbilityType, EnemyColor, Element, Faction, ResistanceElement};
 
 // =============================================================================
 // Types
@@ -39,6 +39,8 @@ pub struct EnemyDefinition {
     pub defend: Option<u32>,
     /// Number of physical tokens in the enemy bag (typically 2).
     pub copies: u32,
+    /// Optional Shades of Tezla faction association.
+    pub faction: Option<Faction>,
 }
 
 // =============================================================================
@@ -50,7 +52,7 @@ static DIGGERS: EnemyDefinition = EnemyDefinition {
     attack: 3, attack_element: Element::Physical, armor: 3, fame: 2,
     resistances: &[], abilities: &[EnemyAbilityType::Fortified],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static PROWLERS: EnemyDefinition = EnemyDefinition {
@@ -58,7 +60,7 @@ static PROWLERS: EnemyDefinition = EnemyDefinition {
     attack: 4, attack_element: Element::Physical, armor: 3, fame: 2,
     resistances: &[], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static CURSED_HAGS: EnemyDefinition = EnemyDefinition {
@@ -66,7 +68,7 @@ static CURSED_HAGS: EnemyDefinition = EnemyDefinition {
     attack: 3, attack_element: Element::Physical, armor: 5, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Poison],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static WOLF_RIDERS: EnemyDefinition = EnemyDefinition {
@@ -74,7 +76,7 @@ static WOLF_RIDERS: EnemyDefinition = EnemyDefinition {
     attack: 3, attack_element: Element::Physical, armor: 4, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static IRONCLADS: EnemyDefinition = EnemyDefinition {
@@ -82,7 +84,7 @@ static IRONCLADS: EnemyDefinition = EnemyDefinition {
     attack: 4, attack_element: Element::Physical, armor: 3, fame: 4,
     resistances: &[ResistanceElement::Physical], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ORC_SUMMONERS: EnemyDefinition = EnemyDefinition {
@@ -90,7 +92,7 @@ static ORC_SUMMONERS: EnemyDefinition = EnemyDefinition {
     attack: 0, attack_element: Element::Physical, armor: 4, fame: 4,
     resistances: &[], abilities: &[EnemyAbilityType::Summon],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static CENTAUR_OUTRIDERS: EnemyDefinition = EnemyDefinition {
@@ -98,7 +100,7 @@ static CENTAUR_OUTRIDERS: EnemyDefinition = EnemyDefinition {
     attack: 3, attack_element: Element::Physical, armor: 5, fame: 2,
     resistances: &[], abilities: &[EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static ORC_SKIRMISHERS_ATTACKS: [EnemyAttack; 2] = [
@@ -112,7 +114,7 @@ static ORC_SKIRMISHERS: EnemyDefinition = EnemyDefinition {
     resistances: &[], abilities: &[],
     attacks: Some(&ORC_SKIRMISHERS_ATTACKS),
     reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ORC_WAR_BEASTS: EnemyDefinition = EnemyDefinition {
@@ -121,7 +123,7 @@ static ORC_WAR_BEASTS: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ORC_STONETHROWERS: EnemyDefinition = EnemyDefinition {
@@ -130,7 +132,7 @@ static ORC_STONETHROWERS: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Cumbersome],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ORC_TRACKER: EnemyDefinition = EnemyDefinition {
@@ -139,7 +141,7 @@ static ORC_TRACKER: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Assassination],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(6), defend: None, copies: 2,
+    armor_elusive: Some(6), defend: None, copies: 2, faction: None,
 };
 
 static SKELETAL_WARRIORS: EnemyDefinition = EnemyDefinition {
@@ -147,7 +149,7 @@ static SKELETAL_WARRIORS: EnemyDefinition = EnemyDefinition {
     attack: 3, attack_element: Element::Physical, armor: 4, fame: 1,
     resistances: &[ResistanceElement::Fire], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 static SHROUDED_NECROMANCERS: EnemyDefinition = EnemyDefinition {
@@ -156,7 +158,7 @@ static SHROUDED_NECROMANCERS: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::SummonGreen],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 static CORRUPTED_PRIESTS: EnemyDefinition = EnemyDefinition {
@@ -164,7 +166,7 @@ static CORRUPTED_PRIESTS: EnemyDefinition = EnemyDefinition {
     attack: 4, attack_element: Element::ColdFire, armor: 5, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Defend],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: Some(1), copies: 2,
+    armor_elusive: None, defend: Some(1), copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 static GIBBERING_GHOULS: EnemyDefinition = EnemyDefinition {
@@ -172,7 +174,7 @@ static GIBBERING_GHOULS: EnemyDefinition = EnemyDefinition {
     attack: 4, attack_element: Element::Physical, armor: 4, fame: 2,
     resistances: &[], abilities: &[EnemyAbilityType::Vampiric],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 static ELEMENTAL_PRIESTS_ATTACKS: [EnemyAttack; 2] = [
@@ -186,7 +188,7 @@ static ELEMENTAL_PRIESTS: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice], abilities: &[],
     attacks: Some(&ELEMENTAL_PRIESTS_ATTACKS),
     reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static ELVEN_PROTECTORS: EnemyDefinition = EnemyDefinition {
@@ -194,7 +196,7 @@ static ELVEN_PROTECTORS: EnemyDefinition = EnemyDefinition {
     attack: 3, attack_element: Element::Physical, armor: 4, fame: 2,
     resistances: &[ResistanceElement::Fire], abilities: &[EnemyAbilityType::Defend],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: Some(2), copies: 2,
+    armor_elusive: None, defend: Some(2), copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static CLOUD_GRIFFONS: EnemyDefinition = EnemyDefinition {
@@ -203,7 +205,7 @@ static CLOUD_GRIFFONS: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::Swift, EnemyAbilityType::Elusive],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(8), defend: None, copies: 2,
+    armor_elusive: Some(8), defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static CRYSTAL_SPRITES_ATTACKS: [EnemyAttack; 2] = [
@@ -218,7 +220,7 @@ static CRYSTAL_SPRITES: EnemyDefinition = EnemyDefinition {
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Defend],
     attacks: Some(&CRYSTAL_SPRITES_ATTACKS),
     reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(2), defend: Some(1), copies: 2,
+    armor_elusive: Some(2), defend: Some(1), copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static ZOMBIE_HORDE_ATTACKS: [EnemyAttack; 3] = [
@@ -233,7 +235,7 @@ static ZOMBIE_HORDE: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Ice], abilities: &[EnemyAbilityType::Cumbersome],
     attacks: Some(&ZOMBIE_HORDE_ATTACKS),
     reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 // =============================================================================
@@ -245,7 +247,7 @@ static CROSSBOWMEN: EnemyDefinition = EnemyDefinition {
     attack: 4, attack_element: Element::Physical, armor: 4, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 3,
+    armor_elusive: None, defend: None, copies: 3, faction: None,
 };
 
 static GUARDSMEN: EnemyDefinition = EnemyDefinition {
@@ -253,7 +255,7 @@ static GUARDSMEN: EnemyDefinition = EnemyDefinition {
     attack: 3, attack_element: Element::Physical, armor: 7, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Fortified],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 3,
+    armor_elusive: None, defend: None, copies: 3, faction: None,
 };
 
 static SWORDSMEN: EnemyDefinition = EnemyDefinition {
@@ -261,7 +263,7 @@ static SWORDSMEN: EnemyDefinition = EnemyDefinition {
     attack: 6, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static GOLEMS: EnemyDefinition = EnemyDefinition {
@@ -269,7 +271,7 @@ static GOLEMS: EnemyDefinition = EnemyDefinition {
     attack: 2, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[ResistanceElement::Physical], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static HEROES_ATTACKS: [EnemyAttack; 2] = [
@@ -283,7 +285,7 @@ static HEROES_ENEMY: EnemyDefinition = EnemyDefinition {
     resistances: &[], abilities: &[EnemyAbilityType::Fortified],
     attacks: Some(&HEROES_ATTACKS),
     reputation_penalty: Some(1), reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 1,
+    armor_elusive: None, defend: None, copies: 1, faction: None,
 };
 
 static THUGS_GRAY: EnemyDefinition = EnemyDefinition {
@@ -291,7 +293,7 @@ static THUGS_GRAY: EnemyDefinition = EnemyDefinition {
     attack: 3, attack_element: Element::Physical, armor: 5, fame: 2,
     resistances: &[], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: Some(1),
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static SHOCKTROOPS_GRAY: EnemyDefinition = EnemyDefinition {
@@ -300,7 +302,7 @@ static SHOCKTROOPS_GRAY: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::Elusive],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(6), defend: None, copies: 2,
+    armor_elusive: Some(6), defend: None, copies: 2, faction: None,
 };
 
 // =============================================================================
@@ -313,7 +315,7 @@ static AIR_ELEMENTAL: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Swift, EnemyAbilityType::Elusive],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(8), defend: None, copies: 2,
+    armor_elusive: Some(8), defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static MINOTAUR: EnemyDefinition = EnemyDefinition {
@@ -321,7 +323,7 @@ static MINOTAUR: EnemyDefinition = EnemyDefinition {
     attack: 5, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static GARGOYLE: EnemyDefinition = EnemyDefinition {
@@ -329,7 +331,7 @@ static GARGOYLE: EnemyDefinition = EnemyDefinition {
     attack: 5, attack_element: Element::Physical, armor: 4, fame: 4,
     resistances: &[ResistanceElement::Physical], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static MEDUSA: EnemyDefinition = EnemyDefinition {
@@ -337,7 +339,7 @@ static MEDUSA: EnemyDefinition = EnemyDefinition {
     attack: 6, attack_element: Element::Physical, armor: 4, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static CRYPT_WORM: EnemyDefinition = EnemyDefinition {
@@ -345,7 +347,7 @@ static CRYPT_WORM: EnemyDefinition = EnemyDefinition {
     attack: 6, attack_element: Element::Physical, armor: 6, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Fortified],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static WEREWOLF: EnemyDefinition = EnemyDefinition {
@@ -353,7 +355,7 @@ static WEREWOLF: EnemyDefinition = EnemyDefinition {
     attack: 7, attack_element: Element::Physical, armor: 5, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static SHADOW: EnemyDefinition = EnemyDefinition {
@@ -362,7 +364,7 @@ static SHADOW: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::ArcaneImmunity],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(8), defend: None, copies: 2,
+    armor_elusive: Some(8), defend: None, copies: 2, faction: None,
 };
 
 static FIRE_ELEMENTAL: EnemyDefinition = EnemyDefinition {
@@ -370,7 +372,7 @@ static FIRE_ELEMENTAL: EnemyDefinition = EnemyDefinition {
     attack: 7, attack_element: Element::Physical, armor: 6, fame: 4,
     resistances: &[ResistanceElement::Fire], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static EARTH_ELEMENTAL: EnemyDefinition = EnemyDefinition {
@@ -379,7 +381,7 @@ static EARTH_ELEMENTAL: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Cumbersome, EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static MUMMY: EnemyDefinition = EnemyDefinition {
@@ -388,7 +390,7 @@ static MUMMY: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Ice, ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Poison],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static HYDRA_ATTACKS: [EnemyAttack; 3] = [
@@ -403,7 +405,7 @@ static HYDRA: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Ice], abilities: &[],
     attacks: Some(&HYDRA_ATTACKS),
     reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static MANTICORE: EnemyDefinition = EnemyDefinition {
@@ -412,7 +414,7 @@ static MANTICORE: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire],
     abilities: &[EnemyAbilityType::Swift, EnemyAbilityType::Assassination, EnemyAbilityType::Poison],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static WATER_ELEMENTAL: EnemyDefinition = EnemyDefinition {
@@ -420,7 +422,7 @@ static WATER_ELEMENTAL: EnemyDefinition = EnemyDefinition {
     attack: 6, attack_element: Element::Physical, armor: 7, fame: 4,
     resistances: &[ResistanceElement::Ice], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static VAMPIRE: EnemyDefinition = EnemyDefinition {
@@ -429,7 +431,7 @@ static VAMPIRE: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Vampiric],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(10), defend: None, copies: 2,
+    armor_elusive: Some(10), defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 static BLOOD_DEMON: EnemyDefinition = EnemyDefinition {
@@ -438,7 +440,7 @@ static BLOOD_DEMON: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire],
     abilities: &[EnemyAbilityType::Brutal, EnemyAbilityType::Assassination, EnemyAbilityType::ArcaneImmunity],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 static PAIN_WRAITH: EnemyDefinition = EnemyDefinition {
@@ -447,7 +449,7 @@ static PAIN_WRAITH: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(8), defend: None, copies: 2,
+    armor_elusive: Some(8), defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 // =============================================================================
@@ -459,7 +461,7 @@ static MONKS: EnemyDefinition = EnemyDefinition {
     attack: 5, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[], abilities: &[EnemyAbilityType::Poison],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ILLUSIONISTS: EnemyDefinition = EnemyDefinition {
@@ -467,7 +469,7 @@ static ILLUSIONISTS: EnemyDefinition = EnemyDefinition {
     attack: 0, attack_element: Element::Physical, armor: 3, fame: 4,
     resistances: &[ResistanceElement::Physical], abilities: &[EnemyAbilityType::Summon],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ICE_MAGES: EnemyDefinition = EnemyDefinition {
@@ -475,7 +477,7 @@ static ICE_MAGES: EnemyDefinition = EnemyDefinition {
     attack: 5, attack_element: Element::Ice, armor: 6, fame: 5,
     resistances: &[ResistanceElement::Ice], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static FIRE_MAGES: EnemyDefinition = EnemyDefinition {
@@ -483,7 +485,7 @@ static FIRE_MAGES: EnemyDefinition = EnemyDefinition {
     attack: 6, attack_element: Element::Fire, armor: 5, fame: 5,
     resistances: &[ResistanceElement::Fire], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ICE_GOLEMS: EnemyDefinition = EnemyDefinition {
@@ -492,7 +494,7 @@ static ICE_GOLEMS: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Ice, ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 1,
+    armor_elusive: None, defend: None, copies: 1, faction: None,
 };
 
 static FIRE_GOLEMS: EnemyDefinition = EnemyDefinition {
@@ -501,7 +503,7 @@ static FIRE_GOLEMS: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire, ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 1,
+    armor_elusive: None, defend: None, copies: 1, faction: None,
 };
 
 static SORCERERS: EnemyDefinition = EnemyDefinition {
@@ -510,7 +512,7 @@ static SORCERERS: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Assassination, EnemyAbilityType::Poison, EnemyAbilityType::ArcaneImmunity],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static MAGIC_FAMILIARS_ATTACKS: [EnemyAttack; 2] = [
@@ -525,7 +527,7 @@ static MAGIC_FAMILIARS: EnemyDefinition = EnemyDefinition {
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::Brutal],
     attacks: Some(&MAGIC_FAMILIARS_ATTACKS),
     reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 // =============================================================================
@@ -537,7 +539,7 @@ static THUGS: EnemyDefinition = EnemyDefinition {
     attack: 6, attack_element: Element::Physical, armor: 5, fame: 5,
     resistances: &[], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static SHOCKTROOPS: EnemyDefinition = EnemyDefinition {
@@ -545,7 +547,7 @@ static SHOCKTROOPS: EnemyDefinition = EnemyDefinition {
     attack: 5, attack_element: Element::Physical, armor: 5, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Swift, EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static FREEZERS: EnemyDefinition = EnemyDefinition {
@@ -554,7 +556,7 @@ static FREEZERS: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire],
     abilities: &[EnemyAbilityType::Paralyze, EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 3,
+    armor_elusive: None, defend: None, copies: 3, faction: None,
 };
 
 static GUNNERS: EnemyDefinition = EnemyDefinition {
@@ -562,7 +564,7 @@ static GUNNERS: EnemyDefinition = EnemyDefinition {
     attack: 6, attack_element: Element::Fire, armor: 6, fame: 7,
     resistances: &[ResistanceElement::Ice], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 3,
+    armor_elusive: None, defend: None, copies: 3, faction: None,
 };
 
 static FIRE_CATAPULT: EnemyDefinition = EnemyDefinition {
@@ -571,7 +573,7 @@ static FIRE_CATAPULT: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Cumbersome],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 1,
+    armor_elusive: None, defend: None, copies: 1, faction: None,
 };
 
 static ICE_CATAPULT: EnemyDefinition = EnemyDefinition {
@@ -580,7 +582,7 @@ static ICE_CATAPULT: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Cumbersome],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 1,
+    armor_elusive: None, defend: None, copies: 1, faction: None,
 };
 
 static ALTEM_GUARDSMEN: EnemyDefinition = EnemyDefinition {
@@ -589,7 +591,7 @@ static ALTEM_GUARDSMEN: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Physical, ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Fortified],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ALTEM_MAGES: EnemyDefinition = EnemyDefinition {
@@ -598,7 +600,7 @@ static ALTEM_MAGES: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Brutal, EnemyAbilityType::Poison],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static DELPHANA_MASTERS: EnemyDefinition = EnemyDefinition {
@@ -607,7 +609,7 @@ static DELPHANA_MASTERS: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Assassination, EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static GRIM_LEGIONNARIES: EnemyDefinition = EnemyDefinition {
@@ -616,7 +618,7 @@ static GRIM_LEGIONNARIES: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::ArcaneImmunity],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 // =============================================================================
@@ -628,7 +630,7 @@ static SWAMP_DRAGON: EnemyDefinition = EnemyDefinition {
     attack: 5, attack_element: Element::Physical, armor: 9, fame: 7,
     resistances: &[], abilities: &[EnemyAbilityType::Swift, EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static FIRE_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -637,7 +639,7 @@ static FIRE_DRAGON: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Physical, ResistanceElement::Fire],
     abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static ICE_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -646,7 +648,7 @@ static ICE_DRAGON: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Physical, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static HIGH_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -655,7 +657,7 @@ static HIGH_DRAGON: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static DEATH_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -664,7 +666,7 @@ static DEATH_DRAGON: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Assassination, EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 static LAVA_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -673,7 +675,7 @@ static LAVA_DRAGON: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static SAVAGE_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -681,7 +683,7 @@ static SAVAGE_DRAGON: EnemyDefinition = EnemyDefinition {
     attack: 5, attack_element: Element::Physical, armor: 7, fame: 6,
     resistances: &[ResistanceElement::Physical], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static DRAGON_SUMMONER_ATTACKS: [EnemyAttack; 2] = [
@@ -696,7 +698,7 @@ static DRAGON_SUMMONER: EnemyDefinition = EnemyDefinition {
     abilities: &[EnemyAbilityType::ArcaneImmunity],
     attacks: Some(&DRAGON_SUMMONER_ATTACKS),
     reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: None, defend: None, copies: 2,
+    armor_elusive: None, defend: None, copies: 2, faction: None,
 };
 
 static LIGHTNING_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -705,7 +707,7 @@ static LIGHTNING_DRAGON: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Elusive],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(14), defend: None, copies: 2,
+    armor_elusive: Some(14), defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 static VAMPIRE_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -714,7 +716,7 @@ static VAMPIRE_DRAGON: EnemyDefinition = EnemyDefinition {
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Vampiric],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(16), defend: None, copies: 2,
+    armor_elusive: Some(16), defend: None, copies: 2, faction: Some(Faction::DarkCrusaders),
 };
 
 static STORM_DRAGON: EnemyDefinition = EnemyDefinition {
@@ -723,7 +725,7 @@ static STORM_DRAGON: EnemyDefinition = EnemyDefinition {
     resistances: &[ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
-    armor_elusive: Some(14), defend: None, copies: 2,
+    armor_elusive: Some(14), defend: None, copies: 2, faction: Some(Faction::Elementalist),
 };
 
 // =============================================================================
@@ -1138,5 +1140,73 @@ mod tests {
             assert_eq!(def.id, expected_wire);
             assert_eq!(def.color, expected_color);
         }
+    }
+
+    #[test]
+    fn shades_of_tezla_faction_tagging_counts_and_ids() {
+        let elementalist_expected = [
+            ENEMY_CENTAUR_OUTRIDERS,
+            ENEMY_ELVEN_PROTECTORS,
+            ENEMY_CLOUD_GRIFFONS,
+            ENEMY_CRYSTAL_SPRITES,
+            ENEMY_ELEMENTAL_PRIESTS,
+            ENEMY_AIR_ELEMENTAL,
+            ENEMY_FIRE_ELEMENTAL,
+            ENEMY_EARTH_ELEMENTAL,
+            ENEMY_WATER_ELEMENTAL,
+            ENEMY_SAVAGE_DRAGON,
+            ENEMY_LIGHTNING_DRAGON,
+            ENEMY_STORM_DRAGON,
+        ];
+        let dark_crusaders_expected = [
+            ENEMY_SKELETAL_WARRIORS,
+            ENEMY_SHROUDED_NECROMANCERS,
+            ENEMY_CORRUPTED_PRIESTS,
+            ENEMY_GIBBERING_GHOULS,
+            ENEMY_ZOMBIE_HORDE,
+            ENEMY_VAMPIRE,
+            ENEMY_BLOOD_DEMON,
+            ENEMY_PAIN_WRAITH,
+            ENEMY_DEATH_DRAGON,
+            ENEMY_VAMPIRE_DRAGON,
+        ];
+
+        for &id in &elementalist_expected {
+            assert_eq!(
+                get_enemy(id).unwrap().faction,
+                Some(Faction::Elementalist),
+                "{id} should be Elementalist"
+            );
+        }
+        for &id in &dark_crusaders_expected {
+            assert_eq!(
+                get_enemy(id).unwrap().faction,
+                Some(Faction::DarkCrusaders),
+                "{id} should be DarkCrusaders"
+            );
+        }
+
+        let mut elem_count = 0usize;
+        let mut dc_count = 0usize;
+        let mut none_count = 0usize;
+        for color in [
+            EnemyColor::Green,
+            EnemyColor::Gray,
+            EnemyColor::Brown,
+            EnemyColor::Violet,
+            EnemyColor::White,
+            EnemyColor::Red,
+        ] {
+            for &id in all_enemy_ids_for_color(color) {
+                match get_enemy(id).unwrap().faction {
+                    Some(Faction::Elementalist) => elem_count += 1,
+                    Some(Faction::DarkCrusaders) => dc_count += 1,
+                    None => none_count += 1,
+                }
+            }
+        }
+        assert_eq!(elem_count, 12);
+        assert_eq!(dc_count, 10);
+        assert_eq!(none_count, 50);
     }
 }

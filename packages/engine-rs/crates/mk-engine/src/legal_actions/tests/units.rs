@@ -1669,8 +1669,15 @@ fn illusionists_cancel_attack_offered_once_fortification_is_nullified() {
         nullify_fortified: true,
         ..mk_types::pending::SelectEnemyTemplate::new()
     };
-    crate::select_enemy::apply_select_enemy_effects(&mut state, 0, &None, &enemy_id, &nullify)
-        .unwrap();
+    crate::select_enemy::apply_select_enemy_effects(
+        &mut state,
+        0,
+        &None,
+        &enemy_id,
+        &nullify,
+        None,
+    )
+    .unwrap();
 
     assert!(illusionists_cancel_offered(&state, &undo));
 }

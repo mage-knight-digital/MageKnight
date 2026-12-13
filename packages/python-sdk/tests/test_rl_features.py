@@ -87,6 +87,8 @@ class ActionTypeVocabTest(unittest.TestCase):
         self.assertGreater(ACTION_TYPE_VOCAB.encode("PLAY_CARD"), 0)
         self.assertGreater(ACTION_TYPE_VOCAB.encode("MOVE"), 0)
         self.assertGreater(ACTION_TYPE_VOCAB.encode("END_TURN"), 0)
+        self.assertGreater(ACTION_TYPE_VOCAB.encode("USE_FACTION_TOKEN"), 0)
+        self.assertGreater(ACTION_TYPE_VOCAB.encode("DISCARD_FACTION_TOKEN_FOR_BONUS"), 0)
 
 
 class ModeVocabTest(unittest.TestCase):
@@ -100,6 +102,10 @@ class SourceVocabTest(unittest.TestCase):
         self.assertGreater(SOURCE_VOCAB.encode("normal.play_card.basic"), 0)
         self.assertGreater(SOURCE_VOCAB.encode("normal.move"), 0)
         self.assertGreater(SOURCE_VOCAB.encode("turn.undo"), 0)
+        self.assertGreater(SOURCE_VOCAB.encode("combat.faction_tokens.activate"), 0)
+        self.assertGreater(SOURCE_VOCAB.encode("normal.faction_tokens.activate"), 0)
+        self.assertGreater(SOURCE_VOCAB.encode("normal.faction_tokens.discard_fame"), 0)
+        self.assertGreater(SOURCE_VOCAB.encode("normal.faction_tokens.discard_influence"), 0)
 
 
 class SiteVocabTest(unittest.TestCase):
@@ -195,7 +201,7 @@ class VocabSyncWithRustTest(unittest.TestCase):
             getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None),
             CHECKPOINT_VOCABULARY_VERSION,
         )
-        self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 4)
+        self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 5)
 
         rust_vocabs = mk_python.get_vocabularies()
         for retired_action in (

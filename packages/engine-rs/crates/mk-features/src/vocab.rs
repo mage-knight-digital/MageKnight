@@ -10,7 +10,8 @@
 /// - v2: card end-turn effect refactor (`#1186`)
 /// - v3: checkpoint boundary for revealed map enemy fix (`#1211`)
 /// - v4: removed legacy unused action-type, source, and mode rows (`#1253`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 4;
+/// - v5: Shades of Tezla faction token core actions & sources (`#526`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 5;
 
 /// Stable external name for the card vocabulary.
 pub const CARD_VOCAB_NAME: &str = "card";
@@ -332,7 +333,7 @@ define_vocab!(ENEMY_VOCAB, ENEMY_VOCAB_NAME,
 );
 
 // =============================================================================
-// Action Type Vocabulary (73 entries)
+// Action Type Vocabulary (75 entries)
 // =============================================================================
 
 define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
@@ -346,7 +347,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "CHOOSE_LEVEL_UP_AA", "CHOOSE_LEVEL_UP_SKILL", "COMPLETE_REST",
         "CONVERT_INFLUENCE_TO_BLOCK", "CONVERT_MOVE_TO_ATTACK",
         "DECLARE_ATTACK_TARGETS", "DECLARE_BLOCK", "DECLARE_REST",
-        "DISBAND_UNIT_FOR_REWARD",
+        "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
         "END_COMBAT_PHASE", "END_TURN",
         "ENTER_SITE", "EXPLORE",
         "FORFEIT_TURN", "FORFEIT_UNIT_REWARD",
@@ -373,7 +374,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "RETURN_INTERACTIVE_SKILL",
         "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
         "SPEND_MOVE_ON_CUMBERSOME",
-        "UNDO", "USE_BANNER_FEAR", "USE_SKILL",
+        "UNDO", "USE_BANNER_FEAR", "USE_FACTION_TOKEN", "USE_SKILL",
         "ADD_ELITE_TO_OFFER", "BUY_ARTIFACT",
         "BUY_CITY_ADVANCED_ACTION", "BUY_CITY_ADVANCED_ACTION_FROM_DECK",
         "RESOLVE_CIRCLET_OF_PROFICIENCY", "RESOLVE_TOME_OF_ALL_SPELLS",
@@ -392,7 +393,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "CHOOSE_LEVEL_UP_AA", "CHOOSE_LEVEL_UP_SKILL", "COMPLETE_REST",
         "CONVERT_INFLUENCE_TO_BLOCK", "CONVERT_MOVE_TO_ATTACK",
         "DECLARE_ATTACK_TARGETS", "DECLARE_BLOCK", "DECLARE_REST",
-        "DECLINE_PLUNDER", "DISBAND_UNIT_FOR_REWARD",
+        "DECLINE_PLUNDER", "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
         "END_COMBAT_PHASE", "END_TURN",
         "ENTER_SITE", "EXPLORE",
         "FORFEIT_TURN", "FORFEIT_UNIT_REWARD",
@@ -424,7 +425,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "RETURN_INTERACTIVE_SKILL",
         "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
         "SPEND_MOVE_ON_CUMBERSOME",
-        "UNDO", "USE_BANNER_COURAGE", "USE_BANNER_FEAR", "USE_SKILL",
+        "UNDO", "USE_BANNER_COURAGE", "USE_BANNER_FEAR", "USE_FACTION_TOKEN", "USE_SKILL",
     ],
 );
 
@@ -474,7 +475,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME,
 );
 
 // =============================================================================
-// Source Vocabulary (128 entries)
+// Source Vocabulary (132 entries)
 // =============================================================================
 
 define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
@@ -489,6 +490,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "combat.cumbersome", "combat.declare_block",
         "combat.declare_targets",
         "combat.end_phase",
+        "combat.faction_tokens.activate",
         "combat.heroes_assault_payment",
         "combat.play_card.basic", "combat.play_card.powered",
         "combat.play_card.sideways.move", "combat.play_card.sideways.influence",
@@ -509,6 +511,9 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "meditation.place.bottom", "meditation.place.top", "meditation.select",
         "normal.assign_banner",
         "normal.challenge", "normal.explore",
+        "normal.faction_tokens.activate",
+        "normal.faction_tokens.discard_fame",
+        "normal.faction_tokens.discard_influence",
         "normal.move",
         "normal.play_card.basic", "normal.play_card.powered",
         "normal.play_card.sideways.move", "normal.play_card.sideways.influence",
@@ -571,6 +576,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "combat.cumbersome",
         "combat.declare_block", "combat.declare_targets",
         "combat.end_phase",
+        "combat.faction_tokens.activate",
         "combat.heroes_assault_payment",
         "combat.play_card.basic", "combat.play_card.powered",
         "combat.play_card.sideways.attack", "combat.play_card.sideways.block",
@@ -593,6 +599,9 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "normal.assign_banner",
         "normal.begin_peaceful_moment_healing",
         "normal.challenge", "normal.explore",
+        "normal.faction_tokens.activate",
+        "normal.faction_tokens.discard_fame",
+        "normal.faction_tokens.discard_influence",
         "normal.move",
         "normal.play_card.basic", "normal.play_card.powered",
         "normal.play_card.sideways.attack", "normal.play_card.sideways.block",
@@ -797,7 +806,7 @@ mod tests {
 
     #[test]
     fn action_type_vocab_size() {
-        assert_eq!(ACTION_TYPE_VOCAB.size(), 74); // 73 entries + UNK
+        assert_eq!(ACTION_TYPE_VOCAB.size(), 76); // 75 entries + UNK
     }
 
     #[test]
@@ -807,7 +816,7 @@ mod tests {
 
     #[test]
     fn source_vocab_size() {
-        assert_eq!(SOURCE_VOCAB.size(), 129); // 128 entries + UNK
+        assert_eq!(SOURCE_VOCAB.size(), 133); // 132 entries + UNK
     }
 
     #[test]
@@ -868,7 +877,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 4);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 5);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }
