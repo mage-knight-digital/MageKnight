@@ -6,7 +6,7 @@ import { COMBAT_PHASE_RANGED_SIEGE, ENEMIES } from "@mage-knight/shared";
 import type { CombatActions } from "../../hooks/useCombatActions";
 import { getEnemyDamageAssignment } from "../../rust/legalActionUtils";
 import type { ClientCombatEnemy, ClientCombatState, ClientEnemyAttackDamage, LegalAction } from "../../rust/types";
-import { getEnemyAttacks, hasCarryover } from "../../utils/enemyAttacks";
+import { formatDamageAmount, getEnemyAttacks } from "../../utils/enemyAttacks";
 
 export interface EnemyMove {
   readonly id: string;
@@ -109,11 +109,7 @@ export function getAttackDamage(
 
 /** "Take 8 damage", or "Take 5 of 8 damage" once units have absorbed some of it. */
 export function nameDamageMove(attackDamage: ClientEnemyAttackDamage | undefined): string {
-  if (!attackDamage) return "Take the damage";
-  const { remainingDamage, totalDamage } = attackDamage;
-  return hasCarryover(attackDamage)
-    ? `Take ${remainingDamage} of ${totalDamage} damage`
-    : `Take ${remainingDamage} damage`;
+  return attackDamage ? `Take ${formatDamageAmount(attackDamage)}` : "Take the damage";
 }
 
 /**

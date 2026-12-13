@@ -11,7 +11,7 @@ import { HERO_NAMES, getUnit } from "@mage-knight/shared";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { formatUnitDisplayName } from "../../rust/legalActionUtils";
 import type { ClientEnemyAttackDamage, LegalAction } from "../../rust/types";
-import { getElementInfo, hasCarryover, resistsElement } from "../../utils/enemyAttacks";
+import { formatDamageAmount, getElementInfo, hasCarryover, resistsElement } from "../../utils/enemyAttacks";
 import { ChoicePlates, type ChoicePlate } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 
@@ -40,12 +40,10 @@ const HERO_PLATE_ID = "hero";
 
 /** "5 of 8 Physical damage left, Brutal" or "8 Fire damage, Poison". */
 export function describeAttackDamage(attackDamage: ClientEnemyAttackDamage): string {
-  const { remainingDamage, totalDamage, element, isBrutal, isPoison, isParalyze } = attackDamage;
-  const elementName = getElementInfo(element).name;
-  const amount = hasCarryover(attackDamage)
-    ? `${remainingDamage} of ${totalDamage} ${elementName} damage left`
-    : `${totalDamage} ${elementName} damage`;
-  return [amount, isBrutal && "Brutal", isPoison && "Poison", isParalyze && "Paralyze"]
+  const { element, isBrutal, isPoison, isParalyze } = attackDamage;
+  const amount = formatDamageAmount(attackDamage, `${getElementInfo(element).name} damage`);
+  const left = hasCarryover(attackDamage) ? `${amount} left` : amount;
+  return [left, isBrutal && "Brutal", isPoison && "Poison", isParalyze && "Paralyze"]
     .filter(Boolean)
     .join(", ");
 }

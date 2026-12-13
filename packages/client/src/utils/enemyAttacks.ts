@@ -66,6 +66,14 @@ export function hasCarryover({ remainingDamage, totalDamage }: ClientEnemyAttack
   return remainingDamage < totalDamage;
 }
 
+/** "8 damage", or "5 of 8 damage" once units have absorbed some of it; `noun` names what is counted. */
+export function formatDamageAmount(attackDamage: ClientEnemyAttackDamage, noun = "damage"): string {
+  const { remainingDamage, totalDamage } = attackDamage;
+  return hasCarryover(attackDamage)
+    ? `${remainingDamage} of ${totalDamage} ${noun}`
+    : `${totalDamage} ${noun}`;
+}
+
 export type EnemyAttackEntry = EnemyAttack | ClientEnemyAttack;
 
 export type EnemyAttackSource =

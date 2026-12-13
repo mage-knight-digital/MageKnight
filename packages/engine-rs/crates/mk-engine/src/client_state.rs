@@ -1408,13 +1408,12 @@ mod tests {
         );
     }
 
-    fn make_armor_modifier(
+    fn make_test_modifier(
         id: &str,
         card_id: &str,
         player_id: &PlayerId,
         scope: mk_types::modifier::ModifierScope,
-        amount: i32,
-        minimum: u32,
+        effect: mk_types::modifier::ModifierEffect,
     ) -> mk_types::modifier::ActiveModifier {
         mk_types::modifier::ActiveModifier {
             id: mk_types::ids::ModifierId::from(id),
@@ -1424,18 +1423,38 @@ mod tests {
             },
             duration: mk_types::modifier::ModifierDuration::Combat,
             scope,
-            effect: mk_types::modifier::ModifierEffect::EnemyStat {
-                stat: mk_types::modifier::EnemyStat::Armor,
-                amount,
-                minimum,
-                attack_index: None,
-                per_resistance: false,
-                fortified_amount: None,
-                exclude_resistance: None,
-            },
+            effect,
             created_at_round: 1,
             created_by_player_id: player_id.clone(),
         }
+    }
+
+    fn enemy_stat_effect(
+        stat: mk_types::modifier::EnemyStat,
+        amount: i32,
+        minimum: u32,
+    ) -> mk_types::modifier::ModifierEffect {
+        mk_types::modifier::ModifierEffect::EnemyStat {
+            stat,
+            amount,
+            minimum,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        }
+    }
+
+    fn make_armor_modifier(
+        id: &str,
+        card_id: &str,
+        player_id: &PlayerId,
+        scope: mk_types::modifier::ModifierScope,
+        amount: i32,
+        minimum: u32,
+    ) -> mk_types::modifier::ActiveModifier {
+        let effect = enemy_stat_effect(mk_types::modifier::EnemyStat::Armor, amount, minimum);
+        make_test_modifier(id, card_id, player_id, scope, effect)
     }
 
     #[test]
@@ -1781,51 +1800,8 @@ mod tests {
     }
 
     fn push_test_unit(state: &mut GameState, instance_id: &str, unit_id: &str) {
-        use mk_types::ids::{UnitId, UnitInstanceId};
         let level = mk_data::units::get_unit(unit_id).unwrap().level;
-        state.players[0].units.push(PlayerUnit {
-            instance_id: UnitInstanceId::from(instance_id),
-            unit_id: UnitId::from(unit_id),
-            level,
-            state: UnitState::Ready,
-            wounded: false,
-            poisoned: false,
-            used_resistance_this_combat: false,
-            used_ability_indices: Vec::new(),
-            mana_token: None,
-        });
-    }
-
-    fn make_test_modifier(
-        id: &str,
-        player_id: &PlayerId,
-        scope: mk_types::modifier::ModifierScope,
-        effect: mk_types::modifier::ModifierEffect,
-    ) -> mk_types::modifier::ActiveModifier {
-        mk_types::modifier::ActiveModifier {
-            id: mk_types::ids::ModifierId::from(id),
-            source: mk_types::modifier::ModifierSource::Card {
-                card_id: CardId::from(mk_data::cards::CARD_TREMOR),
-                player_id: player_id.clone(),
-            },
-            duration: mk_types::modifier::ModifierDuration::Combat,
-            scope,
-            effect,
-            created_at_round: 1,
-            created_by_player_id: player_id.clone(),
-        }
-    }
-
-    fn enemy_attack_modifier(amount: i32) -> mk_types::modifier::ModifierEffect {
-        mk_types::modifier::ModifierEffect::EnemyStat {
-            stat: mk_types::modifier::EnemyStat::Attack,
-            amount,
-            minimum: 0,
-            attack_index: None,
-            per_resistance: false,
-            fortified_amount: None,
-            exclude_resistance: None,
-        }
+        state.players[0].units.push(crate::make_unit(instance_id, unit_id, level, false));
     }
 
     fn attacks_damage(state: &GameState, viewer: &PlayerId) -> Vec<Vec<ClientEnemyAttackDamage>> {
@@ -1971,9 +1947,10 @@ mod tests {
         let reduced = damage_for(ENEMY_PROWLERS, None, &|state, player_id| {
             state.active_modifiers.push(make_test_modifier(
                 "mod_attack_minus_one",
+                mk_data::cards::CARD_TREMOR,
                 player_id,
                 ModifierScope::AllEnemies,
-                enemy_attack_modifier(-1),
+                enemy_stat_effect(mk_types::modifier::EnemyStat::Attack, -1, 0),
             ));
             let combat = state.combat.as_mut().unwrap();
             let id = combat.enemies[0].instance_id.as_str().to_string();
@@ -2002,6 +1979,7 @@ mod tests {
         let converted = damage_for(ENEMY_FIRE_MAGES, None, &|state, player_id| {
             state.active_modifiers.push(make_test_modifier(
                 "mod_convert_fire",
+                mk_data::cards::CARD_TREMOR,
                 player_id,
                 ModifierScope::AllEnemies,
                 ModifierEffect::ConvertAttackElement {
@@ -2017,6 +1995,7 @@ mod tests {
         let nullified = damage_for(ENEMY_IRONCLADS, None, &|state, player_id| {
             state.active_modifiers.push(make_test_modifier(
                 "mod_nullify_brutal",
+                mk_data::cards::CARD_TREMOR,
                 player_id,
                 ModifierScope::AllEnemies,
                 ModifierEffect::AbilityNullifier {
@@ -2083,9 +2062,10 @@ mod tests {
         // Player 0's AllEnemies -2 attack modifier applies only to Player 0's enemy (Prowlers).
         state.active_modifiers.push(make_test_modifier(
             "mod_p0_attack_minus_two",
+            mk_data::cards::CARD_TREMOR,
             &p0,
             ModifierScope::AllEnemies,
-            enemy_attack_modifier(-2),
+            enemy_stat_effect(mk_types::modifier::EnemyStat::Attack, -2, 0),
         ));
 
         // enemy_0 blocked so the cooperative damage assignee rotates to Player 1.
