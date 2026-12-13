@@ -3,6 +3,7 @@ import {
   formatCombatPhase,
   isRustEvent,
   narrateRustEvent,
+  parseDarknessCheckEvent,
   type NarrationPlayer,
 } from "../src/events/narrateRustEvent.js";
 import { formatEntityName } from "../src/events/entityName.js";
@@ -537,6 +538,21 @@ describe("narrateRustEvent", () => {
     ).toEqual({
       text: "Round 1 Darkness Check: Darkness has fallen! Eternal Night begins.",
       category: "lifecycle",
+    });
+
+    expect(
+      parseDarknessCheckEvent({
+        die1: "green",
+        die2: "black",
+        darknessFallen: true,
+      }),
+    ).toEqual({
+      diceLabel: " (Green, Black)",
+      darknessFallen: true,
+    });
+    expect(parseDarknessCheckEvent({ die_1: "red", die_2: 42, darkness_fallen: "false" })).toEqual({
+      diceLabel: "",
+      darknessFallen: false,
     });
   });
 });

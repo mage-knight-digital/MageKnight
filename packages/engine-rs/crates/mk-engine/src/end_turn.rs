@@ -6665,12 +6665,13 @@ mod tests {
             state.rng, rng_before,
             "Final round transition must not roll Darkness Check dice or mutate RNG"
         );
-        assert!(
-            !res.events
-                .iter()
-                .any(|e| matches!(e, GameEvent::DarknessCheck { .. })),
-            "Final round transition must emit zero DarknessCheck events: {:?}",
+        assert_eq!(
             res.events
+                .iter()
+                .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                .count(),
+            0,
+            "Final round transition must emit zero DarknessCheck events"
         );
 
         // 2. Round end during scenario_end_triggered final turns also skips Darkness Check and preserves RNG.
@@ -6703,13 +6704,14 @@ mod tests {
             final_turns_state.rng, final_turns_rng_before,
             "scenario_end_triggered round end must not roll Darkness Check dice or mutate RNG"
         );
-        assert!(
-            !final_turns_res
+        assert_eq!(
+            final_turns_res
                 .events
                 .iter()
-                .any(|e| matches!(e, GameEvent::DarknessCheck { .. })),
-            "scenario_end_triggered round end must emit zero DarknessCheck events: {:?}",
-            final_turns_res.events
+                .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                .count(),
+            0,
+            "scenario_end_triggered round end must emit zero DarknessCheck events"
         );
     }
 
@@ -6827,7 +6829,15 @@ mod tests {
                 expected_ended_round + 1
             );
 
-            // Verify exact event ordering: RoundEnded -> DarknessCheck(false) -> TurnStarted(Day).
+            // Verify exact event count and ordering: RoundEnded -> DarknessCheck(false) -> TurnStarted(Day).
+            assert_eq!(
+                res.events
+                    .iter()
+                    .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                    .count(),
+                1,
+                "Round {expected_ended_round} Day transition must emit exactly one DarknessCheck event"
+            );
             let round_ended_pos = res
                 .events
                 .iter()
@@ -6992,7 +7002,16 @@ mod tests {
             }
         }
 
-        // Verify strict event ordering: RoundEnded(1) -> DarknessCheck(1, true) -> TurnStarted(2, Night).
+        // Verify exact event count and ordering: RoundEnded(1) -> DarknessCheck(1, true) -> TurnStarted(2, Night).
+        assert_eq!(
+            r1_end
+                .events
+                .iter()
+                .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                .count(),
+            1,
+            "Round 1 nightfall transition must emit exactly one DarknessCheck event"
+        );
         let round_ended_pos = r1_end
             .events
             .iter()
@@ -7046,7 +7065,8 @@ mod tests {
                 .flags
                 .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
 
-            // Because darkness_fallen is already true, RNG goes straight to create_mana_source(Night).
+            // Because darkness_fallen is already true, RNG goes straight to create_mana_source(Night)
+            // and must match an identical AllNight control state across the full EndTurn transition.
             let mut expected_night_rng = state.rng;
             let expected_night_source = create_mana_source(
                 1,
@@ -7055,15 +7075,20 @@ mod tests {
                 false,
                 &mut expected_night_rng,
             );
+            let mut control_state = state.clone();
+            control_state.scenario_config.day_night_sequence = DayNightSequence::AllNight;
+            let mut control_undo = crate::undo::UndoStack::new();
+            apply_solo_action(&mut control_state, &mut control_undo, &LegalAction::EndTurn);
 
             let res = apply_solo_action(&mut state, &mut undo, &LegalAction::EndTurn);
 
-            assert!(
-                !res.events
-                    .iter()
-                    .any(|e| matches!(e, GameEvent::DarknessCheck { .. })),
-                "Round {ended_round} after nightfall must emit zero DarknessCheck events: {:?}",
+            assert_eq!(
                 res.events
+                    .iter()
+                    .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                    .count(),
+                0,
+                "Round {ended_round} after nightfall must emit zero DarknessCheck events"
             );
             assert!(state.darkness_fallen);
             assert_eq!(state.round, ended_round + 1);
@@ -7071,6 +7096,10 @@ mod tests {
             assert_eq!(
                 state.source.dice, expected_night_source.dice,
                 "Round {ended_round} after nightfall must skip Darkness Check dice rolls"
+            );
+            assert_eq!(
+                state.rng, control_state.rng,
+                "Round {ended_round} after nightfall must match AllNight RNG state exactly"
             );
 
             if ended_round == 4 {

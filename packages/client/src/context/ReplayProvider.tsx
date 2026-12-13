@@ -325,10 +325,10 @@ function isValidReplayEventPayload(event: RustEvent): boolean {
   }
 
   if (event.type === RUST_EVENT_DARKNESS_CHECK) {
-    if (
-      !isOptionalBoolean(event["darkness_fallen"]) ||
-      !isOptionalBoolean(event["darknessFallen"])
-    ) {
+    const snakeFallen = event["darkness_fallen"];
+    const camelFallen = event["darknessFallen"];
+    const hasOutcome = snakeFallen !== undefined || camelFallen !== undefined;
+    if (!hasOutcome || !isOptionalBoolean(snakeFallen) || !isOptionalBoolean(camelFallen)) {
       return false;
     }
   }

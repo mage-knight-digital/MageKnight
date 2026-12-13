@@ -15,6 +15,14 @@ import { PlayerListPanel } from "../PlayerList";
 import { HotkeyHelp } from "./HotkeyHelp";
 import "./RoundBoard.css";
 
+interface RoundPip {
+  readonly roundNumber: number;
+  readonly glyph: string;
+  readonly label: string;
+  readonly title: string;
+  readonly modifierClass: "is-day" | "is-night" | "is-uncertain";
+}
+
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
 export function RoundBoard() {
   const { state } = useGame();
@@ -27,6 +35,37 @@ export function RoundBoard() {
   const isEternalNight = isDarknessIsComing && Boolean(state.darknessFallen);
   const roundSequence = state.roundSchedule ?? [];
   const sequenceSummary = formatDayNightSequenceSummary(state.dayNightSequence);
+
+  const pips: readonly RoundPip[] = isEternalNight
+    ? []
+    : isDarknessIsComing && state.totalRounds > 0
+      ? Array.from({ length: state.totalRounds }, (_, index) => {
+          const roundNumber = index + 1;
+          const isKnownDay = roundNumber <= state.round;
+          const label = isKnownDay
+            ? `Round ${roundNumber}: ${formatTimeOfDay(TIME_OF_DAY_DAY)}`
+            : `Round ${roundNumber}: Undetermined`;
+          return {
+            roundNumber,
+            glyph: isKnownDay ? formatTimeOfDayGlyph(TIME_OF_DAY_DAY) : "?",
+            label,
+            title: isKnownDay
+              ? label
+              : "Undetermined — rolls 2 mana dice at end of each Day round",
+            modifierClass: isKnownDay ? "is-day" : "is-uncertain",
+          };
+        })
+      : roundSequence.map((roundTime, index) => {
+          const roundNumber = index + 1;
+          const label = `Round ${roundNumber}: ${formatTimeOfDay(roundTime)}`;
+          return {
+            roundNumber,
+            glyph: formatTimeOfDayGlyph(roundTime),
+            label,
+            title: label,
+            modifierClass: roundTime === TIME_OF_DAY_NIGHT ? "is-night" : "is-day",
+          };
+        });
 
   return (
     <>
@@ -50,74 +89,32 @@ export function RoundBoard() {
               <span aria-hidden="true">{formatTimeOfDayGlyph(TIME_OF_DAY_NIGHT)}</span>{" "}
               Eternal Night
             </div>
-          ) : isDarknessIsComing && state.totalRounds > 0 ? (
+          ) : pips.length > 0 ? (
             <ol
               className="round-board__sequence"
               aria-label={`Day and Night sequence: ${sequenceSummary}`}
               title={`Day / Night: ${sequenceSummary}`}
             >
-              {Array.from({ length: state.totalRounds }, (_, index) => {
-                const roundNumber = index + 1;
-                const isKnownDay = roundNumber <= state.round;
+              {pips.map(({ roundNumber, glyph, label, title, modifierClass }) => {
                 const isCurrent = roundNumber === state.round;
                 const isPast = roundNumber < state.round;
                 const pipClassName = [
                   "round-board__pip",
-                  isKnownDay ? "is-day" : "is-uncertain",
+                  modifierClass,
                   isCurrent ? "is-current" : "",
                   isPast ? "is-past" : "",
                 ]
                   .filter(Boolean)
                   .join(" ");
-                const label = isKnownDay
-                  ? `Round ${roundNumber}: ${formatTimeOfDay(TIME_OF_DAY_DAY)}`
-                  : `Round ${roundNumber}: Undetermined`;
                 return (
                   <li
                     key={roundNumber}
                     className={pipClassName}
                     aria-current={isCurrent ? "step" : undefined}
                     aria-label={label}
-                    title={
-                      isKnownDay
-                        ? label
-                        : "Undetermined — rolls 2 mana dice at end of each Day round"
-                    }
+                    title={title}
                   >
-                    {isKnownDay ? formatTimeOfDayGlyph(TIME_OF_DAY_DAY) : "?"}
-                  </li>
-                );
-              })}
-            </ol>
-          ) : roundSequence.length > 0 ? (
-            <ol
-              className="round-board__sequence"
-              aria-label={`Day and Night sequence: ${sequenceSummary}`}
-              title={`Day / Night: ${sequenceSummary}`}
-            >
-              {roundSequence.map((roundTime, index) => {
-                const roundNumber = index + 1;
-                const isCurrent = roundNumber === state.round;
-                const isPast = roundNumber < state.round;
-                const isPipNight = roundTime === TIME_OF_DAY_NIGHT;
-                const pipClassName = [
-                  "round-board__pip",
-                  isPipNight ? "is-night" : "is-day",
-                  isCurrent ? "is-current" : "",
-                  isPast ? "is-past" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ");
-                const label = `Round ${roundNumber}: ${formatTimeOfDay(roundTime)}`;
-                return (
-                  <li
-                    key={roundNumber}
-                    className={pipClassName}
-                    aria-current={isCurrent ? "step" : undefined}
-                    aria-label={label}
-                    title={label}
-                  >
-                    {formatTimeOfDayGlyph(roundTime)}
+                    {glyph}
                   </li>
                 );
               })}

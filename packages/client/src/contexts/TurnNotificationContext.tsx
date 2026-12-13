@@ -17,7 +17,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { formatEntityName } from "@mage-knight/shared";
+import { formatEntityName, parseDarknessCheckEvent } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
 import {
   RUST_EVENT_DARKNESS_CHECK,
@@ -121,19 +121,15 @@ export function deriveTurnNotification(
   for (let i = newEvents.length - 1; i >= 0; i--) {
     const rec = asEventRecord(newEvents[i]);
     if (!rec || rec["type"] !== RUST_EVENT_DARKNESS_CHECK) continue;
-    const die1 = readStringField(rec, "die_1", "die1");
-    const die2 = readStringField(rec, "die_2", "die2");
-    const diceSuffix =
-      die1 && die2 ? ` (${formatEntityName(die1)}, ${formatEntityName(die2)})` : "";
-    const darknessFallen = (rec["darkness_fallen"] ?? rec["darknessFallen"]) === true;
+    const { diceLabel, darknessFallen } = parseDarknessCheckEvent(rec);
     if (darknessFallen) {
       return {
-        message: `Darkness has fallen!${diceSuffix} — Eternal Night begins`,
+        message: `Darkness has fallen!${diceLabel} — Eternal Night begins`,
         type: NOTIFICATION_DARKNESS_FALLEN,
       };
     }
     return {
-      message: `Darkness Check${diceSuffix} — Day continues`,
+      message: `Darkness Check${diceLabel} — Day continues`,
       type: NOTIFICATION_ROUND_END,
     };
   }
