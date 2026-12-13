@@ -433,10 +433,33 @@ pub struct ClientCombatEnemy {
     pub abilities: Vec<EnemyAbilityType>,
     /// Multi-attack info (None for single-attack enemies).
     pub attacks: Option<Vec<ClientEnemyAttack>>,
+    /// Per-attack incoming/remaining damage during `CombatPhase::AssignDamage`, indexed by
+    /// `attack_index` (omitted outside AssignDamage).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attacks_damage_remaining: Vec<ClientEnemyAttackDamage>,
 
     // Per-enemy combat state
     pub is_blocked: bool,
     pub is_defeated: bool,
+}
+
+/// Per-attack damage assignment state exposed during `CombatPhase::AssignDamage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientEnemyAttackDamage {
+    /// Total incoming damage for this attack (after modifiers, Cumbersome, city bonuses, and Brutal).
+    pub total_damage: u32,
+    /// Unassigned damage remaining on this attack (0 when blocked, cancelled, defeated, skipped, or assigned).
+    pub remaining_damage: u32,
+    /// Effective attack element (after `ConvertAttackElement` modifiers).
+    pub element: Element,
+    /// Whether Brutal is currently active on this attack (includes Red City bonus; respects nullifiers).
+    pub is_brutal: bool,
+    /// Whether Poison is currently active on this attack (includes Green City bonus; respects nullifiers).
+    pub is_poison: bool,
+    /// Whether Paralyze is currently active on this attack (respects nullifiers).
+    pub is_paralyze: bool,
 }
 
 /// Individual attack entry for multi-attack enemies.

@@ -697,6 +697,37 @@ fn hydrate_combat_enemy(
             .collect()
     });
 
+    let attacks_damage_remaining = match def {
+        Some(d) if combat.phase == CombatPhase::AssignDamage => (0..mk_data::enemies::attack_count(d))
+            .map(|attack_index| {
+                let attack = crate::combat_resolution::effective_enemy_attack(
+                    combat,
+                    enemy,
+                    d,
+                    attack_index,
+                    &state.active_modifiers,
+                    acting_player_id,
+                );
+                ClientEnemyAttackDamage {
+                    total_damage: attack.damage_to_target(),
+                    remaining_damage: crate::combat_resolution::unassigned_attack_damage(
+                        combat,
+                        enemy,
+                        attack_index,
+                        &attack,
+                        acting_player_id,
+                        &state.active_modifiers,
+                    ),
+                    element: attack.element,
+                    is_brutal: attack.is_brutal,
+                    is_poison: attack.is_poison,
+                    is_paralyze: attack.is_paralyze,
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+
     ClientCombatEnemy {
         instance_id: enemy.instance_id.clone(),
         enemy_id: enemy.enemy_id.clone(),
@@ -724,6 +755,7 @@ fn hydrate_combat_enemy(
                     .collect()
             })
         }),
+        attacks_damage_remaining,
 
         is_blocked: enemy.is_blocked,
         is_defeated: enemy.is_defeated,
@@ -1719,6 +1751,393 @@ mod tests {
         let enemies_p0 = &view_p0.combat.as_ref().unwrap().enemies;
         assert_eq!(enemies_p0[0].effective_armor, 1);
         assert_eq!(enemies_p0[1].effective_armor, 4);
+    }
+
+    // -------------------------------------------------------------------------
+    // attacks_damage_remaining (#1401)
+    // -------------------------------------------------------------------------
+
+    const UNIT_0: &str = "unit_0";
+    const UNIT_1: &str = "unit_1";
+
+    fn enter_single_enemy_combat(
+        state: &mut GameState,
+        enemy_id: &str,
+        options: crate::combat::EnterCombatOptions,
+    ) {
+        use mk_data::enemy_piles::format_enemy_token_id;
+        crate::combat::execute_enter_combat_entries(
+            state,
+            0,
+            &[crate::combat::CombatEnemyEntry::encounter_only(
+                format_enemy_token_id(enemy_id, 1).into(),
+                true,
+            )],
+            false,
+            None,
+            options,
+        )
+        .unwrap();
+    }
+
+    fn push_test_unit(state: &mut GameState, instance_id: &str, unit_id: &str) {
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        let level = mk_data::units::get_unit(unit_id).unwrap().level;
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(instance_id),
+            unit_id: UnitId::from(unit_id),
+            level,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+    }
+
+    fn make_test_modifier(
+        id: &str,
+        player_id: &PlayerId,
+        scope: mk_types::modifier::ModifierScope,
+        effect: mk_types::modifier::ModifierEffect,
+    ) -> mk_types::modifier::ActiveModifier {
+        mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(id),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_TREMOR),
+                player_id: player_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope,
+            effect,
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        }
+    }
+
+    fn enemy_attack_modifier(amount: i32) -> mk_types::modifier::ModifierEffect {
+        mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Attack,
+            amount,
+            minimum: 0,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        }
+    }
+
+    fn attacks_damage(state: &GameState, viewer: &PlayerId) -> Vec<Vec<ClientEnemyAttackDamage>> {
+        to_client_state(state, viewer)
+            .combat
+            .expect("combat")
+            .enemies
+            .into_iter()
+            .map(|enemy| enemy.attacks_damage_remaining)
+            .collect()
+    }
+
+    fn physical(total_damage: u32, remaining_damage: u32) -> ClientEnemyAttackDamage {
+        ClientEnemyAttackDamage {
+            total_damage,
+            remaining_damage,
+            element: Element::Physical,
+            is_brutal: false,
+            is_poison: false,
+            is_paralyze: false,
+        }
+    }
+
+    /// Every offered `AssignDamageTo*` must point at an attack the wire reports as having the
+    /// exact remaining damage the engine will resolve (> 0).
+    fn assert_offered_assignments_match_wire(
+        state: &GameState,
+        undo: &crate::undo::UndoStack,
+        viewer: &PlayerId,
+    ) {
+        use mk_types::legal_action::LegalAction;
+        let combat = state.combat.as_ref().unwrap();
+        let player = &state.players[0];
+        let damage = attacks_damage(state, viewer);
+        let legal = crate::legal_actions::enumerate_legal_actions_with_undo(state, 0, undo);
+        for action in &legal.actions {
+            let (LegalAction::AssignDamageToHero { enemy_index, attack_index }
+            | LegalAction::AssignDamageToUnit { enemy_index, attack_index, .. }) = action
+            else {
+                continue;
+            };
+            let enemy = &combat.enemies[*enemy_index];
+            let def = get_enemy(enemy.enemy_id.as_str()).unwrap();
+            let engine_remaining = crate::combat_resolution::effective_enemy_attack(
+                combat,
+                enemy,
+                def,
+                *attack_index,
+                &state.active_modifiers,
+                &player.id,
+            )
+            .remaining_damage();
+            let wire_remaining = damage[*enemy_index][*attack_index].remaining_damage;
+            assert!(wire_remaining > 0, "{action:?} offered while wire reports 0 remaining");
+            assert_eq!(wire_remaining, engine_remaining, "{action:?} wire/engine mismatch");
+        }
+    }
+
+    #[test]
+    fn attacks_damage_remaining_tracks_split_unit_assignment_and_undo() {
+        use mk_data::enemies::ENEMY_IRONCLADS;
+        use mk_data::units::{UNIT_PEASANTS, UNIT_UTEM_GUARDSMEN};
+        use mk_types::ids::UnitInstanceId;
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let player_id = state.players[0].id.clone();
+        enter_single_enemy_combat(&mut state, ENEMY_IRONCLADS, Default::default());
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        push_test_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+        push_test_unit(&mut state, UNIT_1, UNIT_UTEM_GUARDSMEN);
+
+        let brutal = |remaining_damage| ClientEnemyAttackDamage {
+            is_brutal: true,
+            ..physical(8, remaining_damage)
+        };
+        let mut undo = crate::undo::UndoStack::new();
+        let apply = |state: &mut GameState, undo: &mut crate::undo::UndoStack, action: LegalAction| {
+            let legal = crate::legal_actions::enumerate_legal_actions_with_undo(state, 0, undo);
+            assert!(legal.actions.contains(&action), "{action:?} must be legal");
+            crate::action_pipeline::apply_legal_action(state, undo, 0, &action, legal.epoch).unwrap();
+        };
+        let assign = |unit: &str| LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(unit),
+        };
+
+        // Ironclads: 4 Physical Brutal => 8 incoming, all of it unassigned.
+        assert_eq!(attacks_damage(&state, &player_id), vec![vec![brutal(8)]]);
+        assert_offered_assignments_match_wire(&state, &undo, &player_id);
+
+        // Peasants (Armor 3) absorb 3 => 5 carryover on the same attack.
+        apply(&mut state, &mut undo, assign(UNIT_0));
+        assert_eq!(attacks_damage(&state, &player_id), vec![vec![brutal(5)]]);
+        assert_offered_assignments_match_wire(&state, &undo, &player_id);
+
+        // Undo restores the full 8.
+        apply(&mut state, &mut undo, LegalAction::Undo);
+        assert_eq!(attacks_damage(&state, &player_id), vec![vec![brutal(8)]]);
+
+        // Peasants (3) + Utem Guardsmen (5) absorb all 8 => nothing left to assign.
+        apply(&mut state, &mut undo, assign(UNIT_0));
+        apply(&mut state, &mut undo, assign(UNIT_1));
+        assert_eq!(attacks_damage(&state, &player_id), vec![vec![brutal(0)]]);
+        let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.iter().any(|action| matches!(
+            action,
+            LegalAction::AssignDamageToHero { .. } | LegalAction::AssignDamageToUnit { .. }
+        )));
+    }
+
+    #[test]
+    fn attacks_damage_remaining_applies_modifiers_city_bonuses_and_element_conversion() {
+        use mk_data::enemies::{ENEMY_FIRE_MAGES, ENEMY_IRONCLADS, ENEMY_ORC_SKIRMISHERS, ENEMY_PROWLERS};
+        use mk_types::modifier::{ModifierEffect, ModifierScope};
+
+        let damage_for = |enemy_id: &str,
+                          city_color: Option<BasicManaColor>,
+                          tweak: &dyn Fn(&mut GameState, &PlayerId)|
+         -> Vec<ClientEnemyAttackDamage> {
+            let mut state = create_solo_game(42, Hero::Arythea);
+            let player_id = state.players[0].id.clone();
+            enter_single_enemy_combat(
+                &mut state,
+                enemy_id,
+                crate::combat::EnterCombatOptions {
+                    city_color,
+                    ..Default::default()
+                },
+            );
+            state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+            tweak(&mut state, &player_id);
+            attacks_damage(&state, &player_id).remove(0)
+        };
+        let no_tweak = |_: &mut GameState, _: &PlayerId| {};
+
+        // Prowlers: 4 Physical baseline.
+        assert_eq!(damage_for(ENEMY_PROWLERS, None, &no_tweak), vec![physical(4, 4)]);
+
+        // EnemyAttack -1 modifier plus a 1-point Cumbersome reduction => 2.
+        let reduced = damage_for(ENEMY_PROWLERS, None, &|state, player_id| {
+            state.active_modifiers.push(make_test_modifier(
+                "mod_attack_minus_one",
+                player_id,
+                ModifierScope::AllEnemies,
+                enemy_attack_modifier(-1),
+            ));
+            let combat = state.combat.as_mut().unwrap();
+            let id = combat.enemies[0].instance_id.as_str().to_string();
+            combat
+                .cumbersome_attack_reductions
+                .entry(id)
+                .or_default()
+                .insert(0, 1);
+        });
+        assert_eq!(reduced, vec![physical(2, 2)]);
+
+        // Red City grants Brutal to Physical attacks; Green City grants Poison.
+        let red = damage_for(ENEMY_PROWLERS, Some(BasicManaColor::Red), &no_tweak);
+        assert_eq!(red, vec![ClientEnemyAttackDamage { is_brutal: true, ..physical(8, 8) }]);
+        let green = damage_for(ENEMY_PROWLERS, Some(BasicManaColor::Green), &no_tweak);
+        assert_eq!(green, vec![ClientEnemyAttackDamage { is_poison: true, ..physical(4, 4) }]);
+
+        // Blue City adds +2 to Fire attacks: Fire Mages 6 => 8 Fire.
+        let blue = damage_for(ENEMY_FIRE_MAGES, Some(BasicManaColor::Blue), &no_tweak);
+        assert_eq!(
+            blue,
+            vec![ClientEnemyAttackDamage { element: Element::Fire, ..physical(8, 8) }]
+        );
+
+        // ConvertAttackElement Fire -> Physical changes the reported element, not the damage.
+        let converted = damage_for(ENEMY_FIRE_MAGES, None, &|state, player_id| {
+            state.active_modifiers.push(make_test_modifier(
+                "mod_convert_fire",
+                player_id,
+                ModifierScope::AllEnemies,
+                ModifierEffect::ConvertAttackElement {
+                    from_element: Element::Fire,
+                    to_element: Element::Physical,
+                    attack_index: None,
+                },
+            ));
+        });
+        assert_eq!(converted, vec![physical(6, 6)]);
+
+        // A Brutal nullifier drops Ironclads back to 4 and clears the Brutal flag.
+        let nullified = damage_for(ENEMY_IRONCLADS, None, &|state, player_id| {
+            state.active_modifiers.push(make_test_modifier(
+                "mod_nullify_brutal",
+                player_id,
+                ModifierScope::AllEnemies,
+                ModifierEffect::AbilityNullifier {
+                    ability: Some(EnemyAbilityType::Brutal),
+                    ignore_arcane_immunity: false,
+                },
+            ));
+        });
+        assert_eq!(nullified, vec![physical(4, 4)]);
+
+        // Multi-attack: a blocked attack reports 0 remaining while its sibling keeps its damage.
+        let partially_blocked = damage_for(ENEMY_ORC_SKIRMISHERS, None, &|state, _| {
+            state.combat.as_mut().unwrap().enemies[0].attacks_blocked[0] = true;
+        });
+        assert_eq!(partially_blocked, vec![physical(1, 0), physical(1, 1)]);
+    }
+
+    #[test]
+    fn attacks_damage_remaining_preserves_owner_modifiers_during_coop_assign_damage() {
+        use std::collections::BTreeMap;
+        use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_WOLF_RIDERS};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::modifier::ModifierScope;
+
+        const ENEMY_0: &str = "enemy_0";
+        const ENEMY_1: &str = "enemy_1";
+
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+
+        let mut assignments = BTreeMap::new();
+        assignments.insert(p0.as_str().to_string(), vec![ENEMY_0.to_string()]);
+        assignments.insert(p1.as_str().to_string(), vec![ENEMY_1.to_string()]);
+
+        crate::combat::execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[
+                crate::combat::CombatEnemyEntry::encounter_only(
+                    format_enemy_token_id(ENEMY_PROWLERS, 1).into(),
+                    true,
+                ),
+                crate::combat::CombatEnemyEntry::encounter_only(
+                    format_enemy_token_id(ENEMY_WOLF_RIDERS, 1).into(),
+                    true,
+                ),
+            ],
+            true,
+            None,
+            crate::combat::EnterCombatOptions {
+                enemy_assignments: Some(assignments),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Player 0's AllEnemies -2 attack modifier applies only to Player 0's enemy (Prowlers).
+        state.active_modifiers.push(make_test_modifier(
+            "mod_p0_attack_minus_two",
+            &p0,
+            ModifierScope::AllEnemies,
+            enemy_attack_modifier(-2),
+        ));
+
+        // enemy_0 blocked so the cooperative damage assignee rotates to Player 1.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+            combat.enemies[0].is_blocked = true;
+            combat.enemies[0].attacks_blocked[0] = true;
+        }
+
+        let view_p1 = to_client_state(&state, &p1);
+        assert_eq!(view_p1.current_player_id, p1);
+        let expected = vec![vec![physical(2, 0)], vec![physical(3, 3)]];
+        assert_eq!(attacks_damage(&state, &p1), expected);
+        assert_eq!(attacks_damage(&state, &p0), expected);
+    }
+
+    #[test]
+    fn attacks_damage_remaining_omitted_outside_assign_damage_and_legacy_serde() {
+        use mk_data::enemies::ENEMY_IRONCLADS;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+        enter_single_enemy_combat(&mut state, ENEMY_IRONCLADS, Default::default());
+
+        let enemy_json = |state: &GameState| {
+            let client = to_client_state(state, &player_id);
+            serde_json::to_value(&client.combat.unwrap().enemies[0]).unwrap()
+        };
+
+        for phase in [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack] {
+            state.combat.as_mut().unwrap().phase = phase;
+            let json = enemy_json(&state);
+            assert!(
+                json.get("attacksDamageRemaining").is_none(),
+                "attacksDamageRemaining must be omitted in {phase:?}"
+            );
+        }
+
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        let mut json = enemy_json(&state);
+        assert_eq!(
+            json["attacksDamageRemaining"],
+            serde_json::json!([{
+                "totalDamage": 8,
+                "remainingDamage": 8,
+                "element": "physical",
+                "isBrutal": true,
+                "isPoison": false,
+                "isParalyze": false,
+            }])
+        );
+
+        // Legacy snapshots without the field still deserialize, with an empty list.
+        json.as_object_mut().unwrap().remove("attacksDamageRemaining");
+        let legacy: ClientCombatEnemy = serde_json::from_value(json)
+            .expect("legacy snapshot without attacksDamageRemaining should deserialize");
+        assert!(legacy.attacks_damage_remaining.is_empty());
     }
 
     #[test]
