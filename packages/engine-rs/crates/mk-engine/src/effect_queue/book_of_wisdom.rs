@@ -21,7 +21,8 @@ pub(super) fn apply_book_of_wisdom(
     // Find eligible hand cards: non-wound, non-self action cards with a color
     let eligible = eligible_colored_hand_cards(
         &state.players[player_idx].hand,
-        CARD_BOOK_OF_WISDOM,
+        Some(CARD_BOOK_OF_WISDOM),
+        None,
         ColoredHandCardScope::ActionCards,
     );
 
@@ -188,7 +189,8 @@ pub(crate) fn enumerate_book_of_wisdom_choices(
         BookOfWisdomPhase::SelectCard => {
             for (idx, _) in eligible_colored_hand_cards(
                 &player.hand,
-                CARD_BOOK_OF_WISDOM,
+                Some(CARD_BOOK_OF_WISDOM),
+                None,
                 ColoredHandCardScope::ActionCards,
             ) {
                 actions.push(LegalAction::ResolveBookOfWisdom {
@@ -207,7 +209,8 @@ pub(crate) fn enumerate_book_of_wisdom_choices(
 pub(super) fn is_resolvable(state: &GameState, player_idx: usize) -> bool {
     !eligible_colored_hand_cards(
         &state.players[player_idx].hand,
-        CARD_BOOK_OF_WISDOM,
+        Some(CARD_BOOK_OF_WISDOM),
+        None,
         ColoredHandCardScope::ActionCards,
     )
     .is_empty()

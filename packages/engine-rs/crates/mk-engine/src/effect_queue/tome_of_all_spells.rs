@@ -10,10 +10,11 @@ use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, EffectMode, PendingTomeOfAllSpells};
 use mk_types::state::GameState;
 
-pub(super) fn eligible_discard_cards(hand: &[CardId]) -> Vec<(usize, BasicManaColor)> {
+fn eligible_discard_cards(hand: &[CardId]) -> Vec<(usize, BasicManaColor)> {
     eligible_colored_hand_cards(
         hand,
-        CARD_TOME_OF_ALL_SPELLS,
+        Some(CARD_TOME_OF_ALL_SPELLS),
+        None,
         ColoredHandCardScope::ActionCards,
     )
 }
@@ -127,7 +128,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
             // Look up the spell and resolve its effect through the queue
             let spell_def = mk_data::cards::get_spell_card(spell_id.as_str());
             if let Some(def) = spell_def {
-                let effect = super::magic_talent::spell_mode_effect(&def, pending.mode).clone();
+                let effect = crate::card_payment::card_mode_effect(&def, pending.mode).clone();
                 // Resolve the spell's effect through the effect queue
                 // The spell stays in the offer (not consumed)
                 super::continuation::run_effect(

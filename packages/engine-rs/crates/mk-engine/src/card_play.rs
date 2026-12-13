@@ -114,11 +114,7 @@ pub(crate) fn play_card_with_undo(
             payments
         }
     };
-    let effect = if powered {
-        card_def.powered_effect
-    } else {
-        card_def.basic_effect
-    };
+    let effect = card_payment::card_mode_effect(&card_def, mode).clone();
 
     let player = &mut state.players[player_idx];
     player.hand.remove(hand_index);

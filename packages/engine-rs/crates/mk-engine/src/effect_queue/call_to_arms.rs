@@ -17,14 +17,11 @@
 //! isn't offered and the self-wound has no lasting effect.
 
 use super::choice_resolution::ResolveChoiceError;
-use super::magic_talent::{
-    colored_hand_cards_excluding, is_offer_spell_mode_allowed, spell_mode_effect,
-};
-use super::tome_of_all_spells::{
-    eligible_discard_cards as tome_eligible_discard_cards, is_tome_offer_spell_allowed,
-};
+use super::magic_talent::is_offer_spell_mode_allowed;
+use super::tome_of_all_spells::is_tome_offer_spell_allowed;
 use super::utils::{
-    eligible_unit_offer_indices, has_matching_color_offer_spell, resume_continuation,
+    eligible_unit_offer_indices, hand_indices_matching_offer_spells, resume_continuation,
+    ColoredHandCardScope,
 };
 use super::ResolveResult;
 use crate::card_payment;
@@ -215,7 +212,7 @@ pub(crate) fn can_borrow_heroes_after_assault_payment(
             return false;
         };
         [EffectMode::Basic, EffectMode::Powered].into_iter().any(|mode| {
-            matches!(spell_mode_effect(&card_def, mode), CardEffect::CallToArms)
+            matches!(card_payment::card_mode_effect(&card_def, mode), CardEffect::CallToArms)
                 && can_pay_and_borrow_heroes(state, player_idx, &card_def, mode)
         })
     });
@@ -223,46 +220,60 @@ pub(crate) fn can_borrow_heroes_after_assault_payment(
         return true;
     }
 
-    // 2. Magic Talent basic from hand: reuse shared offer-spell matching and
-    // Magic Talent's discard/mode-eligibility rules, checking post-cast Heroes
-    // borrowability without requiring prior assault payment.
+    // 2. Magic Talent basic from hand: reuse shared hand/offer-spell matching and
+    // Magic Talent's mode-eligibility rules, checking post-cast Heroes borrowability
+    // without requiring prior assault payment.
     let has_magic_talent_cast = hand
         .iter()
         .enumerate()
         .filter(|(_, card_id)| card_id.as_str() == CARD_MAGIC_TALENT)
         .any(|(mt_idx, _)| {
-            has_matching_color_offer_spell(
-                &state.offers.spells,
-                colored_hand_cards_excluding(hand, Some(mt_idx)).map(|(_, color)| color),
+            !hand_indices_matching_offer_spells(
+                state,
+                player_idx,
+                ColoredHandCardScope::AllColored,
+                None,
+                Some(mt_idx),
                 |_, spell_def| {
                     [EffectMode::Basic, EffectMode::Powered].into_iter().any(|mode| {
                         is_offer_spell_mode_allowed(state, player_idx, spell_def, mode)
-                            && matches!(spell_mode_effect(spell_def, mode), CardEffect::CallToArms)
+                            && matches!(
+                                card_payment::card_mode_effect(spell_def, mode),
+                                CardEffect::CallToArms
+                            )
                             && can_pay_and_borrow_heroes(state, player_idx, spell_def, mode)
                     })
                 },
             )
+            .is_empty()
         });
     if has_magic_talent_cast {
         return true;
     }
 
-    // 3. Tome of All Spells basic from hand: reuse shared offer-spell matching
-    // and Tome's discard/offer-allowance rules (spell casts for free; current-mana
-    // Heroes borrowability was already verified above).
+    // 3. Tome of All Spells basic from hand: reuse shared hand/offer-spell matching
+    // and Tome's offer-allowance rules (spell casts for free; current-mana Heroes
+    // borrowability was already verified above).
     hand.iter()
-        .any(|card_id| card_id.as_str() == CARD_TOME_OF_ALL_SPELLS)
-        && has_matching_color_offer_spell(
-            &state.offers.spells,
-            tome_eligible_discard_cards(hand).into_iter().map(|(_, color)| color),
-            |spell_id, spell_def| {
-                is_tome_offer_spell_allowed(state, player_idx, EffectMode::Basic, spell_id)
-                    && matches!(
-                        spell_mode_effect(spell_def, EffectMode::Basic),
-                        CardEffect::CallToArms
-                    )
-            },
-        )
+        .enumerate()
+        .filter(|(_, card_id)| card_id.as_str() == CARD_TOME_OF_ALL_SPELLS)
+        .any(|(tome_idx, _)| {
+            !hand_indices_matching_offer_spells(
+                state,
+                player_idx,
+                ColoredHandCardScope::ActionCards,
+                Some(CARD_TOME_OF_ALL_SPELLS),
+                Some(tome_idx),
+                |spell_id, spell_def| {
+                    is_tome_offer_spell_allowed(state, player_idx, EffectMode::Basic, spell_id)
+                        && matches!(
+                            card_payment::card_mode_effect(spell_def, EffectMode::Basic),
+                            CardEffect::CallToArms
+                        )
+                },
+            )
+            .is_empty()
+        })
 }
 
 fn can_afford_now(state: &GameState, player_idx: usize) -> impl Fn(ManaColor) -> bool + '_ {

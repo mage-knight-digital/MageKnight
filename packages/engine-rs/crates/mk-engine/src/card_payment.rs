@@ -24,6 +24,14 @@ pub(crate) enum CardManaCost {
     ColorAndBlack(BasicManaColor),
 }
 
+/// Return a card's basic or powered effect for `mode`.
+pub(crate) fn card_mode_effect(card: &CardDefinition, mode: EffectMode) -> &CardEffect {
+    match mode {
+        EffectMode::Basic => &card.basic_effect,
+        EffectMode::Powered => &card.powered_effect,
+    }
+}
+
 pub(crate) fn cost(
     card: &CardDefinition,
     mode: EffectMode,
@@ -106,10 +114,7 @@ pub(crate) fn payments_for_card_from_hand<'a>(
     cost: CardManaCost,
     source_hand_index: Option<usize>,
 ) -> impl Iterator<Item = CardManaPayment> + 'a {
-    let effect = match mode {
-        EffectMode::Basic => &card.basic_effect,
-        EffectMode::Powered => &card.powered_effect,
-    };
+    let effect = card_mode_effect(card, mode);
     let resource_check = crate::effect_queue::post_payment_resource_check(effect);
     let filter_card_boost = matches!(effect, CardEffect::CardBoost { .. })
         && crate::legal_actions::cards::has_any_action_card_boost_target(

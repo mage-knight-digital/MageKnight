@@ -182,10 +182,7 @@ pub(super) fn apply_resolve_maximal_effect(
         .ok_or_else(|| ApplyError::InternalError(format!(
             "ResolveMaximalEffect: card {} not found", card_id.as_str()
         )))?;
-    let effect = match pending.effect_kind {
-        mk_types::pending::EffectMode::Basic => card_def.basic_effect.clone(),
-        mk_types::pending::EffectMode::Powered => card_def.powered_effect.clone(),
-    };
+    let effect = crate::card_payment::card_mode_effect(&card_def, pending.effect_kind).clone();
 
     // Resolve the effect multiplied times
     let effects: Vec<effect_queue::QueuedEffect> = (0..pending.multiplier)

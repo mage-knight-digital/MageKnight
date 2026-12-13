@@ -1,12 +1,29 @@
 //! Shared, read-only queries for hand cards and card offers.
 
+use mk_data::cards::CardDefinition;
 use mk_types::effect::CardEffect;
 use mk_types::enums::{BasicManaColor, DeedCardType};
 use mk_types::ids::CardId;
+use mk_types::state::GameState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColoredHandCardScope {
+    /// Basic and Advanced Action cards only (Book of Wisdom, Tome of All Spells).
     ActionCards,
+    /// Any card with a basic mana color (Basic Action, Advanced Action, or Spell —
+    /// Magic Talent basic).
+    AllColored,
+}
+
+impl ColoredHandCardScope {
+    /// Resolve the basic mana color of `card_id` under this scope.
+    pub(crate) fn card_color(self, card_id: &CardId) -> Option<BasicManaColor> {
+        match self {
+            Self::ActionCards => mk_data::cards::get_card_color(card_id.as_str()),
+            Self::AllColored => mk_data::cards::get_card(card_id.as_str())
+                .and_then(|def| def.color.to_basic_mana_color()),
+        }
+    }
 }
 
 /// Return hand indices that satisfy a card-specific eligibility rule.
@@ -65,20 +82,66 @@ pub(crate) fn colored_card_offer_entries(
         .collect()
 }
 
+/// Collect `(hand_index, color)` for hand cards matching `scope`, excluding any
+/// entry matching `excluded_card_id` or `excluded_hand_index`.
 pub(crate) fn eligible_colored_hand_cards(
     hand: &[CardId],
-    excluded_card_id: &str,
+    excluded_card_id: Option<&str>,
+    excluded_hand_index: Option<usize>,
     scope: ColoredHandCardScope,
 ) -> Vec<(usize, BasicManaColor)> {
-    eligible_hand_card_indices(hand, |card_id| card_id.as_str() != excluded_card_id)
-        .into_iter()
-        .filter_map(|index| {
-            let card_id = &hand[index];
-            let color = match scope {
-                ColoredHandCardScope::ActionCards => mk_data::cards::get_card_color(card_id.as_str()),
-            }?;
-            Some((index, color))
+    hand.iter()
+        .enumerate()
+        .filter_map(|(index, card_id)| {
+            if excluded_hand_index == Some(index)
+                || excluded_card_id.is_some_and(|id| card_id.as_str() == id)
+            {
+                return None;
+            }
+            Some((index, scope.card_color(card_id)?))
         })
         .collect()
+}
+
+/// Return hand indices of colored cards matching `scope` (excluding optional
+/// `excluded_card_id` and `excluded_hand_index`) whose color matches at least
+/// one spell in `state.offers.spells` satisfying `spell_matches`.
+pub(crate) fn hand_indices_matching_offer_spells(
+    state: &GameState,
+    player_idx: usize,
+    scope: ColoredHandCardScope,
+    excluded_card_id: Option<&str>,
+    excluded_hand_index: Option<usize>,
+    mut spell_matches: impl FnMut(&CardId, &CardDefinition) -> bool,
+) -> Vec<usize> {
+    let mut color_has_matching_spell = [None; 4];
+    let color_slot = |color: BasicManaColor| match color {
+        BasicManaColor::Red => 0,
+        BasicManaColor::Blue => 1,
+        BasicManaColor::Green => 2,
+        BasicManaColor::White => 3,
+    };
+    let offer_spells =
+        colored_card_offer_entries(&state.offers.spells, mk_data::cards::get_spell_color);
+
+    eligible_colored_hand_cards(
+        &state.players[player_idx].hand,
+        excluded_card_id,
+        excluded_hand_index,
+        scope,
+    )
+    .into_iter()
+    .filter_map(|(index, color)| {
+        let slot = color_slot(color);
+        let has_match = *color_has_matching_spell[slot].get_or_insert_with(|| {
+            offer_spells.iter().any(|(_, spell_id, spell_color)| {
+                *spell_color == color
+                    && mk_data::cards::get_spell_card(spell_id.as_str())
+                        .is_some_and(|spell_def| spell_matches(spell_id, &spell_def))
+            })
+        });
+        has_match.then_some(index)
+    })
+    .collect()
 }
 

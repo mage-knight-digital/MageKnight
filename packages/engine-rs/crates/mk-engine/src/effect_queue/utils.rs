@@ -13,7 +13,8 @@ use crate::undo::UndoStack;
 
 pub(crate) use super::card_queries::{
     colored_card_offer_entries, eligible_action_hand_indices, eligible_colored_hand_cards,
-    eligible_hand_card_indices, hand_card_effect_choices, is_action_card, ColoredHandCardScope,
+    eligible_hand_card_indices, hand_card_effect_choices, hand_indices_matching_offer_spells,
+    is_action_card, ColoredHandCardScope,
 };
 
 use super::{
@@ -60,31 +61,6 @@ pub(super) fn eligible_unit_offer_indices(
                 .map(|_| index)
         })
         .collect()
-}
-
-/// Whether any color in `discard_colors` matches a spell in `spell_offer`
-/// whose definition satisfies `spell_matches`.
-pub(super) fn has_matching_color_offer_spell(
-    spell_offer: &[CardId],
-    discard_colors: impl IntoIterator<Item = BasicManaColor>,
-    mut spell_matches: impl FnMut(&CardId, &mk_data::cards::CardDefinition) -> bool,
-) -> bool {
-    let mut colors = arrayvec::ArrayVec::<BasicManaColor, 4>::new();
-    for color in discard_colors {
-        if !colors.contains(&color) {
-            colors.push(color);
-        }
-    }
-    if colors.is_empty() {
-        return false;
-    }
-    colored_card_offer_entries(spell_offer, mk_data::cards::get_spell_color)
-        .into_iter()
-        .any(|(_, spell_id, spell_color)| {
-            colors.contains(&spell_color)
-                && mk_data::cards::get_spell_card(spell_id.as_str())
-                    .is_some_and(|spell_def| spell_matches(&spell_id, &spell_def))
-        })
 }
 
 /// Return offered units eligible for Free Recruit when the player has a command slot.
@@ -157,7 +133,7 @@ pub(crate) fn select_colored_hand_card(
     scope: ColoredHandCardScope,
     destination: HandCardDestination,
 ) -> Option<(CardId, BasicManaColor)> {
-    let (_, color) = eligible_colored_hand_cards(&player.hand, excluded_card_id, scope)
+    let (_, color) = eligible_colored_hand_cards(&player.hand, Some(excluded_card_id), None, scope)
         .into_iter()
         .find(|(index, _)| *index == hand_index)?;
     let card_id = player.hand.remove(hand_index);

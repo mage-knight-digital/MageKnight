@@ -21,8 +21,8 @@
 use super::choice_resolution::ResolveChoiceError;
 use super::conditions::is_resolvable;
 use super::utils::{
-    colored_card_offer_entries, has_matching_color_offer_spell, replenish_spell_offer,
-    resolve_eligible_noop_choice,
+    colored_card_offer_entries, hand_indices_matching_offer_spells, replenish_spell_offer,
+    resolve_eligible_noop_choice, ColoredHandCardScope,
 };
 use super::ResolveResult;
 use crate::card_payment;
@@ -38,32 +38,6 @@ use mk_types::pending::{
     EffectMode, MagicTalentSpellEntry, PendingChoice,
 };
 use mk_types::state::{GameState, PlayerFlags};
-
-/// Return the basic mana color of any colored card (Basic Action, Advanced Action,
-/// or Spell). Returns `None` for colorless Artifacts, Wounds, and unknown IDs.
-fn colored_hand_card_color(card_id: &CardId) -> Option<BasicManaColor> {
-    mk_data::cards::get_card(card_id.as_str()).and_then(|def| def.color.to_basic_mana_color())
-}
-
-/// Iterate `(hand_index, color)` for all colored cards in `hand`, excluding `excluded_hand_index`.
-pub(super) fn colored_hand_cards_excluding(
-    hand: &[CardId],
-    excluded_hand_index: Option<usize>,
-) -> impl Iterator<Item = (usize, BasicManaColor)> + '_ {
-    hand.iter().enumerate().filter_map(move |(idx, card_id)| {
-        if excluded_hand_index == Some(idx) {
-            return None;
-        }
-        Some((idx, colored_hand_card_color(card_id)?))
-    })
-}
-
-pub(super) fn spell_mode_effect(spell_def: &CardDefinition, mode: EffectMode) -> &CardEffect {
-    match mode {
-        EffectMode::Basic => &spell_def.basic_effect,
-        EffectMode::Powered => &spell_def.powered_effect,
-    }
-}
 
 /// Check context/phase/mode gates for casting an offer spell in `mode`
 /// (Time Bending gate plus Combat/Healing rules per O5/S5), independent of
@@ -81,7 +55,7 @@ pub(super) fn is_offer_spell_mode_allowed(
         return false;
     }
 
-    let effect = spell_mode_effect(spell_def, mode);
+    let effect = card_payment::card_mode_effect(spell_def, mode);
     let categories = match mode {
         EffectMode::Basic => spell_def.basic_categories,
         EffectMode::Powered => spell_def.powered_categories,
@@ -119,7 +93,7 @@ fn is_offer_spell_castable(
     mode: EffectMode,
 ) -> bool {
     is_offer_spell_mode_allowed(state, player_idx, spell_def, mode)
-        && is_resolvable(state, player_idx, spell_mode_effect(spell_def, mode))
+        && is_resolvable(state, player_idx, card_payment::card_mode_effect(spell_def, mode))
         && card_payment::can_pay(state, player_idx, spell_def, mode, None)
 }
 
@@ -160,23 +134,18 @@ fn eligible_discard_hand_indices(
     player_idx: usize,
     excluded_hand_index: Option<usize>,
 ) -> Vec<usize> {
-    let mut color_has_castable_spell = [None; 4];
-    let color_slot = |color: BasicManaColor| match color {
-        BasicManaColor::Red => 0,
-        BasicManaColor::Blue => 1,
-        BasicManaColor::Green => 2,
-        BasicManaColor::White => 3,
-    };
-
-    colored_hand_cards_excluding(&state.players[player_idx].hand, excluded_hand_index)
-        .filter_map(|(idx, color)| {
-            let slot = color_slot(color);
-            let castable = *color_has_castable_spell[slot].get_or_insert_with(|| {
-                !eligible_offer_spells_for_color(state, player_idx, color).is_empty()
-            });
-            castable.then_some(idx)
-        })
-        .collect()
+    hand_indices_matching_offer_spells(
+        state,
+        player_idx,
+        ColoredHandCardScope::AllColored,
+        None,
+        excluded_hand_index,
+        |_, spell_def| {
+            [EffectMode::Basic, EffectMode::Powered]
+                .into_iter()
+                .any(|mode| is_offer_spell_castable(state, player_idx, spell_def, mode))
+        },
+    )
 }
 
 fn discard_hand_card(state: &mut GameState, player_idx: usize, hand_index: usize) {
@@ -206,10 +175,7 @@ fn cast_offer_spell(
         mode,
         payments,
     } = cast;
-    let effect = match mode {
-        EffectMode::Basic => spell_def.basic_effect,
-        EffectMode::Powered => spell_def.powered_effect,
-    };
+    let effect = card_payment::card_mode_effect(&spell_def, mode).clone();
 
     if payments.len() > 1 {
         let options = vec![CardEffect::Noop; payments.len()];
@@ -285,8 +251,8 @@ pub(super) fn apply_magic_talent_basic(
         0 => ResolveResult::Skipped,
         1 => {
             let hand_index = eligible_discards[0];
-            let Some(card_color) =
-                colored_hand_card_color(&state.players[player_idx].hand[hand_index])
+            let Some(card_color) = ColoredHandCardScope::AllColored
+                .card_color(&state.players[player_idx].hand[hand_index])
             else {
                 return ResolveResult::Skipped;
             };
@@ -369,16 +335,7 @@ pub(super) fn is_basic_resolvable(
     player_idx: usize,
     excluded_hand_index: Option<usize>,
 ) -> bool {
-    has_matching_color_offer_spell(
-        &state.offers.spells,
-        colored_hand_cards_excluding(&state.players[player_idx].hand, excluded_hand_index)
-            .map(|(_, color)| color),
-        |_, spell_def| {
-            [EffectMode::Basic, EffectMode::Powered]
-                .into_iter()
-                .any(|mode| is_offer_spell_castable(state, player_idx, spell_def, mode))
-        },
-    )
+    !eligible_discard_hand_indices(state, player_idx, excluded_hand_index).is_empty()
 }
 
 pub(super) fn is_powered_resolvable(state: &GameState, player_idx: usize) -> bool {
@@ -427,7 +384,7 @@ pub(super) fn resolve_choice(
             let card_color = state.players[player_idx]
                 .hand
                 .get(hand_index)
-                .and_then(colored_hand_card_color);
+                .and_then(|card_id| ColoredHandCardScope::AllColored.card_color(card_id));
             let Some(card_color) = card_color else {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InternalError(
