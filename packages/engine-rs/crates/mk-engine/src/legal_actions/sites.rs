@@ -86,6 +86,24 @@ pub(super) fn enumerate_site_actions(
         }
     }
 
+    // EnterSite — occupied unconquered Mines (Mine Liberation scenario; uninhabited, so -7 rep does not block)
+    if state.scenario_config.mines_require_liberation
+        && site.site_type == SiteType::Mine
+        && !site.is_conquered
+        && !hex_state.enemies.is_empty()
+        && !player
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+    {
+        let has_fightable_enemy = hex_state.enemies.iter().any(|e| {
+            e.token_id.as_str() != mk_data::enemy_piles::SUBSTITUTE_BROWN_TOKEN_ID
+                || pile_has_tokens(state, mk_types::enums::EnemyColor::Brown, 1)
+        });
+        if has_fightable_enemy {
+            actions.push(LegalAction::EnterSite);
+        }
+    }
+
     // AncientRuins — altar tribute or enter site (enemy token)
     // NOTE: AncientRuins are NOT blocked by X-space (rep -7) — they're adventure sites.
     if site.site_type == SiteType::AncientRuins

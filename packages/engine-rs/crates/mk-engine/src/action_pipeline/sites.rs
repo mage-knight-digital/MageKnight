@@ -3,7 +3,7 @@
 use mk_data::cards::{
     BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_WOUND,
 };
-use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
+use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
 use mk_data::offers::take_from_offer;
 use mk_data::sites::BURN_MONASTERY_REP_PENALTY;
 use mk_types::enums::*;
@@ -195,6 +195,47 @@ pub(super) fn apply_enter_site(
         }
 
         enemy_tokens = drawn;
+    } else if site_type == SiteType::Mine {
+        if !state.scenario_config.mines_require_liberation
+            || site.is_conquered
+            || hex_state.enemies.is_empty()
+        {
+            return Err(ApplyError::InternalError(
+                "EnterSite: mine is not an occupied unliberated mine".into(),
+            ));
+        }
+
+        let existing: Vec<HexEnemy> = hex_state.enemies.iter().cloned().collect();
+        let mut resolved_enemies = ArrayVec::<HexEnemy, MAX_HEX_ENEMIES>::new();
+        for mut enemy in existing {
+            if enemy.token_id.as_str() == SUBSTITUTE_BROWN_TOKEN_ID {
+                if let Some(drawn_token) =
+                    draw_enemy_token(&mut state.enemy_tokens, EnemyColor::Brown, &mut state.rng)
+                {
+                    enemy.token_id = drawn_token;
+                    enemy.is_revealed = true;
+                    resolved_enemies.push(enemy);
+                }
+            } else {
+                enemy.is_revealed = true;
+                resolved_enemies.push(enemy);
+            }
+        }
+
+        if resolved_enemies.is_empty() {
+            return Err(ApplyError::InternalError(
+                "EnterSite: no mine guardians available to fight".into(),
+            ));
+        }
+
+        let hex = state
+            .map
+            .hexes
+            .get_mut(&hex_key)
+            .ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
+        hex.enemies = resolved_enemies.clone();
+
+        enemy_tokens = resolved_enemies.iter().map(|e| e.token_id.clone()).collect();
     } else {
         // MonsterDen/SpawningGrounds: use existing hex enemies, or draw if none
         if !hex_state.enemies.is_empty() {
@@ -241,6 +282,13 @@ pub(super) fn apply_enter_site(
             units_allowed: false,
             night_mana_rules: true,
             discard_enemies_on_failure: true,
+            ..Default::default()
+        },
+        // Mine (Mine Liberation): Night mana rules apply, units ARE allowed, surviving guardians stay.
+        SiteType::Mine => combat::EnterCombatOptions {
+            units_allowed: true,
+            night_mana_rules: true,
+            discard_enemies_on_failure: false,
             ..Default::default()
         },
         _ => Default::default(),

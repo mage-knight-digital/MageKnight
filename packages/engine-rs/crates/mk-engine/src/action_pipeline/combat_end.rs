@@ -49,15 +49,16 @@ fn remove_and_discard_hex_tokens(
     removed_tokens
 }
 
-/// Number of turn ends (counting the current conquering turn) before the game
-/// ends once all cities are conquered.
+/// Number of turn ends (counting the current triggering turn) before the game
+/// ends once a scenario's final-round objective is met (e.g., all cities
+/// conquered, or all tiles revealed and all mines liberated).
 ///
-/// Rulebook ("Full Conquest" / "Solo Conquest"): when all cities are conquered,
-/// every player — including the player who conquered the last city — takes one
-/// last turn (the Dummy player does not, and is skipped during final turns in
-/// `end_turn::advance_turn`). Counting the conquering turn itself plus one final
-/// turn per human player gives `players.len() + 1`.
-fn final_turns_after_all_cities_conquered(state: &GameState) -> u32 {
+/// Rulebook ("Full Conquest" / "Solo Conquest" / "Mine Liberation"): once the
+/// objective triggers, every player — including the triggering player — takes
+/// one last turn (the Dummy player does not, and is skipped during final turns
+/// in `end_turn::advance_turn`). Counting the triggering turn itself plus one
+/// final turn per human player gives `players.len() + 1`.
+fn final_turns_after_scenario_objective(state: &GameState) -> u32 {
     state.players.len() as u32 + 1
 }
 
@@ -292,7 +293,19 @@ fn check_city_conquered_scenario_end(state: &mut GameState) {
         .count() as u32;
     if conquered_city_count >= state.scenario_config.city_tile_count {
         state.scenario_end_triggered = true;
-        state.final_turns_remaining = Some(final_turns_after_all_cities_conquered(state));
+        state.final_turns_remaining = Some(final_turns_after_scenario_objective(state));
+    }
+}
+
+pub(crate) fn check_mines_liberation_scenario_end(state: &mut GameState) {
+    if state.scenario_end_triggered
+        || state.scenario_config.end_trigger != ScenarioEndTrigger::TilesRevealedAndMinesLiberated
+    {
+        return;
+    }
+    if crate::scoring::are_all_tiles_revealed_and_mines_liberated(state) {
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(final_turns_after_scenario_objective(state));
     }
 }
 
@@ -415,13 +428,29 @@ fn resolve_site_conquest(
                             }
                         }
                     } else if summary.site_conquered {
+                        let mut conquered_mine_rep: i32 = 0;
+                        let tile_id = hex.tile_id;
                         if let Some(ref mut site) = hex.site {
                             if !site.is_conquered {
                                 site.is_conquered = true;
                                 site.owner = Some(player_id.clone());
                                 outcomes.conquered_site_type = Some(site.site_type);
                                 hex.shield_tokens.push(player_id.clone());
+                                if site.site_type == SiteType::Mine
+                                    && state.scenario_config.mines_require_liberation
+                                {
+                                    conquered_mine_rep = if mk_data::tiles::is_core_tile(tile_id) {
+                                        2
+                                    } else {
+                                        1
+                                    };
+                                }
                             }
+                        }
+                        if conquered_mine_rep > 0 {
+                            state.players[player_idx].reputation =
+                                (state.players[player_idx].reputation as i32 + conquered_mine_rep)
+                                    .clamp(-7, 7) as i8;
                         }
                     }
                 }
@@ -446,6 +475,7 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
     let (outcomes, combat_context, participant_player_ids) = if let Some(ref summary) = summary {
         reconcile_combat_tokens(state, player_idx, summary);
         let outcomes = resolve_site_conquest(state, player_idx, summary);
+        check_mines_liberation_scenario_end(state);
         (
             outcomes,
             Some(summary.combat_context),

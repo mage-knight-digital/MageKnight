@@ -262,6 +262,7 @@ Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid hea
 - Commerce: BuySpell (7 influence), LearnAA (6 influence), BurnMonastery (-3 rep, violet enemy, artifact reward)
 - Conquest rewards: `queue_site_reward` → auto-grant or defer → `promote_site_reward`
 - City-color commerce: Blue (spells), Green (AA from offer or deck), Red (artifact blind draw), White (elite unit + all types)
+- Scenario rule flags (`ScenarioConfig`): `mines_require_liberation` (Mine guardians, Night+Units `EnterSite` liberation, +1/+2 Rep, Day/Night remote crystal grants, `Core1` exclusion), `cities_friendly_no_leader` (cities start conquered with no owner, 1 shield per player, +1 hand limit instead of +2 leader bonus), `fixed_city_tiles` (ordered city tiles instead of random shuffle), and `ScenarioEndTrigger::TilesRevealedAndMinesLiberated` (`N + 1` final turns once tile decks are empty and all mines conquered)
 
 ### Dummy Player (Solo Mode)
 In turn_order but NOT in `state.players`. Auto-executes turns.

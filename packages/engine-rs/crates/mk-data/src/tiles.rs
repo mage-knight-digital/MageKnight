@@ -452,12 +452,24 @@ pub fn create_tile_deck(
     let countryside = countryside_pool[..config.countryside_tile_count as usize].to_vec();
 
     let mut non_city_pool = all_non_city_core_tiles();
+    if config.mines_require_liberation {
+        non_city_pool.retain(|&tile_id| tile_id != TileId::Core1);
+    }
     rng.shuffle(&mut non_city_pool);
     let non_city = non_city_pool[..config.core_tile_count as usize].to_vec();
 
-    let mut city_pool = all_city_core_tiles();
-    rng.shuffle(&mut city_pool);
-    let cities = city_pool[..config.city_tile_count as usize].to_vec();
+    let cities = if !config.fixed_city_tiles.is_empty() {
+        config
+            .fixed_city_tiles
+            .iter()
+            .take(config.city_tile_count as usize)
+            .copied()
+            .collect()
+    } else {
+        let mut city_pool = all_city_core_tiles();
+        rng.shuffle(&mut city_pool);
+        city_pool[..config.city_tile_count as usize].to_vec()
+    };
 
     // Core deck: non-city tiles on top, city tiles at bottom (drawn last)
     let mut core = non_city;
@@ -773,5 +785,47 @@ mod tests {
         // Last core entry should be a city tile
         let last = *deck.core.last().unwrap();
         assert!(is_city_tile(last), "Last core tile should be a city tile, got {:?}", last);
+    }
+
+    #[test]
+    fn create_tile_deck_mine_liberation_invariants() {
+        let cases = [
+            (crate::scenarios::mine_liberation_2p(), 8, 2),
+            (crate::scenarios::mine_liberation_3p(), 9, 3),
+            (crate::scenarios::mine_liberation_4p(), 11, 4),
+        ];
+        let required_countryside_mines = [
+            TileId::Countryside2,
+            TileId::Countryside3,
+            TileId::Countryside5,
+            TileId::Countryside6,
+        ];
+
+        for (config, expected_countryside, expected_core) in cases {
+            for seed in [1u32, 42, 999] {
+                let mut rng = mk_types::rng::RngState::new(seed);
+                let deck = create_tile_deck(&config, &mut rng);
+
+                assert_eq!(deck.countryside.len(), expected_countryside);
+                assert_eq!(deck.core.len(), expected_core);
+
+                for mine_tile in required_countryside_mines {
+                    assert!(
+                        deck.countryside.contains(&mine_tile),
+                        "countryside deck must preserve {mine_tile:?}"
+                    );
+                }
+
+                assert!(
+                    !deck.core.contains(&TileId::Core1),
+                    "Core1 (no mine) must be excluded in Mine Liberation"
+                );
+                assert_eq!(
+                    deck.core.last().copied(),
+                    Some(TileId::Core8RedCity),
+                    "Core8RedCity must be the fixed city tile at the bottom of core deck"
+                );
+            }
+        }
     }
 }

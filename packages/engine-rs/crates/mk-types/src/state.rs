@@ -1034,6 +1034,15 @@ pub struct ScenarioConfig {
     /// Remove interactive skills from each player's Skill deck (solo scenarios).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_interactive_skills: bool,
+    /// Mines are guarded by enemies and must be liberated before producing crystals.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mines_require_liberation: bool,
+    /// Revealed cities are friendly to all players (1 shield each, no leader).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cities_friendly_no_leader: bool,
+    /// Fixed city tiles placed in deck order instead of shuffling all city core tiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixed_city_tiles: Vec<TileId>,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

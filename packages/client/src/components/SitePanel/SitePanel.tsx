@@ -440,12 +440,14 @@ function computeSiteInfo(
 ): ComputedSiteInfo {
   const isNight = timeOfDay === TIME_OF_DAY_NIGHT;
   const hasUnrevealedEnemies = enemies?.some(e => !e.isRevealed) ?? false;
+  const hasEnemies = (enemies?.length ?? 0) > 0;
   const enemyRevealNote = hasUnrevealedEnemies && isNight ? " (revealed on assault)" : "";
   const sharedInfo = getSitePanelInfo({
     siteType: site.siteType,
     isConquered: site.isConquered,
     timeOfDay,
     hasUnrevealedEnemies,
+    hasEnemies,
     mineColor: site.mineColor ?? undefined,
   });
   if (sharedInfo) {
@@ -725,6 +727,7 @@ export function SitePanel({
       isConquered: site.isConquered,
       timeOfDay,
       hasUnrevealedEnemies: hex?.enemies?.some(e => !e.isRevealed) ?? false,
+      hasEnemies: (hex?.enemies?.length ?? 0) > 0,
       mineColor: site.mineColor ?? undefined,
     })
     : null;

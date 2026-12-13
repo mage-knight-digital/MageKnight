@@ -4328,6 +4328,79 @@ fn scouts_peek_hex_pushes_fame_modifier_without_revealing() {
     }
 }
 
+#[test]
+fn scouts_peek_excludes_substitute_brown_placeholder_while_keeping_real_unrevealed_brown() {
+    let (mut state, mut undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
+    let player_pos = state.players[0].position.unwrap();
+    let real_brown = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        mk_data::enemies::ENEMY_CRYPT_WORM,
+        99,
+    ));
+
+    // Clear draw piles so only hex enemies can be Scout targets.
+    state.enemy_tokens.green_draw.clear();
+    state.enemy_tokens.gray_draw.clear();
+    state.enemy_tokens.brown_draw.clear();
+    state.enemy_tokens.violet_draw.clear();
+    state.enemy_tokens.white_draw.clear();
+    state.enemy_tokens.red_draw.clear();
+
+    // 1. Only a face-down SUBSTITUTE_BROWN_TOKEN_ID on hex -> ScoutPeek must NOT enumerate.
+    state.map.hexes.get_mut(&player_pos.key()).unwrap().enemies.push(
+        mk_types::state::HexEnemy {
+            token_id: mk_types::ids::EnemyTokenId::from(
+                mk_data::enemy_piles::SUBSTITUTE_BROWN_TOKEN_ID,
+            ),
+            color: mk_types::enums::EnemyColor::Brown,
+            is_revealed: false,
+        },
+    );
+    let legal_only_sub = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_only_sub.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
+            if unit_instance_id.as_str() == "unit_scout"
+        )),
+        "ScoutPeek must not enumerate when only SUBSTITUTE_BROWN_TOKEN_ID is present"
+    );
+
+    // 2. Add a real face-down Brown token at enemy_index 1 -> only index 1 is offered.
+    state.map.hexes.get_mut(&player_pos.key()).unwrap().enemies.push(
+        mk_types::state::HexEnemy {
+            token_id: real_brown.clone(),
+            color: mk_types::enums::EnemyColor::Brown,
+            is_revealed: false,
+        },
+    );
+    let legal_mixed = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = legal_mixed
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
+                if unit_instance_id.as_str() == "unit_scout"
+            )
+        })
+        .expect("ScoutPeek should be available when a real face-down Brown token exists");
+    apply_legal_action(&mut state, &mut undo, 0, action, legal_mixed.epoch).unwrap();
+
+    let Some(ActivePending::UnitAbilityChoice { ref options, .. }) = state.players[0].pending.active
+    else {
+        panic!("Expected UnitAbilityChoice pending");
+    };
+    assert_eq!(
+        options,
+        &vec![mk_types::pending::UnitAbilityChoiceOption::ScoutPeekHex {
+            coord: player_pos,
+            enemy_index: 1,
+            fame_bonus: 1,
+        }]
+    );
+}
+
 /// Shared test helper: enter Attack phase against `tokens` on `combat_hex`,
 /// select `target_indices`, resolve one physical attack, and optionally end combat.
 fn defeat_combat_tokens_via_attack(

@@ -473,7 +473,7 @@ impl ManaPaymentSource {
     }
 }
 
-fn crystal_count(crystals: &Crystals, color: BasicManaColor) -> u8 {
+pub(crate) fn crystal_count(crystals: &Crystals, color: BasicManaColor) -> u8 {
     match color {
         BasicManaColor::Red => crystals.red,
         BasicManaColor::Blue => crystals.blue,

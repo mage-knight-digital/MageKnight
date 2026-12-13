@@ -548,7 +548,7 @@ fn promote_level_up_reward(state: &mut GameState, player_idx: usize) -> bool {
 /// **Keep**: +1 if player has a shield token there.
 /// **City**: +2 if player is the leader (most shield tokens; tie-break = first placed),
 ///           +1 if player has shield tokens but is not the leader.
-fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usize) -> usize {
+pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usize) -> usize {
     let player_pos = match state.players[player_idx].position {
         Some(pos) => pos,
         None => return 0,
@@ -572,7 +572,11 @@ fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usize) -> usize
                         bonus += 1;
                     }
                     SiteType::City if hex_state.shield_tokens.contains(player_id) => {
-                        bonus += city_leader_bonus(player_id, &hex_state.shield_tokens);
+                        if state.scenario_config.cities_friendly_no_leader {
+                            bonus += 1;
+                        } else {
+                            bonus += city_leader_bonus(player_id, &hex_state.shield_tokens);
+                        }
                     }
                     _ => {}
                 }
@@ -1413,6 +1417,31 @@ pub(crate) fn end_round(state: &mut GameState) {
         }
     }
 
+    // Mine Liberation: at the start of Day or Night, each player gains 1 crystal
+    // (capped at MAX_CRYSTALS_PER_COLOR) from every mine they liberated anywhere on the map.
+    if state.scenario_config.mines_require_liberation {
+        let mine_grants: Vec<(PlayerId, BasicManaColor)> = state
+            .map
+            .hexes
+            .values()
+            .filter_map(|hex| {
+                let site = hex.site.as_ref()?;
+                if site.site_type == SiteType::Mine && site.is_conquered {
+                    Some((site.owner.clone()?, site.mine_color?))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (owner_id, color) in mine_grants {
+            if let Some(player) = state.players.iter_mut().find(|p| p.id == owner_id) {
+                if mana::crystal_count(&player.crystals, color) < mana::MAX_CRYSTALS_PER_COLOR {
+                    mana::gain_crystal(player, color);
+                }
+            }
+        }
+    }
+
     // 2. Reset mana source (reroll all dice for new time of day)
     let player_count = state.players.len() as u32;
     state.source = create_mana_source(player_count, state.scenario_config.extra_source_dice, state.time_of_day, &mut state.rng);
@@ -1655,16 +1684,18 @@ fn apply_magical_glade_wound(state: &mut GameState, player_idx: usize) -> bool {
 }
 
 /// Mine: gain crystal of mine color at end of turn.
-fn apply_mine_crystal(state: &mut GameState, player_idx: usize) {
-    let mine_color = player_hex(state, player_idx)
-        .and_then(|h| h.site.as_ref())
-        .and_then(|s| {
-            if s.site_type == SiteType::Mine && !s.is_burned {
-                s.mine_color
-            } else {
-                None
-            }
-        });
+pub(crate) fn apply_mine_crystal(state: &mut GameState, player_idx: usize) {
+    let mines_require_liberation = state.scenario_config.mines_require_liberation;
+    let mine_color = player_hex(state, player_idx).and_then(|h| {
+        let s = h.site.as_ref()?;
+        if s.site_type != SiteType::Mine || s.is_burned {
+            return None;
+        }
+        if mines_require_liberation && (!s.is_conquered || !h.enemies.is_empty()) {
+            return None;
+        }
+        s.mine_color
+    });
 
     if let Some(color) = mine_color {
         mana::gain_crystal(&mut state.players[player_idx], color);

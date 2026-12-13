@@ -13,6 +13,7 @@ use mk_types::state::*;
 use super::ResolveResult;
 use super::utils::*;
 use super::MAX_CRYSTALS_PER_COLOR;
+use crate::mana::crystal_count;
 use crate::undo::UndoStack;
 
 // =============================================================================

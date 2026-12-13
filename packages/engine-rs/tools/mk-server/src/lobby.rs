@@ -1123,7 +1123,8 @@ mod tests {
     use super::*;
     use mk_data::scenarios::{
         SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P,
-        SCENARIO_FULL_CONQUEST_4P,
+        SCENARIO_FULL_CONQUEST_4P, SCENARIO_MINE_LIBERATION_2P, SCENARIO_MINE_LIBERATION_3P,
+        SCENARIO_MINE_LIBERATION_4P,
     };
     use mk_types::ids::TacticId;
 
@@ -1226,6 +1227,26 @@ mod tests {
             .create_room(2, Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()), Some(42), None)
             .unwrap();
         assert_eq!(blitz.lobby.scenario_id, SCENARIO_BLITZ_CONQUEST_2P);
+
+        for (count, scenario_id) in [
+            (2, SCENARIO_MINE_LIBERATION_2P),
+            (3, SCENARIO_MINE_LIBERATION_3P),
+            (4, SCENARIO_MINE_LIBERATION_4P),
+        ] {
+            let room = reg
+                .create_room(count, Some(scenario_id.to_string()), Some(42), None)
+                .unwrap();
+            assert_eq!(room.lobby.scenario_id, scenario_id);
+            assert_eq!(room.lobby.slots.len(), count);
+        }
+
+        let mine_mismatch = reg.create_room(
+            3,
+            Some(SCENARIO_MINE_LIBERATION_2P.to_string()),
+            Some(42),
+            None,
+        );
+        assert!(matches!(mine_mismatch, Err(LobbyError::InvalidScenario(_))));
 
         let mismatch = reg.create_room(
             2,

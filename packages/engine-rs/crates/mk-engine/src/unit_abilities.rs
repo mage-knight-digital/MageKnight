@@ -549,6 +549,12 @@ fn apply_select_combat_enemy_activation(
     Ok(())
 }
 
+/// Whether a hex enemy token can be peeked by Scout (face-down real token, not substitute placeholder).
+pub(crate) fn is_scout_peekable_hex_enemy(enemy: &HexEnemy) -> bool {
+    !enemy.is_revealed
+        && enemy.token_id.as_str() != mk_data::enemy_piles::SUBSTITUTE_BROWN_TOKEN_ID
+}
+
 /// Collect all valid ScoutPeek targets for the given player within distance.
 fn collect_scout_peek_targets(
     state: &GameState,
@@ -571,7 +577,7 @@ fn collect_scout_peek_targets(
             continue;
         }
         for (enemy_index, hex_enemy) in hex_state.enemies.iter().enumerate() {
-            if !hex_enemy.is_revealed {
+            if is_scout_peekable_hex_enemy(hex_enemy) {
                 options.push(UnitAbilityChoiceOption::ScoutPeekHex {
                     coord: hex_state.coord,
                     enemy_index,

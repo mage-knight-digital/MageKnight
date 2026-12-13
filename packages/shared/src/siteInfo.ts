@@ -13,6 +13,8 @@ export interface SiteInfoContext {
   isConquered: boolean;
   timeOfDay?: TimeOfDay;
   hasUnrevealedEnemies?: boolean;
+  /** Whether enemy tokens are currently guarding this hex */
+  hasEnemies?: boolean;
   /** For mines: the color of crystal this mine produces */
   mineColor?: "white" | "green" | "red" | "blue";
 }
@@ -305,12 +307,66 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     name: (context) => `${capitalize(context.mineColor || "white")} Mine`,
     tooltip: (context) => {
       const color = context.mineColor || "white";
+      if (!context.isConquered && context.hasEnemies) {
+        return {
+          fight: `Mine guardians${context.hasUnrevealedEnemies ? " (one hidden)" : ""}`,
+          reward: "+1/+2 Rep & Crystal production",
+          interaction: "Enter to liberate (Night rules, Units allowed)",
+        };
+      }
+      if (context.isConquered) {
+        return {
+          interaction: `End turn: Gain ${color} crystal`,
+          special: ["Start of Day/Night: Owner gains crystal"],
+        };
+      }
       return {
         interaction: `End turn: Gain ${color} crystal`,
       };
     },
     panel: (context) => {
       const color = context.mineColor || "white";
+      if (!context.isConquered && context.hasEnemies) {
+        return {
+          fight: `Mine guardians${context.hasUnrevealedEnemies ? " (one hidden)" : ""}`,
+          reward: "+1 Reputation (+2 Core) & Crystal production",
+          services: ["Enter to liberate (Night rules, Units allowed)"],
+          special: [
+            "Night mana rules (no gold, black available)",
+            "Units allowed",
+            "Undefeated enemies stay",
+          ],
+          sections: [
+            {
+              title: "Occupied Mine",
+              body: [
+                "Enter as your action to fight the guardians using Night mana rules (Units allowed).",
+                "Surviving guardians stay on the space if you do not defeat them all.",
+              ],
+            },
+            {
+              title: "Crystal Production",
+              body: [
+                `Once liberated, end your turn here to gain one ${color} mana crystal, plus one at the start of each Day and Night.`,
+              ],
+            },
+          ],
+        };
+      }
+      if (context.isConquered) {
+        return {
+          services: [`End turn here to gain a ${color} crystal`],
+          sections: [
+            {
+              title: "Liberated Mine",
+              body: [
+                `End your turn on this mine to gain one ${color} mana crystal to your inventory.`,
+                `At the start of each Day and Night, the liberator gains one ${color} crystal from anywhere on the map.`,
+              ],
+            },
+          ],
+        };
+      }
       return {
         services: [`End turn here to gain a ${color} crystal`],
         sections: [

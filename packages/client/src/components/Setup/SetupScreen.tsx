@@ -27,6 +27,9 @@ import {
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_MINE_LIBERATION_2P,
+  SCENARIO_MINE_LIBERATION_3P,
+  SCENARIO_MINE_LIBERATION_4P,
   SCENARIO_SOLO_CONQUEST,
   getAvailableHeroes,
   isHeroAvailable,
@@ -51,6 +54,7 @@ const SETUP_SCENARIO_STANDARD = "standard" as const;
 const SETUP_SCENARIO_SOLO_CONQUEST = "solo_conquest" as const;
 const SETUP_SCENARIO_FULL_CONQUEST = "full_conquest" as const;
 const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
+const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 const SETUP_SCENARIO_RECON_EXPLORE = "recon_explore" as const;
 const SETUP_SCENARIO_EXPLORATION = "exploration" as const;
 const SETUP_SCENARIO_EXPLORATION_TINY = "exploration_tiny" as const;
@@ -75,6 +79,7 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_SOLO_CONQUEST
   | typeof SETUP_SCENARIO_FULL_CONQUEST
   | typeof SETUP_SCENARIO_BLITZ_CONQUEST
+  | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_RECON_EXPLORE
   | typeof SETUP_SCENARIO_EXPLORATION
   | typeof SETUP_SCENARIO_EXPLORATION_TINY;
@@ -187,6 +192,24 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "4 rounds",
     tableLength: "60 to 90 minutes",
     objective: "First to conquer",
+  },
+  {
+    key: SETUP_SCENARIO_MINE_LIBERATION,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: "Mine Liberation",
+    tagline: "Liberate every mine in 4 rounds",
+    premise:
+      "Mines across this friendly kingdom have fallen to monsters. Use the Red City as a safe haven, fight through the dark tunnels to liberate every mine, and claim the title of Greatest Liberator.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_MINE_LIBERATION_2P },
+      3: { scenarioId: SCENARIO_MINE_LIBERATION_3P },
+      4: { scenarioId: SCENARIO_MINE_LIBERATION_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: "4 rounds",
+    tableLength: "60 to 90 minutes",
+    objective: "Liberate every mine",
   },
   {
     key: SETUP_SCENARIO_RECON_EXPLORE,

@@ -392,7 +392,11 @@ fn has_scout_peek_targets(state: &GameState, player_idx: usize, distance: u32) -
         if player_pos.distance(hex_state.coord) > distance {
             continue;
         }
-        if hex_state.enemies.iter().any(|e| !e.is_revealed) {
+        if hex_state
+            .enemies
+            .iter()
+            .any(crate::unit_abilities::is_scout_peekable_hex_enemy)
+        {
             return true;
         }
     }

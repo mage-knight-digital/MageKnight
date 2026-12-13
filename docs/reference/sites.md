@@ -216,6 +216,12 @@ This document contains the text from all Site Description Cards in Mage Knight U
 
 **Mining:** If you end your turn on a mine, gain one mana crystal of the color that the mine produces to your Inventory.
 
+**Mine Liberation Scenario Override (`mines_require_liberation`):**
+- **Occupied State:** Revealed mines spawn 1 face-up guardian (Green on Countryside tiles, Red on Core tiles) and 1 face-down Brown guardian (or a `substitute_brown` placeholder if the brown piles are empty, resolved via live draw upon entry). Unliberated mines produce no crystals.
+- **Liberation Combat (`EnterSite`):** Entering an occupied mine as your action (not blocked by -7 Reputation) starts combat under Night mana rules with Units allowed. Undefeated guardians remain revealed on the hex across partial victories.
+- **Liberation Reward:** Defeating the final guardian marks the mine conquered, places the liberator's shield, grants +1 Reputation (+2 on Core tiles, clamped at +7), and enables standard end-of-turn crystal production (so the liberator gains 1 crystal at the end of that turn).
+- **Day/Night Remote Production:** At the start of each Day and Night (`end_round`), every player gains 1 crystal (up to the 3-crystal cap) from each mine they liberated anywhere on the map.
+
 ---
 
 ### Magical Glade
