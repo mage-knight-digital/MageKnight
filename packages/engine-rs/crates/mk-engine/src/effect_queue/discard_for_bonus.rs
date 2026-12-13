@@ -1,5 +1,4 @@
 //! DiscardForBonus card-local effect, resolution, and legal-action workflow.
-//! Legacy pending state, discard counting semantics, and action boundaries remain unchanged.
 
 use super::conditions::is_resolvable;
 use super::utils::scale_effect;
@@ -56,9 +55,9 @@ pub(super) fn apply_discard_for_bonus(
 
 /// Resolve a pending discard-for-bonus by picking a base effect and discard count.
 ///
-/// The chosen base effect is scaled by `bonus_per_card * discard_count`, then
-/// eligible cards are discarded from hand. The result is drained through the
-/// effect queue.
+/// Validates `choice_index` and `discard_count` against the eligible cards in hand
+/// and `max_discards`, discards eligible cards, scales the chosen base effect by
+/// `bonus_per_card * actual_discarded`, and drains the result through the effect queue.
 pub(crate) fn resolve_discard_for_bonus_with_undo(
     state: &mut GameState,
     player_idx: usize,
@@ -81,16 +80,21 @@ pub(crate) fn resolve_discard_for_bonus_with_undo(
         }
     };
 
-    if choice_index >= dfb.choice_options.len() {
+    let actual_max = max_discard_count(&state.players[player_idx].hand, &dfb);
+    if choice_index >= dfb.choice_options.len() || discard_count > actual_max {
         state.players[player_idx].pending.active = Some(ActivePending::DiscardForBonus(dfb));
         return Err(ResolveChoiceError::InvalidChoiceIndex);
     }
 
     let chosen_base = dfb.choice_options[choice_index].clone();
-    let bonus = dfb.bonus_per_card * discard_count as u32;
 
-    // Discard eligible cards from hand
-    discard_eligible_cards(state, player_idx, discard_count, dfb.discard_filter);
+    // Discard eligible cards from hand and derive bonus from actual discards.
+    let actual_discarded =
+        discard_eligible_cards(state, player_idx, discard_count, dfb.discard_filter);
+    debug_assert_eq!(actual_discarded, discard_count);
+    let bonus = dfb
+        .bonus_per_card
+        .saturating_mul(u32::try_from(actual_discarded).unwrap_or(u32::MAX));
 
     // Scale the chosen effect by the bonus
     let final_effect = if bonus > 0 {
@@ -128,8 +132,7 @@ pub(crate) fn enumerate_discard_for_bonus_choices(
         .combat
         .as_ref()
         .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
-    let eligible_count = count_eligible_for_discard(&player.hand, dfb.discard_filter);
-    let actual_max = (dfb.max_discards as usize).min(eligible_count);
+    let actual_max = max_discard_count(&player.hand, dfb);
     let pre_filter_len = actions.len();
 
     // Enumerate: for each resolvable choice option × each discard count (0..=actual_max)
@@ -172,7 +175,7 @@ fn discard_eligible_cards(
     player_idx: usize,
     discard_count: usize,
     filter: DiscardForBonusFilter,
-) {
+) -> usize {
     let player = &mut state.players[player_idx];
     let initial_hand_size = player.hand.len();
     let mut remaining = discard_count;
@@ -218,18 +221,343 @@ fn discard_eligible_cards(
         }
     }
 
-    if player.hand.len() < initial_hand_size {
+    let discarded_count = initial_hand_size - player.hand.len();
+    if discarded_count > 0 {
         player
             .flags
             .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
     }
+    discarded_count
+}
+
+fn max_discard_count(hand: &[CardId], dfb: &PendingDiscardForBonus) -> usize {
+    let eligible_count = count_eligible_for_discard(hand, dfb.discard_filter);
+    usize::try_from(dfb.max_discards)
+        .unwrap_or(usize::MAX)
+        .min(eligible_count)
 }
 
 fn count_eligible_for_discard(hand: &[CardId], filter: DiscardForBonusFilter) -> usize {
+    let wounds = hand.iter().filter(|c| c.as_str() == CARD_WOUND).count();
     match filter {
-        DiscardForBonusFilter::WoundOnly => {
-            hand.iter().filter(|c| c.as_str() == CARD_WOUND).count()
-        }
-        DiscardForBonusFilter::AnyMaxOneWound => hand.len(),
+        DiscardForBonusFilter::WoundOnly => wounds,
+        DiscardForBonusFilter::AnyMaxOneWound => (hand.len() - wounds) + wounds.min(1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::action_pipeline::apply_legal_action;
+    use crate::legal_actions::enumerate_legal_actions_with_undo;
+    use crate::setup::create_solo_game;
+    use mk_data::cards::{CARD_MARCH, CARD_RAGE, CARD_STOUT_RESOLVE};
+    use mk_types::enums::{BasicManaColor, Hero, ManaColor, RoundPhase};
+    use mk_types::state::{ManaToken, ManaTokenSource};
+
+    fn setup_state_with_pending(
+        hand: &[&str],
+        bonus_per_card: u32,
+        max_discards: u32,
+        discard_filter: DiscardForBonusFilter,
+    ) -> (GameState, PendingDiscardForBonus) {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].hand = hand.iter().copied().map(CardId::from).collect();
+        let pending = PendingDiscardForBonus {
+            source_card_id: CardId::from(CARD_STOUT_RESOLVE),
+            choice_options: vec![CardEffect::GainMove { amount: 3 }],
+            bonus_per_card,
+            max_discards,
+            discard_filter,
+        };
+        state.players[0].pending.active = Some(ActivePending::DiscardForBonus(pending.clone()));
+        (state, pending)
+    }
+
+    fn enumerated_discard_counts(pending: &PendingDiscardForBonus, state: &GameState) -> Vec<usize> {
+        let mut actions = Vec::new();
+        enumerate_discard_for_bonus_choices(pending, state, 0, &mut actions);
+        actions
+            .into_iter()
+            .map(|action| match action {
+                LegalAction::ResolveDiscardForBonus {
+                    choice_index: 0,
+                    discard_count,
+                } => discard_count,
+                other => panic!("unexpected action: {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn any_max_one_wound_zero_non_wounds_two_wounds() {
+        let (mut state, pending) = setup_state_with_pending(
+            &[CARD_WOUND, CARD_WOUND],
+            2,
+            u32::MAX,
+            DiscardForBonusFilter::AnyMaxOneWound,
+        );
+
+        assert_eq!(
+            count_eligible_for_discard(&state.players[0].hand, DiscardForBonusFilter::AnyMaxOneWound),
+            1
+        );
+        assert_eq!(enumerated_discard_counts(&pending, &state), vec![0, 1]);
+
+        let before = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 2, None),
+            Err(ResolveChoiceError::InvalidChoiceIndex)
+        );
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
+
+        resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 1, None).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(state.players[0].move_points, 5);
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+        assert_eq!(state.players[0].discard, vec![CardId::from(CARD_WOUND)]);
+        assert!(state.players[0]
+            .flags
+            .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+    }
+
+    #[test]
+    fn any_max_one_wound_one_non_wound_three_wounds() {
+        let (mut state, pending) = setup_state_with_pending(
+            &[CARD_MARCH, CARD_WOUND, CARD_WOUND, CARD_WOUND],
+            2,
+            u32::MAX,
+            DiscardForBonusFilter::AnyMaxOneWound,
+        );
+
+        assert_eq!(
+            count_eligible_for_discard(&state.players[0].hand, DiscardForBonusFilter::AnyMaxOneWound),
+            2
+        );
+        assert_eq!(enumerated_discard_counts(&pending, &state), vec![0, 1, 2]);
+
+        let before = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 3, None),
+            Err(ResolveChoiceError::InvalidChoiceIndex)
+        );
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
+
+        resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 2, None).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(state.players[0].move_points, 7);
+        assert_eq!(
+            state.players[0].hand,
+            vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)]
+        );
+        assert_eq!(
+            state.players[0].discard,
+            vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)]
+        );
+    }
+
+    #[test]
+    fn any_max_one_wound_two_non_wounds_one_wound() {
+        let (mut state, pending) = setup_state_with_pending(
+            &[CARD_MARCH, CARD_RAGE, CARD_WOUND],
+            2,
+            u32::MAX,
+            DiscardForBonusFilter::AnyMaxOneWound,
+        );
+
+        assert_eq!(
+            count_eligible_for_discard(&state.players[0].hand, DiscardForBonusFilter::AnyMaxOneWound),
+            3
+        );
+        assert_eq!(
+            enumerated_discard_counts(&pending, &state),
+            vec![0, 1, 2, 3]
+        );
+
+        resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 3, None).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(state.players[0].move_points, 9);
+        assert!(state.players[0].hand.is_empty());
+        assert_eq!(
+            state.players[0].discard,
+            vec![
+                CardId::from(CARD_MARCH),
+                CardId::from(CARD_RAGE),
+                CardId::from(CARD_WOUND),
+            ]
+        );
+    }
+
+    #[test]
+    fn any_max_one_wound_respects_max_discards_smaller_than_eligible() {
+        let (mut state, pending) = setup_state_with_pending(
+            &[CARD_MARCH, CARD_RAGE, CARD_WOUND],
+            2,
+            2,
+            DiscardForBonusFilter::AnyMaxOneWound,
+        );
+
+        assert_eq!(
+            count_eligible_for_discard(&state.players[0].hand, DiscardForBonusFilter::AnyMaxOneWound),
+            3
+        );
+        assert_eq!(enumerated_discard_counts(&pending, &state), vec![0, 1, 2]);
+
+        let before = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 3, None),
+            Err(ResolveChoiceError::InvalidChoiceIndex)
+        );
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
+
+        resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 2, None).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(state.players[0].move_points, 7);
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+        assert_eq!(
+            state.players[0].discard,
+            vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)]
+        );
+    }
+
+    #[test]
+    fn wound_only_rejects_discard_count_exceeding_wounds_or_max_discards() {
+        let (mut no_wound_state, no_wound_pending) = setup_state_with_pending(
+            &[CARD_MARCH],
+            1,
+            1,
+            DiscardForBonusFilter::WoundOnly,
+        );
+        assert_eq!(
+            enumerated_discard_counts(&no_wound_pending, &no_wound_state),
+            vec![0]
+        );
+        let before = serde_json::to_value(&no_wound_state).unwrap();
+        assert_eq!(
+            resolve_discard_for_bonus_with_undo(&mut no_wound_state, 0, 0, 1, None),
+            Err(ResolveChoiceError::InvalidChoiceIndex)
+        );
+        assert_eq!(serde_json::to_value(&no_wound_state).unwrap(), before);
+
+        let (mut capped_state, capped_pending) = setup_state_with_pending(
+            &[CARD_WOUND, CARD_WOUND],
+            1,
+            1,
+            DiscardForBonusFilter::WoundOnly,
+        );
+        assert_eq!(
+            enumerated_discard_counts(&capped_pending, &capped_state),
+            vec![0, 1]
+        );
+        let before_capped = serde_json::to_value(&capped_state).unwrap();
+        assert_eq!(
+            resolve_discard_for_bonus_with_undo(&mut capped_state, 0, 0, 2, None),
+            Err(ResolveChoiceError::InvalidChoiceIndex)
+        );
+        assert_eq!(serde_json::to_value(&capped_state).unwrap(), before_capped);
+    }
+
+    #[test]
+    fn powered_stout_resolve_end_to_end_with_multiple_wounds() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.source.dice.clear();
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].hand = vec![
+            CardId::from(CARD_STOUT_RESOLVE),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+        ];
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let play_action = legal
+            .actions
+            .iter()
+            .find(|action| {
+                matches!(
+                    action,
+                    LegalAction::PlayCardPowered {
+                        hand_index: 0,
+                        card_id,
+                        mana_color: Some(BasicManaColor::Green),
+                    } if card_id.as_str() == CARD_STOUT_RESOLVE
+                )
+            })
+            .cloned()
+            .expect("Powered Stout Resolve should be legal");
+        apply_legal_action(&mut state, &mut undo, 0, &play_action, legal.epoch).unwrap();
+
+        let pending_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let dfb_actions: Vec<(usize, usize)> = pending_legal
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                LegalAction::ResolveDiscardForBonus {
+                    choice_index,
+                    discard_count,
+                } => Some((*choice_index, *discard_count)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dfb_actions, vec![(0, 0), (0, 1), (0, 2)]);
+
+        // Direct pipeline rejection of overcounted discard_count leaves state & undo untouched.
+        let before = serde_json::to_value(&state).unwrap();
+        let before_undo_depth = undo.depth();
+        let before_undo_checkpoint = undo.is_checkpoint_active();
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveDiscardForBonus {
+                choice_index: 0,
+                discard_count: 3,
+            },
+            pending_legal.epoch,
+        )
+        .is_err());
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
+        assert_eq!(undo.depth(), before_undo_depth);
+        assert_eq!(undo.is_checkpoint_active(), before_undo_checkpoint);
+
+        // Resolving max valid count (2) discards 1 non-wound + 1 wound and grants 3 + 2*2 = 7 move.
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveDiscardForBonus {
+                choice_index: 0,
+                discard_count: 2,
+            },
+            pending_legal.epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(state.players[0].move_points, 7);
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+        assert_eq!(
+            state.players[0].discard,
+            vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)]
+        );
+
+        // Undo restores the pre-resolution DiscardForBonus pending state cleanly.
+        let post_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(post_legal.actions.contains(&LegalAction::Undo));
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, post_legal.epoch)
+            .unwrap();
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::DiscardForBonus(_))
+        ));
+        assert_eq!(state.players[0].move_points, 0);
+        assert_eq!(state.players[0].hand.len(), 3);
+        assert!(state.players[0].discard.is_empty());
     }
 }
