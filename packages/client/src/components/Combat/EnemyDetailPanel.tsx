@@ -13,7 +13,7 @@ import { ABILITY_DESCRIPTIONS, RESISTANCE_DESCRIPTIONS, ENEMIES } from "@mage-kn
 import type { ResistanceType } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust";
 import { GameIcon, type GameIconType } from "../Icons";
-import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
+import { getElementInfo, getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
 import { assetUrl, getEnemyImageUrl } from "../../assets/assetPaths";
 import "./EnemyDetailPanel.css";
 
@@ -38,42 +38,6 @@ const RESISTANCE_ICONS: Record<string, GameIconType> = {
   ice: "ice_resist",
 };
 
-// Element display info
-interface ElementInfoEntry {
-  name: string;
-  color: string;
-  blockTip: string;
-}
-
-const ELEMENT_INFO: Record<string, ElementInfoEntry> = {
-  physical: {
-    name: "Physical",
-    color: "#c8d0d6",
-    blockTip: "Any Block type is fully efficient.",
-  },
-  fire: {
-    name: "Fire",
-    color: "#f0a78f",
-    blockTip: "Ice or Cold Fire Block is fully efficient. Other Block types are halved.",
-  },
-  ice: {
-    name: "Ice",
-    color: "#9fd2ee",
-    blockTip: "Fire or Cold Fire Block is fully efficient. Other Block types are halved.",
-  },
-  cold_fire: {
-    name: "Cold fire",
-    color: "#c9a7e0",
-    blockTip: "Only Cold Fire Block is fully efficient. All other Block types are halved.",
-  },
-};
-
-const DEFAULT_ELEMENT_INFO: ElementInfoEntry = {
-  name: "Physical",
-  color: "#c8d0d6",
-  blockTip: "Any Block type is fully efficient.",
-};
-
 function getAttackIconType(element: Element): GameIconType {
   return element === "physical" ? "attack" : (element as GameIconType);
 }
@@ -94,7 +58,7 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
   const hasElementalAttacks = nonPhysicalElements.length > 0;
   const hasMultipleAttacks = attacks.length > 1;
   const primaryElement = attacks[0]?.element ?? enemy.attackElement;
-  const primaryElementInfo = ELEMENT_INFO[primaryElement] ?? DEFAULT_ELEMENT_INFO;
+  const primaryElementInfo = getElementInfo(primaryElement);
   const effectiveArmor = enemy.effectiveArmor;
   const isArmorModified = effectiveArmor !== enemy.armor;
 
@@ -138,7 +102,7 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
             <div className="enemy-detail-stat-content enemy-detail-stat-content--attacks">
               <div className="enemy-detail-attack-groups">
                 {attackGroups.map((group, groupIndex) => {
-                  const elementInfo = ELEMENT_INFO[group.element] ?? DEFAULT_ELEMENT_INFO;
+                  const elementInfo = getElementInfo(group.element);
                   return (
                     <span
                       key={`${group.element}-${group.damage}-${groupIndex}`}
@@ -206,7 +170,7 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
               {nonPhysicalElements.length > 1 ? "Attack Elements" : "Attack"}
             </h3>
             {nonPhysicalElements.map((element) => {
-              const elementInfo = ELEMENT_INFO[element] ?? DEFAULT_ELEMENT_INFO;
+              const elementInfo = getElementInfo(element);
               return (
                 <div key={element} className="enemy-detail-element-entry">
                   <div className="enemy-detail-section-header">

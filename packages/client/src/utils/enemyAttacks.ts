@@ -1,5 +1,65 @@
-import type { Element, EnemyAttack, EnemyDefinition } from "@mage-knight/shared";
+import {
+  ELEMENT_COLD_FIRE,
+  ELEMENT_FIRE,
+  ELEMENT_ICE,
+  ELEMENT_PHYSICAL,
+  RESIST_FIRE,
+  RESIST_ICE,
+  RESIST_PHYSICAL,
+  type Element,
+  type EnemyAttack,
+  type EnemyDefinition,
+  type ResistanceType,
+} from "@mage-knight/shared";
 import type { ClientCombatEnemy, ClientEnemyAttack } from "../rust";
+
+export interface ElementInfo {
+  readonly name: string;
+  readonly color: string;
+  readonly blockTip: string;
+}
+
+const ELEMENT_INFO: Record<Element, ElementInfo> = {
+  [ELEMENT_PHYSICAL]: {
+    name: "Physical",
+    color: "#c8d0d6",
+    blockTip: "Any Block type is fully efficient.",
+  },
+  [ELEMENT_FIRE]: {
+    name: "Fire",
+    color: "#f0a78f",
+    blockTip: "Ice or Cold Fire Block is fully efficient. Other Block types are halved.",
+  },
+  [ELEMENT_ICE]: {
+    name: "Ice",
+    color: "#9fd2ee",
+    blockTip: "Fire or Cold Fire Block is fully efficient. Other Block types are halved.",
+  },
+  [ELEMENT_COLD_FIRE]: {
+    name: "Cold fire",
+    color: "#c9a7e0",
+    blockTip: "Only Cold Fire Block is fully efficient. All other Block types are halved.",
+  },
+};
+
+/** How an attack element is named and colored on screen. Unknown elements read as Physical. */
+export function getElementInfo(element: string): ElementInfo {
+  return ELEMENT_INFO[element as Element] ?? ELEMENT_INFO[ELEMENT_PHYSICAL];
+}
+
+/** The resistances a unit needs to resist an attack element: Cold Fire takes both Fire and Ice. */
+const RESISTANCES_NEEDED: Record<Element, readonly ResistanceType[]> = {
+  [ELEMENT_PHYSICAL]: [RESIST_PHYSICAL],
+  [ELEMENT_FIRE]: [RESIST_FIRE],
+  [ELEMENT_ICE]: [RESIST_ICE],
+  [ELEMENT_COLD_FIRE]: [RESIST_FIRE, RESIST_ICE],
+};
+
+/** Whether printed `resistances` resist an attack of `element`. */
+export function resistsElement(resistances: readonly ResistanceType[], element: Element): boolean {
+  const needed = RESISTANCES_NEEDED[element] ?? [];
+  return needed.length > 0 && needed.every((resistance) => resistances.includes(resistance));
+}
 
 export type EnemyAttackEntry = EnemyAttack | ClientEnemyAttack;
 
