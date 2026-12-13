@@ -3,7 +3,7 @@ import { useGameIntro } from "../contexts/GameIntroContext";
 
 export const REVEAL_HIDDEN = "hidden" as const;
 export const REVEAL_REVEALING = "revealing" as const;
-export const REVEAL_VISIBLE = "visible" as const;
+const REVEAL_VISIBLE = "visible" as const;
 
 export type RevealState = typeof REVEAL_HIDDEN | typeof REVEAL_REVEALING | typeof REVEAL_VISIBLE;
 

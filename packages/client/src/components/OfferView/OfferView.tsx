@@ -5,10 +5,11 @@
  * right now has a gold plate under it saying what it costs.
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { formatEntityName } from "@mage-knight/shared";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
+import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useViewport } from "../../hooks/useViewport";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT } from "../PiecePicker";
@@ -66,16 +67,7 @@ function OfferTable({ onClose, initialTab = OFFER_PANE_UNITS }: Omit<OfferViewPr
   const viewport = useViewport();
   const [pane, setPane] = useState<OfferPane>(initialTab);
   useRegisterOverlay(true);
-
-  // The keyboard goes to the open tab, and back to where it was when the offers are put away.
-  const tabsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const before = document.activeElement;
-    tabsRef.current?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus({ preventScroll: true });
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
-    };
-  }, []);
+  const heldKeyboard = useHeldKeyboard(".offer-view__tab[aria-pressed=true]");
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -101,9 +93,9 @@ function OfferTable({ onClose, initialTab = OFFER_PANE_UNITS }: Omit<OfferViewPr
   const current = OFFERS.find((offer) => offer.pane === pane);
 
   return (
-    <div className="offer-view" role="dialog" aria-label="Offers">
+    <div {...heldKeyboard} className="offer-view" role="dialog" aria-label="Offers">
       <button type="button" className="offer-view__away" onClick={onClose} aria-label="Back to the map" />
-      <div ref={tabsRef} className="offer-view__tabs" role="group" aria-label="Offer">
+      <div className="offer-view__tabs" role="group" aria-label="Offer">
         {OFFERS.map((offer) => (
           <button
             key={offer.pane}

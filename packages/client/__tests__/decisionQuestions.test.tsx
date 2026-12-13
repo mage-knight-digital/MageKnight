@@ -445,9 +445,12 @@ describe("GameIcon delegates shared symbols to TableGlyph", () => {
 });
 
 describe("generated skill descriptions", () => {
-  it("returns usage-prefixed engine descriptions for known skills and undefined for unknown or prototype keys", () => {
+  it("returns usage-and-phase-prefixed engine descriptions for known skills and undefined for unknown or prototype keys", () => {
     expect(getSkillDescription("arythea_dark_paths")).toMatch(/^Once a turn: /);
+    expect(getSkillDescription("goldyx_potion_making")).toBe("Once a round, outside combat: Healing 2");
+    expect(getSkillDescription("tovak_i_feel_no_pain")).toContain("outside combat");
     expect(getSkillDescription("norowas_bonds_of_loyalty")).toMatch(/^Always: /);
+    expect(getSkillDescription("norowas_bonds_of_loyalty")).toContain("cannot be disbanded");
     expect(getSkillDescription("krang_regenerate")).toContain("Red/Gold");
     expect(getSkillDescription("braevalar_shapeshift")).toContain("not yet implemented");
     expect(getSkillDescription("somebody_elses_trick")).toBeUndefined();

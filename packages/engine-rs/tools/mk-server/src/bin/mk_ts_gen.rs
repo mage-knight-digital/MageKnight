@@ -13,7 +13,9 @@ use std::process::ExitCode;
 
 use mk_data::heroes::ALL_HEROES;
 use mk_data::scenarios::{get_scenario, ALL_SCENARIO_IDS};
-use mk_data::skills::{get_hero_skill_ids, get_skill, get_skill_description, SkillUsageType};
+use mk_data::skills::{
+    get_hero_skill_ids, get_skill, get_skill_description, SkillPhaseRestriction, SkillUsageType,
+};
 use mk_engine::example_map::example_map;
 use mk_engine::setup::{create_solo_game_with_scenario, place_initial_tiles};
 use mk_env::training_scenario::{create_training_game, TrainingScenario, ALL_PRESET_IDS};
@@ -82,12 +84,21 @@ fn protocol_version_file() -> String {
     format!("{PROTOCOL_VERSION_HEADER}export const PROTOCOL_VERSION = {PROTOCOL_VERSION} as const;\n")
 }
 
-fn usage_prefix(usage_type: SkillUsageType) -> &'static str {
-    match usage_type {
+fn usage_prefix(usage_type: SkillUsageType, phase: SkillPhaseRestriction) -> String {
+    let freq = match usage_type {
         SkillUsageType::OncePerTurn => "Once a turn",
         SkillUsageType::OncePerRound | SkillUsageType::Interactive => "Once a round",
         SkillUsageType::Passive => "Always",
-    }
+    };
+    let restriction = match phase {
+        SkillPhaseRestriction::None => "",
+        SkillPhaseRestriction::NoCombat => ", outside combat",
+        SkillPhaseRestriction::CombatOnly => ", in combat",
+        SkillPhaseRestriction::BlockOnly => ", Block phase",
+        SkillPhaseRestriction::MeleeAttackOnly => ", Attack phase",
+        SkillPhaseRestriction::RangedSiegeOrAttack => ", Ranged/Siege or Attack phase",
+    };
+    format!("{freq}{restriction}")
 }
 
 /// Every hero skill's usage limit and engine description, derived from `mk_data::skills`.
@@ -102,7 +113,10 @@ fn skill_descriptions_file() -> Result<String, String> {
             let def = get_skill(id).ok_or_else(|| format!("missing skill definition for '{id}'"))?;
             let desc = get_skill_description(id)
                 .ok_or_else(|| format!("missing skill description for '{id}'"))?;
-            let formatted = format!("{}: {desc}", usage_prefix(def.usage_type));
+            let formatted = format!(
+                "{}: {desc}",
+                usage_prefix(def.usage_type, def.phase_restriction)
+            );
             let literal = serde_json::to_string(&formatted)
                 .map_err(|err| format!("serialize skill description for '{id}' failed: {err}"))?;
             body.push_str(&format!("  {id}: {literal},\n"));
@@ -407,8 +421,11 @@ mod tests {
                 let desc = get_skill_description(id).expect("hero skill must have description");
                 let expected = format!(
                     "  {id}: {},\n",
-                    serde_json::to_string(&format!("{}: {desc}", usage_prefix(def.usage_type)))
-                        .unwrap()
+                    serde_json::to_string(&format!(
+                        "{}: {desc}",
+                        usage_prefix(def.usage_type, def.phase_restriction)
+                    ))
+                    .unwrap()
                 );
                 assert!(
                     descriptions.contains(&expected),

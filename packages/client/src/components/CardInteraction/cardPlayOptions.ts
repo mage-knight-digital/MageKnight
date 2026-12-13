@@ -9,7 +9,7 @@ import type { CardActionGroup } from "../../rust/legalActionUtils";
 
 export const CARD_ACTION_BASIC = "basic" as const;
 export const CARD_ACTION_POWERED = "powered" as const;
-export const CARD_ACTION_SIDEWAYS = "sideways" as const;
+const CARD_ACTION_SIDEWAYS = "sideways" as const;
 const CARD_ACTION_FREE = "free";
 
 export interface CardPlayOption {
