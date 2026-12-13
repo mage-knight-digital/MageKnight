@@ -1,16 +1,14 @@
 //! Spell card effect handlers.
 
-use mk_data::cards::{CARD_CHARM, CARD_CURE, CARD_MANA_CLAIM, CARD_WINGS_OF_WIND, CARD_WOUND};
+use mk_data::cards::{CARD_CHARM, CARD_CURE, CARD_WINGS_OF_WIND, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::modifier::*;
-use mk_types::pending::{
-    ActivePending, ChoiceResolution, ContinuationEntry, EffectMode, PendingChoice,
-};
+use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
 use mk_types::state::*;
 
-use super::ResolveResult;
+use super::{ResolveChoiceError, ResolveResult};
 use super::utils::*;
 use super::MAX_CRYSTALS_PER_COLOR;
 use crate::mana::crystal_count;
@@ -314,131 +312,6 @@ pub(super) fn execute_sacrifice_pair(
             cannot_power_spells: false,
         });
     }
-}
-
-/// Mana Claim: select an unclaimed basic-color die from the source.
-pub(super) fn apply_mana_claim(
-    state: &mut GameState,
-    player_idx: usize,
-    with_curse: bool,
-    source_card_id: Option<&CardId>,
-) -> ResolveResult {
-    let source_card_id = source_card_id
-        .cloned()
-        .or_else(|| state.players[player_idx].play_area.last().cloned());
-    resolve_eligible_noop_choice(
-        available_basic_source_dice(state),
-        |(die_id, color)| {
-            // Auto-select die → go to mode choice
-            setup_mana_claim_mode_choice(
-                state, player_idx, die_id, color, with_curse, source_card_id, Vec::new(),
-            );
-            ResolveResult::PendingSet
-        },
-        |eligible_dice| {
-            let (die_ids, die_colors) = eligible_dice.into_iter().unzip();
-            ChoiceResolution::ManaClaimDieSelect {
-                with_curse,
-                die_ids,
-                die_colors,
-            }
-        },
-    )
-}
-
-/// Set up the Mana Claim mode choice (burst vs sustained) as a pending choice.
-pub(super) fn setup_mana_claim_mode_choice(
-    state: &mut GameState,
-    player_idx: usize,
-    die_id: mk_types::ids::SourceDieId,
-    color: BasicManaColor,
-    with_curse: bool,
-    source_card_id: Option<CardId>,
-    continuation: Vec<ContinuationEntry>,
-) {
-    // Option 0: Burst (3 tokens)
-    // Option 1: Sustained (1 token/turn)
-    let options = vec![CardEffect::Noop, CardEffect::Noop];
-    state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
-        card_id: source_card_id,
-        skill_id: None,
-        unit_instance_id: None,
-        options,
-        continuation,
-        movement_bonus_applied: false,
-        resolution: ChoiceResolution::ManaClaimModeSelect {
-            die_id,
-            color,
-            with_curse,
-        },
-    }));
-}
-
-/// Execute Mana Claim mode choice.
-/// Index 0 = Burst (3 tokens), Index 1 = Sustained (1 token/turn modifier).
-pub(super) fn execute_mana_claim_mode(
-    state: &mut GameState,
-    player_idx: usize,
-    die_id: &mk_types::ids::SourceDieId,
-    color: BasicManaColor,
-    with_curse: bool,
-    choice_index: usize,
-) -> bool {
-    let player_id = state.players[player_idx].id.clone();
-
-    let Some(index) = state.source.dice.iter().position(|die| die.id == *die_id
-        && die.color == ManaColor::from(color) && !die.is_depleted
-        && crate::mana::is_in_source(state, die)) else {
-        return false;
-    };
-    state.source.dice[index].taken_by_player_id = Some(player_id.clone());
-
-    match choice_index {
-        0 => {
-            // Burst: gain 3 mana tokens of the die's color
-            let mana_color = ManaColor::from(color);
-            let player = &mut state.players[player_idx];
-            for _ in 0..3 {
-                player.pure_mana.push(ManaToken {
-                    color: mana_color,
-                    source: ManaTokenSource::Die,
-                    cannot_power_spells: false,
-                });
-            }
-        }
-        1 => {
-            // Sustained: add modifier that grants 1 token per turn
-            crate::modifiers::push_modifier(
-                state,
-                player_idx,
-                "mana_claim_sustained",
-                ModifierSource::Card {
-                    card_id: CardId::from(CARD_MANA_CLAIM),
-                    player_id,
-                },
-                ModifierDuration::Round,
-                ModifierScope::SelfScope,
-                ModifierEffect::ManaClaimSustained {
-                    color,
-                    claimed_die_id: die_id.clone(),
-                },
-            );
-
-            // Also grant 1 immediate token (sustained starts producing this turn)
-            let mana_color = ManaColor::from(color);
-            state.players[player_idx].pure_mana.push(ManaToken {
-                color: mana_color,
-                source: ManaTokenSource::Die,
-                cannot_power_spells: false,
-            });
-        }
-        _ => {} // Invalid index, ignore
-    }
-
-    // with_curse: In solo mode, the curse part is a no-op (no other players).
-    // In multiplayer it would apply ManaCurse modifiers to other players.
-    let _ = with_curse;
-    true
 }
 
 // =============================================================================
@@ -800,7 +673,7 @@ pub(super) fn apply_wings_of_night(state: &mut GameState, player_idx: usize) -> 
 }
 
 /// Wings of Night step: find eligible enemies, present choice with "Done" option.
-pub(super) fn resolve_wings_of_night_step(
+fn resolve_wings_of_night_step(
     state: &mut GameState,
     player_idx: usize,
     targets_so_far: u32,
@@ -838,6 +711,87 @@ pub(super) fn resolve_wings_of_night_step(
             targets_so_far,
         },
     )
+}
+
+/// Resume a saved Wings of Night target selection (or "Done").
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
+pub(super) fn resolve_wings_of_night_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
+    let ChoiceResolution::WingsOfNightTarget {
+        ref eligible_enemy_ids,
+        targets_so_far,
+    } = choice.resolution
+    else {
+        return Err(ResolveChoiceError::InternalError(
+            "unexpected Wings of Night choice".to_string(),
+        ));
+    };
+
+    // Check if "Done" was selected (index 0 when targets_so_far > 0)
+    let done_offset = if targets_so_far > 0 { 1 } else { 0 };
+    if targets_so_far > 0 && choice_index == 0 {
+        // Done — stop targeting
+        resume_continuation(state, player_idx, choice.card_id, choice.continuation, undo);
+        return Ok(None);
+    }
+    let enemy_idx = choice_index - done_offset;
+    let Some(enemy_id) = eligible_enemy_ids.get(enemy_idx).cloned() else {
+        return Ok(Some(choice));
+    };
+
+    let source_card_id = choice.card_id;
+    // Deduct move cost
+    let move_cost = targets_so_far;
+    if move_cost > 0 {
+        state.players[player_idx].move_points =
+            state.players[player_idx].move_points.saturating_sub(move_cost);
+    }
+    // Apply skip attack modifier
+    let player_id = state.players[player_idx].id.clone();
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "wings_night",
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_WINGS_OF_WIND),
+            player_id,
+        },
+        ModifierDuration::Combat,
+        ModifierScope::OneEnemy { enemy_id },
+        ModifierEffect::EnemySkipAttack,
+    );
+    // Continue to next target
+    let next_targets = targets_so_far + 1;
+    match resolve_wings_of_night_step(state, player_idx, next_targets) {
+        ResolveResult::NeedsChoiceWith(options, resolution) => {
+            state.players[player_idx].pending.active =
+                Some(ActivePending::Choice(PendingChoice {
+                    card_id: source_card_id,
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: choice.continuation,
+                    movement_bonus_applied: false,
+                    resolution,
+                }));
+        }
+        _ => {
+            resume_continuation(
+                state,
+                player_idx,
+                source_card_id,
+                choice.continuation,
+                undo,
+            );
+        }
+    }
+    Ok(None)
 }
 
 /// Possess Enemy: target enemy → skip attack + gain melee attack equal to enemy's attack.
@@ -922,136 +876,6 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
     crate::combat::add_to_elemental(&mut acc.normal_elements, attack_element, attack_amount);
 }
 
-/// Resolve the discard pile indices corresponding to `med.selected_card_ids`.
-///
-/// Uses `med.selected_discard_indices` when populated and valid; falls back to
-/// matching `med.selected_card_ids` against `player.discard` for legacy states.
-pub(crate) fn resolve_meditation_discard_indices(
-    player: &PlayerState,
-    med: &mk_types::pending::PendingMeditation,
-) -> Vec<usize> {
-    if med.selected_discard_indices.len() == med.selected_card_ids.len() {
-        let valid = med.selected_discard_indices.iter().enumerate().all(|(k, &idx)| {
-            player.discard.get(idx) == med.selected_card_ids.get(k)
-                && !med.selected_discard_indices[..k].contains(&idx)
-        });
-        if valid {
-            return med.selected_discard_indices.clone();
-        }
-    }
-    let mut indices = Vec::with_capacity(med.selected_card_ids.len());
-    for card_id in &med.selected_card_ids {
-        if let Some((idx, _)) = player
-            .discard
-            .iter()
-            .enumerate()
-            .find(|(i, c)| *c == card_id && !indices.contains(i))
-        {
-            indices.push(idx);
-        }
-    }
-    indices
-}
-
-/// Meditation: set pending meditation state.
-pub(super) fn apply_meditation(
-    state: &mut GameState,
-    player_idx: usize,
-    powered: bool,
-    undo: &mut Option<&mut UndoStack>,
-) -> ResolveResult {
-    use mk_types::pending::{MeditationPhase, PendingMeditation};
-
-    let player = &mut state.players[player_idx];
-    if player.discard.is_empty() {
-        // Compendium S4: playable with an empty discard pile; still grants +2 hand limit.
-        player.meditation_hand_limit_bonus =
-            player.meditation_hand_limit_bonus.saturating_add(2);
-        return ResolveResult::Applied;
-    }
-
-    let version = if powered {
-        EffectMode::Powered
-    } else {
-        EffectMode::Basic
-    };
-
-    if powered {
-        // Powered (Trance): player chooses min(2, discard_len) cards from discard.
-        if player.discard.len() <= 2 {
-            let selected_card_ids = player.discard.clone();
-            let selected_discard_indices = (0..player.discard.len()).collect();
-            player.pending.active = Some(ActivePending::Meditation(PendingMeditation {
-                version,
-                phase: MeditationPhase::PlaceCards,
-                selected_card_ids,
-                selected_discard_indices,
-            }));
-        } else {
-            player.pending.active = Some(ActivePending::Meditation(PendingMeditation {
-                version,
-                phase: MeditationPhase::SelectCards,
-                selected_card_ids: Vec::new(),
-                selected_discard_indices: Vec::new(),
-            }));
-        }
-    } else if player.discard.len() <= 2 {
-        // Basic with 1 or 2 discards: all cards are picked deterministically (no RNG).
-        let selected_card_ids = player.discard.clone();
-        let selected_discard_indices = (0..player.discard.len()).collect();
-        player.pending.active = Some(ActivePending::Meditation(PendingMeditation {
-            version,
-            phase: MeditationPhase::PlaceCards,
-            selected_card_ids,
-            selected_discard_indices,
-        }));
-    } else {
-        // Basic with >2 discards: randomly pick 2 distinct cards from discard.
-        let mut selected = Vec::with_capacity(2);
-        for _ in 0..2 {
-            let remaining = player.discard.len() - selected.len();
-            if remaining == 0 {
-                break;
-            }
-            let idx = match state.rng.random_index(remaining) {
-                Some(i) => i,
-                None => break,
-            };
-            let mut count = 0;
-            for (i, _card_id) in player.discard.iter().enumerate() {
-                if !selected.contains(&i) {
-                    if count == idx {
-                        selected.push(i);
-                        break;
-                    }
-                    count += 1;
-                }
-            }
-        }
-
-        if !selected.is_empty() {
-            if let Some(stack) = undo.as_mut() {
-                stack.set_checkpoint();
-            }
-        }
-
-        let player = &mut state.players[player_idx];
-        let selected_card_ids: Vec<CardId> = selected
-            .iter()
-            .map(|&i| player.discard[i].clone())
-            .collect();
-
-        player.pending.active = Some(ActivePending::Meditation(PendingMeditation {
-            version,
-            phase: MeditationPhase::PlaceCards,
-            selected_card_ids,
-            selected_discard_indices: selected,
-        }));
-    }
-
-    ResolveResult::PendingSet
-}
-
 /// Ready Units Budget: iteratively ready spent units up to total_levels.
 pub(super) fn apply_ready_units_budget(
     state: &mut GameState,
@@ -1062,7 +886,7 @@ pub(super) fn apply_ready_units_budget(
 }
 
 /// Ready Units Budget step: find eligible spent units within remaining budget.
-pub(super) fn resolve_ready_units_budget_step(
+fn resolve_ready_units_budget_step(
     state: &mut GameState,
     player_idx: usize,
     remaining_levels: u32,
@@ -1105,4 +929,68 @@ pub(super) fn resolve_ready_units_budget_step(
             )
         }
     }
+}
+
+/// Resume a saved Ready Units Budget unit selection (or "Done").
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
+pub(super) fn resolve_ready_units_budget_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
+    let ChoiceResolution::ReadyUnitsBudgetSelect {
+        ref eligible_unit_indices,
+        remaining_levels,
+    } = choice.resolution
+    else {
+        return Err(ResolveChoiceError::InternalError(
+            "unexpected Ready Units Budget choice".to_string(),
+        ));
+    };
+
+    if choice_index == 0 {
+        // "Done"
+        resume_continuation(state, player_idx, choice.card_id, choice.continuation, undo);
+        return Ok(None);
+    }
+    let unit_idx_in_list = choice_index - 1;
+    let Some(&unit_idx) = eligible_unit_indices.get(unit_idx_in_list) else {
+        return Ok(Some(choice));
+    };
+
+    let source_card_id = choice.card_id;
+    let unit_level = state.players[player_idx].units[unit_idx].level as u32;
+    state.players[player_idx].units[unit_idx].state = UnitState::Ready;
+    let new_remaining = remaining_levels - unit_level;
+    if new_remaining > 0 {
+        match resolve_ready_units_budget_step(state, player_idx, new_remaining) {
+            ResolveResult::NeedsChoiceWith(options, resolution) => {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Choice(PendingChoice {
+                        card_id: source_card_id,
+                        skill_id: None,
+                        unit_instance_id: None,
+                        options,
+                        continuation: choice.continuation,
+                        movement_bonus_applied: false,
+                        resolution,
+                    }));
+            }
+            _ => {
+                resume_continuation(
+                    state,
+                    player_idx,
+                    source_card_id,
+                    choice.continuation,
+                    undo,
+                );
+            }
+        }
+    } else {
+        resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+    }
+    Ok(None)
 }

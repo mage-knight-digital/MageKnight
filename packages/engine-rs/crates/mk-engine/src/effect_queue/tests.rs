@@ -2217,7 +2217,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         ));
 
         // Resolve with choice_index=0 (Move), discard_count=0 (no discard)
-        resolve_discard_for_bonus(&mut state, 0, 0, 0).unwrap();
+        resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 0, None).unwrap();
 
         assert!(state.players[0].pending.active.is_none());
         assert_eq!(state.players[0].move_points, 2); // base effect, no bonus
@@ -2245,7 +2245,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         ));
 
         // Resolve with choice_index=0 (Move), discard_count=1 (discard 1 wound)
-        resolve_discard_for_bonus(&mut state, 0, 0, 1).unwrap();
+        resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 1, None).unwrap();
 
         assert!(state.players[0].pending.active.is_none());
         assert_eq!(state.players[0].move_points, 3); // 2 + 1 (bonus)
@@ -2275,7 +2275,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         ));
 
         // Resolve: Move 3 + discard 2 cards (1 non-wound + 1 wound) → bonus = 2*2 = 4
-        resolve_discard_for_bonus(&mut state, 0, 0, 2).unwrap();
+        resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 2, None).unwrap();
 
         assert_eq!(state.players[0].move_points, 7); // 3 + 4
         assert_eq!(state.players[0].hand.len(), 1); // 1 card remains
@@ -2297,7 +2297,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             },
         ));
 
-        let result = resolve_discard_for_bonus(&mut state, 0, 5, 0);
+        let result = resolve_discard_for_bonus_with_undo(&mut state, 0, 5, 0, None);
         assert!(matches!(result, Err(ResolveChoiceError::InvalidChoiceIndex)));
         // Pending should be restored
         assert!(state.players[0].pending.active.is_some());
@@ -2306,7 +2306,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn resolve_discard_for_bonus_no_pending() {
         let mut state = test_state();
-        let result = resolve_discard_for_bonus(&mut state, 0, 0, 0);
+        let result = resolve_discard_for_bonus_with_undo(&mut state, 0, 0, 0, None);
         assert!(matches!(result, Err(ResolveChoiceError::NoPendingChoice)));
     }
 
@@ -2377,7 +2377,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 mode: mk_types::pending::EffectMode::Basic,
             }));
 
-        let result = resolve_decompose(&mut state, 0, 0);
+        let result = resolve_decompose_with_undo(&mut state, 0, 0, None);
         assert!(result.is_ok());
 
         // Card removed from hand to removed_cards
@@ -2402,7 +2402,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 mode: mk_types::pending::EffectMode::Powered,
             }));
 
-        let result = resolve_decompose(&mut state, 0, 0);
+        let result = resolve_decompose_with_undo(&mut state, 0, 0, None);
         assert!(result.is_ok());
 
         // Card removed from hand
@@ -2426,7 +2426,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 mode: mk_types::pending::EffectMode::Basic,
             }));
 
-        let result = resolve_decompose(&mut state, 0, 0);
+        let result = resolve_decompose_with_undo(&mut state, 0, 0, None);
         assert!(result.is_err());
         // Pending should be restored
         assert!(state.players[0].pending.active.is_some());
@@ -2442,7 +2442,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 mode: mk_types::pending::EffectMode::Basic,
             }));
 
-        let result = resolve_decompose(&mut state, 0, 5); // Out of bounds
+        let result = resolve_decompose_with_undo(&mut state, 0, 5, None); // Out of bounds
         assert!(result.is_err());
     }
 
@@ -3792,6 +3792,59 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         resolve_pending_choice(&mut state, 0, 0).unwrap();
         // Should still work fine — curse is a no-op in solo
         assert_eq!(state.players[0].pure_mana.len(), 3);
+    }
+
+    #[test]
+    fn synthetic_out_of_range_multi_step_choices_fall_through_to_chosen_effect_and_continuation() {
+        let cases = [
+            (
+                ChoiceResolution::ManaClaimDieSelect {
+                    with_curse: false,
+                    die_ids: Vec::new(),
+                    die_colors: Vec::new(),
+                },
+                vec![CardEffect::GainMove { amount: 2 }],
+                0,
+            ),
+            (
+                ChoiceResolution::WingsOfNightTarget {
+                    eligible_enemy_ids: Vec::new(),
+                    targets_so_far: 1,
+                },
+                vec![CardEffect::Noop, CardEffect::GainMove { amount: 2 }],
+                1,
+            ),
+            (
+                ChoiceResolution::ReadyUnitsBudgetSelect {
+                    eligible_unit_indices: Vec::new(),
+                    remaining_levels: 3,
+                },
+                vec![CardEffect::Noop, CardEffect::GainMove { amount: 2 }],
+                1,
+            ),
+        ];
+
+        for (resolution, options, choice_index) in cases {
+            let mut state = test_state();
+            state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+                card_id: Some(CardId::from(CARD_MARCH)),
+                skill_id: None,
+                unit_instance_id: None,
+                options,
+                continuation: vec![ContinuationEntry {
+                    effect: CardEffect::GainInfluence { amount: 3 },
+                    source_card_id: Some(CardId::from(CARD_MARCH)),
+                }],
+                movement_bonus_applied: false,
+                resolution,
+            }));
+
+            resolve_pending_choice(&mut state, 0, choice_index).unwrap();
+
+            assert!(state.players[0].pending.active.is_none());
+            assert_eq!(state.players[0].move_points, 2);
+            assert_eq!(state.players[0].influence_points, 3);
+        }
     }
 
     // =========================================================================

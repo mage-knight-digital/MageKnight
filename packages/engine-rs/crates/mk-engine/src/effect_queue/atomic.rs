@@ -289,7 +289,7 @@ pub(super) fn apply_modifier(
         .play_area
         .last()
         .cloned()
-        .unwrap_or_else(|| CardId::from("unknown"));
+        .unwrap_or_else(|| CardId::from(super::UNKNOWN_SOURCE_CARD_ID));
     let mut effect = effect.clone();
     if matches!(scope, ModifierScope::SelfScope | ModifierScope::AllPlayers) {
         if let ModifierEffect::BannerGloryFameTracking {

@@ -6,7 +6,7 @@ use mk_types::enums::*;
 use mk_types::ids::{CardId, SourceDieId};
 use mk_types::pending::{
     ActivePending, AttackDefeatFameTracker, ChoiceResolution, DeferredPending,
-    PendingDecompose, PendingMaximalEffect, EffectMode,
+    PendingMaximalEffect, EffectMode,
 };
 use mk_types::state::*;
 
@@ -14,85 +14,6 @@ use super::ResolveResult;
 use super::atomic::apply_gain_attack;
 use super::conditions::is_resolvable;
 use super::utils::*;
-
-pub(super) fn apply_discard_for_bonus(
-    state: &mut GameState,
-    player_idx: usize,
-    choice_options: &[CardEffect],
-    bonus_per_card: u32,
-    max_discards: u32,
-    discard_filter: DiscardForBonusFilter,
-    source_card_id: Option<&CardId>,
-) -> ResolveResult {
-    use mk_types::pending::PendingDiscardForBonus;
-
-    // Filter to resolvable options only
-    let resolvable: Vec<CardEffect> = choice_options
-        .iter()
-        .filter(|opt| is_resolvable(state, player_idx, opt))
-        .cloned()
-        .collect();
-
-    if resolvable.is_empty() {
-        return ResolveResult::Skipped;
-    }
-
-    // Prefer the queued source; older callers may only have a card in play.
-    let source_card_id = source_card_id
-        .cloned()
-        .or_else(|| state.players[player_idx].play_area.last().cloned())
-        .unwrap_or_else(|| CardId::from("unknown"));
-
-    // Set ActivePending::DiscardForBonus directly
-    let pending = PendingDiscardForBonus {
-        source_card_id,
-        choice_options: resolvable,
-        bonus_per_card,
-        max_discards,
-        discard_filter,
-    };
-    state.players[player_idx].pending.active =
-        Some(ActivePending::DiscardForBonus(pending));
-
-    // Return PendingSet to pause the queue
-    ResolveResult::PendingSet
-}
-
-/// Apply Decompose effect — set pending so player can select which card to decompose.
-///
-/// Finds eligible hand cards (BasicAction or AdvancedAction), presents as pending.
-/// 0 eligible → skip. 1 eligible → auto-select (the player still sees pending).
-/// N eligible → pending with all options.
-pub(super) fn apply_decompose(
-    state: &mut GameState,
-    player_idx: usize,
-    mode: EffectMode,
-    source_card_id: Option<&CardId>,
-) -> ResolveResult {
-    let player = &state.players[player_idx];
-
-    // Find eligible hand cards: BasicAction or AdvancedAction (not wounds, spells, artifacts)
-    let has_eligible = !eligible_action_hand_indices(&player.hand).is_empty();
-
-    if !has_eligible {
-        return ResolveResult::Skipped;
-    }
-
-    // Prefer the queued source; older callers may only have a card in play.
-    let source_card_id = source_card_id
-        .cloned()
-        .or_else(|| state.players[player_idx].play_area.last().cloned())
-        .unwrap_or_else(|| CardId::from("unknown"));
-
-    // Set ActivePending::Decompose
-    state.players[player_idx].pending.active =
-        Some(ActivePending::Decompose(PendingDecompose {
-            source_card_id,
-            mode,
-        }));
-
-    ResolveResult::PendingSet
-}
 
 /// Apply MaximalEffect — select a non-wound action card in hand, then play its
 /// basic/powered effect multiplied.

@@ -1,10 +1,9 @@
 use mk_data::cards::CARD_WOUND;
-use mk_types::enums::{DeedCardType, DiscardForBonusFilter, GladeWoundChoice};
+use mk_types::enums::GladeWoundChoice;
 use mk_types::legal_action::{CardEndTurnDecision, LegalAction, TacticDecisionData};
 use mk_types::pending::{ActivePending, PendingLevelUpReward, PendingTacticDecision, SiteReward};
 use mk_types::state::PlayerFlags;
 
-use crate::effect_queue::is_resolvable;
 use crate::undo::UndoStack;
 
 use super::cards::{is_pending_option_dominated, CombatPlayabilityContext};
@@ -45,66 +44,10 @@ pub(super) fn enumerate_pending(
             }
         }
         ActivePending::DiscardForBonus(dfb) => {
-            // Count eligible cards for discard
-            let player = &state.players[player_idx];
-            let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
-            let combat_ctx = state
-                .combat
-                .as_ref()
-                .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
-            let eligible_count = count_eligible_for_discard(
-                &player.hand,
-                dfb.discard_filter,
-            );
-            let actual_max = (dfb.max_discards as usize).min(eligible_count);
-            let pre_filter_len = actions.len();
-
-            // Enumerate: for each resolvable choice option × each discard count (0..=actual_max)
-            for (ci, opt) in dfb.choice_options.iter().enumerate() {
-                if !is_resolvable(state, player_idx, opt) {
-                    continue;
-                }
-                if is_pending_option_dominated(opt, is_interacting, combat_ctx.as_ref()) {
-                    continue;
-                }
-                for dc in 0..=actual_max {
-                    actions.push(LegalAction::ResolveDiscardForBonus {
-                        choice_index: ci,
-                        discard_count: dc,
-                    });
-                }
-            }
-
-            // Safety: if ALL options were filtered, emit them all (don't deadlock).
-            if !actions[pre_filter_len..].iter().any(|a| {
-                matches!(a, LegalAction::ResolveDiscardForBonus { .. })
-            }) {
-                for (ci, opt) in dfb.choice_options.iter().enumerate() {
-                    if !is_resolvable(state, player_idx, opt) {
-                        continue;
-                    }
-                    for dc in 0..=actual_max {
-                        actions.push(LegalAction::ResolveDiscardForBonus {
-                            choice_index: ci,
-                            discard_count: dc,
-                        });
-                    }
-                }
-            }
+            crate::effect_queue::enumerate_discard_for_bonus_choices(dfb, state, player_idx, actions);
         }
-        ActivePending::Decompose(_decompose) => {
-            // Enumerate eligible hand cards (BasicAction or AdvancedAction)
-            let player = &state.players[player_idx];
-            for (idx, card_id) in player.hand.iter().enumerate() {
-                if let Some(def) = mk_data::cards::get_card(card_id.as_str()) {
-                    if matches!(
-                        def.card_type,
-                        DeedCardType::BasicAction | DeedCardType::AdvancedAction
-                    ) {
-                        actions.push(LegalAction::ResolveDecompose { hand_index: idx });
-                    }
-                }
-            }
+        ActivePending::Decompose(_) => {
+            crate::effect_queue::enumerate_decompose_choices(state, player_idx, actions);
         }
         ActivePending::TacticDecision(td) => {
             enumerate_tactic_decision(td, state, player_idx, actions);
@@ -233,53 +176,7 @@ pub(super) fn enumerate_pending(
             }
         }
         ActivePending::Meditation(ref med) => {
-            use mk_types::pending::MeditationPhase;
-            let player = &state.players[player_idx];
-            match med.phase {
-                MeditationPhase::SelectCards => {
-                    // Powered (Trance): choose min(2, discard_len) cards from discard (including wounds).
-                    let target_selections = 2.min(player.discard.len());
-                    if med.selected_card_ids.len() < target_selections {
-                        let selected_indices =
-                            crate::effect_queue::resolve_meditation_discard_indices(player, med);
-                        for i in 0..player.discard.len() {
-                            if !selected_indices.contains(&i) {
-                                actions.push(LegalAction::ResolveMeditation {
-                                    selection_index: i,
-                                    place_on_top: None,
-                                });
-                            }
-                        }
-                    } else if !med.selected_card_ids.is_empty() {
-                        // Recovery path for legacy 3-card saves restored in SelectCards with >= 2 selections.
-                        actions.push(LegalAction::MeditationDoneSelecting);
-                    }
-                }
-                MeditationPhase::PlaceCards => {
-                    // Place all selected cards together on top or bottom of deck, choosing order.
-                    if !med.selected_card_ids.is_empty() {
-                        let order_count = if med.selected_card_ids.len() == 2
-                            && med.selected_card_ids[0] != med.selected_card_ids[1]
-                        {
-                            2
-                        } else {
-                            1
-                        };
-                        for idx in 0..order_count {
-                            actions.push(LegalAction::ResolveMeditation {
-                                selection_index: idx,
-                                place_on_top: Some(true),
-                            });
-                        }
-                        for idx in 0..order_count {
-                            actions.push(LegalAction::ResolveMeditation {
-                                selection_index: idx,
-                                place_on_top: Some(false),
-                            });
-                        }
-                    }
-                }
-            }
+            crate::effect_queue::enumerate_meditation_choices(med, state, player_idx, actions);
         }
         ActivePending::SiteRewardChoice { ref reward, reward_index } => {
             enumerate_site_reward_choice(reward, *reward_index, state, player_idx, actions);
@@ -540,18 +437,6 @@ fn enumerate_site_reward_choice(
                 reward_index, reward
             );
         }
-    }
-}
-
-fn count_eligible_for_discard(
-    hand: &[mk_types::ids::CardId],
-    filter: DiscardForBonusFilter,
-) -> usize {
-    match filter {
-        DiscardForBonusFilter::WoundOnly => {
-            hand.iter().filter(|c| c.as_str() == CARD_WOUND).count()
-        }
-        DiscardForBonusFilter::AnyMaxOneWound => hand.len(),
     }
 }
 

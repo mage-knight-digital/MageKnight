@@ -1,24 +1,17 @@
 //! Resolution of pending choices and related public APIs.
 
-use mk_data::cards::CARD_WINGS_OF_WIND;
 use mk_types::effect::*;
 use mk_types::enums::*;
-use mk_types::ids::CardId;
 use mk_types::modifier::*;
-use mk_types::pending::{
-    ActivePending, ChoiceResolution,
-    PendingChoice, EffectMode,
-};
+use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
 use mk_types::state::*;
 
 use crate::undo::UndoStack;
 
-use super::{QueuedEffect, ResolveResult};
+use super::QueuedEffect;
 use super::spells::{
-    execute_free_recruit, execute_mana_claim_mode, execute_possess_enemy,
+    execute_free_recruit, execute_possess_enemy,
     execute_sacrifice_pair, resolve_mana_radiance,
-    resolve_ready_units_budget_step,
-    resolve_wings_of_night_step, setup_mana_claim_mode_choice,
 };
 use super::utils::*;
 
@@ -59,7 +52,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         .take()
         .ok_or(ResolveChoiceError::NoPendingChoice)?;
 
-    let choice = match pending {
+    let mut choice = match pending {
         ActivePending::Choice(c) => c,
         other => {
             // Put it back — wrong pending type
@@ -327,43 +320,18 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 // The chosen_effect (GainAttack) will be enqueued by the standard path below
             }
         }
-        ChoiceResolution::ManaClaimDieSelect {
-            with_curse,
-            ref die_ids,
-            ref die_colors,
-        } => {
-            if choice_index < die_ids.len() {
-                let die_id = die_ids[choice_index].clone();
-                let color = die_colors[choice_index];
-                // Set up step 2: burst vs sustained
-                setup_mana_claim_mode_choice(
-                    state, player_idx, die_id, color, *with_curse,
-                    source_card_id, choice.continuation,
-                );
-                // Early return — we set up a new pending directly
-                return Ok(());
-            }
-        }
-        ChoiceResolution::ManaClaimModeSelect {
-            ref die_id,
-            color,
-            with_curse,
-        } => {
-            let did = die_id.clone();
-            let col = *color;
-            let curse = *with_curse;
-            if !execute_mana_claim_mode(state, player_idx, &did, col, curse, choice_index) {
-                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
-                return Err(ResolveChoiceError::InternalError("Mana Claim die is no longer available".into()));
-            }
-            super::continuation::run_continuation(
+        ChoiceResolution::ManaClaimDieSelect { .. }
+        | ChoiceResolution::ManaClaimModeSelect { .. } => {
+            match super::mana_claim::resolve_choice(
                 state,
                 player_idx,
-                choice.continuation,
-                super::continuation::PendingChoiceAttribution::none(),
-                undo,
-            );
-            return Ok(());
+                choice_index,
+                choice,
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
         }
         ChoiceResolution::ManaSourceSelect { payments, effect, basic } => {
             use mk_types::pending::EffectMode;
@@ -553,69 +521,16 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 return Ok(());
             }
         }
-        ChoiceResolution::WingsOfNightTarget {
-            eligible_enemy_ids,
-            targets_so_far,
-        } => {
-            let targets_so_far = *targets_so_far;
-            // Check if "Done" was selected (index 0 when targets_so_far > 0)
-            let done_offset = if targets_so_far > 0 { 1 } else { 0 };
-            if targets_so_far > 0 && choice_index == 0 {
-                // Done — stop targeting
-                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
-                return Ok(());
-            }
-            let enemy_idx = choice_index - done_offset;
-            if enemy_idx < eligible_enemy_ids.len() {
-                let enemy_id = &eligible_enemy_ids[enemy_idx];
-                // Deduct move cost
-                let move_cost = targets_so_far;
-                if move_cost > 0 {
-                    state.players[player_idx].move_points =
-                        state.players[player_idx].move_points.saturating_sub(move_cost);
-                }
-                // Apply skip attack modifier
-                let player_id = state.players[player_idx].id.clone();
-                crate::modifiers::push_modifier(
-                    state,
-                    player_idx,
-                    "wings_night",
-                    ModifierSource::Card {
-                        card_id: CardId::from(CARD_WINGS_OF_WIND),
-                        player_id,
-                    },
-                    ModifierDuration::Combat,
-                    ModifierScope::OneEnemy {
-                        enemy_id: enemy_id.clone(),
-                    },
-                    ModifierEffect::EnemySkipAttack,
-                );
-                // Continue to next target
-                let next_targets = targets_so_far + 1;
-                match resolve_wings_of_night_step(state, player_idx, next_targets) {
-                    ResolveResult::NeedsChoiceWith(options, resolution) => {
-                        state.players[player_idx].pending.active =
-                            Some(ActivePending::Choice(PendingChoice {
-                                card_id: source_card_id,
-                                skill_id: None,
-                                unit_instance_id: None,
-                                options,
-                                continuation: choice.continuation,
-                                movement_bonus_applied: false,
-                                resolution,
-                            }));
-                    }
-                    _ => {
-                        resume_continuation(
-                            state,
-                            player_idx,
-                            source_card_id,
-                            choice.continuation,
-                            undo,
-                        );
-                    }
-                }
-                return Ok(());
+        ChoiceResolution::WingsOfNightTarget { .. } => {
+            match super::spells::resolve_wings_of_night_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
             }
         }
         ChoiceResolution::PossessEnemyTarget { eligible_enemy_ids } => {
@@ -626,49 +541,16 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 return Ok(());
             }
         }
-        ChoiceResolution::ReadyUnitsBudgetSelect {
-            eligible_unit_indices,
-            remaining_levels,
-        } => {
-            if choice_index == 0 {
-                // "Done"
-                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
-                return Ok(());
-            }
-            let unit_idx_in_list = choice_index - 1;
-            if unit_idx_in_list < eligible_unit_indices.len() {
-                let unit_idx = eligible_unit_indices[unit_idx_in_list];
-                let unit_level = state.players[player_idx].units[unit_idx].level as u32;
-                state.players[player_idx].units[unit_idx].state = UnitState::Ready;
-                let new_remaining = remaining_levels - unit_level;
-                if new_remaining > 0 {
-                    match resolve_ready_units_budget_step(state, player_idx, new_remaining) {
-                        ResolveResult::NeedsChoiceWith(options, resolution) => {
-                            state.players[player_idx].pending.active =
-                                Some(ActivePending::Choice(PendingChoice {
-                                    card_id: source_card_id,
-                                    skill_id: None,
-                                    unit_instance_id: None,
-                                    options,
-                                    continuation: choice.continuation,
-                                    movement_bonus_applied: false,
-                                    resolution,
-                                }));
-                        }
-                        _ => {
-                            resume_continuation(
-                                state,
-                                player_idx,
-                                source_card_id,
-                                choice.continuation,
-                                undo,
-                            );
-                        }
-                    }
-                } else {
-                    resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
-                }
-                return Ok(());
+        ChoiceResolution::ReadyUnitsBudgetSelect { .. } => {
+            match super::spells::resolve_ready_units_budget_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
             }
         }
         ChoiceResolution::MysteriousBoxUse { .. } => {
@@ -710,182 +592,6 @@ pub(crate) fn resolve_pending_choice_with_undo(
         QueuedEffect { effect: chosen_effect, source_card_id },
         choice.continuation,
         attribution,
-        undo,
-    );
-    Ok(())
-}
-
-// =============================================================================
-// Resolve discard-for-bonus (public API for RESOLVE_DISCARD_FOR_BONUS action)
-// =============================================================================
-
-/// Resolve a pending discard-for-bonus by picking a base effect and discard count.
-///
-/// The chosen base effect is scaled by `bonus_per_card * discard_count`, then
-/// eligible cards are discarded from hand. The result is drained through the
-/// effect queue.
-pub fn resolve_discard_for_bonus(
-    state: &mut GameState,
-    player_idx: usize,
-    choice_index: usize,
-    discard_count: usize,
-) -> Result<(), ResolveChoiceError> {
-    resolve_discard_for_bonus_with_undo(state, player_idx, choice_index, discard_count, None)?;
-    super::continuation::resume_custom_pending(state, player_idx, None);
-    Ok(())
-}
-
-pub(crate) fn resolve_discard_for_bonus_with_undo(
-    state: &mut GameState,
-    player_idx: usize,
-    choice_index: usize,
-    discard_count: usize,
-    undo: Option<&mut UndoStack>,
-) -> Result<(), ResolveChoiceError> {
-    // Extract the pending
-    let pending = state.players[player_idx]
-        .pending
-        .active
-        .take()
-        .ok_or(ResolveChoiceError::NoPendingChoice)?;
-
-    let dfb = match pending {
-        ActivePending::DiscardForBonus(d) => d,
-        other => {
-            state.players[player_idx].pending.active = Some(other);
-            return Err(ResolveChoiceError::NoPendingChoice);
-        }
-    };
-
-    if choice_index >= dfb.choice_options.len() {
-        state.players[player_idx].pending.active =
-            Some(ActivePending::DiscardForBonus(dfb));
-        return Err(ResolveChoiceError::InvalidChoiceIndex);
-    }
-
-    let chosen_base = dfb.choice_options[choice_index].clone();
-    let bonus = dfb.bonus_per_card * discard_count as u32;
-
-    // Discard eligible cards from hand
-    discard_eligible_cards(state, player_idx, discard_count, dfb.discard_filter);
-
-    // Scale the chosen effect by the bonus
-    let final_effect = if bonus > 0 {
-        scale_effect(&chosen_base, bonus)
-    } else {
-        chosen_base
-    };
-
-    // Drain through the effect queue
-    let source_card_id = Some(dfb.source_card_id);
-    super::continuation::run_effect(
-        state,
-        player_idx,
-        QueuedEffect { effect: final_effect, source_card_id: source_card_id.clone() },
-        Vec::new(),
-        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
-        undo,
-    );
-    Ok(())
-}
-
-/// Resolve a pending decompose by picking which hand card to decompose.
-///
-/// The selected card is removed from hand to `removed_cards` (permanent removal).
-/// Based on mode + card color:
-/// - Basic: gain 2 crystals of matching color
-/// - Powered: gain 1 crystal of each non-matching color
-pub fn resolve_decompose(
-    state: &mut GameState,
-    player_idx: usize,
-    hand_index: usize,
-) -> Result<(), ResolveChoiceError> {
-    resolve_decompose_with_undo(state, player_idx, hand_index, None)?;
-    super::continuation::resume_custom_pending(state, player_idx, None);
-    Ok(())
-}
-
-pub(crate) fn resolve_decompose_with_undo(
-    state: &mut GameState,
-    player_idx: usize,
-    hand_index: usize,
-    undo: Option<&mut UndoStack>,
-) -> Result<(), ResolveChoiceError> {
-    // Extract the pending
-    let pending = state.players[player_idx]
-        .pending
-        .active
-        .take()
-        .ok_or(ResolveChoiceError::NoPendingChoice)?;
-
-    let decompose = match pending {
-        ActivePending::Decompose(d) => d,
-        other => {
-            state.players[player_idx].pending.active = Some(other);
-            return Err(ResolveChoiceError::NoPendingChoice);
-        }
-    };
-
-    // Validate hand_index
-    let player = &state.players[player_idx];
-    if hand_index >= player.hand.len() {
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Decompose(decompose));
-        return Err(ResolveChoiceError::InvalidChoiceIndex);
-    }
-
-    // Validate the card is an action card
-    let card_id = &player.hand[hand_index];
-    let card_def = mk_data::cards::get_card(card_id.as_str());
-    let card_color = card_def.as_ref().and_then(|d| d.color.to_basic_mana_color());
-
-    if !is_action_card(card_id) {
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Decompose(decompose));
-        return Err(ResolveChoiceError::InvalidChoiceIndex);
-    }
-
-    // Remove card from hand to removed_cards (permanent removal)
-    let removed_card = state.players[player_idx].hand.remove(hand_index);
-    state.players[player_idx].removed_cards.push(removed_card);
-
-    // Build crystal gain effects based on mode + color
-    let mut effects: Vec<CardEffect> = Vec::new();
-    if let Some(color) = card_color {
-        match decompose.mode {
-            EffectMode::Basic => {
-                // Gain 2 crystals of matching color
-                effects.push(CardEffect::GainCrystal {
-                    color: Some(color),
-                });
-                effects.push(CardEffect::GainCrystal {
-                    color: Some(color),
-                });
-            }
-            EffectMode::Powered => {
-                // Gain 1 crystal of each non-matching basic color
-                for &c in &ALL_BASIC_MANA_COLORS {
-                    if c != color {
-                        effects.push(CardEffect::GainCrystal { color: Some(c) });
-                    }
-                }
-            }
-        }
-    }
-
-    // Drain the crystal effects through the queue
-    if effects.is_empty() {
-        return Ok(());
-    }
-
-    let source_card_id = Some(decompose.source_card_id);
-    super::continuation::run_effects(
-        state,
-        player_idx,
-        effects.into_iter().map(|effect| QueuedEffect {
-            effect, source_card_id: source_card_id.clone(),
-        }).collect(),
-        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
         undo,
     );
     Ok(())

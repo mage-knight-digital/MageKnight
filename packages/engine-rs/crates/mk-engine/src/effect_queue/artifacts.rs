@@ -65,7 +65,7 @@ pub(super) fn apply_fame_per_enemy_defeated(
         .play_area
         .last()
         .cloned()
-        .unwrap_or_else(|| CardId::from("unknown"));
+        .unwrap_or_else(|| CardId::from(super::UNKNOWN_SOURCE_CARD_ID));
     crate::modifiers::push_modifier(
         state,
         player_idx,
