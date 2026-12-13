@@ -102,7 +102,7 @@ export function useGameBoardSelectors({
   const rustMoveActions = useMemo(() => {
     const map = new Map<string, LegalAction>();
     for (const opt of moveOptions) {
-      map.set(`${opt.hex.q},${opt.hex.r}`, opt.action);
+      map.set(hexKey(opt.hex), opt.action);
     }
     return map;
   }, [moveOptions]);
@@ -110,7 +110,7 @@ export function useGameBoardSelectors({
   const rustExploreActions = useMemo(() => {
     const map = new Map<string, LegalAction>();
     for (const opt of exploreOptions) {
-      map.set(`${opt.targetCenter.q},${opt.targetCenter.r}`, opt.action);
+      map.set(hexKey(opt.targetCenter), opt.action);
     }
     return map;
   }, [exploreOptions]);
@@ -118,7 +118,7 @@ export function useGameBoardSelectors({
   const rustChallengeActions = useMemo(() => {
     const map = new Map<string, LegalAction>();
     for (const opt of challengeOptions) {
-      map.set(`${opt.hex.q},${opt.hex.r}`, opt.action);
+      map.set(hexKey(opt.hex), opt.action);
     }
     return map;
   }, [challengeOptions]);

@@ -4,6 +4,8 @@ import { act, useEffect } from "react";
 import {
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
+  RECRUIT_SITE_KEEP,
+  RECRUIT_SITE_VILLAGE,
   SCENARIO_SOLO_CONQUEST,
   TERRAIN_DESERT,
   TERRAIN_FOREST,
@@ -508,6 +510,211 @@ describe("HexCostReductionOverlay Undo & Escape key guards", () => {
       expect(sent).toHaveLength(2);
     } finally {
       await harness.cleanup();
+    }
+  });
+
+  it("closes SitePanel on Escape without firing HexCostReductionOverlay Undo, keeps right-click site switching working, yields Escape to blocking overlays above SitePanel, and fires Undo on the next Escape", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    const initSpy = spyMockPixiApplicationInit(800, 600);
+    const loadSpy = spyOn(Assets, "load").mockImplementation(
+      (async () => Texture.WHITE) as typeof Assets.load
+    );
+
+    const hexAction: LegalAction = { ResolveHexCostReduction: { coordinate: HEX_FOREST } };
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const sendAction = mock((action: LegalAction, actionEpoch?: number) => {
+      sent.push({ action, epoch: actionEpoch });
+      return true;
+    });
+
+    const villageHex: ClientHexState = {
+      ...makeHexState(HEX_FOREST, TERRAIN_FOREST),
+      site: {
+        siteType: RECRUIT_SITE_VILLAGE,
+        owner: null,
+        isConquered: false,
+        isBurned: false,
+        cityColor: null,
+        mineColor: null,
+      },
+    };
+    const keepHex: ClientHexState = {
+      ...makeHexState(HEX_HILLS, TERRAIN_HILLS),
+      site: {
+        siteType: RECRUIT_SITE_KEEP,
+        owner: null,
+        isConquered: false,
+        isBurned: false,
+        cityColor: null,
+        mineColor: null,
+      },
+    };
+    const siteMap: ClientMapState = {
+      tiles: [
+        {
+          centerCoord: HEX_ORIGIN,
+          revealed: true,
+          tileId: "starting_a",
+          rotation: 0,
+        },
+      ],
+      hexes: {
+        [hexKey(HEX_ORIGIN)]: makeHexState(HEX_ORIGIN, TERRAIN_PLAINS),
+        [hexKey(HEX_FOREST)]: villageHex,
+        [hexKey(HEX_HILLS)]: keepHex,
+      },
+      tileSlots: {},
+    };
+
+    const state = createMinimalState({
+      map: siteMap,
+      players: [
+        createMinimalPlayer({
+          position: HEX_ORIGIN,
+          pending: makePending(PENDING_PHASE_HEX_COST_REDUCTION),
+        }),
+      ],
+    });
+
+    let overlayActive = false;
+    let capturedApp: Application | null = null;
+    let blockingModalEscapes = 0;
+
+    function EscapeClosingBlockingModal({
+      active,
+      onClose,
+    }: {
+      readonly active: boolean;
+      readonly onClose: () => void;
+    }) {
+      useRegisterOverlay(active);
+      useEffect(() => {
+        if (!active) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+          if (e.key === "Escape") {
+            blockingModalEscapes += 1;
+            onClose();
+          }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+      }, [active, onClose]);
+      return null;
+    }
+
+    const renderScene = (blockingModalOpen: boolean, onCloseBlockingModal: () => void) => (
+      <GameContext.Provider
+        value={createMockGameContext(state, [hexAction, ACTION_UNDO], sendAction, { epoch: 19 })}
+      >
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <CinematicProvider>
+              <OverlayProvider>
+                <DebugDisplayProvider>
+                  <PixiAppProvider>
+                    <OverlayStateSpy
+                      onChange={(active) => {
+                        overlayActive = active;
+                      }}
+                    />
+                    <PixiAppCapture
+                      onApp={(app) => {
+                        capturedApp = app;
+                      }}
+                    />
+                    {/* Mount HexCostReductionOverlay BEFORE PixiHexGrid to match GameView order */}
+                    <HexCostReductionOverlay />
+                    <EscapeClosingBlockingModal
+                      active={blockingModalOpen}
+                      onClose={onCloseBlockingModal}
+                    />
+                    <PixiHexGrid />
+                  </PixiAppProvider>
+                </DebugDisplayProvider>
+              </OverlayProvider>
+            </CinematicProvider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </GameContext.Provider>
+    );
+
+    try {
+      await act(async () => {
+        harness.root.render(renderScene(false, () => {}));
+      });
+      await flushAsync();
+
+      const hexOverlays = capturedApp!.stage.getChildByLabel("hexOverlays", true)!;
+      const villageOverlay = hexOverlays.getChildByLabel(`hex-${hexKey(HEX_FOREST)}`) as Graphics;
+      const keepOverlay = hexOverlays.getChildByLabel(`hex-${hexKey(HEX_HILLS)}`) as Graphics;
+
+      // 1. Right-clicking Village opens SitePanel while keeping OverlayContext.isOverlayActive false
+      await act(async () => {
+        villageOverlay.emit("rightclick", { preventDefault: () => {} } as never);
+      });
+      await flushAsync(20);
+      expect(overlayActive).toBe(false);
+      expect(harness.dom.document.querySelector(".site-panel--open")).not.toBeNull();
+      expect(harness.dom.document.querySelector(".site-panel__name")?.textContent).toContain("Village");
+
+      // 2. Right-clicking Keep while SitePanel is open switches sites cleanly
+      await act(async () => {
+        keepOverlay.emit("rightclick", { preventDefault: () => {} } as never);
+      });
+      expect(overlayActive).toBe(false);
+      expect(harness.dom.document.querySelector(".site-panel--open")).not.toBeNull();
+      expect(harness.dom.document.querySelector(".site-panel__name")?.textContent).toContain("Keep");
+
+      // 3. When a blocking modal (e.g. OfferView) is open over SitePanel, Escape closes ONLY that modal
+      let modalClosed = false;
+      await act(async () => {
+        harness.root.render(
+          renderScene(true, () => {
+            modalClosed = true;
+          })
+        );
+      });
+      expect(overlayActive).toBe(true);
+      await act(async () => {
+        harness.dom.document.body.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        );
+      });
+      expect(blockingModalEscapes).toBe(1);
+      expect(modalClosed).toBe(true);
+      expect(sent).toHaveLength(0);
+
+      // Re-render with blocking modal closed: SitePanel must still be open
+      await act(async () => {
+        harness.root.render(renderScene(false, () => {}));
+      });
+      expect(overlayActive).toBe(false);
+      expect(harness.dom.document.querySelector(".site-panel--open")).not.toBeNull();
+      expect(harness.dom.document.querySelector(".site-panel__name")?.textContent).toContain("Keep");
+
+      // 4. First Escape closes SitePanel WITHOUT dispatching HexCostReductionOverlay Undo
+      await act(async () => {
+        harness.dom.document.body.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        );
+      });
+      expect(sent).toHaveLength(0);
+      expect(harness.dom.document.querySelector(".site-panel--open")).toBeNull();
+
+      // 5. Next Escape (now that SitePanel is closed) DOES dispatch ACTION_UNDO with epoch
+      await act(async () => {
+        harness.dom.document.body.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        );
+      });
+      expect(sent).toEqual([{ action: ACTION_UNDO, epoch: 19 }]);
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        initSpy.mockRestore();
+        loadSpy.mockRestore();
+      }
     }
   });
 });

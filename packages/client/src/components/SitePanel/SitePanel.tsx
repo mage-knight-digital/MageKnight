@@ -27,11 +27,16 @@ import {
   type Element,
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
+import {
+  useOptionalOverlay,
+  useRegisterDismissiblePanel,
+} from "../../contexts/OverlayContext";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { SiteIcon, GameIcon, type SiteIconType, type GameIconType } from "../Icons";
 import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
 import { formatCityName } from "../../utils/formatCityName";
+import { isEditableHotkeyTarget } from "../../utils/hotkeys";
 import "./SitePanel.css";
 
 // =============================================================================
@@ -691,22 +696,28 @@ export function SitePanel({
     }
   }, [isOpen]);
 
-  // Handle escape key to close panel
+  const site = hex?.site;
+  const isEffectivelyOpen = isOpen && Boolean(siteOptions || site);
+  const isBlockedByOverlay = useOptionalOverlay()?.isOverlayActive ?? false;
+
+  useRegisterDismissiblePanel(isEffectivelyOpen);
+
+  // Handle escape key to close panel (yield to any blocking modal overlay above it)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isEffectivelyOpen || isBlockedByOverlay) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented && !isEditableHotkeyTarget(e.target)) {
+        e.preventDefault();
         onClose();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isEffectivelyOpen, isBlockedByOverlay, onClose]);
 
   // Can render with either siteOptions (detailed) or hex.site (basic)
-  const site = hex?.site;
   if (!shouldRender || (!siteOptions && !site)) {
     return null;
   }

@@ -46,7 +46,7 @@ export function buildHexCostReductionModel(
 export function HexCostReductionOverlay() {
   const { sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
-  const { isOverlayActive } = useOverlay();
+  const { isOverlayActive, hasDismissiblePanel } = useOverlay();
 
   const { isActive, undoAction } = useMemo(
     () => buildHexCostReductionModel(player, legalActions),
@@ -58,15 +58,15 @@ export function HexCostReductionOverlay() {
   }, [sendAction, undoAction, epoch]);
 
   useEffect(() => {
-    if (!isActive || !undoAction || isOverlayActive) return;
+    if (!isActive || !undoAction || isOverlayActive || hasDismissiblePanel) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isEditableHotkeyTarget(event.target)) {
+      if (event.key === "Escape" && !event.defaultPrevented && !isEditableHotkeyTarget(event.target)) {
         handleUndo();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, undoAction, isOverlayActive, handleUndo]);
+  }, [isActive, undoAction, isOverlayActive, hasDismissiblePanel, handleUndo]);
 
   if (!isActive) return null;
 
