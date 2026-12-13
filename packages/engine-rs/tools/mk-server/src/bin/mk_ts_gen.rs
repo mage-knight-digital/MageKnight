@@ -23,7 +23,7 @@ use mk_server::protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, RoomBootstrapResponse,
     RoomStateResponse, ServerMessage, PROTOCOL_VERSION,
 };
-use mk_types::enums::Hero;
+use mk_types::enums::{Hero, MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN};
 use mk_types::state::GameState;
 use ts_rs::{Config, TS};
 
@@ -81,7 +81,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliOptions, Stri
 }
 
 fn protocol_version_file() -> String {
-    format!("{PROTOCOL_VERSION_HEADER}export const PROTOCOL_VERSION = {PROTOCOL_VERSION} as const;\n")
+    format!(
+        "{PROTOCOL_VERSION_HEADER}\
+         export const PROTOCOL_VERSION = {PROTOCOL_VERSION} as const;\n\
+         export const MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN = {MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN} as const;\n"
+    )
 }
 
 fn usage_prefix(usage_type: SkillUsageType, phase: SkillPhaseRestriction) -> String {
@@ -544,8 +548,11 @@ mod tests {
             .get(PROTOCOL_VERSION_FILE_NAME)
             .expect("protocolVersion.ts must be exported");
         assert!(
-            protocol_version.contains(&format!("export const PROTOCOL_VERSION = {PROTOCOL_VERSION} as const;")),
-            "protocolVersion.ts must export PROTOCOL_VERSION:\n{protocol_version}"
+            protocol_version.contains(&format!("export const PROTOCOL_VERSION = {PROTOCOL_VERSION} as const;"))
+                && protocol_version.contains(&format!(
+                    "export const MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN = {MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN} as const;"
+                )),
+            "protocolVersion.ts must export PROTOCOL_VERSION and MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN:\n{protocol_version}"
         );
         assert!(
             !files[INDEX_FILE_NAME].contains("protocolVersion"),
@@ -562,6 +569,8 @@ mod tests {
                 && !client_state.contains("viewerPlayerId?: PlayerId | null")
                 && client_state.contains("dayNightSequence?: DayNightSequence,")
                 && !client_state.contains("dayNightSequence?: DayNightSequence | null")
+                && client_state.contains("roundSchedule?: Array<TimeOfDay>,")
+                && !client_state.contains("roundSchedule?: Array<TimeOfDay> | null")
                 && client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal,")
                 && !client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal | null")
                 && client_state.contains("winningPlayerId: PlayerId | null,")

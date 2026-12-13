@@ -20,11 +20,10 @@ import {
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
   EXPANSION_DISPLAY_NAMES,
-  MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
-  resolveDayNightSequenceForRounds,
 } from "@mage-knight/shared";
+import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
 import {
@@ -132,11 +131,13 @@ export function AdventureStep({
     updateCustomPattern(dayNightSequence.pattern.slice(0, -1));
   };
 
+  const previewLength =
+    typeof scenario.rounds === "number" ? scenario.rounds : DEFAULT_PREVIEW_ROUNDS;
   const customPreviewRounds =
-    dayNightSequence?.mode === DAY_NIGHT_MODE_CUSTOM
-      ? resolveDayNightSequenceForRounds(
-          typeof scenario.rounds === "number" ? scenario.rounds : DEFAULT_PREVIEW_ROUNDS,
-          dayNightSequence
+    dayNightSequence?.mode === DAY_NIGHT_MODE_CUSTOM && dayNightSequence.pattern.length > 0
+      ? Array.from(
+          { length: previewLength },
+          (_, index) => dayNightSequence.pattern[index % dayNightSequence.pattern.length]!
         )
       : [];
   // Preserve catalog order while grouping by category.

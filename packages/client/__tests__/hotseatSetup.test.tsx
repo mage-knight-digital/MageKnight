@@ -19,7 +19,6 @@ import {
   HERO_KRANG,
   HERO_TOVAK,
   HERO_WOLFHAWK,
-  MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
@@ -44,6 +43,7 @@ import {
   type SetupScenarioFilter,
 } from "../src/components/Setup/SetupScreen";
 import { HotseatPassScreen } from "../src/components/HotseatPassScreen";
+import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../src/rust";
 import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
 
 describe("hotseat setup", () => {

@@ -79,6 +79,16 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         total_rounds: state.scenario_config.total_rounds,
         day_night_sequence: (!state.scenario_config.day_night_sequence.is_standard())
             .then(|| state.scenario_config.day_night_sequence.clone()),
+        round_schedule: (state.scenario_config.total_rounds > 0).then(|| {
+            (1..=state.scenario_config.total_rounds)
+                .map(|r| {
+                    state
+                        .scenario_config
+                        .day_night_sequence
+                        .time_of_day_for_round(r)
+                })
+                .collect()
+        }),
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
         volkare: state.volkare.as_ref().map(to_client_volkare),
         pending_cooperative_assault: state
@@ -1997,16 +2007,41 @@ mod tests {
     }
 
     #[test]
-    fn client_state_omits_standard_day_night_sequence_and_projects_non_standard() {
+    fn client_state_projects_day_night_sequence_and_round_schedule() {
         let standard = create_solo_game(42, Hero::Arythea);
         let player_id = standard.players[0].id.clone();
         let standard_client = to_client_state(&standard, &player_id);
         assert_eq!(standard_client.day_night_sequence, None);
+        assert_eq!(
+            standard_client.round_schedule,
+            Some(vec![
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+            ])
+        );
         let standard_json = serde_json::to_value(&standard_client).unwrap();
         assert!(
             standard_json.get("dayNightSequence").is_none(),
             "Standard sequence must be omitted from ClientGameState JSON"
         );
+        assert_eq!(
+            standard_json["roundSchedule"],
+            serde_json::json!(["day", "night", "day", "night"])
+        );
+
+        let mut all_night_cfg = mk_data::scenarios::solo_conquest();
+        all_night_cfg.day_night_sequence = DayNightSequence::AllNight;
+        let all_night = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            all_night_cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        let all_night_client = to_client_state(&all_night, &player_id);
+        assert_eq!(all_night_client.day_night_sequence, Some(DayNightSequence::AllNight));
+        assert_eq!(all_night_client.round_schedule, Some(vec![TimeOfDay::Night; 6]));
 
         let custom_seq = DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
@@ -2021,10 +2056,33 @@ mod tests {
         );
         let custom_client = to_client_state(&custom, &player_id);
         assert_eq!(custom_client.day_night_sequence, Some(custom_seq));
+        assert_eq!(
+            custom_client.round_schedule,
+            Some(vec![
+                TimeOfDay::Day,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+                TimeOfDay::Day,
+                TimeOfDay::Day,
+                TimeOfDay::Night,
+            ])
+        );
         let custom_json = serde_json::to_value(&custom_client).unwrap();
         assert_eq!(
             custom_json["dayNightSequence"],
             serde_json::json!({ "mode": "custom", "pattern": ["day", "day", "night"] })
         );
+        assert_eq!(
+            custom_json["roundSchedule"],
+            serde_json::json!(["day", "day", "night", "day", "day", "night"])
+        );
+
+        // Open/unlimited scenario (total_rounds == 0) omits roundSchedule on the wire.
+        let mut open_game = standard;
+        open_game.scenario_config.total_rounds = 0;
+        let open_client = to_client_state(&open_game, &player_id);
+        assert_eq!(open_client.round_schedule, None);
+        let open_json = serde_json::to_value(&open_client).unwrap();
+        assert!(open_json.get("roundSchedule").is_none());
     }
 }

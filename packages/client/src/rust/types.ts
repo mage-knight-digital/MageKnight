@@ -4,7 +4,10 @@ import {
   type DayNightSequenceConfig,
 } from "@mage-knight/shared";
 import type { DayNightSequence, LegalAction } from "./generated";
-export { PROTOCOL_VERSION } from "./generated/protocolVersion";
+export {
+  MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
+  PROTOCOL_VERSION,
+} from "./generated/protocolVersion";
 
 /**
  * Wire protocol types for the Rust `mk-server` WebSocket and HTTP APIs.

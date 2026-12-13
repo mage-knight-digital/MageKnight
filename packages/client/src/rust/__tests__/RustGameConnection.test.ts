@@ -65,6 +65,7 @@ import type {
   ManaSourceType,
   ScoringModuleType,
   SidewaysAs,
+  TimeOfDay,
 } from "../generated";
 import {
   RustGameConnection,
@@ -81,6 +82,7 @@ import {
 } from "../onlineRoomApi";
 import { createMinimalState } from "../../../__tests__/helpers/clientStateFixtures";
 import {
+  MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   PROTOCOL_VERSION,
   SERVER_MSG_HELLO,
   SERVER_MSG_LOBBY_UPDATE,
@@ -215,6 +217,7 @@ export type WireContractParityChecks = [
   Assert<Equal<ClientGameState["winningPlayerId"], string | null>>,
   Assert<Equal<ClientGameState["finalScoreResult"], FinalScoreResult | undefined>>,
   Assert<Equal<ClientGameState["dayNightSequence"], DayNightSequence | undefined>>,
+  Assert<Equal<ClientGameState["roundSchedule"], TimeOfDay[] | undefined>>,
   Assert<Equal<LobbyState["dayNightSequence"], DayNightSequence | undefined>>,
   Assert<Equal<CreateGameRequest["dayNightSequence"], DayNightSequence | null | undefined>>,
   Assert<Equal<DayNightMode, DayNightSequence["mode"]>>,
@@ -352,9 +355,10 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const epochlessUndo: ClientMessage = { type: "action", action: "Undo" };
     export const wrongObjectiveNull: FinalScoreResult["objectiveCompleted"] = null;
     export const wrongStateDayNightNull: ClientGameState["dayNightSequence"] = null;
+    export const wrongStateRoundScheduleNull: ClientGameState["roundSchedule"] = null;
     export const wrongLobbyDayNightNull: LobbyState["dayNightSequence"] = null;
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(7);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(8);
 });
 
 test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage validates it", () => {
@@ -433,12 +437,18 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     );
     expect(JSON.parse(conn.sent[3]!)).not.toHaveProperty("dayNightSequence");
 
-    // 5. decodeServerMessage accepts valid custom dayNightSequence and rejects empty custom pattern.
+    // 5. decodeServerMessage accepts valid custom dayNightSequence + roundSchedule and rejects malformed frames.
     const validState = createMinimalState({
       dayNightSequence: {
         mode: DAY_NIGHT_MODE_CUSTOM,
         pattern: [TIME_OF_DAY_NIGHT, TIME_OF_DAY_DAY],
       },
+      roundSchedule: [
+        TIME_OF_DAY_NIGHT,
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_NIGHT,
+        TIME_OF_DAY_DAY,
+      ],
     });
     conn.deliver(
       JSON.stringify({
@@ -454,6 +464,12 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
       mode: DAY_NIGHT_MODE_CUSTOM,
       pattern: [TIME_OF_DAY_NIGHT, TIME_OF_DAY_DAY],
     });
+    expect(conn.options.onGameUpdate.mock.calls[0]?.[0].roundSchedule).toEqual([
+      TIME_OF_DAY_NIGHT,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
+      TIME_OF_DAY_DAY,
+    ]);
 
     conn.deliver(
       JSON.stringify({
@@ -466,6 +482,41 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     );
     expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(1);
     expect(conn.options.onError).toHaveBeenCalledTimes(1);
+
+    // Overlong custom pattern (> generated MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN) is rejected.
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...validState,
+          dayNightSequence: {
+            mode: DAY_NIGHT_MODE_CUSTOM,
+            pattern: Array.from(
+              { length: MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN + 1 },
+              () => TIME_OF_DAY_DAY
+            ),
+          },
+        },
+        legal_actions: [],
+        epoch: 3,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onError).toHaveBeenCalledTimes(2);
+
+    // Malformed roundSchedule entry is rejected.
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: { ...validState, roundSchedule: [TIME_OF_DAY_DAY, "dusk"] },
+        legal_actions: [],
+        epoch: 4,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onError).toHaveBeenCalledTimes(3);
 
     // 6. decodeServerMessage validates dayNightSequence inside session_joined and lobby_update frames.
     const customLobbySequence: DayNightSequence = {
@@ -516,7 +567,7 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
       })
     );
     expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(1);
-    expect(conn.options.onError).toHaveBeenCalledTimes(2);
+    expect(conn.options.onError).toHaveBeenCalledTimes(4);
 
     // Malformed session_joined dayNightSequence (invalid slot value) triggers onError without invoking callbacks.
     conn.deliver(
@@ -529,7 +580,7 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
       })
     );
     expect(conn.options.onSessionJoined).toHaveBeenCalledTimes(1);
-    expect(conn.options.onError).toHaveBeenCalledTimes(3);
+    expect(conn.options.onError).toHaveBeenCalledTimes(5);
   } finally {
     conn.connection.disconnect();
   }
@@ -1140,6 +1191,12 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(1);
     const [initial, initialActions, initialEpoch, initialEvents] = solo.options.onGameUpdate.mock.calls[0]!;
     expect(initial["roundPhase"]).toBe(ROUND_PHASE_TACTICS_SELECTION);
+    expect(initial.roundSchedule).toEqual([
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
+    ]);
     expect(initialEvents).toContainEqual(expect.objectContaining({ type: "gameStarted" }));
     const selectRethink = initialActions.find((action) =>
       typeof action === "object" && "SelectTactic" in action && action.SelectTactic.tactic_id === TACTIC_RETHINK

@@ -9,7 +9,6 @@ import type { HeroId } from "./hero.js";
 import type { ExpansionId, ScenarioId } from "./scenarios.js";
 import {
   TIME_OF_DAY_DAY,
-  TIME_OF_DAY_NIGHT,
   type TimeOfDay,
 } from "./stateConstants.js";
 
@@ -30,7 +29,6 @@ export const DAY_NIGHT_MODE_STANDARD = "standard" as const;
 export const DAY_NIGHT_MODE_ALL_DAY = "all_day" as const;
 export const DAY_NIGHT_MODE_ALL_NIGHT = "all_night" as const;
 export const DAY_NIGHT_MODE_CUSTOM = "custom" as const;
-export const MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN = 16 as const;
 
 export type DayNightMode =
   | typeof DAY_NIGHT_MODE_STANDARD
@@ -43,31 +41,6 @@ export type DayNightSequenceConfig =
   | { readonly mode: typeof DAY_NIGHT_MODE_ALL_DAY }
   | { readonly mode: typeof DAY_NIGHT_MODE_ALL_NIGHT }
   | { readonly mode: typeof DAY_NIGHT_MODE_CUSTOM; readonly pattern: readonly TimeOfDay[] };
-
-export function resolveDayNightSequenceForRounds(
-  totalRounds: number,
-  sequence?: DayNightSequenceConfig
-): readonly TimeOfDay[] {
-  if (!Number.isFinite(totalRounds) || totalRounds <= 0) {
-    return [];
-  }
-  const roundCount = Math.floor(totalRounds);
-  const resolved: TimeOfDay[] = [];
-  for (let round = 1; round <= roundCount; round++) {
-    if (!sequence || sequence.mode === DAY_NIGHT_MODE_STANDARD) {
-      resolved.push(round % 2 === 1 ? TIME_OF_DAY_DAY : TIME_OF_DAY_NIGHT);
-    } else if (sequence.mode === DAY_NIGHT_MODE_ALL_DAY) {
-      resolved.push(TIME_OF_DAY_DAY);
-    } else if (sequence.mode === DAY_NIGHT_MODE_ALL_NIGHT) {
-      resolved.push(TIME_OF_DAY_NIGHT);
-    } else if (sequence.pattern.length === 0) {
-      resolved.push(TIME_OF_DAY_DAY);
-    } else {
-      resolved.push(sequence.pattern[(round - 1) % sequence.pattern.length]!);
-    }
-  }
-  return resolved;
-}
 
 export function formatDayNightSequenceSummary(sequence?: DayNightSequenceConfig): string {
   if (!sequence || sequence.mode === DAY_NIGHT_MODE_STANDARD) {

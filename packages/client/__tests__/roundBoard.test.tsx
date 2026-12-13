@@ -26,11 +26,17 @@ function mountRoundBoard(overrides: Parameters<typeof createMinimalState>[0]) {
 }
 
 describe("RoundBoard day/night sequence track", () => {
-  it("renders standard alternating pips with past and current round markers", () => {
+  it("renders engine-projected standard roundSchedule pips with past and current markers", () => {
     const dom = mountRoundBoard({
       round: 2,
       totalRounds: 4,
       timeOfDay: TIME_OF_DAY_NIGHT,
+      roundSchedule: [
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_NIGHT,
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_NIGHT,
+      ],
     });
     try {
       const sequence = dom.query(".round-board__sequence");
@@ -50,7 +56,7 @@ describe("RoundBoard day/night sequence track", () => {
     }
   });
 
-  it("renders cyclic custom pattern pips and surfaces summary in tooltip", () => {
+  it("renders engine-projected custom roundSchedule pips and surfaces summary in tooltip", () => {
     const dom = mountRoundBoard({
       round: 3,
       totalRounds: 6,
@@ -59,6 +65,14 @@ describe("RoundBoard day/night sequence track", () => {
         mode: DAY_NIGHT_MODE_CUSTOM,
         pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
       },
+      roundSchedule: [
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_NIGHT,
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_NIGHT,
+      ],
     });
     try {
       const sequence = dom.query(".round-board__sequence");
@@ -71,6 +85,19 @@ describe("RoundBoard day/night sequence track", () => {
       expect(pips[2]?.classList.contains("is-current")).toBe(true);
       expect(pips[2]?.getAttribute("aria-current")).toBe("step");
       expect(pips[3]?.classList.contains("is-past")).toBe(false);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("omits the sequence track when roundSchedule is absent", () => {
+    const dom = mountRoundBoard({
+      round: 1,
+      totalRounds: 0,
+      timeOfDay: TIME_OF_DAY_DAY,
+    });
+    try {
+      expect(dom.query(".round-board__sequence")).toBeNull();
     } finally {
       dom.unmount();
     }

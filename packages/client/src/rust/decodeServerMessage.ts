@@ -3,7 +3,6 @@ import {
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
-  MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
 } from "@mage-knight/shared";
@@ -11,6 +10,7 @@ import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   SERVER_MSG_ERROR,
   SERVER_MSG_GAME_STARTED,
   SERVER_MSG_HELLO,
@@ -41,6 +41,10 @@ function isHexCoord(value: unknown): boolean {
     typeof value["r"] === "number" && Number.isSafeInteger(value["r"]);
 }
 
+function isTimeOfDay(value: unknown): boolean {
+  return value === TIME_OF_DAY_DAY || value === TIME_OF_DAY_NIGHT;
+}
+
 function isDayNightSequence(value: unknown): boolean {
   if (!isRecord(value)) return false;
   switch (value["mode"]) {
@@ -53,9 +57,7 @@ function isDayNightSequence(value: unknown): boolean {
         Array.isArray(value["pattern"]) &&
         value["pattern"].length > 0 &&
         value["pattern"].length <= MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN &&
-        value["pattern"].every(
-          (entry: unknown) => entry === TIME_OF_DAY_DAY || entry === TIME_OF_DAY_NIGHT
-        )
+        value["pattern"].every(isTimeOfDay)
       );
     default:
       return false;
@@ -115,7 +117,7 @@ function isSnapshot(value: unknown): boolean {
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
-    dayNightSequence, pendingCooperativeAssault,
+    dayNightSequence, roundSchedule, pendingCooperativeAssault,
   } = value;
   return isId(phase) &&
     isId(roundPhase) &&
@@ -132,6 +134,7 @@ function isSnapshot(value: unknown): boolean {
     isRecord(deckCounts) &&
     (combat === null || isRecord(combat)) &&
     (dayNightSequence === undefined || isDayNightSequence(dayNightSequence)) &&
+    (roundSchedule === undefined || (Array.isArray(roundSchedule) && roundSchedule.every(isTimeOfDay))) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault));
 }
 

@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   TIME_OF_DAY_NIGHT,
   formatDayNightSequenceSummary,
-  resolveDayNightSequenceForRounds,
 } from "@mage-knight/shared";
 import { getBoardImageUrl } from "../../assets/assetPaths";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
@@ -21,10 +20,7 @@ export function RoundBoard() {
   if (!state || revealState === REVEAL_HIDDEN) return null;
 
   const isNight = state.timeOfDay === TIME_OF_DAY_NIGHT;
-  const roundSequence = resolveDayNightSequenceForRounds(
-    state.totalRounds,
-    state.dayNightSequence
-  );
+  const roundSequence = state.roundSchedule ?? [];
   const sequenceSummary = formatDayNightSequenceSummary(state.dayNightSequence);
 
   return (
