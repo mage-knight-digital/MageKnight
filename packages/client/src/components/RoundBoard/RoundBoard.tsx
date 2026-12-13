@@ -3,6 +3,7 @@ import {
   TIME_OF_DAY_NIGHT,
   formatDayNightSequenceSummary,
   formatTimeOfDay,
+  formatTimeOfDayGlyph,
 } from "@mage-knight/shared";
 import { getBoardImageUrl } from "../../assets/assetPaths";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
@@ -65,7 +66,7 @@ export function RoundBoard() {
                     aria-label={label}
                     title={label}
                   >
-                    {isPipNight ? "☾" : "☀"}
+                    {formatTimeOfDayGlyph(roundTime)}
                   </li>
                 );
               })}

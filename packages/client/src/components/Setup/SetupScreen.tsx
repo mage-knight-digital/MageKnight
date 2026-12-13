@@ -24,6 +24,7 @@ import {
   ALL_EXPANSIONS,
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
+  DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -42,6 +43,7 @@ import {
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   isHeroAvailable,
+  supportsDayNightSequence,
 } from "@mage-knight/shared";
 import {
   SETUP_STEP_ADVENTURE,
@@ -51,7 +53,7 @@ import {
   type SetupSpineStep,
   type SetupStepKey,
 } from "./SetupSpine";
-import { AdventureStep, DEFAULT_CUSTOM_DAY_NIGHT_PATTERN } from "./AdventureStep";
+import { AdventureStep } from "./AdventureStep";
 import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
 import { SCENARIO_MAPS, type ScenarioMapTile } from "../../rust/generated/scenarioMaps";
@@ -132,13 +134,6 @@ export interface SetupScenarioOption {
   readonly rounds: number | string;
   readonly tableLength: string;
   readonly objective: string;
-}
-
-/** Display label for a scenario's length fact (e.g. `6` → `"6 rounds"`). */
-export function formatScenarioRounds(rounds: number | string): string {
-  return typeof rounds === "number"
-    ? `${rounds} ${rounds === 1 ? "round" : "rounds"}`
-    : rounds;
 }
 
 /**
@@ -340,7 +335,7 @@ export function createGameConfigForSetup(
     heroId: heroId!,
     controller: GAME_SEAT_CONTROLLER_LOCAL,
   }));
-  const nonStandardDayNight = !launchConfig.serverScenario
+  const nonStandardDayNight = supportsDayNightSequence(launchConfig)
     ? getNonStandardDayNightSequence(dayNightSequence)
     : undefined;
 
@@ -466,7 +461,7 @@ export function SetupScreen({
   const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
   const launchConfig = getLaunchConfig(scenario, playerCount);
   const isLaunchable = Boolean(launchConfig);
-  const allowsDayNightSequence = Boolean(launchConfig && !launchConfig.serverScenario);
+  const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
   const effectiveDayNightSequence = allowsDayNightSequence
     ? getNonStandardDayNightSequence(dayNightSequence)
     : undefined;

@@ -4,18 +4,35 @@ import {
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
+  DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   expandCustomDayNightPattern,
   formatDayNightSequenceSummary,
+  formatScenarioRounds,
   formatTimeOfDay,
+  formatTimeOfDayGlyph,
   getNonStandardDayNightSequence,
+  supportsDayNightSequence,
 } from "../src/index.js";
 
 describe("day/night sequence helpers", () => {
   it("formats time of day and human-readable summaries for each mode", () => {
     expect(formatTimeOfDay(TIME_OF_DAY_DAY)).toBe("Day");
     expect(formatTimeOfDay(TIME_OF_DAY_NIGHT)).toBe("Night");
+    expect(formatTimeOfDayGlyph(TIME_OF_DAY_DAY)).toBe("☀");
+    expect(formatTimeOfDayGlyph(TIME_OF_DAY_NIGHT)).toBe("☾");
+    expect(formatScenarioRounds(1)).toBe("1 round");
+    expect(formatScenarioRounds(6)).toBe("6 rounds");
+    expect(formatScenarioRounds("Open drill")).toBe("Open drill");
+    expect(DEFAULT_CUSTOM_DAY_NIGHT_PATTERN).toEqual([
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
+    ]);
+    expect(supportsDayNightSequence({})).toBe(true);
+    expect(supportsDayNightSequence({ serverScenario: undefined })).toBe(true);
+    expect(supportsDayNightSequence({ serverScenario: "exploration" })).toBe(false);
 
     expect(getNonStandardDayNightSequence()).toBeUndefined();
     expect(getNonStandardDayNightSequence({ mode: DAY_NIGHT_MODE_STANDARD })).toBeUndefined();

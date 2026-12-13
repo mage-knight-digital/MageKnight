@@ -17,7 +17,7 @@ import {
 } from "../combatPhases.js";
 import { EVENT_CATEGORY, type EventCategory } from "./categories.js";
 import { formatEntityName } from "./entityName.js";
-import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT } from "../stateConstants.js";
+import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "../stateConstants.js";
 
 // ============================================================================
 // NARRATION & RUST EVENT TYPES
@@ -85,6 +85,11 @@ export function formatTimeOfDay(tod: string): string {
     default:
       return formatEntityName(tod);
   }
+}
+
+/** Display glyph for a time of day (`"☀"` for Day, `"☾"` for Night). */
+export function formatTimeOfDayGlyph(tod: TimeOfDay): "☀" | "☾" {
+  return tod === TIME_OF_DAY_NIGHT ? "☾" : "☀";
 }
 
 /** What a finished selection of cards, dice or enemies was for */

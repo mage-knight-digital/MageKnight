@@ -8,6 +8,7 @@
 
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
+  supportsDayNightSequence,
   type GameConfig,
 } from "@mage-knight/shared";
 import { appendWsQueryParams } from "../runtime/rustServerUrl";
@@ -597,9 +598,9 @@ function buildNewGameMessage(
     config.enabledExpansions && config.enabledExpansions.length > 0
       ? [...config.enabledExpansions]
       : undefined;
-  const dayNightSequence = config.serverScenario
-    ? undefined
-    : toWireDayNightSequence(config.dayNightSequence);
+  const dayNightSequence = supportsDayNightSequence(config)
+    ? toWireDayNightSequence(config.dayNightSequence)
+    : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,

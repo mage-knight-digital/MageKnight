@@ -8,7 +8,7 @@
 import { formatTimeOfDay } from "./events/narrateRustEvent.js";
 import type { HeroId } from "./hero.js";
 import type { ExpansionId, ScenarioId } from "./scenarios.js";
-import { TIME_OF_DAY_DAY, type TimeOfDay } from "./stateConstants.js";
+import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "./stateConstants.js";
 
 export const GAME_LAUNCH_MODE_SOLO = "solo" as const;
 export const GAME_LAUNCH_MODE_HOTSEAT = "hotseat" as const;
@@ -27,6 +27,12 @@ export const DAY_NIGHT_MODE_STANDARD = "standard" as const;
 export const DAY_NIGHT_MODE_ALL_DAY = "all_day" as const;
 export const DAY_NIGHT_MODE_ALL_NIGHT = "all_night" as const;
 export const DAY_NIGHT_MODE_CUSTOM = "custom" as const;
+
+export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
+];
 
 export type DayNightMode =
   | typeof DAY_NIGHT_MODE_STANDARD
@@ -49,6 +55,18 @@ export function getNonStandardDayNightSequence(
   sequence?: DayNightSequenceConfig
 ): NonStandardDayNightSequenceConfig | undefined {
   return sequence && sequence.mode !== DAY_NIGHT_MODE_STANDARD ? sequence : undefined;
+}
+
+/** Training drills (`serverScenario`) do not support custom Day/Night sequences. */
+export function supportsDayNightSequence(config: {
+  readonly serverScenario?: string | undefined;
+}): boolean {
+  return !config.serverScenario;
+}
+
+/** Display label for a scenario's length fact (e.g. `6` → `"6 rounds"`). */
+export function formatScenarioRounds(rounds: number | string): string {
+  return typeof rounds === "number" ? `${rounds} ${rounds === 1 ? "round" : "rounds"}` : rounds;
 }
 
 /**

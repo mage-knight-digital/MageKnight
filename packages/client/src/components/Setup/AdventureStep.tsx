@@ -19,26 +19,19 @@ import {
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
+  DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   EXPANSION_DISPLAY_NAMES,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   expandCustomDayNightPattern,
+  formatScenarioRounds,
   formatTimeOfDay,
+  formatTimeOfDayGlyph,
 } from "@mage-knight/shared";
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
-import {
-  formatScenarioRounds,
-  type SetupScenarioKey,
-  type SetupScenarioOption,
-} from "./SetupScreen";
-
-export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
-  TIME_OF_DAY_DAY,
-  TIME_OF_DAY_DAY,
-  TIME_OF_DAY_NIGHT,
-];
+import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
 const DEFAULT_PREVIEW_ROUNDS = 6;
 
@@ -278,7 +271,7 @@ export function AdventureStep({
                         aria-label={`Pattern slot ${index + 1}: ${slotLabel}`}
                         title={`Slot ${index + 1}: ${slotLabel} (click to toggle)`}
                       >
-                        {isNight ? "☾" : "☀"}
+                        {formatTimeOfDayGlyph(slot)}
                       </button>
                     );
                   })}
@@ -317,7 +310,7 @@ export function AdventureStep({
                         className={`setup-day-night__pip ${time === TIME_OF_DAY_NIGHT ? "is-night" : "is-day"}`}
                         title={`Round ${index + 1}: ${formatTimeOfDay(time)}`}
                       >
-                        {time === TIME_OF_DAY_NIGHT ? "☾" : "☀"}
+                        {formatTimeOfDayGlyph(time)}
                       </span>
                     ))}
                   </span>

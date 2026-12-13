@@ -9,12 +9,13 @@ import type { DayNightSequenceConfig, ExpansionId, HeroId } from "@mage-knight/s
 import {
   EXPANSION_DISPLAY_NAMES,
   formatDayNightSequenceSummary,
+  formatScenarioRounds,
   getNonStandardDayNightSequence,
 } from "@mage-knight/shared";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
-import { formatScenarioRounds, type SetupScenarioOption } from "./SetupScreen";
+import type { SetupScenarioOption } from "./SetupScreen";
 import { seatName } from "./seats";
 
 interface MarchReviewProps {
