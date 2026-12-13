@@ -3,11 +3,39 @@
 
 use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveChoiceError, ResolveResult};
 use crate::undo::UndoStack;
-use mk_data::cards::{CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS};
+use mk_data::cards::{CardDefinition, CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS};
+use mk_types::enums::BasicManaColor;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, EffectMode, PendingTomeOfAllSpells};
 use mk_types::state::GameState;
+
+fn eligible_discard_cards(hand: &[CardId]) -> Vec<(usize, BasicManaColor)> {
+    eligible_colored_hand_cards(
+        hand,
+        CARD_TOME_OF_ALL_SPELLS,
+        ColoredHandCardScope::ActionCards,
+    )
+}
+
+/// Matching-color offer spells allowed for Tome of All Spells in `mode`.
+fn eligible_offer_spells_for_color(
+    state: &GameState,
+    player_idx: usize,
+    mode: EffectMode,
+    card_color: BasicManaColor,
+) -> Vec<CardId> {
+    super::utils::colored_card_offer_entries(
+        &state.offers.spells,
+        mk_data::cards::get_spell_color,
+    )
+    .into_iter()
+    .filter(|(_, card_id, color)| {
+        *color == card_color && is_tome_offer_spell_allowed(state, player_idx, mode, card_id)
+    })
+    .map(|(_, card_id, _)| card_id)
+    .collect()
+}
 
 pub(super) fn apply_tome_of_all_spells(
     state: &mut GameState,
@@ -18,12 +46,7 @@ pub(super) fn apply_tome_of_all_spells(
     use mk_types::pending::{PendingTomeOfAllSpells, TomeOfAllSpellsPhase};
 
     // Eligible: any colored (non-wound, non-self) card in hand
-    let has_eligible = !eligible_colored_hand_cards(
-        &state.players[player_idx].hand,
-        CARD_TOME_OF_ALL_SPELLS,
-        ColoredHandCardScope::ActionCards,
-    )
-    .is_empty();
+    let has_eligible = !eligible_discard_cards(&state.players[player_idx].hand).is_empty();
 
     if !has_eligible {
         return ResolveResult::Skipped;
@@ -81,18 +104,8 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
             };
 
             // Find matching-color spells in offer (excluding blocked Time Bending casts)
-            let available_spells: Vec<mk_types::ids::CardId> =
-                super::utils::colored_card_offer_entries(
-                    &state.offers.spells,
-                    mk_data::cards::get_spell_color,
-                )
-                    .into_iter()
-                    .filter(|(_, card_id, color)| {
-                        *color == card_color
-                            && is_tome_offer_spell_allowed(state, player_idx, pending.mode, card_id)
-                    })
-                    .map(|(_, card_id, _)| card_id)
-                    .collect();
+            let available_spells =
+                eligible_offer_spells_for_color(state, player_idx, pending.mode, card_color);
 
             if available_spells.is_empty() {
                 // No matching spells — resolve without offer phase
@@ -155,11 +168,7 @@ pub(crate) fn enumerate_tome_choices(
     let player = &state.players[player_idx];
     match tome.phase {
         TomeOfAllSpellsPhase::SelectCard => {
-            for (idx, _) in eligible_colored_hand_cards(
-                &player.hand,
-                CARD_TOME_OF_ALL_SPELLS,
-                ColoredHandCardScope::ActionCards,
-            ) {
+            for (idx, _) in eligible_discard_cards(&player.hand) {
                 actions.push(LegalAction::ResolveTomeOfAllSpells {
                     selection_index: idx,
                 });
@@ -190,10 +199,25 @@ pub(super) fn is_resolvable(state: &GameState, player_idx: usize, mode: EffectMo
         .spells
         .iter()
         .any(|spell_id| is_tome_offer_spell_allowed(state, player_idx, mode, spell_id))
-        && !eligible_colored_hand_cards(
-            &state.players[player_idx].hand,
-            CARD_TOME_OF_ALL_SPELLS,
-            ColoredHandCardScope::ActionCards,
-        )
-        .is_empty()
+        && !eligible_discard_cards(&state.players[player_idx].hand).is_empty()
+}
+
+/// Whether Tome of All Spells in `mode` has an eligible hand discard whose
+/// color matches an allowed offer spell satisfying `predicate`.
+pub(super) fn can_cast_matching_offer_spell(
+    state: &GameState,
+    player_idx: usize,
+    mode: EffectMode,
+    mut predicate: impl FnMut(&CardDefinition) -> bool,
+) -> bool {
+    eligible_discard_cards(&state.players[player_idx].hand)
+        .into_iter()
+        .any(|(_, card_color)| {
+            eligible_offer_spells_for_color(state, player_idx, mode, card_color)
+                .into_iter()
+                .any(|spell_id| {
+                    mk_data::cards::get_spell_card(spell_id.as_str())
+                        .is_some_and(|spell_def| predicate(&spell_def))
+                })
+        })
 }

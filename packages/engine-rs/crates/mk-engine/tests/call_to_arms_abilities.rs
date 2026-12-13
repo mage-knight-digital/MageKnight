@@ -629,8 +629,28 @@ fn fortified_ranged_siege_rejects_pay_heroes_when_offered_heroes_have_no_legal_a
         ];
 
         let mut undo = UndoStack::new();
-        assert!(!can_cast(&state), "{hero_id}: no fortified RangedSiege ability");
         assert_pay_heroes_disallowed(&mut state, &mut undo, hero_id);
+
+        // With assault payment already satisfied, fortification / phase gating must still
+        // block Call to Arms at a fortified site in RangedSiege.
+        state.combat.as_mut().unwrap().paid_heroes_assault_influence = true;
+        assert!(
+            !can_cast(&state),
+            "{hero_id}: no fortified RangedSiege ability even with assault payment credit"
+        );
+
+        // Removing only fortification (while preserving assault context and credit) must
+        // unlock Hero (White)'s RangedAttack 7, while Hero (Green) remains phase-blocked.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.is_at_fortified_site = false;
+            combat.assault_origin = Some(HexCoord::new(0, 0));
+        }
+        assert_eq!(
+            can_cast(&state),
+            hero_id == UNIT_HERO_WHITE,
+            "{hero_id}: unfortified RangedSiege should unlock Hero (White) only"
+        );
     }
 }
 

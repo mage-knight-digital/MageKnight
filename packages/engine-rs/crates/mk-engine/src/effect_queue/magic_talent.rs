@@ -40,14 +40,21 @@ use mk_types::state::{GameState, PlayerFlags};
 
 /// Return the basic mana color of any colored card (Basic Action, Advanced Action,
 /// or Spell). Returns `None` for colorless Artifacts, Wounds, and unknown IDs.
-pub(super) fn colored_hand_card_color(card_id: &CardId) -> Option<BasicManaColor> {
+fn colored_hand_card_color(card_id: &CardId) -> Option<BasicManaColor> {
     mk_data::cards::get_card(card_id.as_str()).and_then(|def| def.color.to_basic_mana_color())
 }
 
-/// Check whether an offer spell can be legally cast in `mode` right now
-/// (Combat/Healing rules per O5/S5, Time Bending gate, effect resolvability,
-/// and spell mana affordability per S1/A10/S12/S4).
-fn is_offer_spell_castable(
+fn spell_mode_effect(spell_def: &CardDefinition, mode: EffectMode) -> &CardEffect {
+    match mode {
+        EffectMode::Basic => &spell_def.basic_effect,
+        EffectMode::Powered => &spell_def.powered_effect,
+    }
+}
+
+/// Check context/phase/mode gates for casting an offer spell in `mode`
+/// (Time Bending gate plus Combat/Healing rules per O5/S5), independent of
+/// effect resolvability and mana payment.
+fn is_offer_spell_mode_allowed(
     state: &GameState,
     player_idx: usize,
     spell_def: &CardDefinition,
@@ -60,9 +67,10 @@ fn is_offer_spell_castable(
         return false;
     }
 
-    let (effect, categories) = match mode {
-        EffectMode::Basic => (&spell_def.basic_effect, spell_def.basic_categories),
-        EffectMode::Powered => (&spell_def.powered_effect, spell_def.powered_categories),
+    let effect = spell_mode_effect(spell_def, mode);
+    let categories = match mode {
+        EffectMode::Basic => spell_def.basic_categories,
+        EffectMode::Powered => spell_def.powered_categories,
     };
 
     // Magic Talent S5 / Basic Action Cards O5:
@@ -84,15 +92,38 @@ fn is_offer_spell_castable(
         return false;
     }
 
-    is_resolvable(state, player_idx, effect)
+    true
+}
+
+fn is_offer_spell_resolvable_and_payable(
+    state: &GameState,
+    player_idx: usize,
+    spell_def: &CardDefinition,
+    mode: EffectMode,
+) -> bool {
+    is_resolvable(state, player_idx, spell_mode_effect(spell_def, mode))
         && card_payment::can_pay(state, player_idx, spell_def, mode, None)
 }
 
-/// Collect castable offer spells (basic and/or powered) matching `color`.
-fn eligible_offer_spells_for_color(
+/// Check whether an offer spell can be legally cast in `mode` right now
+/// (Combat/Healing rules per O5/S5, Time Bending gate, effect resolvability,
+/// and spell mana affordability per S1/A10/S12/S4).
+fn is_offer_spell_castable(
+    state: &GameState,
+    player_idx: usize,
+    spell_def: &CardDefinition,
+    mode: EffectMode,
+) -> bool {
+    is_offer_spell_mode_allowed(state, player_idx, spell_def, mode)
+        && is_offer_spell_resolvable_and_payable(state, player_idx, spell_def, mode)
+}
+
+/// Collect allowed offer spells (basic and/or powered) matching `color` and `predicate`.
+fn matching_offer_spells_for_color(
     state: &GameState,
     player_idx: usize,
     color: BasicManaColor,
+    mut predicate: impl FnMut(&CardDefinition, EffectMode) -> bool,
 ) -> Vec<MagicTalentSpellEntry> {
     let mut entries = Vec::new();
     for (offer_index, spell_id, spell_color) in
@@ -105,7 +136,9 @@ fn eligible_offer_spells_for_color(
             continue;
         };
         for mode in [EffectMode::Basic, EffectMode::Powered] {
-            if is_offer_spell_castable(state, player_idx, &spell_def, mode) {
+            if is_offer_spell_mode_allowed(state, player_idx, &spell_def, mode)
+                && predicate(&spell_def, mode)
+            {
                 entries.push(MagicTalentSpellEntry {
                     offer_index,
                     spell_id: spell_id.clone(),
@@ -118,14 +151,26 @@ fn eligible_offer_spells_for_color(
     entries
 }
 
+/// Collect castable offer spells (basic and/or powered) matching `color`.
+fn eligible_offer_spells_for_color(
+    state: &GameState,
+    player_idx: usize,
+    color: BasicManaColor,
+) -> Vec<MagicTalentSpellEntry> {
+    matching_offer_spells_for_color(state, player_idx, color, |spell_def, mode| {
+        is_offer_spell_resolvable_and_payable(state, player_idx, spell_def, mode)
+    })
+}
+
 /// Collect hand indices of colored cards (excluding `excluded_hand_index`) whose
-/// color matches at least one castable spell in the Spells offer.
-fn eligible_discard_hand_indices(
+/// color matches at least one allowed offer spell satisfying `predicate`.
+fn eligible_discard_hand_indices_matching(
     state: &GameState,
     player_idx: usize,
     excluded_hand_index: Option<usize>,
+    mut predicate: impl FnMut(&CardDefinition, EffectMode) -> bool,
 ) -> Vec<usize> {
-    let mut color_has_castable_spell = [None; 4];
+    let mut color_has_matching_spell = [None; 4];
     let color_slot = |color: BasicManaColor| match color {
         BasicManaColor::Red => 0,
         BasicManaColor::Blue => 1,
@@ -143,12 +188,40 @@ fn eligible_discard_hand_indices(
             }
             let color = colored_hand_card_color(card_id)?;
             let slot = color_slot(color);
-            let castable = *color_has_castable_spell[slot].get_or_insert_with(|| {
-                !eligible_offer_spells_for_color(state, player_idx, color).is_empty()
+            let castable = *color_has_matching_spell[slot].get_or_insert_with(|| {
+                !matching_offer_spells_for_color(state, player_idx, color, &mut predicate)
+                    .is_empty()
             });
             castable.then_some(idx)
         })
         .collect()
+}
+
+/// Collect hand indices of colored cards (excluding `excluded_hand_index`) whose
+/// color matches at least one castable spell in the Spells offer.
+fn eligible_discard_hand_indices(
+    state: &GameState,
+    player_idx: usize,
+    excluded_hand_index: Option<usize>,
+) -> Vec<usize> {
+    eligible_discard_hand_indices_matching(
+        state,
+        player_idx,
+        excluded_hand_index,
+        |spell_def, mode| is_offer_spell_resolvable_and_payable(state, player_idx, spell_def, mode),
+    )
+}
+
+/// Whether `MagicTalent` basic (excluding `excluded_hand_index`) has a colored
+/// hand card matching an allowed offer spell that satisfies `predicate`.
+pub(super) fn can_basic_cast_matching_offer_spell(
+    state: &GameState,
+    player_idx: usize,
+    excluded_hand_index: Option<usize>,
+    predicate: impl FnMut(&CardDefinition, EffectMode) -> bool,
+) -> bool {
+    !eligible_discard_hand_indices_matching(state, player_idx, excluded_hand_index, predicate)
+        .is_empty()
 }
 
 fn discard_hand_card(state: &mut GameState, player_idx: usize, hand_index: usize) {

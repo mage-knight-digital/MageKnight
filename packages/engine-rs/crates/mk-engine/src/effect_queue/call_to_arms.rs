@@ -17,10 +17,7 @@
 //! isn't offered and the self-wound has no lasting effect.
 
 use super::choice_resolution::ResolveChoiceError;
-use super::utils::{
-    colored_card_offer_entries, eligible_colored_hand_cards, eligible_unit_offer_indices,
-    resume_continuation, ColoredHandCardScope,
-};
+use super::utils::{eligible_unit_offer_indices, resume_continuation};
 use super::ResolveResult;
 use crate::card_payment;
 use crate::legal_actions::units::{
@@ -33,7 +30,7 @@ use mk_data::units::{
     requires_assault_influence_payment, UnitAbility, UnitDefinition, UNIT_DELPHANA_MASTERS,
 };
 use mk_types::effect::CardEffect;
-use mk_types::enums::{BasicManaColor, ManaColor, ALL_BASIC_MANA_COLORS};
+use mk_types::enums::{ManaColor, ALL_BASIC_MANA_COLORS};
 use mk_types::ids::{CardId, UnitId, UnitInstanceId};
 use mk_types::pending::{
     ActivePending, ChoiceResolution, ContinuationEntry, EffectMode, PendingChoice,
@@ -193,72 +190,43 @@ pub(crate) fn can_borrow_heroes_after_assault_payment(
         return true;
     }
 
-    // 2 & 3. Offer-spell Call to Arms casts via Magic Talent basic or Tome of All Spells basic.
-    let has_magic_talent = hand
+    // 2. Magic Talent basic from hand: reuse Magic Talent's discard/offer-spell
+    // eligibility rules, checking post-cast Heroes borrowability without requiring
+    // prior assault payment.
+    let has_magic_talent_cast = hand
         .iter()
-        .any(|card_id| card_id.as_str() == CARD_MAGIC_TALENT);
-    let has_tome = hand
-        .iter()
-        .any(|card_id| card_id.as_str() == CARD_TOME_OF_ALL_SPELLS);
-    if !has_magic_talent && !has_tome {
-        return false;
-    }
-
-    let offer_cta_spells: Vec<(CardDefinition, BasicManaColor)> =
-        colored_card_offer_entries(&state.offers.spells, mk_data::cards::get_spell_color)
-            .into_iter()
-            .filter_map(|(_, spell_id, spell_color)| {
-                let spell_def = mk_data::cards::get_spell_card(spell_id.as_str())?;
-                matches!(spell_def.basic_effect, CardEffect::CallToArms)
-                    .then_some((spell_def, spell_color))
-            })
-            .collect();
-    if offer_cta_spells.is_empty() {
-        return false;
-    }
-
-    // 2. Magic Talent basic from hand: discard another colored card matching the
-    // offer spell's color and pay the spell's mana cost.
-    let has_magic_talent_cast = has_magic_talent
-        && hand
-            .iter()
-            .enumerate()
-            .filter(|(_, card_id)| card_id.as_str() == CARD_MAGIC_TALENT)
-            .any(|(mt_idx, _)| {
-                offer_cta_spells.iter().any(|(spell_def, spell_color)| {
-                    let has_matching_discard = hand.iter().enumerate().any(|(idx, card_id)| {
-                        idx != mt_idx
-                            && super::magic_talent::colored_hand_card_color(card_id)
-                                == Some(*spell_color)
-                    });
-                    has_matching_discard
-                        && can_pay_and_borrow_heroes(
-                            state,
-                            player_idx,
-                            spell_def,
-                            EffectMode::Basic,
-                        )
-                })
-            });
+        .enumerate()
+        .filter(|(_, card_id)| card_id.as_str() == CARD_MAGIC_TALENT)
+        .any(|(mt_idx, _)| {
+            super::magic_talent::can_basic_cast_matching_offer_spell(
+                state,
+                player_idx,
+                Some(mt_idx),
+                |spell_def, mode| {
+                    let effect = match mode {
+                        EffectMode::Basic => &spell_def.basic_effect,
+                        EffectMode::Powered => &spell_def.powered_effect,
+                    };
+                    matches!(effect, CardEffect::CallToArms)
+                        && can_pay_and_borrow_heroes(state, player_idx, spell_def, mode)
+                },
+            )
+        });
     if has_magic_talent_cast {
         return true;
     }
 
-    // 3. Tome of All Spells basic from hand: discard an ActionCards-scoped card
-    // matching the offer spell's color (spell casts for free; current-mana Heroes
-    // borrowability was already verified above).
-    has_tome && {
-        let action_colors = eligible_colored_hand_cards(
-            hand,
-            CARD_TOME_OF_ALL_SPELLS,
-            ColoredHandCardScope::ActionCards,
-        );
-        offer_cta_spells.iter().any(|(_, spell_color)| {
-            action_colors
-                .iter()
-                .any(|(_, card_color)| card_color == spell_color)
-        })
-    }
+    // 3. Tome of All Spells basic from hand: reuse Tome's discard/offer-spell
+    // eligibility rules (spell casts for free; current-mana Heroes borrowability
+    // was already verified above).
+    hand.iter()
+        .any(|card_id| card_id.as_str() == CARD_TOME_OF_ALL_SPELLS)
+        && super::tome_of_all_spells::can_cast_matching_offer_spell(
+            state,
+            player_idx,
+            EffectMode::Basic,
+            |spell_def| matches!(spell_def.basic_effect, CardEffect::CallToArms),
+        )
 }
 
 fn can_afford_now(state: &GameState, player_idx: usize) -> impl Fn(ManaColor) -> bool + '_ {
