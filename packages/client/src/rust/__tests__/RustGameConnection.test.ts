@@ -45,6 +45,7 @@ import {
   TACTIC_RETHINK,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  expandCustomDayNightPattern,
   type DayNightMode,
 } from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
@@ -1299,6 +1300,32 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     // Compile-time verification: every live Rust frame and exhaustive sample must typecheck
     // directly against the ts-rs generated declarations under strict TypeScript.
     const samples = fixture["contractSamples"] as Record<string, unknown>;
+
+    // Lock Setup UI's expandCustomDayNightPattern directly to Rust's authoritative roundSchedule.
+    solo.deliver(
+      JSON.stringify({
+        ...validUpdate,
+        state: samples["customDayNightState"],
+      })
+    );
+    expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(5);
+    const [customDayNightState] = solo.options.onGameUpdate.mock.calls[4]!;
+    expect(customDayNightState.dayNightSequence).toEqual({
+      mode: DAY_NIGHT_MODE_CUSTOM,
+      pattern: [TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT],
+    });
+    expect(customDayNightState.roundSchedule).toBeDefined();
+    expect(customDayNightState.roundSchedule!.length).toBe(customDayNightState.totalRounds);
+    if (customDayNightState.dayNightSequence?.mode !== DAY_NIGHT_MODE_CUSTOM) {
+      throw new Error("Expected custom dayNightSequence on customDayNightState fixture");
+    }
+    expect(
+      expandCustomDayNightPattern(
+        customDayNightState.dayNightSequence.pattern,
+        customDayNightState.roundSchedule!.length
+      )
+    ).toEqual(customDayNightState.roundSchedule!);
+
     const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
     const contractCheckSource = `
       import type {
@@ -1338,6 +1365,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       export const httpRoomState: RoomStateResponse = ${JSON.stringify(samples["httpRoomState"])};
       export const httpError: HttpErrorResponse = ${JSON.stringify(samples["httpError"])};
       export const endedState: ClientGameState = ${JSON.stringify(samples["endedState"])};
+      export const customDayNightState: ClientGameState = ${JSON.stringify(samples["customDayNightState"])};
     `;
     const diagnostics = typecheckAgainstGeneratedWireTypes(contractCheckSource);
     expect(diagnostics).toEqual([]);

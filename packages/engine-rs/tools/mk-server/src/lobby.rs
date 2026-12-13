@@ -640,7 +640,7 @@ impl RoomRegistry {
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
             .validate()
-            .map_err(|msg| LobbyError::InvalidScenario(msg.to_string()))?;
+            .map_err(LobbyError::InvalidScenario)?;
         let scenario_id = GameRoom::resolve_scenario_id(player_count, scenario_id.as_deref())?;
         let scenario_config = mk_data::scenarios::get_scenario(&scenario_id)
             .expect("validated scenario must exist");

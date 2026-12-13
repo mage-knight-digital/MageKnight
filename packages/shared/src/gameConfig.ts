@@ -8,7 +8,7 @@
 import { formatTimeOfDay } from "./events/narrateRustEvent.js";
 import type { HeroId } from "./hero.js";
 import type { ExpansionId, ScenarioId } from "./scenarios.js";
-import type { TimeOfDay } from "./stateConstants.js";
+import { TIME_OF_DAY_DAY, type TimeOfDay } from "./stateConstants.js";
 
 export const GAME_LAUNCH_MODE_SOLO = "solo" as const;
 export const GAME_LAUNCH_MODE_HOTSEAT = "hotseat" as const;
@@ -49,6 +49,24 @@ export function getNonStandardDayNightSequence(
   sequence?: DayNightSequenceConfig
 ): NonStandardDayNightSequenceConfig | undefined {
   return sequence && sequence.mode !== DAY_NIGHT_MODE_STANDARD ? sequence : undefined;
+}
+
+/**
+ * Expand a repeating custom Day/Night pattern across `roundCount` rounds
+ * for Setup UI preview (empty pattern falls back to Day, matching Rust).
+ */
+export function expandCustomDayNightPattern(
+  pattern: readonly TimeOfDay[],
+  roundCount: number
+): TimeOfDay[] {
+  if (!Number.isFinite(roundCount) || roundCount <= 0) {
+    return [];
+  }
+  const count = Math.floor(roundCount);
+  if (pattern.length === 0) {
+    return Array.from({ length: count }, () => TIME_OF_DAY_DAY);
+  }
+  return Array.from({ length: count }, (_, index) => pattern[index % pattern.length]!);
 }
 
 export function formatDayNightSequenceSummary(sequence?: DayNightSequenceConfig): string {

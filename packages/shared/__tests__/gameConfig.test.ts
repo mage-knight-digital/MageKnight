@@ -6,6 +6,7 @@ import {
   DAY_NIGHT_MODE_STANDARD,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  expandCustomDayNightPattern,
   formatDayNightSequenceSummary,
   formatTimeOfDay,
   getNonStandardDayNightSequence,
@@ -44,5 +45,25 @@ describe("day/night sequence helpers", () => {
         pattern: [],
       })
     ).toBe("Custom");
+  });
+
+  it("expands repeating custom patterns and falls back to Day on empty patterns", () => {
+    expect(
+      expandCustomDayNightPattern([TIME_OF_DAY_DAY, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT], 6)
+    ).toEqual([
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_NIGHT,
+    ]);
+    expect(expandCustomDayNightPattern([], 3)).toEqual([
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_DAY,
+      TIME_OF_DAY_DAY,
+    ]);
+    expect(expandCustomDayNightPattern([TIME_OF_DAY_NIGHT], 0)).toEqual([]);
+    expect(expandCustomDayNightPattern([TIME_OF_DAY_NIGHT], -2)).toEqual([]);
   });
 });

@@ -238,14 +238,16 @@ impl DayNightSequence {
     }
 
     /// Reject empty custom patterns or patterns longer than `MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN`.
-    pub fn validate(&self) -> Result<(), &'static str> {
+    pub fn validate(&self) -> Result<(), String> {
         match self {
             Self::Standard | Self::AllDay | Self::AllNight => Ok(()),
             Self::Custom { pattern } => {
                 if pattern.is_empty() {
-                    Err("Custom Day/Night sequence pattern must not be empty.")
+                    Err("Custom Day/Night sequence pattern must not be empty.".to_string())
                 } else if pattern.len() > MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN {
-                    Err("Custom Day/Night sequence pattern exceeds maximum length of 16.")
+                    Err(format!(
+                        "Custom Day/Night sequence pattern exceeds maximum length of {MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN}."
+                    ))
                 } else {
                     Ok(())
                 }
@@ -908,11 +910,12 @@ mod tests {
         assert!(DayNightSequence::Custom { pattern: vec![] }
             .validate()
             .is_err());
-        assert!(DayNightSequence::Custom {
+        let overlong_err = DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Day; MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN + 1],
         }
         .validate()
-        .is_err());
+        .unwrap_err();
+        assert!(overlong_err.contains(&MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN.to_string()));
 
         for (seq, expected_json) in [
             (DayNightSequence::Standard, r#"{"mode":"standard"}"#),

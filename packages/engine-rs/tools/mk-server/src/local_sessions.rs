@@ -102,7 +102,7 @@ impl GameSession {
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
     ) -> Result<Self, String> {
-        day_night_sequence.validate().map_err(str::to_string)?;
+        day_night_sequence.validate()?;
         let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
             .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
         if scenario_config.min_players > 1 {
@@ -137,7 +137,7 @@ impl GameSession {
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
     ) -> Result<Self, String> {
-        day_night_sequence.validate().map_err(str::to_string)?;
+        day_night_sequence.validate()?;
         let player_count = players.len();
         if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
             return Err(format!(

@@ -1213,6 +1213,22 @@ async fn websocket_contract_fixture() {
     ended_game.final_score_result = Some(score_result);
     let ended_state = mk_engine::client_state::to_client_state(&ended_game, &p0_id);
 
+    // Real Solo Conquest ClientGameState with a Custom [Day, Day, Night] sequence,
+    // locking the client's setup preview helper to Rust's authoritative roundSchedule.
+    let mut custom_day_night_cfg = mk_data::scenarios::solo_conquest();
+    custom_day_night_cfg.day_night_sequence = DayNightSequence::Custom {
+        pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
+    };
+    let custom_day_night_game = mk_engine::setup::create_solo_game_with_scenario(
+        42,
+        Hero::Arythea,
+        custom_day_night_cfg,
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    let custom_p0_id = custom_day_night_game.players[0].id.clone();
+    let custom_day_night_state =
+        mk_engine::client_state::to_client_state(&custom_day_night_game, &custom_p0_id);
+
     if let Some(path) = std::env::var_os(FIXTURE_PATH_ENV) {
         let fixture = json!({
             "hello": hello,
@@ -1237,7 +1253,8 @@ async fn websocket_contract_fixture() {
                 "httpBootstrap": http_bootstrap,
                 "httpRoomState": http_room_state,
                 "httpError": http_error,
-                "endedState": ended_state
+                "endedState": ended_state,
+                "customDayNightState": custom_day_night_state
             }
         });
         std::fs::write(path, fixture.to_string()).expect("write Rust WebSocket fixture");

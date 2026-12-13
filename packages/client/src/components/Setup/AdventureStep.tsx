@@ -22,6 +22,7 @@ import {
   EXPANSION_DISPLAY_NAMES,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  expandCustomDayNightPattern,
   formatTimeOfDay,
 } from "@mage-knight/shared";
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
@@ -135,11 +136,8 @@ export function AdventureStep({
   const previewLength =
     typeof scenario.rounds === "number" ? scenario.rounds : DEFAULT_PREVIEW_ROUNDS;
   const customPreviewRounds =
-    dayNightSequence?.mode === DAY_NIGHT_MODE_CUSTOM && dayNightSequence.pattern.length > 0
-      ? Array.from(
-          { length: previewLength },
-          (_, index) => dayNightSequence.pattern[index % dayNightSequence.pattern.length]!
-        )
+    dayNightSequence?.mode === DAY_NIGHT_MODE_CUSTOM
+      ? expandCustomDayNightPattern(dayNightSequence.pattern, previewLength)
       : [];
   // Preserve catalog order while grouping by category.
   const groups: { category: string; items: SetupScenarioOption[] }[] = [];
