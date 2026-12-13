@@ -8,6 +8,7 @@ import {
   HERO_TOVAK,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
+import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { HexTooltip } from "../src/components/HexTooltip/HexTooltip";
 import { SiteTooltipContent } from "../src/components/HexTooltip/SiteTooltipContent";
 import { SitePanel } from "../src/components/SitePanel/SitePanel";
@@ -211,9 +212,11 @@ describe("SitePanel city shield stack display", () => {
     const ctx = createMockGameContext(state, []);
 
     const html = renderToStaticMarkup(
-      <GameContext.Provider value={ctx}>
-        <SitePanel isOpen siteOptions={null} hex={hex} onClose={() => {}} />
-      </GameContext.Provider>
+      <OverlayProvider>
+        <GameContext.Provider value={ctx}>
+          <SitePanel isOpen siteOptions={null} hex={hex} onClose={() => {}} />
+        </GameContext.Provider>
+      </OverlayProvider>
     );
 
     expect(html).toContain('data-testid="site-panel-shields"');
@@ -251,9 +254,11 @@ describe("SitePanel city shield stack display", () => {
     const ctx = createMockGameContext(state, []);
 
     const html = renderToStaticMarkup(
-      <GameContext.Provider value={ctx}>
-        <SitePanel isOpen siteOptions={null} hex={hex} onClose={() => {}} />
-      </GameContext.Provider>
+      <OverlayProvider>
+        <GameContext.Provider value={ctx}>
+          <SitePanel isOpen siteOptions={null} hex={hex} onClose={() => {}} />
+        </GameContext.Provider>
+      </OverlayProvider>
     );
 
     expect(html).toContain('data-testid="site-panel-shields"');
@@ -371,17 +376,21 @@ describe("Mine Liberation occupied and liberated site display", () => {
     const state = createMinimalState({ players: PLAYERS });
     const ctx = createMockGameContext(state, []);
     const occupiedPanel = renderToStaticMarkup(
-      <GameContext.Provider value={ctx}>
-        <SitePanel isOpen siteOptions={null} hex={occupiedMineHex} onClose={() => {}} />
-      </GameContext.Provider>
+      <OverlayProvider>
+        <GameContext.Provider value={ctx}>
+          <SitePanel isOpen siteOptions={null} hex={occupiedMineHex} onClose={() => {}} />
+        </GameContext.Provider>
+      </OverlayProvider>
     );
     expect(occupiedPanel).toContain("Enter to liberate (Night rules, Units allowed)");
     expect(occupiedPanel).toContain("Occupied Mine");
 
     const liberatedPanel = renderToStaticMarkup(
-      <GameContext.Provider value={ctx}>
-        <SitePanel isOpen siteOptions={null} hex={liberatedMineHex} onClose={() => {}} />
-      </GameContext.Provider>
+      <OverlayProvider>
+        <GameContext.Provider value={ctx}>
+          <SitePanel isOpen siteOptions={null} hex={liberatedMineHex} onClose={() => {}} />
+        </GameContext.Provider>
+      </OverlayProvider>
     );
     expect(liberatedPanel).toContain("Liberated Mine");
     expect(liberatedPanel).toContain("End turn here to gain a red crystal");

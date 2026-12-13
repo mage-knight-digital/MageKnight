@@ -277,3 +277,12 @@ export function PixiTestBinder({
   }, [app, overlayLayer, setApp, setOverlayLayer]);
   return createElement(Fragment, null, children);
 }
+
+/** Captures the active Pixi `Application` from `PixiAppProvider` for headless board tests. */
+export function PixiAppCapture({ onApp }: { readonly onApp: (app: Application | null) => void }) {
+  const { app } = usePixiApp();
+  useEffect(() => {
+    onApp(app);
+  }, [app, onApp]);
+  return null;
+}

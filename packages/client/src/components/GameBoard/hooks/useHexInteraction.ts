@@ -6,7 +6,7 @@
  */
 
 import { useCallback } from "react";
-import type { HexCoord, MoveTarget, ReachableHex } from "@mage-knight/shared";
+import { hexKey, type HexCoord, type MoveTarget, type ReachableHex } from "@mage-knight/shared";
 import type { MoveHighlight, ExploreTarget } from "../pixi/rendering";
 import { findPath } from "../pixi/pathfinding";
 import type { LegalAction } from "../../../rust/types";
@@ -17,11 +17,13 @@ interface UseHexInteractionParams {
   challengeTargetHexes: readonly HexCoord[];
   hexCostReductionTargets: readonly HexCoord[];
   playerPosition: HexCoord | null;
-  sendAction: (action: LegalAction) => void;
+  sendAction: (action: LegalAction, actionEpoch?: number) => boolean | void;
+  epoch?: number;
   isMyTurn: boolean;
   rustMoveActions?: Map<string, LegalAction>;
   rustExploreActions?: Map<string, LegalAction>;
   rustChallengeActions?: Map<string, LegalAction>;
+  rustHexCostReductionActions?: Map<string, LegalAction>;
   isInteractionBlocked?: boolean;
 }
 
@@ -38,10 +40,12 @@ export function useHexInteraction({
   hexCostReductionTargets,
   playerPosition,
   sendAction,
+  epoch,
   isMyTurn,
   rustMoveActions,
   rustExploreActions,
   rustChallengeActions,
+  rustHexCostReductionActions,
   isInteractionBlocked = false,
 }: UseHexInteractionParams): UseHexInteractionReturn {
   // Movement highlight getter
@@ -88,7 +92,7 @@ export function useHexInteraction({
     [validMoveTargets, reachableHexes, challengeTargetHexes, hexCostReductionTargets]
   );
 
-  // Handle hex click for movement or challenge
+  // Handle hex click for hex cost reduction, challenge, or movement
   const handleHexClick = useCallback(
     (coord: HexCoord) => {
       if (isInteractionBlocked) return;
@@ -96,7 +100,13 @@ export function useHexInteraction({
       // Block interaction if not player's turn
       if (!isMyTurn) return;
 
-      // TODO: Phase 2 — hex cost reduction via legalActions
+      // Check for hex cost reduction target first (does not require playerPosition)
+      const costReductionAction = rustHexCostReductionActions?.get(hexKey(coord));
+      if (costReductionAction) {
+        sendAction(costReductionAction, epoch);
+        return;
+      }
+
       if (!playerPosition) return;
 
       // Check for challenge action first
@@ -105,9 +115,8 @@ export function useHexInteraction({
       );
 
       if (isChallengeTarget) {
-        const key = `${coord.q},${coord.r}`;
-        const action = rustChallengeActions?.get(key);
-        if (action) sendAction(action);
+        const action = rustChallengeActions?.get(hexKey(coord));
+        if (action) sendAction(action, epoch);
         return;
       }
 
@@ -116,9 +125,8 @@ export function useHexInteraction({
       );
 
       if (isAdjacentTarget) {
-        const key = `${coord.q},${coord.r}`;
-        const action = rustMoveActions?.get(key);
-        if (action) sendAction(action);
+        const action = rustMoveActions?.get(hexKey(coord));
+        if (action) sendAction(action, epoch);
         return;
       }
 
@@ -129,9 +137,8 @@ export function useHexInteraction({
       if (isReachableTarget) {
         const path = findPath(playerPosition, coord, reachableHexes, validMoveTargets);
         if (path.length > 1 && path[1]) {
-          const key = `${path[1].q},${path[1].r}`;
-          const action = rustMoveActions?.get(key);
-          if (action) sendAction(action);
+          const action = rustMoveActions?.get(hexKey(path[1]));
+          if (action) sendAction(action, epoch);
         }
       }
     },
@@ -143,8 +150,10 @@ export function useHexInteraction({
       reachableHexes,
       challengeTargetHexes,
       sendAction,
+      epoch,
       rustMoveActions,
       rustChallengeActions,
+      rustHexCostReductionActions,
     ]
   );
 
@@ -156,11 +165,10 @@ export function useHexInteraction({
       // Block interaction if not player's turn
       if (!isMyTurn) return;
 
-      const key = `${target.coord.q},${target.coord.r}`;
-      const action = rustExploreActions?.get(key);
-      if (action) sendAction(action);
+      const action = rustExploreActions?.get(hexKey(target.coord));
+      if (action) sendAction(action, epoch);
     },
-    [isInteractionBlocked, isMyTurn, sendAction, rustExploreActions]
+    [isInteractionBlocked, isMyTurn, sendAction, epoch, rustExploreActions]
   );
 
   return {

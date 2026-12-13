@@ -111,7 +111,7 @@ export function PixiHexGrid({
   }, []);
 
   // Game state hooks
-  const { state, sendAction, myPlayerId, legalActions } = useGame();
+  const { state, sendAction, myPlayerId, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { startIntro, isIntroComplete } = useGameIntro();
@@ -333,6 +333,7 @@ export function PixiHexGrid({
     rustMoveActions,
     rustExploreActions,
     rustChallengeActions,
+    rustHexCostReductionActions,
   } = useGameBoardSelectors({
     state,
     hoveredHex,
@@ -382,10 +383,12 @@ export function PixiHexGrid({
     hexCostReductionTargets,
     playerPosition: player?.position ?? null,
     sendAction,
+    epoch,
     isMyTurn,
     rustMoveActions,
     rustExploreActions,
     rustChallengeActions,
+    rustHexCostReductionActions,
     isInteractionBlocked: isOverlayActive || inCombat,
   });
 

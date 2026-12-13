@@ -1,59 +1,87 @@
 import { useCallback, useMemo } from "react";
+import { formatEntityName } from "@mage-knight/shared";
+import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { ChoicePlates } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
-import { ACTION_UNDO, actionData, isAction } from "../../rust/types";
-import { findAction } from "../../rust/legalActionUtils";
+import {
+  ACTION_UNDO,
+  PENDING_KIND_TERRAIN_COST_REDUCTION,
+  PENDING_PHASE_TERRAIN_COST_REDUCTION,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../rust/types";
+import {
+  extractTerrainCostReductionOptions,
+  findAction,
+  type TerrainCostReductionOption,
+} from "../../rust/legalActionUtils";
 
-const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction";
-const ACTION_RESOLVE_TERRAIN_COST_REDUCTION = "ResolveTerrainCostReduction";
+export interface TerrainCostReductionViewModel {
+  readonly isActive: boolean;
+  readonly options: readonly TerrainCostReductionOption[];
+  readonly undoAction?: LegalAction;
+}
 
-const TERRAIN_LABELS: Record<string, string> = {
-  plains: "Plains",
-  hills: "Hills",
-  forest: "Forest",
-  wasteland: "Wasteland",
-  desert: "Desert",
-  swamp: "Swamp",
-  lake: "Lake",
-  mountain: "Mountain",
-};
+export function buildTerrainCostReductionModel(
+  player: ClientPlayer | null,
+  legalActions: readonly LegalAction[],
+): TerrainCostReductionViewModel {
+  const pending = player?.pending;
+  const isTerrainPhase =
+    pending?.kind === PENDING_KIND_TERRAIN_COST_REDUCTION &&
+    pending.phase === PENDING_PHASE_TERRAIN_COST_REDUCTION;
+  const options = isTerrainPhase ? extractTerrainCostReductionOptions(legalActions) : [];
+  const isActive = isTerrainPhase && options.length > 0;
+
+  return {
+    isActive,
+    options,
+    undoAction: isActive ? findAction(legalActions, ACTION_UNDO) : undefined,
+  };
+}
 
 export function TerrainCostReductionOverlay() {
   const { sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
 
-  const isActive = player?.pending?.kind === PENDING_KIND_TERRAIN_COST_REDUCTION;
-
-  const terrainActions = useMemo(
-    () =>
-      isActive
-        ? legalActions
-            .filter((action) => isAction(action, ACTION_RESOLVE_TERRAIN_COST_REDUCTION))
-            .map((action) => ({ action, terrain: String(actionData(action)?.["terrain"]) }))
-        : [],
-    [isActive, legalActions]
+  const { isActive, options, undoAction } = useMemo(
+    () => buildTerrainCostReductionModel(player, legalActions),
+    [player, legalActions],
   );
-  const undoAction = findAction(legalActions, ACTION_UNDO);
 
   const handleSelect = useCallback(
     (terrain: string) => {
-      const option = terrainActions.find((entry) => entry.terrain === terrain);
+      const option = options.find((entry) => entry.terrain === terrain);
       if (option) sendAction(option.action, epoch);
     },
-    [sendAction, terrainActions, epoch]
+    [sendAction, options, epoch],
   );
 
-  if (terrainActions.length === 0) return null;
+  const handleUndo = useCallback(() => {
+    if (undoAction) sendAction(undoAction, epoch);
+  }, [sendAction, undoAction, epoch]);
+
+  useEscapeKey(isActive && Boolean(undoAction), handleUndo);
+
+  if (!isActive) return null;
 
   return (
-    <TableQuestion>
+    <TableQuestion
+      testId="terrain-cost-reduction-overlay"
+      phase={PENDING_PHASE_TERRAIN_COST_REDUCTION}
+    >
       <ChoicePlates
         question="Which terrain costs less this turn?"
-        plates={terrainActions.map(({ terrain }) => ({ id: terrain, text: TERRAIN_LABELS[terrain] ?? terrain }))}
+        plates={options.map(({ terrain }) => ({
+          id: terrain,
+          text: formatEntityName(terrain),
+          testId: `terrain-cost-reduction-option-${terrain}`,
+        }))}
         onSelect={handleSelect}
-        onUndo={undoAction ? () => sendAction(undoAction, epoch) : undefined}
+        onUndo={undoAction ? handleUndo : undefined}
+        undoTestId="terrain-cost-reduction-undo-btn"
       />
     </TableQuestion>
   );

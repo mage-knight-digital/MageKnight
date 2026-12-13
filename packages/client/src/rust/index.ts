@@ -14,6 +14,8 @@ export {
   extractManaSearchOptions,
   extractUnitActions,
   extractChallengeTargets,
+  extractHexCostReductionTargets,
+  extractTerrainCostReductionOptions,
   extractCooperativeAssaultActions,
   isCooperativeAssaultResponder,
   hasAction,
@@ -29,6 +31,8 @@ export {
   type ManaSearchOptions,
   type UnitActivation,
   type ChallengeOption,
+  type HexCostReductionOption,
+  type TerrainCostReductionOption,
   type CooperativeProposalOption,
   type CooperativeAssaultActions,
 } from "./legalActionUtils";

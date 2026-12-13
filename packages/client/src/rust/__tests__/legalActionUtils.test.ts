@@ -11,6 +11,9 @@ import {
   PLAY_SIDEWAYS_AS_ATTACK,
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
+  TERRAIN_DESERT,
+  TERRAIN_FOREST,
+  TERRAIN_PLAINS,
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
 } from "@mage-knight/shared";
@@ -23,8 +26,10 @@ import {
   extractCrystalRollColorOptions,
   extractDamageToHeroOptions,
   extractDamageToUnitOptions,
+  extractHexCostReductionTargets,
   extractRewardSelectionActions,
   extractSiteActions,
+  extractTerrainCostReductionOptions,
   extractThugsDamagePayment,
   extractTomeOfAllSpellsOptions,
   getEnemyDamageAssignment,
@@ -593,5 +598,38 @@ describe("cooperative assault legal action extractors", () => {
     expect(
       isCooperativeAssaultResponder({ ...state, combat: activeCombat }, "player_1", [accept, decline]),
     ).toBe(false);
+  });
+});
+
+describe("terrain and hex cost reduction legal action extractors", () => {
+  it("extracts ResolveHexCostReduction targets in order with exact action references", () => {
+    const hexA: LegalAction = { ResolveHexCostReduction: { coordinate: { q: 1, r: 0 } } };
+    const hexB: LegalAction = { ResolveHexCostReduction: { coordinate: { q: 0, r: -1 } } };
+    const terrainAction: LegalAction = { ResolveTerrainCostReduction: { terrain: TERRAIN_FOREST } };
+
+    const extracted = extractHexCostReductionTargets(["Undo", hexA, terrainAction, hexB, "EndTurn"]);
+    expect(extracted).toHaveLength(2);
+    expect(extracted[0]?.coordinate).toEqual({ q: 1, r: 0 });
+    expect(extracted[0]?.action).toBe(hexA);
+    expect(extracted[1]?.coordinate).toEqual({ q: 0, r: -1 });
+    expect(extracted[1]?.action).toBe(hexB);
+  });
+
+  it("extracts ResolveTerrainCostReduction options in order with exact action references", () => {
+    const plains: LegalAction = { ResolveTerrainCostReduction: { terrain: TERRAIN_PLAINS } };
+    const forest: LegalAction = { ResolveTerrainCostReduction: { terrain: TERRAIN_FOREST } };
+    const desert: LegalAction = { ResolveTerrainCostReduction: { terrain: TERRAIN_DESERT } };
+    const hexAction: LegalAction = { ResolveHexCostReduction: { coordinate: { q: 1, r: 0 } } };
+
+    const extracted = extractTerrainCostReductionOptions([hexAction, plains, "Undo", forest, desert]);
+    expect(extracted).toHaveLength(3);
+    expect(extracted.map((entry) => entry.terrain)).toEqual([
+      TERRAIN_PLAINS,
+      TERRAIN_FOREST,
+      TERRAIN_DESERT,
+    ]);
+    expect(extracted[0]?.action).toBe(plains);
+    expect(extracted[1]?.action).toBe(forest);
+    expect(extracted[2]?.action).toBe(desert);
   });
 });

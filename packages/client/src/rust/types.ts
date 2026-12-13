@@ -72,9 +72,12 @@ export const PENDING_KIND_BOOK_OF_WISDOM = "book_of_wisdom" as const;
 export const PENDING_KIND_TOME_OF_ALL_SPELLS = "tome_of_all_spells" as const;
 export const PENDING_KIND_CIRCLET_OF_PROFICIENCY = "circlet_of_proficiency" as const;
 export const PENDING_KIND_MANA_SEARCH = "mana_search" as const;
+export const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
 export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
+export const PENDING_PHASE_HEX_COST_REDUCTION = "hex" as const;
+export const PENDING_PHASE_TERRAIN_COST_REDUCTION = "terrain" as const;
 
 export const ACTION_PROPOSE_COOPERATIVE_ASSAULT = "ProposeCooperativeAssault" as const;
 export const ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL = "RespondToCooperativeProposal" as const;
@@ -83,6 +86,8 @@ export const ACTION_UNDO = "Undo" as const;
 export const ACTION_SUBSET_CONFIRM = "SubsetConfirm" as const;
 export const ACTION_RESOLVE_ATTACK = "ResolveAttack" as const;
 export const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect" as const;
+export const ACTION_RESOLVE_HEX_COST_REDUCTION = "ResolveHexCostReduction" as const;
+export const ACTION_RESOLVE_TERRAIN_COST_REDUCTION = "ResolveTerrainCostReduction" as const;
 
 export const SERVER_MSG_HELLO = "hello" as const;
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;

@@ -26,7 +26,12 @@ import {
   RECRUIT_SITE_CITY,
   type Element,
 } from "@mage-knight/shared";
+import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
+import {
+  useOverlay,
+  useRegisterDismissiblePanel,
+} from "../../contexts/OverlayContext";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { SiteIcon, GameIcon, type SiteIconType, type GameIconType } from "../Icons";
@@ -691,22 +696,16 @@ export function SitePanel({
     }
   }, [isOpen]);
 
-  // Handle escape key to close panel
-  useEffect(() => {
-    if (!isOpen) return;
+  const site = hex?.site;
+  const isEffectivelyOpen = isOpen && Boolean(siteOptions || site);
+  const { isOverlayActive: isBlockedByOverlay } = useOverlay();
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
+  useRegisterDismissiblePanel(isEffectivelyOpen);
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  // Handle escape key to close panel (yield to any blocking modal overlay above it)
+  useEscapeKey(isEffectivelyOpen && !isBlockedByOverlay, onClose);
 
   // Can render with either siteOptions (detailed) or hex.site (basic)
-  const site = hex?.site;
   if (!shouldRender || (!siteOptions && !site)) {
     return null;
   }
