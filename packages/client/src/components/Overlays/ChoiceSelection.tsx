@@ -11,10 +11,10 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useCardInteraction } from "../CardInteraction";
 import { CARD_INTERACTION_STATE_IDLE } from "../CardInteraction/types";
 import { extractChoiceOptions, hasAction } from "../../rust/legalActionUtils";
+import { ACTION_UNDO } from "../../rust/types";
 import { ChoicePlates, getChoiceQuestion } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 
-const ACTION_UNDO = "Undo";
 const DEFAULT_QUESTION = "Choose one";
 
 export function ChoiceSelection() {

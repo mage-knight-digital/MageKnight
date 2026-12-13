@@ -7,9 +7,8 @@ import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractSubsetSelectOptions, findAction } from "../../rust/legalActionUtils";
+import { ACTION_SUBSET_CONFIRM } from "../../rust/types";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
-
-const ACTION_CONFIRM = "SubsetConfirm";
 
 interface HandSubsetPickerProps {
   readonly pendingKind: string;
@@ -31,7 +30,7 @@ export function HandSubsetPicker({ pendingKind, question, note }: HandSubsetPick
   const hand = Array.isArray(player.hand) ? player.hand : [];
   const picked = new Set(player.pending.selected ?? []);
   const options = new Map(extractSubsetSelectOptions(legalActions).map((option) => [option.index, option.action]));
-  const confirmAction = findAction(legalActions, ACTION_CONFIRM);
+  const confirmAction = findAction(legalActions, ACTION_SUBSET_CONFIRM);
 
   return (
     <PiecePicker

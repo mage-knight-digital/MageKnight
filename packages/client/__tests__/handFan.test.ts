@@ -1,6 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { getHandPlacement, getHandWidth, getRaisedPose, getRestPoses } from "../src/components/Hand/handFan";
-import { getCardStageAsideLayout, getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
+import {
+  findClickedCardIndex,
+  getHandPlacement,
+  getHandWidth,
+  getRaisedPose,
+  getRestPoses,
+} from "../src/components/Hand/handFan";
+import { calculateZIndex, CARD_FAN_BASE_SCALE } from "../src/utils/cardFanLayout";
+import { CARD_ASPECT, getCardStageAsideLayout, getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
 
 const VIEWPORT = { width: 1440, height: 900 };
 const CARD = { width: 161, height: 225 };
@@ -53,6 +60,21 @@ describe("hand fan", () => {
       expect(screenBottom - raisedHeight).toBeGreaterThanOrEqual(0);
       expect(screenBottom).toBeLessThanOrEqual(narrow.height);
     }
+  });
+
+  it("clicks the raised hovered card under the pointer rather than a covered neighbor", () => {
+    const viewport = { width: 650, height: 720 };
+    const cardHeight = Math.round(viewport.height * CARD_FAN_BASE_SCALE);
+    const card = { width: Math.round(cardHeight * CARD_ASPECT), height: cardHeight };
+    const restPoses = getRestPoses(5, card.width, "ready");
+    const placement = getHandPlacement("ready", viewport, getHandWidth(5, card.width, "ready"), card.height);
+    const raisedPoses = restPoses.map((pose) => getRaisedPose(pose, placement, viewport, card));
+    const hoveredIndex = 2;
+    const zOrder = restPoses.map((_, index) => calculateZIndex(index, restPoses.length, hoveredIndex));
+
+    // Point (425, 684) falls on raised card 2's lower visible face where it overlaps neighbor 3
+    const localPoint = { x: (425 - placement.x) / placement.scale, y: (684 - placement.y) / placement.scale };
+    expect(findClickedCardIndex(localPoint, restPoses, raisedPoses, hoveredIndex, zOrder, card)).toBe(2);
   });
 });
 

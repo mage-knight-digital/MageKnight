@@ -114,7 +114,9 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
 
       // Play basic effect -> enters completing at epoch 1
       const basicBtn = dom.query('button[aria-label="Play the basic effect"]');
+      const poweredBtn = dom.query('button[aria-label="Powered effect"]');
       expect(basicBtn !== null).toBe(true);
+      expect(poweredBtn?.textContent).toBe("Can't be used now");
       act(() => basicBtn?.click());
       expect(sent).toEqual([{ action: playBasic, epoch: 1 }]);
       expect(handle.state.type).toBe("completing");
@@ -143,9 +145,11 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
         expect(handle.state.snapshotEpoch).toBe(2);
       }
 
-      // Same epoch 2 must stay in completing (must NOT prematurely close)
+      // Same epoch 2 must stay in completing (must NOT prematurely close) AND keep the card visible without active choices
       dom.render(renderScene(2, firstPending, [choice0, choice1, UNDO]));
       expect(handle.state.type).toBe("completing");
+      expect(dom.query(".card-stage__face") !== null).toBe(true);
+      expect(dom.queryAll("button.choice-plates__plate")).toHaveLength(0);
 
       // Epoch 3: second prompt (choose Move 3 / Attack 3) opens on the same held card
       const secondPending: ClientPendingInfo = {

@@ -4,14 +4,12 @@
  */
 
 import { formatEntityName } from "@mage-knight/shared";
-import type { CardId } from "../../rust/types";
+import { ACTION_RESOLVE_CARD_END_TURN, actionData, isAction, type CardId, type LegalAction } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { actionData, isAction, type LegalAction } from "../../rust/types";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 
 const PENDING_KIND_CRYSTAL_JOY_RECLAIM = "crystal_joy_reclaim";
-const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect";
 const DECISION_SELECT_DISCARD = "select_discard";
 const DECISION_SKIP = "skip";
 

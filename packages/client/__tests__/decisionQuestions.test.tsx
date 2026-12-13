@@ -1,8 +1,13 @@
 import { describe, expect, it, mock } from "bun:test";
 import { act, type ReactNode } from "react";
-import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, type CardId } from "@mage-knight/shared";
+import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, UNIT_PEASANTS, type CardId, type RustEvent } from "@mage-knight/shared";
+import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { getChoicePicture } from "../src/components/ChoicePlates/choicePicture";
+import { PlayerHand } from "../src/components/Hand/PlayerHand";
+import { TacticRow } from "../src/components/Hand/TacticRow";
+import { GameIcon } from "../src/components/Icons";
 import { OfferView } from "../src/components/OfferView";
+import { ChoiceSelection } from "../src/components/Overlays/ChoiceSelection";
 import { GladeWoundDecision } from "../src/components/Overlays/GladeWoundDecision";
 import { LongNightDecision } from "../src/components/Overlays/LongNightDecision";
 import { ManaStealDecision } from "../src/components/Overlays/ManaStealDecision";
@@ -13,7 +18,10 @@ import { PENDING_KIND_TACTIC_DECISION } from "../src/components/Overlays/tacticD
 import { TerrainCostReductionOverlay } from "../src/components/Overlays/TerrainCostReductionOverlay";
 import { TABLE_GLYPH_ATTACK } from "../src/components/TableGlyph";
 import { GameContext } from "../src/context/GameContext";
+import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
+import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import type { ClientSourceDie } from "../src/rust/generated/ClientSourceDie";
 import type { ClientPendingInfo, ClientPlayer, LegalAction } from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
@@ -248,6 +256,187 @@ describe("the offers", () => {
       expect(document.activeElement?.textContent).toBe("Units");
       dom.render(table(false));
       expect(document.activeElement).toBe(opener);
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("ChoiceSelection duplicate-label choices", () => {
+  it("keeps identical-label ResolveChoice buttons distinct and sends each matching action with the current epoch", () => {
+    const choice0: LegalAction = { ResolveChoice: { choice_index: 0 } };
+    const choice1: LegalAction = { ResolveChoice: { choice_index: 1 } };
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const state = createMinimalState({
+      players: [
+        createMinimalPlayer({
+          pending: pendingOf("choice", { label: "Choose mana", options: ["Spend Red Die", "Spend Red Die"] }),
+        }),
+      ],
+    });
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(
+            state,
+            [choice0, choice1],
+            (action, epoch) => {
+              sent.push({ action, epoch });
+            },
+            { epoch: 14 },
+          )}
+        >
+          <CardInteractionProvider>
+            <ChoiceSelection />
+          </CardInteractionProvider>
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      const plates = dom.queryAll("button.choice-plates__plate");
+      expect(plates).toHaveLength(2);
+      act(() => plates[0]?.click());
+      act(() => plates[1]?.click());
+      expect(sent).toEqual([
+        { action: choice0, epoch: 14 },
+        { action: choice1, epoch: 14 },
+      ]);
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("tactic selection and round-transition regressions", () => {
+  it("clears the picked tactic in TacticRow when sendAction returns false and retains it on success", async () => {
+    const tacticA: LegalAction = { SelectTactic: { tactic_id: "early_bird" as LegalAction extends never ? never : string } } as unknown as LegalAction;
+    const tacticB: LegalAction = { SelectTactic: { tactic_id: "rethink" as LegalAction extends never ? never : string } } as unknown as LegalAction;
+    const legalActions = [tacticA, tacticB];
+    const state = createMinimalState({ players: [createMinimalPlayer({ selectedTactic: null })] });
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    let allowSend = false;
+    const sendAction = (action: LegalAction, epoch?: number) => {
+      if (!allowSend) return false;
+      sent.push({ action, epoch });
+      return true;
+    };
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <GameContext.Provider value={createMockGameContext(state, legalActions, sendAction, { epoch: 5 })}>
+              <TacticRow viewMode="ready" isActive />
+            </GameContext.Provider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </OverlayProvider>,
+    );
+    try {
+      const buttons = dom.queryAll("button.tactic-row__card");
+      expect(buttons).toHaveLength(2);
+      act(() => buttons[0]?.click());
+      expect(buttons[0]?.className).toContain("tactic-row__card--picked");
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 560));
+      });
+      // Failed sendAction(false) cleared pick so the player can choose again
+      expect(sent).toHaveLength(0);
+      expect(dom.query("button.tactic-row__card--picked") === null).toBe(true);
+
+      allowSend = true;
+      act(() => dom.queryAll("button.tactic-row__card")[1]?.click());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 560));
+      });
+      expect(sent).toEqual([{ action: tacticB, epoch: 5 }]);
+      expect(dom.query("button.tactic-row__card--picked") !== null).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("keeps the Tactics pane active when Units was open and a new round starts with TurnStarted + SelectTactic", () => {
+    const unitPlayer = createMinimalPlayer({
+      hand: [CARD_MARCH],
+      units: [{ instanceId: "u1", unitId: UNIT_PEASANTS, level: 1, state: "ready", wounded: false, woundCount: 0 }],
+    });
+    const turnStarted = (n: number): RustEvent => ({ type: "turnStarted", player_id: "player_0", seq: n }) as unknown as RustEvent;
+    const selectTactic = { SelectTactic: { tactic_id: "early_bird" } } as unknown as LegalAction;
+
+    const renderHand = (events: RustEvent[], legalActions: LegalAction[], selectedTactic: string | null) => (
+      <OverlayProvider>
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <PixiAppProvider>
+              <GameContext.Provider
+                value={createMockGameContext(
+                  createMinimalState({
+                    players: [{ ...unitPlayer, selectedTactic }],
+                  }),
+                  legalActions,
+                  () => true,
+                  { events },
+                )}
+              >
+                <CardInteractionProvider>
+                  <PlayerHand />
+                </CardInteractionProvider>
+              </GameContext.Provider>
+            </PixiAppProvider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </OverlayProvider>
+    );
+
+    const dom = mountInDom(renderHand([turnStarted(1)], ["EndTurn"], "early_bird"));
+    const findTab = (label: string) =>
+      dom.queryAll("button.hero-mat__tab").find((el) => el.textContent?.includes(label));
+    try {
+      const unitsTab = findTab("Units");
+      expect(unitsTab !== undefined).toBe(true);
+      act(() => unitsTab?.click());
+      expect(unitsTab?.getAttribute("aria-pressed")).toBe("true");
+
+      // New round: TurnStarted + SelectTactic in the same update must keep Tactics active
+      dom.render(renderHand([turnStarted(1), turnStarted(2)], [selectTactic], null));
+      expect(findTab("Tactics")?.getAttribute("aria-pressed")).toBe("true");
+
+      // Regular turn (no SelectTactic) from Units still switches back to Hand
+      dom.render(renderHand([turnStarted(1), turnStarted(2)], ["EndTurn"], "early_bird"));
+      act(() => findTab("Units")?.click());
+      expect(findTab("Units")?.getAttribute("aria-pressed")).toBe("true");
+      dom.render(renderHand([turnStarted(1), turnStarted(2), turnStarted(3)], ["EndTurn"], "early_bird"));
+      expect(findTab("Hand")?.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("GameIcon delegates shared symbols to TableGlyph", () => {
+  it("renders TableGlyph SVG for attack, block, heal, and influence while keeping PNG assets for board tokens", () => {
+    const dom = mountInDom(
+      <div>
+        <GameIcon type="attack" size={20} />
+        <GameIcon type="block" size={20} />
+        <GameIcon type="heal" size={20} />
+        <GameIcon type="influence" size={20} />
+        <GameIcon type="armor" size={20} />
+      </div>,
+    );
+    try {
+      for (const glyphType of ["attack", "block", "heal", "influence"]) {
+        const iconEl = dom.query(`.game-icon--${glyphType}`);
+        expect(iconEl !== null).toBe(true);
+        expect(iconEl?.querySelector("svg.table-glyph") !== null).toBe(true);
+        expect(iconEl?.style.backgroundImage ?? "").toBe("");
+      }
+      const armorEl = dom.query(".game-icon--armor");
+      expect(armorEl !== null).toBe(true);
+      expect(armorEl?.querySelector("svg.table-glyph") === null).toBe(true);
+      expect(armorEl?.style.backgroundImage).toContain("armor.png");
     } finally {
       dom.unmount();
     }

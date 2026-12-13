@@ -20,7 +20,7 @@ import {
   findAction,
   type TurnOptions,
 } from "../../rust/legalActionUtils";
-import type { LegalAction } from "../../rust/types";
+import { ACTION_RESOLVE_ATTACK, ACTION_SUBSET_CONFIRM, type LegalAction } from "../../rust/types";
 import { DeckDiscardIndicator } from "../Hand/DeckDiscardIndicator";
 import type { OfferPane } from "../OfferView";
 import { TableGlyph, TABLE_GLYPH_HEAL, TABLE_GLYPH_REST, TABLE_GLYPH_UNDO } from "../TableGlyph";
@@ -82,9 +82,6 @@ const PHASE_SEALS: Record<CombatPhase, SealWords> = {
 const CONFIRM_TARGETS_SEAL: SealWords = { label: "Confirm targets", title: "Attack the enemies you picked" };
 const RESOLVE_ATTACK_SEAL: SealWords = { label: "Strike", title: "You have enough attack to defeat your target" };
 
-const ACTION_CONFIRM_TARGETS = "SubsetConfirm";
-const ACTION_RESOLVE_ATTACK = "ResolveAttack";
-
 export interface CombatSealState extends TurnSealState {
   /** The phase can also be ended while an attack is under way; that moves to a plain button. */
   readonly phaseMove?: { readonly label: string; readonly action: LegalAction };
@@ -98,7 +95,7 @@ export function resolveCombatSealState(
 ): CombatSealState {
   const endPhase = extractTurnOptions(legalActions).endCombatPhaseAction;
   const strike = findAction(legalActions, ACTION_RESOLVE_ATTACK);
-  const confirm = findAction(legalActions, ACTION_CONFIRM_TARGETS);
+  const confirm = findAction(legalActions, ACTION_SUBSET_CONFIRM);
   const attack = strike ?? confirm;
   if (!attack) return { ...PHASE_SEALS[phase], action: endPhase, disabled: !isMyTurn || endPhase == null };
   return {

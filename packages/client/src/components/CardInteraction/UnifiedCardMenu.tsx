@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import { formatEntityName, type BasicManaColor, type SidewaysAs } from "@mage-knight/shared";
-import type { CardId } from "../../rust/types";
+import { ACTION_UNDO } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -18,11 +18,8 @@ import { extractChoiceOptions, hasAction, type ChoiceOption } from "../../rust/l
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { playSound } from "../../utils/audioManager";
 import {
-  CARD_CATEGORY_ARTIFACTS,
-  CARD_CATEGORY_SPELLS,
   CARD_CATEGORY_WOUND,
   getCardCategory,
-  getCardColor,
   getCardSpriteStyle,
 } from "../../utils/cardAtlas";
 import { ChoicePlates, getChoiceQuestion, getOnlyPayment } from "../ChoicePlates";
@@ -61,7 +58,6 @@ import {
 } from "./types";
 import "./UnifiedCardMenu.css";
 
-const ACTION_UNDO = "Undo";
 const UNANSWERED_PLAY_MS = 5000;
 const NOT_PLAYABLE_NOW = "Can't be used now";
 /** A sideways card beside the stage is this share of the held card's height. */
@@ -81,14 +77,6 @@ function panelStyle(panel: CardPanel): CSSProperties {
     width: `${panel.width}%`,
     height: `${panel.height}%`,
   };
-}
-
-/** Why the powered panel is dark, in terms of what the card prints beside it. */
-function describeMissingPower(cardId: CardId, canPlayBasic: boolean): string {
-  const color = getCardColor(cardId);
-  const category = getCardCategory(cardId);
-  if (!canPlayBasic || !color || category === CARD_CATEGORY_ARTIFACTS) return NOT_PLAYABLE_NOW;
-  return category === CARD_CATEGORY_SPELLS ? `Needs ${color} and black mana` : `Needs ${color} mana`;
 }
 
 function describePayment(manaColor: BasicManaColor | null | undefined): string {
@@ -223,7 +211,14 @@ export function UnifiedCardMenu() {
     [choiceOptions, sendAction, dispatch, epoch]
   );
 
-  if (interactionState.type !== CARD_INTERACTION_STATE_ACTION_SELECT && interactionState.type !== CARD_INTERACTION_STATE_EFFECT_CHOICE) {
+  const isCompletingAnswer =
+    interactionState.type === CARD_INTERACTION_STATE_COMPLETING && interactionState.isAnswer === true;
+
+  if (
+    interactionState.type !== CARD_INTERACTION_STATE_ACTION_SELECT &&
+    interactionState.type !== CARD_INTERACTION_STATE_EFFECT_CHOICE &&
+    !isCompletingAnswer
+  ) {
     return null;
   }
 
@@ -243,6 +238,16 @@ export function UnifiedCardMenu() {
     aside.placement === "beside"
       ? { left: aside.left, top: aside.top, maxWidth: aside.maxWidth, maxHeight: aside.maxHeight }
       : { left: aside.left, top: aside.top, width: aside.maxWidth, height: aside.maxHeight };
+
+  if (isCompletingAnswer) {
+    return (
+      <CardStage label={cardName}>
+        <div className="card-stage__card" style={{ ...stage }}>
+          <div className="card-stage__face" style={getCardSpriteStyle(cardId, stage.height) ?? undefined} />
+        </div>
+      </CardStage>
+    );
+  }
 
   if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) {
     const pendingChoice = player?.pending ?? interactionState.pendingChoice;
@@ -304,9 +309,7 @@ export function UnifiedCardMenu() {
                   onClick={() => handlePlay(option)}
                   aria-label={option.isLegal ? `Play the powered effect ${describePayment(option.manaColor)}` : "Powered effect"}
                 >
-                  {!option.isLegal && (
-                    <span className="card-stage__reason">{describeMissingPower(cardId, options.basic.isLegal)}</span>
-                  )}
+                  {!option.isLegal && <span className="card-stage__reason">{NOT_PLAYABLE_NOW}</span>}
                 </button>
               ))
             ) : (

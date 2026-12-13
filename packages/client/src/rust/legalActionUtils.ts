@@ -18,6 +18,8 @@ import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  ACTION_SUBSET_CONFIRM,
+  ACTION_UNDO,
   type ClientGameState,
   type ClientPlayer,
   type LegalAction,
@@ -190,7 +192,7 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
     } else if (type === "DeclareRest") {
       result.canDeclareRest = true;
       result.declareRestAction = action;
-    } else if (type === "Undo") {
+    } else if (type === ACTION_UNDO) {
       result.canUndo = true;
       result.undoAction = action;
     } else if (type === "ActivateTactic") {
@@ -249,7 +251,7 @@ export function extractBannerProtectionOptions(actions: LegalAction[]): BannerPr
       } else if (data?.["remove_all"] === false) {
         result.keepAction = action;
       }
-    } else if (type === "Undo") {
+    } else if (type === ACTION_UNDO) {
       result.undoAction = action;
     }
   }
@@ -318,9 +320,9 @@ export function extractManaSearchOptions(actions: LegalAction[]): ManaSearchOpti
       if (typeof index === "number") {
         result.selectOptions.push({ index, action });
       }
-    } else if (type === "SubsetConfirm") {
+    } else if (type === ACTION_SUBSET_CONFIRM) {
       result.confirmAction = action;
-    } else if (type === "Undo") {
+    } else if (type === ACTION_UNDO) {
       result.undoAction = action;
     }
   }

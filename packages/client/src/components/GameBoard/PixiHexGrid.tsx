@@ -275,8 +275,15 @@ export function PixiHexGrid({
       return;
     }
 
-    // Space - toggle site action list (only if it's my turn and we have site actions)
+    // Space - toggle site action list (only if focus isn't on a native button/control that owns Space)
     if (event.code === "Space" && isMyTurn && siteInfo.hasSiteActions) {
+      const target = event.target as { closest?: (selector: string) => unknown } | null;
+      if (
+        typeof target?.closest === "function" &&
+        target.closest('button, [role="button"], a[href], input, select, textarea') !== null
+      ) {
+        return;
+      }
       event.preventDefault();
       if (showSiteActionList) {
         handleCloseSiteActionList();

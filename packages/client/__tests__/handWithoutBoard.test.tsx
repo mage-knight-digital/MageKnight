@@ -1,15 +1,16 @@
 import { expect, it, mock, spyOn } from "bun:test";
 import { Assets, Container, Sprite, Texture } from "pixi.js";
 import { act } from "react";
-import { CARD_MARCH, CARD_RAGE, type CardId, type PlayableCard } from "@mage-knight/shared";
+import { CARD_MARCH, CARD_RAGE, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type CardId, type PlayableCard } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
+import { PixiCombatOverlay } from "../src/components/Combat/PixiCombatOverlay";
 import { PixiFloatingHand, type HandViewMode } from "../src/components/Hand/PixiFloatingHand";
-import { getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
+import { CARD_ASPECT, getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
 import { PixiPlayArea } from "../src/components/Hand/PixiPlayArea";
 import { PlayerHand } from "../src/components/Hand/PlayerHand";
 import { getPlayedCardHeight } from "../src/components/Hand/playedCards";
@@ -438,6 +439,126 @@ it("does not pick up a card whose picture still belongs to the hand before", asy
   } finally {
     disposeAllTextures();
     fetchSpy.mockRestore();
+    assetsSpy.mockRestore();
+    app.destroy(true);
+    await harness.cleanup();
+  }
+});
+
+it("applies slot.scale in PixiPlayArea on both initial placement and animated updates at 600x1000", async () => {
+  const viewport = { width: 600, height: 1000 };
+  const harness = createPixiDomHarness(viewport);
+  const fetchSpy = stubAtlasFetch();
+  const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
+  const { app, overlayLayer } = createMockPixiApp(viewport.width, viewport.height);
+  const firstCard = { key: `${CARD_MARCH}-0`, cardId: CARD_MARCH, isSideways: false, isPowered: false };
+  const secondCard = { key: `${CARD_MARCH}-1`, cardId: CARD_MARCH, isSideways: false, isPowered: false };
+  const middle = getTableMiddle(viewport);
+  const baseWidth = getPlayedCardHeight(viewport) * CARD_ASPECT;
+
+  const assertCardsWithinMiddle = (expectedCount: number) => {
+    const row = overlayLayer.children.find(({ label }) => label === "play-area") as Container | undefined;
+    expect(row?.children).toHaveLength(expectedCount);
+    for (const child of row?.children ?? []) {
+      const container = child as Container;
+      expect(container.scale.x).toBeLessThan(1);
+      expect(container.scale.x).toBeGreaterThan(0);
+      const halfWidth = (baseWidth * container.scale.x) / 2;
+      expect(container.x - halfWidth).toBeGreaterThanOrEqual(middle.left - 0.5);
+      expect(container.x + halfWidth).toBeLessThanOrEqual(middle.left + middle.width + 0.5);
+    }
+  };
+
+  try {
+    // Initial draw (skipsMotion = true)
+    await act(async () => {
+      harness.root.render(
+        <PixiAppProvider>
+          <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+            <PixiPlayArea cards={[firstCard]} viewMode="board" isVisible />
+          </PixiTestBinder>
+        </PixiAppProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assertCardsWithinMiddle(1);
+
+    // Animated update adding a second card (skipsMotion = false)
+    await act(async () => {
+      harness.root.render(
+        <PixiAppProvider>
+          <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+            <PixiPlayArea cards={[firstCard, secondCard]} viewMode="board" isVisible />
+          </PixiTestBinder>
+        </PixiAppProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await act(async () => {
+      const start = performance.now();
+      for (let step = 0; step <= 8; step++) {
+        app.ticker.update(start + step * 80);
+      }
+    });
+    assertCardsWithinMiddle(2);
+  } finally {
+    disposeAllTextures();
+    fetchSpy.mockRestore();
+    assetsSpy.mockRestore();
+    app.destroy(true);
+    await harness.cleanup();
+  }
+});
+
+it("keeps a fallback backdrop in PixiCombatOverlay on art failure and preserves the shared board TextureSource", async () => {
+  const harness = createPixiDomHarness({ width: 1280, height: 800 });
+  const { app, overlayLayer } = createMockPixiApp(1280, 800);
+  const sharedBoardTexture = new Texture({ source: Texture.WHITE.source });
+  let failLoad = false;
+  const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => {
+    if (failLoad) throw new Error("Simulated board texture failure");
+    return sharedBoardTexture;
+  });
+
+  const renderOverlay = (timeOfDay: typeof TIME_OF_DAY_DAY | typeof TIME_OF_DAY_NIGHT) =>
+    act(async () => {
+      harness.root.render(
+        <GameContext.Provider value={createMockGameContext(createMinimalState({ timeOfDay }), [])}>
+          <PixiAppProvider>
+            <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+              <PixiCombatOverlay />
+            </PixiTestBinder>
+          </PixiAppProvider>
+        </GameContext.Provider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+  const getBattleground = () =>
+    overlayLayer.children.find(({ label }) => label === "battleground") as Container | undefined;
+
+  try {
+    await renderOverlay(TIME_OF_DAY_DAY);
+    const dayBattleground = getBattleground();
+    expect(dayBattleground !== undefined).toBe(true);
+    const boardSprites = dayBattleground?.children.filter((child) => child instanceof Sprite) ?? [];
+    expect(boardSprites.length).toBeGreaterThanOrEqual(2);
+
+    // Switching timeOfDay destroys old cropped texture without destroying shared source
+    await renderOverlay(TIME_OF_DAY_NIGHT);
+    expect(sharedBoardTexture.source.destroyed).toBe(false);
+
+    // Load failure still renders solid fallback backdrop
+    failLoad = true;
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await renderOverlay(TIME_OF_DAY_DAY);
+      const fallbackBattleground = getBattleground();
+      expect((fallbackBattleground?.children.length ?? 0) > 0).toBe(true);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  } finally {
     assetsSpy.mockRestore();
     app.destroy(true);
     await harness.cleanup();

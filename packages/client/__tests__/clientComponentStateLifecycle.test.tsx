@@ -421,6 +421,94 @@ describe("PixiHexGrid site action list lifecycle", () => {
       await harness.cleanup();
     }
   });
+
+  it("ignores Space from a focused hand button while keeping Space working on the board", async () => {
+    const harness = createPixiDomHarness();
+    const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => createTestTexture());
+    const initSpy = spyMockPixiApplicationInit(1280, 800);
+
+    const villageHex: ClientHexState = {
+      coord: { q: 0, r: 0 },
+      terrain: "plains",
+      tileId: "starting_a",
+      site: {
+        siteType: SITE_VILLAGE,
+        owner: null,
+        isConquered: false,
+        isBurned: false,
+        cityColor: null,
+        mineColor: null,
+      },
+      enemies: [],
+      rampagingEnemies: [],
+      shieldTokens: [],
+    };
+    const state = createMinimalState({
+      turnOrder: ["player_0"],
+      players: [createMinimalPlayer({ position: { q: 0, r: 0 } })],
+      map: { hexes: { "0,0": villageHex }, tiles: [], tileSlots: {} },
+    });
+
+    try {
+      await act(async () => {
+        harness.root.render(
+          <GameContext.Provider value={createMockGameContext(state, ["BeginInteraction"])}>
+            <AnimationDispatcherProvider>
+              <GameIntroProvider>
+                <CinematicProvider>
+                  <OverlayProvider>
+                    <DebugDisplayProvider>
+                      <PixiAppProvider>
+                        <PixiHexGrid />
+                        <button type="button" data-card-id="march">
+                          Pick up March
+                        </button>
+                      </PixiAppProvider>
+                    </DebugDisplayProvider>
+                  </OverlayProvider>
+                </CinematicProvider>
+              </GameIntroProvider>
+            </AnimationDispatcherProvider>
+          </GameContext.Provider>
+        );
+        await Promise.resolve();
+      });
+
+      const handButton = harness.host.querySelector<HTMLButtonElement>('[data-card-id="march"]');
+      expect(handButton).not.toBeNull();
+      handButton?.focus();
+
+      const buttonSpace = new harness.dom.KeyboardEvent("keydown", {
+        code: "Space",
+        key: " ",
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        handButton?.dispatchEvent(buttonSpace as unknown as Event);
+      });
+      expect(buttonSpace.defaultPrevented).toBe(false);
+      expect(harness.host.querySelector(".site-action-list") === null).toBe(true);
+
+      const board = harness.host.querySelector<HTMLElement>('[data-testid="pixi-hex-grid"]');
+      const boardSpace = new harness.dom.KeyboardEvent("keydown", {
+        code: "Space",
+        key: " ",
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        board?.dispatchEvent(boardSpace as unknown as Event);
+      });
+      expect(boardSpace.defaultPrevented).toBe(true);
+      expect(harness.host.querySelector(".site-action-list") !== null).toBe(true);
+    } finally {
+      disposeAllTextures();
+      assetsSpy.mockRestore();
+      initSpy.mockRestore();
+      await harness.cleanup();
+    }
+  });
 });
 
 describe("PlayerHand unit click with updated playerUnits", () => {

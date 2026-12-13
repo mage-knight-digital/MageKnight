@@ -146,6 +146,42 @@ describe("the cards in front of you", () => {
     }
   });
 
+  it("keeps played-card metadata while End Turn is paused (e.g. Crystal Joy reclaim) until next turn starts", () => {
+    const turnEnded = (player_id: string) => ({ type: "turnEnded", player_id }) as unknown as RustEvent;
+    const pausedEvents = [
+      turnStarted(ME),
+      played(CARD_MARCH, { sideways: "move" }),
+      played(CARD_RAGE, "powered", "red"),
+      turnEnded(ME),
+    ];
+    expect(getPlayedCards([CARD_MARCH, CARD_RAGE], pausedEvents, ME)).toEqual([
+      { key: `${CARD_MARCH}-0`, cardId: CARD_MARCH, isSideways: true, isPowered: false, manaColor: undefined },
+      { key: `${CARD_RAGE}-0`, cardId: CARD_RAGE, isSideways: false, isPowered: true, manaColor: "red" },
+    ]);
+    const nextTurnEvents = [...pausedEvents, turnStarted(ME)];
+    expect(getPlayedCards([CARD_MARCH], nextTurnEvents, ME)).toEqual([
+      { key: `${CARD_MARCH}-0`, cardId: CARD_MARCH, isSideways: false, isPowered: false, manaColor: undefined },
+    ]);
+  });
+
+  it("lifts played cards into a visible positive-scale row above corner plates when plates meet at 550x720", () => {
+    const narrow = { width: 550, height: 720 };
+    expect(getTableMiddle(narrow).width).toBe(0);
+    const cards = getPlayedCards([CARD_MARCH, CARD_RAGE], [], ME);
+    const slots = getPlayedCardSlots(cards, narrow, "board");
+    const baseHeight = getPlayedCardHeight(narrow);
+    const baseWidth = baseHeight * CARD_ASPECT;
+    for (const slot of slots) {
+      expect(slot.scale).toBeGreaterThan(0);
+      const halfWidth = (baseWidth * slot.scale) / 2;
+      const halfHeight = (baseHeight * slot.scale) / 2;
+      expect(slot.x - halfWidth).toBeGreaterThanOrEqual(0);
+      expect(slot.x + halfWidth).toBeLessThanOrEqual(narrow.width);
+      expect(slot.y - halfHeight).toBeGreaterThanOrEqual(0);
+      expect(slot.y + halfHeight).toBeLessThanOrEqual(narrow.height);
+    }
+  });
+
   it("counts only your own turns", () => {
     expect(countOwnTurns([turnStarted(ME), turnStarted(SOMEONE_ELSE), turnStarted(ME)], ME)).toBe(2);
   });

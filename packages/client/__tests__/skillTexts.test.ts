@@ -65,4 +65,13 @@ describe("what a skill does", () => {
   it("is missing for a skill it has never heard of", () => {
     expect(getSkillText("somebody_elses_trick")).toBeUndefined();
   });
+
+  it("matches engine conditions and caveats for Regenerate, Leadership, Bonds of Loyalty, and Shapeshift", () => {
+    expect(getSkillText("krang_regenerate")).toContain("red or usable gold");
+    expect(getSkillText("braevalar_regenerate")).toContain("green or usable gold");
+    expect(getSkillText("norowas_leadership")).toContain("not yet applied by engine");
+    expect(getSkillText("norowas_bonds_of_loyalty")).toContain("not yet enforced by engine");
+    expect(getSkillText("norowas_bonds_of_loyalty")).not.toContain("can fight where Units can't");
+    expect(getSkillText("braevalar_shapeshift")).toContain("not yet implemented by the engine");
+  });
 });

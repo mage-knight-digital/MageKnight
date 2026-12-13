@@ -19,7 +19,7 @@ const motivation = (reward: string): SkillText => [
 
 const regenerate = (color: string): SkillText => [
   EVERY_TURN,
-  `pay 1 mana to throw away a Wound from your hand. If the mana is ${color}, or you have strictly the lowest Fame in multiplayer, draw a card.`,
+  `pay 1 mana to throw away a Wound from your hand. If the mana is ${color} or usable gold, or you have strictly the lowest Fame in multiplayer, draw a card.`,
 ];
 
 const SKILL_TEXTS: Readonly<Record<string, SkillText>> = {
@@ -94,11 +94,11 @@ const SKILL_TEXTS: Readonly<Record<string, SkillText>> = {
   norowas_whispers_in_the_treetops: [EVERY_ROUND, "gain a white crystal and a green mana token."],
   norowas_leadership: [
     EVERY_TURN,
-    "a Unit you use gives 3 more Block, 2 more Attack or 1 more Ranged Attack.",
+    "a Unit you use should give 3 more Block, 2 more Attack or 1 more Ranged Attack (bonus not yet applied by engine).",
   ],
   norowas_bonds_of_loyalty: [
     ALWAYS,
-    "room for one more Unit. It costs 5 less Influence, can fight where Units can't, and can't be disbanded.",
+    "room for one more Unit. It costs 5 less Influence and can't be disbanded (Dungeon/Tomb entry exception not yet enforced by engine).",
   ],
   norowas_motivation: motivation("a white mana token"),
   norowas_prayer_of_weather: [
@@ -169,7 +169,7 @@ const SKILL_TEXTS: Readonly<Record<string, SkillText>> = {
   braevalar_forked_lightning: [EVERY_TURN, "Ranged Cold Fire Attack 1 against each of up to 3 enemies."],
   braevalar_shapeshift: [
     EVERY_TURN,
-    "the Move, Attack or Block on a Basic Action becomes as much of one of the other two.",
+    "choose a Basic Action and target type (effect conversion is not yet implemented by the engine).",
   ],
   braevalar_secret_ways: [
     EVERY_TURN,

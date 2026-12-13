@@ -1,16 +1,13 @@
 /** The cards lying in front of the player this turn, and how each was played. */
 
 import type { BasicManaColor, RustEvent } from "@mage-knight/shared";
-import type { CardId } from "../../rust/types";
+import { RUST_EVENT_ROUND_ENDED, RUST_EVENT_TURN_STARTED, type CardId } from "../../rust/types";
 import type { GameEvent } from "../../rust/generated/GameEvent";
 import { CARD_ASPECT, type Viewport } from "../CardInteraction/cardStageGeometry";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
-import { getTableMiddle } from "../../utils/tableLayout";
+import { getTableMiddle, getTableUnit } from "../../utils/tableLayout";
 
 const EVENT_CARD_PLAYED = "cardPlayed" as const;
-const EVENT_TURN_STARTED = "turnStarted" as const;
-const EVENT_TURN_ENDED = "turnEnded" as const;
-const EVENT_ROUND_ENDED = "roundEnded" as const;
 const EVENT_UNDONE = "undone" as const;
 const MODE_POWERED = "powered" as const;
 
@@ -57,7 +54,7 @@ function isCardPlayedEvent(event: RustEvent): event is CardPlayedEvent {
 
 /** How many turns the player has started, going by the events seen so far. */
 export function countOwnTurns(events: readonly RustEvent[], playerId: string | undefined): number {
-  return events.filter((event) => event.type === EVENT_TURN_STARTED && event["player_id"] === playerId).length;
+  return events.filter((event) => event.type === RUST_EVENT_TURN_STARTED && event["player_id"] === playerId).length;
 }
 
 interface IndexedCardPlay {
@@ -83,9 +80,11 @@ export function getPlayedCards(
   const undoneByCard = new Map<string, IndexedCardPlay[]>();
 
   events.forEach((event, seq) => {
+    // Keep play metadata across turnEnded while end-of-turn decisions (e.g. Crystal Joy
+    // reclaim) still leave cards in playArea; reset on the next turn or round boundary.
     if (
-      event.type === EVENT_ROUND_ENDED ||
-      ((event.type === EVENT_TURN_STARTED || event.type === EVENT_TURN_ENDED) && event["player_id"] === playerId)
+      event.type === RUST_EVENT_ROUND_ENDED ||
+      (event.type === RUST_EVENT_TURN_STARTED && event["player_id"] === playerId)
     ) {
       stack.length = 0;
       undoneByCard.clear();
@@ -174,8 +173,15 @@ export function getPlayedCardSlots(
   const baseHeight = getPlayedCardHeight(viewport);
   const baseWidth = baseHeight * CARD_ASPECT;
   const middle = getTableMiddle(viewport);
-  const margin = Math.min(baseHeight * ROW_MARGIN_SHARE, middle.width * 0.1);
-  const available = Math.max(middle.width - margin * 2, 0);
+  const handHeight = viewMode === "ready" ? viewport.height * CARD_FAN_BASE_SCALE : 0;
+
+  // When the corner plates meet (leaving no usable middle width), lift the row
+  // into a visible band above the corner plates across the viewport width.
+  const liftsAbovePlates = middle.width < baseWidth * 0.5;
+  const rowLeft = liftsAbovePlates ? 0 : middle.left;
+  const rowWidth = liftsAbovePlates ? viewport.width : middle.width;
+  const margin = Math.min(baseHeight * ROW_MARGIN_SHARE, rowWidth * 0.1);
+  const available = Math.max(rowWidth - margin * 2, 1);
 
   const maxCardWidth = cards.reduce((max, card) => Math.max(max, card.isSideways ? baseHeight : baseWidth), 0);
   const scale = maxCardWidth > 0 && maxCardWidth > available ? available / maxCardWidth : 1;
@@ -197,10 +203,12 @@ export function getPlayedCardSlots(
   }
   const total = squeeze < 1 ? available : natural;
 
-  const handHeight = viewMode === "ready" ? viewport.height * CARD_FAN_BASE_SCALE : 0;
-  const y = viewport.height - handHeight - margin - height / 2;
+  const bottomClearance = liftsAbovePlates
+    ? Math.max(handHeight, getTableUnit(viewport) * 14)
+    : handHeight;
+  const y = Math.max(margin + height / 2, viewport.height - bottomClearance - margin - height / 2);
 
-  let left = middle.left + (middle.width - total) / 2;
+  let left = rowLeft + (rowWidth - total) / 2;
   return cards.map((card, index) => {
     const cardWidth = widths[index] ?? width;
     const slot = { x: left + cardWidth / 2, y, rotation: card.isSideways ? Math.PI / 2 : 0, scale };

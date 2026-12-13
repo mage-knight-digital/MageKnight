@@ -6,12 +6,11 @@
 import { useCallback, useEffect } from "react";
 import { useGame } from "../../hooks/useGame";
 import { findAction } from "../../rust/legalActionUtils";
-import { isAction } from "../../rust/types";
+import { ACTION_UNDO, isAction } from "../../rust/types";
 import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import "./HexCostReductionOverlay.css";
 
 const ACTION_RESOLVE_HEX_COST_REDUCTION = "ResolveHexCostReduction";
-const ACTION_UNDO = "Undo";
 
 export function HexCostReductionOverlay() {
   const { sendAction, legalActions } = useGame();

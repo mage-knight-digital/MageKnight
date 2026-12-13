@@ -78,6 +78,10 @@ export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
 export const ACTION_PROPOSE_COOPERATIVE_ASSAULT = "ProposeCooperativeAssault" as const;
 export const ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL = "RespondToCooperativeProposal" as const;
 export const ACTION_CANCEL_COOPERATIVE_PROPOSAL = "CancelCooperativeProposal" as const;
+export const ACTION_UNDO = "Undo" as const;
+export const ACTION_SUBSET_CONFIRM = "SubsetConfirm" as const;
+export const ACTION_RESOLVE_ATTACK = "ResolveAttack" as const;
+export const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect" as const;
 
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;
 export const SERVER_MSG_LOCAL_SESSION_CREATED = "local_session_created" as const;

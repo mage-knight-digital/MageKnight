@@ -1,7 +1,7 @@
 import { formatEntityName } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
-import type { ClientPlayer, LegalAction, SkillId } from "../../rust/types";
+import { ACTION_UNDO, type ClientPlayer, type LegalAction, type SkillId } from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
 import { PIECE_CARD, PIECE_SKILL, PiecePicker, type PieceOption } from "../PiecePicker";
 import { TableQuestion } from "../TableQuestion";
@@ -108,7 +108,7 @@ export function buildIndexedCardChoiceModel(
     title: pending.label || defaultTitle,
     phase,
     items,
-    undoAction: findAction(legalActions, "Undo"),
+    undoAction: findAction(legalActions, ACTION_UNDO),
   };
 }
 

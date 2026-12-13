@@ -84,7 +84,9 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
     if (pickTimerRef.current) clearTimeout(pickTimerRef.current);
     pickTimerRef.current = setTimeout(() => {
       pickTimerRef.current = null;
-      sendAction(option.action, pickedEpoch);
+      if (sendAction(option.action, pickedEpoch) === false) {
+        setPick(null);
+      }
     }, PICK_MS);
   };
 

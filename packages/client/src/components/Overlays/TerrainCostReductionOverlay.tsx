@@ -3,12 +3,11 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { ChoicePlates } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
-import { actionData, isAction } from "../../rust/types";
+import { ACTION_UNDO, actionData, isAction } from "../../rust/types";
 import { findAction } from "../../rust/legalActionUtils";
 
 const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction";
 const ACTION_RESOLVE_TERRAIN_COST_REDUCTION = "ResolveTerrainCostReduction";
-const ACTION_UNDO = "Undo";
 
 const TERRAIN_LABELS: Record<string, string> = {
   plains: "Plains",

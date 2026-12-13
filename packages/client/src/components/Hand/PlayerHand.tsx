@@ -91,12 +91,13 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     setCarouselPane("cards");
   }
 
-  // A new turn starts with the hand, whatever was on show when the last one ended.
+  // A new turn starts with the hand, whatever was on show when the last one ended,
+  // unless a new round requires tactic selection first.
   const ownTurns = useMemo(() => countOwnTurns(events, player?.id), [events, player?.id]);
   const [shownTurn, setShownTurn] = useState(ownTurns);
   if (shownTurn !== ownTurns) {
     setShownTurn(ownTurns);
-    if (carouselPane === "units") setCarouselPane("cards");
+    if (!needsTacticSelection && carouselPane === "units") setCarouselPane("cards");
   }
 
   const showPane = useCallback(

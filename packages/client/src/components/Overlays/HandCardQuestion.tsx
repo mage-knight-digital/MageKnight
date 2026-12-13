@@ -7,10 +7,8 @@ import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { findAction } from "../../rust/legalActionUtils";
-import { actionData, isAction } from "../../rust/types";
+import { ACTION_UNDO, actionData, isAction } from "../../rust/types";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
-
-const ACTION_UNDO = "Undo";
 
 const QUESTIONS = [
   {

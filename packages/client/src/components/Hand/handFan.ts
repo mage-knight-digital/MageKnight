@@ -135,3 +135,24 @@ export function isPointOnCard(
     point.y >= pose.y - card.height * pose.scale
   );
 }
+
+/**
+ * Hit-test cards for a click in visual depth order using each card's rendered
+ * pose (the raised pose for the hovered card, rest pose for the rest).
+ */
+export function findClickedCardIndex(
+  point: { readonly x: number; readonly y: number },
+  restPoses: readonly CardPose[],
+  raisedPoses: readonly CardPose[],
+  hoveredIndex: number | null,
+  zOrder: readonly number[],
+  card: { readonly width: number; readonly height: number },
+): number | null {
+  const entries = restPoses.map((restPose, index) => ({
+    index,
+    pose: index === hoveredIndex ? (raisedPoses[index] ?? restPose) : restPose,
+    zIndex: zOrder[index] ?? index,
+  }));
+  entries.sort((a, b) => b.zIndex - a.zIndex);
+  return entries.find(({ pose }) => isPointOnCard(point, pose, card))?.index ?? null;
+}

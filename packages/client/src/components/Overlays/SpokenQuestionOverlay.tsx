@@ -6,11 +6,10 @@
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { findAction } from "../../rust/legalActionUtils";
+import { ACTION_UNDO } from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 import { getSpokenQuestion } from "./spokenAnswers";
-
-const ACTION_UNDO = "Undo";
 
 export function SpokenQuestionOverlay() {
   const { legalActions, sendAction } = useGame();

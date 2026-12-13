@@ -7,6 +7,7 @@
  */
 
 import { useMemo } from "react";
+import { ACTION_RESOLVE_ATTACK, ACTION_SUBSET_CONFIRM } from "../rust/types";
 import { useGame } from "./useGame";
 import {
   extractBlockActions,
@@ -79,7 +80,7 @@ export function useCombatActions(): CombatActions {
     const turnOpts = extractTurnOptions(legalActions);
 
     const subsetSelectOptions = extractSubsetSelectOptions(legalActions);
-    const subsetConfirmAction = findAction(legalActions, "SubsetConfirm");
+    const subsetConfirmAction = findAction(legalActions, ACTION_SUBSET_CONFIRM);
 
     const combat = state?.combat;
     const declaredTargets = combat?.declaredAttackTargets ?? null;
@@ -100,11 +101,11 @@ export function useCombatActions(): CombatActions {
 
       convertMoveToAttack: extractConvertMoveToAttack(legalActions),
 
-      isSelectingTargets: subsetSelectOptions.length > 0 || hasAction(legalActions, "SubsetConfirm"),
+      isSelectingTargets: subsetSelectOptions.length > 0 || hasAction(legalActions, ACTION_SUBSET_CONFIRM),
       subsetSelectOptions,
       subsetConfirmAction,
 
-      resolveAttackAction: findAction(legalActions, "ResolveAttack"),
+      resolveAttackAction: findAction(legalActions, ACTION_RESOLVE_ATTACK),
 
       hasDeclaredAttack,
       declaredAttackTargets: declaredTargets ?? [],

@@ -2,9 +2,8 @@
  * Words for the questions the engine asks without wording the answers itself.
  */
 
-import type { ClientPlayer } from "../../rust/types";
 import { formatUnitDisplayName } from "../../rust/legalActionUtils";
-import { actionData, actionType, type LegalAction } from "../../rust/types";
+import { ACTION_RESOLVE_CARD_END_TURN, actionData, actionType, type ClientPlayer, type LegalAction } from "../../rust/types";
 
 const PENDING_KIND_CARD_END_TURN = "card_end_turn_effect";
 const END_TURN_DECISION_ACCEPT = "accept";
@@ -73,7 +72,6 @@ const DECK_PLACEMENT: QuestionWords = {
       ? { text: "Put it back into the deck" }
       : { text: "Discard it as usual" },
 };
-const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect";
 
 function findWords(type: string, player: ClientPlayer): QuestionWords | undefined {
   if (type === ACTION_RESOLVE_CARD_END_TURN) {

@@ -33,6 +33,7 @@ import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
 import {
+  findClickedCardIndex,
   getHandPlacement,
   getHandWidth,
   getRaisedPose,
@@ -451,6 +452,13 @@ export function PixiFloatingHand({
     return byDepth.find(({ pose }) => isPointOnCard(point, pose, card))?.index ?? null;
   }, [placement, restPoses, raisedPoses, card]);
 
+  /** The card visibly under a click, testing each card's rendered pose in depth order. */
+  const findClickedCardAt = useCallback((clientX: number, clientY: number): number | null => {
+    const point = { x: (clientX - placement.x) / placement.scale, y: (clientY - placement.y) / placement.scale };
+    const zOrder = restPoses.map((_, index) => calculateZIndex(index, restPoses.length, topIndexRef.current));
+    return findClickedCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, zOrder, card);
+  }, [placement, restPoses, raisedPoses, card]);
+
   const ignoresPointer = shouldIgnoreHandClick({
     viewMode,
     isActive,
@@ -471,7 +479,7 @@ export function PixiFloatingHand({
 
     const handleClick = (event: MouseEvent) => {
       if (isOverControl(event)) return;
-      const index = findCardAt(event.clientX, event.clientY);
+      const index = findClickedCardAt(event.clientX, event.clientY);
       if (index === null || !playableCards.has(index)) return;
       if (!stageCard(index)) return;
       event.stopPropagation();
@@ -485,7 +493,7 @@ export function PixiFloatingHand({
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("click", handleClick, true);
     };
-  }, [isAppReady, ignoresPointer, findCardAt, hoverCard, stageCard, playableCards]);
+  }, [isAppReady, ignoresPointer, findCardAt, findClickedCardAt, hoverCard, stageCard, playableCards]);
 
   // These buttons leave while a card is held up, and the keyboard with them.
   const handRef = useRef<HTMLDivElement>(null);
