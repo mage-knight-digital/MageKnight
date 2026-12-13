@@ -59,17 +59,6 @@ pub(super) fn apply_discard_for_bonus(
 /// The chosen base effect is scaled by `bonus_per_card * discard_count`, then
 /// eligible cards are discarded from hand. The result is drained through the
 /// effect queue.
-pub fn resolve_discard_for_bonus(
-    state: &mut GameState,
-    player_idx: usize,
-    choice_index: usize,
-    discard_count: usize,
-) -> Result<(), ResolveChoiceError> {
-    resolve_discard_for_bonus_with_undo(state, player_idx, choice_index, discard_count, None)?;
-    super::continuation::resume_custom_pending(state, player_idx, None);
-    Ok(())
-}
-
 pub(crate) fn resolve_discard_for_bonus_with_undo(
     state: &mut GameState,
     player_idx: usize,

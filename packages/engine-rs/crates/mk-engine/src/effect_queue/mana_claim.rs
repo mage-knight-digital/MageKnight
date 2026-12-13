@@ -14,21 +14,16 @@ use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, Modifi
 use mk_types::pending::{
     ActivePending, CardManaPayment, ChoiceResolution, ContinuationEntry, PendingChoice,
 };
-use mk_types::state::{GameState, ManaToken, ManaTokenSource, SourceDie};
-
-fn is_claimable_die(state: &GameState, die: &SourceDie) -> bool {
-    crate::mana::is_in_source(state, die) && !die.is_depleted && die.color.is_basic()
-}
+use mk_types::state::{GameState, ManaToken, ManaTokenSource};
 
 pub(super) fn is_resolvable(state: &GameState) -> bool {
-    state.source.dice.iter().any(|die| is_claimable_die(state, die))
+    !available_basic_source_dice(state).is_empty()
 }
 
 pub(super) fn is_resolvable_after_payment(state: &GameState, payment: &CardManaPayment) -> bool {
-    state.source.dice.iter().any(|die| {
-        is_claimable_die(state, die)
-            && !super::conditions::payment_spends_die(payment, die.id.as_str())
-    })
+    available_basic_source_dice(state)
+        .iter()
+        .any(|(id, _)| !super::conditions::payment_spends_die(payment, id.as_str()))
 }
 
 /// Mana Claim: select an unclaimed basic-color die from the source.
@@ -68,14 +63,15 @@ pub(super) fn apply_mana_claim(
 }
 
 /// Resume a saved Mana Claim die or mode selection.
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
 pub(super) fn resolve_choice(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
     choice: PendingChoice,
     undo: Option<&mut UndoStack>,
-) -> Result<(), ResolveChoiceError> {
-    let source_card_id = choice.card_id.clone();
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
     match &choice.resolution {
         ChoiceResolution::ManaClaimDieSelect {
             with_curse,
@@ -85,20 +81,21 @@ pub(super) fn resolve_choice(
             if choice_index < die_ids.len() {
                 let die_id = die_ids[choice_index].clone();
                 let color = die_colors[choice_index];
+                let with_curse = *with_curse;
                 // Set up step 2: burst vs sustained
                 setup_mana_claim_mode_choice(
                     state,
                     player_idx,
                     die_id,
                     color,
-                    *with_curse,
-                    source_card_id,
+                    with_curse,
+                    choice.card_id,
                     choice.continuation,
                 );
+                Ok(None)
             } else {
-                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                Ok(Some(choice))
             }
-            Ok(())
         }
         ChoiceResolution::ManaClaimModeSelect {
             die_id,
@@ -116,7 +113,7 @@ pub(super) fn resolve_choice(
             }
             // Preserve each continuation entry's own source attribution (#1283).
             resume_continuation(state, player_idx, None, choice.continuation, undo);
-            Ok(())
+            Ok(None)
         }
         _ => Err(ResolveChoiceError::InternalError(
             "unexpected Mana Claim choice".to_string(),

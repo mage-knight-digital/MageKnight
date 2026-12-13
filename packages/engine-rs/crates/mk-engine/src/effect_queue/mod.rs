@@ -71,9 +71,7 @@ use crate::undo::UndoStack;
 
 pub use self::choice_resolution::{resolve_pending_choice, ResolveChoiceError};
 pub(crate) use self::choice_resolution::resolve_pending_choice_with_undo;
-pub use self::decompose::resolve_decompose;
 pub(crate) use self::decompose::{enumerate_decompose_choices, resolve_decompose_with_undo};
-pub use self::discard_for_bonus::resolve_discard_for_bonus;
 pub(crate) use self::discard_for_bonus::{
     enumerate_discard_for_bonus_choices, resolve_discard_for_bonus_with_undo,
 };

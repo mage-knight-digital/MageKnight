@@ -714,16 +714,17 @@ fn resolve_wings_of_night_step(
 }
 
 /// Resume a saved Wings of Night target selection (or "Done").
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
 pub(super) fn resolve_wings_of_night_choice(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
     choice: PendingChoice,
     undo: Option<&mut UndoStack>,
-) -> Result<(), ResolveChoiceError> {
-    let source_card_id = choice.card_id;
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
     let ChoiceResolution::WingsOfNightTarget {
-        eligible_enemy_ids,
+        ref eligible_enemy_ids,
         targets_so_far,
     } = choice.resolution
     else {
@@ -736,62 +737,61 @@ pub(super) fn resolve_wings_of_night_choice(
     let done_offset = if targets_so_far > 0 { 1 } else { 0 };
     if targets_so_far > 0 && choice_index == 0 {
         // Done — stop targeting
-        resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
-        return Ok(());
+        resume_continuation(state, player_idx, choice.card_id, choice.continuation, undo);
+        return Ok(None);
     }
     let enemy_idx = choice_index - done_offset;
-    if let Some(enemy_id) = eligible_enemy_ids.get(enemy_idx) {
-        // Deduct move cost
-        let move_cost = targets_so_far;
-        if move_cost > 0 {
-            state.players[player_idx].move_points =
-                state.players[player_idx].move_points.saturating_sub(move_cost);
-        }
-        // Apply skip attack modifier
-        let player_id = state.players[player_idx].id.clone();
-        crate::modifiers::push_modifier(
-            state,
-            player_idx,
-            "wings_night",
-            ModifierSource::Card {
-                card_id: CardId::from(CARD_WINGS_OF_WIND),
-                player_id,
-            },
-            ModifierDuration::Combat,
-            ModifierScope::OneEnemy {
-                enemy_id: enemy_id.clone(),
-            },
-            ModifierEffect::EnemySkipAttack,
-        );
-        // Continue to next target
-        let next_targets = targets_so_far + 1;
-        match resolve_wings_of_night_step(state, player_idx, next_targets) {
-            ResolveResult::NeedsChoiceWith(options, resolution) => {
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::Choice(PendingChoice {
-                        card_id: source_card_id,
-                        skill_id: None,
-                        unit_instance_id: None,
-                        options,
-                        continuation: choice.continuation,
-                        movement_bonus_applied: false,
-                        resolution,
-                    }));
-            }
-            _ => {
-                resume_continuation(
-                    state,
-                    player_idx,
-                    source_card_id,
-                    choice.continuation,
-                    undo,
-                );
-            }
-        }
-    } else {
-        resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+    let Some(enemy_id) = eligible_enemy_ids.get(enemy_idx).cloned() else {
+        return Ok(Some(choice));
+    };
+
+    let source_card_id = choice.card_id;
+    // Deduct move cost
+    let move_cost = targets_so_far;
+    if move_cost > 0 {
+        state.players[player_idx].move_points =
+            state.players[player_idx].move_points.saturating_sub(move_cost);
     }
-    Ok(())
+    // Apply skip attack modifier
+    let player_id = state.players[player_idx].id.clone();
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "wings_night",
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_WINGS_OF_WIND),
+            player_id,
+        },
+        ModifierDuration::Combat,
+        ModifierScope::OneEnemy { enemy_id },
+        ModifierEffect::EnemySkipAttack,
+    );
+    // Continue to next target
+    let next_targets = targets_so_far + 1;
+    match resolve_wings_of_night_step(state, player_idx, next_targets) {
+        ResolveResult::NeedsChoiceWith(options, resolution) => {
+            state.players[player_idx].pending.active =
+                Some(ActivePending::Choice(PendingChoice {
+                    card_id: source_card_id,
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: choice.continuation,
+                    movement_bonus_applied: false,
+                    resolution,
+                }));
+        }
+        _ => {
+            resume_continuation(
+                state,
+                player_idx,
+                source_card_id,
+                choice.continuation,
+                undo,
+            );
+        }
+    }
+    Ok(None)
 }
 
 /// Possess Enemy: target enemy → skip attack + gain melee attack equal to enemy's attack.
@@ -932,16 +932,17 @@ fn resolve_ready_units_budget_step(
 }
 
 /// Resume a saved Ready Units Budget unit selection (or "Done").
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
 pub(super) fn resolve_ready_units_budget_choice(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
     choice: PendingChoice,
     undo: Option<&mut UndoStack>,
-) -> Result<(), ResolveChoiceError> {
-    let source_card_id = choice.card_id;
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
     let ChoiceResolution::ReadyUnitsBudgetSelect {
-        eligible_unit_indices,
+        ref eligible_unit_indices,
         remaining_levels,
     } = choice.resolution
     else {
@@ -952,43 +953,44 @@ pub(super) fn resolve_ready_units_budget_choice(
 
     if choice_index == 0 {
         // "Done"
-        resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
-        return Ok(());
+        resume_continuation(state, player_idx, choice.card_id, choice.continuation, undo);
+        return Ok(None);
     }
     let unit_idx_in_list = choice_index - 1;
-    if let Some(&unit_idx) = eligible_unit_indices.get(unit_idx_in_list) {
-        let unit_level = state.players[player_idx].units[unit_idx].level as u32;
-        state.players[player_idx].units[unit_idx].state = UnitState::Ready;
-        let new_remaining = remaining_levels - unit_level;
-        if new_remaining > 0 {
-            match resolve_ready_units_budget_step(state, player_idx, new_remaining) {
-                ResolveResult::NeedsChoiceWith(options, resolution) => {
-                    state.players[player_idx].pending.active =
-                        Some(ActivePending::Choice(PendingChoice {
-                            card_id: source_card_id,
-                            skill_id: None,
-                            unit_instance_id: None,
-                            options,
-                            continuation: choice.continuation,
-                            movement_bonus_applied: false,
-                            resolution,
-                        }));
-                }
-                _ => {
-                    resume_continuation(
-                        state,
-                        player_idx,
-                        source_card_id,
-                        choice.continuation,
-                        undo,
-                    );
-                }
+    let Some(&unit_idx) = eligible_unit_indices.get(unit_idx_in_list) else {
+        return Ok(Some(choice));
+    };
+
+    let source_card_id = choice.card_id;
+    let unit_level = state.players[player_idx].units[unit_idx].level as u32;
+    state.players[player_idx].units[unit_idx].state = UnitState::Ready;
+    let new_remaining = remaining_levels - unit_level;
+    if new_remaining > 0 {
+        match resolve_ready_units_budget_step(state, player_idx, new_remaining) {
+            ResolveResult::NeedsChoiceWith(options, resolution) => {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Choice(PendingChoice {
+                        card_id: source_card_id,
+                        skill_id: None,
+                        unit_instance_id: None,
+                        options,
+                        continuation: choice.continuation,
+                        movement_bonus_applied: false,
+                        resolution,
+                    }));
             }
-        } else {
-            resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+            _ => {
+                resume_continuation(
+                    state,
+                    player_idx,
+                    source_card_id,
+                    choice.continuation,
+                    undo,
+                );
+            }
         }
     } else {
         resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
     }
-    Ok(())
+    Ok(None)
 }

@@ -52,7 +52,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         .take()
         .ok_or(ResolveChoiceError::NoPendingChoice)?;
 
-    let choice = match pending {
+    let mut choice = match pending {
         ActivePending::Choice(c) => c,
         other => {
             // Put it back — wrong pending type
@@ -322,7 +322,16 @@ pub(crate) fn resolve_pending_choice_with_undo(
         }
         ChoiceResolution::ManaClaimDieSelect { .. }
         | ChoiceResolution::ManaClaimModeSelect { .. } => {
-            return super::mana_claim::resolve_choice(state, player_idx, choice_index, choice, undo);
+            match super::mana_claim::resolve_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
         }
         ChoiceResolution::ManaSourceSelect { payments, effect, basic } => {
             use mk_types::pending::EffectMode;
@@ -513,13 +522,16 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
         }
         ChoiceResolution::WingsOfNightTarget { .. } => {
-            return super::spells::resolve_wings_of_night_choice(
+            match super::spells::resolve_wings_of_night_choice(
                 state,
                 player_idx,
                 choice_index,
                 choice,
-                undo,
-            );
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
         }
         ChoiceResolution::PossessEnemyTarget { eligible_enemy_ids } => {
             if choice_index < eligible_enemy_ids.len() {
@@ -530,13 +542,16 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
         }
         ChoiceResolution::ReadyUnitsBudgetSelect { .. } => {
-            return super::spells::resolve_ready_units_budget_choice(
+            match super::spells::resolve_ready_units_budget_choice(
                 state,
                 player_idx,
                 choice_index,
                 choice,
-                undo,
-            );
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
         }
         ChoiceResolution::MysteriousBoxUse { .. } => {
             // 3 options: 0 = basic, 1 = powered, 2 = skip

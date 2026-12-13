@@ -52,16 +52,6 @@ pub(super) fn apply_decompose(
 /// Based on mode + card color:
 /// - Basic: gain 2 crystals of matching color
 /// - Powered: gain 1 crystal of each non-matching color
-pub fn resolve_decompose(
-    state: &mut GameState,
-    player_idx: usize,
-    hand_index: usize,
-) -> Result<(), ResolveChoiceError> {
-    resolve_decompose_with_undo(state, player_idx, hand_index, None)?;
-    super::continuation::resume_custom_pending(state, player_idx, None);
-    Ok(())
-}
-
 pub(crate) fn resolve_decompose_with_undo(
     state: &mut GameState,
     player_idx: usize,
