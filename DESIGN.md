@@ -85,7 +85,7 @@ The corner plates are sized in `--table-unit`, so they keep their proportions at
 
 **Say why not.** Something that can't be done now stays visible and gives its reason in a few words.
 
-**The engine is canonical.** Every control comes from a legal action. The client only shortens the engine's wording (`answerWords.ts`, `narrateRustEvent.ts`) and adds what tokens can't say for themselves (`data/skillTexts.ts`).
+**The engine is canonical.** Every control comes from a legal action. Skill token wording is generated from the engine (`rust/generated/skillDescriptions.ts` via `mk-ts-gen`), and the client only shortens the engine's wording (`answerWords.ts`, `narrateRustEvent.ts`).
 
 ## Colors
 

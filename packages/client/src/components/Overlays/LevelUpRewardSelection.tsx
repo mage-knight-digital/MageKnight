@@ -11,7 +11,7 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractLevelUpAAOptions, extractLevelUpSkillOptions } from "../../rust/legalActionUtils";
 import type { SkillId } from "../../rust/types";
-import { getSkillText } from "../../data/skillTexts";
+import { getSkillDescription } from "../../rust/generated/skillDescriptions";
 import { PIECE_CARD, PIECE_SKILL, PiecePicker, type PieceGroup } from "../PiecePicker";
 
 const PENDING_KIND_LEVEL_UP_REWARD = "level_up_reward";
@@ -56,7 +56,7 @@ export function LevelUpRewardSelection() {
         artId: skillId,
         name,
         caption: name,
-        detail: getSkillText(skillId),
+        detail: getSkillDescription(skillId),
         onPick: option ? () => sendAction(option.action) : undefined,
       };
     });

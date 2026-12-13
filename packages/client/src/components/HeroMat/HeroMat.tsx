@@ -19,7 +19,7 @@ import { extractTurnOptions } from "../../rust/legalActionUtils";
 import type { LegalAction, TacticId } from "../../rust/types";
 import { getCrystalSpriteStyle, getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { skillImagePath } from "../../utils/skillImagePath";
-import { getSkillText } from "../../data/skillTexts";
+import { getSkillDescription } from "../../rust/generated/skillDescriptions";
 import { getTableUnit } from "../../utils/tableLayout";
 import { extractSkillActions, getNextLevelFame } from "./heroMatData";
 import "./HeroMat.css";
@@ -58,7 +58,7 @@ function SkillToken({ skillId, action, label, onUse }: SkillTokenProps) {
       </button>
       <span className="hero-mat__closer" role="tooltip" id={textId}>
         <strong className="hero-mat__closer-name">{label}</strong>
-        {getSkillText(skillId)}
+        {getSkillDescription(skillId)}
       </span>
     </span>
   );

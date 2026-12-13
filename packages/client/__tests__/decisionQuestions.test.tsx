@@ -23,6 +23,7 @@ import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import type { ClientSourceDie } from "../src/rust/generated/ClientSourceDie";
+import { getSkillDescription } from "../src/rust/generated/skillDescriptions";
 import type { ClientPendingInfo, ClientPlayer, LegalAction } from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
@@ -440,5 +441,16 @@ describe("GameIcon delegates shared symbols to TableGlyph", () => {
     } finally {
       dom.unmount();
     }
+  });
+});
+
+describe("generated skill descriptions", () => {
+  it("returns usage-prefixed engine descriptions for known skills and undefined for unknown or prototype keys", () => {
+    expect(getSkillDescription("arythea_dark_paths")).toMatch(/^Once a turn: /);
+    expect(getSkillDescription("norowas_bonds_of_loyalty")).toMatch(/^Always: /);
+    expect(getSkillDescription("krang_regenerate")).toContain("Red/Gold");
+    expect(getSkillDescription("braevalar_shapeshift")).toContain("not yet implemented");
+    expect(getSkillDescription("somebody_elses_trick")).toBeUndefined();
+    expect(getSkillDescription("toString")).toBeUndefined();
   });
 });
