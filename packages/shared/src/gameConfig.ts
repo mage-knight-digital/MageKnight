@@ -35,7 +35,7 @@ export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
   TIME_OF_DAY_NIGHT,
 ];
 
-export const NIGHT_ARRIVAL_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
+const NIGHT_ARRIVAL_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
   TIME_OF_DAY_NIGHT,
   TIME_OF_DAY_DAY,
 ];
@@ -78,10 +78,10 @@ export function formatScenarioRounds(rounds: number | string): string {
 }
 
 /**
- * Expand a repeating custom Day/Night pattern across `roundCount` rounds
- * for Setup UI preview (empty pattern falls back to Day, matching Rust).
+ * Expand a repeating Day/Night pattern across `roundCount` rounds
+ * (empty pattern falls back to Day, matching Rust).
  */
-export function expandCustomDayNightPattern(
+function expandRepeatingDayNightPattern(
   pattern: readonly TimeOfDay[],
   roundCount: number
 ): TimeOfDay[] {
@@ -105,9 +105,9 @@ export function expandDayNightSequencePreview(
 ): TimeOfDay[] {
   switch (sequence.mode) {
     case DAY_NIGHT_MODE_NIGHT_ARRIVAL:
-      return expandCustomDayNightPattern(NIGHT_ARRIVAL_DAY_NIGHT_PATTERN, roundCount);
+      return expandRepeatingDayNightPattern(NIGHT_ARRIVAL_DAY_NIGHT_PATTERN, roundCount);
     case DAY_NIGHT_MODE_CUSTOM:
-      return expandCustomDayNightPattern(sequence.pattern, roundCount);
+      return expandRepeatingDayNightPattern(sequence.pattern, roundCount);
     case DAY_NIGHT_MODE_STANDARD:
     case DAY_NIGHT_MODE_ALL_DAY:
     case DAY_NIGHT_MODE_ALL_NIGHT:

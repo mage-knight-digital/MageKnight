@@ -1475,7 +1475,13 @@ pub(crate) fn end_round(state: &mut GameState) {
 
     // 2. Reset mana source (reroll all dice for new time of day)
     let player_count = state.players.len() as u32;
-    state.source = create_mana_source(player_count, state.scenario_config.extra_source_dice, state.time_of_day, &mut state.rng);
+    state.source = create_mana_source(
+        player_count,
+        state.scenario_config.extra_source_dice,
+        state.time_of_day,
+        false,
+        &mut state.rng,
+    );
 
     // 3. Dummy offer gains (solo mode — before offer refresh)
     if let Some(ref mut dummy) = state.dummy_player {

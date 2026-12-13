@@ -46,7 +46,6 @@ import {
   TACTIC_RETHINK,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
-  expandCustomDayNightPattern,
   expandDayNightSequencePreview,
   type DayNightMode,
 } from "@mage-knight/shared";
@@ -1384,7 +1383,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     // directly against the ts-rs generated declarations under strict TypeScript.
     const samples = fixture["contractSamples"] as Record<string, unknown>;
 
-    // Lock Setup UI's expandCustomDayNightPattern directly to Rust's authoritative roundSchedule.
+    // Lock Setup UI's expandDayNightSequencePreview directly to Rust's authoritative roundSchedule.
     solo.deliver(
       JSON.stringify({
         ...validUpdate,
@@ -1403,8 +1402,8 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       throw new Error("Expected custom dayNightSequence on customDayNightState fixture");
     }
     expect(
-      expandCustomDayNightPattern(
-        customDayNightState.dayNightSequence.pattern,
+      expandDayNightSequencePreview(
+        customDayNightState.dayNightSequence,
         customDayNightState.roundSchedule!.length
       )
     ).toEqual(customDayNightState.roundSchedule!);

@@ -45,7 +45,7 @@ pub fn create_ruins_token_piles(rng: &mut RngState) -> RuinsTokenPiles {
 /// gold/black dice until at least `min_basic` show basic colors (`dice_count` when
 /// `require_all_basic` is `true`, otherwise `ceil(dice_count / 2)`).
 /// Black dice start depleted during daytime; gold dice start depleted during nighttime.
-pub fn create_mana_source_with_options(
+pub fn create_mana_source(
     player_count: u32,
     extra_dice: u32,
     time_of_day: TimeOfDay,
@@ -93,16 +93,6 @@ pub fn create_mana_source_with_options(
         .collect();
 
     ManaSource { dice }
-}
-
-/// Create the mana source dice pool using standard `ceil(dice_count / 2)` basic-color rules.
-pub fn create_mana_source(
-    player_count: u32,
-    extra_dice: u32,
-    time_of_day: TimeOfDay,
-    rng: &mut RngState,
-) -> ManaSource {
-    create_mana_source_with_options(player_count, extra_dice, time_of_day, false, rng)
 }
 
 // =============================================================================
@@ -371,7 +361,7 @@ pub fn create_solo_game_with_scenario(
         .rerolls_initial_special_mana();
 
     // Create mana source
-    let source = create_mana_source_with_options(
+    let source = create_mana_source(
         1,
         scenario_config.extra_source_dice,
         initial_time,
@@ -571,7 +561,7 @@ pub fn create_multiplayer_game(
         .rerolls_initial_special_mana();
 
     // Create mana source (player_count + 2 + extra_source_dice dice)
-    let source = create_mana_source_with_options(
+    let source = create_mana_source(
         player_count as u32,
         scenario_config.extra_source_dice,
         initial_time,
