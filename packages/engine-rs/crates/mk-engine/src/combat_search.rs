@@ -1251,19 +1251,19 @@ fn pending_card_projection(
     if !child.players[0].pending.has_active() {
         return Ok(0.0);
     }
-    let (card_id, powered) = match action {
-        LegalAction::PlayCardBasic { card_id, .. } => (card_id.as_str(), false),
-        LegalAction::PlayCardPowered { card_id, .. } => (card_id.as_str(), true),
+    let (card_id, mode) = match action {
+        LegalAction::PlayCardBasic { card_id, .. } => {
+            (card_id.as_str(), mk_types::pending::EffectMode::Basic)
+        }
+        LegalAction::PlayCardPowered { card_id, .. } => {
+            (card_id.as_str(), mk_types::pending::EffectMode::Powered)
+        }
         _ => return Ok(0.0),
     };
     let Some(definition) = mk_data::cards::get_card(card_id) else {
         return Ok(0.0);
     };
-    let effect = if powered {
-        &definition.powered_effect
-    } else {
-        &definition.basic_effect
-    };
+    let effect = crate::card_payment::card_mode_effect(&definition, mode);
     let current_value = greedy_state_value(pre, child, weights)?;
     let mut best_value = current_value;
 

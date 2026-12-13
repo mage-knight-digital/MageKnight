@@ -5,23 +5,29 @@ use mk_engine::{
 };
 use mk_types::{
     effect::CardEffect,
-    enums::{CombatPhase, Hero, ManaColor, RoundPhase},
-    ids::{CardId, CombatInstanceId, EnemyId, UnitId},
+    enums::{CombatContext, CombatPhase, Hero, ManaColor, RoundPhase, UnitState},
+    hex::HexCoord,
+    ids::{CardId, CombatInstanceId, EnemyId, UnitId, UnitInstanceId},
     legal_action::LegalAction,
     modifier::{EnemyStat, ModifierEffect, ModifierScope},
     pending::{ActivePending, ChoiceResolution, ContinuationEntry},
-    state::{CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource},
+    state::{CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource, PlayerUnit},
 };
-use mk_data::cards::{CARD_CALL_TO_ARMS, CARD_WOUND};
+use mk_data::cards::{
+    CARD_CALL_TO_ARMS, CARD_FIREBALL, CARD_MAGIC_TALENT, CARD_MARCH, CARD_SWIFTNESS,
+    CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND, CARD_WOUND,
+};
 use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SHADOW};
 use mk_data::units::{
-    UNIT_ALTEM_MAGES, UNIT_DELPHANA_MASTERS, UNIT_HERBALIST, UNIT_ILLUSIONISTS,
-    UNIT_MAGIC_FAMILIARS, UNIT_SHOCKTROOPS, UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_GUARDSMEN,
-    UNIT_UTEM_SWORDSMEN,
+    HEROES_ASSAULT_INFLUENCE_COST, UNIT_ALTEM_MAGES, UNIT_DELPHANA_MASTERS, UNIT_HERBALIST,
+    UNIT_HEROES, UNIT_HERO_BLUE, UNIT_HERO_GREEN, UNIT_HERO_RED, UNIT_HERO_WHITE,
+    UNIT_ILLUSIONISTS, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_SHOCKTROOPS,
+    UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_GUARDSMEN, UNIT_UTEM_SWORDSMEN,
 };
 
 const ENEMY_INST_0: &str = "enemy_0";
 const ENEMY_INST_1: &str = "enemy_1";
+const OWNED_HERO_INST: &str = "owned_hero_0";
 
 fn token(color: ManaColor) -> ManaToken {
     ManaToken {
@@ -435,4 +441,577 @@ fn second_borrowed_unit_gets_the_first_borrowed_coordinated_fire_bonus() {
     // Utem Crossbowmen's Ranged 2 is their only ranged-phase ability.
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
     assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1 + 2 + 1);
+}
+
+fn assert_pay_heroes_disallowed(state: &mut GameState, undo: &mut UndoStack, context: &str) {
+    let set = enumerate_legal_actions_with_undo(state, 0, undo);
+    assert!(
+        !set.actions.contains(&LegalAction::PayHeroesAssaultInfluence),
+        "{context}: PayHeroesAssaultInfluence must not be offered"
+    );
+    assert!(
+        apply_legal_action(
+            state,
+            undo,
+            0,
+            &LegalAction::PayHeroesAssaultInfluence,
+            set.epoch,
+        )
+        .is_err(),
+        "{context}: PayHeroesAssaultInfluence must fail on execution"
+    );
+}
+
+fn owned_hero(unit_id: &str, state: UnitState, wounded: bool) -> PlayerUnit {
+    PlayerUnit {
+        instance_id: UnitInstanceId::from(OWNED_HERO_INST),
+        unit_id: UnitId::from(unit_id),
+        level: 3,
+        state,
+        wounded,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    }
+}
+
+#[test]
+fn borrowed_heroes_assault_payment_offered_and_unlocks_call_to_arms_without_owned_heroes() {
+    let mut state = setup(&[UNIT_HEROES]);
+    enter_combat(&mut state, CombatPhase::Block, true);
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    state.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    assert!(state.players[0].units.is_empty());
+
+    let mut undo = UndoStack::new();
+    // Unpaid borrowed Heroes remain blocked until PayHeroesAssaultInfluence is paid.
+    assert!(!can_cast(&state));
+    assert!(
+        legal(&state, &undo).contains(&LegalAction::PayHeroesAssaultInfluence),
+        "PayHeroesAssaultInfluence should be offered for offered Heroes with castable Call to Arms"
+    );
+
+    apply(&mut state, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    assert_eq!(state.players[0].influence_points, 0);
+    assert!(state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+    assert!(can_cast(&state));
+
+    apply(&mut state, &mut undo, cast_basic());
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].combat_accumulator.block, 5);
+    assert!(!state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+}
+
+#[test]
+fn borrowed_heroes_assault_payment_covers_all_four_assault_triggers_and_gates() {
+    type AssaultTrigger = (&'static str, fn(&mut CombatState));
+    let triggers: [AssaultTrigger; 4] = [
+        ("is_at_fortified_site", |c| {
+            c.is_at_fortified_site = true;
+        }),
+        ("assault_origin", |c| {
+            c.assault_origin = Some(HexCoord::new(0, 0));
+        }),
+        ("CooperativeAssault", |c| {
+            c.combat_context = CombatContext::CooperativeAssault;
+        }),
+        ("OtherPlayerKeep", |c| {
+            c.combat_context = CombatContext::OtherPlayerKeep;
+        }),
+    ];
+
+    for (label, configure) in triggers {
+        let mut state = setup(&[UNIT_HEROES]);
+        enter_combat(&mut state, CombatPhase::Block, true);
+        configure(state.combat.as_mut().unwrap());
+        state.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+
+        let mut undo = UndoStack::new();
+        assert!(!can_cast(&state), "{label}: unpaid Heroes must stay blocked");
+        assert!(
+            legal(&state, &undo).contains(&LegalAction::PayHeroesAssaultInfluence),
+            "{label}: PayHeroesAssaultInfluence must be offered"
+        );
+
+        apply(&mut state, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+        assert_eq!(state.players[0].influence_points, 0, "{label}");
+        assert!(state.combat.as_deref().unwrap().paid_heroes_assault_influence, "{label}");
+        assert!(can_cast(&state), "{label}: Call to Arms unlocked after payment");
+
+        apply(&mut state, &mut undo, cast_basic());
+        apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+        assert_eq!(state.players[0].combat_accumulator.block, 5, "{label}");
+        assert!(
+            !state.combat.as_deref().unwrap().paid_heroes_assault_influence,
+            "{label}: payment credit consumed"
+        );
+    }
+
+    // Non-assault combat: Call to Arms works immediately without payment, payment disallowed.
+    let mut non_assault = setup(&[UNIT_HEROES]);
+    enter_combat(&mut non_assault, CombatPhase::Block, true);
+    non_assault.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert!(can_cast(&non_assault));
+    assert_pay_heroes_disallowed(&mut non_assault, &mut undo, "non-assault");
+
+    // Dungeon/Tomb (units_allowed = false): blocks both PayHeroesAssaultInfluence and Call to Arms.
+    let mut dungeon = setup(&[UNIT_HEROES]);
+    enter_combat(&mut dungeon, CombatPhase::Block, false);
+    dungeon.combat.as_mut().unwrap().is_at_fortified_site = true;
+    dungeon.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert!(!can_cast(&dungeon));
+    assert_pay_heroes_disallowed(&mut dungeon, &mut undo, "units_allowed=false");
+
+    // AssignDamage phase and insufficient influence also reject PayHeroesAssaultInfluence.
+    let mut assign_dmg = setup(&[UNIT_HEROES]);
+    enter_combat(&mut assign_dmg, CombatPhase::AssignDamage, true);
+    assign_dmg.combat.as_mut().unwrap().is_at_fortified_site = true;
+    assign_dmg.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(&mut assign_dmg, &mut undo, "AssignDamage phase");
+
+    let mut low_inf = setup(&[UNIT_HEROES]);
+    enter_combat(&mut low_inf, CombatPhase::Block, true);
+    low_inf.combat.as_mut().unwrap().is_at_fortified_site = true;
+    low_inf.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST - 1;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(&mut low_inf, &mut undo, "insufficient influence");
+}
+
+#[test]
+fn borrowed_hero_white_ranged_requires_post_cast_mana_in_unfortified_assault() {
+    // In unfortified RangedSiege, Hero (White)'s only legal ability is RangedAttack 7 (White mana).
+    // With 1 White mana total, casting Call to Arms spends it, leaving 0 for RangedAttack 7.
+    let mut state = setup(&[UNIT_HERO_WHITE]);
+    enter_combat(&mut state, CombatPhase::RangedSiege, true);
+    state.combat.as_mut().unwrap().assault_origin = Some(HexCoord::new(0, 0));
+    state.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(
+        &mut state,
+        &mut undo,
+        "1 White mana leaves Hero (White) RangedAttack 7 unaffordable",
+    );
+
+    // Adding a second White token makes both the spell cast and RangedAttack 7 affordable.
+    state.players[0].pure_mana.push(token(ManaColor::White));
+    assert!(!can_cast(&state), "unpaid Hero (White) stays blocked before payment");
+    assert!(legal(&state, &undo).contains(&LegalAction::PayHeroesAssaultInfluence));
+
+    apply(&mut state, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    assert_eq!(state.players[0].influence_points, 0);
+    assert!(state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+
+    apply(&mut state, &mut undo, cast_basic());
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 7);
+    assert!(state.players[0].pure_mana.is_empty(), "both White tokens must be spent");
+    assert!(!state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+}
+
+#[test]
+fn fortified_ranged_siege_rejects_pay_heroes_when_offered_heroes_have_no_legal_ability() {
+    for hero_id in [UNIT_HERO_WHITE, UNIT_HERO_GREEN] {
+        let mut state = setup(&[hero_id]);
+        enter_combat(&mut state, CombatPhase::RangedSiege, true);
+        state.combat.as_mut().unwrap().is_at_fortified_site = true;
+        state.players[0].influence_points = 4;
+        state.players[0].pure_mana = vec![
+            token(ManaColor::White),
+            token(ManaColor::White),
+            token(ManaColor::Green),
+        ];
+
+        let mut undo = UndoStack::new();
+        assert_pay_heroes_disallowed(&mut state, &mut undo, hero_id);
+
+        // With assault payment already satisfied, fortification / phase gating must still
+        // block Call to Arms at a fortified site in RangedSiege.
+        state.combat.as_mut().unwrap().paid_heroes_assault_influence = true;
+        assert!(
+            !can_cast(&state),
+            "{hero_id}: no fortified RangedSiege ability even with assault payment credit"
+        );
+
+        // Removing only fortification (while preserving assault context and credit) must
+        // unlock Hero (White)'s RangedAttack 7, while Hero (Green) remains phase-blocked.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.is_at_fortified_site = false;
+            combat.assault_origin = Some(HexCoord::new(0, 0));
+        }
+        assert_eq!(
+            can_cast(&state),
+            hero_id == UNIT_HERO_WHITE,
+            "{hero_id}: unfortified RangedSiege should unlock Hero (White) only"
+        );
+    }
+}
+
+#[test]
+fn no_call_to_arms_path_rejects_pay_heroes_assault_influence() {
+    // Offered Heroes + 2 Influence + mana, but no Call to Arms / Magic Talent / Tome path.
+    let mut state = setup(&[UNIT_HEROES]);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].pure_mana.push(token(ManaColor::White));
+    enter_combat(&mut state, CombatPhase::Block, true);
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    state.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(&mut state, &mut undo, "no Call to Arms path in hand");
+
+    // Call to Arms in hand, but no mana to cast it.
+    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    state.players[0].pure_mana.clear();
+    assert_pay_heroes_disallowed(&mut state, &mut undo, "Call to Arms unpayable");
+}
+
+#[test]
+fn borrowed_heroes_credit_consumption_and_undo_parity() {
+    // Non-Heroes borrow leaves paid_heroes_assault_influence intact; Hero borrow consumes it.
+    let mut state = setup(&[UNIT_PEASANTS, UNIT_HERO_RED]);
+    state.players[0].hand = vec![
+        CardId::from(CARD_CALL_TO_ARMS),
+        CardId::from(CARD_CALL_TO_ARMS),
+    ];
+    state.players[0].pure_mana.push(token(ManaColor::White));
+    enter_combat(&mut state, CombatPhase::Block, true);
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    state.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+
+    let mut undo = UndoStack::new();
+    apply(&mut state, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    assert!(state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+
+    // 1st Call to Arms borrows Peasants (index 0): credit must stay true.
+    apply(&mut state, &mut undo, cast_basic());
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.block, 2);
+    assert!(
+        state.combat.as_deref().unwrap().paid_heroes_assault_influence,
+        "borrowing a non-Heroes unit must not consume the Heroes assault payment"
+    );
+
+    // 2nd Call to Arms borrows Hero (Red) (index 1): credit resets to false.
+    apply(&mut state, &mut undo, cast_basic());
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(state.players[0].combat_accumulator.block, 2 + 5);
+    assert!(
+        !state.combat.as_deref().unwrap().paid_heroes_assault_influence,
+        "borrowing Hero (Red) must consume the Heroes assault payment"
+    );
+
+    // Undo parity: undoing Hero borrow -> Call to Arms -> PayHeroesAssaultInfluence restores state.
+    let mut undo_state = setup(&[UNIT_HERO_RED]);
+    enter_combat(&mut undo_state, CombatPhase::Block, true);
+    undo_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    undo_state.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo_stack = UndoStack::new();
+
+    apply(&mut undo_state, &mut undo_stack, LegalAction::PayHeroesAssaultInfluence);
+    apply(&mut undo_state, &mut undo_stack, cast_basic());
+    apply(&mut undo_state, &mut undo_stack, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(undo_state.players[0].combat_accumulator.block, 5);
+    assert!(!undo_state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+
+    // Undo ResolveChoice: back inside CallToArmsUnitSelect with payment credit restored.
+    apply(&mut undo_state, &mut undo_stack, LegalAction::Undo);
+    assert_eq!(undo_state.players[0].combat_accumulator.block, 0);
+    assert!(undo_state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+    assert!(undo_state.players[0].pending.has_active());
+
+    // Undo PlayCardBasic(CallToArms): card & mana restored, payment credit still true.
+    apply(&mut undo_state, &mut undo_stack, LegalAction::Undo);
+    assert!(!undo_state.players[0].pending.has_active());
+    assert_eq!(undo_state.players[0].hand, vec![CardId::from(CARD_CALL_TO_ARMS)]);
+    assert_eq!(undo_state.players[0].pure_mana.len(), 1);
+    assert_eq!(undo_state.players[0].influence_points, 0);
+    assert!(undo_state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+
+    // Undo PayHeroesAssaultInfluence: 2 Influence restored and payment flag false again.
+    apply(&mut undo_state, &mut undo_stack, LegalAction::Undo);
+    assert_eq!(undo_state.players[0].influence_points, HEROES_ASSAULT_INFLUENCE_COST);
+    assert!(!undo_state.combat.as_deref().unwrap().paid_heroes_assault_influence);
+    assert!(!can_cast(&undo_state));
+    assert!(legal(&undo_state, &undo_stack).contains(&LegalAction::PayHeroesAssaultInfluence));
+}
+
+#[test]
+fn borrowed_heroes_via_magic_talent_basic_positive_and_negative_cases() {
+    // Negative 1: Call to Arms not in offers.spells.
+    let mut no_offer_spell = setup(&[UNIT_HEROES]);
+    no_offer_spell.players[0].hand = vec![
+        CardId::from(CARD_MAGIC_TALENT),
+        CardId::from(CARD_SWIFTNESS),
+    ];
+    no_offer_spell.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    no_offer_spell.players[0].pure_mana = vec![token(ManaColor::White), token(ManaColor::White)];
+    enter_combat(&mut no_offer_spell, CombatPhase::Block, true);
+    no_offer_spell.combat.as_mut().unwrap().is_at_fortified_site = true;
+    no_offer_spell.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(&mut no_offer_spell, &mut undo, "MagicTalent without CallToArms in offer");
+
+    // Negative 2: No other White card in hand (only Green, Wound, colorless Artifact).
+    let mut wrong_color = setup(&[UNIT_HEROES]);
+    wrong_color.players[0].hand = vec![
+        CardId::from(CARD_MAGIC_TALENT),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_TOME_OF_ALL_SPELLS),
+    ];
+    wrong_color.offers.spells = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    wrong_color.players[0].pure_mana = vec![token(ManaColor::White), token(ManaColor::White)];
+    enter_combat(&mut wrong_color, CombatPhase::Block, true);
+    wrong_color.combat.as_mut().unwrap().is_at_fortified_site = true;
+    wrong_color.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(&mut wrong_color, &mut undo, "MagicTalent without White discard");
+
+    // Negative 3: Insufficient post-cast mana for Hero (White) RangedAttack 7 in unfortified RangedSiege.
+    let mut low_mana = setup(&[UNIT_HERO_WHITE]);
+    low_mana.players[0].hand = vec![
+        CardId::from(CARD_MAGIC_TALENT),
+        CardId::from(CARD_SWIFTNESS),
+    ];
+    low_mana.offers.spells = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    low_mana.players[0].pure_mana = vec![token(ManaColor::White)];
+    enter_combat(&mut low_mana, CombatPhase::RangedSiege, true);
+    low_mana.combat.as_mut().unwrap().assault_origin = Some(HexCoord::new(0, 0));
+    low_mana.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(
+        &mut low_mana,
+        &mut undo,
+        "MagicTalent with only 1 White mana for Hero (White) RangedAttack 7",
+    );
+
+    // Positive 1: 2 White mana unlocks PayHeroesAssaultInfluence -> MagicTalent -> CallToArms -> Hero (White) Ranged 7.
+    low_mana.players[0].pure_mana.push(token(ManaColor::White));
+    let play_mt = LegalAction::PlayCardBasic {
+        hand_index: 0,
+        card_id: CardId::from(CARD_MAGIC_TALENT),
+    };
+    assert!(
+        !legal(&low_mana, &undo).contains(&play_mt),
+        "MagicTalent basic must not be playable before paying for Heroes"
+    );
+    assert!(legal(&low_mana, &undo).contains(&LegalAction::PayHeroesAssaultInfluence));
+
+    apply(&mut low_mana, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    assert!(legal(&low_mana, &undo).contains(&play_mt));
+    apply(&mut low_mana, &mut undo, play_mt);
+    // Single White discard (Swiftness) and single castable spell (CallToArms Basic) auto-advance to unit choice.
+    apply(&mut low_mana, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(!low_mana.players[0].pending.has_active());
+    assert_eq!(low_mana.players[0].combat_accumulator.attack.ranged, 7);
+    assert!(low_mana.players[0].pure_mana.is_empty());
+    assert!(!low_mana.combat.as_deref().unwrap().paid_heroes_assault_influence);
+
+    // Positive 2: MagicTalent also accepts a White Spell (Wings of Wind) as its discard.
+    let mut spell_discard = setup(&[UNIT_HEROES]);
+    spell_discard.players[0].hand = vec![
+        CardId::from(CARD_MAGIC_TALENT),
+        CardId::from(CARD_WINGS_OF_WIND),
+    ];
+    spell_discard.offers.spells = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    spell_discard.players[0].pure_mana = vec![token(ManaColor::White)];
+    enter_combat(&mut spell_discard, CombatPhase::Block, true);
+    spell_discard.combat.as_mut().unwrap().is_at_fortified_site = true;
+    spell_discard.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert!(legal(&spell_discard, &undo).contains(&LegalAction::PayHeroesAssaultInfluence));
+    apply(&mut spell_discard, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    apply(
+        &mut spell_discard,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+        },
+    );
+    apply(&mut spell_discard, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(spell_discard.players[0].combat_accumulator.block, 5);
+    assert!(!spell_discard.combat.as_deref().unwrap().paid_heroes_assault_influence);
+}
+
+#[test]
+fn borrowed_heroes_via_tome_of_all_spells_basic_positive_and_negative_cases() {
+    // Negative 1: Call to Arms not in offers.spells.
+    let mut no_offer = setup(&[UNIT_HEROES]);
+    no_offer.players[0].hand = vec![
+        CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        CardId::from(CARD_SWIFTNESS),
+    ];
+    no_offer.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    no_offer.players[0].pure_mana.clear();
+    enter_combat(&mut no_offer, CombatPhase::Block, true);
+    no_offer.combat.as_mut().unwrap().is_at_fortified_site = true;
+    no_offer.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(&mut no_offer, &mut undo, "Tome without CallToArms in offer");
+
+    // Negative 2: White Spell (not an ActionCard) is ineligible for TomeOfAllSpells.
+    let mut spell_only = setup(&[UNIT_HEROES]);
+    spell_only.players[0].hand = vec![
+        CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        CardId::from(CARD_WINGS_OF_WIND),
+    ];
+    spell_only.offers.spells = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    spell_only.players[0].pure_mana.clear();
+    enter_combat(&mut spell_only, CombatPhase::Block, true);
+    spell_only.combat.as_mut().unwrap().is_at_fortified_site = true;
+    spell_only.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(
+        &mut spell_only,
+        &mut undo,
+        "Tome cannot discard a Spell (requires ActionCards scope)",
+    );
+
+    // Negative 3: Non-White ActionCard (March) cannot select White Call to Arms.
+    let mut wrong_color = setup(&[UNIT_HEROES]);
+    wrong_color.players[0].hand = vec![
+        CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        CardId::from(CARD_MARCH),
+    ];
+    wrong_color.offers.spells = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    wrong_color.players[0].pure_mana.clear();
+    enter_combat(&mut wrong_color, CombatPhase::Block, true);
+    wrong_color.combat.as_mut().unwrap().is_at_fortified_site = true;
+    wrong_color.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(&mut wrong_color, &mut undo, "Tome without White ActionCard");
+
+    // Negative 4 + Positive 1: Tome casts CallToArms for free, so Hero (White) RangedAttack 7
+    // needs 1 White mana (fails with 0, succeeds with 1 — unlike direct/MagicTalent which need 2).
+    let mut ranged = setup(&[UNIT_HERO_WHITE]);
+    ranged.players[0].hand = vec![
+        CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        CardId::from(CARD_SWIFTNESS),
+    ];
+    ranged.offers.spells = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    ranged.players[0].pure_mana.clear();
+    enter_combat(&mut ranged, CombatPhase::RangedSiege, true);
+    ranged.combat.as_mut().unwrap().combat_context = CombatContext::CooperativeAssault;
+    ranged.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert_pay_heroes_disallowed(
+        &mut ranged,
+        &mut undo,
+        "Tome with 0 mana cannot pay Hero (White) RangedAttack 7",
+    );
+
+    ranged.players[0].pure_mana.push(token(ManaColor::White));
+    assert!(legal(&ranged, &undo).contains(&LegalAction::PayHeroesAssaultInfluence));
+    apply(&mut ranged, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    apply(
+        &mut ranged,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        },
+    );
+    // SelectCard: Swiftness is now at hand_index 0.
+    apply(&mut ranged, &mut undo, LegalAction::ResolveTomeOfAllSpells { selection_index: 0 });
+    // SelectSpell: Call to Arms is at index 0.
+    apply(&mut ranged, &mut undo, LegalAction::ResolveTomeOfAllSpells { selection_index: 0 });
+    // CallToArmsUnitSelect: Hero (White) is at index 0.
+    apply(&mut ranged, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(!ranged.players[0].pending.has_active());
+    assert_eq!(ranged.players[0].combat_accumulator.attack.ranged, 7);
+    assert!(ranged.players[0].pure_mana.is_empty());
+    assert!(!ranged.combat.as_deref().unwrap().paid_heroes_assault_influence);
+
+    // Positive 2: Free Heroes ability via Tome works with zero mana.
+    let mut free_ability = setup(&[UNIT_HERO_BLUE]);
+    free_ability.players[0].hand = vec![
+        CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        CardId::from(CARD_SWIFTNESS),
+    ];
+    free_ability.offers.spells = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    free_ability.players[0].pure_mana.clear();
+    enter_combat(&mut free_ability, CombatPhase::Block, true);
+    free_ability.combat.as_mut().unwrap().is_at_fortified_site = true;
+    free_ability.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert!(legal(&free_ability, &undo).contains(&LegalAction::PayHeroesAssaultInfluence));
+    apply(&mut free_ability, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    apply(
+        &mut free_ability,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        },
+    );
+    apply(&mut free_ability, &mut undo, LegalAction::ResolveTomeOfAllSpells { selection_index: 0 });
+    apply(&mut free_ability, &mut undo, LegalAction::ResolveTomeOfAllSpells { selection_index: 0 });
+    apply(&mut free_ability, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(free_ability.players[0].combat_accumulator.block, 5);
+    assert!(!free_ability.combat.as_deref().unwrap().paid_heroes_assault_influence);
+}
+
+#[test]
+fn mixed_owned_and_borrowed_heroes_assault_payment_flow() {
+    // Case A: Owned Hero is spent (unusable), but offered Hero is borrowable via Call to Arms.
+    let mut spent_owned = setup(&[UNIT_HERO_RED]);
+    spent_owned.players[0].units.push(owned_hero(UNIT_HERO_BLUE, UnitState::Spent, false));
+    enter_combat(&mut spent_owned, CombatPhase::Block, true);
+    spent_owned.combat.as_mut().unwrap().is_at_fortified_site = true;
+    spent_owned.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST;
+    let mut undo = UndoStack::new();
+    assert!(legal(&spent_owned, &undo).contains(&LegalAction::PayHeroesAssaultInfluence));
+    apply(&mut spent_owned, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    apply(&mut spent_owned, &mut undo, cast_basic());
+    apply(&mut spent_owned, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(spent_owned.players[0].combat_accumulator.block, 5);
+    assert!(!spent_owned.combat.as_deref().unwrap().paid_heroes_assault_influence);
+
+    // Case B: Ready owned Hero + borrowable offered Hero both need separate 2-Influence payments.
+    let mut mixed = setup(&[UNIT_HERO_RED]);
+    mixed.players[0].units.push(owned_hero(UNIT_HERO_BLUE, UnitState::Ready, false));
+    enter_combat(&mut mixed, CombatPhase::Block, true);
+    mixed.combat.as_mut().unwrap().is_at_fortified_site = true;
+    mixed.players[0].influence_points = HEROES_ASSAULT_INFLUENCE_COST * 2;
+    let mut undo = UndoStack::new();
+
+    let activate_owned = LegalAction::ActivateUnit {
+        unit_instance_id: UnitInstanceId::from(OWNED_HERO_INST),
+        ability_index: 1,
+    };
+    assert!(!can_cast(&mixed));
+    assert!(!legal(&mixed, &undo).contains(&activate_owned));
+
+    // 1st payment unlocks both; borrowing Hero (Red) consumes the credit.
+    apply(&mut mixed, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    assert_eq!(mixed.players[0].influence_points, HEROES_ASSAULT_INFLUENCE_COST);
+    assert!(can_cast(&mixed));
+    assert!(legal(&mixed, &undo).contains(&activate_owned));
+
+    apply(&mut mixed, &mut undo, cast_basic());
+    apply(&mut mixed, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(mixed.players[0].combat_accumulator.block, 5);
+    assert!(!mixed.combat.as_deref().unwrap().paid_heroes_assault_influence);
+    assert!(
+        !legal(&mixed, &undo).contains(&activate_owned),
+        "owned Hero must be re-blocked after borrowed Hero consumed the payment credit"
+    );
+
+    // 2nd payment unlocks the owned Hero.
+    assert!(legal(&mixed, &undo).contains(&LegalAction::PayHeroesAssaultInfluence));
+    apply(&mut mixed, &mut undo, LegalAction::PayHeroesAssaultInfluence);
+    assert_eq!(mixed.players[0].influence_points, 0);
+    apply(&mut mixed, &mut undo, activate_owned);
+    assert_eq!(mixed.players[0].combat_accumulator.block, 10);
+    assert_eq!(mixed.players[0].units[0].state, UnitState::Spent);
+    assert!(!mixed.combat.as_deref().unwrap().paid_heroes_assault_influence);
 }

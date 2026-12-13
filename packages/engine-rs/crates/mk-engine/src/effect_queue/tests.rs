@@ -6746,11 +6746,20 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         let action_cards = eligible_colored_hand_cards(
             &hand,
-            CARD_BOOK_OF_WISDOM,
+            Some(CARD_BOOK_OF_WISDOM),
+            None,
             ColoredHandCardScope::ActionCards,
         );
         assert_eq!(action_cards.len(), 1);
         assert_eq!(hand[action_cards[0].0].as_str(), CARD_MARCH);
+
+        let all_colored = eligible_colored_hand_cards(
+            &hand,
+            None,
+            Some(0),
+            ColoredHandCardScope::AllColored,
+        );
+        assert_eq!(all_colored, vec![(1, BasicManaColor::Red)]);
     }
 
     #[test]

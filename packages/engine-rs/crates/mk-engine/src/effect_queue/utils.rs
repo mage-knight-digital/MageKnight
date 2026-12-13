@@ -13,7 +13,8 @@ use crate::undo::UndoStack;
 
 pub(crate) use super::card_queries::{
     colored_card_offer_entries, eligible_action_hand_indices, eligible_colored_hand_cards,
-    eligible_hand_card_indices, hand_card_effect_choices, is_action_card, ColoredHandCardScope,
+    eligible_hand_card_indices, hand_card_effect_choices, hand_indices_matching_offer_spells,
+    is_action_card, ColoredHandCardScope,
 };
 
 use super::{
@@ -132,7 +133,7 @@ pub(crate) fn select_colored_hand_card(
     scope: ColoredHandCardScope,
     destination: HandCardDestination,
 ) -> Option<(CardId, BasicManaColor)> {
-    let (_, color) = eligible_colored_hand_cards(&player.hand, excluded_card_id, scope)
+    let (_, color) = eligible_colored_hand_cards(&player.hand, Some(excluded_card_id), None, scope)
         .into_iter()
         .find(|(index, _)| *index == hand_index)?;
     let card_id = player.hand.remove(hand_index);

@@ -5,7 +5,10 @@
 //! execution path as activating a recruited unit. The offered unit stays in the
 //! offer and is never spent. Exclusions: Magic Familiars (S8,
 //! `restricted_from_free_recruit`), Delphana Masters (S9), and anywhere units
-//! can't be used, such as a Dungeon/Tomb (S2).
+//! can't be used, such as a Dungeon/Tomb (S2). Heroes assault 2-Influence
+//! payment (`PayHeroesAssaultInfluence`) also applies to borrowed Heroes units
+//! via `validate_pay_heroes_assault_influence`, keeping unpaid offered Heroes
+//! blocked until paid and consuming the credit on activation.
 //!
 //! Deferred: the borrowed ability resolves when the spell does, rather than
 //! staying available for later in the turn (S1). Damage redirected onto the
@@ -14,17 +17,28 @@
 //! isn't offered and the self-wound has no lasting effect.
 
 use super::choice_resolution::ResolveChoiceError;
-use super::utils::{eligible_unit_offer_indices, resume_continuation};
+use super::magic_talent::is_offer_spell_mode_allowed;
+use super::tome_of_all_spells::is_tome_offer_spell_allowed;
+use super::utils::{
+    eligible_unit_offer_indices, hand_indices_matching_offer_spells, resume_continuation,
+    ColoredHandCardScope,
+};
 use super::ResolveResult;
-use crate::legal_actions::units::{unit_ability_usable_now, unit_combat_gate};
+use crate::card_payment;
+use crate::legal_actions::units::{
+    unit_ability_usable_now, unit_combat_base_gate, unit_combat_gate,
+};
 use crate::undo::UndoStack;
 use crate::unit_abilities::{execute_unit_ability, UnitAbilityActor};
-use mk_data::units::{UnitAbility, UnitDefinition, UNIT_DELPHANA_MASTERS};
+use mk_data::cards::{CardDefinition, PoweredBy, CARD_MAGIC_TALENT, CARD_TOME_OF_ALL_SPELLS};
+use mk_data::units::{
+    requires_assault_influence_payment, UnitAbility, UnitDefinition, UNIT_DELPHANA_MASTERS,
+};
 use mk_types::effect::CardEffect;
-use mk_types::enums::ManaColor;
+use mk_types::enums::{ManaColor, ALL_BASIC_MANA_COLORS};
 use mk_types::ids::{CardId, UnitId, UnitInstanceId};
 use mk_types::pending::{
-    ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice,
+    ActivePending, ChoiceResolution, ContinuationEntry, EffectMode, PendingChoice,
 };
 use mk_types::state::GameState;
 
@@ -34,12 +48,18 @@ use mk_types::state::GameState;
 const CALL_TO_ARMS_UNIT_INSTANCE_PREFIX: &str = "call_to_arms_unit";
 
 /// Whether `slot` of an offered unit can be borrowed right now.
+///
+/// When `require_heroes_paid` is `false`, the Heroes assault 2-Influence gate
+/// is omitted (while still enforcing [`unit_combat_base_gate`] and all
+/// phase/fortification/mana checks) so assault-payment validation can test
+/// whether an offered Heroes unit would become borrowable once paid.
 fn ability_is_borrowable(
     state: &GameState,
     player_idx: usize,
     unit: &UnitDefinition,
     slot: &mk_data::units::UnitAbilitySlot,
     can_afford: &dyn Fn(ManaColor) -> bool,
+    require_heroes_paid: bool,
 ) -> bool {
     if let UnitAbility::SelectCombatEnemy(template) = slot.ability {
         if template.damage_redirect_from_unit {
@@ -47,7 +67,12 @@ fn ability_is_borrowable(
         }
     }
     if let Some(combat) = state.combat.as_deref() {
-        if unit_combat_gate(state, player_idx, combat, unit.id).is_err() {
+        let gate = if require_heroes_paid {
+            unit_combat_gate(state, player_idx, combat, unit.id)
+        } else {
+            unit_combat_base_gate(state, player_idx, combat)
+        };
+        if gate.is_err() {
             return false;
         }
     }
@@ -55,32 +80,200 @@ fn ability_is_borrowable(
 }
 
 /// Ability slots of `unit` that can be borrowed right now.
-fn borrowable_ability_indices(
-    state: &GameState,
+fn borrowable_ability_indices<'a>(
+    state: &'a GameState,
     player_idx: usize,
-    unit: &UnitDefinition,
-    can_afford: &dyn Fn(ManaColor) -> bool,
-) -> Vec<usize> {
-    if unit.restricted_from_free_recruit || unit.id == UNIT_DELPHANA_MASTERS {
-        return Vec::new();
-    }
+    unit: &'a UnitDefinition,
+    can_afford: &'a dyn Fn(ManaColor) -> bool,
+    require_heroes_paid: bool,
+) -> impl Iterator<Item = usize> + 'a {
+    let unit_eligible = !unit.restricted_from_free_recruit && unit.id != UNIT_DELPHANA_MASTERS;
     unit.abilities
         .iter()
         .enumerate()
-        .filter(|(_, slot)| ability_is_borrowable(state, player_idx, unit, slot, can_afford))
+        .filter(move |(_, slot)| {
+            unit_eligible
+                && ability_is_borrowable(
+                    state,
+                    player_idx,
+                    unit,
+                    slot,
+                    can_afford,
+                    require_heroes_paid,
+                )
+        })
         .map(|(index, _)| index)
-        .collect()
 }
 
-/// Offered units with at least one ability that can be borrowed right now.
+#[derive(Clone, Copy)]
+enum CallToArmsUnitFilter {
+    /// Normal Call to Arms resolution: any borrowable offered unit, enforcing the
+    /// Heroes assault payment gate.
+    AllBorrowable,
+    /// Pre-payment check: only offered Heroes units, omitting the assault payment
+    /// gate while still enforcing `unit_combat_base_gate` and phase/mana rules.
+    OfferedHeroesIgnoringPayment,
+}
+
+/// Offered units with at least one borrowable ability under `filter`.
 fn call_to_arms_unit_indices(
     state: &GameState,
     player_idx: usize,
     can_afford: &dyn Fn(ManaColor) -> bool,
+    filter: CallToArmsUnitFilter,
 ) -> Vec<usize> {
+    let (heroes_only, require_heroes_paid) = match filter {
+        CallToArmsUnitFilter::AllBorrowable => (false, true),
+        CallToArmsUnitFilter::OfferedHeroesIgnoringPayment => (true, false),
+    };
     eligible_unit_offer_indices(&state.offers.units, |unit| {
-        !borrowable_ability_indices(state, player_idx, unit, can_afford).is_empty()
+        (!heroes_only || requires_assault_influence_payment(unit.id))
+            && borrowable_ability_indices(
+                state,
+                player_idx,
+                unit,
+                can_afford,
+                require_heroes_paid,
+            )
+            .next()
+            .is_some()
     })
+}
+
+fn can_pay_and_borrow_heroes(
+    state: &GameState,
+    player_idx: usize,
+    card_def: &CardDefinition,
+    mode: EffectMode,
+) -> bool {
+    let filter = CallToArmsUnitFilter::OfferedHeroesIgnoringPayment;
+    let can_afford_for_cost = |cost: card_payment::CardManaCost| match cost {
+        card_payment::CardManaCost::Free => !call_to_arms_unit_indices(
+            state,
+            player_idx,
+            &can_afford_now(state, player_idx),
+            filter,
+        )
+        .is_empty(),
+        cost => card_payment::payments(state, player_idx, card_def.card_type, cost).any(
+            |payment| {
+                !call_to_arms_unit_indices(
+                    state,
+                    player_idx,
+                    &|color| {
+                        super::conditions::can_afford_mana_cost_after_payment(
+                            state, player_idx, color, &payment,
+                        )
+                    },
+                    filter,
+                )
+                .is_empty()
+            },
+        ),
+    };
+    if mode == EffectMode::Powered && card_def.powered_by == PoweredBy::AnyBasic {
+        ALL_BASIC_MANA_COLORS.into_iter().any(|color| {
+            card_payment::cost(card_def, mode, Some(color)).is_some_and(can_afford_for_cost)
+        })
+    } else {
+        card_payment::cost(card_def, mode, None).is_some_and(can_afford_for_cost)
+    }
+}
+
+/// Whether `player_idx` can currently cast `CallToArms` (directly from hand,
+/// via `MagicTalent` basic, or via `TomeOfAllSpells` basic) to borrow an
+/// offered Heroes unit once `paid_heroes_assault_influence` is set.
+pub(crate) fn can_borrow_heroes_after_assault_payment(
+    state: &GameState,
+    player_idx: usize,
+) -> bool {
+    let Some(combat) = state.combat.as_deref() else {
+        return false;
+    };
+    if unit_combat_base_gate(state, player_idx, combat).is_err() {
+        return false;
+    }
+    if call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford_now(state, player_idx),
+        CallToArmsUnitFilter::OfferedHeroesIgnoringPayment,
+    )
+    .is_empty()
+    {
+        return false;
+    }
+
+    let hand = &state.players[player_idx].hand;
+
+    // 1. Direct Call to Arms cast from hand (basic or powered).
+    let has_direct_cast = hand.iter().any(|card_id| {
+        let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) else {
+            return false;
+        };
+        [EffectMode::Basic, EffectMode::Powered].into_iter().any(|mode| {
+            matches!(card_payment::card_mode_effect(&card_def, mode), CardEffect::CallToArms)
+                && can_pay_and_borrow_heroes(state, player_idx, &card_def, mode)
+        })
+    });
+    if has_direct_cast {
+        return true;
+    }
+
+    // 2. Magic Talent basic from hand: reuse shared hand/offer-spell matching and
+    // Magic Talent's mode-eligibility rules, checking post-cast Heroes borrowability
+    // without requiring prior assault payment.
+    let has_magic_talent_cast = hand
+        .iter()
+        .enumerate()
+        .filter(|(_, card_id)| card_id.as_str() == CARD_MAGIC_TALENT)
+        .any(|(mt_idx, _)| {
+            !hand_indices_matching_offer_spells(
+                state,
+                player_idx,
+                ColoredHandCardScope::AllColored,
+                None,
+                Some(mt_idx),
+                |_, spell_def| {
+                    [EffectMode::Basic, EffectMode::Powered].into_iter().any(|mode| {
+                        is_offer_spell_mode_allowed(state, player_idx, spell_def, mode)
+                            && matches!(
+                                card_payment::card_mode_effect(spell_def, mode),
+                                CardEffect::CallToArms
+                            )
+                            && can_pay_and_borrow_heroes(state, player_idx, spell_def, mode)
+                    })
+                },
+            )
+            .is_empty()
+        });
+    if has_magic_talent_cast {
+        return true;
+    }
+
+    // 3. Tome of All Spells basic from hand: reuse shared hand/offer-spell matching
+    // and Tome's offer-allowance rules (spell casts for free; current-mana Heroes
+    // borrowability was already verified above).
+    hand.iter()
+        .enumerate()
+        .filter(|(_, card_id)| card_id.as_str() == CARD_TOME_OF_ALL_SPELLS)
+        .any(|(tome_idx, _)| {
+            !hand_indices_matching_offer_spells(
+                state,
+                player_idx,
+                ColoredHandCardScope::ActionCards,
+                Some(CARD_TOME_OF_ALL_SPELLS),
+                Some(tome_idx),
+                |spell_id, spell_def| {
+                    is_tome_offer_spell_allowed(state, player_idx, EffectMode::Basic, spell_id)
+                        && matches!(
+                            card_payment::card_mode_effect(spell_def, EffectMode::Basic),
+                            CardEffect::CallToArms
+                        )
+                },
+            )
+            .is_empty()
+        })
 }
 
 fn can_afford_now(state: &GameState, player_idx: usize) -> impl Fn(ManaColor) -> bool + '_ {
@@ -89,8 +282,12 @@ fn can_afford_now(state: &GameState, player_idx: usize) -> impl Fn(ManaColor) ->
 
 /// Call to Arms basic: choose an offered unit to borrow an ability from.
 pub(super) fn apply_call_to_arms(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    let eligible_indices =
-        call_to_arms_unit_indices(state, player_idx, &can_afford_now(state, player_idx));
+    let eligible_indices = call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford_now(state, player_idx),
+        CallToArmsUnitFilter::AllBorrowable,
+    );
     if eligible_indices.is_empty() {
         return ResolveResult::Skipped;
     }
@@ -122,8 +319,14 @@ pub(super) fn resolve_choice(
                 .cloned()
                 .ok_or(ResolveChoiceError::InvalidChoiceIndex)?;
             let unit = offered_unit(&unit_id)?;
-            let ability_indices =
-                borrowable_ability_indices(state, player_idx, unit, &can_afford_now(state, player_idx));
+            let ability_indices: Vec<usize> = borrowable_ability_indices(
+                state,
+                player_idx,
+                unit,
+                &can_afford_now(state, player_idx),
+                true,
+            )
+            .collect();
             match ability_indices.as_slice() {
                 [] => Err(ResolveChoiceError::InternalError(format!(
                     "Call to Arms: offered unit '{}' has no borrowable ability",
@@ -230,7 +433,13 @@ fn use_borrowed_ability(
 }
 
 pub(super) fn is_resolvable(state: &GameState, player_idx: usize) -> bool {
-    !call_to_arms_unit_indices(state, player_idx, &can_afford_now(state, player_idx)).is_empty()
+    !call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford_now(state, player_idx),
+        CallToArmsUnitFilter::AllBorrowable,
+    )
+    .is_empty()
 }
 
 /// Whether an offered unit still has a usable ability after paying `payment`
@@ -243,7 +452,13 @@ pub(super) fn is_resolvable_after_payment(
     let can_afford = |color| {
         super::conditions::can_afford_mana_cost_after_payment(state, player_idx, color, payment)
     };
-    !call_to_arms_unit_indices(state, player_idx, &can_afford).is_empty()
+    !call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford,
+        CallToArmsUnitFilter::AllBorrowable,
+    )
+    .is_empty()
 }
 
 /// Label for one borrowable ability, e.g. "Block 4 Fire (Red mana)".

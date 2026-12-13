@@ -1539,7 +1539,11 @@ pub(crate) fn validate_pay_heroes_assault_influence(
                 })
             })
     });
-    if !has_activatable_heroes {
+    if !has_activatable_heroes
+        && !crate::effect_queue::call_to_arms::can_borrow_heroes_after_assault_payment(
+            state, player_idx,
+        )
+    {
         return Err("PayHeroesAssaultInfluence: no eligible Heroes unit can activate in this phase");
     }
 
