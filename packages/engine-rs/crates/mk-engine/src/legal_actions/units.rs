@@ -251,16 +251,13 @@ fn ability_is_playable_in_combat_with(
         .is_none_or(|color| can_afford(ManaColor::from(color)))
 }
 
-/// Combat-wide conditions for using any ability of `unit_id` in `combat`:
-/// the player must be active, units must be allowed (not in a Dungeon/Tomb),
-/// the phase must not be Assign Damage, and Heroes in an assault need their
-/// 2 Influence paid. Shared by enumeration, `apply_activate_unit` and
-/// Call to Arms so a new restriction applies to all of them.
-pub(crate) fn unit_combat_gate(
+/// Combat-wide conditions for activating any unit in `combat`, independent of
+/// Heroes assault payment: the player must be active, units must be allowed
+/// (not in a Dungeon/Tomb), and the phase must not be Assign Damage.
+pub(crate) fn unit_combat_base_gate(
     state: &GameState,
     player_idx: usize,
     combat: &CombatState,
-    unit_id: &str,
 ) -> Result<(), &'static str> {
     if !super::is_active_player(state, player_idx) {
         return Err("not active player in combat");
@@ -271,6 +268,20 @@ pub(crate) fn unit_combat_gate(
     if combat.phase == CombatPhase::AssignDamage {
         return Err("cannot activate unit during AssignDamage phase");
     }
+    Ok(())
+}
+
+/// Combat-wide conditions for using any ability of `unit_id` in `combat`:
+/// [`unit_combat_base_gate`] plus the Heroes 2-Influence assault payment check.
+/// Shared by enumeration, `apply_activate_unit`, and Call to Arms so a new
+/// restriction applies to all of them.
+pub(crate) fn unit_combat_gate(
+    state: &GameState,
+    player_idx: usize,
+    combat: &CombatState,
+    unit_id: &str,
+) -> Result<(), &'static str> {
+    unit_combat_base_gate(state, player_idx, combat)?;
     if crate::combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id)
         && !combat.paid_heroes_assault_influence
     {

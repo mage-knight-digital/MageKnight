@@ -40,7 +40,7 @@ use mk_types::state::{GameState, PlayerFlags};
 
 /// Return the basic mana color of any colored card (Basic Action, Advanced Action,
 /// or Spell). Returns `None` for colorless Artifacts, Wounds, and unknown IDs.
-fn colored_hand_card_color(card_id: &CardId) -> Option<BasicManaColor> {
+pub(super) fn colored_hand_card_color(card_id: &CardId) -> Option<BasicManaColor> {
     mk_data::cards::get_card(card_id.as_str()).and_then(|def| def.color.to_basic_mana_color())
 }
 
