@@ -24,7 +24,13 @@ import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import type { ClientSourceDie } from "../src/rust/generated/ClientSourceDie";
 import { getSkillDescription } from "../src/rust/generated/skillDescriptions";
-import type { ClientPendingInfo, ClientPlayer, LegalAction } from "../src/rust/types";
+import {
+  PENDING_KIND_TERRAIN_COST_REDUCTION,
+  PENDING_PHASE_TERRAIN_COST_REDUCTION,
+  type ClientPendingInfo,
+  type ClientPlayer,
+  type LegalAction,
+} from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
@@ -216,7 +222,9 @@ describe("questions a place asks", () => {
   it("a cheaper terrain is chosen by name and can be taken back", () => {
     const cheaper = (terrain: string) => ({ ResolveTerrainCostReduction: { terrain } }) as LegalAction;
     const table = ask(<TerrainCostReductionOverlay />, [cheaper("hills"), cheaper("swamp"), UNDO], {
-      pending: pendingOf("terrain_cost_reduction"),
+      pending: pendingOf(PENDING_KIND_TERRAIN_COST_REDUCTION, {
+        phase: PENDING_PHASE_TERRAIN_COST_REDUCTION,
+      }),
     });
     try {
       table.press("Swamp");

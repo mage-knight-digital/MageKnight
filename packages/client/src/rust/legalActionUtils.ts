@@ -12,11 +12,15 @@ import {
   RECRUIT_SITE_VILLAGE,
   formatEntityName,
   getUnit,
+  type HexCoord,
+  type Terrain,
   type UnitState,
 } from "@mage-knight/shared";
 import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESOLVE_HEX_COST_REDUCTION,
+  ACTION_RESOLVE_TERRAIN_COST_REDUCTION,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_SUBSET_CONFIRM,
   ACTION_UNDO,
@@ -375,6 +379,50 @@ export function extractChallengeTargets(actions: LegalAction[]): ChallengeOption
       hex: data["hex"] as { q: number; r: number },
       action,
     });
+  }
+  return result;
+}
+
+// =============================================================================
+// Terrain / hex cost reduction targets (Druidic Paths)
+// =============================================================================
+
+export interface HexCostReductionOption {
+  readonly coordinate: HexCoord;
+  readonly action: LegalAction;
+}
+
+export function extractHexCostReductionTargets(
+  actions: readonly LegalAction[],
+): HexCostReductionOption[] {
+  const result: HexCostReductionOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && ACTION_RESOLVE_HEX_COST_REDUCTION in action) {
+      result.push({
+        coordinate: action.ResolveHexCostReduction.coordinate,
+        action,
+      });
+    }
+  }
+  return result;
+}
+
+export interface TerrainCostReductionOption {
+  readonly terrain: Terrain;
+  readonly action: LegalAction;
+}
+
+export function extractTerrainCostReductionOptions(
+  actions: readonly LegalAction[],
+): TerrainCostReductionOption[] {
+  const result: TerrainCostReductionOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && ACTION_RESOLVE_TERRAIN_COST_REDUCTION in action) {
+      result.push({
+        terrain: action.ResolveTerrainCostReduction.terrain,
+        action,
+      });
+    }
   }
   return result;
 }
@@ -1219,12 +1267,12 @@ export function pickNextHealingAction(
 // =============================================================================
 
 /** Check if any action of the given type exists in the list. */
-export function hasAction(actions: LegalAction[], type: string): boolean {
+export function hasAction(actions: readonly LegalAction[], type: string): boolean {
   return actions.some(a => actionType(a) === type);
 }
 
 /** Find the first action of the given type. */
-export function findAction(actions: LegalAction[], type: string): LegalAction | undefined {
+export function findAction(actions: readonly LegalAction[], type: string): LegalAction | undefined {
   return actions.find(a => actionType(a) === type);
 }
 

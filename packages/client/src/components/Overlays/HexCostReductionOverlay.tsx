@@ -3,41 +3,84 @@
  * itself lights the spaces up and takes the click.
  */
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
+import { useOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
-import { findAction } from "../../rust/legalActionUtils";
-import { ACTION_UNDO, isAction } from "../../rust/types";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
+import {
+  extractHexCostReductionTargets,
+  findAction,
+} from "../../rust/legalActionUtils";
+import {
+  ACTION_UNDO,
+  PENDING_KIND_TERRAIN_COST_REDUCTION,
+  PENDING_PHASE_HEX_COST_REDUCTION,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../rust/types";
+import { isEditableHotkeyTarget } from "../../utils/hotkeys";
 import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import "./HexCostReductionOverlay.css";
 
-const ACTION_RESOLVE_HEX_COST_REDUCTION = "ResolveHexCostReduction";
+export interface HexCostReductionViewModel {
+  readonly isActive: boolean;
+  readonly undoAction?: LegalAction;
+}
+
+export function buildHexCostReductionModel(
+  player: ClientPlayer | null,
+  legalActions: readonly LegalAction[],
+): HexCostReductionViewModel {
+  const pending = player?.pending;
+  const isHexPhase =
+    pending?.kind === PENDING_KIND_TERRAIN_COST_REDUCTION &&
+    pending.phase === PENDING_PHASE_HEX_COST_REDUCTION;
+  const isActive = isHexPhase && extractHexCostReductionTargets(legalActions).length > 0;
+
+  return {
+    isActive,
+    undoAction: isActive ? findAction(legalActions, ACTION_UNDO) : undefined,
+  };
+}
 
 export function HexCostReductionOverlay() {
-  const { sendAction, legalActions } = useGame();
-  const isActive = legalActions.some((action) => isAction(action, ACTION_RESOLVE_HEX_COST_REDUCTION));
-  const undoAction = findAction(legalActions, ACTION_UNDO);
+  const { sendAction, legalActions, epoch } = useGame();
+  const player = useMyPlayer();
+  const { isOverlayActive } = useOverlay();
+
+  const { isActive, undoAction } = useMemo(
+    () => buildHexCostReductionModel(player, legalActions),
+    [player, legalActions],
+  );
 
   const handleUndo = useCallback(() => {
-    if (undoAction) sendAction(undoAction);
-  }, [sendAction, undoAction]);
+    if (undoAction) sendAction(undoAction, epoch);
+  }, [sendAction, undoAction, epoch]);
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || !undoAction || isOverlayActive) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") handleUndo();
+      if (event.key === "Escape" && !isEditableHotkeyTarget(event.target)) {
+        handleUndo();
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, handleUndo]);
+  }, [isActive, undoAction, isOverlayActive, handleUndo]);
 
   if (!isActive) return null;
 
   return (
-    <div className="map-prompt" role="status">
+    <div className="map-prompt" role="status" data-testid="hex-cost-reduction-overlay">
       <h2 className="map-prompt__title">Pick a space on the map</h2>
       <p className="map-prompt__note">Moving into it costs less this turn.</p>
       {undoAction && (
-        <button type="button" className="map-prompt__undo" onClick={handleUndo}>
+        <button
+          type="button"
+          className="map-prompt__undo"
+          onClick={handleUndo}
+          data-testid="hex-cost-reduction-undo-btn"
+        >
           <TableGlyph name={TABLE_GLYPH_UNDO} />
           Undo
         </button>

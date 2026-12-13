@@ -32,7 +32,7 @@ export interface MoveHighlight {
 /**
  * Colors for movement highlights
  */
-const HIGHLIGHT_COLORS: Record<string, number> = {
+const HIGHLIGHT_COLORS: Record<MoveHighlightType | "hover", number> = {
   adjacent: 0x00ff00,    // Green - safe move
   reachable: 0x00ff00,   // Green - safe multi-hop
   terminal: 0xffa500,    // Orange - triggers combat
@@ -120,10 +120,19 @@ export function renderHexOverlays(
     let fillColor = 0x000000;
     let fillAlpha = 0.01;
     let strokeColor = 0x666666;
+    let strokeWidth = 1;
     let strokeAlpha = 0.3;
 
-    if (highlight.type !== "none") {
-      fillColor = HIGHLIGHT_COLORS[highlight.type] ?? 0x00ff00;
+    if (highlight.type === "cost_reduction") {
+      // Per-hex fill and border so individually selectable targets stand out
+      // without merging around excluded interior hexes (e.g. player hex, lakes).
+      fillColor = HIGHLIGHT_COLORS.cost_reduction;
+      fillAlpha = isHovered ? 0.32 : 0.18;
+      strokeColor = HIGHLIGHT_COLORS.cost_reduction;
+      strokeWidth = isHovered ? 3 : 2;
+      strokeAlpha = isHovered ? 0.95 : 0.75;
+    } else if (highlight.type !== "none") {
+      fillColor = HIGHLIGHT_COLORS[highlight.type];
       // Subtle fill - boundary outline handles the main visual
       fillAlpha = isHovered ? 0.15 : 0.05;
       // No per-hex stroke - boundary outline handles this
@@ -131,11 +140,11 @@ export function renderHexOverlays(
       strokeAlpha = 0;
     } else if (isHovered) {
       fillAlpha = 0.1;
-      strokeColor = HIGHLIGHT_COLORS["hover"] ?? 0xffffff;
+      strokeColor = HIGHLIGHT_COLORS.hover;
       strokeAlpha = 0.5;
     }
 
-    drawHexPolygon(graphics, { x, y }, HEX_SIZE, fillColor, fillAlpha, strokeColor, 1, strokeAlpha);
+    drawHexPolygon(graphics, { x, y }, HEX_SIZE, fillColor, fillAlpha, strokeColor, strokeWidth, strokeAlpha);
 
     // Make interactive
     graphics.eventMode = "static";

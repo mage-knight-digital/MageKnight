@@ -6,7 +6,7 @@
  */
 
 import { useMemo } from "react";
-import type { HexCoord, MoveTarget, ReachableHex } from "@mage-knight/shared";
+import { hexKey, type HexCoord, type MoveTarget, type ReachableHex } from "@mage-knight/shared";
 import type { ExploreTarget } from "../pixi/rendering";
 import { findPath } from "../pixi/pathfinding";
 import type { ClientGameState, LegalAction } from "../../../rust/types";
@@ -14,6 +14,7 @@ import {
   extractMoveTargets,
   extractExploreTargets,
   extractChallengeTargets,
+  extractHexCostReductionTargets,
 } from "../../../rust/legalActionUtils";
 
 interface UseGameBoardSelectorsParams {
@@ -37,6 +38,8 @@ interface UseGameBoardSelectorsReturn {
   rustExploreActions: Map<string, LegalAction>;
   /** Maps hex key "q,r" to the LegalAction for that challenge. */
   rustChallengeActions: Map<string, LegalAction>;
+  /** Maps hex key "q,r" to the LegalAction for that hex cost reduction. */
+  rustHexCostReductionActions: Map<string, LegalAction>;
 }
 
 export function useGameBoardSelectors({
@@ -61,6 +64,11 @@ export function useGameBoardSelectors({
     [legalActions]
   );
 
+  const hexCostReductionOptions = useMemo(
+    () => extractHexCostReductionTargets(legalActions),
+    [legalActions]
+  );
+
   // Memoized valid move targets
   const validMoveTargets = useMemo<readonly MoveTarget[]>(() => {
     return moveOptions.map(opt => ({
@@ -79,10 +87,10 @@ export function useGameBoardSelectors({
     return challengeOptions.map(opt => opt.hex);
   }, [challengeOptions]);
 
-  // TODO: Phase 2 — derive from legalActions when Rust provides hex cost reduction actions
+  // Hex cost reduction targets
   const hexCostReductionTargets = useMemo<readonly HexCoord[]>(() => {
-    return [];
-  }, []);
+    return hexCostReductionOptions.map(opt => opt.coordinate);
+  }, [hexCostReductionOptions]);
 
   const exploreTargets = useMemo<ExploreTarget[]>(() => {
     return exploreOptions.map(opt => ({
@@ -114,6 +122,14 @@ export function useGameBoardSelectors({
     }
     return map;
   }, [challengeOptions]);
+
+  const rustHexCostReductionActions = useMemo(() => {
+    const map = new Map<string, LegalAction>();
+    for (const opt of hexCostReductionOptions) {
+      map.set(hexKey(opt.coordinate), opt.action);
+    }
+    return map;
+  }, [hexCostReductionOptions]);
 
   // Path preview computation
   const pathPreview = useMemo<HexCoord[]>(() => {
@@ -155,5 +171,6 @@ export function useGameBoardSelectors({
     rustMoveActions,
     rustExploreActions,
     rustChallengeActions,
+    rustHexCostReductionActions,
   };
 }
