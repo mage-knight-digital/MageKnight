@@ -458,42 +458,88 @@ fn calculate_module_results(
     per_player
 }
 
-/// Shared competitive title award helper: awards `title_bonus` to a unique
-/// non-zero top scorer or `title_tied_bonus` to tied non-zero top scorers.
-fn resolve_competitive_module_title(
-    base_points: &[i32],
-    player_idx: usize,
-    title_name: &str,
-    title_bonus_val: i32,
-    title_tied_bonus_val: i32,
-    breakdown: &mut Vec<ModuleScoreBreakdown>,
-) -> Option<ModuleTitle> {
+struct CompetitiveTitleSpec<'a> {
+    name: &'a str,
+    bonus: i32,
+    tied_bonus: i32,
+}
+
+/// Shared scoring assembly for competitive counted modules (`CityConquest`, `Mine`):
+/// computes per-player base points, emits non-zero category rows, awards the
+/// competitive title (single winner or non-zero tie), applies empty fallback, and
+/// constructs each player's `ModuleScoreResult`.
+fn score_competitive_counted_module(
+    module_type: ScoringModuleType,
+    categories: [(&str, &[u32], i32); 2],
+    empty_fallback: &str,
+    title_spec: CompetitiveTitleSpec<'_>,
+) -> Vec<ModuleScoreResult> {
+    let player_count = categories[0].1.len();
+    let base_points: Vec<i32> = (0..player_count)
+        .map(|i| {
+            categories
+                .iter()
+                .map(|(_, counts, pts)| counts[i] as i32 * pts)
+                .sum()
+        })
+        .collect();
     let max_base = base_points.iter().copied().max().unwrap_or(0);
-    if max_base <= 0 || base_points[player_idx] != max_base {
-        return None;
-    }
     let max_count = base_points.iter().filter(|&&pts| pts == max_base).count();
-    let title_is_tied = max_count > 1;
-    let bonus = if title_is_tied {
-        title_tied_bonus_val
-    } else {
-        title_bonus_val
-    };
-    let description = if title_is_tied {
-        format!("{title_name} (tied)")
-    } else {
-        title_name.to_string()
-    };
-    breakdown.push(ModuleScoreBreakdown {
-        description,
-        points: bonus,
-        quantity: None,
-    });
-    Some(ModuleTitle {
-        name: title_name.to_string(),
-        bonus,
-        is_tied: title_is_tied,
-    })
+
+    (0..player_count)
+        .map(|i| {
+            let mut breakdown = Vec::new();
+            for &(label, counts, pts) in &categories {
+                if counts[i] > 0 {
+                    breakdown.push(ModuleScoreBreakdown {
+                        description: label.to_string(),
+                        points: counts[i] as i32 * pts,
+                        quantity: Some(counts[i]),
+                    });
+                }
+            }
+
+            let title = (max_base > 0 && base_points[i] == max_base).then(|| {
+                let is_tied = max_count > 1;
+                let bonus = if is_tied {
+                    title_spec.tied_bonus
+                } else {
+                    title_spec.bonus
+                };
+                let description = if is_tied {
+                    format!("{} (tied)", title_spec.name)
+                } else {
+                    title_spec.name.to_string()
+                };
+                breakdown.push(ModuleScoreBreakdown {
+                    description,
+                    points: bonus,
+                    quantity: None,
+                });
+                ModuleTitle {
+                    name: title_spec.name.to_string(),
+                    bonus,
+                    is_tied,
+                }
+            });
+
+            if breakdown.is_empty() {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: empty_fallback.to_string(),
+                    points: 0,
+                    quantity: Some(0),
+                });
+            }
+
+            let points = base_points[i] + title.as_ref().map_or(0, |t| t.bonus);
+            ModuleScoreResult {
+                module_type,
+                points,
+                breakdown,
+                title,
+            }
+        })
+        .collect()
 }
 
 /// City conquest scoring: +leader_points per led city, +participant_points per
@@ -524,57 +570,23 @@ fn score_city_conquest(
         }
     }
 
-    let base_points: Vec<i32> = (0..player_count)
-        .map(|i| {
-            cities_led[i] as i32 * config.leader_points
-                + cities_participated[i] as i32 * config.participant_points
-        })
-        .collect();
-
-    (0..player_count)
-        .map(|i| {
-            let mut breakdown = Vec::new();
-            if cities_led[i] > 0 {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "City leader".to_string(),
-                    points: cities_led[i] as i32 * config.leader_points,
-                    quantity: Some(cities_led[i]),
-                });
-            }
-            if cities_participated[i] > 0 {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "City participant".to_string(),
-                    points: cities_participated[i] as i32 * config.participant_points,
-                    quantity: Some(cities_participated[i]),
-                });
-            }
-
-            let title = resolve_competitive_module_title(
-                &base_points,
-                i,
-                &config.title_name,
-                config.title_bonus,
-                config.title_tied_bonus,
-                &mut breakdown,
-            );
-
-            if breakdown.is_empty() {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "No cities conquered".to_string(),
-                    points: 0,
-                    quantity: Some(0),
-                });
-            }
-
-            let points = base_points[i] + title.as_ref().map_or(0, |t| t.bonus);
-            ModuleScoreResult {
-                module_type: ScoringModuleType::CityConquest,
-                points,
-                breakdown,
-                title,
-            }
-        })
-        .collect()
+    score_competitive_counted_module(
+        ScoringModuleType::CityConquest,
+        [
+            ("City leader", &cities_led, config.leader_points),
+            (
+                "City participant",
+                &cities_participated,
+                config.participant_points,
+            ),
+        ],
+        "No cities conquered",
+        CompetitiveTitleSpec {
+            name: &config.title_name,
+            bonus: config.title_bonus,
+            tied_bonus: config.title_tied_bonus,
+        },
+    )
 }
 
 /// Mine liberation scoring: +countryside_points per liberated countryside mine,
@@ -603,57 +615,23 @@ fn score_mine(state: &GameState, config: &MineModuleConfig) -> Vec<ModuleScoreRe
         }
     }
 
-    let base_points: Vec<i32> = (0..player_count)
-        .map(|i| {
-            countryside_mines[i] as i32 * config.countryside_points
-                + core_mines[i] as i32 * config.core_points
-        })
-        .collect();
-
-    (0..player_count)
-        .map(|i| {
-            let mut breakdown = Vec::new();
-            if countryside_mines[i] > 0 {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "Countryside mines".to_string(),
-                    points: countryside_mines[i] as i32 * config.countryside_points,
-                    quantity: Some(countryside_mines[i]),
-                });
-            }
-            if core_mines[i] > 0 {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "Core mines".to_string(),
-                    points: core_mines[i] as i32 * config.core_points,
-                    quantity: Some(core_mines[i]),
-                });
-            }
-
-            let title = resolve_competitive_module_title(
-                &base_points,
-                i,
-                &config.title_name,
-                config.title_bonus,
-                config.title_tied_bonus,
-                &mut breakdown,
-            );
-
-            if breakdown.is_empty() {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "No mines liberated".to_string(),
-                    points: 0,
-                    quantity: Some(0),
-                });
-            }
-
-            let points = base_points[i] + title.as_ref().map_or(0, |t| t.bonus);
-            ModuleScoreResult {
-                module_type: ScoringModuleType::Mine,
-                points,
-                breakdown,
-                title,
-            }
-        })
-        .collect()
+    score_competitive_counted_module(
+        ScoringModuleType::Mine,
+        [
+            (
+                "Countryside mines",
+                &countryside_mines,
+                config.countryside_points,
+            ),
+            ("Core mines", &core_mines, config.core_points),
+        ],
+        "No mines liberated",
+        CompetitiveTitleSpec {
+            name: &config.title_name,
+            bonus: config.title_bonus,
+            tied_bonus: config.title_tied_bonus,
+        },
+    )
 }
 
 /// Progress `(completed, total)` and whether every player participated, for a

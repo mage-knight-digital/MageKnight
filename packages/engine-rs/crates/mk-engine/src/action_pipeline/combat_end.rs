@@ -49,15 +49,16 @@ fn remove_and_discard_hex_tokens(
     removed_tokens
 }
 
-/// Number of turn ends (counting the current conquering turn) before the game
-/// ends once all cities are conquered.
+/// Number of turn ends (counting the current triggering turn) before the game
+/// ends once a scenario's final-round objective is met (e.g., all cities
+/// conquered, or all tiles revealed and all mines liberated).
 ///
-/// Rulebook ("Full Conquest" / "Solo Conquest"): when all cities are conquered,
-/// every player — including the player who conquered the last city — takes one
-/// last turn (the Dummy player does not, and is skipped during final turns in
-/// `end_turn::advance_turn`). Counting the conquering turn itself plus one final
-/// turn per human player gives `players.len() + 1`.
-fn final_turns_after_all_cities_conquered(state: &GameState) -> u32 {
+/// Rulebook ("Full Conquest" / "Solo Conquest" / "Mine Liberation"): once the
+/// objective triggers, every player — including the triggering player — takes
+/// one last turn (the Dummy player does not, and is skipped during final turns
+/// in `end_turn::advance_turn`). Counting the triggering turn itself plus one
+/// final turn per human player gives `players.len() + 1`.
+fn final_turns_after_scenario_objective(state: &GameState) -> u32 {
     state.players.len() as u32 + 1
 }
 
@@ -292,7 +293,7 @@ fn check_city_conquered_scenario_end(state: &mut GameState) {
         .count() as u32;
     if conquered_city_count >= state.scenario_config.city_tile_count {
         state.scenario_end_triggered = true;
-        state.final_turns_remaining = Some(final_turns_after_all_cities_conquered(state));
+        state.final_turns_remaining = Some(final_turns_after_scenario_objective(state));
     }
 }
 
@@ -304,7 +305,7 @@ pub(crate) fn check_mines_liberation_scenario_end(state: &mut GameState) {
     }
     if crate::scoring::are_all_tiles_revealed_and_mines_liberated(state) {
         state.scenario_end_triggered = true;
-        state.final_turns_remaining = Some(final_turns_after_all_cities_conquered(state));
+        state.final_turns_remaining = Some(final_turns_after_scenario_objective(state));
     }
 }
 
