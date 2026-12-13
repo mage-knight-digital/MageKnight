@@ -16,9 +16,9 @@
 use super::choice_resolution::ResolveChoiceError;
 use super::utils::{eligible_unit_offer_indices, resume_continuation};
 use super::ResolveResult;
-use crate::action_pipeline::{execute_unit_ability, UnitAbilityActor};
 use crate::legal_actions::units::{unit_ability_usable_now, unit_combat_gate};
 use crate::undo::UndoStack;
+use crate::unit_abilities::{execute_unit_ability, UnitAbilityActor};
 use mk_data::units::{UnitAbility, UnitDefinition, UNIT_DELPHANA_MASTERS};
 use mk_types::effect::CardEffect;
 use mk_types::enums::ManaColor;

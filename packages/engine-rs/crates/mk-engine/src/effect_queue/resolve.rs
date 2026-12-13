@@ -297,12 +297,26 @@ pub(super) fn resolve_one(
         }
 
         // === Terrain cost reduction (Druidic Paths) ===
-        CardEffect::Other { effect_type: EffectType::SelectHexForCostReduction } => {
-            apply_select_hex_for_cost_reduction(state, player_idx)
-        }
-        CardEffect::Other { effect_type: EffectType::SelectTerrainForCostReduction } => {
-            apply_select_terrain_for_cost_reduction(state, player_idx)
-        }
+        CardEffect::SelectHexForCostReduction {
+            reduction,
+            minimum_cost,
+        } => apply_select_hex_for_cost_reduction(
+            state,
+            player_idx,
+            *reduction,
+            *minimum_cost,
+            source_card_id,
+        ),
+        CardEffect::SelectTerrainForCostReduction {
+            reduction,
+            minimum_cost,
+        } => apply_select_terrain_for_cost_reduction(
+            state,
+            player_idx,
+            *reduction,
+            *minimum_cost,
+            source_card_id,
+        ),
 
         // === Unimplemented complex effects ===
         CardEffect::Other { .. } => ResolveResult::Skipped,

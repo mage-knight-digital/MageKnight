@@ -373,6 +373,22 @@ pub(super) fn apply_meditation_done_selecting(
 }
 
 
+pub(super) fn resolve_choice_to_apply(
+    res: Result<(), effect_queue::ResolveChoiceError>,
+) -> Result<ApplyResult, ApplyError> {
+    match res {
+        Ok(()) => Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        }),
+        Err(effect_queue::ResolveChoiceError::InternalError(msg)) => {
+            Err(ApplyError::InternalError(msg))
+        }
+        Err(other) => Err(ApplyError::InternalError(format!("{other:?}"))),
+    }
+}
+
 pub(super) fn apply_resolve_decompose(
     state: &mut GameState,
     player_idx: usize,

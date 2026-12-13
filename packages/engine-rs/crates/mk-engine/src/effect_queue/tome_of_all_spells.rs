@@ -1,8 +1,7 @@
 //! Tome of All Spells' artifact effect and saved selection workflow.
 //! Selected spells use the shared queue runtime so their choices can pause and resume.
 
-use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
-use crate::action_result::{ApplyError, ApplyResult};
+use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveChoiceError, ResolveResult};
 use crate::undo::UndoStack;
 use mk_data::cards::{CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS};
 use mk_types::ids::CardId;
@@ -51,14 +50,14 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
     player_idx: usize,
     selection_index: usize,
     undo_stack: &mut UndoStack,
-) -> Result<ApplyResult, ApplyError> {
+) -> Result<(), ResolveChoiceError> {
     use mk_types::pending::{ActivePending, TomeOfAllSpellsPhase};
 
     let pending = match state.players[player_idx].pending.active.take() {
         Some(ActivePending::TomeOfAllSpells(t)) => t,
         other => {
             state.players[player_idx].pending.active = other;
-            return Err(ApplyError::InternalError(
+            return Err(ResolveChoiceError::InternalError(
                 "ResolveTomeOfAllSpells: no active TomeOfAllSpells pending".to_string(),
             ));
         }
@@ -76,7 +75,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
             ) else {
                 state.players[player_idx].pending.active =
                     Some(ActivePending::TomeOfAllSpells(pending));
-                return Err(ApplyError::InternalError(
+                return Err(ResolveChoiceError::InternalError(
                     "ResolveTomeOfAllSpells: hand index is not an eligible card".to_string(),
                 ));
             };
@@ -97,11 +96,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
 
             if available_spells.is_empty() {
                 // No matching spells — resolve without offer phase
-                return Ok(ApplyResult {
-                    needs_reenumeration: true,
-                    game_ended: false,
-                    events: vec![],
-                });
+                return Ok(());
             }
 
             // Transition to SelectSpell phase
@@ -114,17 +109,13 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
                     available_spells,
                 },
             ));
-            Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: vec![],
-            })
+            Ok(())
         }
         TomeOfAllSpellsPhase::SelectSpell => {
             // Player selected a spell from the available list
             if selection_index >= pending.available_spells.len() {
                 state.players[player_idx].pending.active = Some(ActivePending::TomeOfAllSpells(pending));
-                return Err(ApplyError::InternalError(
+                return Err(ResolveChoiceError::InternalError(
                     "ResolveTomeOfAllSpells: spell selection_index out of range".to_string(),
                 ));
             }
@@ -149,11 +140,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
                 );
             }
 
-            Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: vec![],
-            })
+            Ok(())
         }
     }
 }

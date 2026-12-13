@@ -7,11 +7,15 @@ use mk_data::enemies::get_enemy;
 use mk_types::client_state::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
-use mk_types::pending::{ActivePending, SubsetSelectionKind, TomeOfAllSpellsPhase};
+use mk_types::pending::{
+    ActivePending, SubsetSelectionKind, TerrainCostReductionMode, TomeOfAllSpellsPhase,
+};
 use mk_types::state::*;
 
 pub const PENDING_PHASE_SELECT_CARD: &str = "select_card";
 pub const PENDING_PHASE_SELECT_SPELL: &str = "select_spell";
+pub const PENDING_PHASE_HEX_COST_REDUCTION: &str = "hex";
+pub const PENDING_PHASE_TERRAIN_COST_REDUCTION: &str = "terrain";
 
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
@@ -367,6 +371,13 @@ fn pending_phase(active: &ActivePending, is_self: bool) -> Option<String> {
             match tome.phase {
                 TomeOfAllSpellsPhase::SelectCard => PENDING_PHASE_SELECT_CARD,
                 TomeOfAllSpellsPhase::SelectSpell => PENDING_PHASE_SELECT_SPELL,
+            }
+            .to_string(),
+        ),
+        ActivePending::TerrainCostReduction(tcr) => Some(
+            match tcr.mode {
+                TerrainCostReductionMode::Hex => PENDING_PHASE_HEX_COST_REDUCTION,
+                TerrainCostReductionMode::Terrain => PENDING_PHASE_TERRAIN_COST_REDUCTION,
             }
             .to_string(),
         ),

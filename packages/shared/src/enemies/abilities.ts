@@ -78,6 +78,11 @@ export const ABILITY_FIRE_ATTACK = "fire_attack" as const;
  */
 export const ABILITY_ASSASSINATION = "assassination" as const;
 
+/**
+ * Ambush - enemy may provoke and attack from up to 2 spaces away
+ */
+export const ABILITY_AMBUSH = "ambush" as const;
+
 // -----------------------------------------------------------------------------
 // DEFENSIVE ABILITIES
 // -----------------------------------------------------------------------------
@@ -128,7 +133,8 @@ export type EnemyAbilityType =
   | typeof ABILITY_ELUSIVE
   | typeof ABILITY_ARCANE_IMMUNITY
   | typeof ABILITY_ASSASSINATION
-  | typeof ABILITY_DEFEND;
+  | typeof ABILITY_DEFEND
+  | typeof ABILITY_AMBUSH;
 
 // =============================================================================
 // ABILITY DESCRIPTIONS
@@ -202,6 +208,12 @@ export const ABILITY_DESCRIPTIONS: Record<EnemyAbilityType, AbilityDescription> 
     shortDesc: "spend Move to reduce",
     fullDesc: "In the Block phase, you may spend Move points; for each Move point spent, decrease one attack of a Cumbersome enemy by 1. The attack is reduced for both the Block phase and the Assign Damage phase (if not blocked). An attack reduced to 0 is considered successfully blocked. Note: You cannot use surplus Move points from the Move phase; you must play Move effects during combat.",
     icon: "cumbersome",
+  },
+  [ABILITY_AMBUSH]: {
+    name: "Ambush",
+    shortDesc: "attacks from up to 2 spaces away",
+    fullDesc: "Enemies that Ambush may attack your Hero from up to 2 spaces away. To provoke an enemy with Ambush, your Hero must move directly from a space within 2 spaces of the enemy to another space within 2 spaces of the same enemy, and the destination must either be adjacent to the enemy or have a revealed space between the enemy and your Hero without mountains, lakes, or oceans (and without crossing a wall in Lost Legion). Challenging a rampaging enemy with Ambush can still only be done from an adjacent space, and movement that does not provoke rampaging enemies also prevents Ambush.",
+    icon: "attack",
   },
   // ===========================================================================
   // DEFENSIVE ABILITIES

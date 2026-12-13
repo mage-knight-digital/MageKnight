@@ -3,11 +3,15 @@ use mk_data::cards::{
     CARD_AMULET_OF_THE_SUN, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_CHARM, CARD_CHILL,
     CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_DIPLOMACY,
     CARD_ENDLESS_GEM_POUCH, CARD_EXPOSE, CARD_GOLDYX_CRYSTAL_JOY, CARD_HORN_OF_WRATH,
-    CARD_IMPROVISATION, CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_SHIELD_BASH,
-    CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS, CARD_TRANQUILITY, CARD_TREMOR,
-    CARD_WHIRLWIND, CARD_WINGS_OF_WIND, CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
+    CARD_IMPROVISATION, CARD_MAGIC_TALENT, CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION,
+    CARD_SHIELD_BASH, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE,
+    CARD_TRANQUILITY, CARD_TREMOR, CARD_WHIRLWIND, CARD_WINGS_OF_WIND,
+    CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
 };
-use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_ICE_MAGES, ENEMY_PROWLERS, ENEMY_ZOMBIE_HORDE};
+use mk_data::enemies::{
+    ENEMY_BLOOD_DEMON, ENEMY_DIGGERS, ENEMY_EARTH_ELEMENTAL, ENEMY_GRIM_LEGIONNARIES,
+    ENEMY_ICE_MAGES, ENEMY_PROWLERS, ENEMY_SHADOW, ENEMY_ZOMBIE_HORDE,
+};
 
 // =========================================================================
 // Normal turn: cards
@@ -2688,4 +2692,442 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
     // 5. AssignDamage: no card actions enumerated.
     let assign_state = build_combat_state(ENEMY_PROWLERS, CombatPhase::AssignDamage);
     assert!(card_actions_only(&enumerate_legal_actions(&assign_state, 0).actions).is_empty());
+}
+
+// =============================================================================
+// Expose vs. fortified + arcane immune enemies (#833)
+// =============================================================================
+
+fn expose_playability(state: &GameState, player_idx: usize, undo: &UndoStack) -> (bool, bool) {
+    let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
+    let has_basic = legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_EXPOSE)
+    });
+    let has_powered = legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_EXPOSE)
+    });
+    (has_basic, has_powered)
+}
+
+#[test]
+fn expose_unplayable_when_all_enemies_fortified_and_arcane_immune() {
+    let (mut state, mut undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW]);
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut state, ManaColor::White);
+
+    let (has_basic, has_powered) = expose_playability(&state, 0, &undo);
+    assert!(
+        !has_basic,
+        "Expose basic must not be playable in RangedSiege when all enemies are fortified and arcane immune"
+    );
+    assert!(
+        !has_powered,
+        "Mass Expose powered must not be playable in RangedSiege when all enemies are fortified and arcane immune"
+    );
+
+    // Checked action pipeline must reject forged plays of both modes.
+    let epoch = state.action_epoch;
+    let forged_basic = LegalAction::PlayCardBasic {
+        hand_index: 0,
+        card_id: CardId::from(CARD_EXPOSE),
+    };
+    assert!(matches!(
+        crate::action_pipeline::apply_checked_action(&mut state, &mut undo, 0, &forged_basic, epoch),
+        Err(crate::action_pipeline::CheckedApplyError::ActionNotLegal)
+    ));
+    let forged_powered = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_EXPOSE),
+        mana_color: Some(BasicManaColor::White),
+    };
+    assert!(matches!(
+        crate::action_pipeline::apply_checked_action(&mut state, &mut undo, 0, &forged_powered, epoch),
+        Err(crate::action_pipeline::CheckedApplyError::ActionNotLegal)
+    ));
+}
+
+#[test]
+fn expose_playable_when_fortified_enemy_lacks_arcane_immunity() {
+    // Printed Fortified without ArcaneImmunity (Earth Elemental).
+    let (mut printed_state, printed_undo) =
+        setup_card_combat(CARD_EXPOSE, &[ENEMY_EARTH_ELEMENTAL]);
+    give_strong_spell_mana(&mut printed_state, ManaColor::White);
+    let (printed_basic, printed_powered) = expose_playability(&printed_state, 0, &printed_undo);
+    assert!(printed_basic, "Expose basic should strip printed Fortified");
+    assert!(printed_powered, "Mass Expose powered should strip printed Fortified");
+
+    // Site-level Single fortification without printed Fortified or ArcaneImmunity (Prowlers at fortified site).
+    let (mut site_state, site_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_PROWLERS]);
+    site_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut site_state, ManaColor::White);
+    let (site_basic, site_powered) = expose_playability(&site_state, 0, &site_undo);
+    assert!(site_basic, "Expose basic should strip site-level Single fortification");
+    assert!(site_powered, "Mass Expose powered should strip site-level Single fortification");
+
+    // Double-fortified (printed Fortified + fortified site) without ArcaneImmunity (Diggers at fortified site).
+    let (mut double_state, double_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_DIGGERS]);
+    double_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut double_state, ManaColor::White);
+    let (double_basic, double_powered) = expose_playability(&double_state, 0, &double_undo);
+    assert!(double_basic, "Expose basic should strip printed Fortified on non-AI Diggers");
+    assert!(double_powered, "Mass Expose powered should strip Fortified on non-AI Diggers");
+}
+
+#[test]
+fn expose_playable_when_any_enemy_is_not_fortified_or_arcane_immune() {
+    // Scenario 1/3 (mixed): site-fortified ArcaneImmunity (Shadow) alongside site-fortified non-AI (Prowlers)
+    // -> Expose can strip Prowlers' site fortification.
+    let (mut mixed_state, mixed_undo) =
+        setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW, ENEMY_PROWLERS]);
+    mixed_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut mixed_state, ManaColor::White);
+    let (mixed_basic, mixed_powered) = expose_playability(&mixed_state, 0, &mixed_undo);
+    assert!(mixed_basic);
+    assert!(mixed_powered);
+
+    // Scenario 3 (all AI, at least one unfortified): fortified Shadow + unfortified Grim Legionnaries at fortified site.
+    let (mut ai_mixed_state, ai_mixed_undo) =
+        setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW, ENEMY_GRIM_LEGIONNARIES]);
+    ai_mixed_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut ai_mixed_state, ManaColor::White);
+    let (ai_mixed_basic, ai_mixed_powered) = expose_playability(&ai_mixed_state, 0, &ai_mixed_undo);
+    assert!(ai_mixed_basic, "Ranged Attack hits unfortified Grim Legionnaries");
+    assert!(ai_mixed_powered, "Mass Expose Ranged Attack hits unfortified Grim Legionnaries");
+
+    // Scenario 4: all enemies ArcaneImmunity, none fortified -> Ranged Attack works normally.
+    let (mut unfortified_ai_state, unfortified_ai_undo) =
+        setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW]);
+    give_strong_spell_mana(&mut unfortified_ai_state, ManaColor::White);
+    let (ai_basic, ai_powered) = expose_playability(&unfortified_ai_state, 0, &unfortified_ai_undo);
+    assert!(ai_basic);
+    assert!(ai_powered);
+}
+
+#[test]
+fn expose_respects_unfortified_and_rampagers_at_fortified_site() {
+    // Grim Legionnaries have Unfortified + ArcaneImmunity, so they are NOT fortified at a Keep.
+    let (mut grim_state, grim_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_GRIM_LEGIONNARIES]);
+    grim_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut grim_state, ManaColor::White);
+    let (grim_basic, grim_powered) = expose_playability(&grim_state, 0, &grim_undo);
+    assert!(grim_basic, "Grim Legionnaries are Unfortified even at fortified site");
+    assert!(grim_powered, "Mass Expose should be playable against Unfortified Grim Legionnaries");
+
+    // Shadow garrison (is_required_for_conquest = true) + provoked Blood Demon rampager
+    // (is_required_for_conquest = false) during Keep assault: rampager is not fortified.
+    let (mut assault_state, assault_undo) =
+        setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW, ENEMY_BLOOD_DEMON]);
+    {
+        let combat = assault_state.combat.as_mut().unwrap();
+        combat.is_at_fortified_site = true;
+        combat.assault_origin = Some(mk_types::hex::HexCoord::new(0, 0));
+        combat.enemies[0].is_required_for_conquest = true;
+        combat.enemies[1].is_required_for_conquest = false;
+    }
+    give_strong_spell_mana(&mut assault_state, ManaColor::White);
+    let (assault_basic, assault_powered) = expose_playability(&assault_state, 0, &assault_undo);
+    assert!(assault_basic, "Ranged Attack can target unfortified provoked rampager");
+    assert!(assault_powered, "Mass Expose Ranged Attack can target unfortified provoked rampager");
+
+    // Shadow alone as required garrison during Keep assault -> both rejected.
+    let (mut garrison_only, garrison_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW]);
+    {
+        let combat = garrison_only.combat.as_mut().unwrap();
+        combat.is_at_fortified_site = true;
+        combat.assault_origin = Some(mk_types::hex::HexCoord::new(0, 0));
+        combat.enemies[0].is_required_for_conquest = true;
+    }
+    give_strong_spell_mana(&mut garrison_only, ManaColor::White);
+    let (garrison_basic, garrison_powered) = expose_playability(&garrison_only, 0, &garrison_undo);
+    assert!(!garrison_basic);
+    assert!(!garrison_powered);
+}
+
+#[test]
+fn expose_ignores_defeated_and_unassigned_cooperative_enemies() {
+    // Defeated Diggers alongside undefeated fortified Shadow -> Expose must not be playable.
+    let (mut defeated_state, defeated_undo) =
+        setup_card_combat(CARD_EXPOSE, &[ENEMY_DIGGERS, ENEMY_SHADOW]);
+    {
+        let combat = defeated_state.combat.as_mut().unwrap();
+        combat.is_at_fortified_site = true;
+        combat.enemies[0].is_defeated = true;
+    }
+    give_strong_spell_mana(&mut defeated_state, ManaColor::White);
+    let (def_basic, def_powered) = expose_playability(&defeated_state, 0, &defeated_undo);
+    assert!(!def_basic, "defeated non-AI enemy must not enable Expose");
+    assert!(!def_powered, "defeated non-AI enemy must not enable Mass Expose");
+
+    // Cooperative assault: Player 0 faces only Shadow, Player 1 faces Diggers at fortified site.
+    let mut coop_state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    coop_state.round_phase = RoundPhase::PlayerTurns;
+    coop_state.time_of_day = TimeOfDay::Night;
+    coop_state.source.dice.clear();
+    for p in 0..2 {
+        coop_state.players[p].hand = vec![CardId::from(CARD_EXPOSE)];
+        for color in [ManaColor::White, ManaColor::Black] {
+            coop_state.players[p].pure_mana.push(ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+        }
+    }
+    let tokens = vec![
+        EnemyTokenId::from(format!("{ENEMY_SHADOW}_1")),
+        EnemyTokenId::from(format!("{ENEMY_DIGGERS}_1")),
+    ];
+    crate::combat::execute_enter_combat(
+        &mut coop_state,
+        0,
+        &tokens,
+        true,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    {
+        let combat = coop_state.combat.as_mut().unwrap();
+        let mut assignments = std::collections::BTreeMap::new();
+        assignments.insert(
+            coop_state.players[0].id.as_str().to_string(),
+            vec![combat.enemies[0].instance_id.as_str().to_string()],
+        );
+        assignments.insert(
+            coop_state.players[1].id.as_str().to_string(),
+            vec![combat.enemies[1].instance_id.as_str().to_string()],
+        );
+        combat.enemy_assignments = Some(assignments);
+    }
+
+    let coop_undo = UndoStack::new();
+    let p0_turn_idx = coop_state
+        .turn_order
+        .iter()
+        .position(|id| *id == coop_state.players[0].id)
+        .unwrap() as u32;
+    coop_state.current_player_index = p0_turn_idx;
+    let (p0_basic, p0_powered) = expose_playability(&coop_state, 0, &coop_undo);
+    assert!(!p0_basic, "Player 0 only faces fortified Shadow");
+    assert!(!p0_powered, "Player 0 only faces fortified Shadow");
+
+    let p1_turn_idx = coop_state
+        .turn_order
+        .iter()
+        .position(|id| *id == coop_state.players[1].id)
+        .unwrap() as u32;
+    coop_state.current_player_index = p1_turn_idx;
+    let (p1_basic, p1_powered) = expose_playability(&coop_state, 1, &coop_undo);
+    assert!(p1_basic, "Player 1 faces non-AI Diggers");
+    assert!(p1_powered, "Player 1 faces non-AI Diggers");
+}
+
+#[test]
+fn expose_phase_distinction_ranged_siege_vs_block_vs_attack() {
+    let (mut state, undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW]);
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut state, ManaColor::White);
+
+    // Block against fortified + AI: unplayable.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let (block_basic, block_powered) = expose_playability(&state, 0, &undo);
+    assert!(!block_basic, "Expose basic useless in Block vs ArcaneImmunity");
+    assert!(!block_powered, "Mass Expose useless in Block vs ArcaneImmunity");
+
+    // Block against unfortified + AI: still unplayable (Ranged Attack invalid in Block, strip blocked).
+    state.combat.as_mut().unwrap().is_at_fortified_site = false;
+    let (unfort_block_basic, unfort_block_powered) = expose_playability(&state, 0, &undo);
+    assert!(!unfort_block_basic);
+    assert!(!unfort_block_powered);
+
+    // Attack against fortified + AI: playable (Ranged Attack applies in Attack phase).
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let (atk_basic, atk_powered) = expose_playability(&state, 0, &undo);
+    assert!(atk_basic, "Expose basic Ranged Attack 2 applies in Attack phase");
+    assert!(atk_powered, "Mass Expose Ranged Attack 3 applies in Attack phase");
+
+    // Block against non-AI (Ice Mages): Expose basic remains playable.
+    let (mut ice_state, ice_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_ICE_MAGES]);
+    ice_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    give_strong_spell_mana(&mut ice_state, ManaColor::White);
+    let (ice_basic, ice_powered) = expose_playability(&ice_state, 0, &ice_undo);
+    assert!(ice_basic, "Expose basic remains playable in Block vs Ice Mages");
+    assert!(ice_powered, "Mass Expose remains playable in Block vs Ice Mages");
+}
+
+#[test]
+fn standalone_ranged_and_sword_of_justice_not_pruned_by_fortified_arcane_immune() {
+    let (mut state, undo) = setup_card_combat(CARD_SWIFTNESS, &[ENEMY_SHADOW]);
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    state.players[0].hand.push(CardId::from(CARD_SWORD_OF_JUSTICE));
+    give_strong_spell_mana(&mut state, ManaColor::White);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let has_swiftness_ranged = legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SWIFTNESS)
+    });
+    let has_sword_powered = legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SWORD_OF_JUSTICE)
+    });
+    assert!(
+        has_swiftness_ranged,
+        "Standalone Ranged Attack cards must remain playable against fortified enemies"
+    );
+    assert!(
+        has_sword_powered,
+        "Sword of Justice powered (DoublePhysicalAttacks + RemovePhysicalResistance) must remain playable"
+    );
+}
+
+#[test]
+fn magic_talent_gates_expose_offer_against_fortified_arcane_immune() {
+    let (mut state, undo) = setup_card_combat(CARD_MAGIC_TALENT, &[ENEMY_SHADOW]);
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    state.offers.spells = vec![CardId::from(CARD_EXPOSE)];
+    state.players[0].hand.push(CardId::from(CARD_SWIFTNESS)); // White card to discard for White spell
+    give_strong_spell_mana(&mut state, ManaColor::White);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let has_magic_talent = legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MAGIC_TALENT)
+    });
+    assert!(
+        !has_magic_talent,
+        "Magic Talent basic must not offer Expose against fortified ArcaneImmunity enemy"
+    );
+
+    // Against non-AI Diggers at fortified site, Magic Talent basic can cast Expose from offer.
+    let (mut diggers_state, diggers_undo) = setup_card_combat(CARD_MAGIC_TALENT, &[ENEMY_DIGGERS]);
+    diggers_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    diggers_state.offers.spells = vec![CardId::from(CARD_EXPOSE)];
+    diggers_state.players[0].hand.push(CardId::from(CARD_SWIFTNESS));
+    give_strong_spell_mana(&mut diggers_state, ManaColor::White);
+
+    let diggers_legal = enumerate_legal_actions_with_undo(&diggers_state, 0, &diggers_undo);
+    let diggers_has_magic_talent = diggers_legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MAGIC_TALENT)
+    });
+    assert!(
+        diggers_has_magic_talent,
+        "Magic Talent basic should offer Expose against non-AI enemy at fortified site"
+    );
+}
+
+#[test]
+fn expose_playable_in_ranged_siege_with_ranged_to_siege_modifiers() {
+    // Fortified Shadow (Fortification::Single + ArcaneImmunity):
+    // 1. AddSiegeToAttacks allows Expose's Ranged Attack to hit via Siege (hand + Magic Talent).
+    for (label, modifier) in [
+        ("AddSiegeToAttacks", ModifierEffect::AddSiegeToAttacks),
+        ("BowAttackTransformation", ModifierEffect::BowAttackTransformation),
+    ] {
+        let (mut state, undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW]);
+        state.combat.as_mut().unwrap().is_at_fortified_site = true;
+        give_strong_spell_mana(&mut state, ManaColor::White);
+        add_player_modifier(&mut state, "mod_ranged_siege", modifier.clone());
+
+        let (basic, powered) = expose_playability(&state, 0, &undo);
+        assert!(basic, "{label}: Expose basic must be playable vs single-fortified Shadow");
+        assert!(powered, "{label}: Mass Expose powered must be playable vs single-fortified Shadow");
+
+        let (mut mt_state, mt_undo) = setup_card_combat(CARD_MAGIC_TALENT, &[ENEMY_SHADOW]);
+        mt_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+        mt_state.offers.spells = vec![CardId::from(CARD_EXPOSE)];
+        mt_state.players[0].hand.push(CardId::from(CARD_SWIFTNESS));
+        give_strong_spell_mana(&mut mt_state, ManaColor::White);
+        add_player_modifier(&mut mt_state, "mod_ranged_siege_mt", modifier);
+
+        let mt_legal = enumerate_legal_actions_with_undo(&mt_state, 0, &mt_undo);
+        let has_mt = mt_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MAGIC_TALENT)
+        });
+        assert!(has_mt, "{label}: Magic Talent basic should offer Expose vs single-fortified Shadow");
+    }
+
+    // 2. BowAttackTransformation must NOT unlock Melee cards or sideways Attack in RangedSiege.
+    let (mut bow_melee_state, bow_melee_undo) = setup_card_combat(CARD_RAGE, &[ENEMY_SHADOW]);
+    bow_melee_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    add_player_modifier(
+        &mut bow_melee_state,
+        "mod_bow_only",
+        ModifierEffect::BowAttackTransformation,
+    );
+    let bow_legal = enumerate_legal_actions_with_undo(&bow_melee_state, 0, &bow_melee_undo);
+    assert!(
+        !bow_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RAGE
+        )),
+        "BowAttackTransformation must not unlock Melee cards in RangedSiege"
+    );
+    assert!(
+        !bow_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { sideways_as: SidewaysAs::Attack, .. }
+        )),
+        "BowAttackTransformation must not unlock sideways Attack in RangedSiege"
+    );
+
+    // 3. TransformAttacksColdFire alone does NOT convert Ranged to Siege, so Expose stays pruned.
+    let (mut cf_state, cf_undo) = setup_card_combat(CARD_EXPOSE, &[ENEMY_SHADOW]);
+    cf_state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    give_strong_spell_mana(&mut cf_state, ManaColor::White);
+    add_player_modifier(&mut cf_state, "mod_coldfire", ModifierEffect::TransformAttacksColdFire);
+    let (cf_basic, cf_powered) = expose_playability(&cf_state, 0, &cf_undo);
+    assert!(!cf_basic, "TransformAttacksColdFire alone must not unlock Expose basic vs fortified AI");
+    assert!(!cf_powered, "TransformAttacksColdFire alone must not unlock Mass Expose vs fortified AI");
+
+    // 4. Fortification::Double rejects Siege (no base-game enemy combines printed Fortified + AI,
+    //    so verify Fortification::Double.allows(CombatType::Siege) is false directly).
+    assert!(!crate::combat_resolution::Fortification::Double.allows(CombatType::Siege));
+}
+
+#[test]
+fn pending_choice_prunes_expose_against_fortified_arcane_immune_keeps_ranged() {
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    let expose_def = mk_data::cards::get_card(CARD_EXPOSE).unwrap();
+    let standalone_ranged = CardEffect::GainAttack {
+        amount: 3,
+        combat_type: CombatType::Ranged,
+        element: Element::Physical,
+    };
+
+    let choice_indices = |enemy_id: &str, expose_effect: &CardEffect| -> Vec<usize> {
+        let (mut state, undo) = setup_card_combat(CARD_MARCH, &[enemy_id]);
+        state.combat.as_mut().unwrap().is_at_fortified_site = true;
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![expose_effect.clone(), standalone_ranged.clone()],
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .into_iter()
+            .filter_map(|a| match a {
+                LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Site-fortified ArcaneImmunity (Shadow): Expose basic and Mass Expose powered options
+    // are pruned while standalone Ranged Attack (index 1) remains.
+    assert_eq!(choice_indices(ENEMY_SHADOW, &expose_def.basic_effect), vec![1]);
+    assert_eq!(choice_indices(ENEMY_SHADOW, &expose_def.powered_effect), vec![1]);
+
+    // Control with non-immune enemy (site-fortified Prowlers): both options remain.
+    assert_eq!(
+        choice_indices(ENEMY_PROWLERS, &expose_def.basic_effect),
+        vec![0, 1]
+    );
+    assert_eq!(
+        choice_indices(ENEMY_PROWLERS, &expose_def.powered_effect),
+        vec![0, 1]
+    );
 }

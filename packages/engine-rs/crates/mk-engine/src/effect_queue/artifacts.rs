@@ -49,6 +49,16 @@ pub(super) fn apply_fame_per_enemy_defeated(
     amount: u32,
     exclude_summoned: bool,
 ) -> ResolveResult {
+    // Credit retroactive bonus fame for non-summoned enemies already defeated by this player this turn.
+    let retroactive_bonus =
+        amount.saturating_mul(state.players[player_idx].enemies_defeated_this_turn);
+    if retroactive_bonus > 0 {
+        state.players[player_idx].fame += retroactive_bonus;
+        if let Some(combat) = state.combat.as_deref_mut() {
+            combat.fame_gained += retroactive_bonus;
+        }
+    }
+
     // Apply as a combat-duration modifier that tracks fame per enemy defeated.
     let player_id = state.players[player_idx].id.clone();
     let source_card = state.players[player_idx]
@@ -559,6 +569,9 @@ pub(super) fn apply_terrain_based_block(
 pub(super) fn apply_select_hex_for_cost_reduction(
     state: &mut GameState,
     player_idx: usize,
+    reduction: i32,
+    minimum_cost: u32,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     use mk_types::pending::{PendingTerrainCostReduction, TerrainCostReductionMode};
 
@@ -589,8 +602,9 @@ pub(super) fn apply_select_hex_for_cost_reduction(
     state.players[player_idx].pending.active =
         Some(ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Hex,
-            reduction: -1,
-            minimum_cost: 2,
+            reduction,
+            minimum_cost,
+            source_card_id: source_card_id.cloned(),
             available_coordinates,
             available_terrains: Vec::new(),
         }));
@@ -601,10 +615,14 @@ pub(super) fn apply_select_hex_for_cost_reduction(
 pub(super) fn apply_select_terrain_for_cost_reduction(
     state: &mut GameState,
     player_idx: usize,
+    reduction: i32,
+    minimum_cost: u32,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     use mk_types::pending::{PendingTerrainCostReduction, TerrainCostReductionMode};
 
     let available_terrains = vec![
+        Terrain::Plains,
         Terrain::Hills,
         Terrain::Forest,
         Terrain::Desert,
@@ -615,8 +633,9 @@ pub(super) fn apply_select_terrain_for_cost_reduction(
     state.players[player_idx].pending.active =
         Some(ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Terrain,
-            reduction: -1,
-            minimum_cost: 2,
+            reduction,
+            minimum_cost,
+            source_card_id: source_card_id.cloned(),
             available_coordinates: Vec::new(),
             available_terrains,
         }));

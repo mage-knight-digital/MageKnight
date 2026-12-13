@@ -763,3 +763,89 @@ fn maximal_steady_tempo_does_not_offer_removed_card_placement() {
     crate::end_turn::end_turn(&mut state, 0).unwrap();
     assert!(!matches!(state.players[0].pending.active, Some(ActivePending::CardEndTurnEffect(_))));
 }
+
+#[test]
+fn training_preserves_internal_error_messages_on_invalid_phase_and_index() {
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
+    let mut undo = UndoStack::new();
+
+    // No active pending
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTraining { selection_index: 0 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError("ResolveTraining: no active Training pending".to_string())
+    );
+
+    // SelectCard: hand index out of range
+    state.players[0].pending.active = Some(ActivePending::Training(
+        mk_types::pending::PendingTraining {
+            source_card_id: CardId::from(CARD_TRAINING),
+            mode: EffectMode::Basic,
+            phase: BookOfWisdomPhase::SelectCard,
+            thrown_card_color: None,
+            available_offer_cards: Default::default(),
+        },
+    ));
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTraining { selection_index: 99 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError("ResolveTraining: hand index out of range".to_string())
+    );
+
+    // SelectCard: non-action card (Wound)
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTraining { selection_index: 1 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError("ResolveTraining: hand card is not an action card".to_string())
+    );
+
+    // SelectFromOffer: out of range
+    state.players[0].pending.active = Some(ActivePending::Training(
+        mk_types::pending::PendingTraining {
+            source_card_id: CardId::from(CARD_TRAINING),
+            mode: EffectMode::Basic,
+            phase: BookOfWisdomPhase::SelectFromOffer,
+            thrown_card_color: Some(BasicManaColor::Green),
+            available_offer_cards: [CardId::from(CARD_REFRESHING_WALK), CardId::from(CARD_PATH_FINDING)]
+                .into_iter()
+                .collect(),
+        },
+    ));
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTraining { selection_index: 5 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError("ResolveTraining: offer selection index out of range".to_string())
+    );
+}

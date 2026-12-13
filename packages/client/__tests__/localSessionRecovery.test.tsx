@@ -18,8 +18,11 @@ import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";
 import {
   ERR_LOCAL_SESSION_NOT_FOUND,
+  ERR_PROTOCOL_MISMATCH,
   ERR_SERVER_AT_CAPACITY,
   LOBBY_STATUS_STARTED,
+  PROTOCOL_MISMATCH_MESSAGE,
+  PROTOCOL_VERSION,
   type GameEvent,
   type LobbyState,
   type OnlineSessionParams,
@@ -1236,6 +1239,82 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       ]);
     } finally {
       harness.dispose();
+    }
+  });
+
+  it("shows refresh message in solo and hotseat modes on protocol mismatch", async () => {
+    // 1. Solo pre-snapshot rejection (server sends ERR_PROTOCOL_MISMATCH without hello)
+    const soloHarness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
+      gameConfig: SOLO_CONFIG,
+      autoHello: false,
+    });
+    try {
+      soloHarness.sockets[0]!.open();
+      expect(soloHarness.sentFrames).toHaveLength(0);
+      soloHarness.sockets[0]!.deliver({
+        type: "error",
+        message: PROTOCOL_MISMATCH_MESSAGE,
+        errorCode: ERR_PROTOCOL_MISMATCH,
+      });
+      const overlay = soloHarness.dom.query('[data-testid="session-lost-overlay"]');
+      expect(overlay).not.toBeNull();
+      expect(overlay?.textContent).toContain(PROTOCOL_MISMATCH_MESSAGE);
+      expect(soloHarness.dom.queryButton("retry-local-reconnect-button")).toBeNull();
+      expect(soloHarness.dom.queryButton("restart-local-game-button")).toBeNull();
+      expect(soloHarness.sockets).toHaveLength(1);
+    } finally {
+      soloHarness.dispose();
+    }
+
+    // 2. Hotseat mid-game reconnect mismatch (server sends wrong hello version)
+    const hotseatHarness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
+      gameConfig: HOTSEAT_CONFIG,
+      autoHello: false,
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "local_session_created",
+            sessionId: "hs_ver_1",
+            sessionToken: "hs_tok_1",
+          });
+          ctx.deliver({
+            type: "state_update",
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+            }),
+            legal_actions: ["EndTurn"],
+            epoch: 0,
+            events: [sampleEvent("hs_start")],
+          });
+        }
+      },
+    });
+    try {
+      hotseatHarness.sockets[0]!.open();
+      hotseatHarness.sockets[0]!.deliver({
+        type: "hello",
+        protocolVersion: PROTOCOL_VERSION,
+      });
+      expect(hotseatHarness.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
+
+      hotseatHarness.sockets[0]!.closeFromServer();
+      await waitForSocketCount(hotseatHarness.sockets, 2);
+      hotseatHarness.sockets[1]!.open();
+      hotseatHarness.sockets[1]!.deliver({
+        type: "hello",
+        protocolVersion: PROTOCOL_VERSION + 1,
+      });
+      const overlay = hotseatHarness.dom.query('[data-testid="session-lost-overlay"]');
+      expect(overlay).not.toBeNull();
+      expect(overlay?.textContent).toContain(PROTOCOL_MISMATCH_MESSAGE);
+      expect(hotseatHarness.dom.queryButton("retry-local-reconnect-button")).toBeNull();
+      expect(hotseatHarness.dom.queryButton("restart-local-game-button")).toBeNull();
+    } finally {
+      hotseatHarness.dispose();
     }
   });
 });

@@ -12,7 +12,9 @@ export interface GameProviderHarnessOptions {
   readonly seed?: number;
   readonly reconnectBaseDelayMs?: number;
   readonly onExitLocal?: () => void;
+  readonly onInvalidOnlineSession?: (gameId: string) => void;
   readonly initialReadyState?: number;
+  readonly autoHello?: boolean;
   readonly onConnect?: (ctx: FakeSocketContext) => void;
   readonly onClientMessage?: (msg: ClientMessage, ctx: FakeSocketContext) => void;
   readonly children: ReactNode;
@@ -28,6 +30,7 @@ export function mountGameProviderHarness(options: GameProviderHarnessOptions) {
 
   const wsHarness = installFakeWebSocket({
     initialReadyState: options.initialReadyState,
+    autoHello: options.autoHello,
     onConnect: options.onConnect,
     onClientMessage: options.onClientMessage,
   });
@@ -50,6 +53,7 @@ export function mountGameProviderHarness(options: GameProviderHarnessOptions) {
         seed={options.seed}
         reconnectBaseDelayMs={options.reconnectBaseDelayMs ?? 1}
         onExitLocal={options.onExitLocal}
+        onInvalidOnlineSession={options.onInvalidOnlineSession}
       >
         <ContextSpy>{options.children}</ContextSpy>
       </GameProvider>

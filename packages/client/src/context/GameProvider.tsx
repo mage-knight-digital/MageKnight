@@ -28,6 +28,7 @@ import {
   ERR_GAME_NOT_FOUND,
   ERR_INVALID_SESSION,
   ERR_LOCAL_SESSION_NOT_FOUND,
+  ERR_PROTOCOL_MISMATCH,
   ERR_SERVER_AT_CAPACITY,
   ERR_SESSION_SUPERSEDED,
   LOBBY_STATUS_LOBBY,
@@ -135,6 +136,8 @@ function formatLocalSessionError(errorCode: string | undefined, fallbackMessage?
       return "Your previous local game session expired or is no longer available on the server.";
     case ERR_SERVER_AT_CAPACITY:
       return "The game server is currently at local session capacity. Please try again in a moment.";
+    case ERR_PROTOCOL_MISMATCH:
+      return formatOnlineError(errorCode);
     default:
       return fallbackMessage?.trim() || "The connection to your local game was lost.";
   }
@@ -211,6 +214,7 @@ export function GameProvider(props: GameProviderProps) {
   const [rustConnectionStatus, setRustConnectionStatus] = useState<ConnectionStatus | null>(null);
   const [awaitingAuthoritativeSnapshot, setAwaitingAuthoritativeSnapshot] = useState(true);
   const [localSessionLostMessage, setLocalSessionLostMessage] = useState<string | null>(null);
+  const [localProtocolMismatch, setLocalProtocolMismatch] = useState(false);
   const [canRetryLocalReconnect, setCanRetryLocalReconnect] = useState(false);
 
   // Online lobby + error state
@@ -432,6 +436,7 @@ export function GameProvider(props: GameProviderProps) {
         setAwaitingAuthoritativeSnapshot(true);
         const formatted = formatLocalSessionError(errorCode, message);
         localSessionLostRef.current = formatted;
+        setLocalProtocolMismatch(errorCode === ERR_PROTOCOL_MISMATCH);
         setLocalSessionLostMessage(formatted);
         setCanRetryLocalReconnect(false);
         syncSessionReadiness();
@@ -475,6 +480,7 @@ export function GameProvider(props: GameProviderProps) {
           localSessionLostRef.current = null;
           terminalErrorRef.current = null;
           setLocalSessionLostMessage(null);
+          setLocalProtocolMismatch(false);
           setTerminalError(null);
           setCanRetryLocalReconnect(false);
         }
@@ -547,7 +553,7 @@ export function GameProvider(props: GameProviderProps) {
   }, [serverUrl, gameConfig, onlineSession, seed, isHotseat, reconnectBaseDelayMs, applyGameUpdate]);
 
   const handleRestartLocalGame = useCallback(() => {
-    if (isOnline || !gameConfig || !rustConnectionRef.current) {
+    if (isOnline || localProtocolMismatch || !gameConfig || !rustConnectionRef.current) {
       return;
     }
 
@@ -561,7 +567,7 @@ export function GameProvider(props: GameProviderProps) {
     setAwaitingAuthoritativeSnapshot(true);
 
     rustConnectionRef.current.sendNewGame(gameConfig, seed);
-  }, [gameConfig, isOnline, seed]);
+  }, [gameConfig, isOnline, localProtocolMismatch, seed]);
 
   const handleRetryLocalReconnect = useCallback(() => {
     if (isOnline || !rustConnectionRef.current) {
@@ -693,7 +699,7 @@ export function GameProvider(props: GameProviderProps) {
               Retry Connection
             </button>
           )}
-          {gameConfig && (
+          {!localProtocolMismatch && gameConfig && (
             <button
               type="button"
               className={
@@ -779,7 +785,7 @@ export function GameProvider(props: GameProviderProps) {
               Retry Connection
             </button>
           )}
-          {!isOnline && gameConfig && (
+          {!localProtocolMismatch && !isOnline && gameConfig && (
             <button
               type="button"
               className={
@@ -883,7 +889,7 @@ export function GameProvider(props: GameProviderProps) {
                   Retry Connection
                 </button>
               )}
-              {gameConfig && (
+              {!localProtocolMismatch && gameConfig && (
                 <button
                   type="button"
                   className={
@@ -931,7 +937,7 @@ export function GameProvider(props: GameProviderProps) {
                   Retry Connection
                 </button>
               )}
-              {gameConfig && (
+              {!localProtocolMismatch && gameConfig && (
                 <button
                   type="button"
                   className={

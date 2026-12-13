@@ -65,8 +65,6 @@ pub enum EffectType {
 
     // === Terrain ===
     TerrainBasedBlock,
-    SelectHexForCostReduction,
-    SelectTerrainForCostReduction,
 
     // === Costs ===
     TakeWound,
@@ -639,6 +637,17 @@ pub enum CardEffect {
         element: Element,
     },
 
+    /// Select a revealed hex on the map to reduce its move cost for the turn.
+    SelectHexForCostReduction {
+        reduction: i32,
+        minimum_cost: u32,
+    },
+    /// Select a passable terrain type to reduce its move cost for the turn.
+    SelectTerrainForCostReduction {
+        reduction: i32,
+        minimum_cost: u32,
+    },
+
     /// Catch-all for effect types not yet fully modeled.
     /// Stores the effect type discriminant for routing.
     Other {
@@ -763,15 +772,59 @@ impl CardEffect {
                     "Mana Draw ({dice_count} {die_word}, {tokens_per_die} {token_word} each)"
                 ))
             }
-            CardEffect::DiscardCost { then_effect, .. } => {
-                then_effect.describe()
-                    .map(|d| format!("Discard card → {d}"))
-                    .or_else(|| Some("Discard card".to_string()))
+            CardEffect::DiscardCost {
+                wounds_only,
+                then_effect,
+                ..
+            } => {
+                let prefix = if *wounds_only {
+                    "Discard Wound"
+                } else {
+                    "Discard card"
+                };
+                Some(match then_effect.describe() {
+                    Some(d) => format!("{prefix} → {d}"),
+                    None => prefix.to_string(),
+                })
             }
             CardEffect::DiscardForBonus { .. } => Some("Discard cards for bonus".to_string()),
             CardEffect::MaximalEffect { .. } => Some("Maximal Effect".to_string()),
             CardEffect::DiscardForAttack { .. } => Some("Discard card for attack".to_string()),
-            CardEffect::SelectCombatEnemy { .. } => Some("Target enemy".to_string()),
+            CardEffect::SelectCombatEnemy { template } => {
+                let mut parts = Vec::new();
+                if template.skip_attack {
+                    parts.push("Skip enemy attack".to_string());
+                }
+                if template.attack_change != 0 {
+                    let sign = if template.attack_change > 0 { "+" } else { "" };
+                    parts.push(format!("Enemy Attack {sign}{}", template.attack_change));
+                }
+                if template.armor_change != 0 {
+                    let per_res = if template.armor_per_resistance {
+                        " per resistance"
+                    } else {
+                        ""
+                    };
+                    let fortified = match template.fortified_armor_change {
+                        Some(fortified) => format!("/{fortified} if fortified"),
+                        None => String::new(),
+                    };
+                    let mut qualifiers = vec![format!("min {}", template.armor_minimum)];
+                    if template.exclude_arcane_immune {
+                        qualifiers.push("not Arcane Immune".to_string());
+                    }
+                    parts.push(format!(
+                        "Enemy Armor {}{fortified}{per_res} ({})",
+                        template.armor_change,
+                        qualifiers.join(", ")
+                    ));
+                }
+                if parts.is_empty() {
+                    Some("Target enemy".to_string())
+                } else {
+                    Some(parts.join(", "))
+                }
+            }
             CardEffect::ManaBolt { base_value } => Some(format!("Mana Bolt (base {base_value})")),
             CardEffect::ManaClaim { with_curse } => Some(if *with_curse {
                 "Mana Claim + Curse".to_string()
@@ -868,122 +921,119 @@ impl CardEffect {
                 Some(format!("Ready units (up to {total_levels} levels)"))
             }
             CardEffect::RollForCrystals { .. } => Some("Roll for crystals".to_string()),
-            CardEffect::ApplyModifier { effect, .. } => {
-                use crate::modifier::{ModifierEffect, CombatValueType};
-                match effect {
-                    ModifierEffect::LeadershipBonus { bonus_type, amount } => {
-                        use crate::modifier::LeadershipBonusType;
-                        let label = match bonus_type {
-                            LeadershipBonusType::Block => "Block",
-                            LeadershipBonusType::Attack => "Attack",
-                            LeadershipBonusType::RangedAttack => "Ranged Attack",
-                        };
-                        Some(format!("Units {label} +{amount}"))
-                    }
-                    ModifierEffect::RuleOverride { rule } => {
-                        use crate::modifier::RuleOverride as RO;
-                        Some(match rule {
-                            RO::IgnoreReputation => "Ignore reputation".to_string(),
-                            RO::IgnoreFortification => "Ignore fortification".to_string(),
-                            RO::IgnoreRampagingProvoke => "Ignore provocation".to_string(),
-                            RO::WoundsPlayableSideways => "Wounds playable sideways".to_string(),
-                            RO::GoldAsBlack => "Gold mana as Black".to_string(),
-                            RO::BlackAsGold => "Black mana as Gold".to_string(),
-                            RO::BlackAsAnyColor => "Black mana as any color".to_string(),
-                            RO::GoldAsAnyColor => "Gold mana as any color".to_string(),
-                            RO::MoveCardsInCombat => "Play Move cards in combat".to_string(),
-                            RO::InfluenceCardsInCombat => "Play Influence cards in combat".to_string(),
-                            RO::ExtendedExplore => "Extended exploration".to_string(),
-                            RO::NoExploration => "No exploration".to_string(),
-                            RO::AllowGoldAtNight => "Use Gold mana at night".to_string(),
-                            RO::AllowBlackAtDay => "Use Black mana during day".to_string(),
-                            _ => format!("{rule:?}"),
-                        })
-                    }
-                    ModifierEffect::MoveToAttackConversion { cost_per_point, attack_type } => {
-                        let label = match attack_type {
-                            CombatValueType::Attack => "Attack",
-                            CombatValueType::Ranged => "Ranged Attack",
-                            CombatValueType::Siege => "Siege Attack",
-                            CombatValueType::Block => "Block",
-                        };
-                        Some(format!("Convert Move to {label} ({cost_per_point}:1)"))
-                    }
-                    ModifierEffect::InfluenceToBlockConversion { cost_per_point, element } => {
-                        let elem = match element {
-                            Some(Element::Fire) => " Fire",
-                            Some(Element::Ice) => " Ice",
-                            Some(Element::ColdFire) => " ColdFire",
-                            _ => "",
-                        };
-                        Some(format!("Convert Influence to{elem} Block ({cost_per_point}:1)"))
-                    }
-                    ModifierEffect::CombatValue { value_type, element, amount } => {
-                        let label = match value_type {
-                            CombatValueType::Attack => "Attack",
-                            CombatValueType::Block => "Block",
-                            CombatValueType::Ranged => "Ranged Attack",
-                            CombatValueType::Siege => "Siege Attack",
-                        };
-                        let elem = match element {
-                            Some(Element::Fire) => " Fire",
-                            Some(Element::Ice) => " Ice",
-                            Some(Element::ColdFire) => " ColdFire",
-                            _ => "",
-                        };
-                        if *amount >= 0 {
-                            Some(format!("{label} +{amount}{elem}"))
-                        } else {
-                            Some(format!("{label} {amount}{elem}"))
-                        }
-                    }
-                    ModifierEffect::MovementCardBonus { amount, .. } => {
-                        if *amount >= 0 {
-                            Some(format!("Move cards +{amount}"))
-                        } else {
-                            Some(format!("Move cards {amount}"))
-                        }
-                    }
-                    ModifierEffect::SidewaysValue { new_value, .. } => {
-                        Some(format!("Sideways value {new_value}"))
-                    }
-                    ModifierEffect::AbilityNullifier { ability, .. } => {
-                        match ability {
-                            Some(a) => Some(format!("Nullify {a:?}")),
-                            None => Some("Nullify enemy ability".to_string()),
-                        }
-                    }
-                    ModifierEffect::EnemySkipAttack => Some("Skip enemy attack".to_string()),
-                    ModifierEffect::RemoveResistances => Some("Remove resistances".to_string()),
-                    ModifierEffect::DefeatIfBlocked => Some("Defeat if fully blocked".to_string()),
-                    ModifierEffect::AddSiegeToAttacks => Some("Attacks gain Siege".to_string()),
-                    ModifierEffect::TransformAttacksColdFire => Some("Attacks become ColdFire".to_string()),
-                    ModifierEffect::RecruitDiscount { discount, .. } => {
-                        Some(format!("Recruit discount -{discount}"))
-                    }
-                    ModifierEffect::UnitCombatBonus { attack_bonus, block_bonus } => {
-                        Some(format!("Units {attack_bonus:+} Attack/{block_bonus:+} Block"))
-                    }
-                    ModifierEffect::UnitArmorBonus { amount } => {
-                        Some(format!("Units {amount:+} Armor"))
-                    }
-                    ModifierEffect::BannerGloryFameTracking { .. } => {
-                        Some("+1 Fame per Unit that attacks or blocks".to_string())
-                    }
-                    _ => None,
-                }
-            }
+            CardEffect::ApplyModifier { effect, .. } => effect.describe(),
             CardEffect::Noop => None,
             CardEffect::Compound { effects } => {
-                let descs: Vec<String> = effects.iter().filter_map(|e| e.describe()).collect();
+                let descs: Vec<String> = effects
+                    .iter()
+                    .filter_map(|child| {
+                        let text = child.describe()?;
+                        if matches!(child, CardEffect::Choice { options } if options.len() > 1) {
+                            Some(format!("({text})"))
+                        } else {
+                            Some(text)
+                        }
+                    })
+                    .collect();
                 if descs.is_empty() { None } else { Some(descs.join(", ")) }
             }
             CardEffect::Choice { options } => {
                 let descs: Vec<String> = options.iter().filter_map(|e| e.describe()).collect();
                 if descs.is_empty() { None } else { Some(descs.join(" OR ")) }
             }
-            CardEffect::Conditional { then_effect, .. } => then_effect.describe(),
-            CardEffect::Scaling { base_effect, .. } => base_effect.describe(),
+            CardEffect::Conditional {
+                condition,
+                then_effect,
+                else_effect,
+            } => {
+                let then_desc = then_effect.describe()?;
+                let else_desc = else_effect.as_deref().and_then(CardEffect::describe);
+                match condition {
+                    EffectCondition::IsNightOrUnderground => Some(match else_desc {
+                        Some(day) => format!("{day} (Day) or {then_desc} (Night/Underground)"),
+                        None => format!("{then_desc} (Night/Underground)"),
+                    }),
+                    EffectCondition::TimeOfDay { time } => {
+                        let (primary, other) = match time {
+                            TimeOfDay::Day => ("Day", "Night"),
+                            TimeOfDay::Night => ("Night", "Day"),
+                        };
+                        Some(match else_desc {
+                            Some(alt) => format!("{then_desc} ({primary}) or {alt} ({other})"),
+                            None => format!("{then_desc} ({primary})"),
+                        })
+                    }
+                    EffectCondition::LowestFame => Some(format!("{then_desc} if lowest Fame")),
+                    EffectCondition::NoUnitRecruitedThisTurn => Some(match else_desc {
+                        Some(alt) => format!("{then_desc} (if no unit recruited this turn) or {alt}"),
+                        None => format!("{then_desc} (if no unit recruited this turn)"),
+                    }),
+                    EffectCondition::InPhase { phases } => {
+                        if phases.as_slice() == [CombatPhase::Attack] {
+                            Some(match else_desc {
+                                Some(alt) => format!(
+                                    "{alt} (Ranged/Siege phase) or {then_desc} (Attack phase)"
+                                ),
+                                None => format!("{then_desc} (Attack phase)"),
+                            })
+                        } else {
+                            Some(then_desc)
+                        }
+                    }
+                    EffectCondition::AtMagicalGlade => Some(match else_desc {
+                        Some(alt) => format!("{then_desc} (Magical Glade) or {alt}"),
+                        None => format!("{then_desc} (Magical Glade)"),
+                    }),
+                    EffectCondition::AtFortifiedSite => Some(match else_desc {
+                        Some(alt) => format!("{then_desc} (fortified site) or {alt}"),
+                        None => format!("{then_desc} (fortified site)"),
+                    }),
+                    _ => Some(then_desc),
+                }
+            }
+            CardEffect::Scaling {
+                factor,
+                base_effect,
+                bonus_per_count,
+                maximum,
+            } => {
+                let per = bonus_per_count.unwrap_or(1);
+                let stat = match base_effect.as_ref() {
+                    CardEffect::GainMove { .. } => "Move",
+                    CardEffect::GainInfluence { .. } => "Influence",
+                    _ => return base_effect.describe(),
+                };
+                let factor_desc = match factor {
+                    ScalingFactor::PerCrystalColor => "crystal color",
+                    ScalingFactor::PerUnit { filter } => match filter {
+                        Some(UnitFilter {
+                            wounded: Some(false),
+                            state: Some(UnitState::Ready),
+                            ..
+                        }) => "Ready unwounded unit",
+                        _ => "unit",
+                    },
+                    _ => return base_effect.describe(),
+                };
+                Some(match maximum {
+                    Some(max) => format!("{stat} {per} per {factor_desc} (max {max})"),
+                    None => format!("{stat} {per} per {factor_desc}"),
+                })
+            }
+            CardEffect::SelectHexForCostReduction {
+                reduction,
+                minimum_cost,
+            } => Some(format!(
+                "Reduce 1 hex move cost by {} (min {minimum_cost})",
+                -*reduction
+            )),
+            CardEffect::SelectTerrainForCostReduction {
+                reduction,
+                minimum_cost,
+            } => Some(format!(
+                "Reduce 1 terrain move cost by {} (min {minimum_cost})",
+                -*reduction
+            )),
             CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
                 Some("Block (terrain cost)".to_string())
             }
@@ -1037,5 +1087,141 @@ mod tests {
             EffectType::PuppetMasterExpend,
             EffectType::RushOfAdrenaline,
         ];
+    }
+
+    #[test]
+    fn describe_consolidates_compound_conditional_scaling_enemy_and_discard() {
+        let compound = CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainCrystal {
+                    color: Some(BasicManaColor::Red),
+                },
+                CardEffect::Choice {
+                    options: vec![
+                        CardEffect::GainMana {
+                            color: ManaColor::Red,
+                            amount: 1,
+                        },
+                        CardEffect::GainMana {
+                            color: ManaColor::Black,
+                            amount: 1,
+                        },
+                    ],
+                },
+            ],
+        };
+        assert_eq!(
+            compound.describe().as_deref(),
+            Some("Red Crystal, (Red Mana 1 OR Black Mana 1)")
+        );
+
+        let conditional = CardEffect::Conditional {
+            condition: EffectCondition::IsNightOrUnderground,
+            then_effect: Box::new(CardEffect::GainMove { amount: 2 }),
+            else_effect: Some(Box::new(CardEffect::GainMove { amount: 1 })),
+        };
+        assert_eq!(
+            conditional.describe().as_deref(),
+            Some("Move 1 (Day) or Move 2 (Night/Underground)")
+        );
+
+        let scaling = CardEffect::Scaling {
+            factor: ScalingFactor::PerUnit {
+                filter: Some(UnitFilter {
+                    wounded: Some(false),
+                    state: Some(UnitState::Ready),
+                    max_level: None,
+                }),
+            },
+            base_effect: Box::new(CardEffect::GainMove { amount: 0 }),
+            bonus_per_count: Some(1),
+            maximum: Some(3),
+        };
+        assert_eq!(
+            scaling.describe().as_deref(),
+            Some("Move 1 per Ready unwounded unit (max 3)")
+        );
+
+        let enemy_debuff = CardEffect::SelectCombatEnemy {
+            template: crate::pending::SelectEnemyTemplate {
+                armor_change: -1,
+                armor_per_resistance: true,
+                armor_minimum: 1,
+                exclude_arcane_immune: true,
+                ..crate::pending::SelectEnemyTemplate::new()
+            },
+        };
+        assert_eq!(
+            enemy_debuff.describe().as_deref(),
+            Some("Enemy Armor -1 per resistance (min 1, not Arcane Immune)")
+        );
+        assert_eq!(
+            CardEffect::SelectCombatEnemy {
+                template: crate::pending::SelectEnemyTemplate {
+                    armor_change: -3,
+                    armor_minimum: 1,
+                    fortified_armor_change: Some(-6),
+                    ..crate::pending::SelectEnemyTemplate::new()
+                },
+            }
+            .describe()
+            .as_deref(),
+            Some("Enemy Armor -3/-6 if fortified (min 1)")
+        );
+        assert_eq!(
+            CardEffect::SelectCombatEnemy {
+                template: crate::pending::SelectEnemyTemplate {
+                    exclude_arcane_immune: true,
+                    skip_attack: true,
+                    armor_change: -4,
+                    armor_minimum: 1,
+                    ..crate::pending::SelectEnemyTemplate::new()
+                },
+            }
+            .describe()
+            .as_deref(),
+            Some("Skip enemy attack, Enemy Armor -4 (min 1, not Arcane Immune)")
+        );
+        assert_eq!(
+            CardEffect::SelectCombatEnemy {
+                template: crate::pending::SelectEnemyTemplate {
+                    skip_attack: true,
+                    ..crate::pending::SelectEnemyTemplate::new()
+                },
+            }
+            .describe()
+            .as_deref(),
+            Some("Skip enemy attack")
+        );
+        assert_eq!(
+            CardEffect::SelectCombatEnemy {
+                template: crate::pending::SelectEnemyTemplate::new(),
+            }
+            .describe()
+            .as_deref(),
+            Some("Target enemy")
+        );
+
+        let discard_wound = CardEffect::DiscardCost {
+            count: 1,
+            filter_wounds: false,
+            wounds_only: true,
+            then_effect: Box::new(CardEffect::DrawCards { count: 1 }),
+        };
+        assert_eq!(
+            discard_wound.describe().as_deref(),
+            Some("Discard Wound → Draw 1")
+        );
+
+        let discard_card_noop = CardEffect::DiscardCost {
+            count: 1,
+            filter_wounds: true,
+            wounds_only: false,
+            then_effect: Box::new(CardEffect::Noop),
+        };
+        assert_eq!(
+            discard_card_noop.describe().as_deref(),
+            Some("Discard card")
+        );
     }
 }

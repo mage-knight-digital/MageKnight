@@ -600,6 +600,10 @@ pub struct CombatState {
     pub cumbersome_reductions: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cumbersome_attack_reductions: BTreeMap<String, BTreeMap<usize, u32>>,
+    /// Per-attack damage already absorbed by units during AssignDamage
+    /// (`enemy_instance_id -> attack_index -> absorbed`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attack_damage_absorbed: BTreeMap<String, BTreeMap<usize, u32>>,
     pub used_defend: BTreeMap<String, String>,
     pub defend_bonuses: BTreeMap<String, u32>,
     pub vampiric_armor_bonus: BTreeMap<String, u32>,
@@ -659,6 +663,7 @@ impl Default for CombatState {
             per_enemy_attack: BTreeMap::new(),
             cumbersome_reductions: BTreeMap::new(),
             cumbersome_attack_reductions: BTreeMap::new(),
+            attack_damage_absorbed: BTreeMap::new(),
             used_defend: BTreeMap::new(),
             defend_bonuses: BTreeMap::new(),
             vampiric_armor_bonus: BTreeMap::new(),

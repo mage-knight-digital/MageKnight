@@ -16,8 +16,8 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit},
 };
 use mk_data::cards::{
-    CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH, CARD_RESTORATION, CARD_SWIFTNESS,
-    CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND, CARD_WOUND,
+    CARD_BRAEVALAR_DRUIDIC_PATHS, CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH,
+    CARD_RESTORATION, CARD_SWIFTNESS, CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
@@ -741,4 +741,145 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
     assert!(opp_pending.phase.is_none());
     assert!(opp_pending.options.is_empty());
     assert!(opp_pending.card_ids.is_empty());
+}
+
+#[test]
+fn terrain_cost_reduction_client_phase_is_owner_only_and_effects_describe_cleanly() {
+    use mk_data::cards::get_card;
+    use mk_engine::client_state::{
+        PENDING_PHASE_HEX_COST_REDUCTION, PENDING_PHASE_TERRAIN_COST_REDUCTION,
+    };
+    use mk_types::enums::{BasicManaColor, ManaColor, TileId};
+    use mk_types::hex::HexCoord;
+    use mk_types::state::{HexState, ManaToken, ManaTokenSource};
+
+    const KIND_TCR: &str = "terrain_cost_reduction";
+
+    // CardEffect::describe() + Choice description agreement for both new variants.
+    let hex_effect = CardEffect::SelectHexForCostReduction {
+        reduction: -1,
+        minimum_cost: 2,
+    };
+    let terrain_effect = CardEffect::SelectTerrainForCostReduction {
+        reduction: -2,
+        minimum_cost: 1,
+    };
+    assert_eq!(
+        hex_effect.describe().as_deref(),
+        Some("Reduce 1 hex move cost by 1 (min 2)")
+    );
+    assert_eq!(
+        terrain_effect.describe().as_deref(),
+        Some("Reduce 1 terrain move cost by 2 (min 1)")
+    );
+    let druidic = get_card(CARD_BRAEVALAR_DRUIDIC_PATHS).unwrap();
+    assert_eq!(
+        druidic.basic_effect.describe().as_deref(),
+        Some("Move 2, Reduce 1 hex move cost by 1 (min 2)")
+    );
+    assert_eq!(
+        druidic.powered_effect.describe().as_deref(),
+        Some("Move 4, Reduce 1 terrain move cost by 1 (min 2)")
+    );
+
+    let mut choice_state = create_two_player_game(42, Hero::Braevalar, Hero::Tovak);
+    choice_state.round_phase = RoundPhase::PlayerTurns;
+    choice_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![hex_effect.clone(), terrain_effect.clone()],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+    let opp = to_client_state(&choice_state, &choice_state.players[1].id);
+    assert!(opp.players[0].pending.as_ref().unwrap().options.is_empty());
+    assert_choice_agrees(&choice_state, 0, "Reduce 1 hex move cost by 1 (min 2)");
+    assert_choice_agrees(&choice_state, 1, "Reduce 1 terrain move cost by 2 (min 1)");
+
+    // ClientPendingInfo.phase owner-only visibility for Hex and Terrain modes.
+    let origin = HexCoord::new(0, 0);
+    let swamp = HexCoord::new(1, 0);
+    let mut state = create_two_player_game(42, Hero::Braevalar, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)];
+    state.players[0].position = Some(origin);
+    state.map.hexes.clear();
+    for (coord, terrain) in [(origin, mk_types::enums::Terrain::Plains), (swamp, mk_types::enums::Terrain::Swamp)] {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+
+    let mut hex_state = state.clone();
+    let mut undo = UndoStack::new();
+    let epoch = hex_state.action_epoch;
+    apply_legal_action(
+        &mut hex_state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let owner = to_client_state(&hex_state, &hex_state.players[0].id);
+    let owner_pending = owner.players[0].pending.as_ref().unwrap();
+    assert_eq!(owner_pending.kind, KIND_TCR);
+    assert_eq!(
+        owner_pending.phase.as_deref(),
+        Some(PENDING_PHASE_HEX_COST_REDUCTION)
+    );
+    let opponent = to_client_state(&hex_state, &hex_state.players[1].id);
+    let opp_pending = opponent.players[0].pending.as_ref().unwrap();
+    assert_eq!(opp_pending.kind, KIND_TCR);
+    assert!(opp_pending.phase.is_none());
+
+    let mut terrain_state = state;
+    terrain_state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut t_undo = UndoStack::new();
+    let epoch = terrain_state.action_epoch;
+    apply_legal_action(
+        &mut terrain_state,
+        &mut t_undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let owner = to_client_state(&terrain_state, &terrain_state.players[0].id);
+    let owner_pending = owner.players[0].pending.as_ref().unwrap();
+    assert_eq!(owner_pending.kind, KIND_TCR);
+    assert_eq!(
+        owner_pending.phase.as_deref(),
+        Some(PENDING_PHASE_TERRAIN_COST_REDUCTION)
+    );
+    let opponent = to_client_state(&terrain_state, &terrain_state.players[1].id);
+    let opp_pending = opponent.players[0].pending.as_ref().unwrap();
+    assert_eq!(opp_pending.kind, KIND_TCR);
+    assert!(opp_pending.phase.is_none());
 }

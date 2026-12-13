@@ -869,16 +869,18 @@ fn braevalar_druidic_paths() -> CardDefinition {
         basic_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::GainMove { amount: 2 },
-                CardEffect::Other {
-                    effect_type: EffectType::SelectHexForCostReduction,
+                CardEffect::SelectHexForCostReduction {
+                    reduction: -1,
+                    minimum_cost: 2,
                 },
             ],
         },
         powered_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::GainMove { amount: 4 },
-                CardEffect::Other {
-                    effect_type: EffectType::SelectTerrainForCostReduction,
+                CardEffect::SelectTerrainForCostReduction {
+                    reduction: -1,
+                    minimum_cost: 2,
                 },
             ],
         },
@@ -4695,6 +4697,39 @@ mod tests {
         for id in ids {
             assert!(get_card(id).is_some(), "Missing hero card: {}", id);
         }
+    }
+
+    #[test]
+    fn braevalar_druidic_paths_uses_parameterized_cost_reduction_effects() {
+        let card = get_card(CARD_BRAEVALAR_DRUIDIC_PATHS).unwrap();
+        assert!(matches!(
+            &card.basic_effect,
+            CardEffect::Compound { effects }
+                if matches!(
+                    effects.as_slice(),
+                    [
+                        CardEffect::GainMove { amount: 2 },
+                        CardEffect::SelectHexForCostReduction {
+                            reduction: -1,
+                            minimum_cost: 2,
+                        },
+                    ]
+                )
+        ));
+        assert!(matches!(
+            &card.powered_effect,
+            CardEffect::Compound { effects }
+                if matches!(
+                    effects.as_slice(),
+                    [
+                        CardEffect::GainMove { amount: 4 },
+                        CardEffect::SelectTerrainForCostReduction {
+                            reduction: -1,
+                            minimum_cost: 2,
+                        },
+                    ]
+                )
+        ));
     }
 
     #[test]
