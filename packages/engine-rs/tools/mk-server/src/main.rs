@@ -1120,6 +1120,7 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    mod druidic_paths_ws;
     mod ws_contract_fixture;
 
     use super::*;

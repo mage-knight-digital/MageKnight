@@ -4702,6 +4702,14 @@ mod tests {
     #[test]
     fn braevalar_druidic_paths_uses_parameterized_cost_reduction_effects() {
         let card = get_card(CARD_BRAEVALAR_DRUIDIC_PATHS).unwrap();
+        assert_eq!(card.id, CARD_BRAEVALAR_DRUIDIC_PATHS);
+        assert_eq!(card.color, CardColor::Blue);
+        assert_eq!(card.card_type, DeedCardType::BasicAction);
+        assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Blue));
+        assert_eq!(card.sideways_value, 1);
+        assert!(!card.destroy_on_powered);
+        assert_eq!(card.basic_categories, &[CardCategory::Movement]);
+        assert_eq!(card.powered_categories, &[CardCategory::Movement]);
         assert!(matches!(
             &card.basic_effect,
             CardEffect::Compound { effects }
