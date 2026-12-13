@@ -237,8 +237,8 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
       return true;
     });
 
-    let overlayActive = false;
-    let capturedApp: Application | null = null;
+    const overlayState = { active: false };
+    const appRef: { current: Application | null } = { current: null };
     const map = createTestMap();
 
     const renderScene = (
@@ -261,12 +261,12 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
                     <PixiAppProvider>
                       <OverlayStateSpy
                         onChange={(active) => {
-                          overlayActive = active;
+                          overlayState.active = active;
                         }}
                       />
                       <PixiAppCapture
                         onApp={(app) => {
-                          capturedApp = app;
+                          appRef.current = app;
                         }}
                       />
                       <HexCostReductionOverlay />
@@ -301,9 +301,10 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
       expect(
         harness.dom.document.querySelector('[data-testid="terrain-cost-reduction-overlay"]')
       ).toBeNull();
-      expect(overlayActive).toBe(false);
+      expect(overlayState.active).toBe(false);
 
-      const hexOverlays = capturedApp!.stage.getChildByLabel("hexOverlays", true);
+      expect(appRef.current).not.toBeNull();
+      const hexOverlays = appRef.current!.stage.getChildByLabel("hexOverlays", true);
       expect(hexOverlays).not.toBeNull();
 
       const forestHex = hexOverlays!.getChildByLabel(`hex-${hexKey(HEX_FOREST)}`) as Graphics | null;
@@ -375,7 +376,7 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
       expect(
         harness.dom.document.querySelector('[data-testid="terrain-cost-reduction-overlay"]')
       ).not.toBeNull();
-      expect(overlayActive).toBe(true);
+      expect(overlayState.active).toBe(true);
 
       const plainsBtn = harness.dom.document.querySelector(
         `button[data-testid="terrain-cost-reduction-option-${TERRAIN_PLAINS}"]`
@@ -402,7 +403,7 @@ describe("mounted overlays + PixiHexGrid end-to-end interaction", () => {
       expect(
         harness.dom.document.querySelector('[data-testid="terrain-cost-reduction-overlay"]')
       ).toBeNull();
-      expect(overlayActive).toBe(false);
+      expect(overlayState.active).toBe(false);
     } finally {
       try {
         await harness.cleanup();
@@ -576,9 +577,9 @@ describe("HexCostReductionOverlay Undo & Escape key guards", () => {
       ],
     });
 
-    let overlayActive = false;
-    let capturedApp: Application | null = null;
-    let blockingModalEscapes = 0;
+    const overlayState = { active: false };
+    const appRef: { current: Application | null } = { current: null };
+    const modalTracker = { escapes: 0 };
 
     function EscapeClosingBlockingModal({
       active,
@@ -592,7 +593,7 @@ describe("HexCostReductionOverlay Undo & Escape key guards", () => {
         if (!active) return;
         const onKeyDown = (e: KeyboardEvent) => {
           if (e.key === "Escape") {
-            blockingModalEscapes += 1;
+            modalTracker.escapes += 1;
             onClose();
           }
         };
@@ -614,12 +615,12 @@ describe("HexCostReductionOverlay Undo & Escape key guards", () => {
                   <PixiAppProvider>
                     <OverlayStateSpy
                       onChange={(active) => {
-                        overlayActive = active;
+                        overlayState.active = active;
                       }}
                     />
                     <PixiAppCapture
                       onApp={(app) => {
-                        capturedApp = app;
+                        appRef.current = app;
                       }}
                     />
                     {/* Mount HexCostReductionOverlay BEFORE PixiHexGrid to match GameView order */}
@@ -644,7 +645,8 @@ describe("HexCostReductionOverlay Undo & Escape key guards", () => {
       });
       await flushAsync();
 
-      const hexOverlays = capturedApp!.stage.getChildByLabel("hexOverlays", true)!;
+      expect(appRef.current).not.toBeNull();
+      const hexOverlays = appRef.current!.stage.getChildByLabel("hexOverlays", true)!;
       const villageOverlay = hexOverlays.getChildByLabel(`hex-${hexKey(HEX_FOREST)}`) as Graphics;
       const keepOverlay = hexOverlays.getChildByLabel(`hex-${hexKey(HEX_HILLS)}`) as Graphics;
 
@@ -653,7 +655,7 @@ describe("HexCostReductionOverlay Undo & Escape key guards", () => {
         villageOverlay.emit("rightclick", { preventDefault: () => {} } as never);
       });
       await flushAsync(20);
-      expect(overlayActive).toBe(false);
+      expect(overlayState.active).toBe(false);
       expect(harness.dom.document.querySelector(".site-panel--open")).not.toBeNull();
       expect(harness.dom.document.querySelector(".site-panel__name")?.textContent).toContain("Village");
 
@@ -661,38 +663,47 @@ describe("HexCostReductionOverlay Undo & Escape key guards", () => {
       await act(async () => {
         keepOverlay.emit("rightclick", { preventDefault: () => {} } as never);
       });
-      expect(overlayActive).toBe(false);
+      expect(overlayState.active).toBe(false);
       expect(harness.dom.document.querySelector(".site-panel--open")).not.toBeNull();
       expect(harness.dom.document.querySelector(".site-panel__name")?.textContent).toContain("Keep");
 
       // 3. When a blocking modal (e.g. OfferView) is open over SitePanel, Escape closes ONLY that modal
-      let modalClosed = false;
+      const modalState = { closed: false };
       await act(async () => {
         harness.root.render(
           renderScene(true, () => {
-            modalClosed = true;
+            modalState.closed = true;
           })
         );
       });
-      expect(overlayActive).toBe(true);
+      expect(overlayState.active).toBe(true);
       await act(async () => {
         harness.dom.document.body.dispatchEvent(
           new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
         );
       });
-      expect(blockingModalEscapes).toBe(1);
-      expect(modalClosed).toBe(true);
+      expect(modalTracker.escapes).toBe(1);
+      expect(modalState.closed).toBe(true);
       expect(sent).toHaveLength(0);
 
       // Re-render with blocking modal closed: SitePanel must still be open
       await act(async () => {
         harness.root.render(renderScene(false, () => {}));
       });
-      expect(overlayActive).toBe(false);
+      expect(overlayState.active).toBe(false);
       expect(harness.dom.document.querySelector(".site-panel--open")).not.toBeNull();
       expect(harness.dom.document.querySelector(".site-panel__name")?.textContent).toContain("Keep");
 
-      // 4. First Escape closes SitePanel WITHOUT dispatching HexCostReductionOverlay Undo
+      // Repeated Escape while SitePanel is open is ignored
+      await act(async () => {
+        harness.dom.document.body.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true, repeat: true })
+        );
+      });
+      expect(harness.dom.document.querySelector(".site-panel--open")).not.toBeNull();
+      expect(sent).toHaveLength(0);
+
+      // 4. First fresh Escape closes SitePanel WITHOUT dispatching HexCostReductionOverlay Undo
       await act(async () => {
         harness.dom.document.body.dispatchEvent(
           new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
@@ -701,7 +712,15 @@ describe("HexCostReductionOverlay Undo & Escape key guards", () => {
       expect(sent).toHaveLength(0);
       expect(harness.dom.document.querySelector(".site-panel--open")).toBeNull();
 
-      // 5. Next Escape (now that SitePanel is closed) DOES dispatch ACTION_UNDO with epoch
+      // Key-repeat Escape immediately after dismissing SitePanel must NOT trigger Undo
+      await act(async () => {
+        harness.dom.document.body.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true, repeat: true })
+        );
+      });
+      expect(sent).toHaveLength(0);
+
+      // 5. Next fresh Escape (now that SitePanel is closed) DOES dispatch ACTION_UNDO with epoch
       await act(async () => {
         harness.dom.document.body.dispatchEvent(
           new harness.dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
@@ -805,14 +824,19 @@ describe("TerrainCostReductionOverlay formatting & GameProvider stale-epoch prot
   it("drops stale-epoch clicks in mounted GameProvider while delivering current-epoch clicks", () => {
     const plainsAction: LegalAction = { ResolveTerrainCostReduction: { terrain: TERRAIN_PLAINS } };
     const sentFrames: Array<{ type: "action"; action: LegalAction; epoch: number }> = [];
-    let deliverInitial: (() => void) | null = null;
-    let deliverNext: (() => void) | null = null;
+    const deliveries: {
+      deliverInitial: (() => void) | null;
+      deliverNext: (() => void) | null;
+    } = {
+      deliverInitial: null,
+      deliverNext: null,
+    };
 
     const harness = mountGameProviderHarness({
       gameConfig: SOLO_CONFIG,
       initialReadyState: 1,
       onConnect: (ctx) => {
-        deliverInitial = () => {
+        deliveries.deliverInitial = () => {
           ctx.open();
           ctx.deliverImmediate({
             type: "state_update",
@@ -833,7 +857,7 @@ describe("TerrainCostReductionOverlay formatting & GameProvider stale-epoch prot
       onClientMessage: (msg, ctx) => {
         if (msg.type !== "action") return;
         sentFrames.push(msg);
-        deliverNext = () => {
+        deliveries.deliverNext = () => {
           ctx.deliverImmediate({
             type: "state_update",
             state: createWireState({
@@ -855,7 +879,7 @@ describe("TerrainCostReductionOverlay formatting & GameProvider stale-epoch prot
 
     try {
       act(() => {
-        deliverInitial?.();
+        deliveries.deliverInitial?.();
       });
       expect(harness.getCtx()).not.toBeNull();
 
@@ -870,7 +894,7 @@ describe("TerrainCostReductionOverlay formatting & GameProvider stale-epoch prot
       expect(sentFrames).toEqual([{ type: "action", action: plainsAction, epoch: 41 }]);
 
       act(() => {
-        deliverNext?.();
+        deliveries.deliverNext?.();
       });
       expect(harness.dom.queryButton(`terrain-cost-reduction-option-${TERRAIN_PLAINS}`)).toBeNull();
     } finally {
@@ -894,9 +918,9 @@ describe("useGameBoardSelectors + useHexInteraction edge cases", () => {
       readonly handleHexClick: (coord: HexCoord) => void;
       readonly hexCostReductionTargets: readonly HexCoord[];
     }
-    let latestApi: HookProbeApi | null = null;
+    const apiRef: { current: HookProbeApi | null } = { current: null };
     const captureApi = (api: HookProbeApi) => {
-      latestApi = api;
+      apiRef.current = api;
     };
 
     function HookProbe({
@@ -965,14 +989,15 @@ describe("useGameBoardSelectors + useHexInteraction edge cases", () => {
         );
       });
 
-      expect(latestApi!.hexCostReductionTargets).toEqual([HEX_FOREST]);
-      expect(latestApi!.getMoveHighlight(HEX_FOREST)).toEqual({ type: "cost_reduction" });
-      expect(latestApi!.getMoveHighlight(HEX_LAKE)).toEqual({ type: "none" });
+      expect(apiRef.current).not.toBeNull();
+      expect(apiRef.current!.hexCostReductionTargets).toEqual([HEX_FOREST]);
+      expect(apiRef.current!.getMoveHighlight(HEX_FOREST)).toEqual({ type: "cost_reduction" });
+      expect(apiRef.current!.getMoveHighlight(HEX_LAKE)).toEqual({ type: "none" });
 
-      latestApi!.handleHexClick(HEX_LAKE);
+      apiRef.current!.handleHexClick(HEX_LAKE);
       expect(sent).toHaveLength(0);
 
-      latestApi!.handleHexClick(HEX_FOREST);
+      apiRef.current!.handleHexClick(HEX_FOREST);
       expect(sent).toEqual([{ action: hexForestAction, epoch: 31 }]);
 
       // isMyTurn === false blocks dispatch
@@ -988,7 +1013,7 @@ describe("useGameBoardSelectors + useHexInteraction edge cases", () => {
           />
         );
       });
-      latestApi!.handleHexClick(HEX_FOREST);
+      apiRef.current!.handleHexClick(HEX_FOREST);
       expect(sent).toHaveLength(1);
 
       // isInteractionBlocked === true blocks dispatch
@@ -1004,7 +1029,7 @@ describe("useGameBoardSelectors + useHexInteraction edge cases", () => {
           />
         );
       });
-      latestApi!.handleHexClick(HEX_FOREST);
+      apiRef.current!.handleHexClick(HEX_FOREST);
       expect(sent).toHaveLength(1);
     } finally {
       await harness.cleanup();

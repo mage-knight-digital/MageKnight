@@ -60,7 +60,12 @@ export function HexCostReductionOverlay() {
   useEffect(() => {
     if (!isActive || !undoAction || isOverlayActive || hasDismissiblePanel) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !isEditableHotkeyTarget(event.target)) {
+      if (
+        event.key === "Escape" &&
+        !event.repeat &&
+        !event.defaultPrevented &&
+        !isEditableHotkeyTarget(event.target)
+      ) {
         handleUndo();
       }
     };

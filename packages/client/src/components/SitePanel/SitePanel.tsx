@@ -707,7 +707,12 @@ export function SitePanel({
     if (!isEffectivelyOpen || isBlockedByOverlay) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !isEditableHotkeyTarget(e.target)) {
+      if (
+        e.key === "Escape" &&
+        !e.repeat &&
+        !e.defaultPrevented &&
+        !isEditableHotkeyTarget(e.target)
+      ) {
         e.preventDefault();
         onClose();
       }
