@@ -8,7 +8,6 @@ import { Container, Graphics } from "pixi.js";
 import type { PixelPosition } from "../types";
 import { HEX_SIZE } from "../types";
 import type { DustParticle } from "./types";
-import { ParticleEmitter } from "./ParticleEmitter";
 
 /**
  * Mini dust burst for smaller objects (enemies, tokens)
@@ -381,31 +380,4 @@ export class DustBurstEffect {
       this.onComplete();
     }
   }
-}
-
-/**
- * Legacy function for backward compatibility - now creates the improved dust effect
- */
-export function createDustBurst(
-  container: Container,
-  origin: PixelPosition,
-  onComplete?: () => void
-): ParticleEmitter {
-  // Create the new dust effect but return a fake emitter for compatibility
-  // The ParticleManager will handle updating it
-  return new ParticleEmitter(
-    container,
-    origin,
-    {
-      count: 0, // No particles from this - we'll use DustBurstEffect instead
-      lifetime: 1,
-      startSize: 0,
-      endSize: 0,
-      colors: [0x000000],
-      startAlpha: 0,
-      endAlpha: 0,
-      speed: 0,
-    },
-    onComplete
-  );
 }

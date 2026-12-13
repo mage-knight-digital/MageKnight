@@ -654,13 +654,6 @@ export function isAmbientPlaying(): boolean {
 }
 
 /**
- * Get current track ID (returns music layer track for backwards compatibility)
- */
-export function getCurrentTrackId(): string | null {
-  return musicLayer.currentTrackId;
-}
-
-/**
  * Enable/disable a category for appropriate layer
  */
 export function setCategoryEnabled(category: TrackCategory, enabled: boolean): void {
