@@ -88,7 +88,12 @@ const toUnit = (unitInstanceId: string, attackIndex = 0): LegalAction => ({
   AssignDamageToUnit: { enemy_index: 0, attack_index: attackIndex, unit_instance_id: unitInstanceId },
 });
 
-function mountOverlay(units: ClientPlayerUnit[], sent: LegalAction[]) {
+function mountOverlay(
+  units: ClientPlayerUnit[],
+  sent: LegalAction[],
+  /** Mirrors GameProvider refusing a dispatch while another answer is in flight. */
+  accept?: (action: LegalAction) => boolean,
+) {
   const renderOverlay = (combat: ClientCombatState, actions: LegalAction[]) => (
     <OverlayProvider>
       <PixiAppProvider>
@@ -101,7 +106,9 @@ function mountOverlay(units: ClientPlayerUnit[], sent: LegalAction[]) {
             }),
             actions,
             (action) => {
+              if (accept && !accept(action)) return false;
               sent.push(action);
+              return true;
             },
           )}
         >
@@ -224,6 +231,69 @@ describe("Split damage assignment keeps the question open", () => {
       dom.render(render(assignDamageCombat(ironclads([brutalPhysical(5)])), [hero(), toUnit("unit_thug")]));
       expect(panelText(dom)).toContain("5 of 8 Physical damage left");
       expect(dom.queryButton("assign-unit-unit_thug")).not.toBeNull();
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("Damage question across refused dispatches and disconnects", () => {
+  it("keeps the question open when the hero answer is refused while a unit answer is in flight", () => {
+    const sent: LegalAction[] = [];
+    const units = [readyUnit("unit_0", UNIT_PEASANTS), readyUnit("unit_1", UNIT_UTEM_GUARDSMEN)];
+    let isInFlight = false;
+    const render = mountOverlay(units, sent, () => {
+      if (isInFlight) return false;
+      isInFlight = true;
+      return true;
+    });
+
+    const dom = mountInDom(
+      render(assignDamageCombat(ironclads([brutalPhysical(8)])), [hero(), toUnit("unit_0"), toUnit("unit_1")]),
+    );
+    try {
+      dom.clickText("button", "Take 8 damage: Ironclads");
+      dom.clickButton("assign-unit-unit_0");
+      dom.clickButton("damage-take-all-btn");
+      expect(sent).toEqual([toUnit("unit_0")]);
+      expect(panelText(dom)).not.toBeNull();
+
+      // The unit reply lands; the same question is still there for the carryover.
+      isInFlight = false;
+      dom.render(render(assignDamageCombat(ironclads([brutalPhysical(5)])), [hero(), toUnit("unit_1")]));
+      expect(panelText(dom)).toContain("5 of 8 Physical damage left");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("brings the question back after a disconnect on the same attack, and drops it if the attack changed", () => {
+    const sent: LegalAction[] = [];
+    const units = [readyUnit("unit_0", UNIT_PEASANTS), readyUnit("unit_1", UNIT_UTEM_GUARDSMEN)];
+    const render = mountOverlay(units, sent);
+    const carryover = assignDamageCombat(ironclads([brutalPhysical(5)]));
+
+    const dom = mountInDom(
+      render(assignDamageCombat(ironclads([brutalPhysical(8)])), [hero(), toUnit("unit_0"), toUnit("unit_1")]),
+    );
+    try {
+      dom.clickText("button", "Take 8 damage: Ironclads");
+      dom.clickButton("assign-unit-unit_0");
+
+      // Session drops: no legal actions, combat state retained.
+      dom.render(render(carryover, []));
+      expect(panelText(dom)).toBeNull();
+
+      // Reconnected on the same pending attack: the question returns.
+      dom.render(render(carryover, [hero(), toUnit("unit_1")]));
+      expect(panelText(dom)).toContain("5 of 8 Physical damage left");
+
+      // Another drop, then the engine has moved on to a different attack: the question is gone for good.
+      dom.render(render(carryover, []));
+      dom.render(render(carryover, [hero(1)]));
+      expect(panelText(dom)).toBeNull();
+      dom.render(render(carryover, [hero(), toUnit("unit_1")]));
+      expect(panelText(dom)).toBeNull();
     } finally {
       dom.unmount();
     }

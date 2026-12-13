@@ -11,7 +11,7 @@ import { HERO_NAMES, getUnit } from "@mage-knight/shared";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { formatUnitDisplayName } from "../../rust/legalActionUtils";
 import type { ClientEnemyAttackDamage, LegalAction } from "../../rust/types";
-import { getElementInfo, resistsElement } from "../../utils/enemyAttacks";
+import { getElementInfo, hasCarryover, resistsElement } from "../../utils/enemyAttacks";
 import { ChoicePlates, type ChoicePlate } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 
@@ -42,7 +42,7 @@ const HERO_PLATE_ID = "hero";
 export function describeAttackDamage(attackDamage: ClientEnemyAttackDamage): string {
   const { remainingDamage, totalDamage, element, isBrutal, isPoison, isParalyze } = attackDamage;
   const elementName = getElementInfo(element).name;
-  const amount = remainingDamage < totalDamage
+  const amount = hasCarryover(attackDamage)
     ? `${remainingDamage} of ${totalDamage} ${elementName} damage left`
     : `${totalDamage} ${elementName} damage`;
   return [amount, isBrutal && "Brutal", isPoison && "Poison", isParalyze && "Paralyze"]
@@ -106,7 +106,7 @@ export function DamageAssignmentPanel({
   const handleSelect = useCallback((id: string) => plates.find((plate) => plate.id === id)?.onChoose(), [plates]);
 
   const isHeroOnly = plates.length > 0 && plates.every((plate) => plate.id === HERO_PLATE_ID);
-  const isPartlyTaken = attackDamage !== undefined && attackDamage.remainingDamage < attackDamage.totalDamage;
+  const isPartlyTaken = attackDamage !== undefined && hasCarryover(attackDamage);
   const note = [
     attackDamage && describeAttackDamage(attackDamage),
     isHeroOnly && isPartlyTaken && "Only your hero can take the rest.",

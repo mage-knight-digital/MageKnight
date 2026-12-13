@@ -48,7 +48,7 @@ function describeEnemy(enemy: ClientCombatEnemy, isTargeted: boolean): string {
 
 export function CombatOverlay({ combat }: CombatOverlayProps) {
   const { enemies, phase } = combat;
-  const { sendAction } = useGame();
+  const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
   const combatActions = useCombatActions();
   const viewport = useViewport();
@@ -61,7 +61,9 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
 
   // Kept with its phase and attack, and cleared as soon as that attack is no longer the one
   // awaiting assignment (fully taken, moved on to the next attack, or the phase changed), so
-  // undoing back into it later never reopens an old prompt.
+  // undoing back into it later never reopens an old prompt. While the session has no legal
+  // actions at all (disconnected or not ready) only a phase change clears it, so the same
+  // question comes back once the engine's actions return.
   const [damageQuestion, setDamageQuestion] = useState<{
     phase: typeof phase;
     instanceId: string;
@@ -73,7 +75,7 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   const damage = damagingEnemy
     ? getEnemyDamage(damagingEnemy, combat, combatActions, damageQuestion?.attackIndex)
     : null;
-  if (damageQuestion && !damage) {
+  if (damageQuestion && (damageQuestion.phase !== phase || (!damage && legalActions.length > 0))) {
     setDamageQuestion(null);
   }
   const unmatchedDamage = useMemo(
@@ -169,7 +171,8 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
           thugsPaymentActions={combatActions.thugsDamagePayment}
           onPayThugsInfluence={(action) => sendAction(action)}
           onSendAction={(action) => {
-            sendAction(action);
+            // A refused dispatch (another answer still in flight) leaves the question open.
+            if (sendAction(action) === false) return;
             // The hero takes all that is left; a unit may leave some for the next answer.
             if (action === damage.heroAction) setDamageQuestion(null);
           }}

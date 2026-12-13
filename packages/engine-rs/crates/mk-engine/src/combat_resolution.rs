@@ -1923,7 +1923,7 @@ pub(crate) fn attack_awaits_assignment(enemy: &CombatEnemy, attack_index: usize)
 ///
 /// Zero when the enemy cannot attack the player (defeated, hidden, not faced, skipped) or the
 /// attack no longer awaits assignment. Built from the same predicates as [`unassigned_attacks`]
-/// so the client projection cannot diverge from damage-assignment enumeration.
+/// and the `AssignDamageTo*` validator, so the client projection cannot diverge from either.
 pub(crate) fn unassigned_attack_damage(
     combat: &CombatState,
     enemy: &CombatEnemy,

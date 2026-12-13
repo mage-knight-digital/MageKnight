@@ -8,9 +8,11 @@ import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
-  RESIST_FIRE,
-  RESIST_ICE,
-  RESIST_PHYSICAL,
+  ELEMENT_COLD_FIRE,
+  ELEMENT_FIRE,
+  ELEMENT_ICE,
+  ELEMENT_PHYSICAL,
+  type Element,
 } from "@mage-knight/shared";
 import type {
   ClientCombatAccumulator,
@@ -26,6 +28,7 @@ import {
   TABLE_GLYPH_WOUND,
   type TableGlyphName,
 } from "../TableGlyph";
+import { resistsElement } from "../../utils/enemyAttacks";
 
 type ElementKey = keyof ElementalValues;
 
@@ -36,6 +39,13 @@ const ELEMENT_WORDS: Record<ElementKey, string> = {
   coldFire: "cold fire",
 };
 const ELEMENT_KEYS: readonly ElementKey[] = ["physical", "fire", "ice", "coldFire"];
+
+const ELEMENT_BY_KEY: Record<ElementKey, Element> = {
+  physical: ELEMENT_PHYSICAL,
+  fire: ELEMENT_FIRE,
+  ice: ELEMENT_ICE,
+  coldFire: ELEMENT_COLD_FIRE,
+};
 
 export interface CombatTallyEntry {
   readonly label: string;
@@ -107,16 +117,7 @@ export function getCombatTally(combat: ClientCombatState, accumulator: ClientCom
 
 function getResistedElements(enemy: ClientCombatEnemy): readonly ElementKey[] {
   const resistances = enemy.effectiveResistances ?? enemy.resistances;
-  const resistsFire = resistances.includes(RESIST_FIRE);
-  const resistsIce = resistances.includes(RESIST_ICE);
-  const isResisted: Record<ElementKey, boolean> = {
-    physical: resistances.includes(RESIST_PHYSICAL),
-    fire: resistsFire,
-    ice: resistsIce,
-    // Cold fire is only weakened by an enemy that resists both halves of it.
-    coldFire: resistsFire && resistsIce,
-  };
-  return ELEMENT_KEYS.filter((key) => isResisted[key]);
+  return ELEMENT_KEYS.filter((key) => resistsElement(resistances, ELEMENT_BY_KEY[key]));
 }
 
 /**

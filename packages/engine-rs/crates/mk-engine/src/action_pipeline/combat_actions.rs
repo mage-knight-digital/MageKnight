@@ -1216,9 +1216,7 @@ fn validate_damage_assignment_target<'a>(
         ));
     }
     if !combat_resolution::can_attack_player(combat, enemy, player_id, &state.active_modifiers)
-        || attack_index >= enemy.attacks_damage_assigned.len()
-        || combat_resolution::attack_is_prevented(enemy, attack_index)
-        || enemy.attacks_damage_assigned[attack_index]
+        || !combat_resolution::attack_awaits_assignment(enemy, attack_index)
     {
         return Err(ApplyError::InternalError(format!(
             "{action_name}: enemy attack is not pending damage assignment"

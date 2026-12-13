@@ -11,7 +11,7 @@ import {
   type EnemyDefinition,
   type ResistanceType,
 } from "@mage-knight/shared";
-import type { ClientCombatEnemy, ClientEnemyAttack } from "../rust";
+import type { ClientCombatEnemy, ClientEnemyAttack, ClientEnemyAttackDamage } from "../rust";
 
 export interface ElementInfo {
   readonly name: string;
@@ -47,7 +47,7 @@ export function getElementInfo(element: string): ElementInfo {
   return ELEMENT_INFO[element as Element] ?? ELEMENT_INFO[ELEMENT_PHYSICAL];
 }
 
-/** The resistances a unit needs to resist an attack element: Cold Fire takes both Fire and Ice. */
+/** The resistances needed to resist an attack element: Cold Fire is only weakened by resisting both Fire and Ice. */
 const RESISTANCES_NEEDED: Record<Element, readonly ResistanceType[]> = {
   [ELEMENT_PHYSICAL]: [RESIST_PHYSICAL],
   [ELEMENT_FIRE]: [RESIST_FIRE],
@@ -59,6 +59,11 @@ const RESISTANCES_NEEDED: Record<Element, readonly ResistanceType[]> = {
 export function resistsElement(resistances: readonly ResistanceType[], element: Element): boolean {
   const needed = RESISTANCES_NEEDED[element] ?? [];
   return needed.length > 0 && needed.every((resistance) => resistances.includes(resistance));
+}
+
+/** Whether units have already absorbed part of this attack, leaving carryover. */
+export function hasCarryover({ remainingDamage, totalDamage }: ClientEnemyAttackDamage): boolean {
+  return remainingDamage < totalDamage;
 }
 
 export type EnemyAttackEntry = EnemyAttack | ClientEnemyAttack;

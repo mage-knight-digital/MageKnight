@@ -2032,6 +2032,12 @@ mod tests {
             state.combat.as_mut().unwrap().enemies[0].attacks_blocked[0] = true;
         });
         assert_eq!(partially_blocked, vec![physical(1, 0), physical(1, 1)]);
+
+        // An enemy that can no longer attack (defeated) keeps its total but has nothing left to assign.
+        let defeated = damage_for(ENEMY_PROWLERS, None, &|state, _| {
+            state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+        });
+        assert_eq!(defeated, vec![physical(4, 0)]);
     }
 
     #[test]
