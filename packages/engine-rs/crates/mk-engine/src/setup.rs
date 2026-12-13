@@ -406,6 +406,7 @@ pub fn create_solo_game_with_scenario(
     GameState {
         phase: GamePhase::Round,
         time_of_day: initial_time,
+        darkness_fallen: false,
         round: 1,
         turn_order: vec![player_id_owned.clone(), dummy_id],
         current_player_index: 0,
@@ -598,6 +599,7 @@ pub fn create_multiplayer_game(
     GameState {
         phase: GamePhase::Round,
         time_of_day: initial_time,
+        darkness_fallen: false,
         round: 1,
         turn_order,
         current_player_index: 0,

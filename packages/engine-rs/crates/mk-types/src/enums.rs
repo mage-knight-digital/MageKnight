@@ -229,6 +229,7 @@ pub enum DayNightSequence {
         #[serde(default = "default_true", rename = "rerollInitialMana")]
         reroll_initial_mana: bool,
     },
+    DarknessIsComing,
     Custom {
         pattern: Vec<TimeOfDay>,
     },
@@ -259,7 +260,11 @@ impl DayNightSequence {
     /// Reject empty custom patterns or patterns longer than `MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN`.
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Standard | Self::AllDay | Self::AllNight | Self::NightArrival { .. } => Ok(()),
+            Self::Standard
+            | Self::AllDay
+            | Self::AllNight
+            | Self::NightArrival { .. }
+            | Self::DarknessIsComing => Ok(()),
             Self::Custom { pattern } => {
                 if pattern.is_empty() {
                     Err("Custom Day/Night sequence pattern must not be empty.".to_string())
@@ -293,6 +298,7 @@ impl DayNightSequence {
                     TimeOfDay::Day
                 }
             }
+            Self::DarknessIsComing => TimeOfDay::Day,
             Self::Custom { pattern } => {
                 if pattern.is_empty() {
                     TimeOfDay::Day
@@ -905,6 +911,12 @@ mod tests {
                 ]
             );
         }
+        assert_eq!(
+            (1..=4)
+                .map(|r| DayNightSequence::DarknessIsComing.time_of_day_for_round(r))
+                .collect::<Vec<_>>(),
+            vec![TimeOfDay::Day; 4]
+        );
 
         let custom = DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
@@ -968,6 +980,12 @@ mod tests {
         assert!(!DayNightSequence::Standard.rerolls_initial_special_mana());
         assert!(!DayNightSequence::AllDay.rerolls_initial_special_mana());
         assert!(!DayNightSequence::AllNight.rerolls_initial_special_mana());
+        assert!(DayNightSequence::DarknessIsComing.validate().is_ok());
+        assert_eq!(
+            DayNightSequence::DarknessIsComing.as_non_standard(),
+            Some(DayNightSequence::DarknessIsComing)
+        );
+        assert!(!DayNightSequence::DarknessIsComing.rerolls_initial_special_mana());
         assert!(!DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Night],
         }
@@ -1008,6 +1026,10 @@ mod tests {
                     reroll_initial_mana: false,
                 },
                 r#"{"mode":"night_arrival","rerollInitialMana":false}"#,
+            ),
+            (
+                DayNightSequence::DarknessIsComing,
+                r#"{"mode":"darkness_is_coming"}"#,
             ),
             (
                 DayNightSequence::Custom {

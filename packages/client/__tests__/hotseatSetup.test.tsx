@@ -6,6 +6,7 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   EXPANSION_KRANG,
@@ -583,6 +584,41 @@ describe("day / night sequence setup", () => {
       expect(launched[1]?.dayNightSequence).toEqual({
         mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
         rerollInitialMana: false,
+      });
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("selects Darkness is Coming, displays rule note, summarizes in MarchReview, and launches with payload", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      click("Solo Conquest");
+      click("Darkness is Coming");
+
+      expect(button("Darkness is Coming").getAttribute("aria-pressed")).toBe("true");
+      expect(dom.query(".setup-day-night__note")?.textContent).toBe(
+        "Starts at Day. Roll 2 mana dice after each Day round; any black die brings Eternal Night."
+      );
+      expect(dom.query(".setup-day-night__preview")).toBeNull();
+      expect(dom.queryAll(".setup-day-night__slot")).toHaveLength(0);
+
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.textContent).toContain("Darkness is Coming");
+
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.dayNightSequence).toEqual({
+        mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
       });
     } finally {
       dom.unmount();

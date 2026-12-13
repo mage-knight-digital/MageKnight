@@ -296,6 +296,12 @@ button.setup-choice:hover,
 }
 .setup-day-night__pip.is-day { color: var(--day-accent); }
 .setup-day-night__pip.is-night { color: #b7cef4; }
+.setup-day-night__note {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.35;
+  color: var(--day-text-soft);
+}
 
 /* ============================================================
    BEATS II AND III — THE PARTY AND THE MARCH

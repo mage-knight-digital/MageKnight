@@ -3,6 +3,7 @@ import {
   formatCombatPhase,
   isRustEvent,
   narrateRustEvent,
+  parseDarknessCheckEvent,
   type NarrationPlayer,
 } from "../src/events/narrateRustEvent.js";
 import { formatEntityName } from "../src/events/entityName.js";
@@ -470,5 +471,88 @@ describe("narrateRustEvent", () => {
         PLAYERS,
       )?.text,
     ).toBe("Krang discarded Wounds while resting");
+  });
+
+  it("formats darknessCheck for both Eternal Nightfall and Day continuation", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "darknessCheck",
+          round: 1,
+          die_1: "red",
+          die_2: "blue",
+          darkness_fallen: false,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Round 1 Darkness Check (Red, Blue): No black mana rolled — another Day dawns.",
+      category: "lifecycle",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "darknessCheck",
+          round: 2,
+          die_1: "gold",
+          die_2: "black",
+          darkness_fallen: true,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Round 2 Darkness Check (Gold, Black): Darkness has fallen! Eternal Night begins.",
+      category: "lifecycle",
+    });
+
+    // Strict boolean check: non-boolean truthy value like "false" must NOT narrate Eternal Night
+    expect(
+      narrateRustEvent(
+        {
+          type: "darknessCheck",
+          round: 1,
+          die_1: "red",
+          die_2: "blue",
+          darkness_fallen: "false",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Round 1 Darkness Check (Red, Blue): No black mana rolled — another Day dawns.",
+      category: "lifecycle",
+    });
+
+    // Non-string die values omit the dice label instead of throwing
+    expect(
+      narrateRustEvent(
+        {
+          type: "darknessCheck",
+          round: 1,
+          die_1: 123,
+          die_2: "black",
+          darkness_fallen: true,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Round 1 Darkness Check: Darkness has fallen! Eternal Night begins.",
+      category: "lifecycle",
+    });
+
+    expect(
+      parseDarknessCheckEvent({
+        die1: "green",
+        die2: "black",
+        darknessFallen: true,
+      }),
+    ).toEqual({
+      diceLabel: " (Green, Black)",
+      darknessFallen: true,
+    });
+    expect(parseDarknessCheckEvent({ die_1: "red", die_2: 42, darkness_fallen: "false" })).toEqual({
+      diceLabel: "",
+      darknessFallen: false,
+    });
   });
 });

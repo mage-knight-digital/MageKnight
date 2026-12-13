@@ -147,11 +147,21 @@ pub(crate) fn end_turn_result_to_apply(
             game_ended: true,
             events: Vec::new(),
         }),
-        Ok(end_turn::EndTurnResult::RoundEnded { new_round }) => {
+        Ok(end_turn::EndTurnResult::RoundEnded {
+            new_round,
+            darkness_check,
+        }) => {
+            let ended_round = new_round.saturating_sub(1);
             let mut events = Vec::new();
-            events.push(GameEvent::RoundEnded {
-                round: new_round.saturating_sub(1),
-            });
+            events.push(GameEvent::RoundEnded { round: ended_round });
+            if let Some(check) = darkness_check {
+                events.push(GameEvent::DarknessCheck {
+                    round: ended_round,
+                    die_1: check.die_1,
+                    die_2: check.die_2,
+                    darkness_fallen: check.darkness_fallen,
+                });
+            }
             // After round end, a new round starts for the active player (current_tactic_selector
             // during TacticsSelection, falling back to the first player).
             if let Some(player_id) = crate::legal_actions::active_player_id(state)

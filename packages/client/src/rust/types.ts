@@ -121,6 +121,7 @@ export const RUST_EVENT_GAME_STARTED = "gameStarted" as const;
 export const RUST_EVENT_TURN_STARTED = "turnStarted" as const;
 export const RUST_EVENT_TURN_ENDED = "turnEnded" as const;
 export const RUST_EVENT_ROUND_ENDED = "roundEnded" as const;
+export const RUST_EVENT_DARKNESS_CHECK = "darknessCheck" as const;
 
 // =============================================================================
 // Helper functions

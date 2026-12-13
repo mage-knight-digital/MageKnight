@@ -36,13 +36,24 @@ use crate::setup::create_mana_source;
 // End turn result
 // =============================================================================
 
+/// Outcome of the end-of-Day two-die roll for the "Darkness is Coming" variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DarknessCheckOutcome {
+    pub die_1: ManaColor,
+    pub die_2: ManaColor,
+    pub darkness_fallen: bool,
+}
+
 /// Result of ending a turn.
 #[derive(Debug)]
 pub enum EndTurnResult {
     /// Turn ended, next player's turn.
     NextPlayer { next_player_idx: usize },
     /// Turn ended, round ended, new round starting (tactics selection).
-    RoundEnded { new_round: u32 },
+    RoundEnded {
+        new_round: u32,
+        darkness_check: Option<DarknessCheckOutcome>,
+    },
     /// Turn ended, game is over.
     GameEnded,
     /// Level-up rewards pending — player must resolve before card draw + turn advance.
@@ -1048,12 +1059,13 @@ fn consume_final_turn(state: &mut GameState) -> bool {
 
 /// Finalize the current round and return the resulting `EndTurnResult`.
 fn finish_round(state: &mut GameState) -> EndTurnResult {
-    end_round(state);
+    let darkness_check = end_round(state);
     if state.game_ended {
         EndTurnResult::GameEnded
     } else {
         EndTurnResult::RoundEnded {
             new_round: state.round,
+            darkness_check,
         }
     }
 }
@@ -1393,20 +1405,51 @@ fn count_unburned_monasteries(
 /// Resolve and apply `state.time_of_day` for the upcoming round (`state.round + 1`).
 ///
 /// Extension point shared by Day/Night scheduling variants (`DayNightSequence`).
-pub(crate) fn resolve_next_round_time_of_day(state: &mut GameState) -> TimeOfDay {
-    let next_round = state.round + 1;
-    let next_time = state
-        .scenario_config
-        .day_night_sequence
-        .time_of_day_for_round(next_round);
-    state.time_of_day = next_time;
-    next_time
+/// Returns `Some(DarknessCheckOutcome)` when the "Darkness is Coming" variant rolls
+/// two mana dice at the end of a Day round (before Night has permanently fallen).
+pub(crate) fn resolve_next_round_time_of_day(
+    state: &mut GameState,
+) -> Option<DarknessCheckOutcome> {
+    match state.scenario_config.day_night_sequence {
+        DayNightSequence::DarknessIsComing => {
+            if state.darkness_fallen {
+                state.time_of_day = TimeOfDay::Night;
+                return None;
+            }
+            let die_1 = mana::roll_die_color(&mut state.rng);
+            let die_2 = mana::roll_die_color(&mut state.rng);
+            let darkness_fallen = die_1 == ManaColor::Black || die_2 == ManaColor::Black;
+            if darkness_fallen {
+                state.darkness_fallen = true;
+                state.time_of_day = TimeOfDay::Night;
+            } else {
+                state.time_of_day = TimeOfDay::Day;
+            }
+            Some(DarknessCheckOutcome {
+                die_1,
+                die_2,
+                darkness_fallen,
+            })
+        }
+        DayNightSequence::Standard
+        | DayNightSequence::AllDay
+        | DayNightSequence::AllNight
+        | DayNightSequence::NightArrival { .. }
+        | DayNightSequence::Custom { .. } => {
+            let next_round = state.round + 1;
+            state.time_of_day = state
+                .scenario_config
+                .day_night_sequence
+                .time_of_day_for_round(next_round);
+            None
+        }
+    }
 }
 
 /// Process end of round: day/night transition, mana reset, deck reshuffle, new tactics.
 ///
 /// Matches TS `createEndRoundCommand()` in `endRound/index.ts`.
-pub(crate) fn end_round(state: &mut GameState) {
+pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
     let reached_round_limit = state.round >= state.scenario_config.total_rounds;
 
     // Rulebook: "If the Round ends during [final turns], the game ends immediately."
@@ -1416,7 +1459,7 @@ pub(crate) fn end_round(state: &mut GameState) {
 
     if reached_round_limit || should_end_from_final_turns {
         finalize_game_end(state);
-        return;
+        return None;
     }
 
     // 0. Capture used tactics + per-player tactic turn order (for Gap 4: selection ordering)
@@ -1435,7 +1478,8 @@ pub(crate) fn end_round(state: &mut GameState) {
     }
 
     // 1. Resolve time of day for the upcoming round
-    let new_time = resolve_next_round_time_of_day(state);
+    let darkness_check = resolve_next_round_time_of_day(state);
+    let new_time = state.time_of_day;
 
     // Dawn effect — reveal face-down ruins tokens when transitioning to Day
     if new_time == TimeOfDay::Day {
@@ -1605,6 +1649,8 @@ pub(crate) fn end_round(state: &mut GameState) {
 
     // Expire round-duration modifiers
     crate::modifiers::expire_modifiers_round_end(&mut state.active_modifiers);
+
+    darkness_check
 }
 
 /// Reset a single player for a new round: reshuffle all cards, draw up to hand limit.
@@ -2233,7 +2279,7 @@ mod tests {
 
         let result = end_turn(&mut state, 0).unwrap();
         match result {
-            EndTurnResult::RoundEnded { new_round } => {
+            EndTurnResult::RoundEnded { new_round, .. } => {
                 assert_eq!(new_round, 2);
             }
             _ => panic!("Expected RoundEnded, got {:?}", result),
@@ -5419,7 +5465,7 @@ mod tests {
 
         let result = end_turn(&mut state, 0).unwrap();
         assert!(
-            matches!(result, EndTurnResult::RoundEnded { new_round: 2 }),
+            matches!(result, EndTurnResult::RoundEnded { new_round: 2, .. }),
             "Skipping the only remaining final-turn player must trigger end_round, got {:?}",
             result
         );
@@ -6576,5 +6622,493 @@ mod tests {
         assert_eq!(state.available_tactics.len(), 4);
         assert!(!state.available_tactics.contains(&player_tactic_id));
         assert!(!state.available_tactics.contains(&dummy_tactic));
+    }
+
+    fn apply_solo_action(
+        state: &mut GameState,
+        undo: &mut crate::undo::UndoStack,
+        action: &mk_types::legal_action::LegalAction,
+    ) -> crate::action_pipeline::ApplyResult {
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(state, undo, 0, action, epoch).unwrap()
+    }
+
+    #[test]
+    fn darkness_is_coming_final_round_and_scenario_end_skip_darkness_check_and_preserve_rng() {
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+
+        // 1. Reaching total_rounds (round == total_rounds) ends the game with zero DarknessCheck
+        //    events and exact unchanged state.rng.
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.day_night_sequence = DayNightSequence::DarknessIsComing;
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg.clone(),
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        state.round = state.scenario_config.total_rounds;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let rng_before = state.rng;
+        let mut undo = crate::undo::UndoStack::new();
+        let res = apply_solo_action(&mut state, &mut undo, &LegalAction::EndTurn);
+        assert!(res.game_ended);
+        assert!(state.game_ended);
+        assert!(!state.darkness_fallen);
+        assert_eq!(
+            state.rng, rng_before,
+            "Final round transition must not roll Darkness Check dice or mutate RNG"
+        );
+        assert_eq!(
+            res.events
+                .iter()
+                .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                .count(),
+            0,
+            "Final round transition must emit zero DarknessCheck events"
+        );
+
+        // 2. Round end during scenario_end_triggered final turns also skips Darkness Check and preserves RNG.
+        let mut final_turns_state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        final_turns_state.round = 1;
+        final_turns_state.scenario_end_triggered = true;
+        final_turns_state.final_turns_remaining = Some(2);
+        final_turns_state.round_phase = RoundPhase::PlayerTurns;
+        final_turns_state.players[0].hand.clear();
+        final_turns_state.players[0].deck.clear();
+        final_turns_state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let final_turns_rng_before = final_turns_state.rng;
+        let mut final_turns_undo = crate::undo::UndoStack::new();
+        let final_turns_res = apply_solo_action(
+            &mut final_turns_state,
+            &mut final_turns_undo,
+            &LegalAction::EndTurn,
+        );
+        assert!(final_turns_res.game_ended);
+        assert!(final_turns_state.game_ended);
+        assert!(!final_turns_state.darkness_fallen);
+        assert_eq!(
+            final_turns_state.rng, final_turns_rng_before,
+            "scenario_end_triggered round end must not roll Darkness Check dice or mutate RNG"
+        );
+        assert_eq!(
+            final_turns_res
+                .events
+                .iter()
+                .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                .count(),
+            0,
+            "scenario_end_triggered round end must emit zero DarknessCheck events"
+        );
+    }
+
+    #[test]
+    fn darkness_is_coming_case_a_four_day_rounds_rng_order_and_tactic_recycling() {
+        use mk_data::tactics::DAY_TACTIC_IDS;
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.day_night_sequence = DayNightSequence::DarknessIsComing;
+        assert_eq!(cfg.total_rounds, 6);
+
+        // Find a deterministic seed where 3 consecutive round transitions (Rounds 1->2->3->4)
+        // roll no Black dice after tactic selection so Round 4 stays Day and recycles Day tactics.
+        let seed = (1..=500u32)
+            .find(|&candidate| {
+                let mut probe = crate::setup::create_solo_game_with_scenario(
+                    candidate,
+                    Hero::Arythea,
+                    cfg.clone(),
+                    mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+                );
+                let mut probe_undo = crate::undo::UndoStack::new();
+                for _ in 0..3 {
+                    let tactic = probe.available_tactics[0].clone();
+                    apply_solo_action(
+                        &mut probe,
+                        &mut probe_undo,
+                        &LegalAction::SelectTactic { tactic_id: tactic },
+                    );
+                    probe.round_phase = RoundPhase::PlayerTurns;
+                    probe.players[0].pending.active = None;
+                    probe.players[0].hand.clear();
+                    probe.players[0].deck.clear();
+                    probe.players[0]
+                        .flags
+                        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+                    let res = apply_solo_action(&mut probe, &mut probe_undo, &LegalAction::EndTurn);
+                    if !res.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            GameEvent::DarknessCheck {
+                                darkness_fallen: false,
+                                ..
+                            }
+                        )
+                    }) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .expect("must find a seed with 3 consecutive non-black Darkness Checks");
+
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            seed,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        let expected_day_tactics: Vec<TacticId> =
+            DAY_TACTIC_IDS.iter().map(|&s| TacticId::from(s)).collect();
+
+        assert_eq!(state.round, 1);
+        assert_eq!(state.time_of_day, TimeOfDay::Day);
+        assert!(!state.darkness_fallen);
+        assert_eq!(state.available_tactics, expected_day_tactics);
+
+        for expected_ended_round in 1..=3u32 {
+            // Pick a Day tactic (dummy also consumes a second Day tactic).
+            let tactic = state.available_tactics[0].clone();
+            apply_solo_action(
+                &mut state,
+                &mut undo,
+                &LegalAction::SelectTactic { tactic_id: tactic },
+            );
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.players[0].pending.active = None;
+
+            // Make a reversible save before EndTurn to verify EndTurn clears undo history.
+            undo.save(&state);
+            assert!(undo.can_undo());
+
+            state.players[0].hand.clear();
+            state.players[0].deck.clear();
+            state.players[0]
+                .flags
+                .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+            // Capture RNG right before EndTurn to assert exact 2-die -> create_mana_source ordering.
+            let mut expected_rng = state.rng;
+            let expected_die_1 = mana::roll_die_color(&mut expected_rng);
+            let expected_die_2 = mana::roll_die_color(&mut expected_rng);
+            assert_ne!(expected_die_1, ManaColor::Black);
+            assert_ne!(expected_die_2, ManaColor::Black);
+            let expected_source = create_mana_source(
+                1,
+                state.scenario_config.extra_source_dice,
+                TimeOfDay::Day,
+                false,
+                &mut expected_rng,
+            );
+
+            let res = apply_solo_action(&mut state, &mut undo, &LegalAction::EndTurn);
+
+            assert!(!undo.can_undo(), "EndTurn round transition must set undo checkpoint");
+            assert!(!state.darkness_fallen);
+            assert_eq!(state.round, expected_ended_round + 1);
+            assert_eq!(state.time_of_day, TimeOfDay::Day);
+            assert_eq!(
+                state.source.dice, expected_source.dice,
+                "Round {expected_ended_round} -> {} must roll 2 Darkness Check dice before create_mana_source",
+                expected_ended_round + 1
+            );
+
+            // Verify exact event count and ordering: RoundEnded -> DarknessCheck(false) -> TurnStarted(Day).
+            assert_eq!(
+                res.events
+                    .iter()
+                    .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                    .count(),
+                1,
+                "Round {expected_ended_round} Day transition must emit exactly one DarknessCheck event"
+            );
+            let round_ended_pos = res
+                .events
+                .iter()
+                .position(|e| matches!(e, GameEvent::RoundEnded { round } if *round == expected_ended_round))
+                .expect("must emit RoundEnded");
+            let darkness_pos = res
+                .events
+                .iter()
+                .position(|e| {
+                    matches!(
+                        e,
+                        GameEvent::DarknessCheck {
+                            round,
+                            die_1,
+                            die_2,
+                            darkness_fallen: false,
+                        } if *round == expected_ended_round
+                            && *die_1 == expected_die_1
+                            && *die_2 == expected_die_2
+                    )
+                })
+                .expect("must emit DarknessCheck with matching dice and darkness_fallen=false");
+            let turn_started_pos = res
+                .events
+                .iter()
+                .position(|e| {
+                    matches!(
+                        e,
+                        GameEvent::TurnStarted {
+                            round,
+                            time_of_day: TimeOfDay::Day,
+                            ..
+                        } if *round == expected_ended_round + 1
+                    )
+                })
+                .expect("must emit TurnStarted for next Day round");
+            assert!(round_ended_pos < darkness_pos && darkness_pos < turn_started_pos);
+        }
+
+        // After 3 Day rounds (6 Day tactics consumed by player + dummy), Round 4 recycles all 6 Day tactics.
+        assert_eq!(state.round, 4);
+        assert_eq!(state.time_of_day, TimeOfDay::Day);
+        assert_eq!(
+            state.available_tactics, expected_day_tactics,
+            "Round 4 Day must recycle exhausted Day tactics under TacticRemovalMode::AllUsed"
+        );
+    }
+
+    #[test]
+    fn darkness_is_coming_case_b_nightfall_eternal_night_and_night_tactic_recycling() {
+        use mk_data::tactics::NIGHT_TACTIC_IDS;
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.day_night_sequence = DayNightSequence::DarknessIsComing;
+
+        // Find a seed where Round 1's end-of-round Darkness Check (after tactic selection)
+        // rolls at least one Black die AND Round 2's Mana Source contains at least one Gold die
+        // (so we directly prove Gold is depleted under Night rules instead of Black).
+        let seed = (1..=500u32)
+            .find(|&candidate| {
+                let mut probe = crate::setup::create_solo_game_with_scenario(
+                    candidate,
+                    Hero::Arythea,
+                    cfg.clone(),
+                    mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+                );
+                let mut probe_undo = crate::undo::UndoStack::new();
+                let tactic = probe.available_tactics[0].clone();
+                apply_solo_action(
+                    &mut probe,
+                    &mut probe_undo,
+                    &LegalAction::SelectTactic { tactic_id: tactic },
+                );
+                probe.round_phase = RoundPhase::PlayerTurns;
+                probe.players[0].pending.active = None;
+                probe.players[0].hand.clear();
+                probe.players[0].deck.clear();
+                probe.players[0]
+                    .flags
+                    .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+                let res = apply_solo_action(&mut probe, &mut probe_undo, &LegalAction::EndTurn);
+                res.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        GameEvent::DarknessCheck {
+                            darkness_fallen: true,
+                            ..
+                        }
+                    )
+                }) && probe.source.dice.iter().any(|d| d.color == ManaColor::Gold)
+            })
+            .expect("must find a seed where Darkness falls at end of Round 1 with a Gold Source die");
+
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            seed,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        let expected_night_tactics: Vec<TacticId> =
+            NIGHT_TACTIC_IDS.iter().map(|&s| TacticId::from(s)).collect();
+
+        // Round 1 starts at Day.
+        assert_eq!(state.round, 1);
+        assert_eq!(state.time_of_day, TimeOfDay::Day);
+        assert!(!state.darkness_fallen);
+
+        let r1_tactic = state.available_tactics[0].clone();
+        apply_solo_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::SelectTactic {
+                tactic_id: r1_tactic,
+            },
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].pending.active = None;
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        undo.save(&state);
+        assert!(undo.can_undo());
+
+        // Predict exact RNG sequence: 2 Darkness Check dice -> create_mana_source(Night).
+        let mut expected_r1_rng = state.rng;
+        let expected_die_1 = mana::roll_die_color(&mut expected_r1_rng);
+        let expected_die_2 = mana::roll_die_color(&mut expected_r1_rng);
+        assert!(
+            expected_die_1 == ManaColor::Black || expected_die_2 == ManaColor::Black,
+            "at least one die must be Black"
+        );
+        let expected_r2_source = create_mana_source(
+            1,
+            state.scenario_config.extra_source_dice,
+            TimeOfDay::Night,
+            false,
+            &mut expected_r1_rng,
+        );
+
+        let r1_end = apply_solo_action(&mut state, &mut undo, &LegalAction::EndTurn);
+
+        assert!(!undo.can_undo(), "EndTurn nightfall transition must set undo checkpoint");
+        assert!(state.darkness_fallen);
+        assert_eq!(state.round, 2);
+        assert_eq!(state.time_of_day, TimeOfDay::Night);
+        assert_eq!(state.available_tactics, expected_night_tactics);
+        assert_eq!(state.source.dice, expected_r2_source.dice);
+
+        // Verify Round 2 Mana Source uses Night depletion rules (Gold depleted, Black active).
+        assert!(state.source.dice.iter().any(|d| d.color == ManaColor::Gold));
+        for die in &state.source.dice {
+            match die.color {
+                ManaColor::Gold => assert!(die.is_depleted, "Gold must be depleted at Night"),
+                ManaColor::Black => assert!(!die.is_depleted, "Black must be active at Night"),
+                _ => assert!(!die.is_depleted),
+            }
+        }
+
+        // Verify exact event count and ordering: RoundEnded(1) -> DarknessCheck(1, true) -> TurnStarted(2, Night).
+        assert_eq!(
+            r1_end
+                .events
+                .iter()
+                .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                .count(),
+            1,
+            "Round 1 nightfall transition must emit exactly one DarknessCheck event"
+        );
+        let round_ended_pos = r1_end
+            .events
+            .iter()
+            .position(|e| matches!(e, GameEvent::RoundEnded { round: 1 }))
+            .expect("must emit RoundEnded(1)");
+        let darkness_pos = r1_end
+            .events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    GameEvent::DarknessCheck {
+                        round: 1,
+                        die_1,
+                        die_2,
+                        darkness_fallen: true,
+                    } if *die_1 == expected_die_1 && *die_2 == expected_die_2
+                )
+            })
+            .expect("must emit DarknessCheck(1, darkness_fallen=true)");
+        let turn_started_pos = r1_end
+            .events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    GameEvent::TurnStarted {
+                        round: 2,
+                        time_of_day: TimeOfDay::Night,
+                        ..
+                    }
+                )
+            })
+            .expect("must emit TurnStarted(2, Night)");
+        assert!(round_ended_pos < darkness_pos && darkness_pos < turn_started_pos);
+
+        // Rounds 2 -> 3 -> 4 -> 5 -> 6: zero DarknessCheck events, RNG skips darkness-check rolls,
+        // permanent Night persists, and Round 5 recycles Night tactics after 3 Night rounds (6 used).
+        for ended_round in 2..=5u32 {
+            let tactic = state.available_tactics[0].clone();
+            apply_solo_action(
+                &mut state,
+                &mut undo,
+                &LegalAction::SelectTactic { tactic_id: tactic },
+            );
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.players[0].pending.active = None;
+            state.players[0].hand.clear();
+            state.players[0].deck.clear();
+            state.players[0]
+                .flags
+                .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+            // Because darkness_fallen is already true, RNG goes straight to create_mana_source(Night)
+            // and must match an identical AllNight control state across the full EndTurn transition.
+            let mut expected_night_rng = state.rng;
+            let expected_night_source = create_mana_source(
+                1,
+                state.scenario_config.extra_source_dice,
+                TimeOfDay::Night,
+                false,
+                &mut expected_night_rng,
+            );
+            let mut control_state = state.clone();
+            control_state.scenario_config.day_night_sequence = DayNightSequence::AllNight;
+            let mut control_undo = crate::undo::UndoStack::new();
+            apply_solo_action(&mut control_state, &mut control_undo, &LegalAction::EndTurn);
+
+            let res = apply_solo_action(&mut state, &mut undo, &LegalAction::EndTurn);
+
+            assert_eq!(
+                res.events
+                    .iter()
+                    .filter(|e| matches!(e, GameEvent::DarknessCheck { .. }))
+                    .count(),
+                0,
+                "Round {ended_round} after nightfall must emit zero DarknessCheck events"
+            );
+            assert!(state.darkness_fallen);
+            assert_eq!(state.round, ended_round + 1);
+            assert_eq!(state.time_of_day, TimeOfDay::Night);
+            assert_eq!(
+                state.source.dice, expected_night_source.dice,
+                "Round {ended_round} after nightfall must skip Darkness Check dice rolls"
+            );
+            assert_eq!(
+                state.rng, control_state.rng,
+                "Round {ended_round} after nightfall must match AllNight RNG state exactly"
+            );
+
+            if ended_round == 4 {
+                // Rounds 2, 3, 4 exhausted all 6 Night tactics (player + dummy each round) -> Round 5 recycles all 6.
+                assert_eq!(
+                    state.available_tactics, expected_night_tactics,
+                    "Round 5 Eternal Night must recycle exhausted Night tactics under TacticRemovalMode::AllUsed"
+                );
+            }
+        }
     }
 }

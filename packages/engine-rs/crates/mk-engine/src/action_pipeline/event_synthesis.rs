@@ -358,7 +358,9 @@ impl EventContext {
             .position(|event| {
                 matches!(
                     event,
-                    GameEvent::RoundEnded { .. } | GameEvent::TurnStarted { .. }
+                    GameEvent::RoundEnded { .. }
+                        | GameEvent::DarknessCheck { .. }
+                        | GameEvent::TurnStarted { .. }
                 )
             })
             .unwrap_or(result.events.len());

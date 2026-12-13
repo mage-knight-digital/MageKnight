@@ -21,6 +21,11 @@
   animation: toast-slide-in 0.3s var(--ease-out-expo);
 }
 .turn-notification-toast--round-end { border-top-color: var(--text-primary); }
+.turn-notification-toast--darkness-fallen {
+  color: #dce8ff;
+  background: #101628;
+  border-top-color: #9bb8e8;
+}
 .turn-notification-toast:hover { background: var(--table-ground); }
 
 @keyframes toast-slide-in {

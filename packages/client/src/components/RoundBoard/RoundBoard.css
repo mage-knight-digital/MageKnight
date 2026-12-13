@@ -77,11 +77,23 @@
 
 .round-board__pip.is-day { color: #efc337; }
 .round-board__pip.is-night { color: #9bb8e8; }
+.round-board__pip.is-uncertain { color: var(--text-secondary); opacity: 0.75; }
 .round-board__pip.is-past { opacity: 0.4; }
 .round-board__pip.is-current {
   background: var(--table-lit);
   outline: 1px solid var(--accent);
   opacity: 1;
+}
+
+.round-board__darkness-badge {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.25em 0.65em 0.35em;
+  font-size: 0.85em;
+  line-height: 1.3;
+  color: #9bb8e8;
+  background: var(--table-deep);
 }
 
 .round-board__help {

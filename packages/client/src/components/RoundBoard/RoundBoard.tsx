@@ -1,5 +1,7 @@
 import { useState } from "react";
 import {
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+  TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   formatDayNightSequenceSummary,
   formatTimeOfDay,
@@ -13,6 +15,14 @@ import { PlayerListPanel } from "../PlayerList";
 import { HotkeyHelp } from "./HotkeyHelp";
 import "./RoundBoard.css";
 
+interface RoundPip {
+  readonly roundNumber: number;
+  readonly glyph: string;
+  readonly label: string;
+  readonly title: string;
+  readonly modifierClass: "is-day" | "is-night" | "is-uncertain";
+}
+
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
 export function RoundBoard() {
   const { state } = useGame();
@@ -21,8 +31,41 @@ export function RoundBoard() {
 
   if (!state || revealState === REVEAL_HIDDEN) return null;
 
+  const isDarknessIsComing = state.dayNightSequence?.mode === DAY_NIGHT_MODE_DARKNESS_IS_COMING;
+  const isEternalNight = isDarknessIsComing && Boolean(state.darknessFallen);
   const roundSequence = state.roundSchedule ?? [];
   const sequenceSummary = formatDayNightSequenceSummary(state.dayNightSequence);
+
+  const pips: readonly RoundPip[] = isEternalNight
+    ? []
+    : isDarknessIsComing && state.totalRounds > 0
+      ? Array.from({ length: state.totalRounds }, (_, index) => {
+          const roundNumber = index + 1;
+          const isKnownDay = roundNumber <= state.round;
+          const label = isKnownDay
+            ? `Round ${roundNumber}: ${formatTimeOfDay(TIME_OF_DAY_DAY)}`
+            : `Round ${roundNumber}: Undetermined`;
+          return {
+            roundNumber,
+            glyph: isKnownDay ? formatTimeOfDayGlyph(TIME_OF_DAY_DAY) : "?",
+            label,
+            title: isKnownDay
+              ? label
+              : "Undetermined — rolls 2 mana dice at end of each Day round",
+            modifierClass: isKnownDay ? "is-day" : "is-uncertain",
+          };
+        })
+      : roundSequence.map((roundTime, index) => {
+          const roundNumber = index + 1;
+          const label = `Round ${roundNumber}: ${formatTimeOfDay(roundTime)}`;
+          return {
+            roundNumber,
+            glyph: formatTimeOfDayGlyph(roundTime),
+            label,
+            title: label,
+            modifierClass: roundTime === TIME_OF_DAY_NIGHT ? "is-night" : "is-day",
+          };
+        });
 
   return (
     <>
@@ -38,40 +81,45 @@ export function RoundBoard() {
               {state.totalRounds ? ` of ${state.totalRounds}` : ""}
             </span>
           </div>
-          {roundSequence.length > 0 && (
+          {isEternalNight ? (
+            <div
+              className="round-board__darkness-badge"
+              title="Darkness has fallen — Night until the end of the game"
+            >
+              <span aria-hidden="true">{formatTimeOfDayGlyph(TIME_OF_DAY_NIGHT)}</span>{" "}
+              Eternal Night
+            </div>
+          ) : pips.length > 0 ? (
             <ol
               className="round-board__sequence"
               aria-label={`Day and Night sequence: ${sequenceSummary}`}
               title={`Day / Night: ${sequenceSummary}`}
             >
-              {roundSequence.map((roundTime, index) => {
-                const roundNumber = index + 1;
+              {pips.map(({ roundNumber, glyph, label, title, modifierClass }) => {
                 const isCurrent = roundNumber === state.round;
                 const isPast = roundNumber < state.round;
-                const isPipNight = roundTime === TIME_OF_DAY_NIGHT;
                 const pipClassName = [
                   "round-board__pip",
-                  isPipNight ? "is-night" : "is-day",
+                  modifierClass,
                   isCurrent ? "is-current" : "",
                   isPast ? "is-past" : "",
                 ]
                   .filter(Boolean)
                   .join(" ");
-                const label = `Round ${roundNumber}: ${formatTimeOfDay(roundTime)}`;
                 return (
                   <li
                     key={roundNumber}
                     className={pipClassName}
                     aria-current={isCurrent ? "step" : undefined}
                     aria-label={label}
-                    title={label}
+                    title={title}
                   >
-                    {formatTimeOfDayGlyph(roundTime)}
+                    {glyph}
                   </li>
                 );
               })}
             </ol>
-          )}
+          ) : null}
         </div>
         <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
           Keys

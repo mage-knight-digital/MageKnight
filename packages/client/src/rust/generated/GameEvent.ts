@@ -9,6 +9,7 @@ import type { Faction } from "./Faction";
 import type { FactionTokenId } from "./FactionTokenId";
 import type { Hero } from "./Hero";
 import type { HexCoord } from "./HexCoord";
+import type { ManaColor } from "./ManaColor";
 import type { PlayerId } from "./PlayerId";
 import type { SiteType } from "./SiteType";
 import type { SkillId } from "./SkillId";
@@ -74,7 +75,7 @@ skill_id?: SkillId,
 /**
  * Human-readable description of the chosen option.
  */
-chosen_description?: string, } | { "type": "roundEnded", round: number, } | { "type": "enemyDefeated", player_id: PlayerId, enemy_id: EnemyId, 
+chosen_description?: string, } | { "type": "roundEnded", round: number, } | { "type": "darknessCheck", round: number, die_1: ManaColor, die_2: ManaColor, darkness_fallen: boolean, } | { "type": "enemyDefeated", player_id: PlayerId, enemy_id: EnemyId, 
 /**
  * Fame earned from defeating this enemy.
  */

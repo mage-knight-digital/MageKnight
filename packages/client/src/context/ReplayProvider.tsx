@@ -15,7 +15,12 @@ import {
   type ActionLogEntry,
   type GameContextValue,
 } from "./GameContext";
-import { SESSION_MODE_REPLAY, type ClientGameState, type LegalAction } from "../rust";
+import {
+  RUST_EVENT_DARKNESS_CHECK,
+  SESSION_MODE_REPLAY,
+  type ClientGameState,
+  type LegalAction,
+} from "../rust";
 import { isActionToken, isCooperativeProposal } from "../rust/decodeServerMessage";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
@@ -191,6 +196,7 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
   gameStarted: [["hero"]],
   turnStarted: [["player_id", "playerId"], ["time_of_day", "timeOfDay"]],
   turnEnded: [["player_id", "playerId"]],
+  darknessCheck: [["die_1", "die1"], ["die_2", "die2"]],
   gameEnded: [["reason"]],
   tacticSelected: [["player_id", "playerId"], ["tactic_id", "tacticId"]],
   cardPlayed: [
@@ -263,6 +269,10 @@ function isOptionalString(value: unknown): boolean {
   return value === undefined || typeof value === "string";
 }
 
+function isOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
+}
+
 function isValidStringArrayOrUndefined(value: unknown): boolean {
   return (
     value === undefined ||
@@ -310,6 +320,15 @@ function isValidReplayEventPayload(event: RustEvent): boolean {
       !isValidStringArrayOrUndefined(event["enemy_ids"]) ||
       !isValidStringArrayOrUndefined(event["enemyIds"])
     ) {
+      return false;
+    }
+  }
+
+  if (event.type === RUST_EVENT_DARKNESS_CHECK) {
+    const snakeFallen = event["darkness_fallen"];
+    const camelFallen = event["darknessFallen"];
+    const hasOutcome = snakeFallen !== undefined || camelFallen !== undefined;
+    if (!hasOutcome || !isOptionalBoolean(snakeFallen) || !isOptionalBoolean(camelFallen)) {
       return false;
     }
   }

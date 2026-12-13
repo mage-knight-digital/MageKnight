@@ -11,7 +11,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::{
-    BasicManaColor, CombatPhase, CombatType, Faction, Hero, SidewaysAs, SiteType, TileId, TimeOfDay,
+    BasicManaColor, CombatPhase, CombatType, Faction, Hero, ManaColor, SidewaysAs, SiteType,
+    TileId, TimeOfDay,
 };
 use crate::hex::HexCoord;
 use crate::ids::{CardId, EnemyId, FactionTokenId, PlayerId, SkillId, TacticId, UnitId};
@@ -156,6 +157,14 @@ pub enum GameEvent {
     /// A round has ended (day/night transition).
     RoundEnded {
         round: u32,
+    },
+
+    /// End-of-Day mana dice roll for the "Darkness is Coming" variant.
+    DarknessCheck {
+        round: u32,
+        die_1: ManaColor,
+        die_2: ManaColor,
+        darkness_fallen: bool,
     },
 
     /// An enemy was defeated in combat.

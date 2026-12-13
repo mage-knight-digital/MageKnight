@@ -571,6 +571,8 @@ mod tests {
                 && !client_state.contains("dayNightSequence?: DayNightSequence | null")
                 && client_state.contains("roundSchedule?: Array<TimeOfDay>,")
                 && !client_state.contains("roundSchedule?: Array<TimeOfDay> | null")
+                && client_state.contains("darknessFallen?: boolean,")
+                && !client_state.contains("darknessFallen?: boolean | null")
                 && client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal,")
                 && !client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal | null")
                 && client_state.contains("winningPlayerId: PlayerId | null,")
@@ -593,6 +595,7 @@ mod tests {
                 && day_night_seq.contains("{ \"mode\": \"all_night\" }")
                 && day_night_seq
                     .contains("{ \"mode\": \"night_arrival\", rerollInitialMana: boolean, }")
+                && day_night_seq.contains("{ \"mode\": \"darkness_is_coming\" }")
                 && day_night_seq.contains("{ \"mode\": \"custom\", pattern: Array<TimeOfDay>, }"),
             "DayNightSequence.ts must export tagged snake_case variants:\n{day_night_seq}"
         );
@@ -643,6 +646,12 @@ mod tests {
                 "GameEvent missing non-nullable optional field `{field}`:\n{game_event}"
             );
         }
+        assert!(
+            game_event.contains(
+                "{ \"type\": \"darknessCheck\", round: number, die_1: ManaColor, die_2: ManaColor, darkness_fallen: boolean, }"
+            ),
+            "GameEvent.ts must export darknessCheck variant:\n{game_event}"
+        );
         assert!(
             !game_event.contains("| null"),
             "GameEvent skipped Option fields must not widen to null:\n{game_event}"

@@ -17,6 +17,7 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   GAME_LAUNCH_MODE_HOTSEAT,
@@ -86,6 +87,7 @@ import { createMinimalState } from "../../../__tests__/helpers/clientStateFixtur
 import {
   MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   PROTOCOL_VERSION,
+  RUST_EVENT_DARKNESS_CHECK,
   SERVER_MSG_HELLO,
   SERVER_MSG_LOBBY_UPDATE,
   SERVER_MSG_SESSION_JOINED,
@@ -220,6 +222,7 @@ export type WireContractParityChecks = [
   Assert<Equal<ClientGameState["finalScoreResult"], FinalScoreResult | undefined>>,
   Assert<Equal<ClientGameState["dayNightSequence"], DayNightSequence | undefined>>,
   Assert<Equal<ClientGameState["roundSchedule"], TimeOfDay[] | undefined>>,
+  Assert<Equal<ClientGameState["darknessFallen"], boolean | undefined>>,
   Assert<Equal<LobbyState["dayNightSequence"], DayNightSequence | undefined>>,
   Assert<Equal<CreateGameRequest["dayNightSequence"], DayNightSequence | null | undefined>>,
   Assert<Equal<DayNightMode, DayNightSequence["mode"]>>,
@@ -304,6 +307,7 @@ test("generated wire types enforce drifted variants and optionality at compile t
       CreateGameRequest,
       CreateGameRequest,
       CreateGameRequest,
+      CreateGameRequest,
       JoinGameRequest,
       JoinGameRequest,
     ] = [
@@ -311,6 +315,7 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { playerCount: 2, scenarioId: null, seed: null, heroId: null, dayNightSequence: null },
       { playerCount: 2, dayNightSequence: { mode: "custom", pattern: ["day", "night"] } },
       { playerCount: 2, dayNightSequence: { mode: "night_arrival", rerollInitialMana: true } },
+      { playerCount: 2, dayNightSequence: { mode: "darkness_is_coming" } },
       {},
       { sessionToken: null },
     ];
@@ -319,7 +324,9 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { type: "new_game", hero: null, seed: null, dayNightSequence: null },
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "all_night" } },
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "night_arrival", rerollInitialMana: false } },
+      { type: "new_game", hero: "arythea", dayNightSequence: { mode: "darkness_is_coming" } },
       { type: "create_room", playerCount: 2, dayNightSequence: { mode: "all_day" } },
+      { type: "create_room", playerCount: 2, dayNightSequence: { mode: "darkness_is_coming" } },
       { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
       { type: "action", action: "Undo", epoch: 0 },
     ];
@@ -361,9 +368,10 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const wrongObjectiveNull: FinalScoreResult["objectiveCompleted"] = null;
     export const wrongStateDayNightNull: ClientGameState["dayNightSequence"] = null;
     export const wrongStateRoundScheduleNull: ClientGameState["roundSchedule"] = null;
+    export const wrongStateDarknessFallenNull: ClientGameState["darknessFallen"] = null;
     export const wrongLobbyDayNightNull: LobbyState["dayNightSequence"] = null;
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(8);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(9);
 });
 
 test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage validates it", () => {
@@ -473,6 +481,22 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
       42
     );
     expect(JSON.parse(conn.sent[5]!)).not.toHaveProperty("dayNightSequence");
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[6]!)).toMatchObject({
+      type: "new_game",
+      dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+    });
 
     // 5. decodeServerMessage accepts valid custom dayNightSequence + roundSchedule and rejects malformed frames.
     const validState = createMinimalState({
@@ -664,6 +688,59 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     );
     expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(1);
     expect(conn.options.onError).toHaveBeenCalledTimes(7);
+
+    // 8. decodeServerMessage accepts darkness_is_coming + boolean/omitted darknessFallen and rejects non-boolean.
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...validState,
+          dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+          roundSchedule: undefined,
+          darknessFallen: true,
+        },
+        legal_actions: [],
+        epoch: 7,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(3);
+    expect(conn.options.onGameUpdate.mock.calls[2]?.[0].dayNightSequence).toEqual({
+      mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+    });
+    expect(conn.options.onGameUpdate.mock.calls[2]?.[0].darknessFallen).toBe(true);
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: {
+          ...baseLobby,
+          dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+        },
+      })
+    );
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(2);
+    expect(conn.options.onLobbyUpdate.mock.calls[1]?.[0].dayNightSequence).toEqual({
+      mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+    });
+
+    for (const badDarknessFallen of ["yes", null, 1]) {
+      conn.deliver(
+        JSON.stringify({
+          type: SERVER_MSG_STATE_UPDATE,
+          state: {
+            ...validState,
+            dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+            darknessFallen: badDarknessFallen,
+          },
+          legal_actions: [],
+          epoch: 8,
+          events: [],
+        })
+      );
+    }
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(3);
+    expect(conn.options.onError).toHaveBeenCalledTimes(10);
   } finally {
     conn.connection.disconnect();
   }
@@ -1437,6 +1514,44 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       )
     ).toEqual(nightArrivalState.roundSchedule!);
 
+    // Lock Darkness is Coming wire states (before and after nightfall) to Rust's authoritative output.
+    solo.deliver(
+      JSON.stringify({
+        ...validUpdate,
+        state: samples["darknessIsComingState"],
+      })
+    );
+    expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(7);
+    const [darknessState] = solo.options.onGameUpdate.mock.calls[6]!;
+    expect(darknessState.timeOfDay).toBe(TIME_OF_DAY_DAY);
+    expect(darknessState.dayNightSequence).toEqual({
+      mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+    });
+    expect(darknessState.roundSchedule).toBeUndefined();
+    expect(darknessState.darknessFallen).toBeUndefined();
+
+    solo.deliver(
+      JSON.stringify({
+        ...validUpdate,
+        state: samples["darknessIsComingFallenState"],
+      })
+    );
+    expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(8);
+    const [darknessFallenState] = solo.options.onGameUpdate.mock.calls[7]!;
+    expect(darknessFallenState.timeOfDay).toBe(TIME_OF_DAY_NIGHT);
+    expect(darknessFallenState.dayNightSequence).toEqual({
+      mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+    });
+    expect(darknessFallenState.roundSchedule).toBeUndefined();
+    expect(darknessFallenState.darknessFallen).toBe(true);
+
+    const sampleEvents = samples["events"] as Array<{ type: string; darkness_fallen?: boolean }>;
+    expect(
+      sampleEvents
+        .filter((event) => event.type === RUST_EVENT_DARKNESS_CHECK)
+        .map((e) => e.darkness_fallen)
+    ).toEqual([false, true]);
+
     const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
     const contractCheckSource = `
       import type {
@@ -1478,6 +1593,8 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       export const endedState: ClientGameState = ${JSON.stringify(samples["endedState"])};
       export const customDayNightState: ClientGameState = ${JSON.stringify(samples["customDayNightState"])};
       export const nightArrivalState: ClientGameState = ${JSON.stringify(samples["nightArrivalState"])};
+      export const darknessIsComingState: ClientGameState = ${JSON.stringify(samples["darknessIsComingState"])};
+      export const darknessIsComingFallenState: ClientGameState = ${JSON.stringify(samples["darknessIsComingFallenState"])};
     `;
     const diagnostics = typecheckAgainstGeneratedWireTypes(contractCheckSource);
     expect(diagnostics).toEqual([]);

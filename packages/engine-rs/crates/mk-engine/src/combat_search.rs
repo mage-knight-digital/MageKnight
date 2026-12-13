@@ -1919,6 +1919,7 @@ fn build_combat_transposition_key(
     let GameState {
         // Constant single-player-combat metadata (explicitly omitted).
         phase: _,
+        darkness_fallen: _,
         round: _,
         turn_order: _,
         current_player_index: _,

@@ -18,6 +18,7 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
@@ -41,6 +42,7 @@ const DAY_NIGHT_MODE_OPTIONS: readonly { readonly mode: DayNightMode; readonly l
   { mode: DAY_NIGHT_MODE_ALL_DAY, label: "All Day" },
   { mode: DAY_NIGHT_MODE_ALL_NIGHT, label: "All Night" },
   { mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL, label: "Night Arrival" },
+  { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING, label: "Darkness is Coming" },
   { mode: DAY_NIGHT_MODE_CUSTOM, label: "Custom" },
 ];
 
@@ -268,6 +270,15 @@ export function AdventureStep({
                 </button>
               );
             })}
+
+            {dayNightSequence.mode === DAY_NIGHT_MODE_DARKNESS_IS_COMING && (
+              <div className="setup-day-night__editor">
+                <p className="setup-day-night__note">
+                  Starts at Day. Roll 2 mana dice after each Day round; any black die brings Eternal
+                  Night.
+                </p>
+              </div>
+            )}
 
             {(dayNightSequence.mode === DAY_NIGHT_MODE_NIGHT_ARRIVAL ||
               dayNightSequence.mode === DAY_NIGHT_MODE_CUSTOM) && (

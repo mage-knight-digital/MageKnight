@@ -1127,6 +1127,9 @@ pub struct ScenarioConfig {
 pub struct GameState {
     pub phase: GamePhase,
     pub time_of_day: TimeOfDay,
+    /// True once "Darkness is Coming" has triggered permanent Night for the rest of the game.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub darkness_fallen: bool,
     pub round: u32,
     pub turn_order: Vec<PlayerId>,
     pub current_player_index: u32,

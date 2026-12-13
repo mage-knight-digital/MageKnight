@@ -458,6 +458,7 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::SiteInteractionCompleted { .. } => "siteInteractionCompleted",
         GameEvent::ChoiceResolved { .. } => "choiceResolved",
         GameEvent::RoundEnded { .. } => "roundEnded",
+        GameEvent::DarknessCheck { .. } => "darknessCheck",
         GameEvent::EnemyDefeated { .. } => "enemyDefeated",
         GameEvent::FameGained { .. } => "fameGained",
         GameEvent::WoundTaken { .. } => "woundTaken",
@@ -608,6 +609,18 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             chosen_description: Some(SAMPLE_DESCRIPTION.to_string()),
         },
         GameEvent::RoundEnded { round: 1 },
+        GameEvent::DarknessCheck {
+            round: 1,
+            die_1: ManaColor::Red,
+            die_2: ManaColor::Blue,
+            darkness_fallen: false,
+        },
+        GameEvent::DarknessCheck {
+            round: 2,
+            die_1: ManaColor::Gold,
+            die_2: ManaColor::Black,
+            darkness_fallen: true,
+        },
         GameEvent::EnemyDefeated {
             player_id: player_id.clone(),
             enemy_id: enemy_id.clone(),
@@ -780,7 +793,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 43);
+    assert_eq!(unique_tags.len(), 44);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();
@@ -849,6 +862,16 @@ fn verify_inbound_omission_and_null_deserialization() {
         Some(DayNightSequence::NightArrival {
             reroll_initial_mana: false,
         })
+    );
+
+    let create_darkness_is_coming: CreateGameRequest = serde_json::from_value(json!({
+        "playerCount": 2,
+        "dayNightSequence": { "mode": "darkness_is_coming" }
+    }))
+    .unwrap();
+    assert_eq!(
+        create_darkness_is_coming.day_night_sequence,
+        Some(DayNightSequence::DarknessIsComing)
     );
 
     let join_omitted: JoinGameRequest = serde_json::from_value(json!({})).unwrap();
@@ -922,6 +945,33 @@ fn verify_inbound_omission_and_null_deserialization() {
             day_night_sequence: Some(DayNightSequence::NightArrival {
                 reroll_initial_mana: true,
             }),
+            ..
+        }
+    ));
+
+    let new_game_darkness_is_coming: ClientMessage = serde_json::from_value(json!({
+        "type": "new_game",
+        "dayNightSequence": { "mode": "darkness_is_coming" }
+    }))
+    .unwrap();
+    assert!(matches!(
+        new_game_darkness_is_coming,
+        ClientMessage::NewGame {
+            day_night_sequence: Some(DayNightSequence::DarknessIsComing),
+            ..
+        }
+    ));
+
+    let create_room_darkness_is_coming: ClientMessage = serde_json::from_value(json!({
+        "type": "create_room",
+        "playerCount": 2,
+        "dayNightSequence": { "mode": "darkness_is_coming" }
+    }))
+    .unwrap();
+    assert!(matches!(
+        create_room_darkness_is_coming,
+        ClientMessage::CreateRoom {
+            day_night_sequence: Some(DayNightSequence::DarknessIsComing),
             ..
         }
     ));
@@ -1323,6 +1373,42 @@ async fn websocket_contract_fixture() {
         .iter()
         .all(|d| d.color.is_basic() && !d.is_depleted));
 
+    // Real Solo Conquest ClientGameState with Darkness is Coming (before and after nightfall),
+    // verifying roundSchedule is omitted and darknessFallen serializes only once Night falls.
+    let mut darkness_cfg = mk_data::scenarios::solo_conquest();
+    darkness_cfg.day_night_sequence = DayNightSequence::DarknessIsComing;
+    let mut darkness_game = mk_engine::setup::create_solo_game_with_scenario(
+        42,
+        Hero::Arythea,
+        darkness_cfg,
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    let darkness_p0_id = darkness_game.players[0].id.clone();
+    let darkness_is_coming_state =
+        mk_engine::client_state::to_client_state(&darkness_game, &darkness_p0_id);
+    assert_eq!(darkness_is_coming_state.time_of_day, TimeOfDay::Day);
+    assert_eq!(
+        darkness_is_coming_state.day_night_sequence,
+        Some(DayNightSequence::DarknessIsComing)
+    );
+    assert_eq!(darkness_is_coming_state.round_schedule, None);
+    assert!(!darkness_is_coming_state.darkness_fallen);
+    let darkness_day_json = serde_json::to_value(&darkness_is_coming_state).unwrap();
+    assert!(darkness_day_json.get("roundSchedule").is_none());
+    assert!(darkness_day_json.get("darknessFallen").is_none());
+
+    darkness_game.round = 2;
+    darkness_game.time_of_day = TimeOfDay::Night;
+    darkness_game.darkness_fallen = true;
+    let darkness_is_coming_fallen_state =
+        mk_engine::client_state::to_client_state(&darkness_game, &darkness_p0_id);
+    assert_eq!(darkness_is_coming_fallen_state.time_of_day, TimeOfDay::Night);
+    assert_eq!(darkness_is_coming_fallen_state.round_schedule, None);
+    assert!(darkness_is_coming_fallen_state.darkness_fallen);
+    let darkness_night_json = serde_json::to_value(&darkness_is_coming_fallen_state).unwrap();
+    assert!(darkness_night_json.get("roundSchedule").is_none());
+    assert_eq!(darkness_night_json["darknessFallen"], json!(true));
+
     if let Some(path) = std::env::var_os(FIXTURE_PATH_ENV) {
         let fixture = json!({
             "hello": hello,
@@ -1349,11 +1435,106 @@ async fn websocket_contract_fixture() {
                 "httpError": http_error,
                 "endedState": ended_state,
                 "customDayNightState": custom_day_night_state,
-                "nightArrivalState": night_arrival_state
+                "nightArrivalState": night_arrival_state,
+                "darknessIsComingState": darkness_is_coming_state,
+                "darknessIsComingFallenState": darkness_is_coming_fallen_state
             }
         });
         std::fs::write(path, fixture.to_string()).expect("write Rust WebSocket fixture");
     }
+}
+
+#[tokio::test]
+async fn darkness_is_coming_propagates_over_http_and_websocket() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use mk_server::protocol::PROTOCOL_VERSION_HEADER;
+    use tower::ServiceExt;
+
+    let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+    let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+    let app = build_router(registry.clone(), local_sessions.clone(), None);
+
+    // 1. HTTP POST /games propagates darkness_is_coming in LobbyState.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/games")
+        .header("content-type", "application/json")
+        .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+        .body(Body::from(
+            json!({
+                "playerCount": 2,
+                "heroId": "arythea",
+                "dayNightSequence": { "mode": "darkness_is_coming" }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        body["lobby"]["dayNightSequence"],
+        json!({ "mode": "darkness_is_coming" })
+    );
+
+    // 2. WebSocket NewGame initializes Round 1 Day, Day tactics, omits roundSchedule & darknessFallen.
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let addr = listener.local_addr().unwrap();
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let ws_url = format!(
+        "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+    );
+    let (mut ws, _) = connect_async(&ws_url).await.expect("connect ws");
+    let _hello = ws_recv_json(&mut ws).await;
+
+    ws_send_json(
+        &mut ws,
+        json!({
+            "type": "new_game",
+            "hero": "arythea",
+            "seed": 42,
+            "scenarioId": mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            "dayNightSequence": { "mode": "darkness_is_coming" }
+        }),
+    )
+    .await;
+
+    let _local_session = ws_recv_json(&mut ws).await;
+    let snap = ws_recv_json(&mut ws).await;
+    assert_eq!(snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(snap["state"]["timeOfDay"], "day");
+    assert_eq!(
+        snap["state"]["dayNightSequence"],
+        json!({ "mode": "darkness_is_coming" })
+    );
+    assert!(
+        snap["state"].get("roundSchedule").is_none(),
+        "Darkness is Coming must omit roundSchedule on the wire"
+    );
+    assert!(
+        snap["state"].get("darknessFallen").is_none(),
+        "Darkness is Coming must omit darknessFallen before nightfall"
+    );
+    let actions = snap["legal_actions"].as_array().unwrap();
+    assert!(
+        actions
+            .iter()
+            .any(|a| a["SelectTactic"]["tactic_id"] == TACTIC_EARLY_BIRD),
+        "Round 1 Darkness is Coming must offer Day tactics"
+    );
+
+    server_task.abort();
 }
 
 #[tokio::test]

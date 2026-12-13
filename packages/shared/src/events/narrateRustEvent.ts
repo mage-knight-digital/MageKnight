@@ -50,9 +50,28 @@ export interface RustEvent {
 // HELPERS
 // ============================================================================
 
-/** Read a field from a RustEvent, trying snake_case first then camelCase. */
-function field(event: RustEvent, snakeCase: string, camelCase: string): unknown {
+/** Read a field from a Rust event record, trying snake_case first then camelCase. */
+function field(event: Record<string, unknown>, snakeCase: string, camelCase: string): unknown {
   return event[snakeCase] ?? event[camelCase];
+}
+
+export interface ParsedDarknessCheckEvent {
+  readonly diceLabel: string;
+  readonly darknessFallen: boolean;
+}
+
+/** Extract validated dice label (e.g. `" (Red, Black)"`) and boolean outcome from a `darknessCheck` event. */
+export function parseDarknessCheckEvent(
+  event: Record<string, unknown>,
+): ParsedDarknessCheckEvent {
+  const rawDie1 = field(event, "die_1", "die1");
+  const rawDie2 = field(event, "die_2", "die2");
+  const die1 = typeof rawDie1 === "string" && rawDie1.length > 0 ? rawDie1 : undefined;
+  const die2 = typeof rawDie2 === "string" && rawDie2.length > 0 ? rawDie2 : undefined;
+  return {
+    diceLabel: die1 && die2 ? ` (${formatEntityName(die1)}, ${formatEntityName(die2)})` : "",
+    darknessFallen: field(event, "darkness_fallen", "darknessFallen") === true,
+  };
 }
 
 /** Capitalize first letter: "arythea" → "Arythea" */
@@ -371,6 +390,19 @@ export function narrateRustEvent(
       const round = event["round"] as number | undefined;
       return msg(
         round != null ? `Round ${round} ended` : "Round ended",
+        EVENT_CATEGORY.LIFECYCLE,
+      );
+    }
+
+    case "darknessCheck": {
+      const round = event["round"] as number | undefined;
+      const { diceLabel, darknessFallen } = parseDarknessCheckEvent(event);
+      const roundLabel = round != null ? `Round ${round}` : "Round end";
+      const outcome = darknessFallen
+        ? "Darkness has fallen! Eternal Night begins."
+        : "No black mana rolled — another Day dawns.";
+      return msg(
+        `${roundLabel} Darkness Check${diceLabel}: ${outcome}`,
         EVENT_CATEGORY.LIFECYCLE,
       );
     }

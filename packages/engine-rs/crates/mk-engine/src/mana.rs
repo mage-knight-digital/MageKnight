@@ -19,21 +19,11 @@ use crate::modifiers::{is_rule_active, modifier_applies_to_player};
 // Die operations
 // =============================================================================
 
-/// All 6 mana colors in dice-roll order.
-const ALL_MANA_COLORS_ARRAY: [ManaColor; 6] = [
-    ManaColor::Red,
-    ManaColor::Blue,
-    ManaColor::Green,
-    ManaColor::White,
-    ManaColor::Gold,
-    ManaColor::Black,
-];
-
 /// Roll a single die: pick a random color from 6 options.
 pub(crate) fn roll_die_color(rng: &mut RngState) -> ManaColor {
     let value = rng.next_f64();
-    let index = (value * 6.0) as usize;
-    ALL_MANA_COLORS_ARRAY[index]
+    let index = (value * ALL_MANA_COLORS.len() as f64) as usize;
+    ALL_MANA_COLORS[index]
 }
 
 /// Whether a die color is depleted for a given time of day.

@@ -17,10 +17,16 @@ import {
 } from "../src/components/Hand/UnitAbilityMenu";
 import { buildOfferPaneCards } from "../src/components/OfferView/offerCards";
 import {
+  NOTIFICATION_DARKNESS_FALLEN,
   NOTIFICATION_ROUND_END,
   NOTIFICATION_TURN_CHANGE,
   deriveTurnNotification,
 } from "../src/contexts/TurnNotificationContext";
+import {
+  RUST_EVENT_DARKNESS_CHECK,
+  RUST_EVENT_ROUND_ENDED,
+  RUST_EVENT_TURN_STARTED,
+} from "../src/rust";
 import type {
   ClientCombatEnemy,
   ClientCombatState,
@@ -280,6 +286,69 @@ describe("issue #1212 client runtime bug fixes", () => {
       )
     ).toEqual({
       message: "Round 2 ended",
+      type: NOTIFICATION_ROUND_END,
+    });
+
+    // darknessCheck takes priority over turnStarted in the same round-transition batch
+    expect(
+      deriveTurnNotification(
+        [
+          { type: RUST_EVENT_ROUND_ENDED, round: 1 },
+          {
+            type: RUST_EVENT_DARKNESS_CHECK,
+            round: 1,
+            die_1: "red",
+            die_2: "black",
+            darkness_fallen: true,
+          },
+          { type: RUST_EVENT_TURN_STARTED, player_id: "player_0", round: 2, time_of_day: "night" },
+        ],
+        myTurnState,
+        "player_0"
+      )
+    ).toEqual({
+      message: "Darkness has fallen! (Red, Black) — Eternal Night begins",
+      type: NOTIFICATION_DARKNESS_FALLEN,
+    });
+
+    expect(
+      deriveTurnNotification(
+        [
+          { type: RUST_EVENT_ROUND_ENDED, round: 1 },
+          {
+            type: RUST_EVENT_DARKNESS_CHECK,
+            round: 1,
+            die_1: "green",
+            die_2: "gold",
+            darkness_fallen: false,
+          },
+          { type: RUST_EVENT_TURN_STARTED, player_id: "player_0", round: 2, time_of_day: "day" },
+        ],
+        myTurnState,
+        "player_0"
+      )
+    ).toEqual({
+      message: "Darkness Check (Green, Gold) — Day continues",
+      type: NOTIFICATION_ROUND_END,
+    });
+
+    // Strict boolean check: non-boolean truthy value like "false" must NOT trigger Eternal Night
+    expect(
+      deriveTurnNotification(
+        [
+          {
+            type: RUST_EVENT_DARKNESS_CHECK,
+            round: 1,
+            die_1: "green",
+            die_2: "gold",
+            darkness_fallen: "false",
+          },
+        ],
+        myTurnState,
+        "player_0"
+      )
+    ).toEqual({
+      message: "Darkness Check (Green, Gold) — Day continues",
       type: NOTIFICATION_ROUND_END,
     });
   });
