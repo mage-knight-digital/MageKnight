@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { CARD_MARCH, CARD_RAGE, CARD_WOUND, type CardId, type RustEvent } from "@mage-knight/shared";
 import { CARD_ASPECT } from "../src/components/CardInteraction/cardStageGeometry";
@@ -12,6 +14,7 @@ import {
 import { buildSiteActionItems } from "../src/components/SiteActionList";
 import { extractSiteActions } from "../src/rust/legalActionUtils";
 import type { LegalAction } from "../src/rust/types";
+import { PIXI_FONT_UI } from "../src/utils/pixiFonts";
 import { getTableMiddle, getTableUnit } from "../src/utils/tableLayout";
 
 const ME = "player_0";
@@ -227,5 +230,13 @@ describe("moves a site offers", () => {
     expect(buildSiteActionItems(extractSiteActions([city]))[0]?.siteAction).toEqual({
       kind: "openAAOffer",
     });
+  });
+});
+
+describe("canvas typography", () => {
+  it("matches --font-ui in styles/index.css so canvas and DOM text share the same stack", () => {
+    const css = readFileSync(resolve(import.meta.dir, "../src/styles/index.css"), "utf8");
+    const match = css.match(/--font-ui:\s*([^;]+);/);
+    expect(match?.[1]?.trim()).toBe(PIXI_FONT_UI);
   });
 });

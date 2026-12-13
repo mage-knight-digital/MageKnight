@@ -6,10 +6,7 @@ import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
-  ELEMENT_PHYSICAL,
-  ENEMY_COLOR_GREEN,
   ENEMY_ORC_SUMMONERS,
-  ENEMY_PROWLERS,
   RESIST_FIRE,
   RESIST_ICE,
   RESIST_PHYSICAL,
@@ -28,67 +25,18 @@ import { getNewEffect } from "../src/components/Combat/useCombatEffects";
 import { resolveCombatSealState } from "../src/components/TurnActions/TurnActions";
 import type { CombatActions } from "../src/hooks/useCombatActions";
 import type {
-  ClientCombatAccumulator,
-  ClientCombatEnemy,
   ClientCombatState,
   LegalAction,
 } from "../src/rust/types";
+import {
+  createCombatEnemy,
+  createCombatState,
+  createZeroCombatAccumulator,
+} from "./helpers/clientStateFixtures";
 
-const NO_ELEMENTS = { physical: 0, fire: 0, ice: 0, coldFire: 0 };
-
-function createEnemy(overrides: Partial<ClientCombatEnemy> = {}): ClientCombatEnemy {
-  return {
-    instanceId: "enemy_0",
-    enemyId: ENEMY_PROWLERS,
-    name: "Prowlers",
-    attack: 4,
-    attackElement: ELEMENT_PHYSICAL,
-    armor: 3,
-    effectiveArmor: overrides.armor ?? 3,
-    color: ENEMY_COLOR_GREEN,
-    attacks: null,
-    fame: 2,
-    abilities: [],
-    resistances: [],
-    isBlocked: false,
-    isDefeated: false,
-    ...overrides,
-  };
-}
-
-function createCombat(overrides: Partial<ClientCombatState> = {}): ClientCombatState {
-  return {
-    phase: COMBAT_PHASE_ATTACK,
-    enemies: [createEnemy()],
-    woundsThisCombat: 0,
-    fameGained: 0,
-    isAtFortifiedSite: false,
-    declaredAttackTargets: null,
-    declaredAttackType: null,
-    declaredAttackArmorNeeded: null,
-    ...overrides,
-  };
-}
-
-function createAccumulator(overrides: Partial<ClientCombatAccumulator> = {}): ClientCombatAccumulator {
-  return {
-    attack: {
-      normal: 0,
-      ranged: 0,
-      siege: 0,
-      normalElements: NO_ELEMENTS,
-      rangedElements: NO_ELEMENTS,
-      siegeElements: NO_ELEMENTS,
-    },
-    block: 0,
-    blockElements: NO_ELEMENTS,
-    ...overrides,
-  };
-}
-
-const ELEMENTAL_RANGED = createAccumulator({
+const ELEMENTAL_RANGED = createZeroCombatAccumulator({
   attack: {
-    ...createAccumulator().attack,
+    ...createZeroCombatAccumulator().attack,
     ranged: 6,
     rangedElements: { physical: 1, fire: 2, ice: 1, coldFire: 2 },
   },
@@ -122,25 +70,25 @@ const NO_COMBAT_ACTIONS: CombatActions = {
 describe("enemies in a fight", () => {
   it("finds a summoned enemy although the engine still counts the summoner the player can't see", () => {
     // Engine list: [orc summoners (hidden), prowlers (summoned)], so the damage has index 1.
-    const summoned = createEnemy({ instanceId: "summoned_0_prowlers" });
+    const summoned = createCombatEnemy({ instanceId: "summoned_0_prowlers" });
     expect(findEnemyDealingDamage([summoned], 1)).toBe(summoned);
   });
 
   it("goes by the engine's number when a hidden summoner stood before a starting enemy", () => {
-    const starting = createEnemy({ instanceId: "enemy_1" });
-    const summoned = createEnemy({ instanceId: "summoned_0_prowlers" });
+    const starting = createCombatEnemy({ instanceId: "enemy_1" });
+    const summoned = createCombatEnemy({ instanceId: "summoned_0_prowlers" });
     expect(findEnemyDealingDamage([starting, summoned], 1)).toBe(starting);
     expect(findEnemyDealingDamage([starting, summoned], 2)).toBe(summoned);
   });
 
   it("attaches each summoned hit to the exact summon from pendingDamageEnemyId and refuses ambiguous fallbacks", () => {
-    const summonA = createEnemy({ instanceId: "summon_0", name: "Prowlers" });
-    const summonB = createEnemy({ instanceId: "summon_1", name: "Wolf Riders" });
+    const summonA = createCombatEnemy({ instanceId: "summon_0", name: "Prowlers" });
+    const summonB = createCombatEnemy({ instanceId: "summon_1", name: "Wolf Riders" });
     const heroHit1: LegalAction = { AssignDamageToHero: { enemy_index: 1, attack_index: 0 } };
     const heroHit2: LegalAction = { AssignDamageToHero: { enemy_index: 2, attack_index: 0 } };
 
     // Hit 1: pendingDamageEnemyId points to summon_0
-    const combat1 = createCombat({
+    const combat1 = createCombatState({
       phase: COMBAT_PHASE_ASSIGN_DAMAGE,
       enemies: [summonA, summonB],
       pendingDamageEnemyId: "summon_0",
@@ -153,7 +101,7 @@ describe("enemies in a fight", () => {
     expect(getEnemyMoves(summonB, combat1, actions1)).toEqual([]);
 
     // Hit 2 after resolving hit 1: summon_0 is still unblocked/undefeated, but pendingDamageEnemyId advanced to summon_1
-    const combat2 = createCombat({
+    const combat2 = createCombatState({
       phase: COMBAT_PHASE_ASSIGN_DAMAGE,
       enemies: [summonA, summonB],
       pendingDamageEnemyId: "summon_1",
@@ -166,7 +114,7 @@ describe("enemies in a fight", () => {
     expect(getEnemyMoves(summonB, combat2, actions2).map(({ id }) => id)).toEqual(["damage"]);
 
     // Without pendingDamageEnemyId and two unblocked summons, never attach to the wrong summon; expose unmatched neutral damage
-    const ambiguousCombat = createCombat({
+    const ambiguousCombat = createCombatState({
       phase: COMBAT_PHASE_ASSIGN_DAMAGE,
       enemies: [summonA, summonB],
     });
@@ -177,14 +125,14 @@ describe("enemies in a fight", () => {
   });
 
   it("numbers attack targets from Rust's eligibleAttackTargets even after Expose removes Fortified", () => {
-    const exposedDiggers = createEnemy({ instanceId: "enemy_0", name: "Diggers", abilities: [ABILITY_FORTIFIED] });
-    const prowlers = createEnemy({ instanceId: "enemy_1", name: "Prowlers" });
-    const defeated = createEnemy({ instanceId: "enemy_2", enemyId: ENEMY_ORC_SUMMONERS, isDefeated: true });
+    const exposedDiggers = createCombatEnemy({ instanceId: "enemy_0", name: "Diggers", abilities: [ABILITY_FORTIFIED] });
+    const prowlers = createCombatEnemy({ instanceId: "enemy_1", name: "Prowlers" });
+    const defeated = createCombatEnemy({ instanceId: "enemy_2", enemyId: ENEMY_ORC_SUMMONERS, isDefeated: true });
     const enemies = [exposedDiggers, prowlers, defeated];
 
     // After Expose nullifies enemy_0's Fortified, Rust includes both enemy_0 (index 0) and enemy_1 (index 1).
     // Clicking prowlers (enemy_1) MUST dispatch SubsetSelect { index: 1 }, NOT index 0.
-    const exposedSiege = createCombat({
+    const exposedSiege = createCombatState({
       phase: COMBAT_PHASE_RANGED_SIEGE,
       isAtFortifiedSite: true,
       enemies,
@@ -206,7 +154,7 @@ describe("enemies in a fight", () => {
 
   it("does not take the dice of a Mana Search in a fight for enemies to attack", () => {
     // The engine leaves eligibleAttackTargets out while the player picks something else.
-    const searching = createCombat({ phase: COMBAT_PHASE_ATTACK });
+    const searching = createCombatState({ phase: COMBAT_PHASE_ATTACK });
     const pickDie: LegalAction = { SubsetSelect: { index: 0 } };
     const actions = { ...NO_COMBAT_ACTIONS, subsetSelectOptions: [{ index: 0, action: pickDie }] };
     expect(getAttackTargets(searching)).toEqual([]);
@@ -216,14 +164,14 @@ describe("enemies in a fight", () => {
   it("holds back on attacking in the ranged phase until some attack is out", () => {
     const aim: LegalAction = { SubsetSelect: { index: 0 } };
     const actions = { ...NO_COMBAT_ACTIONS, subsetSelectOptions: [{ index: 0, action: aim }] };
-    const ranged = createCombat({ phase: COMBAT_PHASE_RANGED_SIEGE, eligibleAttackTargets: ["enemy_0"] });
+    const ranged = createCombatState({ phase: COMBAT_PHASE_RANGED_SIEGE, eligibleAttackTargets: ["enemy_0"] });
     const getAim = (combat: ClientCombatState, hasAttack: boolean) =>
       getEnemyMoves(combat.enemies[0]!, combat, actions, hasAttack)[0];
 
     expect(getAim(ranged, false)).toMatchObject({ action: aim, isQuiet: true });
     expect(getAim(ranged, true)?.isQuiet).toBe(false);
     // In the attack phase aiming comes first, so it always leads.
-    expect(getAim(createCombat({ eligibleAttackTargets: ["enemy_0"] }), false)?.isQuiet).toBe(false);
+    expect(getAim(createCombatState({ eligibleAttackTargets: ["enemy_0"] }), false)?.isQuiet).toBe(false);
   });
 
   it("keeps a crowd on the screen and its plates apart", () => {
@@ -260,70 +208,70 @@ describe("enemies in a fight", () => {
 
 describe("what your cards add up to in a fight", () => {
   it("keeps ranged and siege apart and names their elements", () => {
-    const tally = getCombatTally(createCombat({ phase: COMBAT_PHASE_RANGED_SIEGE }), ELEMENTAL_RANGED);
+    const tally = getCombatTally(createCombatState({ phase: COMBAT_PHASE_RANGED_SIEGE }), ELEMENTAL_RANGED);
     expect(tally.map(({ label, points }) => [label, points])).toEqual([["Ranged", 6], ["Siege", 0]]);
     expect(tally[0]?.detail).toBe("2 fire, 1 ice and 2 cold fire");
     expect(tally[1]?.detail).toBeUndefined();
   });
 
   it("shows the armor to beat once a target is chosen", () => {
-    const combat = createCombat({ declaredAttackTargets: ["enemy_0"], declaredAttackArmorNeeded: 3 });
-    expect(getCombatTally(combat, createAccumulator()).at(-1)).toMatchObject({ label: "Armor to beat", points: 3 });
+    const combat = createCombatState({ declaredAttackTargets: ["enemy_0"], declaredAttackArmorNeeded: 3 });
+    expect(getCombatTally(combat, createZeroCombatAccumulator()).at(-1)).toMatchObject({ label: "Armor to beat", points: 3 });
   });
 
   it("says where armor beyond the enemy's token comes from", () => {
-    const protector = createEnemy({ armor: 4, abilities: [ABILITY_DEFEND] });
-    const combat = createCombat({
+    const protector = createCombatEnemy({ armor: 4, abilities: [ABILITY_DEFEND] });
+    const combat = createCombatState({
       enemies: [protector],
       declaredAttackTargets: [protector.instanceId],
       declaredAttackArmorNeeded: 6,
     });
-    const toBeat = getCombatTally(combat, createAccumulator()).find(({ label }) => label === "Armor to beat");
+    const toBeat = getCombatTally(combat, createZeroCombatAccumulator()).find(({ label }) => label === "Armor to beat");
     expect(toBeat).toMatchObject({ points: 6, detail: "4 and 2 from Defend" });
 
-    const plain = getCombatTally({ ...combat, declaredAttackArmorNeeded: 4 }, createAccumulator());
+    const plain = getCombatTally({ ...combat, declaredAttackArmorNeeded: 4 }, createZeroCombatAccumulator());
     expect(plain.find(({ label }) => label === "Armor to beat")?.detail).toBeUndefined();
   });
 
   it("warns which elements a resistant enemy halves", () => {
-    const fireMages = createEnemy({ name: "Fire Mages", resistances: [RESIST_FIRE, RESIST_ICE] });
-    const combat = createCombat({ phase: COMBAT_PHASE_RANGED_SIEGE, enemies: [fireMages] });
+    const fireMages = createCombatEnemy({ name: "Fire Mages", resistances: [RESIST_FIRE, RESIST_ICE] });
+    const combat = createCombatState({ phase: COMBAT_PHASE_RANGED_SIEGE, enemies: [fireMages] });
     expect(getResistanceNotes(combat, ELEMENTAL_RANGED)).toEqual([
       "Half strength against Fire Mages: fire, ice and cold fire",
     ]);
   });
 
   it("keeps cold fire whole against an enemy that resists only fire", () => {
-    const combat = createCombat({
+    const combat = createCombatState({
       phase: COMBAT_PHASE_RANGED_SIEGE,
-      enemies: [createEnemy({ resistances: [RESIST_FIRE] })],
+      enemies: [createCombatEnemy({ resistances: [RESIST_FIRE] })],
     });
     expect(getResistanceNotes(combat, ELEMENTAL_RANGED)).toEqual(["Half strength against Prowlers: fire"]);
   });
 
   it("warns only about the enemies you are attacking once they are chosen", () => {
-    const resistant = createEnemy({ instanceId: "enemy_1", resistances: [RESIST_FIRE] });
-    const combat = createCombat({
+    const resistant = createCombatEnemy({ instanceId: "enemy_1", resistances: [RESIST_FIRE] });
+    const combat = createCombatState({
       phase: COMBAT_PHASE_RANGED_SIEGE,
-      enemies: [createEnemy(), resistant],
+      enemies: [createCombatEnemy(), resistant],
       declaredAttackTargets: ["enemy_0"],
     });
     expect(getResistanceNotes(combat, ELEMENTAL_RANGED)).toEqual([]);
   });
 
   it("uses effectiveResistances so removed resistances (e.g. Expose) stop warning", () => {
-    const exposed = createEnemy({
+    const exposed = createCombatEnemy({
       name: "Orc Stonethrowers",
       resistances: [RESIST_PHYSICAL],
       effectiveResistances: [],
     });
-    const stillResistant = createEnemy({
+    const stillResistant = createCombatEnemy({
       instanceId: "enemy_1",
       name: "Fire Mages",
       resistances: [RESIST_FIRE],
       effectiveResistances: [RESIST_FIRE],
     });
-    const combat = createCombat({
+    const combat = createCombatState({
       phase: COMBAT_PHASE_RANGED_SIEGE,
       enemies: [exposed, stillResistant],
     });

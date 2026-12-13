@@ -2,11 +2,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { getYoga, LayoutSystem } from "@pixi/layout";
 import { Container, Graphics, Text } from "pixi.js";
 import { act } from "react";
-import {
-  ELEMENT_PHYSICAL,
-  ENEMY_ORC_TRACKER,
-  ENEMY_PROWLERS,
-} from "@mage-knight/shared";
+import { ENEMY_ORC_TRACKER } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../src/rust";
 import { EnemyDetailPanel } from "../src/components/Combat/EnemyDetailPanel";
 import { PixiEnemyCard, type EnemyCardData } from "../src/components/Combat/PixiEnemyCard";
@@ -16,6 +12,7 @@ import {
   getEnemyAttacks,
   groupEnemyAttacks,
 } from "../src/utils/enemyAttacks";
+import { createCombatEnemy } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
   createMockPixiApp,
@@ -24,26 +21,6 @@ import {
 } from "./helpers/pixiDomHarness";
 
 const noop = () => {};
-
-function createCombatEnemy(overrides: Partial<ClientCombatEnemy> = {}): ClientCombatEnemy {
-  return {
-    instanceId: "enemy_0",
-    enemyId: ENEMY_PROWLERS,
-    name: "Prowlers",
-    color: "green",
-    attack: 4,
-    attackElement: ELEMENT_PHYSICAL,
-    armor: 5,
-    effectiveArmor: 5,
-    fame: 2,
-    abilities: [],
-    resistances: [],
-    attacks: null,
-    isBlocked: false,
-    isDefeated: false,
-    ...overrides,
-  };
-}
 
 function createEnemyCardData(
   enemy: ClientCombatEnemy,

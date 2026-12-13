@@ -1,15 +1,12 @@
 import { useState } from "react";
 import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
-import { assetUrl } from "../../assets/assetPaths";
+import { getBoardImageUrl } from "../../assets/assetPaths";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
 import { useGame } from "../../hooks/useGame";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
 import { PlayerListPanel } from "../PlayerList";
 import { HotkeyHelp } from "./HotkeyHelp";
 import "./RoundBoard.css";
-
-const DAY_BOARD_URL = assetUrl("heroes/day_board.png");
-const NIGHT_BOARD_URL = assetUrl("heroes/night_board.png");
 
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
 export function RoundBoard() {
@@ -26,7 +23,7 @@ export function RoundBoard() {
       <header className={revealState === REVEAL_REVEALING ? "round-board round-board--arriving" : "round-board"}>
         <div
           className="round-board__sky"
-          style={{ backgroundImage: `url("${isNight ? NIGHT_BOARD_URL : DAY_BOARD_URL}")` }}
+          style={{ backgroundImage: `url("${getBoardImageUrl(state.timeOfDay)}")` }}
         >
           <span className="round-board__time">{isNight ? "Night" : "Day"}</span>
           <span className="round-board__round">

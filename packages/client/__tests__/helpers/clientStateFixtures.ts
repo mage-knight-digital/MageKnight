@@ -1,5 +1,9 @@
 import {
   CARD_MARCH,
+  COMBAT_PHASE_ATTACK,
+  ELEMENT_PHYSICAL,
+  ENEMY_COLOR_GREEN,
+  ENEMY_PROWLERS,
   GAME_PHASE_ROUND,
   HERO_ARYTHEA,
   HERO_KRANG,
@@ -15,6 +19,9 @@ import type { GameContextValue } from "../../src/context/GameContext";
 import {
   SESSION_MODE_LOCAL,
   type CardId,
+  type ClientCombatAccumulator,
+  type ClientCombatEnemy,
+  type ClientCombatState,
   type ClientGameState,
   type ClientHexEnemy,
   type ClientHexState,
@@ -62,7 +69,9 @@ export function createCityHexState(overrides: CityHexOverrides = {}): ClientHexS
   };
 }
 
-function createZeroCombatAccumulator(): ClientPlayer["combatAccumulator"] {
+export function createZeroCombatAccumulator(
+  overrides: Partial<ClientCombatAccumulator> = {}
+): ClientCombatAccumulator {
   return {
     attack: {
       normal: 0,
@@ -74,6 +83,46 @@ function createZeroCombatAccumulator(): ClientPlayer["combatAccumulator"] {
     },
     block: 0,
     blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+    ...overrides,
+  };
+}
+
+export function createCombatEnemy(
+  overrides: Partial<ClientCombatEnemy> = {}
+): ClientCombatEnemy {
+  const armor = overrides.armor ?? 3;
+  return {
+    instanceId: "enemy_0",
+    enemyId: ENEMY_PROWLERS,
+    name: "Prowlers",
+    attack: 4,
+    attackElement: ELEMENT_PHYSICAL,
+    armor,
+    effectiveArmor: overrides.effectiveArmor ?? armor,
+    color: ENEMY_COLOR_GREEN,
+    attacks: null,
+    fame: 2,
+    abilities: [],
+    resistances: [],
+    isBlocked: false,
+    isDefeated: false,
+    ...overrides,
+  };
+}
+
+export function createCombatState(
+  overrides: Partial<ClientCombatState> = {}
+): ClientCombatState {
+  return {
+    phase: COMBAT_PHASE_ATTACK,
+    enemies: [createCombatEnemy()],
+    woundsThisCombat: 0,
+    fameGained: 0,
+    isAtFortifiedSite: false,
+    declaredAttackTargets: null,
+    declaredAttackType: null,
+    declaredAttackArmorNeeded: null,
+    ...overrides,
   };
 }
 

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import {
+  ABILITY_BRUTAL,
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_BLOCK,
   ELEMENT_FIRE,
+  ENEMY_IRONCLADS,
   HERO_ARYTHEA,
+  RESIST_PHYSICAL,
   UNIT_STATE_READY,
   UNIT_THUGS,
 } from "@mage-knight/shared";
@@ -16,40 +19,27 @@ import { DamageAssignmentPanel } from "../src/components/Combat/DamageAssignment
 import { CombatMoves } from "../src/components/TurnActions/CombatMoves";
 import type { ClientCombatState, LegalAction } from "../src/rust/types";
 import {
+  createCombatEnemy,
+  createCombatState,
   createMinimalPlayer,
   createMinimalState,
   createMockGameContext,
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
-function createCombatState(): ClientCombatState {
-  return {
+function createIroncladsCombat(): ClientCombatState {
+  return createCombatState({
     phase: COMBAT_PHASE_ASSIGN_DAMAGE,
     enemies: [
-      {
-        instanceId: "enemy_0",
-        enemyId: "ironclads",
+      createCombatEnemy({
+        enemyId: ENEMY_IRONCLADS,
         name: "Ironclads",
-        color: "green",
-        attack: 4,
-        attackElement: "physical",
-        armor: 3,
-        effectiveArmor: 3,
         fame: 4,
-        resistances: ["physical"],
-        abilities: ["brutal"],
-        attacks: null,
-        isBlocked: false,
-        isDefeated: false,
-      },
+        resistances: [RESIST_PHYSICAL],
+        abilities: [ABILITY_BRUTAL],
+      }),
     ],
-    woundsThisCombat: 0,
-    fameGained: 0,
-    isAtFortifiedSite: false,
-    declaredAttackTargets: null,
-    declaredAttackType: null,
-    declaredAttackArmorNeeded: null,
-  };
+  });
 }
 
 function createThugsCombatState(combat: ClientCombatState) {
@@ -94,7 +84,7 @@ describe("Thugs damage payment combat UI", () => {
 
   it("renders PayThugsDamageInfluence in DamageAssignmentPanel, transitions to unlocked Thugs assignment, and keeps hero fallback", () => {
     const sentActions: LegalAction[] = [];
-    const combat = createCombatState();
+    const combat = createIroncladsCombat();
     const state = createThugsCombatState(combat);
     const heroAction: LegalAction = { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } };
     const payThugsAction: LegalAction = {
@@ -172,7 +162,7 @@ describe("Thugs damage payment combat UI", () => {
 
   it("offers PayThugsDamageInfluence on the turn plate during AssignDamage", () => {
     const sentActions: LegalAction[] = [];
-    const combat = createCombatState();
+    const combat = createIroncladsCombat();
     const state = createThugsCombatState(combat);
     const payThugsAction: LegalAction = {
       PayThugsDamageInfluence: { unit_instance_id: "unit_thug_0" },
@@ -202,7 +192,7 @@ describe("Thugs damage payment combat UI", () => {
 
   it("opens DamageAssignmentPanel from CombatOverlay without prematurely assigning hero damage and clears it on phase change", () => {
     const sentActions: LegalAction[] = [];
-    const combat = createCombatState();
+    const combat = createIroncladsCombat();
     const heroAction: LegalAction = { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } };
     const payThugsAction: LegalAction = {
       PayThugsDamageInfluence: { unit_instance_id: "unit_thug_0" },
@@ -246,7 +236,7 @@ describe("Thugs damage payment combat UI", () => {
 
   it("renders neutral damage assignment when two unblocked summons lack pendingDamageEnemyId", () => {
     const sentActions: LegalAction[] = [];
-    const base = createCombatState();
+    const base = createIroncladsCombat();
     const summonA = { ...base.enemies[0]!, instanceId: "summon_0", name: "Prowlers" };
     const summonB = { ...base.enemies[0]!, instanceId: "summon_1", name: "Wolf Riders" };
     const combat: ClientCombatState = { ...base, enemies: [summonA, summonB] };
@@ -280,7 +270,7 @@ describe("Thugs damage payment combat UI", () => {
 
   it("renders and dispatches phaseMove and fire ApplyBlockBoost from CombatMoves with epoch", () => {
     const sent: Array<{ action: LegalAction; epoch?: number }> = [];
-    const combat: ClientCombatState = { ...createCombatState(), phase: COMBAT_PHASE_BLOCK };
+    const combat: ClientCombatState = { ...createIroncladsCombat(), phase: COMBAT_PHASE_BLOCK };
     const state = createThugsCombatState(combat);
     const boostFire: LegalAction = { ApplyBlockBoost: { element: ELEMENT_FIRE } };
     const endPhase: LegalAction = "EndCombatPhase";

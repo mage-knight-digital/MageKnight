@@ -7,8 +7,8 @@
 
 import { useEffect } from "react";
 import { Assets, Container, Rectangle, Sprite, Texture } from "pixi.js";
-import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
-import { assetUrl } from "../../assets/assetPaths";
+import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "@mage-knight/shared";
+import { getBoardImageUrl } from "../../assets/assetPaths";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useGame } from "../../hooks/useGame";
 import { useViewport } from "../../hooks/useViewport";
@@ -17,14 +17,11 @@ import { prefersReducedMotion } from "../../utils/reducedMotion";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 
-interface Battleground {
-  readonly boardPath: string;
-  /** The table colour the landscape fades into, as "r g b". */
-  readonly shade: string;
-}
-
-const DAY_BATTLEGROUND: Battleground = { boardPath: "heroes/day_board.png", shade: "27 36 56" };
-const NIGHT_BATTLEGROUND: Battleground = { boardPath: "heroes/night_board.png", shade: "19 26 54" };
+/** The table colour the landscape fades into, as "r g b". */
+const BATTLEGROUND_SHADES: Record<TimeOfDay, string> = {
+  [TIME_OF_DAY_DAY]: "27 36 56",
+  [TIME_OF_DAY_NIGHT]: "19 26 54",
+};
 
 /** The castle side of the board, clear of the printed terrain costs. */
 const LANDSCAPE_LEFT_SHARE = 0.46;
@@ -88,11 +85,13 @@ export function PixiCombatOverlay() {
   const { app, overlayLayer } = usePixiApp();
   const { state } = useGame();
   const viewport = useViewport();
-  const battleground = state?.timeOfDay === TIME_OF_DAY_NIGHT ? NIGHT_BATTLEGROUND : DAY_BATTLEGROUND;
+  const timeOfDay: TimeOfDay =
+    state?.timeOfDay === TIME_OF_DAY_NIGHT ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY;
 
   useEffect(() => {
     if (!app || !overlayLayer) return;
     let isActive = true;
+    const shade = BATTLEGROUND_SHADES[timeOfDay];
 
     const root = new Container();
     root.label = "battleground";
@@ -127,14 +126,14 @@ export function PixiCombatOverlay() {
 
     const draw = async () => {
       try {
-        const board = await Assets.load<Texture>(assetUrl(battleground.boardPath));
+        const board = await Assets.load<Texture>(getBoardImageUrl(timeOfDay));
         if (!isActive) return;
         fill(createLandscape(board, viewport), "cropped");
-        fill(createShade(viewport, battleground.shade), "canvas");
+        fill(createShade(viewport, shade), "canvas");
       } catch (error: unknown) {
         console.warn("The battleground art could not be loaded", error);
         if (!isActive) return;
-        fill(createSolidBackdrop(viewport, battleground.shade), "canvas");
+        fill(createSolidBackdrop(viewport, shade), "canvas");
       }
       reveal();
     };
@@ -149,7 +148,7 @@ export function PixiCombatOverlay() {
       for (const texture of croppedTextures) if (texture !== Texture.EMPTY) texture.destroy(false);
       for (const texture of canvasTextures) if (texture !== Texture.EMPTY) texture.destroy(true);
     };
-  }, [app, overlayLayer, battleground, viewport]);
+  }, [app, overlayLayer, timeOfDay, viewport]);
 
   return null;
 }
