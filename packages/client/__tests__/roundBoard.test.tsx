@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
 } from "@mage-knight/shared";
@@ -85,6 +86,43 @@ describe("RoundBoard day/night sequence track", () => {
       expect(pips[2]?.classList.contains("is-current")).toBe(true);
       expect(pips[2]?.getAttribute("aria-current")).toBe("step");
       expect(pips[3]?.classList.contains("is-past")).toBe(false);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders engine-projected Night Arrival roundSchedule highlighting Round 1 Night followed by Day", () => {
+    const dom = mountRoundBoard({
+      round: 1,
+      totalRounds: 6,
+      timeOfDay: TIME_OF_DAY_NIGHT,
+      dayNightSequence: {
+        mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+        rerollInitialMana: true,
+      },
+      roundSchedule: [
+        TIME_OF_DAY_NIGHT,
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_NIGHT,
+        TIME_OF_DAY_DAY,
+        TIME_OF_DAY_NIGHT,
+        TIME_OF_DAY_DAY,
+      ],
+    });
+    try {
+      const sequence = dom.query(".round-board__sequence");
+      expect(sequence?.getAttribute("title")).toBe(
+        "Day / Night: Night Arrival (reroll Gold/Black)"
+      );
+
+      const pips = dom.queryAll(".round-board__pip");
+      expect(pips.map((pip) => pip.textContent)).toEqual(["☾", "☀", "☾", "☀", "☾", "☀"]);
+      expect(pips[0]?.classList.contains("is-night")).toBe(true);
+      expect(pips[0]?.classList.contains("is-current")).toBe(true);
+      expect(pips[0]?.getAttribute("aria-current")).toBe("step");
+      expect(pips[1]?.classList.contains("is-day")).toBe(true);
+      expect(pips[1]?.classList.contains("is-current")).toBe(false);
+      expect(pips[1]?.classList.contains("is-past")).toBe(false);
     } finally {
       dom.unmount();
     }

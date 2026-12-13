@@ -212,6 +212,10 @@ pub enum TimeOfDay {
 /// Maximum number of entries allowed in a custom repeating Day/Night pattern.
 pub const MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN: usize = 16;
 
+fn default_true() -> bool {
+    true
+}
+
 /// Controls which `TimeOfDay` applies to each round of a scenario.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -221,6 +225,10 @@ pub enum DayNightSequence {
     Standard,
     AllDay,
     AllNight,
+    NightArrival {
+        #[serde(default = "default_true", rename = "rerollInitialMana")]
+        reroll_initial_mana: bool,
+    },
     Custom {
         pattern: Vec<TimeOfDay>,
     },
@@ -237,10 +245,21 @@ impl DayNightSequence {
         (!self.is_standard()).then(|| self.clone())
     }
 
+    /// Returns `true` when Round 1 setup must reroll Gold and Black Source dice
+    /// until all starting dice show basic colors (Night Arrival variant rule).
+    pub fn rerolls_initial_special_mana(&self) -> bool {
+        matches!(
+            self,
+            Self::NightArrival {
+                reroll_initial_mana: true
+            }
+        )
+    }
+
     /// Reject empty custom patterns or patterns longer than `MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN`.
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Standard | Self::AllDay | Self::AllNight => Ok(()),
+            Self::Standard | Self::AllDay | Self::AllNight | Self::NightArrival { .. } => Ok(()),
             Self::Custom { pattern } => {
                 if pattern.is_empty() {
                     Err("Custom Day/Night sequence pattern must not be empty.".to_string())
@@ -267,6 +286,13 @@ impl DayNightSequence {
             }
             Self::AllDay => TimeOfDay::Day,
             Self::AllNight => TimeOfDay::Night,
+            Self::NightArrival { .. } => {
+                if round % 2 == 1 {
+                    TimeOfDay::Night
+                } else {
+                    TimeOfDay::Day
+                }
+            }
             Self::Custom { pattern } => {
                 if pattern.is_empty() {
                     TimeOfDay::Day
@@ -863,6 +889,22 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![TimeOfDay::Night; 4]
         );
+        for reroll_initial_mana in [true, false] {
+            assert_eq!(
+                (1..=4)
+                    .map(|r| DayNightSequence::NightArrival {
+                        reroll_initial_mana,
+                    }
+                    .time_of_day_for_round(r))
+                    .collect::<Vec<_>>(),
+                vec![
+                    TimeOfDay::Night,
+                    TimeOfDay::Day,
+                    TimeOfDay::Night,
+                    TimeOfDay::Day,
+                ]
+            );
+        }
 
         let custom = DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
@@ -896,6 +938,40 @@ mod tests {
             Some(DayNightSequence::AllNight)
         );
         assert!(DayNightSequence::AllNight.validate().is_ok());
+        assert!(DayNightSequence::NightArrival {
+            reroll_initial_mana: true,
+        }
+        .validate()
+        .is_ok());
+        assert!(DayNightSequence::NightArrival {
+            reroll_initial_mana: false,
+        }
+        .validate()
+        .is_ok());
+        assert_eq!(
+            DayNightSequence::NightArrival {
+                reroll_initial_mana: true,
+            }
+            .as_non_standard(),
+            Some(DayNightSequence::NightArrival {
+                reroll_initial_mana: true,
+            })
+        );
+        assert!(DayNightSequence::NightArrival {
+            reroll_initial_mana: true,
+        }
+        .rerolls_initial_special_mana());
+        assert!(!DayNightSequence::NightArrival {
+            reroll_initial_mana: false,
+        }
+        .rerolls_initial_special_mana());
+        assert!(!DayNightSequence::Standard.rerolls_initial_special_mana());
+        assert!(!DayNightSequence::AllDay.rerolls_initial_special_mana());
+        assert!(!DayNightSequence::AllNight.rerolls_initial_special_mana());
+        assert!(!DayNightSequence::Custom {
+            pattern: vec![TimeOfDay::Night],
+        }
+        .rerolls_initial_special_mana());
         assert!(DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Night],
         }
@@ -922,6 +998,18 @@ mod tests {
             (DayNightSequence::AllDay, r#"{"mode":"all_day"}"#),
             (DayNightSequence::AllNight, r#"{"mode":"all_night"}"#),
             (
+                DayNightSequence::NightArrival {
+                    reroll_initial_mana: true,
+                },
+                r#"{"mode":"night_arrival","rerollInitialMana":true}"#,
+            ),
+            (
+                DayNightSequence::NightArrival {
+                    reroll_initial_mana: false,
+                },
+                r#"{"mode":"night_arrival","rerollInitialMana":false}"#,
+            ),
+            (
                 DayNightSequence::Custom {
                     pattern: vec![TimeOfDay::Day, TimeOfDay::Night],
                 },
@@ -933,5 +1021,15 @@ mod tests {
             let decoded: DayNightSequence = serde_json::from_str(&encoded).unwrap();
             assert_eq!(decoded, seq);
         }
+
+        // Omitting rerollInitialMana defaults to true.
+        let defaulted: DayNightSequence =
+            serde_json::from_str(r#"{"mode":"night_arrival"}"#).unwrap();
+        assert_eq!(
+            defaulted,
+            DayNightSequence::NightArrival {
+                reroll_initial_mana: true,
+            }
+        );
     }
 }

@@ -4,4 +4,4 @@ import type { TimeOfDay } from "./TimeOfDay";
 /**
  * Controls which `TimeOfDay` applies to each round of a scenario.
  */
-export type DayNightSequence = { "mode": "standard" } | { "mode": "all_day" } | { "mode": "all_night" } | { "mode": "custom", pattern: Array<TimeOfDay>, };
+export type DayNightSequence = { "mode": "standard" } | { "mode": "all_day" } | { "mode": "all_night" } | { "mode": "night_arrival", rerollInitialMana: boolean, } | { "mode": "custom", pattern: Array<TimeOfDay>, };

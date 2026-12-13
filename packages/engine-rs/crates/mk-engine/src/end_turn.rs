@@ -6200,4 +6200,375 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn night_arrival_round_2_and_3_restore_standard_source_rules_across_200_seeds() {
+        let mut saw_round2_gold = false;
+        let mut saw_round2_black = false;
+        let mut saw_round3_gold = false;
+        let mut saw_round3_black = false;
+
+        for seed in 1..=200u32 {
+            let mut cfg = mk_data::scenarios::solo_conquest();
+            cfg.day_night_sequence = DayNightSequence::NightArrival {
+                reroll_initial_mana: true,
+            };
+            let mut state = crate::setup::create_solo_game_with_scenario(
+                seed,
+                Hero::Arythea,
+                cfg,
+                mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            );
+
+            // Round 1 (Night): all-basic Source rule applies strictly at game start.
+            assert_eq!(state.round, 1);
+            assert_eq!(state.time_of_day, TimeOfDay::Night);
+            assert!(state
+                .source
+                .dice
+                .iter()
+                .all(|d| d.color.is_basic() && !d.is_depleted));
+
+            // Round 2 (Day): standard ceil(dice/2) rules — Gold active, Black depleted.
+            end_round(&mut state);
+            assert_eq!(state.round, 2);
+            assert_eq!(state.time_of_day, TimeOfDay::Day);
+            assert!(
+                state.source.dice.iter().filter(|d| d.color.is_basic()).count()
+                    >= state.source.dice.len().div_ceil(2)
+            );
+            for die in &state.source.dice {
+                match die.color {
+                    ManaColor::Gold => {
+                        assert!(!die.is_depleted, "Gold must be active on Round 2 Day");
+                        saw_round2_gold = true;
+                    }
+                    ManaColor::Black => {
+                        assert!(die.is_depleted, "Black must be depleted on Round 2 Day");
+                        saw_round2_black = true;
+                    }
+                    _ => assert!(!die.is_depleted),
+                }
+            }
+
+            // Round 3 (Night): standard ceil(dice/2) rules — Gold depleted, Black active.
+            end_round(&mut state);
+            assert_eq!(state.round, 3);
+            assert_eq!(state.time_of_day, TimeOfDay::Night);
+            assert!(
+                state.source.dice.iter().filter(|d| d.color.is_basic()).count()
+                    >= state.source.dice.len().div_ceil(2)
+            );
+            for die in &state.source.dice {
+                match die.color {
+                    ManaColor::Gold => {
+                        assert!(die.is_depleted, "Gold must be depleted on Round 3 Night");
+                        saw_round3_gold = true;
+                    }
+                    ManaColor::Black => {
+                        assert!(!die.is_depleted, "Black must be active on Round 3 Night");
+                        saw_round3_black = true;
+                    }
+                    _ => assert!(!die.is_depleted),
+                }
+            }
+        }
+
+        assert!(
+            saw_round2_gold && saw_round2_black,
+            "Round 2 Day must allow both Gold and Black under standard ceil(dice/2) rules"
+        );
+        assert!(
+            saw_round3_gold && saw_round3_black,
+            "Round 3 Night must allow both Gold and Black under standard ceil(dice/2) rules"
+        );
+    }
+
+    #[test]
+    fn night_arrival_solo_dummy_tactics_night_rules_and_round_2_dawn_transition() {
+        use crate::client_state::to_client_state;
+        use crate::legal_actions::enumerate_legal_actions;
+        use mk_data::cards::{CARD_MARCH, CARD_SPACE_BENDING};
+        use mk_data::enemies::{ENEMY_GUARDSMEN, ENEMY_MONKS};
+        use mk_data::tactics::{
+            tactic_turn_order, DAY_TACTIC_IDS, NIGHT_TACTIC_IDS, TACTIC_PREPARATION,
+        };
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::legal_action::LegalAction;
+
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.day_night_sequence = DayNightSequence::NightArrival {
+            reroll_initial_mana: true,
+        };
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+
+        // 1. Round 1 starts at Night with all 6 Night tactics and zero Day tactics.
+        assert_eq!(state.round, 1);
+        assert_eq!(state.time_of_day, TimeOfDay::Night);
+        let expected_night_tactics: Vec<TacticId> =
+            NIGHT_TACTIC_IDS.iter().map(|&s| TacticId::from(s)).collect();
+        let expected_day_tactics: Vec<TacticId> =
+            DAY_TACTIC_IDS.iter().map(|&s| TacticId::from(s)).collect();
+        assert_eq!(state.available_tactics, expected_night_tactics);
+
+        // Place initial tiles with Countryside8 so an AncientRuins hex starts face-down.
+        state
+            .map
+            .tile_deck
+            .countryside
+            .retain(|&t| t != TileId::Countryside8);
+        state
+            .map
+            .tile_deck
+            .countryside
+            .insert(0, TileId::Countryside8);
+        crate::setup::place_initial_tiles(&mut state);
+
+        let ruins_keys: Vec<String> = state
+            .map
+            .hexes
+            .iter()
+            .filter(|(_, h)| {
+                h.site
+                    .as_ref()
+                    .is_some_and(|s| s.site_type == SiteType::AncientRuins)
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        assert!(!ruins_keys.is_empty(), "Countryside8 must place AncientRuins");
+        for key in &ruins_keys {
+            let token = state.map.hexes[key]
+                .ruins_token
+                .as_ref()
+                .expect("AncientRuins hex must receive a ruins token at setup");
+            assert!(
+                !token.is_revealed,
+                "AncientRuins token must start face-down on Round 1 Night"
+            );
+        }
+
+        // 2. Player picks a middle Night tactic; Dummy picks one of the remaining 5 Night tactics
+        //    and sorts into turn_order according to Night tactic order.
+        let legal = enumerate_legal_actions(&state, 0);
+        let player_tactic_id = TacticId::from(TACTIC_PREPARATION);
+        let select_tactic = LegalAction::SelectTactic {
+            tactic_id: player_tactic_id.clone(),
+        };
+        assert!(legal.actions.contains(&select_tactic));
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &select_tactic,
+            legal.epoch,
+        )
+        .unwrap();
+
+        let dummy_tactic = state
+            .dummy_player_tactic
+            .clone()
+            .expect("Dummy player must select a Night tactic in solo mode");
+        assert_ne!(dummy_tactic, player_tactic_id);
+        assert!(NIGHT_TACTIC_IDS.contains(&dummy_tactic.as_str()));
+
+        let player_order = tactic_turn_order(player_tactic_id.as_str()).unwrap();
+        let dummy_order = tactic_turn_order(dummy_tactic.as_str()).unwrap();
+        let player_id = state.players[0].id.clone();
+        let dummy_id = PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID);
+        let expected_turn_order = if player_order < dummy_order {
+            vec![player_id.clone(), dummy_id.clone()]
+        } else {
+            vec![dummy_id.clone(), player_id.clone()]
+        };
+        assert_eq!(state.turn_order, expected_turn_order);
+
+        // Ensure it is the human player's active turn with no pending tactic prompt.
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].pending.active = None;
+        state.current_player_index = state
+            .turn_order
+            .iter()
+            .position(|id| id == &player_id)
+            .unwrap() as u32;
+
+        // 3. Night rules in Round 1: terrain costs, Gold unusable / Black usable, and hidden garrisons.
+        assert_eq!(
+            crate::movement::get_effective_terrain_cost(
+                Terrain::Forest,
+                state.time_of_day,
+                None,
+                &state.active_modifiers,
+                &player_id,
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            crate::movement::get_effective_terrain_cost(
+                Terrain::Desert,
+                state.time_of_day,
+                None,
+                &state.active_modifiers,
+                &player_id,
+            ),
+            Some(3)
+        );
+
+        // Gold mana is unusable for powering a basic action at Night, while Black mana powers a Spell.
+        state.source.dice.clear();
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SPACE_BENDING),
+        ];
+        state.players[0].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Gold,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Blue,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Black,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+        ];
+        let mana_legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            !mana_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH
+            )),
+            "Gold mana must be unusable to power March during Night Round 1"
+        );
+        assert!(
+            mana_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING
+            )),
+            "Blue + Black mana must power Space Bending during Night Round 1"
+        );
+
+        // Moving adjacent to Keep and Mage Tower keeps garrisons unrevealed and masked in ClientGameState.
+        let start = HexCoord::new(0, 0);
+        let step = HexCoord::new(1, 0);
+        let keep_coord = HexCoord::new(2, 0);
+        let tower_coord = HexCoord::new(1, 1);
+        state.players[0].position = Some(start);
+        state.players[0].move_points = 10;
+        state.map.hexes.insert(
+            step.key(),
+            HexState {
+                coord: step,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        let mut keep_enemies = ArrayVec::new();
+        keep_enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(mk_data::enemy_piles::format_enemy_token_id(
+                ENEMY_GUARDSMEN,
+                1,
+            )),
+            color: EnemyColor::Gray,
+            is_revealed: false,
+        });
+        state.map.hexes.insert(
+            keep_coord.key(),
+            HexState {
+                coord: keep_coord,
+                terrain: Terrain::Hills,
+                tile_id: TileId::Countryside1,
+                site: Some(Site {
+                    site_type: SiteType::Keep,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: keep_enemies,
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        let mut tower_enemies = ArrayVec::new();
+        tower_enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(mk_data::enemy_piles::format_enemy_token_id(
+                ENEMY_MONKS,
+                1,
+            )),
+            color: EnemyColor::Violet,
+            is_revealed: false,
+        });
+        state.map.hexes.insert(
+            tower_coord.key(),
+            HexState {
+                coord: tower_coord,
+                terrain: Terrain::Hills,
+                tile_id: TileId::Countryside2,
+                site: Some(Site {
+                    site_type: SiteType::MageTower,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: tower_enemies,
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+
+        crate::movement::execute_move(&mut state, 0, step).unwrap();
+        assert!(!state.map.hexes[&keep_coord.key()].enemies[0].is_revealed);
+        assert!(!state.map.hexes[&tower_coord.key()].enemies[0].is_revealed);
+
+        let client_state = to_client_state(&state, &player_id);
+        let client_keep = &client_state.map.hexes[&keep_coord.key()].enemies[0];
+        let client_tower = &client_state.map.hexes[&tower_coord.key()].enemies[0];
+        assert!(!client_keep.is_revealed && client_keep.token_id.is_none());
+        assert!(!client_tower.is_revealed && client_tower.token_id.is_none());
+
+        // 4. end_round() transitions to Round 2 Day: reveals face-down ruins and offers all 6 Day tactics.
+        end_round(&mut state);
+        assert_eq!(state.round, 2);
+        assert_eq!(state.time_of_day, TimeOfDay::Day);
+        assert_eq!(state.available_tactics, expected_day_tactics);
+        for key in &ruins_keys {
+            assert!(
+                state.map.hexes[key].ruins_token.as_ref().unwrap().is_revealed,
+                "Round 2 Day dawn transition must reveal face-down AncientRuins tokens"
+            );
+        }
+        assert!(state.removed_tactics.contains(&player_tactic_id));
+        assert!(state.removed_tactics.contains(&dummy_tactic));
+
+        // Round 3 returns to Night with the 2 Round 1 Night tactics removed (4 remaining).
+        end_round(&mut state);
+        assert_eq!(state.round, 3);
+        assert_eq!(state.time_of_day, TimeOfDay::Night);
+        assert_eq!(state.available_tactics.len(), 4);
+        assert!(!state.available_tactics.contains(&player_tactic_id));
+        assert!(!state.available_tactics.contains(&dummy_tactic));
+    }
 }

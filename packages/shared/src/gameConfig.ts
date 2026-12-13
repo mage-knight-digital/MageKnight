@@ -26,6 +26,7 @@ export type GameSeatController = typeof GAME_SEAT_CONTROLLER_LOCAL;
 export const DAY_NIGHT_MODE_STANDARD = "standard" as const;
 export const DAY_NIGHT_MODE_ALL_DAY = "all_day" as const;
 export const DAY_NIGHT_MODE_ALL_NIGHT = "all_night" as const;
+export const DAY_NIGHT_MODE_NIGHT_ARRIVAL = "night_arrival" as const;
 export const DAY_NIGHT_MODE_CUSTOM = "custom" as const;
 
 export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
@@ -34,16 +35,23 @@ export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
   TIME_OF_DAY_NIGHT,
 ];
 
+export const NIGHT_ARRIVAL_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
+  TIME_OF_DAY_NIGHT,
+  TIME_OF_DAY_DAY,
+];
+
 export type DayNightMode =
   | typeof DAY_NIGHT_MODE_STANDARD
   | typeof DAY_NIGHT_MODE_ALL_DAY
   | typeof DAY_NIGHT_MODE_ALL_NIGHT
+  | typeof DAY_NIGHT_MODE_NIGHT_ARRIVAL
   | typeof DAY_NIGHT_MODE_CUSTOM;
 
 export type DayNightSequenceConfig =
   | { readonly mode: typeof DAY_NIGHT_MODE_STANDARD }
   | { readonly mode: typeof DAY_NIGHT_MODE_ALL_DAY }
   | { readonly mode: typeof DAY_NIGHT_MODE_ALL_NIGHT }
+  | { readonly mode: typeof DAY_NIGHT_MODE_NIGHT_ARRIVAL; readonly rerollInitialMana: boolean }
   | { readonly mode: typeof DAY_NIGHT_MODE_CUSTOM; readonly pattern: readonly TimeOfDay[] };
 
 export type NonStandardDayNightSequenceConfig = Exclude<
@@ -87,6 +95,26 @@ export function expandCustomDayNightPattern(
   return Array.from({ length: count }, (_, index) => pattern[index % pattern.length]!);
 }
 
+/**
+ * Expand a Day/Night sequence's Setup UI round preview across `roundCount` rounds
+ * for variants that display a round preview (`Night Arrival` and `Custom`).
+ */
+export function expandDayNightSequencePreview(
+  sequence: DayNightSequenceConfig,
+  roundCount: number
+): TimeOfDay[] {
+  switch (sequence.mode) {
+    case DAY_NIGHT_MODE_NIGHT_ARRIVAL:
+      return expandCustomDayNightPattern(NIGHT_ARRIVAL_DAY_NIGHT_PATTERN, roundCount);
+    case DAY_NIGHT_MODE_CUSTOM:
+      return expandCustomDayNightPattern(sequence.pattern, roundCount);
+    case DAY_NIGHT_MODE_STANDARD:
+    case DAY_NIGHT_MODE_ALL_DAY:
+    case DAY_NIGHT_MODE_ALL_NIGHT:
+      return [];
+  }
+}
+
 export function formatDayNightSequenceSummary(sequence?: DayNightSequenceConfig): string {
   const nonStandard = getNonStandardDayNightSequence(sequence);
   if (!nonStandard) {
@@ -97,6 +125,10 @@ export function formatDayNightSequenceSummary(sequence?: DayNightSequenceConfig)
       return "All Day";
     case DAY_NIGHT_MODE_ALL_NIGHT:
       return "All Night";
+    case DAY_NIGHT_MODE_NIGHT_ARRIVAL:
+      return nonStandard.rerollInitialMana
+        ? "Night Arrival (reroll Gold/Black)"
+        : "Night Arrival (standard mana)";
     case DAY_NIGHT_MODE_CUSTOM: {
       if (nonStandard.pattern.length === 0) {
         return "Custom";

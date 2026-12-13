@@ -39,19 +39,25 @@ pub fn create_ruins_token_piles(rng: &mut RngState) -> RuinsTokenPiles {
     }
 }
 
-/// Create the mana source dice pool.
+/// Create the mana source dice pool with optional all-basic Round 1 reroll rules.
 ///
-/// `dice_count = player_count + 2`. After initial roll, rerolls any gold/black
-/// dice until at least `ceil(dice_count / 2)` show basic colors.
-/// Black dice start depleted during daytime.
-pub fn create_mana_source(
+/// `dice_count = player_count + 2 + extra_dice`. After initial roll, rerolls any
+/// gold/black dice until at least `min_basic` show basic colors (`dice_count` when
+/// `require_all_basic` is `true`, otherwise `ceil(dice_count / 2)`).
+/// Black dice start depleted during daytime; gold dice start depleted during nighttime.
+pub fn create_mana_source_with_options(
     player_count: u32,
     extra_dice: u32,
     time_of_day: TimeOfDay,
+    require_all_basic: bool,
     rng: &mut RngState,
 ) -> ManaSource {
     let dice_count = (player_count + 2 + extra_dice) as usize;
-    let min_basic = dice_count.div_ceil(2); // ceil(dice_count / 2)
+    let min_basic = if require_all_basic {
+        dice_count
+    } else {
+        dice_count.div_ceil(2) // ceil(dice_count / 2)
+    };
 
     // Initial roll
     let mut colors: Vec<ManaColor> = (0..dice_count)
@@ -76,10 +82,7 @@ pub fn create_mana_source(
         .into_iter()
         .enumerate()
         .map(|(i, color)| {
-            let is_depleted = match time_of_day {
-                TimeOfDay::Day => color == ManaColor::Black,
-                TimeOfDay::Night => color == ManaColor::Gold,
-            };
+            let is_depleted = crate::mana::is_depleted_for_time(color, time_of_day);
             SourceDie {
                 id: SourceDieId::from(format!("die_{}", i)),
                 color,
@@ -90,6 +93,16 @@ pub fn create_mana_source(
         .collect();
 
     ManaSource { dice }
+}
+
+/// Create the mana source dice pool using standard `ceil(dice_count / 2)` basic-color rules.
+pub fn create_mana_source(
+    player_count: u32,
+    extra_dice: u32,
+    time_of_day: TimeOfDay,
+    rng: &mut RngState,
+) -> ManaSource {
+    create_mana_source_with_options(player_count, extra_dice, time_of_day, false, rng)
 }
 
 // =============================================================================
@@ -353,9 +366,18 @@ pub fn create_solo_game_with_scenario(
     apply_scenario_skill_removals(&mut player, &scenario_config);
 
     let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
+    let require_all_basic = scenario_config
+        .day_night_sequence
+        .rerolls_initial_special_mana();
 
     // Create mana source
-    let source = create_mana_source(1, scenario_config.extra_source_dice, initial_time, &mut rng);
+    let source = create_mana_source_with_options(
+        1,
+        scenario_config.extra_source_dice,
+        initial_time,
+        require_all_basic,
+        &mut rng,
+    );
 
     // Create enemy token piles
     let enemy_tokens = create_enemy_token_piles(&mut rng);
@@ -544,12 +566,16 @@ pub fn create_multiplayer_game(
     }
 
     let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
+    let require_all_basic = scenario_config
+        .day_night_sequence
+        .rerolls_initial_special_mana();
 
     // Create mana source (player_count + 2 + extra_source_dice dice)
-    let source = create_mana_source(
+    let source = create_mana_source_with_options(
         player_count as u32,
         scenario_config.extra_source_dice,
         initial_time,
+        require_all_basic,
         &mut rng,
     );
 
@@ -2055,6 +2081,137 @@ mod tests {
         assert!(
             !night_state.map.hexes[&keep_coord.key()].enemies[0].is_revealed,
             "Keep garrison must stay unrevealed when moving adjacent on Night Round 1"
+        );
+    }
+
+    #[test]
+    fn night_arrival_round_1_source_reroll_toggle_across_200_seeds() {
+        let mut saw_gold_no_reroll_solo = false;
+        let mut saw_black_no_reroll_solo = false;
+        let mut saw_gold_no_reroll_mp = false;
+        let mut saw_black_no_reroll_mp = false;
+
+        for seed in 1..=200u32 {
+            // 1. NightArrival { reroll_initial_mana: true } guarantees zero Gold and zero Black dice
+            //    (and zero depleted dice) on Round 1 in both solo and multiplayer.
+            let mut solo_reroll_cfg = mk_data::scenarios::solo_conquest();
+            solo_reroll_cfg.day_night_sequence = DayNightSequence::NightArrival {
+                reroll_initial_mana: true,
+            };
+            let solo_reroll = create_solo_game_with_scenario(
+                seed,
+                Hero::Arythea,
+                solo_reroll_cfg,
+                mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            );
+            assert_eq!(solo_reroll.time_of_day, TimeOfDay::Night);
+            for die in &solo_reroll.source.dice {
+                assert!(
+                    die.color.is_basic(),
+                    "seed {seed}: solo NightArrival(reroll=true) must produce only basic dice, got {:?}",
+                    die.color
+                );
+                assert!(
+                    !die.is_depleted,
+                    "seed {seed}: solo NightArrival(reroll=true) basic die must not be depleted"
+                );
+            }
+
+            let mut mp_reroll_cfg = mk_data::scenarios::full_conquest_2p();
+            mp_reroll_cfg.day_night_sequence = DayNightSequence::NightArrival {
+                reroll_initial_mana: true,
+            };
+            let mp_reroll = create_multiplayer_game(
+                seed,
+                &[Hero::Arythea, Hero::Tovak],
+                mp_reroll_cfg,
+                mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+            );
+            assert_eq!(mp_reroll.time_of_day, TimeOfDay::Night);
+            for die in &mp_reroll.source.dice {
+                assert!(
+                    die.color.is_basic(),
+                    "seed {seed}: multiplayer NightArrival(reroll=true) must produce only basic dice, got {:?}",
+                    die.color
+                );
+                assert!(
+                    !die.is_depleted,
+                    "seed {seed}: multiplayer NightArrival(reroll=true) basic die must not be depleted"
+                );
+            }
+
+            // 2. NightArrival { reroll_initial_mana: false } uses standard ceil(dice/2) rules:
+            //    Gold starts depleted, Black starts available.
+            let mut solo_std_cfg = mk_data::scenarios::solo_conquest();
+            solo_std_cfg.day_night_sequence = DayNightSequence::NightArrival {
+                reroll_initial_mana: false,
+            };
+            let solo_std = create_solo_game_with_scenario(
+                seed,
+                Hero::Arythea,
+                solo_std_cfg,
+                mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            );
+            let solo_basic = solo_std
+                .source
+                .dice
+                .iter()
+                .filter(|d| d.color.is_basic())
+                .count();
+            assert!(solo_basic >= solo_std.source.dice.len().div_ceil(2));
+            for die in &solo_std.source.dice {
+                match die.color {
+                    ManaColor::Gold => {
+                        assert!(die.is_depleted, "Gold must be depleted at Night");
+                        saw_gold_no_reroll_solo = true;
+                    }
+                    ManaColor::Black => {
+                        assert!(!die.is_depleted, "Black must be active at Night");
+                        saw_black_no_reroll_solo = true;
+                    }
+                    _ => assert!(!die.is_depleted),
+                }
+            }
+
+            let mut mp_std_cfg = mk_data::scenarios::full_conquest_2p();
+            mp_std_cfg.day_night_sequence = DayNightSequence::NightArrival {
+                reroll_initial_mana: false,
+            };
+            let mp_std = create_multiplayer_game(
+                seed,
+                &[Hero::Arythea, Hero::Tovak],
+                mp_std_cfg,
+                mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+            );
+            let mp_basic = mp_std
+                .source
+                .dice
+                .iter()
+                .filter(|d| d.color.is_basic())
+                .count();
+            assert!(mp_basic >= mp_std.source.dice.len().div_ceil(2));
+            for die in &mp_std.source.dice {
+                match die.color {
+                    ManaColor::Gold => {
+                        assert!(die.is_depleted, "Gold must be depleted at Night");
+                        saw_gold_no_reroll_mp = true;
+                    }
+                    ManaColor::Black => {
+                        assert!(!die.is_depleted, "Black must be active at Night");
+                        saw_black_no_reroll_mp = true;
+                    }
+                    _ => assert!(!die.is_depleted),
+                }
+            }
+        }
+
+        assert!(
+            saw_gold_no_reroll_solo && saw_black_no_reroll_solo,
+            "solo NightArrival(reroll=false) must observe both Gold and Black across 200 seeds"
+        );
+        assert!(
+            saw_gold_no_reroll_mp && saw_black_no_reroll_mp,
+            "multiplayer NightArrival(reroll=false) must observe both Gold and Black across 200 seeds"
         );
     }
 }

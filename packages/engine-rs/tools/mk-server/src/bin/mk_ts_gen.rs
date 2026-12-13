@@ -591,6 +591,8 @@ mod tests {
             day_night_seq.contains("{ \"mode\": \"standard\" }")
                 && day_night_seq.contains("{ \"mode\": \"all_day\" }")
                 && day_night_seq.contains("{ \"mode\": \"all_night\" }")
+                && day_night_seq
+                    .contains("{ \"mode\": \"night_arrival\", rerollInitialMana: boolean, }")
                 && day_night_seq.contains("{ \"mode\": \"custom\", pattern: Array<TimeOfDay>, }"),
             "DayNightSequence.ts must export tagged snake_case variants:\n{day_night_seq}"
         );
