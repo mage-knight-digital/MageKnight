@@ -22,6 +22,7 @@ import {
   EXPANSION_DISPLAY_NAMES,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  formatTimeOfDay,
 } from "@mage-knight/shared";
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
@@ -269,14 +270,15 @@ export function AdventureStep({
                 >
                   {dayNightSequence.pattern.map((slot, index) => {
                     const isNight = slot === TIME_OF_DAY_NIGHT;
+                    const slotLabel = formatTimeOfDay(slot);
                     return (
                       <button
                         key={`slot-${index}`}
                         type="button"
                         className={`setup-toggle setup-day-night__slot ${isNight ? "is-night" : "is-day"}`}
                         onClick={() => togglePatternSlot(index)}
-                        aria-label={`Pattern slot ${index + 1}: ${isNight ? "Night" : "Day"}`}
-                        title={`Slot ${index + 1}: ${isNight ? "Night" : "Day"} (click to toggle)`}
+                        aria-label={`Pattern slot ${index + 1}: ${slotLabel}`}
+                        title={`Slot ${index + 1}: ${slotLabel} (click to toggle)`}
                       >
                         {isNight ? "☾" : "☀"}
                       </button>
@@ -307,9 +309,7 @@ export function AdventureStep({
                 <div
                   className="setup-day-night__preview"
                   role="img"
-                  aria-label={`Round preview: ${customPreviewRounds
-                    .map((time) => (time === TIME_OF_DAY_NIGHT ? "Night" : "Day"))
-                    .join(", ")}`}
+                  aria-label={`Round preview: ${customPreviewRounds.map(formatTimeOfDay).join(", ")}`}
                 >
                   <span className="setup-day-night__preview-label">Rounds</span>
                   <span className="setup-day-night__preview-pips" aria-hidden="true">
@@ -317,7 +317,7 @@ export function AdventureStep({
                       <span
                         key={`preview-${index}`}
                         className={`setup-day-night__pip ${time === TIME_OF_DAY_NIGHT ? "is-night" : "is-day"}`}
-                        title={`Round ${index + 1}: ${time === TIME_OF_DAY_NIGHT ? "Night" : "Day"}`}
+                        title={`Round ${index + 1}: ${formatTimeOfDay(time)}`}
                       >
                         {time === TIME_OF_DAY_NIGHT ? "☾" : "☀"}
                       </span>

@@ -417,8 +417,7 @@ impl GameRoom {
             player_count: self.player_count,
             status: self.status,
             slots: self.slots.iter().map(RoomSlot::to_lobby_slot).collect(),
-            day_night_sequence: (!self.day_night_sequence.is_standard())
-                .then(|| self.day_night_sequence.clone()),
+            day_night_sequence: self.day_night_sequence.as_non_standard(),
         }
     }
 

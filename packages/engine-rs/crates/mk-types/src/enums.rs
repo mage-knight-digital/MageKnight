@@ -232,6 +232,11 @@ impl DayNightSequence {
         matches!(self, Self::Standard)
     }
 
+    /// Returns `Some(self.clone())` when non-standard, or `None` for `Standard`.
+    pub fn as_non_standard(&self) -> Option<Self> {
+        (!self.is_standard()).then(|| self.clone())
+    }
+
     /// Reject empty custom patterns or patterns longer than `MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN`.
     pub fn validate(&self) -> Result<(), &'static str> {
         match self {
@@ -882,7 +887,12 @@ mod tests {
     #[test]
     fn day_night_sequence_validation_and_serde() {
         assert!(DayNightSequence::Standard.validate().is_ok());
+        assert_eq!(DayNightSequence::Standard.as_non_standard(), None);
         assert!(DayNightSequence::AllDay.validate().is_ok());
+        assert_eq!(
+            DayNightSequence::AllNight.as_non_standard(),
+            Some(DayNightSequence::AllNight)
+        );
         assert!(DayNightSequence::AllNight.validate().is_ok());
         assert!(DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Night],

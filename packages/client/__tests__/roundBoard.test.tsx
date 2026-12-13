@@ -93,7 +93,7 @@ describe("RoundBoard day/night sequence track", () => {
   it("omits the sequence track when roundSchedule is absent", () => {
     const dom = mountRoundBoard({
       round: 1,
-      totalRounds: 0,
+      totalRounds: 6,
       timeOfDay: TIME_OF_DAY_DAY,
     });
     try {

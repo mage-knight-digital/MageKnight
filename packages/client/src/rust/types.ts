@@ -1,6 +1,6 @@
 import {
   DAY_NIGHT_MODE_CUSTOM,
-  DAY_NIGHT_MODE_STANDARD,
+  getNonStandardDayNightSequence,
   type DayNightSequenceConfig,
 } from "@mage-knight/shared";
 import type { DayNightSequence, LegalAction } from "./generated";
@@ -141,13 +141,14 @@ export function actionData(action: LegalAction): Record<string, unknown> | undef
 export function toWireDayNightSequence(
   sequence?: DayNightSequenceConfig
 ): DayNightSequence | undefined {
-  if (!sequence || sequence.mode === DAY_NIGHT_MODE_STANDARD) {
+  const nonStandard = getNonStandardDayNightSequence(sequence);
+  if (!nonStandard) {
     return undefined;
   }
-  if (sequence.mode === DAY_NIGHT_MODE_CUSTOM) {
-    return { mode: DAY_NIGHT_MODE_CUSTOM, pattern: [...sequence.pattern] };
+  if (nonStandard.mode === DAY_NIGHT_MODE_CUSTOM) {
+    return { mode: DAY_NIGHT_MODE_CUSTOM, pattern: [...nonStandard.pattern] };
   }
-  return { mode: sequence.mode };
+  return { mode: nonStandard.mode };
 }
 
 /** Check if a LegalAction matches a given variant name. */

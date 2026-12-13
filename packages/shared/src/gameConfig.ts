@@ -5,12 +5,10 @@
  * to initialize a game with specific player and hero selections.
  */
 
+import { formatTimeOfDay } from "./events/narrateRustEvent.js";
 import type { HeroId } from "./hero.js";
 import type { ExpansionId, ScenarioId } from "./scenarios.js";
-import {
-  TIME_OF_DAY_DAY,
-  type TimeOfDay,
-} from "./stateConstants.js";
+import type { TimeOfDay } from "./stateConstants.js";
 
 export const GAME_LAUNCH_MODE_SOLO = "solo" as const;
 export const GAME_LAUNCH_MODE_HOTSEAT = "hotseat" as const;
@@ -42,22 +40,32 @@ export type DayNightSequenceConfig =
   | { readonly mode: typeof DAY_NIGHT_MODE_ALL_NIGHT }
   | { readonly mode: typeof DAY_NIGHT_MODE_CUSTOM; readonly pattern: readonly TimeOfDay[] };
 
+export type NonStandardDayNightSequenceConfig = Exclude<
+  DayNightSequenceConfig,
+  { readonly mode: typeof DAY_NIGHT_MODE_STANDARD }
+>;
+
+export function getNonStandardDayNightSequence(
+  sequence?: DayNightSequenceConfig
+): NonStandardDayNightSequenceConfig | undefined {
+  return sequence && sequence.mode !== DAY_NIGHT_MODE_STANDARD ? sequence : undefined;
+}
+
 export function formatDayNightSequenceSummary(sequence?: DayNightSequenceConfig): string {
-  if (!sequence || sequence.mode === DAY_NIGHT_MODE_STANDARD) {
+  const nonStandard = getNonStandardDayNightSequence(sequence);
+  if (!nonStandard) {
     return "Standard (Day / Night)";
   }
-  switch (sequence.mode) {
+  switch (nonStandard.mode) {
     case DAY_NIGHT_MODE_ALL_DAY:
       return "All Day";
     case DAY_NIGHT_MODE_ALL_NIGHT:
       return "All Night";
     case DAY_NIGHT_MODE_CUSTOM: {
-      if (sequence.pattern.length === 0) {
+      if (nonStandard.pattern.length === 0) {
         return "Custom";
       }
-      const labels = sequence.pattern.map((time) =>
-        time === TIME_OF_DAY_DAY ? "Day" : "Night"
-      );
+      const labels = nonStandard.pattern.map(formatTimeOfDay);
       return `Custom (${labels.join(", ")})`;
     }
   }

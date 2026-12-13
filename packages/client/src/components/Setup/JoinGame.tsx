@@ -7,9 +7,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import {
-  DAY_NIGHT_MODE_STANDARD,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
+  getNonStandardDayNightSequence,
 } from "@mage-knight/shared";
 import type { LobbyState, OnlineSessionParams } from "../../rust";
 import {
@@ -326,10 +326,10 @@ export function JoinGame({
   }
 
   // Stage 2: Pick an available hero from the room's remaining options
-  const dayNightSummary =
-    lobby.dayNightSequence && lobby.dayNightSequence.mode !== DAY_NIGHT_MODE_STANDARD
-      ? formatDayNightSequenceSummary(lobby.dayNightSequence)
-      : null;
+  const nonStandardDayNight = getNonStandardDayNightSequence(lobby.dayNightSequence);
+  const dayNightSummary = nonStandardDayNight
+    ? formatDayNightSequenceSummary(nonStandardDayNight)
+    : null;
 
   return (
     <div className="setup-screen">

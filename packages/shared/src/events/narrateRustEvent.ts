@@ -17,6 +17,7 @@ import {
 } from "../combatPhases.js";
 import { EVENT_CATEGORY, type EventCategory } from "./categories.js";
 import { formatEntityName } from "./entityName.js";
+import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT } from "../stateConstants.js";
 
 // ============================================================================
 // NARRATION & RUST EVENT TYPES
@@ -75,11 +76,11 @@ function heroName(
 }
 
 /** Format time of day for display */
-function formatTimeOfDay(tod: string): string {
+export function formatTimeOfDay(tod: string): string {
   switch (tod) {
-    case "day":
+    case TIME_OF_DAY_DAY:
       return "Day";
-    case "night":
+    case TIME_OF_DAY_NIGHT:
       return "Night";
     default:
       return formatEntityName(tod);

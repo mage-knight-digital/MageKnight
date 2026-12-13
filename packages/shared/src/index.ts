@@ -72,6 +72,7 @@ export {
   narrateRustEvent,
   isRustEvent,
   formatCombatPhase,
+  formatTimeOfDay,
   parseManaPaymentText,
   type RustEvent,
   type ActivityMessage,

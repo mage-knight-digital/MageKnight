@@ -40,6 +40,7 @@ import {
   SCENARIO_MINE_LIBERATION_4P,
   SCENARIO_SOLO_CONQUEST,
   getAvailableHeroes,
+  getNonStandardDayNightSequence,
   isHeroAvailable,
 } from "@mage-knight/shared";
 import {
@@ -339,12 +340,9 @@ export function createGameConfigForSetup(
     heroId: heroId!,
     controller: GAME_SEAT_CONTROLLER_LOCAL,
   }));
-  const nonStandardDayNight =
-    !launchConfig.serverScenario &&
-    dayNightSequence &&
-    dayNightSequence.mode !== DAY_NIGHT_MODE_STANDARD
-      ? dayNightSequence
-      : undefined;
+  const nonStandardDayNight = !launchConfig.serverScenario
+    ? getNonStandardDayNightSequence(dayNightSequence)
+    : undefined;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -469,10 +467,9 @@ export function SetupScreen({
   const launchConfig = getLaunchConfig(scenario, playerCount);
   const isLaunchable = Boolean(launchConfig);
   const allowsDayNightSequence = Boolean(launchConfig && !launchConfig.serverScenario);
-  const effectiveDayNightSequence =
-    allowsDayNightSequence && dayNightSequence.mode !== DAY_NIGHT_MODE_STANDARD
-      ? dayNightSequence
-      : undefined;
+  const effectiveDayNightSequence = allowsDayNightSequence
+    ? getNonStandardDayNightSequence(dayNightSequence)
+    : undefined;
   const mapTiles = getSetupScenarioMap(selectedScenarioKey, playerCount);
 
   const resizeSeats = useCallback(
@@ -614,12 +611,12 @@ export function SetupScreen({
       selectedHeroes,
       launchConfig,
       enabledExpansions,
-      effectiveDayNightSequence
+      dayNightSequence
     );
     if (config) onComplete(config);
   }, [
     allSelected,
-    effectiveDayNightSequence,
+    dayNightSequence,
     enabledExpansions,
     launchConfig,
     playerCount,
