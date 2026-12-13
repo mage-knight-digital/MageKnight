@@ -415,7 +415,14 @@ pub(super) fn apply_resolve_select_enemy(
     };
 
     let enemy_id = &eligible_enemy_ids[choice_index];
-    apply_select_enemy_effects(state, player_idx, &unit_instance_id, enemy_id, &template)?;
+    apply_select_enemy_effects(
+        state,
+        player_idx,
+        &unit_instance_id,
+        enemy_id,
+        &template,
+        Some(undo_stack),
+    )?;
 
     let attribution = unit_instance_id
         .map(crate::effect_queue::continuation::PendingChoiceAttribution::unit)

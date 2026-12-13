@@ -3573,6 +3573,7 @@ mod tests {
             armor_elusive: None,
             defend: None,
             copies: 1,
+            faction: None,
         };
         assert!(effective_enemy_has_ability(
             &printed_def,
