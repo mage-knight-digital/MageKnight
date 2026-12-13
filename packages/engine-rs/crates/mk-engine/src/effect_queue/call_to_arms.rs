@@ -17,7 +17,15 @@
 //! isn't offered and the self-wound has no lasting effect.
 
 use super::choice_resolution::ResolveChoiceError;
-use super::utils::{eligible_unit_offer_indices, resume_continuation};
+use super::magic_talent::{
+    colored_hand_cards_excluding, is_offer_spell_mode_allowed, spell_mode_effect,
+};
+use super::tome_of_all_spells::{
+    eligible_discard_cards as tome_eligible_discard_cards, is_tome_offer_spell_allowed,
+};
+use super::utils::{
+    eligible_unit_offer_indices, has_matching_color_offer_spell, resume_continuation,
+};
 use super::ResolveResult;
 use crate::card_payment;
 use crate::legal_actions::units::{
@@ -100,31 +108,38 @@ fn borrowable_ability_indices<'a>(
         .map(|(index, _)| index)
 }
 
-/// Offered units with at least one ability that can be borrowed right now.
+#[derive(Clone, Copy)]
+enum CallToArmsUnitFilter {
+    /// Normal Call to Arms resolution: any borrowable offered unit, enforcing the
+    /// Heroes assault payment gate.
+    AllBorrowable,
+    /// Pre-payment check: only offered Heroes units, omitting the assault payment
+    /// gate while still enforcing `unit_combat_base_gate` and phase/mana rules.
+    OfferedHeroesIgnoringPayment,
+}
+
+/// Offered units with at least one borrowable ability under `filter`.
 fn call_to_arms_unit_indices(
     state: &GameState,
     player_idx: usize,
     can_afford: &dyn Fn(ManaColor) -> bool,
+    filter: CallToArmsUnitFilter,
 ) -> Vec<usize> {
+    let (heroes_only, require_heroes_paid) = match filter {
+        CallToArmsUnitFilter::AllBorrowable => (false, true),
+        CallToArmsUnitFilter::OfferedHeroesIgnoringPayment => (true, false),
+    };
     eligible_unit_offer_indices(&state.offers.units, |unit| {
-        borrowable_ability_indices(state, player_idx, unit, can_afford, true)
+        (!heroes_only || requires_assault_influence_payment(unit.id))
+            && borrowable_ability_indices(
+                state,
+                player_idx,
+                unit,
+                can_afford,
+                require_heroes_paid,
+            )
             .next()
             .is_some()
-    })
-}
-
-fn has_borrowable_offered_heroes(
-    state: &GameState,
-    player_idx: usize,
-    can_afford: &dyn Fn(ManaColor) -> bool,
-) -> bool {
-    state.offers.units.iter().any(|unit_id| {
-        requires_assault_influence_payment(unit_id.as_str())
-            && mk_data::units::get_unit(unit_id.as_str()).is_some_and(|unit| {
-                borrowable_ability_indices(state, player_idx, unit, can_afford, false)
-                    .next()
-                    .is_some()
-            })
     })
 }
 
@@ -134,17 +149,28 @@ fn can_pay_and_borrow_heroes(
     card_def: &CardDefinition,
     mode: EffectMode,
 ) -> bool {
+    let filter = CallToArmsUnitFilter::OfferedHeroesIgnoringPayment;
     let can_afford_for_cost = |cost: card_payment::CardManaCost| match cost {
-        card_payment::CardManaCost::Free => {
-            has_borrowable_offered_heroes(state, player_idx, &can_afford_now(state, player_idx))
-        }
+        card_payment::CardManaCost::Free => !call_to_arms_unit_indices(
+            state,
+            player_idx,
+            &can_afford_now(state, player_idx),
+            filter,
+        )
+        .is_empty(),
         cost => card_payment::payments(state, player_idx, card_def.card_type, cost).any(
             |payment| {
-                has_borrowable_offered_heroes(state, player_idx, &|color| {
-                    super::conditions::can_afford_mana_cost_after_payment(
-                        state, player_idx, color, &payment,
-                    )
-                })
+                !call_to_arms_unit_indices(
+                    state,
+                    player_idx,
+                    &|color| {
+                        super::conditions::can_afford_mana_cost_after_payment(
+                            state, player_idx, color, &payment,
+                        )
+                    },
+                    filter,
+                )
+                .is_empty()
             },
         ),
     };
@@ -170,7 +196,14 @@ pub(crate) fn can_borrow_heroes_after_assault_payment(
     if unit_combat_base_gate(state, player_idx, combat).is_err() {
         return false;
     }
-    if !has_borrowable_offered_heroes(state, player_idx, &can_afford_now(state, player_idx)) {
+    if call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford_now(state, player_idx),
+        CallToArmsUnitFilter::OfferedHeroesIgnoringPayment,
+    )
+    .is_empty()
+    {
         return false;
     }
 
@@ -181,34 +214,32 @@ pub(crate) fn can_borrow_heroes_after_assault_payment(
         let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) else {
             return false;
         };
-        (matches!(card_def.basic_effect, CardEffect::CallToArms)
-            && can_pay_and_borrow_heroes(state, player_idx, &card_def, EffectMode::Basic))
-            || (matches!(card_def.powered_effect, CardEffect::CallToArms)
-                && can_pay_and_borrow_heroes(state, player_idx, &card_def, EffectMode::Powered))
+        [EffectMode::Basic, EffectMode::Powered].into_iter().any(|mode| {
+            matches!(spell_mode_effect(&card_def, mode), CardEffect::CallToArms)
+                && can_pay_and_borrow_heroes(state, player_idx, &card_def, mode)
+        })
     });
     if has_direct_cast {
         return true;
     }
 
-    // 2. Magic Talent basic from hand: reuse Magic Talent's discard/offer-spell
-    // eligibility rules, checking post-cast Heroes borrowability without requiring
-    // prior assault payment.
+    // 2. Magic Talent basic from hand: reuse shared offer-spell matching and
+    // Magic Talent's discard/mode-eligibility rules, checking post-cast Heroes
+    // borrowability without requiring prior assault payment.
     let has_magic_talent_cast = hand
         .iter()
         .enumerate()
         .filter(|(_, card_id)| card_id.as_str() == CARD_MAGIC_TALENT)
         .any(|(mt_idx, _)| {
-            super::magic_talent::can_basic_cast_matching_offer_spell(
-                state,
-                player_idx,
-                Some(mt_idx),
-                |spell_def, mode| {
-                    let effect = match mode {
-                        EffectMode::Basic => &spell_def.basic_effect,
-                        EffectMode::Powered => &spell_def.powered_effect,
-                    };
-                    matches!(effect, CardEffect::CallToArms)
-                        && can_pay_and_borrow_heroes(state, player_idx, spell_def, mode)
+            has_matching_color_offer_spell(
+                &state.offers.spells,
+                colored_hand_cards_excluding(hand, Some(mt_idx)).map(|(_, color)| color),
+                |_, spell_def| {
+                    [EffectMode::Basic, EffectMode::Powered].into_iter().any(|mode| {
+                        is_offer_spell_mode_allowed(state, player_idx, spell_def, mode)
+                            && matches!(spell_mode_effect(spell_def, mode), CardEffect::CallToArms)
+                            && can_pay_and_borrow_heroes(state, player_idx, spell_def, mode)
+                    })
                 },
             )
         });
@@ -216,16 +247,21 @@ pub(crate) fn can_borrow_heroes_after_assault_payment(
         return true;
     }
 
-    // 3. Tome of All Spells basic from hand: reuse Tome's discard/offer-spell
-    // eligibility rules (spell casts for free; current-mana Heroes borrowability
-    // was already verified above).
+    // 3. Tome of All Spells basic from hand: reuse shared offer-spell matching
+    // and Tome's discard/offer-allowance rules (spell casts for free; current-mana
+    // Heroes borrowability was already verified above).
     hand.iter()
         .any(|card_id| card_id.as_str() == CARD_TOME_OF_ALL_SPELLS)
-        && super::tome_of_all_spells::can_cast_matching_offer_spell(
-            state,
-            player_idx,
-            EffectMode::Basic,
-            |spell_def| matches!(spell_def.basic_effect, CardEffect::CallToArms),
+        && has_matching_color_offer_spell(
+            &state.offers.spells,
+            tome_eligible_discard_cards(hand).into_iter().map(|(_, color)| color),
+            |spell_id, spell_def| {
+                is_tome_offer_spell_allowed(state, player_idx, EffectMode::Basic, spell_id)
+                    && matches!(
+                        spell_mode_effect(spell_def, EffectMode::Basic),
+                        CardEffect::CallToArms
+                    )
+            },
         )
 }
 
@@ -235,8 +271,12 @@ fn can_afford_now(state: &GameState, player_idx: usize) -> impl Fn(ManaColor) ->
 
 /// Call to Arms basic: choose an offered unit to borrow an ability from.
 pub(super) fn apply_call_to_arms(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    let eligible_indices =
-        call_to_arms_unit_indices(state, player_idx, &can_afford_now(state, player_idx));
+    let eligible_indices = call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford_now(state, player_idx),
+        CallToArmsUnitFilter::AllBorrowable,
+    );
     if eligible_indices.is_empty() {
         return ResolveResult::Skipped;
     }
@@ -382,7 +422,13 @@ fn use_borrowed_ability(
 }
 
 pub(super) fn is_resolvable(state: &GameState, player_idx: usize) -> bool {
-    !call_to_arms_unit_indices(state, player_idx, &can_afford_now(state, player_idx)).is_empty()
+    !call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford_now(state, player_idx),
+        CallToArmsUnitFilter::AllBorrowable,
+    )
+    .is_empty()
 }
 
 /// Whether an offered unit still has a usable ability after paying `payment`
@@ -395,7 +441,13 @@ pub(super) fn is_resolvable_after_payment(
     let can_afford = |color| {
         super::conditions::can_afford_mana_cost_after_payment(state, player_idx, color, payment)
     };
-    !call_to_arms_unit_indices(state, player_idx, &can_afford).is_empty()
+    !call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford,
+        CallToArmsUnitFilter::AllBorrowable,
+    )
+    .is_empty()
 }
 
 /// Label for one borrowable ability, e.g. "Block 4 Fire (Red mana)".

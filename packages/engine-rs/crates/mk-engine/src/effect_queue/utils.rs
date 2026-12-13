@@ -62,6 +62,31 @@ pub(super) fn eligible_unit_offer_indices(
         .collect()
 }
 
+/// Whether any color in `discard_colors` matches a spell in `spell_offer`
+/// whose definition satisfies `spell_matches`.
+pub(super) fn has_matching_color_offer_spell(
+    spell_offer: &[CardId],
+    discard_colors: impl IntoIterator<Item = BasicManaColor>,
+    mut spell_matches: impl FnMut(&CardId, &mk_data::cards::CardDefinition) -> bool,
+) -> bool {
+    let mut colors = arrayvec::ArrayVec::<BasicManaColor, 4>::new();
+    for color in discard_colors {
+        if !colors.contains(&color) {
+            colors.push(color);
+        }
+    }
+    if colors.is_empty() {
+        return false;
+    }
+    colored_card_offer_entries(spell_offer, mk_data::cards::get_spell_color)
+        .into_iter()
+        .any(|(_, spell_id, spell_color)| {
+            colors.contains(&spell_color)
+                && mk_data::cards::get_spell_card(spell_id.as_str())
+                    .is_some_and(|spell_def| spell_matches(&spell_id, &spell_def))
+        })
+}
+
 /// Return offered units eligible for Free Recruit when the player has a command slot.
 pub(crate) fn free_recruit_unit_indices(
     unit_offer: &[UnitId],
