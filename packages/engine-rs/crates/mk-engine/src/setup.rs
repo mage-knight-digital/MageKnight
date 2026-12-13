@@ -211,7 +211,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
     let mut hexes = BTreeMap::new();
     for tile_hex in hexes_def {
         // Starting tile center is at origin, so world coord = local coord
-        let coord = HexCoord::new(center.q + tile_hex.local.q, center.r + tile_hex.local.r);
+        let coord = crate::movement::rotated_world_coord(center, tile_hex.local, 0);
         let site = tile_hex.site_type.map(|st| Site {
             site_type: st,
             owner: None,

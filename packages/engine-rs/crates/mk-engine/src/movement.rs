@@ -554,7 +554,7 @@ pub fn city_level_at(state: &GameState, coord: HexCoord) -> u32 {
         .unwrap_or(state.scenario_config.default_city_level)
 }
 
-fn rotated_world_coord(center: HexCoord, local: HexCoord, rotation: u8) -> HexCoord {
+pub(crate) fn rotated_world_coord(center: HexCoord, local: HexCoord, rotation: u8) -> HexCoord {
     let offset = rotate_hex_offset(local, rotation);
     HexCoord::new(center.q + offset.q, center.r + offset.r)
 }
