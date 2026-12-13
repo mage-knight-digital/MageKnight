@@ -1,6 +1,5 @@
 //! Shared unit ability execution for recruited units and Call to Arms.
 
-use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::ids::UnitInstanceId;
 use mk_types::pending::ActivePending;
@@ -48,19 +47,71 @@ pub(crate) struct UnitAbilityActor<'a> {
     pub unit_id: &'a str,
 }
 
+/// Apply the canonical primary stat effect of a unit ability before any
+/// ability-specific modifiers, reputation adjustments, or pending choices.
+fn apply_unit_stat_effect(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+    stat_effect: mk_data::units::UnitAbilityStatEffect,
+    unit_attack_bonus: i32,
+    unit_block_bonus: i32,
+    undo_stack: Option<&mut UndoStack>,
+) {
+    use mk_data::units::UnitAbilityStatEffect;
+    match stat_effect {
+        UnitAbilityStatEffect::Attack {
+            value,
+            combat_type,
+            element,
+        } => {
+            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
+            apply_attack_with_modifiers(state, player_idx, boosted, combat_type, element);
+            record_unit_attack_or_block(state, player_idx, unit_instance_id);
+        }
+        UnitAbilityStatEffect::Block { value, element } => {
+            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
+            let acc = &mut state.players[player_idx].combat_accumulator;
+            acc.block += boosted;
+            add_to_elemental(&mut acc.block_elements, element, boosted);
+            record_unit_attack_or_block(state, player_idx, unit_instance_id);
+        }
+        UnitAbilityStatEffect::Move { value } => {
+            state.players[player_idx].move_points += value;
+        }
+        UnitAbilityStatEffect::Influence { value } => {
+            state.players[player_idx].influence_points += value;
+        }
+        UnitAbilityStatEffect::Heal { value } => {
+            let healed = crate::effect_queue::remove_wounds_from_hand(
+                &mut state.players[player_idx],
+                value,
+                true,
+            );
+            crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
+                state,
+                player_idx,
+                healed,
+                undo_stack,
+            );
+        }
+        UnitAbilityStatEffect::OptimisticAttack { .. } | UnitAbilityStatEffect::None => {}
+    }
+}
+
 /// Pay for and apply one unit ability, without validating or spending the unit.
 ///
-/// Callers check the ability is usable first (`unit_ability_usable_now`,
-/// directly or via `unit_ability_usable_with_own_mana`) and handle the unit's
-/// own state: `apply_activate_unit` spends a recruited unit,
-/// while Call to Arms leaves the offered unit where it is. Abilities that
-/// pause for a choice install their pending and return.
+/// `apply_activate_unit` validates usability via `unit_ability_usable_with_own_mana`
+/// and spends the recruited unit afterward; Call to Arms filters borrowable abilities
+/// via `borrowable_ability_indices` when building the choice, relies on slot bounds
+/// plus this function's mana/phase checks at execution, and leaves the offered unit
+/// in place. Abilities that pause for a choice install their pending and return.
 pub(crate) fn execute_unit_ability(
     state: &mut GameState,
     player_idx: usize,
     actor: UnitAbilityActor<'_>,
     slot: &mk_data::units::UnitAbilitySlot,
-    undo_stack: Option<&mut UndoStack>,
+    mut undo_stack: Option<&mut UndoStack>,
 ) -> Result<(), ApplyError> {
     let unit_instance_id = actor.instance_id;
     // Modifier sources only record which unit created them. A borrowed unit has
@@ -78,75 +129,27 @@ pub(crate) fn execute_unit_ability(
     let (unit_attack_bonus, unit_block_bonus) =
         compute_unit_combat_bonuses(state, player_idx, actor.unit_idx, unit_instance_id);
 
-    // Apply the ability effect
+    // Apply primary stat effect first; ability-specific side effects follow.
+    apply_unit_stat_effect(
+        state,
+        player_idx,
+        unit_instance_id,
+        slot.ability.stat_effect(),
+        unit_attack_bonus,
+        unit_block_bonus,
+        undo_stack.as_deref_mut(),
+    );
+
+    // Apply ability-specific side effects (exhaustive over all UnitAbility variants).
     use mk_data::units::UnitAbility;
     match slot.ability {
-        UnitAbility::Attack { value, element } => {
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
-            record_unit_attack_or_block(state, player_idx, unit_instance_id);
-        }
-        UnitAbility::Block { value, element } => {
-            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
-            let acc = &mut state.players[player_idx].combat_accumulator;
-            acc.block += boosted;
-            add_to_elemental(&mut acc.block_elements, element, boosted);
-            record_unit_attack_or_block(state, player_idx, unit_instance_id);
-        }
-        UnitAbility::RangedAttack { value, element } => {
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Ranged, element);
-            record_unit_attack_or_block(state, player_idx, unit_instance_id);
-        }
-        UnitAbility::SiegeAttack { value, element } => {
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Siege, element);
-            record_unit_attack_or_block(state, player_idx, unit_instance_id);
-        }
-        UnitAbility::Move { value } => {
-            state.players[player_idx].move_points += value;
-        }
-        UnitAbility::Influence { value } => {
-            state.players[player_idx].influence_points += value;
-        }
-        UnitAbility::Heal { value } => {
-            let player = &mut state.players[player_idx];
-            let wound_count = player
-                .hand
-                .iter()
-                .filter(|c| c.as_str() == CARD_WOUND)
-                .count() as u32;
-            let to_heal = value.min(wound_count);
-            let mut healed = 0u32;
-            player.hand.retain(|c| {
-                if healed < to_heal && c.as_str() == CARD_WOUND {
-                    healed += 1;
-                    false
-                } else {
-                    true
-                }
-            });
-            player.healing_points += value.saturating_sub(to_heal);
-            player.wounds_healed_from_hand_this_turn += healed;
-
-            // Hook: Golden Grail powered — draw 1 card per wound healed from hand this turn
-            if healed > 0
-                && crate::effect_queue::has_golden_grail_draw_on_heal(
-                    &state.active_modifiers,
-                    &state.players[player_idx].id,
-                )
-            {
-                let player = &mut state.players[player_idx];
-                let draw_count = (healed as usize).min(player.deck.len());
-                let drawn: Vec<mk_types::ids::CardId> = player.deck.drain(..draw_count).collect();
-                player.hand.extend(drawn);
-                if draw_count > 0 {
-                    if let Some(undo) = undo_stack {
-                        undo.set_checkpoint();
-                    }
-                }
-            }
-        }
+        UnitAbility::Attack { .. }
+        | UnitAbility::Block { .. }
+        | UnitAbility::RangedAttack { .. }
+        | UnitAbility::SiegeAttack { .. }
+        | UnitAbility::Move { .. }
+        | UnitAbility::Influence { .. }
+        | UnitAbility::Heal { .. } => {}
         UnitAbility::GainMana { color } => {
             state.players[player_idx].pure_mana.push(ManaToken {
                 color: ManaColor::from(color),
@@ -165,20 +168,8 @@ pub(crate) fn execute_unit_ability(
             });
             mana::gain_crystal(&mut state.players[player_idx], color);
         }
-        UnitAbility::AttackWithRepCost {
-            value,
-            element,
-            rep_change,
-        } => {
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
-            let new_rep = (state.players[player_idx].reputation as i16 + rep_change as i16)
-                .clamp(-7, 7) as i8;
-            state.players[player_idx].reputation = new_rep;
-            record_unit_attack_or_block(state, player_idx, unit_instance_id);
-        }
-        UnitAbility::InfluenceWithRepCost { value, rep_change } => {
-            state.players[player_idx].influence_points += value;
+        UnitAbility::AttackWithRepCost { rep_change, .. }
+        | UnitAbility::InfluenceWithRepCost { rep_change, .. } => {
             let new_rep = (state.players[player_idx].reputation as i16 + rep_change as i16)
                 .clamp(-7, 7) as i8;
             state.players[player_idx].reputation = new_rep;
@@ -260,15 +251,11 @@ pub(crate) fn execute_unit_ability(
             )?;
         }
         UnitAbility::CoordinatedFire {
-            ranged_value,
-            element,
             unit_attack_bonus: coordinated_bonus,
+            ..
         } => {
-            // Add ranged attack to accumulator (respects modifiers)
-            let boosted = (ranged_value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Ranged, element);
-
-            // Add UnitAttackBonus modifier for other units
+            // Add UnitAttackBonus modifier for other units (ranged attack + Banner of Glory
+            // tracking were already applied by `apply_unit_stat_effect`).
             use mk_types::modifier::{
                 ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
             };
@@ -288,7 +275,6 @@ pub(crate) fn execute_unit_ability(
                     exclude_unit_instance_id: Some(unit_instance_id.clone()),
                 },
             );
-            record_unit_attack_or_block(state, player_idx, unit_instance_id);
         }
         UnitAbility::GrantAllResistances => {
             use mk_types::modifier::{
@@ -315,11 +301,9 @@ pub(crate) fn execute_unit_ability(
             );
         }
         UnitAbility::MoveWithTerrainReduction {
-            move_value,
-            terrain_reductions,
+            terrain_reductions, ..
         } => {
-            state.players[player_idx].move_points += move_value;
-            // Push terrain cost reduction modifiers
+            // Push terrain cost reduction modifiers (base move already applied).
             use mk_types::modifier::{
                 ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, TerrainOrAll,
             };
@@ -345,9 +329,8 @@ pub(crate) fn execute_unit_ability(
                 );
             }
         }
-        UnitAbility::MoveWithExtendedExplore { move_value } => {
-            state.players[player_idx].move_points += move_value;
-            // Push ExtendedExplore rule override modifier for the rest of the turn
+        UnitAbility::MoveWithExtendedExplore { .. } => {
+            // Push ExtendedExplore rule override modifier for the rest of the turn (base move already applied).
             use mk_types::modifier::{
                 ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
             };

@@ -3,7 +3,7 @@
 //! Each unit is a `&'static UnitDefinition` returned by `get_unit(id)`.
 //! Uses compile-time constants for zero-allocation lookups.
 
-use mk_types::enums::{BasicManaColor, Element, RecruitSite, ResistanceElement, Terrain};
+use mk_types::enums::{BasicManaColor, CombatType, Element, RecruitSite, ResistanceElement, Terrain};
 use mk_types::pending::SelectEnemyTemplate;
 
 // =============================================================================
@@ -66,8 +66,127 @@ pub enum UnitAbility {
     Other { description: &'static str },
 }
 
+/// Canonical primary stat effect produced by a [`UnitAbility`].
+///
+/// Exhaustive over all `UnitAbility` variants so adding a new ability forces
+/// explicit classification in one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitAbilityStatEffect {
+    Attack {
+        value: u32,
+        combat_type: CombatType,
+        element: Element,
+    },
+    Block {
+        value: u32,
+        element: Element,
+    },
+    Move { value: u32 },
+    Influence { value: u32 },
+    Heal { value: u32 },
+    /// Choice or mana-scaled combat ability with an optimistic upper-bound attack
+    /// for combat search pruning, not a fixed unconditional headline stat.
+    OptimisticAttack { max_value: u32 },
+    /// Utility, choice, or unmodeled ability with no primary stat effect.
+    None,
+}
+
+impl UnitAbilityStatEffect {
+    /// Optimistic upper-bound attack value for combat search pruning.
+    pub fn max_attack(self) -> u32 {
+        match self {
+            Self::Attack { value, .. } => value,
+            Self::OptimisticAttack { max_value } => max_value,
+            Self::Block { .. }
+            | Self::Move { .. }
+            | Self::Influence { .. }
+            | Self::Heal { .. }
+            | Self::None => 0,
+        }
+    }
+}
+
 impl UnitAbility {
+    /// Canonical primary stat effect produced by this ability.
+    pub fn stat_effect(&self) -> UnitAbilityStatEffect {
+        match *self {
+            Self::Attack { value, element }
+            | Self::AttackWithRepCost { value, element, .. } => UnitAbilityStatEffect::Attack {
+                value,
+                combat_type: CombatType::Melee,
+                element,
+            },
+            Self::RangedAttack { value, element } => UnitAbilityStatEffect::Attack {
+                value,
+                combat_type: CombatType::Ranged,
+                element,
+            },
+            Self::CoordinatedFire {
+                ranged_value,
+                element,
+                ..
+            } => UnitAbilityStatEffect::Attack {
+                value: ranged_value,
+                combat_type: CombatType::Ranged,
+                element,
+            },
+            Self::SiegeAttack { value, element } => UnitAbilityStatEffect::Attack {
+                value,
+                combat_type: CombatType::Siege,
+                element,
+            },
+            Self::Block { value, element } => UnitAbilityStatEffect::Block { value, element },
+            Self::Move { value }
+            | Self::MoveWithTerrainReduction {
+                move_value: value, ..
+            }
+            | Self::MoveWithExtendedExplore { move_value: value } => {
+                UnitAbilityStatEffect::Move { value }
+            }
+            Self::Influence { value } | Self::InfluenceWithRepCost { value, .. } => {
+                UnitAbilityStatEffect::Influence { value }
+            }
+            Self::Heal { value } => UnitAbilityStatEffect::Heal { value },
+            Self::AttackOrBlockWoundSelf { value, .. } => {
+                UnitAbilityStatEffect::OptimisticAttack { max_value: value }
+            }
+            Self::AltemMagesColdFire {
+                base,
+                blue_value,
+                red_value,
+                both_value,
+            } => UnitAbilityStatEffect::OptimisticAttack {
+                max_value: base.max(blue_value).max(red_value).max(both_value),
+            },
+            Self::SelectCombatEnemy(t) => {
+                if t.bundled_ranged_attack > 0 {
+                    UnitAbilityStatEffect::OptimisticAttack {
+                        max_value: t.bundled_ranged_attack,
+                    }
+                } else {
+                    UnitAbilityStatEffect::None
+                }
+            }
+            Self::GainMana { .. }
+            | Self::GainCrystal { .. }
+            | Self::GainManaAndCrystal { .. }
+            | Self::MoveOrInfluence { .. }
+            | Self::ReadyUnit { .. }
+            | Self::GrantAllResistances
+            | Self::GainManaChoose { .. }
+            | Self::AltemMagesAttackModifier
+            | Self::ScoutPeek { .. }
+            | Self::Other { .. } => UnitAbilityStatEffect::None,
+        }
+    }
+
     /// Human-readable description for event logging (e.g. "Attack 3 Fire", "Move 2").
+    ///
+    /// Kept as a single total exhaustive match rather than delegating through
+    /// `UnitAbilityStatEffect`, because custom labels (`CoordinatedFire`) and
+    /// stat suffixes would otherwise need a partial `Option`-returning base
+    /// formatter with a runtime panic guard or a duplicate stat enum;
+    /// `all_31_units_ability_descriptions_are_pinned` pins every unit slot.
     pub fn describe(&self) -> String {
         fn color(c: &BasicManaColor) -> &str {
             match c {
@@ -1156,5 +1275,326 @@ mod tests {
             }
         }
         assert_eq!(resistant_count, 12, "exactly 12 units should have printed resistances");
+    }
+
+    #[test]
+    fn all_31_units_ability_descriptions_are_pinned() {
+        let expected: &[(&str, &[&str])] = &[
+            // Regular (15)
+            (
+                UNIT_PEASANTS,
+                &["Attack 2 Physical", "Block 2 Physical", "Influence 2", "Move 2"],
+            ),
+            (UNIT_FORESTERS, &["Block 3 Physical", "Move 2 + Terrain Reduction"]),
+            (
+                UNIT_HERBALIST,
+                &["Heal 2", "Ready Unit (level ≤2)", "Gain Green Mana"],
+            ),
+            (
+                UNIT_SCOUTS,
+                &[
+                    "Siege Attack 1 Physical",
+                    "Scout (range 3, +1 fame)",
+                    "Move 2 + Extended Explore",
+                ],
+            ),
+            (
+                UNIT_THUGS,
+                &[
+                    "Block 3 Physical",
+                    "Attack 3 Physical (Rep -1)",
+                    "Influence 4 (Rep -1)",
+                ],
+            ),
+            (
+                UNIT_UTEM_CROSSBOWMEN,
+                &["Attack 3 Physical", "Block 3 Physical", "Ranged Attack 2 Physical"],
+            ),
+            (UNIT_UTEM_GUARDSMEN, &["Attack 2 Physical", "Block 4 Physical"]),
+            (
+                UNIT_UTEM_SWORDSMEN,
+                &[
+                    "Attack 3 Physical",
+                    "Block 3 Physical",
+                    "Attack/Block 6 Physical (wound self)",
+                ],
+            ),
+            (
+                UNIT_GUARDIAN_GOLEMS,
+                &[
+                    "Attack 2 Physical",
+                    "Block 2 Physical",
+                    "Block 4 Fire",
+                    "Block 4 Ice",
+                ],
+            ),
+            (
+                UNIT_ILLUSIONISTS,
+                &["Influence 4", "Select Combat Enemy", "Gain White Crystal"],
+            ),
+            (
+                UNIT_SHOCKTROOPS,
+                &[
+                    "Coordinated Fire 1 Physical",
+                    "Select Combat Enemy",
+                    "Select Combat Enemy",
+                ],
+            ),
+            (
+                UNIT_RED_CAPE_MONKS,
+                &[
+                    "Attack 3 Physical",
+                    "Block 3 Physical",
+                    "Attack 4 Fire",
+                    "Block 4 Fire",
+                ],
+            ),
+            (
+                UNIT_NORTHERN_MONKS,
+                &[
+                    "Attack 3 Physical",
+                    "Block 3 Physical",
+                    "Attack 4 Ice",
+                    "Block 4 Ice",
+                ],
+            ),
+            (
+                UNIT_SAVAGE_MONKS,
+                &["Attack 3 Physical", "Block 3 Physical", "Siege Attack 4 Physical"],
+            ),
+            (
+                UNIT_MAGIC_FAMILIARS,
+                &[
+                    "Attack 3 Physical",
+                    "Block 4 Physical",
+                    "Move or Influence 3",
+                    "Heal 2",
+                ],
+            ),
+            // Elite (16)
+            (
+                UNIT_FIRE_MAGES,
+                &[
+                    "Ranged Attack 3 Fire",
+                    "Attack 6 Fire",
+                    "Block 6 Fire",
+                    "Gain Red Mana + Crystal",
+                ],
+            ),
+            (
+                UNIT_ICE_MAGES,
+                &[
+                    "Attack 4 Ice",
+                    "Block 4 Ice",
+                    "Siege Attack 4 Ice",
+                    "Gain Blue Mana + Crystal",
+                ],
+            ),
+            (
+                UNIT_FIRE_GOLEMS,
+                &["Attack 3 Physical", "Block 3 Physical", "Ranged Attack 4 Fire"],
+            ),
+            (
+                UNIT_ICE_GOLEMS,
+                &["Attack 3 Ice", "Block 3 Ice", "Attack 6 Ice"],
+            ),
+            (
+                UNIT_SORCERERS,
+                &[
+                    "Ranged Attack 3 Physical",
+                    "Select Combat Enemy",
+                    "Select Combat Enemy",
+                ],
+            ),
+            (
+                UNIT_CATAPULTS,
+                &[
+                    "Siege Attack 3 Physical",
+                    "Siege Attack 5 Fire",
+                    "Siege Attack 5 Ice",
+                ],
+            ),
+            (
+                UNIT_AMOTEP_GUNNERS,
+                &["Attack 5 Physical", "Block 5 Physical", "Ranged Attack 6 Fire"],
+            ),
+            (
+                UNIT_AMOTEP_FREEZERS,
+                &["Attack 5 Physical", "Block 5 Physical", "Select Combat Enemy"],
+            ),
+            (
+                UNIT_HEROES,
+                &["Attack 5 Physical", "Block 5 Physical", "Influence 5"],
+            ),
+            (
+                UNIT_HERO_BLUE,
+                &[
+                    "Attack 5 Physical",
+                    "Block 5 Physical",
+                    "Influence 5",
+                    "Block 8 ColdFire",
+                ],
+            ),
+            (
+                UNIT_HERO_RED,
+                &[
+                    "Attack 5 Physical",
+                    "Block 5 Physical",
+                    "Influence 5",
+                    "Attack 6 ColdFire",
+                ],
+            ),
+            (
+                UNIT_HERO_GREEN,
+                &["Attack 5 Physical", "Block 5 Physical", "Influence 5", "Heal 4"],
+            ),
+            (
+                UNIT_HERO_WHITE,
+                &[
+                    "Attack 5 Physical",
+                    "Block 5 Physical",
+                    "Influence 5",
+                    "Ranged Attack 7 Physical",
+                ],
+            ),
+            (
+                UNIT_ALTEM_MAGES,
+                &[
+                    "Choose 2 Mana",
+                    "ColdFire Attack/Block 5",
+                    "Attack Modifier (ColdFire/Siege)",
+                ],
+            ),
+            (
+                UNIT_ALTEM_GUARDIANS,
+                &["Attack 5 Physical", "Block 8 Physical", "Grant All Resistances"],
+            ),
+            (
+                UNIT_DELPHANA_MASTERS,
+                &[
+                    "Select Combat Enemy",
+                    "Select Combat Enemy",
+                    "Select Combat Enemy",
+                    "Select Combat Enemy",
+                ],
+            ),
+        ];
+        let all_ids: Vec<&str> = REGULAR_UNIT_IDS
+            .iter()
+            .chain(ELITE_UNIT_IDS.iter())
+            .copied()
+            .collect();
+        assert_eq!(expected.len(), all_ids.len());
+        for (idx, &(unit_id, expected_descs)) in expected.iter().enumerate() {
+            assert_eq!(all_ids[idx], unit_id);
+            let unit = get_unit(unit_id).unwrap();
+            let actual: Vec<String> = unit.abilities.iter().map(|s| s.ability.describe()).collect();
+            assert_eq!(actual, expected_descs, "ability descriptions drifted for '{unit_id}'");
+        }
+        assert_eq!(
+            UnitAbility::Other {
+                description: "Custom"
+            }
+            .describe(),
+            "Custom"
+        );
+    }
+
+    #[test]
+    fn stat_effect_and_max_attack_classify_fixed_optimistic_and_utility_abilities() {
+        // OptimisticAttack abilities: non-zero max_attack for combat_search pruning
+        let sorcerers = get_unit(UNIT_SORCERERS).unwrap();
+        assert_eq!(
+            sorcerers.abilities[0].ability.stat_effect(),
+            UnitAbilityStatEffect::Attack {
+                value: 3,
+                combat_type: CombatType::Ranged,
+                element: Element::Physical,
+            }
+        );
+        assert_eq!(sorcerers.abilities[0].ability.stat_effect().max_attack(), 3);
+        for slot_idx in [1, 2] {
+            let eff = sorcerers.abilities[slot_idx].ability.stat_effect();
+            assert_eq!(eff, UnitAbilityStatEffect::OptimisticAttack { max_value: 3 });
+            assert_eq!(eff.max_attack(), 3);
+        }
+
+        let swordsmen = get_unit(UNIT_UTEM_SWORDSMEN).unwrap();
+        let wound_eff = swordsmen.abilities[2].ability.stat_effect();
+        assert_eq!(wound_eff, UnitAbilityStatEffect::OptimisticAttack { max_value: 6 });
+        assert_eq!(wound_eff.max_attack(), 6);
+
+        let altem_mages = get_unit(UNIT_ALTEM_MAGES).unwrap();
+        assert_eq!(altem_mages.abilities[0].ability.stat_effect(), UnitAbilityStatEffect::None);
+        let cf_eff = altem_mages.abilities[1].ability.stat_effect();
+        assert_eq!(cf_eff, UnitAbilityStatEffect::OptimisticAttack { max_value: 9 });
+        assert_eq!(cf_eff.max_attack(), 9);
+        assert_eq!(altem_mages.abilities[2].ability.stat_effect(), UnitAbilityStatEffect::None);
+
+        // CoordinatedFire: Ranged Attack 1 stat effect, custom describe() label
+        let shocktroops = get_unit(UNIT_SHOCKTROOPS).unwrap();
+        let cf_fire = shocktroops.abilities[0].ability.stat_effect();
+        assert_eq!(
+            cf_fire,
+            UnitAbilityStatEffect::Attack {
+                value: 1,
+                combat_type: CombatType::Ranged,
+                element: Element::Physical,
+            }
+        );
+        assert_eq!(cf_fire.max_attack(), 1);
+        assert_eq!(shocktroops.abilities[0].ability.describe(), "Coordinated Fire 1 Physical");
+        // SelectCombatEnemy without bundled ranged attack -> None
+        assert_eq!(shocktroops.abilities[1].ability.stat_effect(), UnitAbilityStatEffect::None);
+        assert_eq!(shocktroops.abilities[1].ability.stat_effect().max_attack(), 0);
+
+        // Stat-prefixed Move / AttackWithRepCost / InfluenceWithRepCost
+        let foresters = get_unit(UNIT_FORESTERS).unwrap();
+        assert_eq!(
+            foresters.abilities[1].ability.stat_effect(),
+            UnitAbilityStatEffect::Move { value: 2 }
+        );
+        let scouts = get_unit(UNIT_SCOUTS).unwrap();
+        assert_eq!(
+            scouts.abilities[0].ability.stat_effect(),
+            UnitAbilityStatEffect::Attack {
+                value: 1,
+                combat_type: CombatType::Siege,
+                element: Element::Physical,
+            }
+        );
+        assert_eq!(scouts.abilities[1].ability.stat_effect(), UnitAbilityStatEffect::None);
+        assert_eq!(
+            scouts.abilities[2].ability.stat_effect(),
+            UnitAbilityStatEffect::Move { value: 2 }
+        );
+        let thugs = get_unit(UNIT_THUGS).unwrap();
+        assert_eq!(
+            thugs.abilities[1].ability.stat_effect(),
+            UnitAbilityStatEffect::Attack {
+                value: 3,
+                combat_type: CombatType::Melee,
+                element: Element::Physical,
+            }
+        );
+        assert_eq!(
+            thugs.abilities[2].ability.stat_effect(),
+            UnitAbilityStatEffect::Influence { value: 4 }
+        );
+
+        // Non-attack stats return max_attack() == 0
+        let herbalist = get_unit(UNIT_HERBALIST).unwrap();
+        assert_eq!(
+            herbalist.abilities[0].ability.stat_effect(),
+            UnitAbilityStatEffect::Heal { value: 2 }
+        );
+        assert_eq!(herbalist.abilities[0].ability.stat_effect().max_attack(), 0);
+        assert_eq!(
+            UnitAbility::Other {
+                description: "Unmodeled"
+            }
+            .stat_effect(),
+            UnitAbilityStatEffect::None
+        );
     }
 }

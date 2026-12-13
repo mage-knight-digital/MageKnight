@@ -325,35 +325,12 @@ pub(super) fn resolve_cure(
     amount: u32,
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
-    let player = &mut state.players[player_idx];
-
-    // Remove wounds from hand (up to amount)
-    let mut wounds_removed = 0u32;
-    let mut i = 0;
-    while i < player.hand.len() && wounds_removed < amount {
-        if player.hand[i].as_str() == CARD_WOUND {
-            player.hand.remove(i);
-            wounds_removed += 1;
-        } else {
-            i += 1;
-        }
-    }
-
+    let wounds_removed =
+        super::atomic::remove_hand_wounds(&mut state.players[player_idx].hand, amount);
     if wounds_removed == 0 {
         return ResolveResult::Skipped;
     }
-
-    // Draw 1 card per wound healed
-    let actual_draw = (wounds_removed as usize).min(player.deck.len());
-    let drawn: Vec<CardId> = player.deck.drain(..actual_draw).collect();
-    player.hand.extend(drawn);
-    if actual_draw > 0 {
-        if let Some(stack) = undo.as_mut() {
-            stack.set_checkpoint();
-        }
-    }
-
-    ResolveResult::Applied
+    super::atomic::apply_draw_cards(state, player_idx, wounds_removed, undo)
 }
 
 /// Disease: for each fully-blocked enemy, set armor to 1 for rest of combat.

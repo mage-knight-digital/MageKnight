@@ -125,14 +125,14 @@ pub(super) fn resolve_choice(
             let ability_indices =
                 borrowable_ability_indices(state, player_idx, unit, &can_afford_now(state, player_idx));
             match ability_indices.as_slice() {
-                [] => {
-                    resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
-                    Ok(())
-                }
+                [] => Err(ResolveChoiceError::InternalError(format!(
+                    "Call to Arms: offered unit '{}' has no borrowable ability",
+                    unit_id.as_str()
+                ))),
                 [ability_index] => use_borrowed_ability(
                     state,
                     player_idx,
-                    &unit_id,
+                    unit,
                     *ability_index,
                     source_card_id,
                     choice.continuation,
@@ -163,10 +163,11 @@ pub(super) fn resolve_choice(
             let ability_index = *ability_indices
                 .get(choice_index)
                 .ok_or(ResolveChoiceError::InvalidChoiceIndex)?;
+            let unit = offered_unit(&unit_id)?;
             use_borrowed_ability(
                 state,
                 player_idx,
-                &unit_id,
+                unit,
                 ability_index,
                 source_card_id,
                 choice.continuation,
@@ -189,24 +190,16 @@ fn offered_unit(unit_id: &UnitId) -> Result<&'static UnitDefinition, ResolveChoi
 fn use_borrowed_ability(
     state: &mut GameState,
     player_idx: usize,
-    unit_id: &UnitId,
+    unit: &'static UnitDefinition,
     ability_index: usize,
     source_card_id: Option<CardId>,
     continuation: Vec<ContinuationEntry>,
     mut undo: Option<&mut UndoStack>,
 ) -> Result<(), ResolveChoiceError> {
-    let unit = offered_unit(unit_id)?;
     let slot = unit
         .abilities
         .get(ability_index)
         .ok_or(ResolveChoiceError::InvalidChoiceIndex)?;
-    if !ability_is_borrowable(state, player_idx, unit, slot, &can_afford_now(state, player_idx)) {
-        return Err(ResolveChoiceError::InternalError(format!(
-            "Call to Arms: ability {} of '{}' is not usable now",
-            ability_index,
-            unit_id.as_str()
-        )));
-    }
 
     let instance_id = UnitInstanceId::from(format!(
         "{CALL_TO_ARMS_UNIT_INSTANCE_PREFIX}_{}",

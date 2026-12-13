@@ -344,31 +344,8 @@ pub(super) fn apply_interact_site(
     // Deduct influence
     player.influence_points -= plan.total_cost;
 
-    // Remove wound cards from hand
-    let mut healed = 0u32;
-    player.hand.retain(|card| {
-        if healed < plan.healing && card.as_str() == CARD_WOUND {
-            healed += 1;
-            false
-        } else {
-            true
-        }
-    });
-
-    player.wounds_healed_from_hand_this_turn += healed;
-
-    // Hook: Golden Grail powered — draw 1 card per wound healed from hand this turn
-    if healed > 0
-        && crate::effect_queue::has_golden_grail_draw_on_heal(
-            &state.active_modifiers,
-            &state.players[player_idx].id,
-        )
-    {
-        let player = &mut state.players[player_idx];
-        let draw_count = (healed as usize).min(player.deck.len());
-        let drawn: Vec<CardId> = player.deck.drain(..draw_count).collect();
-        player.hand.extend(drawn);
-    }
+    let healed = crate::effect_queue::remove_wounds_from_hand(player, plan.healing, false);
+    crate::effect_queue::apply_golden_grail_draw_on_heal_direct(state, player_idx, healed, None);
 
     state.players[player_idx]
         .flags

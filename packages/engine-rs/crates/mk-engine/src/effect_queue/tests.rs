@@ -8121,9 +8121,47 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn call_to_arms_rejects_unusable_borrowed_ability_with_exact_error() {
+    fn call_to_arms_unit_select_with_no_borrowable_ability_errors_without_resuming_continuation() {
         let mut state = test_state();
-        state.offers.units = vec![UnitId::from(UNIT_ALTEM_MAGES)];
+        state.offers.units = vec![UnitId::from(TEST_COMBAT_ONLY_UNIT_ID)];
+        state.players[0].move_points = 0;
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: vec![mk_types::pending::ContinuationEntry {
+                effect: CardEffect::GainMove { amount: 2 },
+                source_card_id: None,
+            }],
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::CallToArmsUnitSelect {
+                eligible_unit_indices: vec![0],
+            },
+        }));
+
+        let err = resolve_pending_choice(&mut state, 0, 0).unwrap_err();
+        assert_eq!(
+            err,
+            ResolveChoiceError::InternalError(format!(
+                "Call to Arms: offered unit '{TEST_COMBAT_ONLY_UNIT_ID}' has no borrowable ability"
+            ))
+        );
+        assert_eq!(
+            state.players[0].move_points, 0,
+            "broken invariant must not silently resume continuation"
+        );
+    }
+
+    #[test]
+    fn call_to_arms_ability_select_enforces_bounds_and_mana_invariants_in_execution() {
+        use mk_data::units::UNIT_GUARDIAN_GOLEMS;
+
+        let mut state = test_state();
+        state.offers.units = vec![
+            UnitId::from(UNIT_ALTEM_MAGES),
+            UnitId::from(UNIT_GUARDIAN_GOLEMS),
+        ];
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::Attack,
             enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
@@ -8132,7 +8170,26 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.source.dice.clear();
         state.players[0].pure_mana.clear();
 
-        let choice = PendingChoice {
+        // Out-of-bounds ability_index in CallToArmsAbilitySelect returns InvalidChoiceIndex.
+        let oob_choice = PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::CallToArmsAbilitySelect {
+                unit_id: UnitId::from(UNIT_ALTEM_MAGES),
+                ability_indices: vec![99],
+            },
+        };
+        assert_eq!(
+            super::call_to_arms::resolve_choice(&mut state, 0, 0, oob_choice, None).unwrap_err(),
+            ResolveChoiceError::InvalidChoiceIndex
+        );
+
+        // Unpayable Altem Mages black-mana modifier fails through execute_unit_ability.
+        let black_mana_choice = PendingChoice {
             card_id: None,
             skill_id: None,
             unit_instance_id: None,
@@ -8144,20 +8201,63 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 ability_indices: vec![2],
             },
         };
-        let err = super::call_to_arms::resolve_choice(&mut state, 0, 0, choice, None).unwrap_err();
         assert_eq!(
-            err,
-            ResolveChoiceError::InternalError(format!(
-                "Call to Arms: ability 2 of '{UNIT_ALTEM_MAGES}' is not usable now"
-            ))
+            super::call_to_arms::resolve_choice(&mut state, 0, 0, black_mana_choice, None)
+                .unwrap_err(),
+            ResolveChoiceError::InternalError(
+                "Call to Arms: InternalError(\"AltemMagesAttackModifier: no black mana available\")"
+                    .to_string()
+            )
+        );
+
+        // Unpayable mana-costed slot (Guardian Golems Block 4 Fire, Red mana) fails through execute_unit_ability.
+        let costed_choice = PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::CallToArmsAbilitySelect {
+                unit_id: UnitId::from(UNIT_GUARDIAN_GOLEMS),
+                ability_indices: vec![2],
+            },
+        };
+        assert_eq!(
+            super::call_to_arms::resolve_choice(&mut state, 0, 0, costed_choice, None).unwrap_err(),
+            ResolveChoiceError::InternalError(
+                "Call to Arms: InternalError(\"ActivateUnit: cannot afford mana cost Red\")"
+                    .to_string()
+            )
+        );
+
+        // Artificial phase mismatch for AttackOrBlockWoundSelf fails through execute_unit_ability.
+        use mk_data::units::UNIT_UTEM_SWORDSMEN;
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        let phase_mismatch_choice = PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::CallToArmsAbilitySelect {
+                unit_id: UnitId::from(UNIT_UTEM_SWORDSMEN),
+                ability_indices: vec![2],
+            },
+        };
+        assert_eq!(
+            super::call_to_arms::resolve_choice(&mut state, 0, 0, phase_mismatch_choice, None)
+                .unwrap_err(),
+            ResolveChoiceError::InternalError(
+                "Call to Arms: InternalError(\"ActivateUnit: AttackOrBlockWoundSelf not usable in phase Some(RangedSiege)\")"
+                    .to_string()
+            )
         );
     }
 
     #[test]
     fn borrowed_unit_execute_unit_ability_returns_internal_error_without_black_mana() {
-        // `call_to_arms::ability_is_borrowable` mirrors `execute_unit_ability`'s preconditions
-        // and rejects unusable abilities before calling `execute_unit_ability`, so the defensive
-        // error path in `unit_abilities::execute_unit_ability` for `unit_idx: None` is exercised directly.
         const BORROWED_UNIT_ID: &str = "call_to_arms_test_unit";
 
         let mut state = test_state();

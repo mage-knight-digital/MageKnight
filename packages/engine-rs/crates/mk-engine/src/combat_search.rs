@@ -2849,29 +2849,6 @@ fn max_future_melee_attack(state: &GameState) -> u32 {
     current + from_hand
 }
 
-fn unit_ability_max_attack(ability: &mk_data::units::UnitAbility) -> u32 {
-    use mk_data::units::UnitAbility;
-    match ability {
-        UnitAbility::Attack { value, .. }
-        | UnitAbility::RangedAttack { value, .. }
-        | UnitAbility::SiegeAttack { value, .. }
-        | UnitAbility::AttackWithRepCost { value, .. }
-        | UnitAbility::AttackOrBlockWoundSelf { value, .. }
-        | UnitAbility::CoordinatedFire {
-            ranged_value: value,
-            ..
-        } => *value,
-        UnitAbility::AltemMagesColdFire {
-            base,
-            blue_value,
-            red_value,
-            both_value,
-        } => (*base).max(*blue_value).max(*red_value).max(*both_value),
-        UnitAbility::SelectCombatEnemy(t) => t.bundled_ranged_attack,
-        _ => 0,
-    }
-}
-
 fn max_remaining_attack(state: &GameState) -> u32 {
     use mk_types::enums::UnitState;
     use mk_types::modifier::{LeadershipBonusType, ModifierEffect};
@@ -2943,7 +2920,7 @@ fn max_remaining_attack(state: &GameState) -> u32 {
                 let base_max = def
                     .abilities
                     .iter()
-                    .map(|slot| unit_ability_max_attack(&slot.ability))
+                    .map(|slot| slot.ability.stat_effect().max_attack())
                     .max()
                     .unwrap_or(0);
                 if base_max > 0 {
@@ -6180,5 +6157,41 @@ mod tests {
             combat_transposition_key_with_root(&discard_ba, &root),
             "with_root must distinguish changed shared discard pile orders relative to a third root"
         );
+    }
+
+    #[test]
+    fn max_remaining_attack_includes_optimistic_unit_abilities_and_excludes_utility() {
+        use mk_data::units::{
+            UNIT_ALTEM_MAGES, UNIT_ILLUSIONISTS, UNIT_SHOCKTROOPS, UNIT_SORCERERS,
+            UNIT_UTEM_SWORDSMEN,
+        };
+        use mk_types::enums::UnitState;
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        use mk_types::state::PlayerUnit;
+
+        const TEST_UNIT_0: &str = "unit_0";
+
+        let with_unit = |unit_id: &str| {
+            let mut state = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+            state.players[0].units.push(PlayerUnit {
+                instance_id: UnitInstanceId::from(TEST_UNIT_0),
+                unit_id: UnitId::from(unit_id),
+                level: mk_data::units::get_unit(unit_id).unwrap().level,
+                state: UnitState::Ready,
+                wounded: false,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+            state
+        };
+
+        assert_eq!(max_remaining_attack(&with_unit(UNIT_SORCERERS)), 3);
+        assert_eq!(max_remaining_attack(&with_unit(UNIT_UTEM_SWORDSMEN)), 6);
+        assert_eq!(max_remaining_attack(&with_unit(UNIT_ALTEM_MAGES)), 9);
+        assert_eq!(max_remaining_attack(&with_unit(UNIT_ILLUSIONISTS)), 0);
+        // Shocktroops: CoordinatedFire base 1 + own coordinated_fire_bonus upper bound 1 = 2
+        assert_eq!(max_remaining_attack(&with_unit(UNIT_SHOCKTROOPS)), 2);
     }
 }
