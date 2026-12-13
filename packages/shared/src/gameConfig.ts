@@ -27,6 +27,7 @@ export const DAY_NIGHT_MODE_STANDARD = "standard" as const;
 export const DAY_NIGHT_MODE_ALL_DAY = "all_day" as const;
 export const DAY_NIGHT_MODE_ALL_NIGHT = "all_night" as const;
 export const DAY_NIGHT_MODE_NIGHT_ARRIVAL = "night_arrival" as const;
+export const DAY_NIGHT_MODE_DARKNESS_IS_COMING = "darkness_is_coming" as const;
 export const DAY_NIGHT_MODE_CUSTOM = "custom" as const;
 
 export const DEFAULT_CUSTOM_DAY_NIGHT_PATTERN: readonly TimeOfDay[] = [
@@ -45,6 +46,7 @@ export type DayNightMode =
   | typeof DAY_NIGHT_MODE_ALL_DAY
   | typeof DAY_NIGHT_MODE_ALL_NIGHT
   | typeof DAY_NIGHT_MODE_NIGHT_ARRIVAL
+  | typeof DAY_NIGHT_MODE_DARKNESS_IS_COMING
   | typeof DAY_NIGHT_MODE_CUSTOM;
 
 export type DayNightSequenceConfig =
@@ -52,6 +54,7 @@ export type DayNightSequenceConfig =
   | { readonly mode: typeof DAY_NIGHT_MODE_ALL_DAY }
   | { readonly mode: typeof DAY_NIGHT_MODE_ALL_NIGHT }
   | { readonly mode: typeof DAY_NIGHT_MODE_NIGHT_ARRIVAL; readonly rerollInitialMana: boolean }
+  | { readonly mode: typeof DAY_NIGHT_MODE_DARKNESS_IS_COMING }
   | { readonly mode: typeof DAY_NIGHT_MODE_CUSTOM; readonly pattern: readonly TimeOfDay[] };
 
 export type NonStandardDayNightSequenceConfig = Exclude<
@@ -111,6 +114,7 @@ export function expandDayNightSequencePreview(
     case DAY_NIGHT_MODE_STANDARD:
     case DAY_NIGHT_MODE_ALL_DAY:
     case DAY_NIGHT_MODE_ALL_NIGHT:
+    case DAY_NIGHT_MODE_DARKNESS_IS_COMING:
       return [];
   }
 }
@@ -129,6 +133,8 @@ export function formatDayNightSequenceSummary(sequence?: DayNightSequenceConfig)
       return nonStandard.rerollInitialMana
         ? "Night Arrival (reroll Gold/Black)"
         : "Night Arrival (standard mana)";
+    case DAY_NIGHT_MODE_DARKNESS_IS_COMING:
+      return "Darkness is Coming";
     case DAY_NIGHT_MODE_CUSTOM: {
       if (nonStandard.pattern.length === 0) {
         return "Custom";

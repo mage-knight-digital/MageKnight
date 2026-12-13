@@ -45,6 +45,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         GameState {
             phase: GamePhase::Round,
             time_of_day: TimeOfDay::Day,
+            darkness_fallen: false,
             round: 1,
             turn_order: vec![PlayerId::from("p1")],
             current_player_index: 0,

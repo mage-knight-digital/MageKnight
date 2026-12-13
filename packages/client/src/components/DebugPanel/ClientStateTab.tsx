@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
-import { formatDayNightSequenceSummary } from "@mage-knight/shared";
+import {
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+  formatDayNightSequenceSummary,
+} from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useReplay } from "../../hooks/useReplay";
 import { SESSION_MODE_ONLINE } from "../../rust";
@@ -197,6 +200,13 @@ export function ClientStateTab() {
           <dd data-testid="debug-day-night-sequence">
             {formatDayNightSequenceSummary(state.dayNightSequence)}
           </dd>
+
+          {state.dayNightSequence?.mode === DAY_NIGHT_MODE_DARKNESS_IS_COMING && (
+            <>
+              <dt>Darkness Fallen</dt>
+              <dd data-testid="debug-darkness-fallen">{state.darknessFallen ? "Yes" : "No"}</dd>
+            </>
+          )}
 
           <dt>Current Player</dt>
           <dd data-testid="debug-current-player">{state.currentPlayerId}</dd>

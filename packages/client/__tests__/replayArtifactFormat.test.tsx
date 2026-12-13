@@ -27,6 +27,11 @@ import {
   NOTIFICATION_TURN_CHANGE,
   deriveTurnNotification,
 } from "../src/contexts/TurnNotificationContext";
+import {
+  RUST_EVENT_DARKNESS_CHECK,
+  RUST_EVENT_ROUND_ENDED,
+  RUST_EVENT_TURN_STARTED,
+} from "../src/rust";
 
 /**
  * Multi-frame Rust-engine replay artifact matching `mk-cli --to-artifact`
@@ -507,6 +512,81 @@ describe("replay artifact boundary validation and format fixtures", () => {
       expect(observedTiles[1]?.rotation).toBe(3);
     } finally {
       mounted.unmount();
+    }
+  });
+
+  it("validates and narrates replay artifacts containing darknessCheck events", () => {
+    const baseState = createMinimalState();
+    const validArtifact: ArtifactData = {
+      run: { seed: 42, outcome: "ended", steps: 2 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [
+              { type: RUST_EVENT_ROUND_ENDED, round: 1 },
+              {
+                type: RUST_EVENT_DARKNESS_CHECK,
+                round: 1,
+                die_1: "red",
+                die_2: "black",
+                darkness_fallen: true,
+              },
+              {
+                type: RUST_EVENT_TURN_STARTED,
+                player_id: "player_0",
+                round: 2,
+                time_of_day: "night",
+              },
+            ],
+            state: baseState,
+          },
+        },
+      ],
+    };
+
+    const validation = validateReplayArtifact(validArtifact);
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+
+    const mounted = mountInDom(
+      <ReplayProvider artifact={validation.artifact} playerId="player_0">
+        <ActivityFeed />
+      </ReplayProvider>
+    );
+    try {
+      expect(mounted.container.textContent).toContain(
+        "Round 1 Darkness Check (Red, Black): Darkness has fallen! Eternal Night begins."
+      );
+    } finally {
+      mounted.unmount();
+    }
+
+    const malformed = validateReplayArtifact({
+      ...validArtifact,
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [
+              {
+                type: RUST_EVENT_DARKNESS_CHECK,
+                round: 1,
+                die_1: 123,
+                die_2: "black",
+                darkness_fallen: true,
+              },
+            ],
+            state: baseState,
+          },
+        },
+      ],
+    });
+    expect(malformed.ok).toBe(false);
+    if (!malformed.ok) {
+      expect(malformed.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
     }
   });
 });

@@ -3,6 +3,7 @@ import { act, useContext } from "react";
 import {
   CARD_MARCH,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -301,6 +302,33 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(harness.dom.query('[data-testid="debug-day-night-sequence"]')?.textContent).toBe(
         "Custom (Day, Day, Night)"
       );
+      expect(harness.dom.query('[data-testid="debug-darkness-fallen"]')).toBeNull();
+      harness.sockets[0]!.deliver({
+        type: "state_update",
+        state: {
+          ...wireState,
+          dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+        },
+        legal_actions: actions,
+        epoch: 5,
+        events: [],
+      });
+      expect(harness.dom.query('[data-testid="debug-day-night-sequence"]')?.textContent).toBe(
+        "Darkness is Coming"
+      );
+      expect(harness.dom.query('[data-testid="debug-darkness-fallen"]')?.textContent).toBe("No");
+      harness.sockets[0]!.deliver({
+        type: "state_update",
+        state: {
+          ...wireState,
+          dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+          darknessFallen: true,
+        },
+        legal_actions: actions,
+        epoch: 6,
+        events: [],
+      });
+      expect(harness.dom.query('[data-testid="debug-darkness-fallen"]')?.textContent).toBe("Yes");
       harness.sockets[0]!.deliver({
         type: "state_update",
         state: wireState,

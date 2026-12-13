@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
@@ -136,6 +137,60 @@ describe("RoundBoard day/night sequence track", () => {
     });
     try {
       expect(dom.query(".round-board__sequence")).toBeNull();
+      expect(dom.query(".round-board__darkness-badge")).toBeNull();
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders Day pips and uncertain '?' pips for Darkness is Coming before nightfall", () => {
+    const dom = mountRoundBoard({
+      round: 2,
+      totalRounds: 6,
+      timeOfDay: TIME_OF_DAY_DAY,
+      dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+      darknessFallen: false,
+    });
+    try {
+      expect(dom.query(".round-board__darkness-badge")).toBeNull();
+      const sequence = dom.query(".round-board__sequence");
+      expect(sequence).not.toBeNull();
+      expect(sequence?.getAttribute("title")).toBe("Day / Night: Darkness is Coming");
+
+      const pips = dom.queryAll(".round-board__pip");
+      expect(pips.map((pip) => pip.textContent)).toEqual(["☀", "☀", "?", "?", "?", "?"]);
+      expect(pips[0]?.classList.contains("is-day")).toBe(true);
+      expect(pips[0]?.classList.contains("is-past")).toBe(true);
+      expect(pips[1]?.classList.contains("is-day")).toBe(true);
+      expect(pips[1]?.classList.contains("is-current")).toBe(true);
+      expect(pips[1]?.getAttribute("aria-current")).toBe("step");
+      for (const pip of pips.slice(2)) {
+        expect(pip.classList.contains("is-uncertain")).toBe(true);
+        expect(pip.getAttribute("title")).toBe(
+          "Undetermined — rolls 2 mana dice at end of each Day round"
+        );
+      }
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("replaces uncertain pips with an Eternal Night badge once Darkness has fallen", () => {
+    const dom = mountRoundBoard({
+      round: 3,
+      totalRounds: 6,
+      timeOfDay: TIME_OF_DAY_NIGHT,
+      dayNightSequence: { mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING },
+      darknessFallen: true,
+    });
+    try {
+      expect(dom.query(".round-board__sequence")).toBeNull();
+      const badge = dom.query(".round-board__darkness-badge");
+      expect(badge).not.toBeNull();
+      expect(badge?.textContent).toContain("Eternal Night");
+      expect(badge?.getAttribute("title")).toBe(
+        "Darkness has fallen — Night until the end of the game"
+      );
     } finally {
       dom.unmount();
     }

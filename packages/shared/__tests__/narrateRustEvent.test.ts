@@ -471,4 +471,38 @@ describe("narrateRustEvent", () => {
       )?.text,
     ).toBe("Krang discarded Wounds while resting");
   });
+
+  it("formats darknessCheck for both Eternal Nightfall and Day continuation", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "darknessCheck",
+          round: 1,
+          die_1: "red",
+          die_2: "blue",
+          darkness_fallen: false,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Round 1 Darkness Check (Red, Blue): No black mana rolled — another Day dawns.",
+      category: "lifecycle",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "darknessCheck",
+          round: 2,
+          die_1: "gold",
+          die_2: "black",
+          darkness_fallen: true,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Round 2 Darkness Check (Gold, Black): Darkness has fallen! Eternal Night begins.",
+      category: "lifecycle",
+    });
+  });
 });

@@ -17,8 +17,10 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
 import {
+  RUST_EVENT_DARKNESS_CHECK,
   RUST_EVENT_GAME_STARTED,
   RUST_EVENT_ROUND_ENDED,
   RUST_EVENT_TURN_ENDED,
@@ -34,10 +36,13 @@ const TOAST_DURATION = 3000;
 export const NOTIFICATION_TURN_CHANGE = "turn-change" as const;
 /** Notification type for round endings */
 export const NOTIFICATION_ROUND_END = "round-end" as const;
+/** Notification type for permanent nightfall in Darkness is Coming */
+export const NOTIFICATION_DARKNESS_FALLEN = "darkness-fallen" as const;
 
 export type NotificationType =
   | typeof NOTIFICATION_TURN_CHANGE
-  | typeof NOTIFICATION_ROUND_END;
+  | typeof NOTIFICATION_ROUND_END
+  | typeof NOTIFICATION_DARKNESS_FALLEN;
 
 export interface DerivedTurnNotification {
   readonly message: string;
@@ -65,15 +70,6 @@ const TurnNotificationContext =
 
 let notificationId = 0;
 
-/**
- * Capitalize the first letter of a string for display.
- * Converts "arythea" to "Arythea"
- */
-function capitalize(str: string): string {
-  if (!str) return str;
-  return str.charAt(0).toUpperCase() + str.slice(1);
-}
-
 function asEventRecord(event: unknown): Record<string, unknown> | null {
   if (typeof event !== "object" || event === null) return null;
   return event as Record<string, unknown>;
@@ -97,7 +93,7 @@ function formatTurnChangeMessage(
     return "Your turn";
   }
   const nextPlayer = state.players.find((p) => p.id === targetPlayerId);
-  const heroName = nextPlayer?.hero ? capitalize(nextPlayer.hero) : targetPlayerId;
+  const heroName = nextPlayer?.hero ? formatEntityName(nextPlayer.hero) : targetPlayerId;
   return `${heroName}'s turn`;
 }
 
@@ -119,6 +115,27 @@ export function deriveTurnNotification(
     if (rec?.["type"] === RUST_EVENT_GAME_STARTED) {
       return null;
     }
+  }
+
+  // Darkness is Coming round-transition check takes priority over turnStarted in the same batch
+  for (let i = newEvents.length - 1; i >= 0; i--) {
+    const rec = asEventRecord(newEvents[i]);
+    if (!rec || rec["type"] !== RUST_EVENT_DARKNESS_CHECK) continue;
+    const die1 = readStringField(rec, "die_1", "die1");
+    const die2 = readStringField(rec, "die_2", "die2");
+    const diceSuffix =
+      die1 && die2 ? ` (${formatEntityName(die1)}, ${formatEntityName(die2)})` : "";
+    const darknessFallen = Boolean(rec["darkness_fallen"] ?? rec["darknessFallen"]);
+    if (darknessFallen) {
+      return {
+        message: `Darkness has fallen!${diceSuffix} — Eternal Night begins`,
+        type: NOTIFICATION_DARKNESS_FALLEN,
+      };
+    }
+    return {
+      message: `Darkness Check${diceSuffix} — Day continues`,
+      type: NOTIFICATION_ROUND_END,
+    };
   }
 
   // Prefer explicit Rust "turnStarted" (latest in batch wins, e.g. after dummy player turn)

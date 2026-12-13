@@ -375,6 +375,23 @@ export function narrateRustEvent(
       );
     }
 
+    case "darknessCheck": {
+      const round = event["round"] as number | undefined;
+      const die1 = field(event, "die_1", "die1") as string | undefined;
+      const die2 = field(event, "die_2", "die2") as string | undefined;
+      const darknessFallen = Boolean(field(event, "darkness_fallen", "darknessFallen"));
+      const roundLabel = round != null ? `Round ${round}` : "Round end";
+      const diceLabel =
+        die1 && die2 ? ` (${formatEntityName(die1)}, ${formatEntityName(die2)})` : "";
+      const outcome = darknessFallen
+        ? "Darkness has fallen! Eternal Night begins."
+        : "No black mana rolled — another Day dawns.";
+      return msg(
+        `${roundLabel} Darkness Check${diceLabel}: ${outcome}`,
+        EVENT_CATEGORY.LIFECYCLE,
+      );
+    }
+
     case "gameEnded": {
       const reason = event["reason"] as string | undefined;
       return msg(

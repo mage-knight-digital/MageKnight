@@ -78,7 +78,12 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         },
         total_rounds: state.scenario_config.total_rounds,
         day_night_sequence: state.scenario_config.day_night_sequence.as_non_standard(),
-        round_schedule: (state.scenario_config.total_rounds > 0).then(|| {
+        round_schedule: (state.scenario_config.total_rounds > 0
+            && !matches!(
+                state.scenario_config.day_night_sequence,
+                DayNightSequence::DarknessIsComing
+            ))
+        .then(|| {
             (1..=state.scenario_config.total_rounds)
                 .map(|r| {
                     state
@@ -88,6 +93,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
                 })
                 .collect()
         }),
+        darkness_fallen: state.darkness_fallen,
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
         volkare: state.volkare.as_ref().map(to_client_volkare),
         pending_cooperative_assault: state
@@ -2122,5 +2128,60 @@ mod tests {
         assert_eq!(open_client.round_schedule, None);
         let open_json = serde_json::to_value(&open_client).unwrap();
         assert!(open_json.get("roundSchedule").is_none());
+
+        // Darkness is Coming: omits roundSchedule on the wire and tracks darknessFallen.
+        let mut dic_cfg = mk_data::scenarios::solo_conquest();
+        dic_cfg.day_night_sequence = DayNightSequence::DarknessIsComing;
+        let mut dic_game = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            dic_cfg,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        assert!(!dic_game.darkness_fallen);
+        let dic_game_json = serde_json::to_value(&dic_game).unwrap();
+        assert!(
+            dic_game_json.get("darkness_fallen").is_none(),
+            "GameState must omit darkness_fallen when false"
+        );
+        let decoded_dic_game: GameState = serde_json::from_value(dic_game_json).unwrap();
+        assert!(!decoded_dic_game.darkness_fallen);
+
+        let dic_client = to_client_state(&dic_game, &player_id);
+        assert_eq!(
+            dic_client.day_night_sequence,
+            Some(DayNightSequence::DarknessIsComing)
+        );
+        assert_eq!(dic_client.round_schedule, None);
+        assert!(!dic_client.darkness_fallen);
+        let dic_json = serde_json::to_value(&dic_client).unwrap();
+        assert_eq!(
+            dic_json["dayNightSequence"],
+            serde_json::json!({ "mode": "darkness_is_coming" })
+        );
+        assert!(dic_json.get("roundSchedule").is_none());
+        assert!(
+            dic_json.get("darknessFallen").is_none(),
+            "ClientGameState must omit darknessFallen when false"
+        );
+        let decoded_dic_client: ClientGameState = serde_json::from_value(dic_json).unwrap();
+        assert!(!decoded_dic_client.darkness_fallen);
+
+        dic_game.darkness_fallen = true;
+        dic_game.time_of_day = TimeOfDay::Night;
+        let dic_game_fallen_json = serde_json::to_value(&dic_game).unwrap();
+        assert_eq!(dic_game_fallen_json["darkness_fallen"], serde_json::json!(true));
+        let decoded_fallen_game: GameState = serde_json::from_value(dic_game_fallen_json).unwrap();
+        assert!(decoded_fallen_game.darkness_fallen);
+
+        let dic_fallen_client = to_client_state(&dic_game, &player_id);
+        assert_eq!(dic_fallen_client.round_schedule, None);
+        assert!(dic_fallen_client.darkness_fallen);
+        let dic_fallen_json = serde_json::to_value(&dic_fallen_client).unwrap();
+        assert!(dic_fallen_json.get("roundSchedule").is_none());
+        assert_eq!(dic_fallen_json["darknessFallen"], serde_json::json!(true));
+        let decoded_fallen_client: ClientGameState =
+            serde_json::from_value(dic_fallen_json).unwrap();
+        assert!(decoded_fallen_client.darkness_fallen);
     }
 }

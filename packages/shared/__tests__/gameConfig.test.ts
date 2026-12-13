@@ -3,6 +3,7 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
@@ -49,6 +50,13 @@ describe("day/night sequence helpers", () => {
       mode: DAY_NIGHT_MODE_NIGHT_ARRIVAL,
       rerollInitialMana: true,
     });
+    expect(
+      getNonStandardDayNightSequence({
+        mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+      })
+    ).toEqual({
+      mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+    });
 
     expect(formatDayNightSequenceSummary()).toBe("Standard (Day / Night)");
     expect(formatDayNightSequenceSummary({ mode: DAY_NIGHT_MODE_STANDARD })).toBe(
@@ -72,6 +80,11 @@ describe("day/night sequence helpers", () => {
         rerollInitialMana: false,
       })
     ).toBe("Night Arrival (standard mana)");
+    expect(
+      formatDayNightSequenceSummary({
+        mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+      })
+    ).toBe("Darkness is Coming");
     expect(
       formatDayNightSequenceSummary({
         mode: DAY_NIGHT_MODE_CUSTOM,
@@ -143,5 +156,8 @@ describe("day/night sequence helpers", () => {
     expect(expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_STANDARD }, 6)).toEqual([]);
     expect(expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_ALL_DAY }, 6)).toEqual([]);
     expect(expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_ALL_NIGHT }, 6)).toEqual([]);
+    expect(
+      expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING }, 6)
+    ).toEqual([]);
   });
 });

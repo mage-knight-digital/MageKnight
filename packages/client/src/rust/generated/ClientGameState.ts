@@ -26,7 +26,11 @@ viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: Pl
 /**
  * Resolved `TimeOfDay` for each round `1..=total_rounds`, projected from `scenario_config`.
  */
-roundSchedule?: Array<TimeOfDay>, dummyPlayer: ClientDummyPlayer | null, volkare?: ClientVolkareState, 
+roundSchedule?: Array<TimeOfDay>, 
+/**
+ * True once "Darkness is Coming" has triggered permanent Night for the rest of the game.
+ */
+darknessFallen?: boolean, dummyPlayer: ClientDummyPlayer | null, volkare?: ClientVolkareState, 
 /**
  * Pending cooperative city assault proposal visible to participants and table.
  */

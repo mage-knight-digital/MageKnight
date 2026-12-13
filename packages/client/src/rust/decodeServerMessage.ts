@@ -2,6 +2,7 @@ import {
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
+  DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   TIME_OF_DAY_DAY,
@@ -52,6 +53,7 @@ function isDayNightSequence(value: unknown): boolean {
     case DAY_NIGHT_MODE_STANDARD:
     case DAY_NIGHT_MODE_ALL_DAY:
     case DAY_NIGHT_MODE_ALL_NIGHT:
+    case DAY_NIGHT_MODE_DARKNESS_IS_COMING:
       return true;
     case DAY_NIGHT_MODE_NIGHT_ARRIVAL:
       return typeof value["rerollInitialMana"] === "boolean";
@@ -120,7 +122,7 @@ function isSnapshot(value: unknown): boolean {
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
-    dayNightSequence, roundSchedule, pendingCooperativeAssault,
+    dayNightSequence, roundSchedule, darknessFallen, pendingCooperativeAssault,
   } = value;
   return isId(phase) &&
     isId(roundPhase) &&
@@ -138,6 +140,7 @@ function isSnapshot(value: unknown): boolean {
     (combat === null || isRecord(combat)) &&
     (dayNightSequence === undefined || isDayNightSequence(dayNightSequence)) &&
     (roundSchedule === undefined || (Array.isArray(roundSchedule) && roundSchedule.every(isTimeOfDay))) &&
+    (darknessFallen === undefined || typeof darknessFallen === "boolean") &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault));
 }
 
