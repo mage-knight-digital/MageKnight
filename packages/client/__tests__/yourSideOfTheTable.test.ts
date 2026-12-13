@@ -12,7 +12,7 @@ import {
 import { buildSiteActionItems } from "../src/components/SiteActionList";
 import { extractSiteActions } from "../src/rust/legalActionUtils";
 import type { LegalAction } from "../src/rust/types";
-import { getTableMiddle } from "../src/utils/tableLayout";
+import { getTableMiddle, getTableUnit } from "../src/utils/tableLayout";
 
 const ME = "player_0";
 const CARD_TRANQUILITY = "tranquility" as CardId;
@@ -169,8 +169,10 @@ describe("the cards in front of you", () => {
     expect(getTableMiddle(narrow).width).toBe(0);
     const cards = getPlayedCards([CARD_MARCH, CARD_RAGE], [], ME);
     const slots = getPlayedCardSlots(cards, narrow, "board");
+    expect(slots).toHaveLength(cards.length);
     const baseHeight = getPlayedCardHeight(narrow);
     const baseWidth = baseHeight * CARD_ASPECT;
+    const plateBandTop = narrow.height - getTableUnit(narrow) * 14;
     for (const slot of slots) {
       expect(slot.scale).toBeGreaterThan(0);
       const halfWidth = (baseWidth * slot.scale) / 2;
@@ -178,7 +180,7 @@ describe("the cards in front of you", () => {
       expect(slot.x - halfWidth).toBeGreaterThanOrEqual(0);
       expect(slot.x + halfWidth).toBeLessThanOrEqual(narrow.width);
       expect(slot.y - halfHeight).toBeGreaterThanOrEqual(0);
-      expect(slot.y + halfHeight).toBeLessThanOrEqual(narrow.height);
+      expect(slot.y + halfHeight).toBeLessThanOrEqual(plateBandTop + 0.01);
     }
   });
 

@@ -73,21 +73,19 @@ export interface CardSpriteStyle {
 }
 
 export const CARD_CATEGORY_SPELLS = "spells" as const;
-export const CARD_CATEGORY_ARTIFACTS = "artifacts" as const;
 export const CARD_CATEGORY_WOUND = "wound" as const;
 
 export type CardCategory =
   | "basic_actions"
   | "advanced_actions"
   | typeof CARD_CATEGORY_SPELLS
-  | typeof CARD_CATEGORY_ARTIFACTS
+  | "artifacts"
   | typeof CARD_CATEGORY_WOUND
   | "tactics";
 
 // Precomputed caches - populated once at load time
 // Using Maps for fast, consistent O(1) lookup during renders
 const spriteStyleCache = new Map<string, CardSpriteStyle>();
-const cardColorCache = new Map<string, string>();
 const unitSpriteStyleCache = new Map<string, CardSpriteStyle>();
 const tacticSpriteStyleCache = new Map<string, CardSpriteStyle>();
 const crystalSpriteStyleCache = new Map<string, CardSpriteStyle>();
@@ -139,7 +137,7 @@ const HERO_PREFIXES = [
  * Strip hero prefix from card ID if present.
  * e.g., "arythea_battle_versatility" -> "battle_versatility"
  */
-export function stripHeroPrefix(cardId: string): string {
+function stripHeroPrefix(cardId: string): string {
   for (const prefix of HERO_PREFIXES) {
     if (cardId.startsWith(prefix)) {
       return cardId.slice(prefix.length);
@@ -206,7 +204,7 @@ function computeSpriteStyle(
 }
 
 /**
- * Precompute all sprite styles and colors for every card in the atlas.
+ * Precompute all sprite styles for every card in the atlas.
  * Called once at load time to populate the caches.
  */
 function precomputeAllStyles(atlasData: AtlasData, displayHeight: number): void {
@@ -226,9 +224,6 @@ function precomputeAllStyles(atlasData: AtlasData, displayHeight: number): void 
       // Compute and cache sprite style
       const style = computeSpriteStyle(sheet, position, displayHeight);
       spriteStyleCache.set(cardId, style);
-
-      // Cache card color
-      cardColorCache.set(cardId, position.color);
     }
   }
   // Hero-prefixed cards (e.g., "arythea_march") are handled at lookup time
@@ -376,13 +371,6 @@ export async function loadAtlas(): Promise<void> {
 }
 
 /**
- * Check if the atlas has been loaded
- */
-export function isAtlasLoaded(): boolean {
-  return atlasLoaded;
-}
-
-/**
  * Return every atlas sheet file after atlas metadata has been loaded.
  */
 export function getAtlasSheetFiles(): string[] {
@@ -450,27 +438,6 @@ function scaleStyle(style: CardSpriteStyle, fromHeight: number, toHeight: number
     width: `${oldWidth * scaleFactor}px`,
     height: `${toHeight}px`,
   };
-}
-
-/**
- * Get the mana color of a card (for border styling, etc.)
- * Returns precomputed color from cache - O(1) Map lookup.
- */
-export function getCardColor(cardId: CardId): string | null {
-  if (!atlasLoaded) return null;
-
-  const id = cardId as string;
-
-  // Try exact match first
-  let color = cardColorCache.get(id);
-  if (color) return color;
-
-  // Try without hero prefix
-  const baseId = stripHeroPrefix(id);
-  color = cardColorCache.get(baseId);
-  if (color) return color;
-
-  return null;
 }
 
 /**

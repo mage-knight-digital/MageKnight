@@ -548,13 +548,26 @@ it("keeps a fallback backdrop in PixiCombatOverlay on art failure and preserves 
     await renderOverlay(TIME_OF_DAY_NIGHT);
     expect(sharedBoardTexture.source.destroyed).toBe(false);
 
-    // Load failure still renders solid fallback backdrop
+    // Load failure still renders a drawable solid fallback backdrop covering the viewport and fades to visible
     failLoad = true;
     const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
     try {
       await renderOverlay(TIME_OF_DAY_DAY);
       const fallbackBattleground = getBattleground();
-      expect((fallbackBattleground?.children.length ?? 0) > 0).toBe(true);
+      expect(fallbackBattleground !== undefined).toBe(true);
+      const fallbackSprites = fallbackBattleground?.children.filter((child) => child instanceof Sprite) ?? [];
+      expect(fallbackSprites).toHaveLength(1);
+      const fallbackSprite = fallbackSprites[0] as Sprite;
+      expect(fallbackSprite.texture).not.toBe(Texture.EMPTY);
+      expect(fallbackSprite.width).toBe(1280);
+      expect(fallbackSprite.height).toBe(800);
+
+      const fadeStart = performance.now();
+      for (let step = 0; step <= 8; step++) {
+        app.ticker.update(fadeStart + step * 80);
+      }
+      expect(fallbackBattleground?.visible).toBe(true);
+      expect(fallbackBattleground?.alpha).toBe(1);
     } finally {
       warnSpy.mockRestore();
     }
