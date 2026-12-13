@@ -65,16 +65,6 @@ export const CARD_FAN_VIEW_SCALE: Record<CardFanViewMode, number> = {
 };
 
 /**
- * @deprecated Use CARD_FAN_BASE_SCALE and CARD_FAN_VIEW_SCALE instead.
- * Kept for backwards compatibility during migration.
- */
-export const CARD_FAN_SCALE: Record<CardFanViewMode, number> = {
-  board: 0.25,  // Hidden off screen anyway
-  ready: 0.25,  // Ready stance - 25% of viewport height
-  focus: 0.55,  // Focus mode - 55% of viewport height
-};
-
-/**
  * Shared hover effect configuration.
  * Inscryption-style: lift only, no zoom.
  * Duration synced to card slide audio clips (~265ms).
