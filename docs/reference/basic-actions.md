@@ -51,7 +51,7 @@ Each hero has **one unique basic action card** that replaces a shared card:
 | **Krang** | Savage Harvesting | Green | Move 2. May discard card when moving to gain crystal of same color | Move 4. Each space moved, may discard card to gain crystal of same color | March |
 | **Krang** | Ruthless Coercion | Red | Influence 2. May get -2 discount on Unit, but Reputation -1 if recruited | Influence 6. Reputation -1. May ready level I/II Units for 2 Influence per level | Threaten |
 | **Braevalar** | One With the Land | Green | Move 2, Heal 1, or Block 2 | Move 4, Heal 2, or Block = terrain Move cost (Fire Block day, Ice Block night) | March |
-| **Braevalar** | Druidic Paths | Green | Move 2. One space's Move cost reduced by 1 (min 2) | Move 4. One terrain type's Move cost reduced by 1 (min 2) | Stamina |
+| **Braevalar** | Druidic Paths | Blue | Move 2. One space's Move cost reduced by 1 (min 2) | Move 4. One terrain type's Move cost reduced by 1 (min 2) | Stamina |
 
 ### Expansion Special Cards (replaces second shared card)
 

@@ -403,6 +403,18 @@ mod tests {
     }
 
     #[test]
+    fn braevalar_deck_replaces_one_march_and_one_stamina() {
+        let deck =
+            build_starting_deck_for_expansions(Hero::Braevalar, &[ExpansionId::ShadesOfTezla]);
+        assert_eq!(deck.len(), 16);
+        let count = |id: &str| deck.iter().filter(|c| c.as_str() == id).count();
+        assert_eq!(count(CARD_BRAEVALAR_DRUIDIC_PATHS), 1);
+        assert_eq!(count(CARD_BRAEVALAR_ONE_WITH_THE_LAND), 1);
+        assert_eq!(count(CARD_STAMINA), 1);
+        assert_eq!(count(CARD_MARCH), 1);
+    }
+
+    #[test]
     fn all_heroes_have_16_cards() {
         for hero in ALL_HEROES {
             assert_eq!(build_starting_deck_for_expansions(hero, &[]).len(), 16);
