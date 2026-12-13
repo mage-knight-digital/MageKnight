@@ -377,8 +377,10 @@ export function narrateRustEvent(
 
     case "darknessCheck": {
       const round = event["round"] as number | undefined;
-      const die1 = field(event, "die_1", "die1") as string | undefined;
-      const die2 = field(event, "die_2", "die2") as string | undefined;
+      const rawDie1 = field(event, "die_1", "die1");
+      const rawDie2 = field(event, "die_2", "die2");
+      const die1 = typeof rawDie1 === "string" && rawDie1.length > 0 ? rawDie1 : undefined;
+      const die2 = typeof rawDie2 === "string" && rawDie2.length > 0 ? rawDie2 : undefined;
       const darknessFallen = field(event, "darkness_fallen", "darknessFallen") === true;
       const roundLabel = round != null ? `Round ${round}` : "Round end";
       const diceLabel =

@@ -302,7 +302,9 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(harness.dom.query('[data-testid="debug-day-night-sequence"]')?.textContent).toBe(
         "Custom (Day, Day, Night)"
       );
-      expect(harness.dom.query('[data-testid="debug-darkness-fallen"]')).toBeNull();
+      expect(
+        harness.dom.queryAll("dt").find((el) => el.textContent === "Darkness Fallen")
+      ).toBeUndefined();
       harness.sockets[0]!.deliver({
         type: "state_update",
         state: {
@@ -316,7 +318,10 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(harness.dom.query('[data-testid="debug-day-night-sequence"]')?.textContent).toBe(
         "Darkness is Coming"
       );
-      expect(harness.dom.query('[data-testid="debug-darkness-fallen"]')?.textContent).toBe("No");
+      expect(
+        harness.dom.queryAll("dt").find((el) => el.textContent === "Darkness Fallen")?.nextElementSibling
+          ?.textContent
+      ).toBe("No");
       harness.sockets[0]!.deliver({
         type: "state_update",
         state: {
@@ -328,7 +333,10 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         epoch: 6,
         events: [],
       });
-      expect(harness.dom.query('[data-testid="debug-darkness-fallen"]')?.textContent).toBe("Yes");
+      expect(
+        harness.dom.queryAll("dt").find((el) => el.textContent === "Darkness Fallen")?.nextElementSibling
+          ?.textContent
+      ).toBe("Yes");
       harness.sockets[0]!.deliver({
         type: "state_update",
         state: wireState,

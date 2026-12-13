@@ -521,5 +521,22 @@ describe("narrateRustEvent", () => {
       text: "Round 1 Darkness Check (Red, Blue): No black mana rolled — another Day dawns.",
       category: "lifecycle",
     });
+
+    // Non-string die values omit the dice label instead of throwing
+    expect(
+      narrateRustEvent(
+        {
+          type: "darknessCheck",
+          round: 1,
+          die_1: 123,
+          die_2: "black",
+          darkness_fallen: true,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Round 1 Darkness Check: Darkness has fallen! Eternal Night begins.",
+      category: "lifecycle",
+    });
   });
 });
