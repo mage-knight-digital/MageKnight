@@ -510,7 +510,8 @@ mod tests {
 
         // Direct pipeline rejection of overcounted discard_count leaves state & undo untouched.
         let before = serde_json::to_value(&state).unwrap();
-        let before_undo_can_undo = undo.can_undo();
+        let before_undo_depth = undo.depth();
+        let before_undo_checkpoint = undo.is_checkpoint_active();
         assert!(apply_legal_action(
             &mut state,
             &mut undo,
@@ -523,7 +524,8 @@ mod tests {
         )
         .is_err());
         assert_eq!(serde_json::to_value(&state).unwrap(), before);
-        assert_eq!(undo.can_undo(), before_undo_can_undo);
+        assert_eq!(undo.depth(), before_undo_depth);
+        assert_eq!(undo.is_checkpoint_active(), before_undo_checkpoint);
 
         // Resolving max valid count (2) discards 1 non-wound + 1 wound and grants 3 + 2*2 = 7 move.
         apply_legal_action(
