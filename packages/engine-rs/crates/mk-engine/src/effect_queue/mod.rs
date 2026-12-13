@@ -39,9 +39,13 @@ mod card_queries;
 mod conditions;
 pub(crate) use atomic::{consume_golden_grail_fame, has_golden_grail_draw_on_heal};
 pub(crate) mod continuation;
-mod multi_step;
+mod decompose;
+mod discard_for_bonus;
 mod magic_talent;
+mod mana_claim;
 mod mana_storm;
+mod meditation;
+mod multi_step;
 mod peaceful_moment;
 mod resolve;
 mod spells;
@@ -65,16 +69,18 @@ use mk_types::state::*;
 
 use crate::undo::UndoStack;
 
-pub use self::choice_resolution::{
-    resolve_decompose, resolve_discard_for_bonus, resolve_pending_choice,
-    ResolveChoiceError,
+pub use self::choice_resolution::{resolve_pending_choice, ResolveChoiceError};
+pub(crate) use self::choice_resolution::resolve_pending_choice_with_undo;
+pub use self::decompose::resolve_decompose;
+pub(crate) use self::decompose::{enumerate_decompose_choices, resolve_decompose_with_undo};
+pub use self::discard_for_bonus::resolve_discard_for_bonus;
+pub(crate) use self::discard_for_bonus::{
+    enumerate_discard_for_bonus_choices, resolve_discard_for_bonus_with_undo,
 };
-pub(crate) use self::choice_resolution::{
-    resolve_pending_choice_with_undo, resolve_decompose_with_undo,
-    resolve_discard_for_bonus_with_undo,
-};
+#[cfg(test)]
+pub(crate) use self::conditions::is_resolvable;
 pub(crate) use self::conditions::{
-    is_resolvable, is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
+    is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
     post_payment_resource_check,
 };
 pub(crate) use self::call_to_arms::describe_call_to_arms_ability;
@@ -98,8 +104,10 @@ pub(crate) use self::utils::{
 // =============================================================================
 
 pub(crate) use self::book_of_wisdom::{apply_resolve_book_of_wisdom, enumerate_book_of_wisdom_choices};
+pub(crate) use self::meditation::{
+    apply_meditation_done_selecting, apply_resolve_meditation, enumerate_meditation_choices,
+};
 pub(crate) use self::tome_of_all_spells::{apply_resolve_tome_of_all_spells, enumerate_tome_choices};
-pub(crate) use self::spells::resolve_meditation_discard_indices;
 
 /// Maximum reputation value.
 const MAX_REPUTATION: i8 = 7;

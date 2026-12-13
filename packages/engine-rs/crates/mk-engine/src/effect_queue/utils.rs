@@ -1,6 +1,5 @@
 //! Shared utility functions for the effect queue module.
 
-use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, SourceDieId, UnitId};
@@ -142,64 +141,6 @@ pub(crate) fn select_colored_hand_card(
         HandCardDestination::Removed => player.removed_cards.push(card_id.clone()),
     }
     Some((card_id, color))
-}
-
-pub(super) fn discard_eligible_cards(
-    state: &mut GameState,
-    player_idx: usize,
-    discard_count: usize,
-    filter: DiscardForBonusFilter,
-) {
-    let player = &mut state.players[player_idx];
-    let initial_hand_size = player.hand.len();
-    let mut remaining = discard_count;
-
-    match filter {
-        DiscardForBonusFilter::WoundOnly => {
-            // Discard wounds only
-            let mut i = 0;
-            while i < player.hand.len() && remaining > 0 {
-                if player.hand[i].as_str() == CARD_WOUND {
-                    let discarded = player.hand.remove(i);
-                    player.discard.push(discarded);
-                    remaining -= 1;
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        DiscardForBonusFilter::AnyMaxOneWound => {
-            // Discard any cards (up to 1 wound). Prefer non-wounds first.
-            // First pass: discard non-wound cards
-            let mut i = 0;
-            while i < player.hand.len() && remaining > 0 {
-                if player.hand[i].as_str() != CARD_WOUND {
-                    let discarded = player.hand.remove(i);
-                    player.discard.push(discarded);
-                    remaining -= 1;
-                } else {
-                    i += 1;
-                }
-            }
-            // Second pass: discard one wound if still needed
-            if remaining > 0 {
-                if let Some(wound_idx) = player
-                    .hand
-                    .iter()
-                    .position(|c| c.as_str() == CARD_WOUND)
-                {
-                    let discarded = player.hand.remove(wound_idx);
-                    player.discard.push(discarded);
-                }
-            }
-        }
-    }
-
-    if player.hand.len() < initial_hand_size {
-        player
-            .flags
-            .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
-    }
 }
 
 pub(super) fn draw_one_card(player: &mut PlayerState) -> bool {

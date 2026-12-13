@@ -131,7 +131,7 @@ impl NormalPlayabilityContext {
 
 /// State-dependent combat rules governing card and pending-choice pruning.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct CombatPlayabilityContext {
+pub(crate) struct CombatPlayabilityContext {
     phase: CombatPhase,
     has_attack_conversion: bool,
     has_cumbersome_enemy: bool,
@@ -142,7 +142,7 @@ pub(super) struct CombatPlayabilityContext {
 }
 
 impl CombatPlayabilityContext {
-    pub(super) fn from_state(
+    pub(crate) fn from_state(
         state: &GameState,
         player_idx: usize,
         phase: CombatPhase,
@@ -1177,9 +1177,9 @@ pub(super) fn is_dominated_in_combat(
     !has_combat_useful_leaf(effect, ctx)
 }
 
-/// Shared pending-option pruning helper used by `legal_actions::pending` for both
-/// `ActivePending::Choice` and `ActivePending::DiscardForBonus`.
-pub(super) fn is_pending_option_dominated(
+/// Shared pending-option pruning helper used for `ActivePending::Choice` and
+/// `ActivePending::DiscardForBonus`.
+pub(crate) fn is_pending_option_dominated(
     option: &CardEffect,
     is_interacting: bool,
     combat_ctx: Option<&CombatPlayabilityContext>,

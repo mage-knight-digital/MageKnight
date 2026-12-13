@@ -167,14 +167,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         }
 
         // Mana Claim: need unclaimed basic-color dice
-        CardEffect::ManaClaim { .. } => state.source.dice.iter().any(|d| {
-            crate::mana::is_in_source(state, d)
-                && !d.is_depleted
-                && matches!(
-                    d.color,
-                    ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White
-                )
-        }),
+        CardEffect::ManaClaim { .. } => super::mana_claim::is_resolvable(state),
 
         // === Advanced Action effects ===
         CardEffect::SelectUnitForModifier { .. } => {
@@ -375,7 +368,7 @@ fn crystals_after_payment(crystals: &Crystals, payment: &CardManaPayment) -> Cry
     remaining
 }
 
-fn payment_spends_die(payment: &CardManaPayment, die_id: &str) -> bool {
+pub(super) fn payment_spends_die(payment: &CardManaPayment, die_id: &str) -> bool {
     payment_spend_sources(payment)
         .into_iter()
         .flatten()
@@ -420,12 +413,7 @@ impl PostPaymentResourceCheck {
                 let c = crystals_after_payment(&player.crystals, payment);
                 c.red > 0 || c.blue > 0 || c.green > 0 || c.white > 0
             }
-            Self::ManaClaim => state.source.dice.iter().any(|d| {
-                crate::mana::is_in_source(state, d)
-                    && !d.is_depleted
-                    && d.color.is_basic()
-                    && !payment_spends_die(payment, d.id.as_str())
-            }),
+            Self::ManaClaim => super::mana_claim::is_resolvable_after_payment(state, payment),
             // The die that pays to power the card can't also be the die it takes.
             Self::ManaDrawPowered => state.source.dice.iter().any(|d| {
                 crate::mana::is_in_source(state, d) && !payment_spends_die(payment, d.id.as_str())

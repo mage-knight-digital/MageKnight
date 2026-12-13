@@ -211,16 +211,23 @@ fn dispatch_action(
         LegalAction::ResolveDiscardForBonus {
             choice_index,
             discard_count,
-        } => choices::apply_resolve_discard_for_bonus(
-            state,
-            player_idx,
-            *choice_index,
-            *discard_count,
-            undo_stack,
+        } => choices::resolve_choice_to_apply(
+            crate::effect_queue::resolve_discard_for_bonus_with_undo(
+                state,
+                player_idx,
+                *choice_index,
+                *discard_count,
+                Some(undo_stack),
+            ),
         ),
-        LegalAction::ResolveDecompose { hand_index } => {
-            choices::apply_resolve_decompose(state, player_idx, *hand_index, undo_stack)
-        }
+        LegalAction::ResolveDecompose { hand_index } => choices::resolve_choice_to_apply(
+            crate::effect_queue::resolve_decompose_with_undo(
+                state,
+                player_idx,
+                *hand_index,
+                Some(undo_stack),
+            ),
+        ),
         LegalAction::SpendMoveOnCumbersome { enemy_instance_id } => {
             combat_actions::apply_spend_move_on_cumbersome(state, player_idx, enemy_instance_id)
         }
@@ -385,10 +392,15 @@ fn dispatch_action(
         LegalAction::ResolveMeditation {
             selection_index,
             place_on_top,
-        } => choices::apply_resolve_meditation(state, player_idx, *selection_index, *place_on_top),
-        LegalAction::MeditationDoneSelecting => {
-            choices::apply_meditation_done_selecting(state, player_idx)
-        }
+        } => choices::resolve_choice_to_apply(crate::effect_queue::apply_resolve_meditation(
+            state,
+            player_idx,
+            *selection_index,
+            *place_on_top,
+        )),
+        LegalAction::MeditationDoneSelecting => choices::resolve_choice_to_apply(
+            crate::effect_queue::apply_meditation_done_selecting(state, player_idx),
+        ),
         LegalAction::ProposeCooperativeAssault {
             hex_coord,
             invited_player_idxs,
