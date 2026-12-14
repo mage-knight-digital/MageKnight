@@ -148,7 +148,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Paths filter — run Rust job on engine, Python, shared, or wire-contract changes
+      - name: Paths filter — run Rust job on engine, Python, shared, README, or wire-contract changes
         id: rust-changes
         uses: dorny/paths-filter@v4
         with:
@@ -163,6 +163,7 @@ jobs:
               - 'packages/client/tsconfig.json'
               - 'tsconfig.json'
               - 'bun.lock'
+              - 'README.md'
               - '.github/workflows/ci.yml'
 
       - name: rustup stable + clippy + llvm-tools
