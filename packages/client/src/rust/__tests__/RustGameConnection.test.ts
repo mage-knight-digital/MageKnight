@@ -1603,3 +1603,24 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     online.connection.disconnect();
   }
 });
+
+test("rejects the protocol used before monastery offers became required", () => {
+  const previousOffersProtocolVersion = 1;
+  const { connection, deliver, options } = openConnection(SESSION_MODE_ONLINE, {
+    autoHello: false,
+  });
+
+  try {
+    deliver(JSON.stringify({
+      type: SERVER_MSG_HELLO,
+      protocolVersion: previousOffersProtocolVersion,
+    }));
+    expect(options.onStatusChange).toHaveBeenLastCalledWith("error");
+    expect(options.onError).toHaveBeenCalledWith(
+      PROTOCOL_MISMATCH_MESSAGE,
+      ERR_PROTOCOL_MISMATCH
+    );
+  } finally {
+    connection.disconnect();
+  }
+});
