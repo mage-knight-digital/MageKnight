@@ -558,6 +558,7 @@ fn to_client_offers(offers: &GameOffers) -> ClientOffers {
         units: offers.units.to_vec(),
         advanced_actions: offers.advanced_actions.clone(),
         spells: offers.spells.clone(),
+        monastery_advanced_actions: offers.monastery_advanced_actions.clone(),
     }
 }
 
@@ -794,8 +795,9 @@ fn to_client_volkare(volkare: &VolkareState) -> ClientVolkareState {
 mod tests {
     use super::*;
     use mk_data::cards::{
-        CARD_BANNER_OF_COMMAND, CARD_BOOK_OF_WISDOM, CARD_FIREBALL, CARD_FLAME_WALL,
-        CARD_IMPROVISATION, CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS, CARD_TRAINING, CARD_WOUND,
+        CARD_BANNER_OF_COMMAND, CARD_BOOK_OF_WISDOM, CARD_CRYSTAL_MASTERY, CARD_FIREBALL,
+        CARD_FLAME_WALL, CARD_IMPROVISATION, CARD_MARCH, CARD_POWER_OF_CRYSTALS, CARD_RAGE,
+        CARD_SWIFTNESS, CARD_TRAINING, CARD_WOUND,
     };
     use crate::setup::{create_solo_game, create_two_player_game};
 
@@ -878,6 +880,7 @@ mod tests {
 
         assert_eq!(client.offers.advanced_actions.len(), 3);
         assert_eq!(client.offers.spells.len(), 3);
+        assert!(client.offers.monastery_advanced_actions.is_empty());
     }
 
     #[test]
@@ -916,11 +919,118 @@ mod tests {
         let player_id = state.players[0].id.clone();
         let client = to_client_state(&state, &player_id);
 
-        let json = serde_json::to_string(&client).expect("should serialize to JSON");
-        assert!(!json.is_empty());
+        let value = serde_json::to_value(&client).expect("should serialize to JSON");
+        assert_eq!(value["offers"]["monasteryAdvancedActions"], serde_json::json!([]));
         // Round-trip
-        let _: ClientGameState =
-            serde_json::from_str(&json).expect("should deserialize from JSON");
+        let round_tripped: ClientGameState =
+            serde_json::from_value(value).expect("should deserialize from JSON");
+        assert!(round_tripped.offers.monastery_advanced_actions.is_empty());
+    }
+
+    #[test]
+    fn monastery_advanced_actions_projected_on_reveal_and_purchase() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::movement::{calculate_tile_placement, execute_explore};
+        use crate::undo::UndoStack;
+        use mk_types::hex::{HexCoord, HexDirection};
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].move_points = 10;
+        state.players[0].position = Some(HexCoord::new(1, -1));
+        state.map.tile_deck.countryside = vec![TileId::Countryside5, TileId::Countryside7];
+        state.decks.advanced_action_deck = vec![
+            CardId::from(CARD_CRYSTAL_MASTERY),
+            CardId::from(CARD_POWER_OF_CRYSTALS),
+        ];
+
+        let player_id = state.players[0].id.clone();
+        let opponent_id = PlayerId::from("other_player");
+        assert!(
+            to_client_state(&state, &player_id)
+                .offers
+                .monastery_advanced_actions
+                .is_empty()
+        );
+
+        // Reveal first Monastery tile (Countryside 5)
+        let east_center = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::E);
+        execute_explore(&mut state, 0, east_center).expect("first monastery explore must succeed");
+
+        let expected_after_first = vec![CardId::from(CARD_CRYSTAL_MASTERY)];
+        let client_after_first = to_client_state(&state, &player_id);
+        assert_eq!(client_after_first.offers.monastery_advanced_actions, expected_after_first);
+        // Offers are visible to all players, not just the active explorer.
+        let opponent_after_first = to_client_state(&state, &opponent_id);
+        assert_eq!(opponent_after_first.offers.monastery_advanced_actions, expected_after_first);
+
+        // Reveal second Monastery tile (Countryside 7)
+        let ne_center = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::NE);
+        execute_explore(&mut state, 0, ne_center).expect("second monastery explore must succeed");
+
+        let expected_after_second = vec![
+            CardId::from(CARD_CRYSTAL_MASTERY),
+            CardId::from(CARD_POWER_OF_CRYSTALS),
+        ];
+        let client_after_second = to_client_state(&state, &player_id);
+        assert_eq!(client_after_second.offers.monastery_advanced_actions, expected_after_second);
+
+        // Wire JSON camelCase serialization, round-trip, and required-field enforcement (no serde(default))
+        let json = serde_json::to_value(&client_after_second).expect("serialize client state");
+        assert_eq!(
+            json["offers"]["monasteryAdvancedActions"],
+            serde_json::json!([CARD_CRYSTAL_MASTERY, CARD_POWER_OF_CRYSTALS])
+        );
+        let decoded: ClientGameState =
+            serde_json::from_value(json.clone()).expect("deserialize client state");
+        assert_eq!(decoded.offers.monastery_advanced_actions, expected_after_second);
+
+        let mut legacy_offers_json = json["offers"].clone();
+        legacy_offers_json
+            .as_object_mut()
+            .unwrap()
+            .remove("monasteryAdvancedActions");
+        assert!(
+            serde_json::from_value::<ClientOffers>(legacy_offers_json).is_err(),
+            "ClientOffers must reject snapshots missing monasteryAdvancedActions"
+        );
+
+        // Purchase slot 0 at the revealed Monastery -> slot 1 shifts to index 0
+        let monastery_coord = state
+            .map
+            .hexes
+            .values()
+            .find(|hex| {
+                hex.site
+                    .as_ref()
+                    .is_some_and(|site| site.site_type == SiteType::Monastery)
+            })
+            .expect("revealed monastery hex must exist")
+            .coord;
+        state.players[0].position = Some(monastery_coord);
+        state.players[0].influence_points = 6;
+        state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+
+        let epoch = state.action_epoch;
+        let mut undo = UndoStack::new();
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::LearnAdvancedAction {
+                card_id: CardId::from(CARD_CRYSTAL_MASTERY),
+                offer_index: 0,
+            },
+            epoch,
+        )
+        .expect("LearnAdvancedAction must succeed");
+
+        let client_after_buy = to_client_state(&state, &player_id);
+        assert_eq!(
+            client_after_buy.offers.monastery_advanced_actions,
+            vec![CardId::from(CARD_POWER_OF_CRYSTALS)]
+        );
     }
 
     #[test]

@@ -8,6 +8,8 @@ import {
 import {
   createMinimalPlayer,
   createMinimalState,
+  TEST_CARD_CRYSTAL_MASTERY,
+  TEST_CARD_REFRESHING_WALK,
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
@@ -661,6 +663,53 @@ describe("replay artifact boundary validation and format fixtures", () => {
     expect(missingDarknessFallen.ok).toBe(false);
     if (!missingDarknessFallen.ok) {
       expect(missingDarknessFallen.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
+  });
+
+  it("validates offers.monasteryAdvancedActions and rejects pre-change or malformed replay offers", () => {
+    const baseState = createMinimalState();
+    const wrapOffers = (offers: unknown) =>
+      validateReplayArtifact({
+        run: { seed: 42, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              events: [],
+              state: { ...baseState, offers },
+            },
+          },
+        ],
+      });
+
+    const populated = wrapOffers({
+      ...baseState.offers,
+      monasteryAdvancedActions: [TEST_CARD_REFRESHING_WALK, TEST_CARD_CRYSTAL_MASTERY],
+    });
+    expect(populated.ok).toBe(true);
+
+    const legacyOffers = {
+      units: baseState.offers.units,
+      advancedActions: baseState.offers.advancedActions,
+      spells: baseState.offers.spells,
+    };
+    const malformedCases: unknown[] = [
+      undefined,
+      null,
+      legacyOffers,
+      { ...baseState.offers, monasteryAdvancedActions: null },
+      { ...baseState.offers, monasteryAdvancedActions: [123] },
+      { ...baseState.offers, monasteryAdvancedActions: [""] },
+      { ...baseState.offers, units: [123] },
+    ];
+    for (const badOffers of malformedCases) {
+      const result = wrapOffers(badOffers);
+      expect(result.ok, JSON.stringify(badOffers)).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+        expect(result.message).toContain("offers.monasteryAdvancedActions");
+      }
     }
   });
 });

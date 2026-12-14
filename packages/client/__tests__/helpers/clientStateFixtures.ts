@@ -35,6 +35,8 @@ const DEFAULT_OFFER_AA: CardId = "ambush";
 const DEFAULT_OFFER_SPELL: CardId = "fireball";
 const DEFAULT_CITY_TILE_ID: TileId = "core_6_blue_city";
 
+export const TEST_CARD_REFRESHING_WALK: CardId = "refreshing_walk";
+export const TEST_CARD_CRYSTAL_MASTERY: CardId = "crystal_mastery";
 export const TEST_PLAYER_0 = "player_0";
 export const TEST_PLAYER_1 = "player_1";
 export const TEST_PLAYER_2 = "player_2";
@@ -193,6 +195,7 @@ export function createMinimalState(
       units: [UNIT_PEASANTS],
       advancedActions: [DEFAULT_OFFER_AA],
       spells: [DEFAULT_OFFER_SPELL],
+      monasteryAdvancedActions: [],
     },
     deckCounts: {
       spells: 10,
@@ -229,6 +232,7 @@ export function createWireState(overrides: Partial<ClientGameState> = {}): Clien
       units: [],
       advancedActions: [],
       spells: [],
+      monasteryAdvancedActions: [],
     },
     deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
     ...overrides,

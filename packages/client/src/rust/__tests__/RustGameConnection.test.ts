@@ -59,7 +59,9 @@ import type {
   AchievementCategory,
   AchievementMode,
   BaseScoreMode,
+  CardId,
   ClientGameState,
+  ClientOffers,
   CreateGameRequest,
   DayNightSequence,
   Element,
@@ -83,7 +85,11 @@ import {
   PROTOCOL_VERSION_QUERY_PARAM,
   WS_CLOSE_POLICY_VIOLATION,
 } from "../onlineRoomApi";
-import { createMinimalState } from "../../../__tests__/helpers/clientStateFixtures";
+import {
+  createMinimalState,
+  TEST_CARD_CRYSTAL_MASTERY,
+  TEST_CARD_REFRESHING_WALK,
+} from "../../../__tests__/helpers/clientStateFixtures";
 import {
   MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   PROTOCOL_VERSION,
@@ -223,6 +229,7 @@ export type WireContractParityChecks = [
   Assert<Equal<ClientGameState["dayNightSequence"], DayNightSequence | undefined>>,
   Assert<Equal<ClientGameState["roundSchedule"], TimeOfDay[] | undefined>>,
   Assert<Equal<ClientGameState["darknessFallen"], boolean | undefined>>,
+  Assert<Equal<ClientOffers["monasteryAdvancedActions"], CardId[]>>,
   Assert<Equal<LobbyState["dayNightSequence"], DayNightSequence | undefined>>,
   Assert<Equal<CreateGameRequest["dayNightSequence"], DayNightSequence | null | undefined>>,
   Assert<Equal<DayNightMode, DayNightSequence["mode"]>>,
@@ -274,6 +281,7 @@ test("generated wire types enforce drifted variants and optionality at compile t
   const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
     import type {
       ClientMessage,
+      ClientOffers,
       CreateGameRequest,
       FinalScoreResult,
       GameEvent,
@@ -355,12 +363,13 @@ test("generated wire types enforce drifted variants and optionality at compile t
       isTied: false,
       objectiveCompleted: true,
     };
+    export const validOffers: ClientOffers = ${JSON.stringify(createMinimalState().offers)};
   `);
   expect(validDiagnostics).toEqual([]);
 
     // Guardrail: prove the virtual tsc checker actually rejects drifted shapes and null violations.
   const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
-    import type { ClientGameState, ClientMessage, FinalScoreResult, LegalAction, LobbyState, ServerMessage } from "${importPath}";
+    import type { ClientGameState, ClientMessage, ClientOffers, FinalScoreResult, LegalAction, LobbyState, ServerMessage } from "${importPath}";
     export const wrongPayHeroes: LegalAction = { PayHeroesAssaultInfluence: {} };
     export const wrongErrorCodeNull: ServerMessage = { type: "error", message: "boom", errorCode: null };
     export const legacyUndoFrame: ClientMessage = { type: "undo" };
@@ -370,8 +379,10 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const wrongStateRoundScheduleNull: ClientGameState["roundSchedule"] = null;
     export const wrongStateDarknessFallenNull: ClientGameState["darknessFallen"] = null;
     export const wrongLobbyDayNightNull: LobbyState["dayNightSequence"] = null;
+    export const missingMonasteryOffers: ClientOffers = { units: [], advancedActions: [], spells: [] };
+    export const nullMonasteryOffers: ClientOffers["monasteryAdvancedActions"] = null;
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(9);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(11);
 });
 
 test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage validates it", () => {
@@ -741,6 +752,54 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     }
     expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(3);
     expect(conn.options.onError).toHaveBeenCalledTimes(10);
+
+    // 9. decodeServerMessage accepts valid offers.monasteryAdvancedActions and rejects missing/malformed offers.
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...validState,
+          offers: {
+            ...validState.offers,
+            monasteryAdvancedActions: [TEST_CARD_REFRESHING_WALK, TEST_CARD_CRYSTAL_MASTERY],
+          },
+        },
+        legal_actions: [],
+        epoch: 9,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(4);
+    expect(conn.options.onGameUpdate.mock.calls[3]?.[0].offers.monasteryAdvancedActions).toEqual([
+      TEST_CARD_REFRESHING_WALK,
+      TEST_CARD_CRYSTAL_MASTERY,
+    ]);
+
+    const legacyOffers = {
+      units: validState.offers.units,
+      advancedActions: validState.offers.advancedActions,
+      spells: validState.offers.spells,
+    };
+    const malformedOffersCases: unknown[] = [
+      legacyOffers,
+      { ...validState.offers, monasteryAdvancedActions: null },
+      { ...validState.offers, monasteryAdvancedActions: [123] },
+      { ...validState.offers, monasteryAdvancedActions: [""] },
+      { ...validState.offers, units: [123] },
+    ];
+    for (const badOffers of malformedOffersCases) {
+      conn.deliver(
+        JSON.stringify({
+          type: SERVER_MSG_STATE_UPDATE,
+          state: { ...validState, offers: badOffers },
+          legal_actions: [],
+          epoch: 10,
+          events: [],
+        })
+      );
+    }
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(4);
+    expect(conn.options.onError).toHaveBeenCalledTimes(10 + malformedOffersCases.length);
   } finally {
     conn.connection.disconnect();
   }
@@ -1351,6 +1410,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(1);
     const [initial, initialActions, initialEpoch, initialEvents] = solo.options.onGameUpdate.mock.calls[0]!;
     expect(initial["roundPhase"]).toBe(ROUND_PHASE_TACTICS_SELECTION);
+    expect(initial.offers.monasteryAdvancedActions).toEqual([]);
     expect(initial.roundSchedule).toEqual([
       TIME_OF_DAY_DAY,
       TIME_OF_DAY_NIGHT,
@@ -1601,5 +1661,26 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
   } finally {
     solo.connection.disconnect();
     online.connection.disconnect();
+  }
+});
+
+test("rejects the protocol used before monastery offers became required", () => {
+  const previousOffersProtocolVersion = 1;
+  const { connection, deliver, options } = openConnection(SESSION_MODE_ONLINE, {
+    autoHello: false,
+  });
+
+  try {
+    deliver(JSON.stringify({
+      type: SERVER_MSG_HELLO,
+      protocolVersion: previousOffersProtocolVersion,
+    }));
+    expect(options.onStatusChange).toHaveBeenLastCalledWith("error");
+    expect(options.onError).toHaveBeenCalledWith(
+      PROTOCOL_MISMATCH_MESSAGE,
+      ERR_PROTOCOL_MISMATCH
+    );
+  } finally {
+    connection.disconnect();
   }
 });

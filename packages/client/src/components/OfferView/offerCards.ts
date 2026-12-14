@@ -31,6 +31,7 @@ export interface OfferCardData {
 }
 
 const TAKE_REWARD = "Take this one";
+const MONASTERY_ONLY_LABEL = "Monastery only";
 const SPELL_COST = 7;
 const MONASTERY_AA_COST = 6;
 const CITY_AA_COST = 6;
@@ -82,15 +83,21 @@ export function buildOfferPaneCards(
       };
     });
 
-    // Monastery AAs sit in the unit offer per game rules.
-    // Surface purchasable LearnAdvancedAction entries from legalActions.
-    const monasteryCards: OfferCardData[] = siteInfo.learnAAActions.map((learnOpt) => ({
-      id: learnOpt.cardId,
-      canAcquire: true,
-      acquireLabel: `Learn for ${MONASTERY_AA_COST} Influence`,
-      onAcquire: () => sendAction(learnOpt.action),
-      isAction: true,
-    }));
+    const monasteryCards = state.offers.monasteryAdvancedActions.map(
+      (cardId, offerIndex): OfferCardData => {
+        const learnAction = siteInfo.learnAAActions.find(
+          (option) => option.offerIndex === offerIndex && option.cardId === cardId
+        )?.action;
+
+        return {
+          id: cardId,
+          canAcquire: Boolean(learnAction),
+          acquireLabel: learnAction ? `Learn for ${MONASTERY_AA_COST} Influence` : MONASTERY_ONLY_LABEL,
+          onAcquire: learnAction ? () => sendAction(learnAction) : undefined,
+          isAction: true,
+        };
+      }
+    );
 
     return [...unitCards, ...monasteryCards];
   }

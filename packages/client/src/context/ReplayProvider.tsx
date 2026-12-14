@@ -21,7 +21,7 @@ import {
   type ClientGameState,
   type LegalAction,
 } from "../rust";
-import { isActionToken, isCooperativeProposal } from "../rust/decodeServerMessage";
+import { isActionToken, isClientOffers, isCooperativeProposal } from "../rust/decodeServerMessage";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
 // ---------------------------------------------------------------------------
@@ -375,8 +375,9 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     if (entry.message_type !== "state_update" || !entry.payload?.state) {
       continue;
     }
-    const { players, pendingCooperativeAssault } = entry.payload.state as {
+    const { players, offers, pendingCooperativeAssault } = entry.payload.state as {
       players?: unknown;
+      offers?: unknown;
       pendingCooperativeAssault?: unknown;
     };
     if (!Array.isArray(players) || !players.every(isValidReplayPlayer)) {
@@ -385,6 +386,14 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
         code: REPLAY_ERROR_INVALID_STRUCTURE,
         message:
           "Invalid artifact format: state_update entry must include a valid 'players' array.",
+      };
+    }
+    if (!isClientOffers(offers)) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update entry must include valid 'offers' (including 'offers.monasteryAdvancedActions').",
       };
     }
     if (
