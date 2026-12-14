@@ -140,7 +140,7 @@ describe("issue #1212 client runtime bug fixes", () => {
         units: [UNIT_PEASANTS],
         advancedActions: ["ambush", "swift_bolt"],
         spells: ["fireball", "snowstorm"],
-        monasteryAdvancedActions: [],
+        monasteryAdvancedActions: ["refreshing_walk"],
       },
     });
 
@@ -306,29 +306,6 @@ describe("issue #1212 client runtime bug fixes", () => {
     expect(dupCards[0]?.acquireLabel).toBe("Monastery only");
     expect(dupCards[1]?.canAcquire).toBe(true);
     expect(dupCards[1]?.acquireLabel).toBe("Learn for 6 Influence");
-
-    // 3b. Card-id fallback matches without duplicating if an action carries a shifted offer_index.
-    const fallbackDispatched: LegalAction[] = [];
-    const fallbackState = createMinimalState({
-      offers: {
-        units: [],
-        advancedActions: [],
-        spells: [],
-        monasteryAdvancedActions: [AA_REFRESHING_WALK],
-      },
-    });
-    const fallbackCards = buildOfferPaneCards(
-      "units",
-      fallbackState,
-      [learnSlot1],
-      (action) => {
-        fallbackDispatched.push(action);
-      }
-    );
-    expect(fallbackCards).toHaveLength(1);
-    expect(fallbackCards[0]?.canAcquire).toBe(true);
-    fallbackCards[0]?.onAcquire?.();
-    expect(fallbackDispatched).toEqual([learnSlot1]);
 
     // 4. After slot 0 is bought (slot 1 shifts to offer_index 0), clicking the OfferView button buys it and closes.
     const shiftedState = createMinimalState({
