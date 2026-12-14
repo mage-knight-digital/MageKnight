@@ -17,14 +17,15 @@ Python SDK for Mage Knight RL training and game simulation, powered by a native 
 cd packages/python-sdk
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install -e ".[rl]"
+python3 -m pip install -e ".[dev,rl]"
 ```
 
-The native Rust engine must be built separately:
+The `dev` extra installs `maturin` for building the native Rust engine (`mk_python`):
 
 ```bash
-cd packages/engine-rs
+cd ../engine-rs
 maturin develop --release
+cd ../python-sdk
 ```
 
 ## Quick Start
@@ -47,7 +48,7 @@ mage-knight-run-native --start-seed 1 --count 100
 from mage_knight_sdk import run_native_game, RunResult
 
 result: RunResult = run_native_game(seed=42, hero="arythea", max_steps=5000)
-print(f"Outcome: {result.outcome}, Steps: {result.steps}, Fame: {result.fame}")
+print(f"Outcome: {result.outcome}, Steps: {result.steps}, Game ID: {result.game_id}")
 ```
 
 ## RL Training

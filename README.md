@@ -99,15 +99,16 @@ bun run build && bun run lint
 ### Build the Native Python Extension & Train an Agent
 
 ```bash
-# 1. Create virtualenv and install RL dependencies (PyTorch + TensorBoard)
+# 1. Create virtualenv and install SDK, maturin (dev), RL, and viewer dependencies
 cd packages/python-sdk
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[rl,viewer]"
+python3 -m pip install -e ".[dev,rl,viewer]"
 
 # 2. Compile the Rust engine into the Python environment via maturin / PyO3
 cd ../engine-rs
 maturin develop --release
+cd ../python-sdk
 
 # 3. Train a PPO agent or run native simulations
 mage-knight-run-native --seed 42 --hero arythea
@@ -120,7 +121,7 @@ mage-knight-train-rl --ppo --episodes 1000 --batch-episodes 16
 from mage_knight_sdk import run_native_game
 
 result = run_native_game(seed=42, hero="arythea", max_steps=5000)
-print(f"Outcome: {result.outcome} | Steps: {result.steps} | Fame: {result.fame}")
+print(f"Outcome: {result.outcome} | Steps: {result.steps} | Game ID: {result.game_id}")
 ```
 
 See [packages/python-sdk/README.md](packages/python-sdk/README.md) for full details on vectorized environments, reward shaping, checkpoint evaluation leaderboards, TensorBoard metrics (`bun run tensorboard`), and the interactive game viewer (`bun run viewer`).

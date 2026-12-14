@@ -12,13 +12,14 @@ The python-sdk provides RL training infrastructure and game simulation tools for
 cd packages/python-sdk
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install -e ".[rl,viewer]"
+python3 -m pip install -e ".[dev,rl,viewer]"
 ```
 
-The native Rust engine must be built first:
+The native Rust engine must be built with `maturin` (included in the `dev` extra):
 ```bash
-cd packages/engine-rs
+cd ../engine-rs
 maturin develop --release
+cd ../python-sdk
 ```
 
 ### Common Commands
@@ -99,7 +100,7 @@ mage-knight-run-native --start-seed 1 --count 100
 The top-level `mage_knight_sdk` package exports:
 - `run_native_game(seed, hero, max_steps)` — run a single game with random policy
 - `run_native_sweep(seeds, hero, max_steps)` — run multiple games
-- `RunResult` — outcome, steps, fame, reason
+- `RunResult` — `run_index`, `seed`, `outcome`, `steps`, `game_id`, `reason`, `timeout_debug`, `failure_artifact_path`
 - `RunSummary` — aggregated statistics
 
 ### Training Directory Layout
@@ -170,7 +171,7 @@ Flask web app for inspecting simulation artifacts. Optional dependency (`pip ins
 
 ### Rust Engine Must Be Built
 - RL training and native game running require the Rust engine via PyO3
-- Build with: `cd packages/engine-rs && maturin develop --release`
+- Build from `packages/python-sdk/` (with `.venv` active and `dev` extra installed): `cd ../engine-rs && maturin develop --release && cd ../python-sdk`
 - If you see `ModuleNotFoundError: mk_python`, rebuild the Rust engine
 
 ### Feature Encoding

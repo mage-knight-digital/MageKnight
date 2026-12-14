@@ -1,6 +1,9 @@
 """Tests for the native Rust engine runner."""
 from __future__ import annotations
 
+import contextlib
+import io
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -265,6 +268,33 @@ class TestNativeRunner(unittest.TestCase):
             [],
             f"Expected no Undo actions when allow_undo=False, found {len(undo_actions)}",
         )
+
+    def test_readme_programmatic_examples_execute_verbatim(self) -> None:
+        examples = (
+            (REPO_ROOT / "README.md", "### Programmatic Python API"),
+            (REPO_ROOT / "packages/python-sdk/README.md", "### Programmatic usage"),
+        )
+        for readme_path, heading in examples:
+            with self.subTest(readme=str(readme_path.relative_to(REPO_ROOT))):
+                text = readme_path.read_text(encoding="utf-8")
+                match = re.search(
+                    rf"{re.escape(heading)}\s+```python\n(.*?)\n```",
+                    text,
+                    flags=re.DOTALL,
+                )
+                self.assertIsNotNone(
+                    match,
+                    f"Missing python snippet after {heading!r} in {readme_path}",
+                )
+                assert match is not None
+                code = match.group(1)
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    exec(compile(code, str(readme_path), "exec"), {})
+                output = stdout.getvalue().strip()
+                self.assertIn(f"Outcome: {OUTCOME_ENDED}", output)
+                self.assertRegex(output, r"Steps: [1-9]\d*")
+                self.assertIn("Game ID: native-42", output)
 
 
 if __name__ == "__main__":
