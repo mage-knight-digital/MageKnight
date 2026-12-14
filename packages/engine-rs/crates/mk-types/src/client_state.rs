@@ -483,6 +483,8 @@ pub struct ClientOffers {
     pub units: Vec<UnitId>,
     pub advanced_actions: Vec<CardId>,
     pub spells: Vec<CardId>,
+    /// Advanced Actions placed in the Units offer by revealed unburned Monasteries.
+    pub monastery_advanced_actions: Vec<CardId>,
 }
 
 /// Deck counts (contents never revealed).

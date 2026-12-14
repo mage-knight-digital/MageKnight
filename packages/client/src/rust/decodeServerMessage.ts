@@ -33,6 +33,20 @@ function isId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
+function isIdArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isId);
+}
+
+export function isClientOffers(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isIdArray(value["units"]) &&
+    isIdArray(value["advancedActions"]) &&
+    isIdArray(value["spells"]) &&
+    isIdArray(value["monasteryAdvancedActions"])
+  );
+}
+
 function isCounter(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -135,7 +149,7 @@ function isSnapshot(value: unknown): boolean {
     players.every((player: unknown) => isRecord(player) && isId(player["id"])) &&
     isRecord(map) && isRecord(map["hexes"]) && Array.isArray(map["tiles"]) &&
     isRecord(source) && Array.isArray(source["dice"]) &&
-    isRecord(offers) &&
+    isClientOffers(offers) &&
     isRecord(deckCounts) &&
     (combat === null || isRecord(combat)) &&
     (dayNightSequence === undefined || isDayNightSequence(dayNightSequence)) &&

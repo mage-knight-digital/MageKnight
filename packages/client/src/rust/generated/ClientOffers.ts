@@ -5,4 +5,8 @@ import type { UnitId } from "./UnitId";
 /**
  * Offers visible to all players.
  */
-export type ClientOffers = { units: Array<UnitId>, advancedActions: Array<CardId>, spells: Array<CardId>, };
+export type ClientOffers = { units: Array<UnitId>, advancedActions: Array<CardId>, spells: Array<CardId>, 
+/**
+ * Advanced Actions placed in the Units offer by revealed unburned Monasteries.
+ */
+monasteryAdvancedActions: Array<CardId>, };
