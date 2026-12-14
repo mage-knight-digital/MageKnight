@@ -64,7 +64,7 @@ Show a table of results:
 
 Tell the user:
 - Artifacts are in `packages/python-sdk/sim-artifacts/<run-name>/`
-- To view: start UI with `bun run dev:rust`, open replay viewer, and select from the dropdown (or drag & drop any JSON file)
+- To view: start UI with `bun run dev`, open replay viewer, and select from the dropdown (or drag & drop any JSON file)
 
 ## Notes
 
