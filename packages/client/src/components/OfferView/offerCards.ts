@@ -31,6 +31,7 @@ export interface OfferCardData {
 }
 
 const TAKE_REWARD = "Take this one";
+const MONASTERY_ONLY_LABEL = "Monastery only";
 const SPELL_COST = 7;
 const MONASTERY_AA_COST = 6;
 const CITY_AA_COST = 6;
@@ -83,14 +84,61 @@ export function buildOfferPaneCards(
     });
 
     // Monastery AAs sit in the unit offer per game rules.
-    // Surface purchasable LearnAdvancedAction entries from legalActions.
-    const monasteryCards: OfferCardData[] = siteInfo.learnAAActions.map((learnOpt) => ({
-      id: learnOpt.cardId,
+    // Reserve exact (offerIndex, cardId) matches first so a fallback match cannot steal
+    // another slot's exact action, then match remaining slots by cardId, and append any
+    // unmatched learnAAActions defensively.
+    const makeLearnableMonasteryCard = (cardId: string, action: LegalAction): OfferCardData => ({
+      id: cardId,
       canAcquire: true,
       acquireLabel: `Learn for ${MONASTERY_AA_COST} Influence`,
-      onAcquire: () => sendAction(learnOpt.action),
+      onAcquire: () => sendAction(action),
       isAction: true,
-    }));
+    });
+
+    const matchedActionIndices = new Set<number>();
+    const matchedBySlot = new Map<number, (typeof siteInfo.learnAAActions)[number]>();
+
+    state.offers.monasteryAdvancedActions.forEach((aaId, offerIndex) => {
+      const exactIdx = siteInfo.learnAAActions.findIndex(
+        (a, i) => !matchedActionIndices.has(i) && a.offerIndex === offerIndex && a.cardId === aaId
+      );
+      if (exactIdx !== -1) {
+        matchedActionIndices.add(exactIdx);
+        matchedBySlot.set(offerIndex, siteInfo.learnAAActions[exactIdx]!);
+      }
+    });
+
+    const monasteryCards: OfferCardData[] = state.offers.monasteryAdvancedActions.map(
+      (aaId, offerIndex) => {
+        let learnOpt = matchedBySlot.get(offerIndex);
+        if (!learnOpt) {
+          const fallbackIdx = siteInfo.learnAAActions.findIndex(
+            (a, i) => !matchedActionIndices.has(i) && a.cardId === aaId
+          );
+          if (fallbackIdx !== -1) {
+            matchedActionIndices.add(fallbackIdx);
+            learnOpt = siteInfo.learnAAActions[fallbackIdx];
+          }
+        }
+
+        if (learnOpt) {
+          return makeLearnableMonasteryCard(aaId, learnOpt.action);
+        }
+
+        return {
+          id: aaId,
+          canAcquire: false,
+          acquireLabel: MONASTERY_ONLY_LABEL,
+          isAction: true,
+        };
+      }
+    );
+
+    siteInfo.learnAAActions.forEach((learnOpt, idx) => {
+      if (!matchedActionIndices.has(idx)) {
+        monasteryCards.push(makeLearnableMonasteryCard(learnOpt.cardId, learnOpt.action));
+      }
+    });
 
     return [...unitCards, ...monasteryCards];
   }

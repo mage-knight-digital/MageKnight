@@ -623,6 +623,15 @@ mod tests {
                 && !client_pending.contains("phase?: string | null"),
             "ClientPendingInfo skipped Option fields must be optional without null:\n{client_pending}"
         );
+        let client_offers = files
+            .get("ClientOffers.ts")
+            .expect("ClientOffers.ts must be exported");
+        assert!(
+            client_offers.contains("monasteryAdvancedActions: Array<CardId>,")
+                && !client_offers.contains("monasteryAdvancedActions?:")
+                && !client_offers.contains("monasteryAdvancedActions: Array<CardId> | null"),
+            "ClientOffers.monasteryAdvancedActions must be a required non-null Array<CardId>:\n{client_offers}"
+        );
         let game_event = &files["GameEvent.ts"];
         for field in [
             "effect_description?: string,",

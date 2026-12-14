@@ -475,7 +475,7 @@ pub struct ClientEnemyAttack {
 // Offers & decks
 // =============================================================================
 
-/// Offers visible to all players.
+/// Offers visible to all players, including Advanced Actions placed in the Units offer by monasteries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -483,6 +483,7 @@ pub struct ClientOffers {
     pub units: Vec<UnitId>,
     pub advanced_actions: Vec<CardId>,
     pub spells: Vec<CardId>,
+    pub monastery_advanced_actions: Vec<CardId>,
 }
 
 /// Deck counts (contents never revealed).

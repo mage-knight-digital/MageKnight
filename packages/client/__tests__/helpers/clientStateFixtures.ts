@@ -193,6 +193,7 @@ export function createMinimalState(
       units: [UNIT_PEASANTS],
       advancedActions: [DEFAULT_OFFER_AA],
       spells: [DEFAULT_OFFER_SPELL],
+      monasteryAdvancedActions: [],
     },
     deckCounts: {
       spells: 10,
@@ -229,6 +230,7 @@ export function createWireState(overrides: Partial<ClientGameState> = {}): Clien
       units: [],
       advancedActions: [],
       spells: [],
+      monasteryAdvancedActions: [],
     },
     deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
     ...overrides,

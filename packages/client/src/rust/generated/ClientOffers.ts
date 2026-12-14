@@ -3,6 +3,6 @@ import type { CardId } from "./CardId";
 import type { UnitId } from "./UnitId";
 
 /**
- * Offers visible to all players.
+ * Offers visible to all players, including Advanced Actions placed in the Units offer by monasteries.
  */
-export type ClientOffers = { units: Array<UnitId>, advancedActions: Array<CardId>, spells: Array<CardId>, };
+export type ClientOffers = { units: Array<UnitId>, advancedActions: Array<CardId>, spells: Array<CardId>, monasteryAdvancedActions: Array<CardId>, };

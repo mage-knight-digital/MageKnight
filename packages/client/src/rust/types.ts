@@ -40,6 +40,7 @@ export type {
   ClientHexState,
   ClientMapState,
   ClientMessage,
+  ClientOffers,
   ClientPendingInfo,
   ClientPlayer,
   ClientPlayerUnit,
