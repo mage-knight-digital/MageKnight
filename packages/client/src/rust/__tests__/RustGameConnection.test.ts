@@ -85,7 +85,11 @@ import {
   PROTOCOL_VERSION_QUERY_PARAM,
   WS_CLOSE_POLICY_VIOLATION,
 } from "../onlineRoomApi";
-import { createMinimalState } from "../../../__tests__/helpers/clientStateFixtures";
+import {
+  createMinimalState,
+  TEST_CARD_CRYSTAL_MASTERY,
+  TEST_CARD_REFRESHING_WALK,
+} from "../../../__tests__/helpers/clientStateFixtures";
 import {
   MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   PROTOCOL_VERSION,
@@ -359,12 +363,7 @@ test("generated wire types enforce drifted variants and optionality at compile t
       isTied: false,
       objectiveCompleted: true,
     };
-    export const validOffers: ClientOffers = {
-      units: ["peasants"],
-      advancedActions: ["ambush"],
-      spells: ["fireball"],
-      monasteryAdvancedActions: ["refreshing_walk"],
-    };
+    export const validOffers: ClientOffers = ${JSON.stringify(createMinimalState().offers)};
   `);
   expect(validDiagnostics).toEqual([]);
 
@@ -762,7 +761,7 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
           ...validState,
           offers: {
             ...validState.offers,
-            monasteryAdvancedActions: ["refreshing_walk", "crystal_mastery"],
+            monasteryAdvancedActions: [TEST_CARD_REFRESHING_WALK, TEST_CARD_CRYSTAL_MASTERY],
           },
         },
         legal_actions: [],
@@ -772,8 +771,8 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     );
     expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(4);
     expect(conn.options.onGameUpdate.mock.calls[3]?.[0].offers.monasteryAdvancedActions).toEqual([
-      "refreshing_walk",
-      "crystal_mastery",
+      TEST_CARD_REFRESHING_WALK,
+      TEST_CARD_CRYSTAL_MASTERY,
     ]);
 
     const legacyOffers = {

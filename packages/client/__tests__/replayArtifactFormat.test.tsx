@@ -8,6 +8,8 @@ import {
 import {
   createMinimalPlayer,
   createMinimalState,
+  TEST_CARD_CRYSTAL_MASTERY,
+  TEST_CARD_REFRESHING_WALK,
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
@@ -683,7 +685,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
 
     const populated = wrapOffers({
       ...baseState.offers,
-      monasteryAdvancedActions: ["refreshing_walk", "crystal_mastery"],
+      monasteryAdvancedActions: [TEST_CARD_REFRESHING_WALK, TEST_CARD_CRYSTAL_MASTERY],
     });
     expect(populated.ok).toBe(true);
 

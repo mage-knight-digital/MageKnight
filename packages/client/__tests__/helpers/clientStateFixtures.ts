@@ -35,6 +35,8 @@ const DEFAULT_OFFER_AA: CardId = "ambush";
 const DEFAULT_OFFER_SPELL: CardId = "fireball";
 const DEFAULT_CITY_TILE_ID: TileId = "core_6_blue_city";
 
+export const TEST_CARD_REFRESHING_WALK: CardId = "refreshing_walk";
+export const TEST_CARD_CRYSTAL_MASTERY: CardId = "crystal_mastery";
 export const TEST_PLAYER_0 = "player_0";
 export const TEST_PLAYER_1 = "player_1";
 export const TEST_PLAYER_2 = "player_2";

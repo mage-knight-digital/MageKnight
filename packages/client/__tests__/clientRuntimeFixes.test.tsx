@@ -16,7 +16,7 @@ import {
   UnitAbilityMenu,
   buildUnitAbilityItems,
 } from "../src/components/Hand/UnitAbilityMenu";
-import { OfferView } from "../src/components/OfferView";
+import { OFFER_PANE_UNITS, OfferView } from "../src/components/OfferView";
 import { buildOfferPaneCards } from "../src/components/OfferView/offerCards";
 import {
   NOTIFICATION_DARKNESS_FALLEN,
@@ -40,6 +40,8 @@ import {
   createMinimalPlayer,
   createMinimalState,
   createMockGameContext,
+  TEST_CARD_CRYSTAL_MASTERY,
+  TEST_CARD_REFRESHING_WALK,
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
@@ -218,28 +220,25 @@ describe("issue #1212 client runtime bug fixes", () => {
   });
 
   it("renders Monastery Advanced Actions in OfferView for scouting and pairs LearnAdvancedAction by offerIndex without duplicates", () => {
-    const AA_AMBUSH = "ambush";
-    const AA_REFRESHING_WALK = "refreshing_walk";
-
     // 1. Scouting away from a Monastery: cards appear in Units pane as non-clickable cards with "Monastery only".
     const scoutState = createMinimalState({
       offers: {
         units: [UNIT_PEASANTS],
-        advancedActions: ["swift_bolt"],
-        spells: ["fireball"],
-        monasteryAdvancedActions: [AA_AMBUSH, AA_REFRESHING_WALK],
+        advancedActions: [],
+        spells: [],
+        monasteryAdvancedActions: [TEST_CARD_CRYSTAL_MASTERY, TEST_CARD_REFRESHING_WALK],
       },
     });
-    const scoutCards = buildOfferPaneCards("units", scoutState, [], () => {});
+    const scoutCards = buildOfferPaneCards(OFFER_PANE_UNITS, scoutState, [], () => {});
     expect(scoutCards).toHaveLength(3);
     expect(scoutCards[1]).toEqual({
-      id: AA_AMBUSH,
+      id: TEST_CARD_CRYSTAL_MASTERY,
       canAcquire: false,
       acquireLabel: "Monastery only",
       isAction: true,
     });
     expect(scoutCards[2]).toEqual({
-      id: AA_REFRESHING_WALK,
+      id: TEST_CARD_REFRESHING_WALK,
       canAcquire: false,
       acquireLabel: "Monastery only",
       isAction: true,
@@ -248,7 +247,7 @@ describe("issue #1212 client runtime bug fixes", () => {
     const scoutDom = mountInDom(
       <OverlayProvider>
         <GameContext.Provider value={createMockGameContext(scoutState, [])}>
-          <OfferView isVisible onClose={() => {}} initialTab="units" />
+          <OfferView isVisible onClose={() => {}} initialTab={OFFER_PANE_UNITS} />
         </GameContext.Provider>
       </OverlayProvider>
     );
@@ -270,18 +269,18 @@ describe("issue #1212 client runtime bug fixes", () => {
 
     // 2. Multiple revealed Monasteries where only slot 1 is purchasable: no duplicates and exact index pairing.
     const learnSlot1: LegalAction = {
-      LearnAdvancedAction: { card_id: AA_REFRESHING_WALK, offer_index: 1 },
+      LearnAdvancedAction: { card_id: TEST_CARD_REFRESHING_WALK, offer_index: 1 },
     };
     const dispatched: LegalAction[] = [];
-    const mixedCards = buildOfferPaneCards("units", scoutState, [learnSlot1], (action) =>
+    const mixedCards = buildOfferPaneCards(OFFER_PANE_UNITS, scoutState, [learnSlot1], (action) =>
       dispatched.push(action)
     );
     expect(mixedCards).toHaveLength(3);
-    expect(mixedCards[1]?.id).toBe(AA_AMBUSH);
+    expect(mixedCards[1]?.id).toBe(TEST_CARD_CRYSTAL_MASTERY);
     expect(mixedCards[1]?.canAcquire).toBe(false);
     expect(mixedCards[1]?.acquireLabel).toBe("Monastery only");
     expect(mixedCards[1]?.onAcquire).toBeUndefined();
-    expect(mixedCards[2]?.id).toBe(AA_REFRESHING_WALK);
+    expect(mixedCards[2]?.id).toBe(TEST_CARD_REFRESHING_WALK);
     expect(mixedCards[2]?.canAcquire).toBe(true);
     expect(mixedCards[2]?.acquireLabel).toBe("Learn for 6 Influence");
     expect(mixedCards[2]?.isAction).toBe(true);
@@ -294,13 +293,13 @@ describe("issue #1212 client runtime bug fixes", () => {
         units: [],
         advancedActions: [],
         spells: [],
-        monasteryAdvancedActions: [AA_AMBUSH, AA_AMBUSH],
+        monasteryAdvancedActions: [TEST_CARD_CRYSTAL_MASTERY, TEST_CARD_CRYSTAL_MASTERY],
       },
     });
     const learnDupSlot1: LegalAction = {
-      LearnAdvancedAction: { card_id: AA_AMBUSH, offer_index: 1 },
+      LearnAdvancedAction: { card_id: TEST_CARD_CRYSTAL_MASTERY, offer_index: 1 },
     };
-    const dupCards = buildOfferPaneCards("units", duplicateState, [learnDupSlot1], () => {});
+    const dupCards = buildOfferPaneCards(OFFER_PANE_UNITS, duplicateState, [learnDupSlot1], () => {});
     expect(dupCards).toHaveLength(2);
     expect(dupCards[0]?.canAcquire).toBe(false);
     expect(dupCards[0]?.acquireLabel).toBe("Monastery only");
@@ -313,11 +312,11 @@ describe("issue #1212 client runtime bug fixes", () => {
         units: [],
         advancedActions: [],
         spells: [],
-        monasteryAdvancedActions: [AA_REFRESHING_WALK],
+        monasteryAdvancedActions: [TEST_CARD_REFRESHING_WALK],
       },
     });
     const learnShifted: LegalAction = {
-      LearnAdvancedAction: { card_id: AA_REFRESHING_WALK, offer_index: 0 },
+      LearnAdvancedAction: { card_id: TEST_CARD_REFRESHING_WALK, offer_index: 0 },
     };
     const buyDispatched: LegalAction[] = [];
     let closedCount = 0;
@@ -328,7 +327,7 @@ describe("issue #1212 client runtime bug fixes", () => {
             buyDispatched.push(action);
           })}
         >
-          <OfferView isVisible onClose={() => { closedCount += 1; }} initialTab="units" />
+          <OfferView isVisible onClose={() => { closedCount += 1; }} initialTab={OFFER_PANE_UNITS} />
         </GameContext.Provider>
       </OverlayProvider>
     );
