@@ -131,7 +131,7 @@ describe("issue #1212 client runtime bug fixes", () => {
       BuySpell: { card_id: "fireball", offer_index: 0, mana_color: "red" },
     };
     const learnAaAction: LegalAction = {
-      LearnAdvancedAction: { card_id: "refreshing_walk", offer_index: 0 },
+      LearnAdvancedAction: { card_id: TEST_CARD_REFRESHING_WALK, offer_index: 0 },
     };
     const selectAaRewardAction: LegalAction = {
       SelectReward: { card_id: "ambush", reward_index: 0, unit_id: null },
@@ -142,7 +142,7 @@ describe("issue #1212 client runtime bug fixes", () => {
         units: [UNIT_PEASANTS],
         advancedActions: ["ambush", "swift_bolt"],
         spells: ["fireball", "snowstorm"],
-        monasteryAdvancedActions: [],
+        monasteryAdvancedActions: [TEST_CARD_REFRESHING_WALK],
       },
     });
 
@@ -154,7 +154,7 @@ describe("issue #1212 client runtime bug fixes", () => {
 
     const unitPaneCards = buildOfferPaneCards("units", state, legalActions, sendAction);
     expect(unitPaneCards[0]?.canAcquire).toBe(false);
-    const monasteryCard = unitPaneCards.find((c) => c.id === "refreshing_walk");
+    const monasteryCard = unitPaneCards.find((c) => c.id === TEST_CARD_REFRESHING_WALK);
     expect(monasteryCard?.canAcquire).toBe(true);
     monasteryCard?.onAcquire?.();
 
@@ -343,6 +343,26 @@ describe("issue #1212 client runtime bug fixes", () => {
     } finally {
       buyDom.unmount();
     }
+  });
+
+  it("only enables monastery purchases with an exact offer slot and card ID match", () => {
+    const baseState = createMinimalState();
+    const state = createMinimalState({
+      offers: { ...baseState.offers, units: [], monasteryAdvancedActions: [TEST_CARD_REFRESHING_WALK] },
+    });
+    const mismatchedActions: LegalAction[] = [
+      { LearnAdvancedAction: { card_id: TEST_CARD_REFRESHING_WALK, offer_index: 1 } },
+      { LearnAdvancedAction: { card_id: TEST_CARD_CRYSTAL_MASTERY, offer_index: 0 } },
+    ];
+
+    const cards = buildOfferPaneCards(OFFER_PANE_UNITS, state, mismatchedActions, () => {});
+
+    expect(cards).toEqual([{
+      id: TEST_CARD_REFRESHING_WALK,
+      canAcquire: false,
+      acquireLabel: "Monastery only",
+      isAction: true,
+    }]);
   });
 
   it("derives turn transition notifications from Rust turnStarted, turnEnded, and roundEnded events", () => {
