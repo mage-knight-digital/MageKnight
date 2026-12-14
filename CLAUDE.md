@@ -65,7 +65,7 @@ PRs auto-close issues when merged via `Closes #XX` in PR body.
 ```bash
 cd packages/engine-rs
 cargo check              # Verify compilation
-cargo test               # Run all tests (~2300 tests)
+cargo test               # Run all tests
 cargo clippy             # Lint
 cargo test -p mk-engine  # Test specific crate
 ```
@@ -73,7 +73,7 @@ cargo test -p mk-engine  # Test specific crate
 ### Client + Server
 
 ```bash
-bun run dev:rust         # Rust WebSocket server + React client
+bun run dev              # Rust WebSocket server + React client
 bun run cli              # CLI game runner (release mode)
 ```
 
@@ -350,29 +350,27 @@ When in doubt, fix the code to satisfy the linter rather than silencing the warn
 
 | What | Where |
 |------|-------|
-| Core types (IDs, enums, state) | `engine-rs/crates/mk-types/src/` |
-| Card definitions (basic + AA) | `engine-rs/crates/mk-data/src/cards/` |
-| Artifact card definitions | `engine-rs/crates/mk-data/src/artifacts.rs` |
-| Spell definitions | `engine-rs/crates/mk-data/src/spells.rs` |
-| Skill definitions | `engine-rs/crates/mk-data/src/skills/` |
-| Enemy definitions | `engine-rs/crates/mk-data/src/enemies.rs` |
-| Faction token definitions & piles | `engine-rs/crates/mk-data/src/faction_tokens.rs` |
-| Unit definitions | `engine-rs/crates/mk-data/src/units.rs` |
-| Site properties | `engine-rs/crates/mk-data/src/site_properties.rs` |
-| Tile layouts | `engine-rs/crates/mk-data/src/tiles.rs` |
-| Ruins tokens | `engine-rs/crates/mk-data/src/ruins_tokens.rs` |
-| Effect queue / resolvers | `engine-rs/crates/mk-engine/src/effect_queue/` |
-| Action pipeline | `engine-rs/crates/mk-engine/src/action_pipeline/` |
-| Combat logic | `engine-rs/crates/mk-engine/src/combat/` |
-| Movement | `engine-rs/crates/mk-engine/src/movement.rs` |
-| Valid actions / legal actions | `engine-rs/crates/mk-engine/src/legal_actions/` |
-| Card playability | `engine-rs/crates/mk-engine/src/legal_actions/card_playability.rs` |
-| End turn / round | `engine-rs/crates/mk-engine/src/end_turn.rs` |
-| Mana operations | `engine-rs/crates/mk-engine/src/mana.rs` |
-| Undo system | `engine-rs/crates/mk-engine/src/undo.rs` |
-| RL feature encoding | `engine-rs/crates/mk-features/src/` |
-| CLI game runner | `engine-rs/tools/mk-cli/` |
-| WebSocket server | `engine-rs/tools/mk-server/` |
+| Core types (IDs, enums, state) | `packages/engine-rs/crates/mk-types/src/` |
+| Card definitions (basic, AA, artifacts, spells) | `packages/engine-rs/crates/mk-data/src/cards.rs` |
+| Skill definitions | `packages/engine-rs/crates/mk-data/src/skills.rs` |
+| Enemy definitions | `packages/engine-rs/crates/mk-data/src/enemies.rs` |
+| Faction token definitions & piles | `packages/engine-rs/crates/mk-data/src/faction_tokens.rs` |
+| Unit definitions | `packages/engine-rs/crates/mk-data/src/units.rs` |
+| Site properties | `packages/engine-rs/crates/mk-data/src/sites.rs` |
+| Tile layouts | `packages/engine-rs/crates/mk-data/src/tiles.rs` |
+| Ruins tokens | `packages/engine-rs/crates/mk-data/src/ruins_tokens.rs` |
+| Effect queue / resolvers | `packages/engine-rs/crates/mk-engine/src/effect_queue/` |
+| Action pipeline | `packages/engine-rs/crates/mk-engine/src/action_pipeline/` |
+| Combat logic | `packages/engine-rs/crates/mk-engine/src/combat.rs`, `packages/engine-rs/crates/mk-engine/src/combat_resolution.rs` |
+| Movement | `packages/engine-rs/crates/mk-engine/src/movement.rs` |
+| Valid actions / legal actions | `packages/engine-rs/crates/mk-engine/src/legal_actions/` |
+| Card playability | `packages/engine-rs/crates/mk-engine/src/legal_actions/cards.rs` |
+| End turn / round | `packages/engine-rs/crates/mk-engine/src/end_turn.rs` |
+| Mana operations | `packages/engine-rs/crates/mk-engine/src/mana.rs` |
+| Undo system | `packages/engine-rs/crates/mk-engine/src/undo.rs` |
+| RL feature encoding | `packages/engine-rs/crates/mk-features/src/` |
+| CLI game runner | `packages/engine-rs/tools/mk-cli/` |
+| WebSocket server | `packages/engine-rs/tools/mk-server/` |
 | Claude Code skills | `.claude/skills/` |
 
 

@@ -28,8 +28,8 @@ Check adherence to CLAUDE.md and codebase conventions:
 - Branded ID types used correctly (CardId, UnitId, etc.)
 - Import patterns match existing code
 - Naming conventions followed
-- Effect types properly discriminated
-- Commands have execute/undo with reversibility flag
+- Action enumeration (`legal_actions/`) stays in parity with execution (`action_pipeline/`)
+- Undo policy (`action_pipeline/undo_policy.rs`) classifies reversible vs checkpoint actions accurately
 
 Read CLAUDE.md first to understand project-specific rules.
 
@@ -115,8 +115,7 @@ REVIEW_RESULTS:
 ## MageKnight-Specific Checks
 
 When reviewing this codebase, also verify:
-- Effect types are properly added to discriminated unions
-- New validation codes added to validationCodes.ts
-- Commands set isReversible correctly
-- RNG changes thread through RngState
-- No direct imports from core in client (use shared types)
+- New `CardEffect` / `LegalAction` / `ModifierEffect` variants are wired through both enumeration and execution
+- `UndoStack` classification (`action_pipeline/undo_policy.rs`) marks RNG/reveal/conquest transitions as irreversible checkpoints
+- RNG changes thread through `RngState` and maps use deterministic `BTreeMap` iteration
+- Wire-type changes regenerate `packages/client/src/rust/generated/` via `bun run generate:rust-types`
