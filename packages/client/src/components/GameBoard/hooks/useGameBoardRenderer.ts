@@ -348,15 +348,26 @@ export function useGameBoardRenderer({
           );
         }
         if (ruinsTargets.length > 0) {
-          animateRuinsFlips(
-            targetLayers,
-            ruinsTargets,
-            targetAnimManager,
-            targetParticleManager,
-            0,
-            handleGroupComplete,
-            isSessionEnded
-          );
+          const latestHexes = latestMapRef.current?.hexes;
+          const liveRuinsTargets = latestHexes
+            ? ruinsTargets.filter((target) => {
+                const token = latestHexes[hexKey(target.hexCoord)]?.ruinsToken;
+                return Boolean(token?.isRevealed && token.tokenId === target.tokenId);
+              })
+            : ruinsTargets;
+          if (liveRuinsTargets.length === 0) {
+            handleGroupComplete();
+          } else {
+            animateRuinsFlips(
+              targetLayers,
+              liveRuinsTargets,
+              targetAnimManager,
+              targetParticleManager,
+              0,
+              handleGroupComplete,
+              isSessionEnded
+            );
+          }
         }
       }, delayMs);
     };
@@ -843,7 +854,7 @@ export function useGameBoardRenderer({
                     let heroesEmerged = 0;
 
                     scheduleTimer(() => {
-                      if (isCancelledOrReset()) return;
+                      if (isSessionEnded()) return;
                       particleManager.createPortal(layers.particles, targetPixel, {
                         heroId: activeHeroId ?? undefined,
                         onHeroEmerge: () => {

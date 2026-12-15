@@ -45,7 +45,9 @@ export async function renderEnemies(
   isDropCancelled?: () => boolean
 ): Promise<void> {
   if (isCancelled?.()) return;
-  layers.enemies.removeChildren();
+  for (const child of layers.enemies.removeChildren()) {
+    child.destroy({ children: true });
+  }
 
   const shouldAnimateIntro = Boolean(playIntro && animManager && particleManager);
   const enemyData: EnemyAnimData[] = [];
