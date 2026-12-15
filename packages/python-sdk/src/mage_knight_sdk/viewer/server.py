@@ -103,13 +103,31 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
         states_index_path = json_path.with_suffix(json_path.suffix + ".states.ndjson.idx")
         rebuild_states = request.args.get("rebuild_states", "").lower() in ("1", "true", "yes")
 
-        def _resolve_effective_json() -> Path:
+        def _ensure_replay_artifact() -> Path | None:
+            cache_artifact = root / VIEWER_CACHE_DIR / artifact_key
+            if cache_artifact.is_file() and not is_valid_converted_artifact(cache_artifact):
+                cache_artifact.unlink(missing_ok=True)
+            if not cache_artifact.is_file():
+                if not convert_replay_to_artifact(json_path, cache_artifact):
+                    return None
+            effective_json[artifact_key] = cache_artifact
+            return cache_artifact
+
+        def _resolve_effective_json() -> Path | None:
             """Return the artifact path to use for state building (may differ from json_path for replays)."""
-            return effective_json.get(artifact_key, json_path)
+            cached = effective_json.get(artifact_key)
+            if cached is not None and cached.is_file() and is_valid_converted_artifact(cached):
+                return cached
+            if detect_format(json_path) == "replay":
+                return _ensure_replay_artifact()
+            return json_path
 
         def do_build_states_only():
             try:
                 effective = _resolve_effective_json()
+                if effective is None:
+                    logging.warning("Could not resolve converted artifact for %s", artifact_key)
+                    return
                 total_for_states = count_entries(index_path)
                 build_states_ndjson(
                     effective, states_path, states_index_path,
@@ -144,18 +162,11 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                 fmt = detect_format(json_path)
 
                 if fmt == "replay":
-                    # Convert replay to full artifact first
-                    cache_dir = root / VIEWER_CACHE_DIR
-                    artifact_path = cache_dir / artifact_key
-                    if artifact_path.is_file() and not is_valid_converted_artifact(artifact_path):
-                        artifact_path.unlink(missing_ok=True)
-                    if not artifact_path.is_file():
-                        ok = convert_replay_to_artifact(json_path, artifact_path)
-                        if not ok:
-                            with build_lock:
-                                build_status[artifact_key] = "error"
-                            return
-                    effective_json[artifact_key] = artifact_path
+                    artifact_path = _ensure_replay_artifact()
+                    if artifact_path is None:
+                        with build_lock:
+                            build_status[artifact_key] = "error"
+                        return
                     # Build step index from artifact's messageLog
                     total = build_ndjson_from_message_log(artifact_path, ndjson_path, index_path)
                     # Build state index from the artifact

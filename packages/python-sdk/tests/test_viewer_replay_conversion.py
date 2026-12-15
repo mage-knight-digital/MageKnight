@@ -400,6 +400,56 @@ class TestViewerReplayConversion(unittest.TestCase):
                     {"status": "error"},
                 )
 
+    def test_rebuild_states_in_fresh_app_resolves_cached_replay_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "prefix.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0]}),
+                encoding="utf-8",
+            )
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-prefix",
+                exit_code=0,
+                artifact=_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1),
+            )
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app1 = create_app(root)
+                client1 = app1.test_client()
+                self.assertEqual(
+                    client1.post("/api/artifacts/prefix.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client1, "prefix.json"),
+                    {"status": "ready", "total": 1, "hasStates": True},
+                )
+
+            # Simulate a fresh app/server instance with empty in-memory maps rebuilding states.
+            app2 = create_app(root)
+            client2 = app2.test_client()
+            rebuild = client2.post("/api/artifacts/prefix.json/prepare?rebuild_states=true")
+            self.assertEqual(rebuild.status_code, 200)
+            self.assertEqual(rebuild.get_json()["hasStates"], False)
+
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                st = client2.get("/api/artifacts/prefix.json/status").get_json()
+                if st.get("hasStates"):
+                    break
+                time.sleep(0.02)
+            self.assertTrue(
+                client2.get("/api/artifacts/prefix.json/status").get_json()["hasStates"]
+            )
+            state_resp = client2.get("/api/artifacts/prefix.json/state?step=0")
+            self.assertEqual(state_resp.status_code, 200)
+            updates = state_resp.get_json()["updates"]
+            self.assertEqual(updates[0]["payload"]["state"]["gameEnded"], False)
+
 
 if __name__ == "__main__":
     unittest.main()
