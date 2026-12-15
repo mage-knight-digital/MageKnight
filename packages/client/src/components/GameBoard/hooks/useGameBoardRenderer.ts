@@ -38,6 +38,8 @@ import {
   renderStaticTileOutlines,
   renderEnemies,
   animateEnemyFlips,
+  renderRuinsTokens,
+  animateRuinsFlips,
   renderShieldTokens,
   renderHeroIntoContainer,
   getOrCreateHeroContainer,
@@ -45,6 +47,7 @@ import {
   renderBoardShape,
   type ExploreTarget,
   type EnemyFlipTarget,
+  type RuinsFlipTarget,
 } from "../pixi/rendering";
 import { preloadIntroAssets } from "../pixi/preloadIntroAssets";
 import {
@@ -133,6 +136,9 @@ export function useGameBoardRenderer({
   const revealedEnemyTokenIdsRef = useRef<Set<string>>(new Set());
   const pendingFlipTokenIdsRef = useRef<Set<string>>(new Set());
   const pendingFlipTargetsRef = useRef<EnemyFlipTarget[]>([]);
+  const revealedRuinsHexKeysRef = useRef<Map<string, string>>(new Map());
+  const pendingRuinsFlipHexKeysRef = useRef<Set<string>>(new Set());
+  const pendingRuinsFlipTargetsRef = useRef<RuinsFlipTarget[]>([]);
   const flipAnimationInProgressRef = useRef(false);
   const hasDeferredUpdateDuringFlipRef = useRef(false);
   const hasDeferredHeroUpdateDuringIntroRef = useRef(false);
@@ -234,6 +240,9 @@ export function useGameBoardRenderer({
     hasDeferredHeroUpdateDuringIntroRef.current = false;
     pendingFlipTokenIdsRef.current = new Set();
     pendingFlipTargetsRef.current = [];
+    revealedRuinsHexKeysRef.current = new Map();
+    pendingRuinsFlipHexKeysRef.current = new Set();
+    pendingRuinsFlipTargetsRef.current = [];
     if (!introPlayedRef.current) {
       prevTileCountRef.current = 0;
       knownTileIdsRef.current = new Set();
@@ -292,6 +301,65 @@ export function useGameBoardRenderer({
         }
       }
     }
+
+    const isSessionEnded = () => sessionIdRef.current !== sessionId || !layersRef.current;
+
+    const startPendingFlips = (
+      targetLayers: WorldLayers,
+      targetAnimManager: AnimationManager,
+      targetParticleManager: ParticleManager,
+      delayMs: number
+    ) => {
+      const enemyTargets = pendingFlipTargetsRef.current;
+      const ruinsTargets = pendingRuinsFlipTargetsRef.current;
+      const activeGroups =
+        (enemyTargets.length > 0 ? 1 : 0) + (ruinsTargets.length > 0 ? 1 : 0);
+      if (activeGroups === 0) return;
+
+      pendingFlipTargetsRef.current = [];
+      pendingRuinsFlipTargetsRef.current = [];
+      flipAnimationInProgressRef.current = true;
+
+      let remainingGroups = activeGroups;
+      const handleGroupComplete = () => {
+        if (sessionIdRef.current !== sessionId) return;
+        remainingGroups -= 1;
+        if (remainingGroups > 0) return;
+        pendingFlipTokenIdsRef.current = new Set();
+        pendingRuinsFlipHexKeysRef.current = new Set();
+        flipAnimationInProgressRef.current = false;
+        if (hasDeferredUpdateDuringFlipRef.current) {
+          hasDeferredUpdateDuringFlipRef.current = false;
+          setPostFlipUpdateCounter((c) => c + 1);
+        }
+      };
+
+      scheduleTimer(() => {
+        if (isSessionEnded()) return;
+        if (enemyTargets.length > 0) {
+          animateEnemyFlips(
+            targetLayers,
+            enemyTargets,
+            targetAnimManager,
+            targetParticleManager,
+            0,
+            handleGroupComplete,
+            isSessionEnded
+          );
+        }
+        if (ruinsTargets.length > 0) {
+          animateRuinsFlips(
+            targetLayers,
+            ruinsTargets,
+            targetAnimManager,
+            targetParticleManager,
+            0,
+            handleGroupComplete,
+            isSessionEnded
+          );
+        }
+      }, delayMs);
+    };
 
     if (isExploration && !isInCinematicRef.current) {
       const newTile = newTiles[0];
@@ -371,35 +439,8 @@ export function useGameBoardRenderer({
         ],
         onComplete: () => {
           if (sessionIdRef.current !== sessionId) return;
-          if (
-            pendingFlipTargetsRef.current.length > 0 &&
-            capturedLayers &&
-            capturedAnimManager &&
-            capturedParticleManager
-          ) {
-            const flipTargets = pendingFlipTargetsRef.current;
-            pendingFlipTargetsRef.current = [];
-            flipAnimationInProgressRef.current = true;
-
-            scheduleTimer(() => {
-              if (sessionIdRef.current !== sessionId || !layersRef.current) return;
-              animateEnemyFlips(
-                capturedLayers,
-                flipTargets,
-                capturedAnimManager,
-                capturedParticleManager,
-                0,
-                () => {
-                  if (sessionIdRef.current !== sessionId) return;
-                  pendingFlipTokenIdsRef.current = new Set();
-                  flipAnimationInProgressRef.current = false;
-                  if (hasDeferredUpdateDuringFlipRef.current) {
-                    hasDeferredUpdateDuringFlipRef.current = false;
-                    setPostFlipUpdateCounter((c) => c + 1);
-                  }
-                }
-              );
-            }, 200);
+          if (capturedLayers && capturedAnimManager && capturedParticleManager) {
+            startPendingFlips(capturedLayers, capturedAnimManager, capturedParticleManager, 200);
           }
         },
       };
@@ -444,6 +485,37 @@ export function useGameBoardRenderer({
             };
           })
           .filter((t): t is EnemyFlipTarget => t !== null);
+      }
+
+      const { currentRevealedRuins, ruinsCoordByHexKey } = collectRevealedRuins(
+        currentMap.hexes
+      );
+
+      const newlyRevealedRuins: RuinsFlipTarget[] = [];
+      for (const [key, tokenId] of currentRevealedRuins) {
+        if (revealedRuinsHexKeysRef.current.get(key) !== tokenId) {
+          const hexCoord = ruinsCoordByHexKey.get(key);
+          if (hexCoord) {
+            newlyRevealedRuins.push({ tokenId, hexCoord });
+          }
+        }
+      }
+
+      revealedRuinsHexKeysRef.current = currentRevealedRuins;
+
+      const shouldPlayRuinsReveal =
+        newlyRevealedRuins.length > 0 &&
+        !isExploration &&
+        !isInCinematicRef.current &&
+        !isFirstLoad &&
+        animManager &&
+        particleManager;
+
+      if (shouldPlayRuinsReveal) {
+        pendingRuinsFlipHexKeysRef.current = new Set(
+          newlyRevealedRuins.map((target) => hexKey(target.hexCoord))
+        );
+        pendingRuinsFlipTargetsRef.current = newlyRevealedRuins;
       }
     }
 
@@ -626,9 +698,14 @@ export function useGameBoardRenderer({
 
                   const ENEMY_DROP_DURATION = 250;
                   const ENEMY_BOUNCE_DURATION = 100;
+                  const ruinsCount = Object.values(currentMap.hexes).reduce(
+                    (count, hex) => count + (hex.ruinsToken ? 1 : 0),
+                    0
+                  );
+                  const maxTokenDropCount = Math.max(enemyCount, ruinsCount);
                   const estimatedEnemyDuration =
-                    enemyCount > 0
-                      ? (enemyCount - 1) * ENEMY_FLIP_STAGGER_MS +
+                    maxTokenDropCount > 0
+                      ? (maxTokenDropCount - 1) * ENEMY_FLIP_STAGGER_MS +
                         ENEMY_DROP_DURATION +
                         ENEMY_BOUNCE_DURATION +
                         200
@@ -645,6 +722,20 @@ export function useGameBoardRenderer({
                     () => {
                       emitAnimationEvent("enemies-complete");
                     },
+                    undefined,
+                    undefined,
+                    isCancelledOrReset
+                  );
+                  if (isCancelledOrReset()) return;
+
+                  await renderRuinsTokens(
+                    layers,
+                    currentMap.hexes,
+                    animManager,
+                    particleManager,
+                    true,
+                    tileAnimationTime,
+                    undefined,
                     undefined,
                     undefined,
                     isCancelledOrReset
@@ -831,10 +922,25 @@ export function useGameBoardRenderer({
                 );
                 if (isCancelledOrReset()) return;
 
+                await renderRuinsTokens(
+                  layers,
+                  currentMap.hexes,
+                  animManager,
+                  particleManager,
+                  true,
+                  100,
+                  undefined,
+                  pendingRuinsFlipHexKeysRef.current,
+                  hexKeysToReveal,
+                  isCancelledOrReset
+                );
+                if (isCancelledOrReset()) return;
+
                 if (prevMapSignaturesRef.current) {
                   prevMapSignaturesRef.current = {
                     ...prevMapSignaturesRef.current,
                     enemies: currentSignatures.enemies,
+                    ruins: currentSignatures.ruins,
                   };
                 }
               } else {
@@ -878,33 +984,30 @@ export function useGameBoardRenderer({
               isCancelledOrReset
             );
             if (isCancelledOrReset()) return;
+          }
 
-            if (pendingFlipTargetsRef.current.length > 0 && animManager && particleManager) {
-              const flipTargets = pendingFlipTargetsRef.current;
-              pendingFlipTargetsRef.current = [];
-              flipAnimationInProgressRef.current = true;
+          if (layerPlan.renderRuins) {
+            await renderRuinsTokens(
+              layers,
+              currentMap.hexes,
+              animManager,
+              particleManager,
+              false,
+              0,
+              undefined,
+              pendingRuinsFlipHexKeysRef.current,
+              undefined,
+              isCancelledOrReset
+            );
+            if (isCancelledOrReset()) return;
+          }
 
-              const FLIP_DELAY_AFTER_MOVE = HERO_MOVE_DURATION_MS + 100;
-              scheduleTimer(() => {
-                if (sessionIdRef.current !== sessionId || !layersRef.current) return;
-                animateEnemyFlips(
-                  layers,
-                  flipTargets,
-                  animManager,
-                  particleManager,
-                  0,
-                  () => {
-                    if (sessionIdRef.current !== sessionId) return;
-                    pendingFlipTokenIdsRef.current = new Set();
-                    flipAnimationInProgressRef.current = false;
-                    if (hasDeferredUpdateDuringFlipRef.current) {
-                      hasDeferredUpdateDuringFlipRef.current = false;
-                      setPostFlipUpdateCounter((c) => c + 1);
-                    }
-                  }
-                );
-              }, FLIP_DELAY_AFTER_MOVE);
-            }
+          if (
+            (layerPlan.renderEnemies || layerPlan.renderRuins) &&
+            animManager &&
+            particleManager
+          ) {
+            startPendingFlips(layers, animManager, particleManager, HERO_MOVE_DURATION_MS + 100);
           }
         }
 
@@ -1164,6 +1267,21 @@ function collectRevealedEnemies(hexes: Record<string, ClientHexState>) {
   }
 
   return { currentRevealedEnemyIds, enemyInfoByTokenId };
+}
+
+function collectRevealedRuins(hexes: Record<string, ClientHexState>) {
+  const currentRevealedRuins = new Map<string, string>();
+  const ruinsCoordByHexKey = new Map<string, HexCoord>();
+
+  for (const hex of Object.values(hexes)) {
+    if (hex.ruinsToken?.isRevealed && hex.ruinsToken.tokenId) {
+      const key = hexKey(hex.coord);
+      currentRevealedRuins.set(key, hex.ruinsToken.tokenId);
+      ruinsCoordByHexKey.set(key, hex.coord);
+    }
+  }
+
+  return { currentRevealedRuins, ruinsCoordByHexKey };
 }
 
 /**
