@@ -296,6 +296,34 @@ impl ReplayOutcome {
     }
 }
 
+impl std::fmt::Display for ReplayOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let label = match self {
+            Self::Ended => "ended",
+            Self::InProgress => "in_progress",
+            Self::Stuck => "stuck",
+            Self::Error => "error",
+        };
+        f.write_str(label)
+    }
+}
+
+fn non_undo_legal_actions(
+    state: &GameState,
+    player_idx: usize,
+    undo: &UndoStack,
+) -> (Vec<LegalAction>, u64) {
+    let mut action_set = enumerate_legal_actions_with_undo(state, player_idx, undo);
+    // Filter undo to match RL training action indices
+    action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
+    (action_set.actions, action_set.epoch)
+}
+
+fn record_stuck(step_num: usize) -> ReplayOutcome {
+    eprintln!("  Step {}: No legal actions — game stuck!", step_num);
+    ReplayOutcome::Stuck
+}
+
 #[derive(Serialize)]
 struct ArtifactFile {
     run: ArtifactRun,
@@ -373,31 +401,26 @@ fn build_replay_artifact_from_state(
             break;
         }
 
-        let mut action_set = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
-        // Filter undo to match RL training action indices
-        action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
+        let (legal_actions, epoch) = non_undo_legal_actions(&state, player_idx, &undo);
 
-        if action_set.actions.is_empty() {
-            eprintln!("  Step {}: No legal actions — game stuck!", step_num);
-            failure_outcome = Some(ReplayOutcome::Stuck);
+        if legal_actions.is_empty() {
+            failure_outcome = Some(record_stuck(step_num));
             break;
         }
 
-        if action_index >= action_set.actions.len() {
+        if action_index >= legal_actions.len() {
             eprintln!(
                 "  Step {}: action index {} out of range (0..{})",
-                step_num, action_index, action_set.actions.len()
+                step_num, action_index, legal_actions.len()
             );
             failure_outcome = Some(ReplayOutcome::Error);
             break;
         }
 
-        let action = action_set.actions[action_index].clone();
-        let epoch = action_set.epoch;
+        let action = legal_actions[action_index].clone();
 
         // Serialize legal actions for the artifact
-        let legal_action_strings: Vec<String> = action_set
-            .actions
+        let legal_action_strings: Vec<String> = legal_actions
             .iter()
             .map(|a| format!("{:?}", a))
             .collect();
@@ -426,20 +449,14 @@ fn build_replay_artifact_from_state(
         }
     }
 
+    let steps = message_log.len().saturating_sub(1); // subtract initial frame
     let outcome = match failure_outcome {
         Some(failure) => failure,
         None if state.game_ended => ReplayOutcome::Ended,
         None => {
-            let mut next_actions = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
-            next_actions
-                .actions
-                .retain(|a| !matches!(a, LegalAction::Undo));
-            if next_actions.actions.is_empty() {
-                eprintln!(
-                    "  Step {}: No legal actions — game stuck!",
-                    message_log.len().saturating_sub(1)
-                );
-                ReplayOutcome::Stuck
+            let (next_actions, _) = non_undo_legal_actions(&state, player_idx, &undo);
+            if next_actions.is_empty() {
+                record_stuck(steps)
             } else {
                 ReplayOutcome::InProgress
             }
@@ -450,7 +467,7 @@ fn build_replay_artifact_from_state(
         run: ArtifactRun {
             seed,
             outcome,
-            steps: message_log.len().saturating_sub(1), // subtract initial frame
+            steps,
             run_index: 0,
             game_id: format!("replay-{}", seed),
         },
@@ -497,11 +514,10 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
 
     match std::fs::write(&artifact_path, serialized) {
         Ok(()) => {
-            let outcome_json = serde_json::to_string(&outcome).unwrap_or_default();
             println!("  Wrote artifact to {}", artifact_path.display());
             println!(
                 "  Outcome: {}, Frames: {}, Final fame: {}",
-                outcome_json.trim_matches('"'),
+                outcome,
                 artifact.run.steps,
                 final_fame
             );

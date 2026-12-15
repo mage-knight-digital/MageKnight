@@ -169,7 +169,7 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                 with build_lock:
                     if build_status.get(artifact_key) == "error":
                         build_status[artifact_key] = total_for_states
-            except ijson.JSONError:
+            except (ijson.JSONError, AttributeError, TypeError, ValueError):
                 logging.exception("Failed to parse artifact while building states ndjson")
                 cache_artifact = root / VIEWER_CACHE_DIR / artifact_key
                 used_cache = effective is not None and effective == cache_artifact
@@ -185,27 +185,6 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                 logging.exception("Failed to build states ndjson")
                 for partial in (states_path, states_index_path):
                     _safe_unlink(partial)
-
-        with build_lock:
-            if ndjson_path.exists() and index_path.exists():
-                if _has_valid_replay_cache(root, json_path):
-                    total = count_entries(index_path)
-                    if states_path.exists() and rebuild_states:
-                        _safe_unlink(states_path)
-                        _safe_unlink(states_index_path)
-                    if not states_path.exists():
-                        threading.Thread(target=do_build_states_only, daemon=True).start()
-                        return jsonify({
-                            "total": total,
-                            "status": "ready",
-                            "hasStates": False,
-                        })
-                    return jsonify({"total": total, "status": "ready", "hasStates": True})
-                for stale in (ndjson_path, index_path, states_path, states_index_path):
-                    _safe_unlink(stale)
-            if build_status.get(artifact_key) == "building":
-                return jsonify({"status": "building"})
-            build_status[artifact_key] = "building"
 
         def do_build():
             converted_artifact_path: Path | None = None
@@ -256,13 +235,32 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                         effective_json.pop(artifact_key, None)
                     build_status[artifact_key] = "error"
 
-        try:
-            threading.Thread(target=do_build, daemon=True).start()
-        except RuntimeError:
-            with build_lock:
+        with build_lock:
+            if ndjson_path.exists() and index_path.exists():
+                if _has_valid_replay_cache(root, json_path):
+                    total = count_entries(index_path)
+                    if states_path.exists() and rebuild_states:
+                        _safe_unlink(states_path)
+                        _safe_unlink(states_index_path)
+                    if not states_path.exists():
+                        threading.Thread(target=do_build_states_only, daemon=True).start()
+                        return jsonify({
+                            "total": total,
+                            "status": "ready",
+                            "hasStates": False,
+                        })
+                    return jsonify({"total": total, "status": "ready", "hasStates": True})
+                for stale in (ndjson_path, index_path, states_path, states_index_path):
+                    _safe_unlink(stale)
+            if build_status.get(artifact_key) == "building":
+                return jsonify({"status": "building"})
+            build_status[artifact_key] = "building"
+            try:
+                threading.Thread(target=do_build, daemon=True).start()
+            except RuntimeError:
                 build_status.pop(artifact_key, None)
-            raise
-        return jsonify({"status": "building"})
+                raise
+            return jsonify({"status": "building"})
 
     @app.route("/api/artifacts/<path:name>/status")
     def status(name: str):

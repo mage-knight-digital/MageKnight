@@ -13,9 +13,7 @@ from mage_knight_sdk.sim.reporting import OUTCOME_ENDED, OUTCOME_IN_PROGRESS
 
 SUCCESSFUL_REPLAY_OUTCOMES = frozenset({OUTCOME_ENDED, OUTCOME_IN_PROGRESS})
 
-_RUN_OBJECT_PREFIX_RE = re.compile(
-    r'\s*\{\s*(?:"artifact_version"\s*:\s*\d+\s*,\s*)?"run"\s*:\s*'
-)
+_RUN_OBJECT_PREFIX_RE = re.compile(r'\s*\{\s*"run"\s*:\s*')
 
 
 def read_artifact_outcome(artifact_path: Path) -> str | None:

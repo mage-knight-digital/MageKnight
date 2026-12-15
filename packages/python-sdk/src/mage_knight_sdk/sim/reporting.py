@@ -9,8 +9,6 @@ from typing import Any
 
 OUTCOME_ENDED = "ended"
 OUTCOME_IN_PROGRESS = "in_progress"
-OUTCOME_STUCK = "stuck"
-OUTCOME_ERROR = "error"
 OUTCOME_MAX_STEPS = "max_steps"
 OUTCOME_INVARIANT_FAILURE = "invariant_failure"
 

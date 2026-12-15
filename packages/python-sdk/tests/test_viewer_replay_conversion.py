@@ -18,10 +18,8 @@ if str(SDK_SRC) not in sys.path:
 
 from mage_knight_sdk.sim.reporting import (
     OUTCOME_ENDED,
-    OUTCOME_ERROR,
     OUTCOME_IN_PROGRESS,
     OUTCOME_INVARIANT_FAILURE,
-    OUTCOME_STUCK,
 )
 from mage_knight_sdk.viewer.replay_converter import (
     convert_replay_to_artifact,
@@ -29,6 +27,9 @@ from mage_knight_sdk.viewer.replay_converter import (
     read_artifact_outcome,
 )
 from mage_knight_sdk.viewer.server import VIEWER_CACHE_DIR, create_app
+
+OUTCOME_ERROR = "error"
+OUTCOME_STUCK = "stuck"
 
 
 def _write_fake_mk_cli(script_dir: Path, name: str, *, exit_code: int, artifact: dict) -> Path:
@@ -568,34 +569,45 @@ class TestViewerReplayConversion(unittest.TestCase):
                 )
                 self.assertTrue(truncated_cache.is_file())
 
-                # State-only rebuild against a truncated cache must also evict the cache,
-                # record status "error", and allow the next prepare to rebuild cleanly.
-                truncated_cache.write_text(
+                # State-only rebuild against either a truncated cache or an invalid message
+                # schema (e.g., null entry in messageLog) must evict the cache, record status
+                # "error", and allow the next prepare to rebuild cleanly.
+                for bad_payload in (
                     '{"run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
-                    encoding="utf-8",
-                )
-                rebuild = client.post("/api/artifacts/recoverable.json/prepare?rebuild_states=true")
-                self.assertEqual(rebuild.status_code, 200)
-                deadline = time.monotonic() + 5.0
-                while time.monotonic() < deadline:
-                    st = client.get("/api/artifacts/recoverable.json/status").get_json()
-                    if st.get("status") == "error":
-                        break
-                    time.sleep(0.02)
-                self.assertEqual(
-                    client.get("/api/artifacts/recoverable.json/status").get_json(),
-                    {"status": "error"},
-                )
-                self.assertFalse(truncated_cache.exists())
+                    json.dumps(
+                        {
+                            "run": {"seed": 42, "outcome": OUTCOME_IN_PROGRESS, "steps": 1},
+                            "messageLog": [None],
+                        }
+                    ),
+                ):
+                    with self.subTest(bad_payload=bad_payload[:40]):
+                        truncated_cache.write_text(bad_payload, encoding="utf-8")
+                        rebuild = client.post(
+                            "/api/artifacts/recoverable.json/prepare?rebuild_states=true"
+                        )
+                        self.assertEqual(rebuild.status_code, 200)
+                        deadline = time.monotonic() + 5.0
+                        while time.monotonic() < deadline:
+                            st = client.get("/api/artifacts/recoverable.json/status").get_json()
+                            if st.get("status") == "error":
+                                break
+                            time.sleep(0.02)
+                        self.assertEqual(
+                            client.get("/api/artifacts/recoverable.json/status").get_json(),
+                            {"status": "error"},
+                        )
+                        self.assertFalse(truncated_cache.exists())
 
-                self.assertEqual(
-                    client.post("/api/artifacts/recoverable.json/prepare").status_code, 200
-                )
-                self.assertEqual(
-                    _poll_status_until_done(client, "recoverable.json"),
-                    {"status": "ready", "total": 1, "hasStates": True},
-                )
-                self.assertTrue(truncated_cache.is_file())
+                        self.assertEqual(
+                            client.post("/api/artifacts/recoverable.json/prepare").status_code,
+                            200,
+                        )
+                        self.assertEqual(
+                            _poll_status_until_done(client, "recoverable.json"),
+                            {"status": "ready", "total": 1, "hasStates": True},
+                        )
+                        self.assertTrue(truncated_cache.is_file())
 
     def test_failed_conversion_preserves_existing_published_target_and_cleanup_error_sets_error(
         self,
