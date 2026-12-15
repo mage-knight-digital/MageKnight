@@ -9,6 +9,30 @@ if [ ! -d "$bundle_dir" ]; then
 fi
 
 real_bundle_dir=$(cd "$bundle_dir" && pwd -P)
+tmp_woff2=""
+cleanup() {
+  if [ -n "$tmp_woff2" ] && [ -f "$tmp_woff2" ]; then
+    rm -f "$tmp_woff2"
+  fi
+}
+trap cleanup EXIT
+
+validate_woff2_file() {
+  local file_path="$1"
+  local label="$2"
+  local byte_size
+  byte_size=$(wc -c < "$file_path" | tr -d '[:space:]')
+  if [ "$byte_size" -lt 48 ]; then
+    echo "Production client bundle has truncated WOFF2 font payload ($byte_size bytes < 48): $label" >&2
+    exit 1
+  fi
+  local magic_hex
+  magic_hex=$(od -An -tx1 -N4 "$file_path" | tr -d '[:space:]')
+  if [ "$magic_hex" != "774f4632" ]; then
+    echo "Production client bundle has invalid WOFF2 header (expected wOF2): $label" >&2
+    exit 1
+  fi
+}
 
 bundle_files=()
 while IFS= read -r -d '' file; do
@@ -105,6 +129,14 @@ for css_file in "${css_files[@]}"; do
           echo "Production client bundle has empty inlined woff2 font payload in $css_file." >&2
           exit 1
         fi
+        if [ -z "$tmp_woff2" ]; then
+          tmp_woff2=$(mktemp)
+        fi
+        if ! printf '%s' "$payload" | base64 --decode > "$tmp_woff2" 2>/dev/null; then
+          echo "Production client bundle has invalid base64 WOFF2 payload in $css_file." >&2
+          exit 1
+        fi
+        validate_woff2_file "$tmp_woff2" "$css_file"
       elif [[ "$url" == data:* ]]; then
         echo "Production client bundle has unsupported data URI in @font-face ($css_file)." >&2
         exit 1
@@ -127,6 +159,7 @@ for css_file in "${css_files[@]}"; do
             exit 1
             ;;
         esac
+        validate_woff2_file "$target" "$target"
       fi
     done
   done < <(tr '\n' ' ' < "$css_file" | grep -Eo '@font-face[[:space:]]*\{[^}]+\}' || true)

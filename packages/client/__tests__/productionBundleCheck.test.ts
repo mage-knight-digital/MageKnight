@@ -7,6 +7,15 @@ const repoRoot = resolve(import.meta.dir, "../../..");
 const bundleCheckScript = join(repoRoot, "scripts/check-client-production-bundle.sh");
 let tempDirs: string[] = [];
 
+function makeMinimalWoff2Bytes(totalBytes = 48): Uint8Array {
+  const bytes = new Uint8Array(totalBytes);
+  bytes.set([0x77, 0x4f, 0x46, 0x32], 0); // "wOF2"
+  return bytes;
+}
+
+const MINIMAL_WOFF2_BYTES = makeMinimalWoff2Bytes(48);
+const MINIMAL_WOFF2_B64 = Buffer.from(MINIMAL_WOFF2_BYTES).toString("base64");
+
 afterEach(async () => {
   await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   tempDirs = [];
@@ -22,9 +31,9 @@ async function createValidBundleDir(): Promise<string> {
     writeFile(
       join(bundleDir, "chunk.css"),
       [
-        "@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
-        "@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
-        "@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        `@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+        `@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+        `@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
       ].join("\n")
     ),
     writeFile(join(bundleDir, "THIRD_PARTY_NOTICES.txt"), "SIL OPEN FONT LICENSE Version 1.1\n"),
@@ -44,7 +53,7 @@ function runBundleCheck(bundleDir: string) {
 describe("production bundle check", () => {
   it("accepts a clean production bundle with large inlined woff2 payloads and notices", async () => {
     const bundleDir = await createValidBundleDir();
-    const largePayload = "A".repeat(128 * 1024);
+    const largePayload = Buffer.from(makeMinimalWoff2Bytes(128 * 1024)).toString("base64");
     await writeFile(
       join(bundleDir, "chunk.css"),
       [
@@ -103,7 +112,7 @@ describe("production bundle check", () => {
     expect(result.stderr.toString()).toContain("external font file URLs");
   });
 
-  it("rejects external CSS @import statements with or without whitespace", async () => {
+  it("rejects external CSS @import statements with, without whitespace, and across newlines", async () => {
     const bundleDir = await createValidBundleDir();
 
     await writeFile(
@@ -119,9 +128,9 @@ describe("production bundle check", () => {
       join(bundleDir, "chunk.css"),
       [
         '@import"https://cdn.example.com/fonts.css";',
-        "@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
-        "@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
-        "@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        `@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+        `@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+        `@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
       ].join("\n")
     );
 
@@ -134,9 +143,9 @@ describe("production bundle check", () => {
       [
         "@import",
         'url("https://cdn.example.com/fonts.css");',
-        "@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
-        "@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
-        "@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        `@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+        `@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+        `@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
       ].join("\n")
     );
 
@@ -145,30 +154,67 @@ describe("production bundle check", () => {
     expect(multilineResult.stderr.toString()).toContain("external CSS @import references");
   });
 
-  it("validates file-backed @font-face payloads per face and rejects a missing referenced file", async () => {
+  it("validates file-backed @font-face payloads per face and rejects missing, empty, or truncated files", async () => {
     const bundleDir = await createValidBundleDir();
     await Promise.all([
-      writeFile(join(bundleDir, "fell.woff2"), "wOF2"),
-      writeFile(join(bundleDir, "mono.woff2"), "wOF2"),
+      writeFile(join(bundleDir, "fell.woff2"), MINIMAL_WOFF2_BYTES),
+      writeFile(join(bundleDir, "mono.woff2"), MINIMAL_WOFF2_BYTES),
       writeFile(
         join(bundleDir, "chunk.css"),
         [
           "@font-face{font-family:IM Fell English SC;src:url(./fell.woff2)format(woff2)}",
           "@font-face{font-family:JetBrains Mono;src:url(./mono.woff2)format(woff2)}",
-          "@font-face{font-family:Spectral;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+          `@font-face{font-family:Spectral;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
         ].join("\n")
       ),
     ]);
 
     expect(runBundleCheck(bundleDir).exitCode).toBe(0);
 
+    // Empty .woff2 file
+    await writeFile(join(bundleDir, "mono.woff2"), new Uint8Array(0));
+    const emptyResult = runBundleCheck(bundleDir);
+    expect(emptyResult.exitCode).toBe(1);
+    expect(emptyResult.stderr.toString()).toContain("mono.woff2");
+
+    // 4-byte file containing only "wOF2" (< 48-byte WOFF2 header minimum)
+    await writeFile(join(bundleDir, "mono.woff2"), "wOF2");
+    const shortResult = runBundleCheck(bundleDir);
+    expect(shortResult.exitCode).toBe(1);
+    expect(shortResult.stderr.toString()).toContain("mono.woff2");
+
+    // 48-byte file with wrong magic header
+    await writeFile(join(bundleDir, "mono.woff2"), new Uint8Array(48));
+    const badMagicResult = runBundleCheck(bundleDir);
+    expect(badMagicResult.exitCode).toBe(1);
+    expect(badMagicResult.stderr.toString()).toContain("invalid WOFF2 header");
+    expect(badMagicResult.stderr.toString()).toContain("mono.woff2");
+
+    // Missing referenced file while another file + inline payload remain
     await rm(join(bundleDir, "mono.woff2"));
     const missingResult = runBundleCheck(bundleDir);
     expect(missingResult.exitCode).toBe(1);
     expect(missingResult.stderr.toString()).toContain("missing font file: ./mono.woff2");
   });
 
-  it("rejects bundles missing local font payloads or notices", async () => {
+  it("rejects invalid inline WOFF2 payloads such as AA==", async () => {
+    const bundleDir = await createValidBundleDir();
+    await writeFile(
+      join(bundleDir, "chunk.css"),
+      [
+        "@font-face{font-family:IM Fell English SC;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        `@font-face{font-family:JetBrains Mono;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+        `@font-face{font-family:Spectral;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+      ].join("\n")
+    );
+
+    const result = runBundleCheck(bundleDir);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("chunk.css");
+  });
+
+  it("rejects bundles missing THIRD_PARTY_NOTICES.txt", async () => {
     const bundleDir = await createValidBundleDir();
     await rm(join(bundleDir, "THIRD_PARTY_NOTICES.txt"));
 
@@ -183,8 +229,8 @@ describe("production bundle check", () => {
     await writeFile(
       join(bundleDir, "chunk.css"),
       [
-        "@font-face{font-family:IM Fell English SC;src:url(data:font/woff2;base64,AA==)format(woff2)}",
-        "@font-face{font-family:Spectral;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        `@font-face{font-family:IM Fell English SC;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
+        `@font-face{font-family:Spectral;src:url(data:font/woff2;base64,${MINIMAL_WOFF2_B64})format(woff2)}`,
         'code{font-family:"JetBrains Mono",monospace}',
       ].join("\n")
     );
