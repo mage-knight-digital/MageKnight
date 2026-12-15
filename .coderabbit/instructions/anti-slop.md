@@ -18,7 +18,7 @@ Focus on these dimensions:
 
 1. **Global Coherence & Pattern Drift**
    - Flag code that introduces a second, inconsistent way to solve non-trivial already-solved logic (error handling, config parsing, logging, serialization, state derivation, multi-step domain helpers) instead of reusing the existing repo pattern. Cite the existing pattern or counterpart.
-   - Flag near-duplicate helpers, dead code, or orphaned files left behind from a partial refactor.
+   - Flag near-duplicate non-trivial helpers, dead code, or orphaned files left behind from a partial refactor (skip trivial field checks and optional micro-refactors).
    - Do not demand extracting trivial single-expression predicates, field checks, or short iterator filters into one-line wrappers.
 
 2. **Hollow Abstractions & Over-Engineering**
