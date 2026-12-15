@@ -558,6 +558,94 @@ class TestViewerReplayConversion(unittest.TestCase):
                 )
                 self.assertTrue(truncated_cache.is_file())
 
+                # State-only rebuild against a truncated cache must also evict the cache,
+                # record status "error", and allow the next prepare to rebuild cleanly.
+                truncated_cache.write_text(
+                    '{"run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
+                    encoding="utf-8",
+                )
+                rebuild = client.post("/api/artifacts/recoverable.json/prepare?rebuild_states=true")
+                self.assertEqual(rebuild.status_code, 200)
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    st = client.get("/api/artifacts/recoverable.json/status").get_json()
+                    if st.get("status") == "error":
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(
+                    client.get("/api/artifacts/recoverable.json/status").get_json(),
+                    {"status": "error"},
+                )
+                self.assertFalse(truncated_cache.exists())
+
+                self.assertEqual(
+                    client.post("/api/artifacts/recoverable.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client, "recoverable.json"),
+                    {"status": "ready", "total": 1, "hasStates": True},
+                )
+                self.assertTrue(truncated_cache.is_file())
+
+    def test_failed_conversion_preserves_existing_published_target_and_cleanup_error_sets_error(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "race.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0]}),
+                encoding="utf-8",
+            )
+            cache_dir = root / VIEWER_CACHE_DIR
+            cache_dir.mkdir(parents=True)
+            published_target = cache_dir / "race.json"
+            published_target.write_text(
+                json.dumps(_sample_artifact(OUTCOME_ENDED, game_ended=True, steps=1)),
+                encoding="utf-8",
+            )
+
+            # A failed conversion attempt must only clean its own temp file, never an
+            # already-published artifact at artifact_path owned by another writer.
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-fail",
+                exit_code=1,
+                artifact=_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1),
+            )
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                self.assertFalse(convert_replay_to_artifact(replay_path, published_target))
+                self.assertTrue(published_target.is_file())
+                self.assertEqual(read_artifact_outcome(published_target), OUTCOME_ENDED)
+                self.assertEqual([p.name for p in cache_dir.iterdir()], ["race.json"])
+
+            # Even if cleanup unlink raises OSError during a build failure, /status must
+            # still transition out of "building" to "error".
+            broken = root / "cleanup_err.json"
+            broken.write_text(
+                json.dumps(_sample_artifact(OUTCOME_ENDED, game_ended=True, steps=1)),
+                encoding="utf-8",
+            )
+            app = create_app(root)
+            client = app.test_client()
+            with (
+                mock.patch(
+                    "mage_knight_sdk.viewer.server.build_ndjson_from_message_log",
+                    side_effect=RuntimeError("boom"),
+                ),
+                mock.patch.object(Path, "unlink", side_effect=PermissionError("read-only")),
+            ):
+                self.assertEqual(
+                    client.post("/api/artifacts/cleanup_err.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client, "cleanup_err.json"),
+                    {"status": "error"},
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

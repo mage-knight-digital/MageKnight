@@ -162,4 +162,3 @@ def convert_replay_to_artifact(replay_path: Path, artifact_path: Path) -> bool:
     finally:
         if not promoted:
             tmp_path.unlink(missing_ok=True)
-            artifact_path.unlink(missing_ok=True)
