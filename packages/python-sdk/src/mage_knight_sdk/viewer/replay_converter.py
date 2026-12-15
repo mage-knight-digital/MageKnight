@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import os
-import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,27 +11,9 @@ from mage_knight_sdk.sim.reporting import OUTCOME_ENDED, OUTCOME_IN_PROGRESS
 
 SUCCESSFUL_REPLAY_OUTCOMES = frozenset({OUTCOME_ENDED, OUTCOME_IN_PROGRESS})
 
-_RUN_OBJECT_PREFIX_RE = re.compile(r'\s*\{\s*"run"\s*:\s*')
-
 
 def read_artifact_outcome(artifact_path: Path) -> str | None:
-    """Return run.outcome from an artifact JSON without loading messageLog into memory."""
-    try:
-        with open(artifact_path, "r", encoding="utf-8") as f:
-            head = f.read(4096)
-    except (OSError, UnicodeDecodeError):
-        return None
-
-    match = _RUN_OBJECT_PREFIX_RE.match(head)
-    if match is not None:
-        try:
-            run_obj, _ = json.JSONDecoder().raw_decode(head, match.end())
-        except json.JSONDecodeError:
-            run_obj = None
-        if isinstance(run_obj, dict):
-            outcome = run_obj.get("outcome")
-            return outcome if isinstance(outcome, str) else None
-
+    """Stream run.outcome from an artifact JSON without loading messageLog into memory."""
     import ijson
 
     try:
@@ -42,6 +22,7 @@ def read_artifact_outcome(artifact_path: Path) -> str | None:
                 if isinstance(run_obj, dict):
                     outcome = run_obj.get("outcome")
                     return outcome if isinstance(outcome, str) else None
+                return None
     except (OSError, ijson.JSONError):
         return None
     return None

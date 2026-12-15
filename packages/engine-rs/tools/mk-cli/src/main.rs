@@ -207,35 +207,32 @@ fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) {
             return;
         }
 
-        let mut action_set = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
-        // Filter undo to match RL training action indices
-        action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
+        let (legal_actions, epoch) = non_undo_legal_actions(&state, player_idx, &undo);
 
-        if action_set.actions.is_empty() {
+        if legal_actions.is_empty() {
             println!("  Step {}: No legal actions — game stuck!", step_num);
             display_state(&state, player_idx);
             return;
         }
 
-        if action_index >= action_set.actions.len() {
+        if action_index >= legal_actions.len() {
             println!(
                 "  Step {}: action index {} out of range (0..{})",
                 step_num,
                 action_index,
-                action_set.actions.len()
+                legal_actions.len()
             );
             display_state(&state, player_idx);
             return;
         }
 
-        let action = action_set.actions[action_index].clone();
-        let epoch = action_set.epoch;
+        let action = legal_actions[action_index].clone();
 
         if step_num >= interactive_from {
             println!("  ── Step {} ──", step_num);
             display_state(&state, player_idx);
-            println!("  Candidates ({}):", action_set.actions.len());
-            for (i, a) in action_set.actions.iter().enumerate() {
+            println!("  Candidates ({}):", legal_actions.len());
+            for (i, a) in legal_actions.iter().enumerate() {
                 let marker = if i == action_index { ">>" } else { "  " };
                 // lgtm[rust/cleartext-logging] — local interactive CLI; game state displayed intentionally to the operator
                 println!("  {} [{:>3}] {}", marker, i, format_action(a, &state, player_idx));

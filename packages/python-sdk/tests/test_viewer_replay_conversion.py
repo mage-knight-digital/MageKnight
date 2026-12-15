@@ -300,11 +300,11 @@ class TestViewerReplayConversion(unittest.TestCase):
                 self.assertTrue(cached.is_file())
                 self.assertEqual(read_artifact_outcome(cached), OUTCOME_ENDED)
 
-    def test_read_artifact_outcome_handles_fast_path_v2_and_ijson_fallback(self) -> None:
+    def test_read_artifact_outcome_handles_key_orders_and_invalid_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            # Fast path (run first)
+            # Standard mk-cli layout (run first)
             fast_path = root / "fast.json"
             fast_path.write_text(
                 json.dumps(_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False)),
@@ -313,7 +313,7 @@ class TestViewerReplayConversion(unittest.TestCase):
             self.assertEqual(read_artifact_outcome(fast_path), OUTCOME_IN_PROGRESS)
             self.assertTrue(is_valid_converted_artifact(fast_path))
 
-            # Fast path with artifact_version before run (forward-compatible with #1345)
+            # Preceding top-level keys before run
             v2_path = root / "v2.json"
             v2_path.write_text(
                 json.dumps({"artifact_version": 2, **_sample_artifact(OUTCOME_ENDED, game_ended=True)}),
@@ -321,7 +321,7 @@ class TestViewerReplayConversion(unittest.TestCase):
             )
             self.assertEqual(read_artifact_outcome(v2_path), OUTCOME_ENDED)
 
-            # Fallback path where "run" appears after >4KB of messageLog (sorted keys)
+            # Sorted-key layout where "run" appears after >4KB of messageLog
             padded_messages = [
                 {
                     "player_id": "player_0",
