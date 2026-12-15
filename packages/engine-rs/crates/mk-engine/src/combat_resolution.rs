@@ -10,7 +10,7 @@ use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_data::units::UnitDefinition;
 use mk_data::volkare_attack::get_volkare_attack_def;
 use mk_types::enums::*;
-use mk_types::ids::{CombatInstanceId, EnemyId, ModifierId, PlayerId, UnitInstanceId};
+use mk_types::ids::{CombatInstanceId, ModifierId, PlayerId, UnitInstanceId};
 use mk_types::state::{
     AccumulatedAttack, BannerAttachment, CombatAccumulator, CombatEnemy, CombatEnemyOrigin,
     CombatState, ElementalValues, GameState, PlayerFlags, PlayerState, PlayerUnit,
@@ -807,8 +807,7 @@ pub(crate) fn effective_enemy_armor_for_phase(
     }
     let (change, minimum) = get_enemy_armor_modifier_for_player(
         modifiers,
-        &enemy.instance_id,
-        &enemy.enemy_id,
+        enemy,
         Some(player_id),
     );
     if change == 0 {
@@ -1233,17 +1232,15 @@ pub(crate) fn is_enemy_attacks_skipped_for_player(
 /// Get armor adjustment from EnemyStat(Armor) modifiers. Returns (total_change, max_minimum).
 pub fn get_enemy_armor_modifier(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
 ) -> (i32, u32) {
-    get_enemy_armor_modifier_for_player(modifiers, instance_id, enemy_id, None)
+    get_enemy_armor_modifier_for_player(modifiers, enemy, None)
 }
 
 /// Get armor adjustment from EnemyStat(Armor) modifiers scoped to an optional acting player.
 pub(crate) fn get_enemy_armor_modifier_for_player(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
     player_id: Option<&PlayerId>,
 ) -> (i32, u32) {
     let mut total_change = 0i32;
@@ -1251,7 +1248,7 @@ pub(crate) fn get_enemy_armor_modifier_for_player(
     for m in crate::modifiers::modifiers_for(
         modifiers,
         crate::modifiers::ModifierTarget::Enemy {
-            enemy_instance_id: instance_id.as_str(),
+            enemy_instance_id: enemy.instance_id.as_str(),
             acting_player_id: player_id,
         },
     ) {
@@ -1265,7 +1262,7 @@ pub(crate) fn get_enemy_armor_modifier_for_player(
         {
             // Skip modifier if enemy has the excluded resistance
             if let Some(resist) = exclude_resistance {
-                if enemy_has_resistance(modifiers, instance_id, enemy_id, *resist, player_id) {
+                if enemy_has_resistance(modifiers, enemy, *resist, player_id) {
                     continue;
                 }
             }
@@ -1282,18 +1279,16 @@ pub(crate) fn get_enemy_armor_modifier_for_player(
 /// Returns (total_change, max_minimum).
 pub fn get_enemy_attack_modifier(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
     attack_index: usize,
 ) -> (i32, u32) {
-    get_enemy_attack_modifier_for_player(modifiers, instance_id, enemy_id, attack_index, None)
+    get_enemy_attack_modifier_for_player(modifiers, enemy, attack_index, None)
 }
 
 /// Get attack adjustment from EnemyStat(Attack) modifiers scoped to an optional acting player.
 pub(crate) fn get_enemy_attack_modifier_for_player(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
     attack_index: usize,
     player_id: Option<&PlayerId>,
 ) -> (i32, u32) {
@@ -1302,7 +1297,7 @@ pub(crate) fn get_enemy_attack_modifier_for_player(
     for m in crate::modifiers::modifiers_for(
         modifiers,
         crate::modifiers::ModifierTarget::Enemy {
-            enemy_instance_id: instance_id.as_str(),
+            enemy_instance_id: enemy.instance_id.as_str(),
             acting_player_id: player_id,
         },
     ) {
@@ -1323,7 +1318,7 @@ pub(crate) fn get_enemy_attack_modifier_for_player(
             }
             // Skip modifier if enemy has the excluded resistance
             if let Some(resist) = exclude_resistance {
-                if enemy_has_resistance(modifiers, instance_id, enemy_id, *resist, player_id) {
+                if enemy_has_resistance(modifiers, enemy, *resist, player_id) {
                     continue;
                 }
             }
@@ -1838,8 +1833,7 @@ pub(crate) fn effective_enemy_attack(
     let has_ability = |ability| effects.attack_has_ability(attack_index, ability, city_color);
     let (change, minimum) = get_enemy_attack_modifier_for_player(
         modifiers,
-        &enemy.instance_id,
-        &enemy.enemy_id,
+        enemy,
         attack_index,
         Some(player_id),
     );
@@ -2029,16 +2023,15 @@ pub(crate) fn unassigned_attacks<'a>(
 /// Check whether an enemy still has `resist` after active resistance-removal modifiers for `player_id`.
 pub(crate) fn enemy_has_resistance(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
     resist: ResistanceElement,
     player_id: Option<&PlayerId>,
 ) -> bool {
-    get_enemy(enemy_id.as_str()).is_some_and(|def| {
+    enemy_definition(enemy).is_some_and(|def| {
         def.resistances.contains(&resist)
-            && !modifiers
-                .iter()
-                .any(|modifier| resistance_removed(modifier, instance_id, resist, player_id))
+            && !modifiers.iter().any(|modifier| {
+                resistance_removed(modifier, &enemy.instance_id, resist, player_id)
+            })
     })
 }
 

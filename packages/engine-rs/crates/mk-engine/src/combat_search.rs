@@ -3371,11 +3371,15 @@ fn upper_bound(
             })
             .collect();
 
-        // Try all subsets of remaining enemies (max 2^N, N ≤ ~8).
+        // Try all subsets of remaining enemies for small combats (N ≤ 12, max 4,096 subsets).
         // If any card, unit, modifier, pending effect, or skill can reduce armor,
-        // defeat enemies directly, or generate unmodeled attack, assume all
-        // remaining enemies could be defeated so the bound stays strictly sound.
-        let best_remaining_fame = if state_has_special_defeat_or_armor_reduction(state) {
+        // defeat enemies directly, or generate unmodeled attack — or when a large Volkare
+        // army exceeds the exact enumeration cap — fall back to summing all remaining fame
+        // so the upper bound stays strictly sound and O(N).
+        const EXACT_SUBSET_BOUND_MAX_ENEMIES: usize = 12;
+        let best_remaining_fame = if state_has_special_defeat_or_armor_reduction(state)
+            || remaining.len() > EXACT_SUBSET_BOUND_MAX_ENEMIES
+        {
             remaining.iter().map(|&(_, fame)| fame).sum()
         } else {
             let n = remaining.len();

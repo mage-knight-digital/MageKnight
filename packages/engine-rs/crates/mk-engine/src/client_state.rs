@@ -696,8 +696,7 @@ fn hydrate_combat_enemy(
             .filter(|&resist| {
                 crate::combat_resolution::enemy_has_resistance(
                     &state.active_modifiers,
-                    &enemy.instance_id,
-                    &enemy.enemy_id,
+                    enemy,
                     resist,
                     Some(acting_player_id),
                 )
@@ -768,6 +767,8 @@ fn hydrate_combat_enemy(
         is_blocked: enemy.is_blocked,
         is_defeated: enemy.is_defeated,
         is_volkare: enemy.is_volkare(),
+        is_attack_cancelled: !enemy.attacks_cancelled.is_empty()
+            && enemy.attacks_cancelled.iter().all(|&cancelled| cancelled),
     }
 }
 

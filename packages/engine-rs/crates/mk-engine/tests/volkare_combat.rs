@@ -14,7 +14,7 @@ use mk_data::skills::{
     SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
 };
 use mk_data::units::{UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS, UNIT_UTEM_CROSSBOWMEN};
-use mk_data::volkare_attack::{get_volkare_attack, ENEMY_VOLKARE};
+use mk_data::volkare_attack::{get_volkare_attack_def, ENEMY_VOLKARE};
 use mk_engine::action_pipeline::{
     apply_legal_action, apply_select_enemy_effects_pub, ApplyError,
 };
@@ -63,7 +63,19 @@ const TEST_UNIT_SHOCKTROOPS: &str = "unit_shocktroops_0";
 const TEST_UNIT_CROSSBOWMEN: &str = "unit_crossbowmen_0";
 const TEST_ENEMY_0: &str = "enemy_0";
 const TEST_ENEMY_1: &str = "enemy_1";
+const TEST_ENEMY_2: &str = "enemy_2";
+const TEST_ENEMY_3: &str = "enemy_3";
+const TEST_NONEXISTENT_ENEMY: &str = "nonexistent_enemy_1";
 const TEST_MOD_ID: &str = "test_volkare_mod";
+const TEST_MOD_KYP_FORT: &str = "kyp_fort";
+const TEST_MOD_IGNORE_FORT: &str = "ignore_fort";
+const TEST_MOD_CHILLING_ALL: &str = "chilling_all";
+const TEST_MOD_SKIP_ALL: &str = "skip_all";
+const TEST_MOD_CUMB_ALL: &str = "cumb_all";
+const TEST_MOD_BS_DESTROY: &str = "bs_destroy";
+const TEST_MOD_SB_ARMOR: &str = "sb_armor";
+const TEST_MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked";
+const TEST_MOD_BS_ATTACK: &str = "bs_attack";
 
 fn token_id(enemy_id: &str, copy: u32) -> EnemyTokenId {
     EnemyTokenId::from(format_enemy_token_id(enemy_id, copy))
@@ -214,7 +226,7 @@ fn volkare_combat_entry_validation_die_roll_reveal_and_client_projection() {
             &mut state,
             0,
             VolkareCombatOptions {
-                troop_token_ids: vec![EnemyTokenId::from("nonexistent_enemy_1")],
+                troop_token_ids: vec![EnemyTokenId::from(TEST_NONEXISTENT_ENEMY)],
                 pre_rolled_die: None,
                 units_allowed: true,
                 ..VolkareCombatOptions::default()
@@ -309,11 +321,11 @@ fn volkare_combat_entry_validation_die_roll_reveal_and_client_projection() {
         .iter()
         .find(|e| e.instance_id.as_str() == VOLKARE_COMBAT_INSTANCE_ID)
         .expect("Volkare participant must appear in client combat");
-    let expected_gold = get_volkare_attack(ManaColor::Gold);
+    let expected_gold = get_volkare_attack_def(ManaColor::Gold);
     assert!(client_volkare.is_volkare);
     assert_eq!(client_volkare.name, "General Volkare");
     assert_eq!(client_volkare.attack, expected_gold.attack);
-    assert_eq!(client_volkare.attack_element, expected_gold.element);
+    assert_eq!(client_volkare.attack_element, expected_gold.attack_element);
     assert_eq!(client_volkare.abilities, expected_gold.abilities);
     assert_eq!(client_volkare.armor, 0);
     assert_eq!(client_volkare.effective_armor, 0);
@@ -415,10 +427,10 @@ fn volkare_troops_not_fortified_by_default_and_fortify_on_site_or_wall() {
         let ranged = eligible_attack_targets(combat, CombatType::Ranged, &state.active_modifiers, Some(pid.as_str()));
         let siege = eligible_attack_targets(combat, CombatType::Siege, &state.active_modifiers, Some(pid.as_str()));
         assert_eq!(ranged.len(), 3, "Prowlers, Grim Legionnaries, and provoked rampager are Ranged-hittable");
-        assert!(ranged.contains(&CombatInstanceId::from("enemy_0")));
-        assert!(!ranged.contains(&CombatInstanceId::from("enemy_1")), "printed Fortified Diggers require Siege");
-        assert!(ranged.contains(&CombatInstanceId::from("enemy_2")));
-        assert!(ranged.contains(&CombatInstanceId::from("enemy_3")));
+        assert!(ranged.contains(&CombatInstanceId::from(TEST_ENEMY_0)));
+        assert!(!ranged.contains(&CombatInstanceId::from(TEST_ENEMY_1)), "printed Fortified Diggers require Siege");
+        assert!(ranged.contains(&CombatInstanceId::from(TEST_ENEMY_2)));
+        assert!(ranged.contains(&CombatInstanceId::from(TEST_ENEMY_3)));
         assert_eq!(siege.len(), 4, "all 4 non-Volkare enemies are Siege-hittable by default");
     }
     // Verify combined Ranged (2) + Siege (1) = 3 defeats non-fortified Volkare troop (Prowlers, armor 3).
@@ -441,11 +453,53 @@ fn volkare_troops_not_fortified_by_default_and_fortify_on_site_or_wall() {
         let combat = s.combat.as_ref().unwrap();
         let ranged = eligible_attack_targets(combat, CombatType::Ranged, &s.active_modifiers, Some(pid.as_str()));
         let siege = eligible_attack_targets(combat, CombatType::Siege, &s.active_modifiers, Some(pid.as_str()));
-        assert!(!ranged.contains(&CombatInstanceId::from("enemy_0")), "Prowlers fortified by site/wall");
-        assert!(siege.contains(&CombatInstanceId::from("enemy_0")), "Prowlers still Siege-hittable");
-        assert!(!siege.contains(&CombatInstanceId::from("enemy_1")), "Diggers double-fortified");
-        assert!(ranged.contains(&CombatInstanceId::from("enemy_2")), "Unfortified troop stays unfortified");
-        assert!(ranged.contains(&CombatInstanceId::from("enemy_3")), "Provoked rampager stays unfortified");
+        assert!(!ranged.contains(&CombatInstanceId::from(TEST_ENEMY_0)), "Prowlers fortified by site/wall");
+        assert!(siege.contains(&CombatInstanceId::from(TEST_ENEMY_0)), "Prowlers still Siege-hittable");
+        assert!(!siege.contains(&CombatInstanceId::from(TEST_ENEMY_1)), "Diggers double-fortified");
+        assert!(ranged.contains(&CombatInstanceId::from(TEST_ENEMY_2)), "Unfortified troop stays unfortified");
+        assert!(ranged.contains(&CombatInstanceId::from(TEST_ENEMY_3)), "Provoked rampager stays unfortified");
+
+        // Verify Know Your Prey genuinely strips printed Fortified when only 1 positional layer applies:
+        // Diggers go from Siege-ineligible (Double) to Siege-eligible (Single), staying Ranged-ineligible.
+        let mut kyp_single = s.clone();
+        kyp_single.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_KYP_FORT),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_1.to_string(),
+            },
+            effect: ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Fortified),
+                ignore_arcane_immunity: false,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+        let kyp_combat = kyp_single.combat.as_ref().unwrap();
+        let kyp_ranged = eligible_attack_targets(
+            kyp_combat,
+            CombatType::Ranged,
+            &kyp_single.active_modifiers,
+            Some(pid.as_str()),
+        );
+        let kyp_siege = eligible_attack_targets(
+            kyp_combat,
+            CombatType::Siege,
+            &kyp_single.active_modifiers,
+            Some(pid.as_str()),
+        );
+        assert!(
+            kyp_siege.contains(&CombatInstanceId::from(TEST_ENEMY_1)),
+            "Know Your Prey stripping printed Fortified with 1 positional layer must drop Diggers to Single (Siege-eligible)"
+        );
+        assert!(
+            !kyp_ranged.contains(&CombatInstanceId::from(TEST_ENEMY_1)),
+            "1 positional layer must still block Ranged against Diggers after Know Your Prey"
+        );
 
         // Ranged 3 cannot defeat Single-fortified Prowlers, while Siege 3 can.
         s.players[0].combat_accumulator.attack.ranged = 3;
@@ -474,21 +528,21 @@ fn volkare_troops_not_fortified_by_default_and_fortify_on_site_or_wall() {
     {
         let combat = both.combat.as_ref().unwrap();
         let siege = eligible_attack_targets(combat, CombatType::Siege, &both.active_modifiers, Some(pid.as_str()));
-        assert!(!siege.contains(&CombatInstanceId::from("enemy_0")), "Prowlers Double-fortified by site+wall");
-        assert!(!siege.contains(&CombatInstanceId::from("enemy_1")), "Diggers Triple-fortified by printed+site+wall");
-        assert!(siege.contains(&CombatInstanceId::from("enemy_2")), "Unfortified Grim stays targetable");
-        assert!(siege.contains(&CombatInstanceId::from("enemy_3")), "Provoked rampager stays targetable");
+        assert!(!siege.contains(&CombatInstanceId::from(TEST_ENEMY_0)), "Prowlers Double-fortified by site+wall");
+        assert!(!siege.contains(&CombatInstanceId::from(TEST_ENEMY_1)), "Diggers Triple-fortified by printed+site+wall");
+        assert!(siege.contains(&CombatInstanceId::from(TEST_ENEMY_2)), "Unfortified Grim stays targetable");
+        assert!(siege.contains(&CombatInstanceId::from(TEST_ENEMY_3)), "Provoked rampager stays targetable");
     }
     // Strip printed Fortified on Diggers via Know Your Prey -> Triple drops to Double (still blocked in RangedSiege!).
     both.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("kyp_fort"),
+        id: ModifierId::from(TEST_MOD_KYP_FORT),
         source: ModifierSource::Skill {
             skill_id: SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
         scope: ModifierScope::OneEnemy {
-            enemy_id: "enemy_1".to_string(),
+            enemy_id: TEST_ENEMY_1.to_string(),
         },
         effect: ModifierEffect::AbilityNullifier {
             ability: Some(EnemyAbilityType::Fortified),
@@ -504,7 +558,7 @@ fn volkare_troops_not_fortified_by_default_and_fortify_on_site_or_wall() {
             &both.active_modifiers,
             Some(pid.as_str()),
         )
-        .contains(&CombatInstanceId::from("enemy_1")),
+        .contains(&CombatInstanceId::from(TEST_ENEMY_1)),
         "Triple-fortified troop with printed Fortified stripped still has Double fortification (site+wall)"
     );
     // RuleOverride::IgnoreFortification (Demolish / Underground Attack) suppresses site + wall:
@@ -512,7 +566,7 @@ fn volkare_troops_not_fortified_by_default_and_fortify_on_site_or_wall() {
     //   - Diggers (with KYP removed) drops 3x -> 1x (Siege-hittable, not Ranged)
     both.active_modifiers.clear();
     both.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("ignore_fort"),
+        id: ModifierId::from(TEST_MOD_IGNORE_FORT),
         source: ModifierSource::Card {
             card_id: CardId::from(CARD_DEMOLISH),
             player_id: pid.clone(),
@@ -528,9 +582,9 @@ fn volkare_troops_not_fortified_by_default_and_fortify_on_site_or_wall() {
     let combat = both.combat.as_ref().unwrap();
     let ranged = eligible_attack_targets(combat, CombatType::Ranged, &both.active_modifiers, Some(pid.as_str()));
     let siege = eligible_attack_targets(combat, CombatType::Siege, &both.active_modifiers, Some(pid.as_str()));
-    assert!(ranged.contains(&CombatInstanceId::from("enemy_0")));
-    assert!(!ranged.contains(&CombatInstanceId::from("enemy_1")));
-    assert!(siege.contains(&CombatInstanceId::from("enemy_1")));
+    assert!(ranged.contains(&CombatInstanceId::from(TEST_ENEMY_0)));
+    assert!(!ranged.contains(&CombatInstanceId::from(TEST_ENEMY_1)));
+    assert!(siege.contains(&CombatInstanceId::from(TEST_ENEMY_1)));
 }
 
 // =============================================================================
@@ -576,7 +630,7 @@ fn volkare_personal_attack_enforces_assassination_and_brutal() {
         &mut state,
         &mut undo,
         LegalAction::DeclareBlock {
-            enemy_instance_id: CombatInstanceId::from("enemy_0"),
+            enemy_instance_id: CombatInstanceId::from(TEST_ENEMY_0),
             attack_index: 0,
         },
     );
@@ -586,6 +640,18 @@ fn volkare_personal_attack_enforces_assassination_and_brutal() {
     {
         let mut manual_state = state.clone();
         manual_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+        // Before recording payment, unpaid Thugs must NOT be offered PayThugsDamageInfluence
+        // because Volkare's Assassination prevents unit damage absorption.
+        let legal_unpaid = enumerate_legal_actions(&manual_state, 0);
+        assert!(
+            !legal_unpaid
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::PayThugsDamageInfluence { .. })),
+            "PayThugsDamageInfluence must not be offered for unpaid Thugs when only Volkare's Assassination attack remains"
+        );
+
         let pid = manual_state.players[0].id.clone();
         manual_state
             .combat
@@ -606,13 +672,6 @@ fn volkare_personal_attack_enforces_assassination_and_brutal() {
                 .iter()
                 .any(|a| matches!(a, LegalAction::AssignDamageToUnit { .. })),
             "Assassination must prevent AssignDamageToUnit even with ready Peasants and paid Thugs"
-        );
-        assert!(
-            !legal
-                .actions
-                .iter()
-                .any(|a| matches!(a, LegalAction::PayThugsDamageInfluence { .. })),
-            "PayThugsDamageInfluence must not be offered when only Volkare's Assassination attack remains"
         );
 
         // Direct AssignDamageToUnit attempt against Volkare must be rejected.
@@ -1001,7 +1060,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
         );
         // Also push AllEnemies AbilityNullifier(ignore_arcane_immunity: true) (Chilling Stare).
         s.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("chilling_all"),
+            id: ModifierId::from(TEST_MOD_CHILLING_ALL),
             source: ModifierSource::Card {
                 card_id: CardId::from(CARD_CHILLING_STARE),
                 player_id: pid.clone(),
@@ -1017,7 +1076,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
         });
         // Also push AllEnemies EnemySkipAttack and GrantEnemyAbility(Cumbersome).
         s.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("skip_all"),
+            id: ModifierId::from(TEST_MOD_SKIP_ALL),
             source: ModifierSource::Card {
                 card_id: CardId::from(CARD_WINGS_OF_WIND),
                 player_id: pid.clone(),
@@ -1029,7 +1088,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
             created_by_player_id: pid.clone(),
         });
         s.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("cumb_all"),
+            id: ModifierId::from(TEST_MOD_CUMB_ALL),
             source: ModifierSource::Skill {
                 skill_id: SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
                 player_id: pid.clone(),
@@ -1234,11 +1293,55 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
         assert_eq!(s.players[0].units[0].state, UnitState::Ready, "Rejected UseBannerFear must not spend unit");
         assert!(!s.players[0].attached_banners[0].is_used_this_round, "Rejected UseBannerFear must not consume banner");
 
+        // Banner of Fear against non-Volkare ArcaneImmunity enemy (Shadow): must be excluded from
+        // legal actions and rejected atomically without spending unit or banner.
+        let mut s_ai = make_only_volkare_standing(CombatPhase::Block, ManaColor::Red);
+        s_ai.combat.as_mut().unwrap().enemies[0].is_defeated = false; // Shadow (ArcaneImmunity) alive
+        add_unit(&mut s_ai, TEST_UNIT_PEASANTS, UNIT_PEASANTS, 1);
+        s_ai.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+            unit_instance_id: UnitInstanceId::from(TEST_UNIT_PEASANTS),
+            is_used_this_round: false,
+        });
+        let legal_ai = enumerate_legal_actions(&s_ai, 0);
+        assert!(
+            !legal_ai
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::UseBannerFear { .. })),
+            "Banner of Fear must not enumerate non-Volkare ArcaneImmunity enemy (Shadow)"
+        );
+        let ai_epoch = s_ai.action_epoch;
+        assert!(
+            apply_legal_action(
+                &mut s_ai,
+                &mut u,
+                0,
+                &LegalAction::UseBannerFear {
+                    unit_instance_id: UnitInstanceId::from(TEST_UNIT_PEASANTS),
+                    enemy_instance_id: CombatInstanceId::from(TEST_ENEMY_0),
+                    attack_index: 0,
+                },
+                ai_epoch,
+            )
+            .is_err(),
+            "Direct UseBannerFear on non-Volkare ArcaneImmunity enemy must return Err"
+        );
+        assert_eq!(
+            s_ai.players[0].units[0].state,
+            UnitState::Ready,
+            "Rejected UseBannerFear against ArcaneImmunity enemy must keep unit Ready"
+        );
+        assert!(
+            !s_ai.players[0].attached_banners[0].is_used_this_round,
+            "Rejected UseBannerFear against ArcaneImmunity enemy must keep banner unused"
+        );
+
         // Burning Shield (Destroy) + Shield Bash + DefeatIfBlocked when blocking Volkare
         let mut s_bs = make_only_volkare_standing(CombatPhase::Block, ManaColor::Red);
         let pid = s_bs.players[0].id.clone();
         s_bs.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("bs_destroy"),
+            id: ModifierId::from(TEST_MOD_BS_DESTROY),
             source: ModifierSource::Card {
                 card_id: CardId::from(CARD_BURNING_SHIELD),
                 player_id: pid.clone(),
@@ -1254,7 +1357,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
             created_by_player_id: pid.clone(),
         });
         s_bs.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("sb_armor"),
+            id: ModifierId::from(TEST_MOD_SB_ARMOR),
             source: ModifierSource::Card {
                 card_id: CardId::from(CARD_SHIELD_BASH),
                 player_id: pid.clone(),
@@ -1266,7 +1369,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
             created_by_player_id: pid.clone(),
         });
         s_bs.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("defeat_if_blocked"),
+            id: ModifierId::from(TEST_MOD_DEFEAT_IF_BLOCKED),
             source: ModifierSource::Card {
                 card_id: CardId::from(CARD_BURNING_SHIELD),
                 player_id: pid.clone(),
@@ -1313,7 +1416,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
         let mut s_ba = make_only_volkare_standing(CombatPhase::Block, ManaColor::Red);
         let pid = s_ba.players[0].id.clone();
         s_ba.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("bs_attack"),
+            id: ModifierId::from(TEST_MOD_BS_ATTACK),
             source: ModifierSource::Card {
                 card_id: CardId::from(CARD_BURNING_SHIELD),
                 player_id: pid.clone(),
@@ -1516,22 +1619,71 @@ fn volkare_ranged_siege_wipeout_with_surviving_provoked_rampager_cancels_volkare
         "Volkare's personal attack must be cancelled once all Volkare troops are defeated"
     );
 
-    // Block ONLY the provoked rampager (enemy_1, 4 Physical); Volkare must NOT appear as blockable.
+    // Give 4 Ice block (sufficient for BOTH provoked Prowlers' 4 Physical AND Volkare's 3 Fire)
+    // so Block enumeration truly proves `attacks_cancelled` excludes Volkare while offering the rampager.
     state.players[0].combat_accumulator.block = 4;
-    state.players[0].combat_accumulator.block_elements.physical = 4;
+    state.players[0].combat_accumulator.block_elements.ice = 4;
     let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        legal.actions.contains(&LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(TEST_ENEMY_1),
+            attack_index: 0,
+        }),
+        "Surviving provoked rampager must be offered for blocking"
+    );
     assert!(
         !legal.actions.contains(&LegalAction::DeclareBlock {
             enemy_instance_id: CombatInstanceId::from(VOLKARE_COMBAT_INSTANCE_ID),
             attack_index: 0,
         }),
-        "Cancelled Volkare attack must not be offered for blocking"
+        "Cancelled Volkare attack must not be offered for blocking even with sufficient Ice block"
     );
+
+    // Also verify client projection on Ranged/Siege wipeout + powered Disintegrate defeating
+    // the surviving provoked Prowler during Block: Volkare projects `is_attack_cancelled == true`
+    // while `is_blocked == false`.
+    {
+        let mut disintegrate_state = state.clone();
+        disintegrate_state.source.dice.clear();
+        disintegrate_state.players[0].hand = vec![CardId::from(CARD_DEMOLISH)];
+        add_mana_token(&mut disintegrate_state, ManaColor::Red);
+        add_mana_token(&mut disintegrate_state, ManaColor::Black);
+        let mut du = UndoStack::new();
+        apply(
+            &mut disintegrate_state,
+            &mut du,
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_DEMOLISH),
+                mana_color: None,
+            },
+        );
+        assert!(disintegrate_state.players[0].pending.active.is_none());
+        assert!(
+            disintegrate_state.combat.as_ref().unwrap().enemies[1].is_defeated,
+            "Powered Disintegrate must auto-target and defeat the surviving provoked Prowler"
+        );
+        let client_after = to_client_state(&disintegrate_state, &disintegrate_state.players[0].id);
+        let client_volkare = client_after
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemies
+            .iter()
+            .find(|e| e.is_volkare)
+            .expect("Volkare must remain in client combat state");
+        assert!(!client_volkare.is_blocked);
+        assert!(
+            client_volkare.is_attack_cancelled,
+            "Client projection must expose is_attack_cancelled=true for cancelled Volkare attack"
+        );
+    }
+
     apply(
         &mut state,
         &mut undo,
         LegalAction::DeclareBlock {
-            enemy_instance_id: CombatInstanceId::from("enemy_1"),
+            enemy_instance_id: CombatInstanceId::from(TEST_ENEMY_1),
             attack_index: 0,
         },
     );
@@ -1626,7 +1778,7 @@ fn volkare_full_four_phase_combat_integration() {
     state.players[0].combat_accumulator.block_elements.ice = 3;
     let legal_block = enumerate_legal_actions(&state, 0);
     assert!(legal_block.actions.contains(&LegalAction::DeclareBlock {
-        enemy_instance_id: CombatInstanceId::from("enemy_1"),
+        enemy_instance_id: CombatInstanceId::from(TEST_ENEMY_1),
         attack_index: 0,
     }));
     assert!(legal_block.actions.contains(&LegalAction::DeclareBlock {
@@ -2312,6 +2464,61 @@ fn volkare_unit_ranged_attack_respects_wall_fortification_and_overrides() {
         legal_unfort.actions.contains(&crossbowmen_ranged_action),
         "Unit RangedAttack must remain legal at a fortified site when an Unfortified troop is targetable"
     );
+
+    // Subcase D: Fortified Volkare troop + unfortified provoked rampager:
+    // before declaration Crossbowmen RangedAttack IS legal (rampager is Ranged-eligible),
+    // but once the fortified troop is declared as target, Crossbowmen RangedAttack is blocked.
+    let ramp_coord = HexCoord::new(0, 1);
+    let troop_tok = token_id(ENEMY_PROWLERS, 1);
+    let ramp_tok = token_id(ENEMY_PROWLERS, 2);
+    let mut mixed_state = setup_volkare_state(
+        71,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true)],
+        volkare_coord,
+    );
+    mixed_state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from(TEST_UNIT_CROSSBOWMEN),
+        unit_id: UnitId::from(UNIT_UTEM_CROSSBOWMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    execute_enter_volkare_combat(
+        &mut mixed_state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![troop_tok],
+            provoked_entries: vec![CombatEnemyEntry::map_token(ramp_coord, ramp_tok, false)],
+            pre_rolled_die: Some(ManaColor::Red),
+            is_at_fortified_site: true,
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        enumerate_legal_actions(&mixed_state, 0)
+            .actions
+            .contains(&crossbowmen_ranged_action),
+        "Before target declaration, Crossbowmen RangedAttack must remain available for the unfortified provoked rampager"
+    );
+    // Declare the fortified Volkare troop (enemy_0, index 0 in Siege eligible list) as target.
+    let mut mixed_undo = UndoStack::new();
+    apply(&mut mixed_state, &mut mixed_undo, LegalAction::SubsetSelect { index: 0 });
+    apply(&mut mixed_state, &mut mixed_undo, LegalAction::SubsetConfirm);
+    assert_eq!(
+        mixed_state.combat.as_ref().unwrap().declared_attack_targets.as_deref(),
+        Some(&[CombatInstanceId::from(TEST_ENEMY_0)][..])
+    );
+    assert!(
+        !enumerate_legal_actions(&mixed_state, 0)
+            .actions
+            .contains(&crossbowmen_ranged_action),
+        "After declaring the fortified troop as target, Crossbowmen RangedAttack must be blocked even though an unrelated rampager is unfortified"
+    );
 }
 
 #[test]
@@ -2496,5 +2703,43 @@ fn volkare_curse_respects_wall_fortification_and_preserves_absorbed_damage() {
             .count(),
         2,
         "4 remaining damage vs armor 2 must deal 2 wounds (not 3 from unreduced 6)"
+    );
+}
+
+#[test]
+fn volkare_combat_search_handles_large_army_without_exponential_bound_blowup() {
+    let volkare_coord = HexCoord::new(1, 0);
+    // 32 surviving troops would overflow `1u32 << 32` (and explode exponentially at 2^31)
+    // in `combat_search::upper_bound` if subset enumeration were unbounded.
+    let army_tokens: Vec<HexEnemy> = (1..=32)
+        .map(|copy| hex_enemy(ENEMY_PROWLERS, copy, EnemyColor::Green, true))
+        .collect();
+    let troop_ids: Vec<EnemyTokenId> = (1..=32)
+        .map(|copy| token_id(ENEMY_PROWLERS, copy))
+        .collect();
+    let mut state = setup_volkare_state(72, army_tokens, volkare_coord);
+    state.players[0].hand.clear();
+    execute_enter_volkare_combat(
+        &mut state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: troop_ids,
+            pre_rolled_die: Some(ManaColor::Red),
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+
+    let result = search_combat(
+        &state,
+        &CombatSearchConfig {
+            node_limit: 50,
+            seed_rollouts: 1,
+            ..CombatSearchConfig::default()
+        },
+    );
+    assert!(
+        result.nodes_visited <= 50,
+        "Large Volkare army search must stay within node_limit without overflowing upper_bound"
     );
 }

@@ -455,6 +455,10 @@ pub struct ClientCombatEnemy {
     /// True when this combat participant is General Volkare's personal attack.
     #[serde(default)]
     pub is_volkare: bool,
+    /// True when all of this enemy's attacks have been cancelled (e.g. Volkare's personal
+    /// attack cancelled after a Ranged/Siege troop wipeout while a provoked rampager survives).
+    #[serde(default)]
+    pub is_attack_cancelled: bool,
 }
 
 /// Per-attack damage assignment state exposed during `CombatPhase::AssignDamage`.

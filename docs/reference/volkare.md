@@ -37,7 +37,7 @@ For cooperative or higher-difficulty scenarios requiring a level above `15`, `mk
 
 ## Personal Attack Table (Mana Die Roll)
 
-Before Volkare combat starts, Volkare's dedicated 6-sided mana die is rolled (or reused via `VolkareCombatOptions::pre_rolled_die` for sequential cooperative combat) to determine his single personal attack (`mk_data::volkare_attack::get_volkare_attack` / `get_volkare_attack_def`). Every die face includes `Brutal`, `Assassination`, and `ArcaneImmunity`:
+Before Volkare combat starts, Volkare's dedicated 6-sided mana die is rolled (or reused via `VolkareCombatOptions::pre_rolled_die` for sequential cooperative combat) to determine his single personal attack (`mk_data::volkare_attack::get_volkare_attack_def`). Every die face includes `Brutal`, `Assassination`, and `ArcaneImmunity`:
 
 | Mana Die | Attack | Element | Abilities |
 |---|---:|---|---|

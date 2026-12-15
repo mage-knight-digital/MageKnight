@@ -80,8 +80,7 @@ fn select_enemy_targets<'a>(
                 .is_none_or(|resist| {
                     !combat_resolution::enemy_has_resistance(
                         &state.active_modifiers,
-                        &enemy.instance_id,
-                        &enemy.enemy_id,
+                        enemy,
                         resist,
                         Some(player_id),
                     )

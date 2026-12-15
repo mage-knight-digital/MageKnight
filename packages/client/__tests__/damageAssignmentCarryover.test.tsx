@@ -482,10 +482,13 @@ describe("CombatOverlay Volkare victory phase-track readout", () => {
       );
       expect(instruction()).toBe("No enemy is left standing.");
 
-      // In Block phase, combat is not yet won while Volkare's personal attack is unblocked.
+      // In Block phase, combat is not yet won while Volkare's personal attack is unblocked and uncancelled.
       dom.render(
         render(
-          createCombatState({ phase: COMBAT_PHASE_BLOCK, enemies: [defeatedTroop, { ...volkare, isBlocked: false }] }),
+          createCombatState({
+            phase: COMBAT_PHASE_BLOCK,
+            enemies: [defeatedTroop, { ...volkare, isBlocked: false, isAttackCancelled: false }],
+          }),
           ["EndCombatPhase"],
         ),
       );
@@ -494,6 +497,19 @@ describe("CombatOverlay Volkare victory phase-track readout", () => {
       dom.render(
         render(
           createCombatState({ phase: COMBAT_PHASE_BLOCK, enemies: [defeatedTroop, { ...volkare, isBlocked: true }] }),
+          ["EndCombatPhase"],
+        ),
+      );
+      expect(instruction()).toBe("No enemy is left standing.");
+
+      // After a Ranged/Siege troop wipeout with a surviving provoked enemy defeated in Block (e.g. Disintegrate),
+      // Volkare's personal attack is cancelled (isBlocked remains false) and combat is won.
+      dom.render(
+        render(
+          createCombatState({
+            phase: COMBAT_PHASE_BLOCK,
+            enemies: [defeatedTroop, { ...volkare, isBlocked: false, isAttackCancelled: true }],
+          }),
           ["EndCombatPhase"],
         ),
       );

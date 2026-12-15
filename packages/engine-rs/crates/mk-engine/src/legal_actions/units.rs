@@ -261,13 +261,20 @@ fn ranged_attack_blocked_by_fortification(
     } else {
         CombatType::Ranged
     };
-    super::combat::eligible_attack_targets(
+    let eligible = super::combat::eligible_attack_targets(
         combat,
         effective_type,
         &state.active_modifiers,
         Some(player_id.as_str()),
-    )
-    .is_empty()
+    );
+    if let Some(declared) = combat
+        .declared_attack_targets
+        .as_deref()
+        .filter(|targets| !targets.is_empty())
+    {
+        return !declared.iter().all(|target| eligible.contains(target));
+    }
+    eligible.is_empty()
 }
 
 /// `ability_is_playable_in_combat` with a caller-supplied mana affordability check.

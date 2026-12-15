@@ -12,15 +12,6 @@ use crate::enemies::EnemyDefinition;
 /// Canonical enemy ID for General Volkare's personal attack participant.
 pub const ENEMY_VOLKARE: &str = "volkare";
 
-/// General Volkare's personal attack stats for a specific mana die roll.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VolkareAttackProfile {
-    pub die_color: ManaColor,
-    pub attack: u32,
-    pub element: Element,
-    pub abilities: &'static [EnemyAbilityType],
-}
-
 const VOLKARE_BASE_ABILITIES: &[EnemyAbilityType] = &[
     EnemyAbilityType::Brutal,
     EnemyAbilityType::Assassination,
@@ -175,17 +166,6 @@ pub fn get_volkare_attack_def(die_color: ManaColor) -> &'static EnemyDefinition 
     }
 }
 
-/// Return General Volkare's verified physical-token personal attack profile for `die_color`.
-pub fn get_volkare_attack(die_color: ManaColor) -> VolkareAttackProfile {
-    let def = get_volkare_attack_def(die_color);
-    VolkareAttackProfile {
-        die_color,
-        attack: def.attack,
-        element: def.attack_element,
-        abilities: def.abilities,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,17 +183,6 @@ mod tests {
         ];
 
         for (die_color, attack, element, abilities) in expected {
-            let profile = get_volkare_attack(die_color);
-            assert_eq!(
-                profile,
-                VolkareAttackProfile {
-                    die_color,
-                    attack,
-                    element,
-                    abilities,
-                }
-            );
-
             let def = get_volkare_attack_def(die_color);
             assert_eq!(def.id, ENEMY_VOLKARE);
             assert_eq!(def.name, "General Volkare");

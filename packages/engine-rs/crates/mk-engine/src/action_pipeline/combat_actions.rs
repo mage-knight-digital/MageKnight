@@ -206,8 +206,7 @@ pub(super) fn apply_burning_shield_on_block(
                     // Destroy fails if fire-resistant or arcane immune
                     let has_fire_resist = combat_resolution::enemy_has_resistance(
                         active_modifiers,
-                        blocked_enemy_id,
-                        &enemy.enemy_id,
+                        enemy,
                         ResistanceElement::Fire,
                         Some(&pid),
                     );
@@ -296,8 +295,7 @@ fn apply_shield_bash_on_block(
     // Ice Resistant enemies are immune (FAQ S7: blue card = ice element)
     if combat_resolution::enemy_has_resistance(
         &state.active_modifiers,
-        &enemy.instance_id,
-        &enemy.enemy_id,
+        enemy,
         ResistanceElement::Ice,
         Some(&pid),
     ) {

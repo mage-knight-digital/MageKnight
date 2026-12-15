@@ -62,10 +62,11 @@ function isCombatWon(phase: CombatPhase, enemies: readonly ClientCombatEnemy[]):
       case COMBAT_PHASE_ATTACK:
         return true;
       case COMBAT_PHASE_BLOCK:
-        return enemy.isBlocked;
+        return enemy.isBlocked || enemy.isAttackCancelled;
       case COMBAT_PHASE_ASSIGN_DAMAGE:
         return (
           enemy.isBlocked ||
+          enemy.isAttackCancelled ||
           (Boolean(enemy.attacksDamageRemaining?.length) &&
             enemy.attacksDamageRemaining!.every((attack) => attack.remainingDamage === 0))
         );
