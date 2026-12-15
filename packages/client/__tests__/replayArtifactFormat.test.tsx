@@ -6,10 +6,12 @@ import {
   CARD_RAGE,
 } from "@mage-knight/shared";
 import {
+  createCityHexState,
   createMinimalPlayer,
   createMinimalState,
   TEST_CARD_CRYSTAL_MASTERY,
   TEST_CARD_REFRESHING_WALK,
+  TEST_RUINS_TOKEN_ALTAR_BLUE,
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
@@ -709,6 +711,57 @@ describe("replay artifact boundary validation and format fixtures", () => {
       if (!result.ok) {
         expect(result.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
         expect(result.message).toContain("offers.monasteryAdvancedActions");
+      }
+    }
+  });
+
+  it("validates map.hexes[*].ruinsToken and rejects pre-change or malformed replay hexes", () => {
+    const baseState = createMinimalState();
+    const validHex = createCityHexState({ coord: { q: 0, r: 0 } });
+    const wrapHexes = (hexes: Record<string, unknown>) =>
+      validateReplayArtifact({
+        run: { seed: 42, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              events: [],
+              state: { ...baseState, map: { ...baseState.map, hexes } },
+            },
+          },
+        ],
+      });
+
+    expect(
+      wrapHexes({
+        "0,0": { ...validHex, ruinsToken: null },
+        "1,0": { ...validHex, coord: { q: 1, r: 0 }, ruinsToken: { isRevealed: false, tokenId: null } },
+        "0,1": {
+          ...validHex,
+          coord: { q: 0, r: 1 },
+          ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE },
+        },
+      }).ok
+    ).toBe(true);
+
+    const legacyHex = Object.fromEntries(
+      Object.entries(validHex).filter(([key]) => key !== "ruinsToken")
+    );
+    const malformedHexes: unknown[] = [
+      legacyHex,
+      { ...validHex, ruinsToken: "altar_blue" },
+      { ...validHex, ruinsToken: { isRevealed: false, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE } },
+      { ...validHex, ruinsToken: { isRevealed: true, tokenId: null } },
+      { ...validHex, ruinsToken: { isRevealed: true, tokenId: "" } },
+      { ...validHex, ruinsToken: { isRevealed: "yes", tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE } },
+    ];
+    for (const badHex of malformedHexes) {
+      const result = wrapHexes({ "0,0": badHex });
+      expect(result.ok, JSON.stringify(badHex)).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+        expect(result.message).toContain("ruinsToken");
       }
     }
   });

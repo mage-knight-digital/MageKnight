@@ -375,6 +375,7 @@ mod tests {
     use mk_data::cards::CARD_MARCH;
     use mk_data::enemies::ENEMY_PROWLERS;
     use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::ruins_tokens::all_ruins_token_ids;
     use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P};
     use mk_data::skills::{
         SKILL_ARYTHEA_BURNING_POWER, SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_HOT_SWORDSMANSHIP,
@@ -385,8 +386,8 @@ mod tests {
     use mk_data::units::UNIT_PEASANTS;
     use mk_env::training_scenario::PRESET_EXPLORATION_TINY;
     use mk_types::ids::{
-        CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, SkillId, SourceDieId, TacticId,
-        UnitId, UnitInstanceId,
+        CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, RuinsTokenId, SkillId,
+        SourceDieId, TacticId, UnitId, UnitInstanceId,
     };
 
     #[test]
@@ -632,6 +633,23 @@ mod tests {
                 && !client_offers.contains("monasteryAdvancedActions: Array<CardId> | null"),
             "ClientOffers.monasteryAdvancedActions must be a required non-null Array<CardId>:\n{client_offers}"
         );
+        let client_hex = files
+            .get("ClientHexState.ts")
+            .expect("ClientHexState.ts must be exported");
+        assert!(
+            client_hex.contains("ruinsToken: ClientRuinsToken | null,")
+                && !client_hex.contains("ruinsToken?:"),
+            "ClientHexState.ruinsToken must be a required nullable ClientRuinsToken:\n{client_hex}"
+        );
+        let client_ruins = files
+            .get("ClientRuinsToken.ts")
+            .expect("ClientRuinsToken.ts must be exported");
+        assert!(
+            client_ruins.contains("isRevealed: boolean,")
+                && client_ruins.contains("tokenId: RuinsTokenId | null,")
+                && !client_ruins.contains("tokenId?:"),
+            "ClientRuinsToken must export required isRevealed and nullable tokenId:\n{client_ruins}"
+        );
         let game_event = &files["GameEvent.ts"];
         for field in [
             "effect_description?: string,",
@@ -682,7 +700,11 @@ mod tests {
         );
 
         // 6. Transparent ID newtypes export as string aliases and match JSON serialization
-        let id_checks: [(&str, serde_json::Value); 10] = [
+        let sample_ruins_token_id: RuinsTokenId = all_ruins_token_ids()
+            .into_iter()
+            .next()
+            .expect("ruins token registry must be non-empty");
+        let id_checks: [(&str, serde_json::Value); 11] = [
             ("CardId", serde_json::to_value(CardId::from(CARD_MARCH)).unwrap()),
             (
                 "CombatInstanceId",
@@ -699,6 +721,10 @@ mod tests {
             (
                 "PlayerId",
                 serde_json::to_value(PlayerId::from("player_0")).unwrap(),
+            ),
+            (
+                "RuinsTokenId",
+                serde_json::to_value(sample_ruins_token_id).unwrap(),
             ),
             (
                 "SkillId",

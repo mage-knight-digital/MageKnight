@@ -481,6 +481,14 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                             },
                         })
                         .collect(),
+                    ruins_token: hex.ruins_token.as_ref().map(|rt| ClientRuinsToken {
+                        is_revealed: rt.is_revealed,
+                        token_id: if rt.is_revealed {
+                            Some(rt.token_id.clone())
+                        } else {
+                            None
+                        },
+                    }),
                     shield_tokens: hex.shield_tokens.clone(),
                 };
                 (key, value)
@@ -2698,5 +2706,96 @@ mod tests {
         let decoded_fallen_client: ClientGameState =
             serde_json::from_value(dic_fallen_json).unwrap();
         assert!(decoded_fallen_client.darkness_fallen);
+    }
+
+    #[test]
+    fn client_hex_state_projects_and_filters_ruins_token() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+
+        let all_ids = mk_data::ruins_tokens::all_ruins_token_ids();
+        let unrevealed_token_id = all_ids[0].clone();
+        let revealed_token_id = all_ids[1].clone();
+        assert_ne!(unrevealed_token_id, revealed_token_id);
+
+        let hex_keys: Vec<String> = state.map.hexes.keys().cloned().collect();
+        assert!(hex_keys.len() >= 3, "starting tile must provide at least 3 hexes");
+        let empty_key = hex_keys[0].clone();
+        let unrevealed_key = hex_keys[1].clone();
+        let revealed_key = hex_keys[2].clone();
+
+        state.map.hexes.get_mut(&empty_key).unwrap().ruins_token = None;
+        state.map.hexes.get_mut(&unrevealed_key).unwrap().ruins_token = Some(RuinsToken {
+            token_id: unrevealed_token_id.clone(),
+            is_revealed: false,
+        });
+        state.map.hexes.get_mut(&revealed_key).unwrap().ruins_token = Some(RuinsToken {
+            token_id: revealed_token_id.clone(),
+            is_revealed: true,
+        });
+
+        let client = to_client_state(&state, &player_id);
+
+        // 1. Hex without a ruins token projects None and serializes explicit JSON null.
+        let empty_hex = &client.map.hexes[&empty_key];
+        assert!(empty_hex.ruins_token.is_none());
+
+        // 2. Unrevealed ruins token hides token_id in both struct and JSON.
+        let unrevealed_hex = &client.map.hexes[&unrevealed_key];
+        let unrevealed = unrevealed_hex
+            .ruins_token
+            .as_ref()
+            .expect("unrevealed ruins token must be projected");
+        assert!(!unrevealed.is_revealed);
+        assert!(unrevealed.token_id.is_none());
+
+        // 3. Revealed ruins token exposes token_id in both struct and JSON.
+        let revealed_hex = &client.map.hexes[&revealed_key];
+        let revealed = revealed_hex
+            .ruins_token
+            .as_ref()
+            .expect("revealed ruins token must be projected");
+        assert!(revealed.is_revealed);
+        assert_eq!(revealed.token_id.as_ref(), Some(&revealed_token_id));
+
+        let json = serde_json::to_value(&client).unwrap();
+        let hexes_json = &json["map"]["hexes"];
+        assert_eq!(
+            hexes_json[&empty_key].get("ruinsToken"),
+            Some(&serde_json::Value::Null),
+            "empty hex must explicitly serialize ruinsToken: null"
+        );
+        assert_eq!(
+            hexes_json[&unrevealed_key]["ruinsToken"],
+            serde_json::json!({ "isRevealed": false, "tokenId": null })
+        );
+        assert_eq!(
+            hexes_json[&revealed_key]["ruinsToken"],
+            serde_json::json!({ "isRevealed": true, "tokenId": revealed_token_id.as_str() })
+        );
+
+        let raw_json = serde_json::to_string(&hexes_json[&unrevealed_key]).unwrap();
+        assert!(
+            !raw_json.contains(unrevealed_token_id.as_str()),
+            "unrevealed ruins hex JSON must not leak token_id: {raw_json}"
+        );
+
+        // 4. Round-trip deserialization back into ClientGameState preserves all three states.
+        let round_tripped: ClientGameState = serde_json::from_value(json).unwrap();
+        assert!(round_tripped.map.hexes[&empty_key].ruins_token.is_none());
+        assert_eq!(
+            round_tripped.map.hexes[&unrevealed_key]
+                .ruins_token
+                .as_ref()
+                .map(|rt| (rt.is_revealed, rt.token_id.as_ref())),
+            Some((false, None))
+        );
+        assert_eq!(
+            round_tripped.map.hexes[&revealed_key]
+                .ruins_token
+                .as_ref()
+                .map(|rt| (rt.is_revealed, rt.token_id.as_ref())),
+            Some((true, Some(&revealed_token_id)))
+        );
     }
 }

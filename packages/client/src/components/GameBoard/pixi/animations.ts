@@ -67,6 +67,7 @@ interface TweenState {
   easing: EasingFunction;
   onComplete?: () => void;
   onUpdate?: (progress: number) => void;
+  onCancel?: () => void;
 }
 
 /**
@@ -111,11 +112,15 @@ export class AnimationManager {
    */
   private update(deltaMs: number): void {
     const completed: string[] = [];
+    const cancelled: Array<() => void> = [];
 
     for (const [id, tween] of this.tweens) {
       // Guard: skip if container was destroyed (prevents null access errors)
       if (tween.target.destroyed) {
         completed.push(id);
+        if (tween.onCancel) {
+          cancelled.push(tween.onCancel);
+        }
         continue;
       }
 
@@ -151,10 +156,20 @@ export class AnimationManager {
       }
     }
 
-    // Remove completed tweens
+    // Remove completed tweens before invoking cancellation callbacks
     for (const id of completed) {
       this.tweens.delete(id);
     }
+    for (const onCancel of cancelled) {
+      onCancel();
+    }
+  }
+
+  private cancelExisting(id: string): void {
+    const existing = this.tweens.get(id);
+    if (!existing) return;
+    this.tweens.delete(id);
+    existing.onCancel?.();
   }
 
   /**
@@ -169,7 +184,7 @@ export class AnimationManager {
     onComplete?: () => void
   ): void {
     // Cancel existing tween for this id
-    this.tweens.delete(id);
+    this.cancelExisting(id);
 
     this.tweens.set(id, {
       target,
@@ -206,10 +221,11 @@ export class AnimationManager {
       easing?: EasingFunction;
       onComplete?: () => void;
       onUpdate?: (progress: number) => void;
+      onCancel?: () => void;
     }
   ): void {
     // Cancel existing tween for this id
-    this.tweens.delete(id);
+    this.cancelExisting(id);
 
     this.tweens.set(id, {
       target,
@@ -228,6 +244,7 @@ export class AnimationManager {
       easing: options.easing ?? Easing.easeOutQuad,
       onComplete: options.onComplete,
       onUpdate: options.onUpdate,
+      onCancel: options.onCancel,
     });
   }
 
@@ -235,7 +252,7 @@ export class AnimationManager {
    * Cancel a tween by id
    */
   cancel(id: string): void {
-    this.tweens.delete(id);
+    this.cancelExisting(id);
   }
 
   /**
@@ -249,17 +266,33 @@ export class AnimationManager {
    * Cancel all tweens
    */
   cancelAll(): void {
+    const callbacks: Array<() => void> = [];
+    for (const tween of this.tweens.values()) {
+      if (tween.onCancel) {
+        callbacks.push(tween.onCancel);
+      }
+    }
     this.tweens.clear();
+    for (const onCancel of callbacks) {
+      onCancel();
+    }
   }
 
   /**
    * Cancel all tweens targeting a specific container
    */
   cancelForTarget(target: Container): void {
+    const callbacks: Array<() => void> = [];
     for (const [id, tween] of this.tweens) {
       if (tween.target === target) {
         this.tweens.delete(id);
+        if (tween.onCancel) {
+          callbacks.push(tween.onCancel);
+        }
       }
+    }
+    for (const onCancel of callbacks) {
+      onCancel();
     }
   }
 
@@ -337,6 +370,19 @@ export function animateFlip(
   const halfDuration = duration / 2;
   const originalY = container.position.y;
   const originalScaleY = container.scale.y;
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    onComplete?.();
+  };
+  const setTargetsScaleX = (scaleX: number) => {
+    for (const target of additionalScaleTargets) {
+      if (!(target as { destroyed?: boolean }).destroyed) {
+        target.scale.x = scaleX;
+      }
+    }
+  };
 
   // First half: scale X from 1 to 0 while lifting
   animManager.animate(`${id}-out`, container, {
@@ -345,19 +391,18 @@ export function animateFlip(
     onUpdate: (progress) => {
       const scaleX = 1 - progress;
       container.scale.x = scaleX;
-      for (const target of additionalScaleTargets) {
-        target.scale.x = scaleX;
-      }
+      setTargetsScaleX(scaleX);
 
       // Lift effect
       const lift = 1 + (liftScale - 1) * progress;
       container.scale.y = originalScaleY * lift;
       container.position.y = originalY + liftY * progress;
     },
+    onCancel: finish,
     onComplete: () => {
-      // Guard: if container was destroyed, abort
+      // Guard: if container was detached, abort
       if (!container.parent) {
-        onComplete?.();
+        finish();
         return;
       }
 
@@ -366,9 +411,7 @@ export function animateFlip(
 
       // Reset X scale to 0 for second half
       container.scale.x = 0;
-      for (const target of additionalScaleTargets) {
-        target.scale.x = 0;
-      }
+      setTargetsScaleX(0);
 
       // Second half: scale X from 0 to 1 while settling
       animManager.animate(`${id}-in`, container, {
@@ -376,9 +419,7 @@ export function animateFlip(
         easing: Easing.easeOutQuad,
         onUpdate: (progress) => {
           container.scale.x = progress;
-          for (const target of additionalScaleTargets) {
-            target.scale.x = progress;
-          }
+          setTargetsScaleX(progress);
 
           // Settle back down
           const settleProgress = 1 - progress;
@@ -386,15 +427,14 @@ export function animateFlip(
           container.scale.y = originalScaleY * lift;
           container.position.y = originalY + liftY * settleProgress;
         },
+        onCancel: finish,
         onComplete: () => {
           // Reset to exact final values
           container.scale.x = 1;
           container.scale.y = originalScaleY;
           container.position.y = originalY;
-          for (const target of additionalScaleTargets) {
-            target.scale.x = 1;
-          }
-          onComplete?.();
+          setTargetsScaleX(1);
+          finish();
         },
       });
     },

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_PLAYER_ID: &str = "player_0";
 pub const PLAYER_ID_PREFIX: &str = "player_";
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const PROTOCOL_VERSION_HEADER: &str = "X-MK-Protocol-Version";
 pub const PROTOCOL_VERSION_QUERY_PARAM: &str = "protocolVersion";
 pub const ERR_PROTOCOL_MISMATCH: &str = "protocol_mismatch";

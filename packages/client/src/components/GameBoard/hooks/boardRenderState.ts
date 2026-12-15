@@ -5,6 +5,7 @@ export interface MapRenderSignatures {
   readonly tiles: string;
   readonly tileSlots: string;
   readonly enemies: string;
+  readonly ruins: string;
   readonly shields: string;
 }
 
@@ -12,6 +13,7 @@ export interface BoardLayerUpdatePlan {
   readonly renderBoardShape: boolean;
   readonly renderTiles: boolean;
   readonly renderEnemies: boolean;
+  readonly renderRuins: boolean;
   readonly renderShields: boolean;
 }
 
@@ -28,6 +30,7 @@ const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   tiles: "",
   tileSlots: "",
   enemies: "",
+  ruins: "",
   shields: "",
 };
 
@@ -74,6 +77,16 @@ export function computeMapRenderSignatures(
     .filter(Boolean)
     .join("|");
 
+  const ruins = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      if (!hex || hex.ruinsToken === null) return "";
+      const hasEnemies = hex.enemies.length > 0 ? 1 : 0;
+      return `${k}:${hex.ruinsToken.isRevealed ? 1 : 0}:${hex.ruinsToken.tokenId ?? ""}:${hasEnemies}`;
+    })
+    .filter(Boolean)
+    .join("|");
+
   const shields = hexKeys
     .map((k) => {
       const hex = map.hexes[k];
@@ -87,10 +100,11 @@ export function computeMapRenderSignatures(
     .join("|");
 
   return {
-    combined: `${tiles}#${tileSlots}#${enemies}#${shields}`,
+    combined: `${tiles}#${tileSlots}#${enemies}#${ruins}#${shields}`,
     tiles,
     tileSlots,
     enemies,
+    ruins,
     shields,
   };
 }
@@ -107,6 +121,7 @@ export function planBoardLayerUpdates(
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: true,
     };
   }
@@ -114,36 +129,62 @@ export function planBoardLayerUpdates(
   const renderBoardShape = prev.tileSlots !== next.tileSlots;
   const renderTiles = prev.tiles !== next.tiles;
   const renderEnemies = prev.enemies !== next.enemies;
+  // Enemies and ruins each own only their prefixed children (`enemy-*` vs `ruins-*`), so
+  // unrelated enemy updates never clear ruins; shared-hex enemy presence is encoded in `ruins`.
+  const renderRuins = prev.ruins !== next.ruins;
   const renderShields = prev.shields !== next.shields;
 
   return {
     renderBoardShape,
     renderTiles,
     renderEnemies,
+    renderRuins,
     renderShields,
   };
 }
 
+export const INCOMPLETE_LAYER_SIGNATURE = "__incomplete__";
+
+export interface PostRenderSignatureOptions {
+  readonly deferEnemyCommit?: boolean;
+  readonly enemyRenderIncomplete?: boolean;
+  readonly ruinsRenderIncomplete?: boolean;
+}
+
 /**
  * Resolve the signatures to commit after a render pass.
- * When enemy rendering was skipped or deferred (flip animation already in
- * flight, or tile-reveal callback still pending), preserve the previous signature
- * so a catch-up or interrupting render pass will still draw enemies.
+ * Preserves `prev` when enemy/ruins rendering was deferred (flip animation in flight or
+ * tile-reveal callback pending), and marks the layer `INCOMPLETE_LAYER_SIGNATURE` when a
+ * texture failed to load so any subsequent pass (retry, scrub-back, or removal) reconciles it
+ * without blocking unrelated layers.
  */
 export function resolvePostRenderMapSignatures(
   prev: MapRenderSignatures | null,
   next: MapRenderSignatures,
   layerPlan: BoardLayerUpdatePlan,
-  deferEnemyCommit: boolean
+  options: PostRenderSignatureOptions = {}
 ): MapRenderSignatures {
-  if (deferEnemyCommit && prev && layerPlan.renderEnemies) {
-    return {
-      ...next,
-      enemies: prev.enemies,
-    };
+  const deferEnemyCommit = Boolean(options.deferEnemyCommit);
+  const enemies = options.enemyRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : deferEnemyCommit && prev && layerPlan.renderEnemies
+      ? prev.enemies
+      : next.enemies;
+  const ruins = options.ruinsRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : deferEnemyCommit && prev && layerPlan.renderRuins
+      ? prev.ruins
+      : next.ruins;
+
+  if (enemies === next.enemies && ruins === next.ruins) {
+    return next;
   }
 
-  return next;
+  return {
+    ...next,
+    enemies,
+    ruins,
+  };
 }
 
 /**

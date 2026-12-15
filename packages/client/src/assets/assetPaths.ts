@@ -88,10 +88,14 @@ export function getEnemyImageUrl(enemyId: string): string {
   return assetUrl(`enemies/${enemyId}.jpg`);
 }
 
-export type EnemyTokenColor = "green" | "grey" | "brown" | "violet" | "red" | "white";
+export type EnemyTokenColor = "green" | "grey" | "brown" | "violet" | "red" | "white" | "yellow";
 
 export function getEnemyTokenBackUrl(color: EnemyTokenColor): string {
   return assetUrl(`enemies/backs/${color}.png`);
+}
+
+export function getRuinsTokenFaceUrl(tokenId: string): string {
+  return assetUrl(`sites/ruins/${tokenId}.png`);
 }
 
 /**

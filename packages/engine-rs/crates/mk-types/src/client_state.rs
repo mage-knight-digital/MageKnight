@@ -312,7 +312,18 @@ pub struct ClientHexState {
     pub site: Option<ClientSite>,
     pub rampaging_enemies: Vec<RampagingEnemyType>,
     pub enemies: Vec<ClientHexEnemy>,
+    pub ruins_token: Option<ClientRuinsToken>,
     pub shield_tokens: Vec<PlayerId>,
+}
+
+/// Filtered ruins token — token_id hidden when unrevealed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientRuinsToken {
+    pub is_revealed: bool,
+    /// Only present when `is_revealed` is true.
+    pub token_id: Option<RuinsTokenId>,
 }
 
 /// Filtered hex enemy — token_id hidden when unrevealed.

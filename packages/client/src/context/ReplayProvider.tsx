@@ -21,7 +21,12 @@ import {
   type ClientGameState,
   type LegalAction,
 } from "../rust";
-import { isActionToken, isClientOffers, isCooperativeProposal } from "../rust/decodeServerMessage";
+import {
+  isActionToken,
+  isClientMap,
+  isClientOffers,
+  isCooperativeProposal,
+} from "../rust/decodeServerMessage";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
 // ---------------------------------------------------------------------------
@@ -375,8 +380,9 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     if (entry.message_type !== "state_update" || !entry.payload?.state) {
       continue;
     }
-    const { players, offers, pendingCooperativeAssault } = entry.payload.state as {
+    const { players, map, offers, pendingCooperativeAssault } = entry.payload.state as {
       players?: unknown;
+      map?: unknown;
       offers?: unknown;
       pendingCooperativeAssault?: unknown;
     };
@@ -386,6 +392,14 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
         code: REPLAY_ERROR_INVALID_STRUCTURE,
         message:
           "Invalid artifact format: state_update entry must include a valid 'players' array.",
+      };
+    }
+    if (!isClientMap(map)) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update entry must include a valid 'map' (including 'ruinsToken' on every hex).",
       };
     }
     if (!isClientOffers(offers)) {
