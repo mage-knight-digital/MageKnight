@@ -19,6 +19,7 @@ from .ndjson_index import (
 from .replay_converter import (
     convert_replay_to_artifact,
     detect_format,
+    is_valid_converted_artifact,
 )
 from .states_index import (
     build_states_ndjson,
@@ -49,18 +50,16 @@ def _safe_artifact_path(root: Path, name: str) -> Path | None:
         return None
 
 
-# In-progress build state: artifact name -> "building" | total_count
-_build_status: dict[str, str | int] = {}
-_build_lock = threading.Lock()
-
-# Maps replay filename -> converted artifact path (so states are built from
-# the full artifact, not the lightweight replay).
-_effective_json: dict[str, Path] = {}
-
-
 def create_app(artifacts_dir: Path | None = None) -> Flask:
     root = artifacts_dir or ARTIFACTS_DIR
     app = Flask(__name__, static_folder=VIEWER_DIR / "static", static_url_path="")
+
+    # Per-app build state: artifact name -> "building" | "error" | total_count
+    build_status: dict[str, str | int] = {}
+    build_lock = threading.Lock()
+    # Maps replay filename -> converted artifact path (so states are built from
+    # the full artifact, not the lightweight replay).
+    effective_json: dict[str, Path] = {}
 
     @app.route("/")
     def index():
@@ -97,6 +96,7 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
         json_path = _safe_artifact_path(root, name)
         if json_path is None or not json_path.is_file() or json_path.suffix != ".json":
             return jsonify({"error": "not found"}), 404
+        artifact_key = json_path.name
         ndjson_path = json_path.with_suffix(json_path.suffix + ".ndjson")
         index_path = json_path.with_suffix(json_path.suffix + ".ndjson.idx")
         states_path = json_path.with_suffix(json_path.suffix + ".states.ndjson")
@@ -105,7 +105,7 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
 
         def _resolve_effective_json() -> Path:
             """Return the artifact path to use for state building (may differ from json_path for replays)."""
-            return _effective_json.get(name, json_path)
+            return effective_json.get(artifact_key, json_path)
 
         def do_build_states_only():
             try:
@@ -118,7 +118,7 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
             except Exception:
                 logging.exception("Failed to build states ndjson")
 
-        with _build_lock:
+        with build_lock:
             if ndjson_path.exists() and index_path.exists():
                 total = count_entries(index_path)
                 if states_path.exists() and rebuild_states:
@@ -135,27 +135,27 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                         "hasStates": False,
                     })
                 return jsonify({"total": total, "status": "ready", "hasStates": True})
-            if _build_status.get(name) == "building":
+            if build_status.get(artifact_key) == "building":
                 return jsonify({"status": "building"})
+            build_status[artifact_key] = "building"
 
         def do_build():
             try:
-                with _build_lock:
-                    _build_status[name] = "building"
-
                 fmt = detect_format(json_path)
 
                 if fmt == "replay":
                     # Convert replay to full artifact first
                     cache_dir = root / VIEWER_CACHE_DIR
-                    artifact_path = cache_dir / name
+                    artifact_path = cache_dir / artifact_key
+                    if artifact_path.is_file() and not is_valid_converted_artifact(artifact_path):
+                        artifact_path.unlink(missing_ok=True)
                     if not artifact_path.is_file():
                         ok = convert_replay_to_artifact(json_path, artifact_path)
                         if not ok:
-                            with _build_lock:
-                                _build_status[name] = "error"
+                            with build_lock:
+                                build_status[artifact_key] = "error"
                             return
-                    _effective_json[name] = artifact_path
+                    effective_json[artifact_key] = artifact_path
                     # Build step index from artifact's messageLog
                     total = build_ndjson_from_message_log(artifact_path, ndjson_path, index_path)
                     # Build state index from the artifact
@@ -180,27 +180,28 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                         action_trace_total=total,
                     )
 
-                with _build_lock:
-                    _build_status[name] = total
+                with build_lock:
+                    build_status[artifact_key] = total
             except Exception:
-                with _build_lock:
-                    _build_status[name] = "error"
+                logging.exception("Failed to prepare artifact %s", artifact_key)
+                for partial in (ndjson_path, index_path, states_path, states_index_path):
+                    partial.unlink(missing_ok=True)
+                with build_lock:
+                    build_status[artifact_key] = "error"
 
-        with _build_lock:
-            if _build_status.get(name) == "building":
-                return jsonify({"status": "building"})
-            threading.Thread(target=do_build, daemon=True).start()
-            return jsonify({"status": "building"})
+        threading.Thread(target=do_build, daemon=True).start()
+        return jsonify({"status": "building"})
 
     @app.route("/api/artifacts/<path:name>/status")
     def status(name: str):
         json_path = _safe_artifact_path(root, name)
         if json_path is None:
             return jsonify({"error": "not found"}), 404
+        artifact_key = json_path.name
         ndjson_path = json_path.with_suffix(json_path.suffix + ".ndjson")
         index_path = json_path.with_suffix(json_path.suffix + ".ndjson.idx")
-        with _build_lock:
-            st = _build_status.get(name)
+        with build_lock:
+            st = build_status.get(artifact_key)
         if st == "building":
             return jsonify({"status": "building"})
         if st == "error":

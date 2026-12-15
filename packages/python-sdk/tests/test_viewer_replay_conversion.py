@@ -1,0 +1,405 @@
+"""Tests for replay-to-artifact conversion and viewer status/cache handling."""
+
+from __future__ import annotations
+
+import json
+import stat
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SDK_SRC = REPO_ROOT / "packages/python-sdk/src"
+if str(SDK_SRC) not in sys.path:
+    sys.path.insert(0, str(SDK_SRC))
+
+from mage_knight_sdk.sim.reporting import OUTCOME_ENDED, OUTCOME_INVARIANT_FAILURE
+from mage_knight_sdk.viewer.replay_converter import (
+    OUTCOME_ERROR,
+    OUTCOME_IN_PROGRESS,
+    OUTCOME_STUCK,
+    convert_replay_to_artifact,
+    is_valid_converted_artifact,
+    read_artifact_outcome,
+)
+from mage_knight_sdk.viewer.server import VIEWER_CACHE_DIR, create_app
+
+
+def _write_fake_mk_cli(script_dir: Path, name: str, *, exit_code: int, artifact: dict) -> Path:
+    """Create an executable script mimicking mk-cli --replay <in> --to-artifact <out>."""
+    script_path = script_dir / name
+    artifact_json = json.dumps(artifact)
+    script_path.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "out_idx = args.index('--to-artifact') + 1\n"
+        f"pathlib.Path(args[out_idx]).write_text({artifact_json!r}, encoding='utf-8')\n"
+        f"if {exit_code} != 0:\n"
+        "    sys.stderr.write('Step 1: action index 999999 out of range (0..10)\\n')\n"
+        f"sys.exit({exit_code})\n",
+        encoding="utf-8",
+    )
+    script_path.chmod(script_path.stat().st_mode | stat.S_IEXEC)
+    return script_path
+
+
+def _sample_artifact(outcome: str, *, game_ended: bool, steps: int = 1) -> dict:
+    messages = [
+        {
+            "player_id": "player_0",
+            "message_type": "state_update",
+            "payload": {
+                "events": [{"type": "gameStarted", "seed": 42}],
+                "state": {"gameEnded": False, "round": 1},
+            },
+        }
+    ]
+    for idx in range(steps):
+        messages.append(
+            {
+                "player_id": "player_0",
+                "message_type": "state_update",
+                "payload": {
+                    "events": [
+                        {
+                            "type": "tacticSelected",
+                            "player_id": "player_0",
+                            "tactic_id": "early_bird",
+                        }
+                    ],
+                    "state": {
+                        "gameEnded": game_ended if idx == steps - 1 else False,
+                        "round": 1,
+                    },
+                    "legal_actions": ["SelectTactic { tactic_id: TacticId(\"early_bird\") }"],
+                    "chosen_action_index": 0,
+                    "chosen_action": "SelectTactic { tactic_id: TacticId(\"early_bird\") }",
+                },
+            }
+        )
+    return {
+        "run": {
+            "seed": 42,
+            "outcome": outcome,
+            "steps": steps,
+            "run_index": 0,
+            "game_id": "replay-42",
+        },
+        "messageLog": messages,
+    }
+
+
+def _poll_status_until_done(client, name: str, timeout: float = 5.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last_data: dict = {}
+    while time.monotonic() < deadline:
+        resp = client.get(f"/api/artifacts/{name}/status")
+        assert resp.status_code == 200
+        last_data = resp.get_json()
+        if last_data.get("status") not in ("building", "none"):
+            return last_data
+        time.sleep(0.02)
+    return last_data
+
+
+class TestViewerReplayConversion(unittest.TestCase):
+    def test_failed_conversion_reports_error_and_leaves_no_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "bad_replay.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 999999]}),
+                encoding="utf-8",
+            )
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-fail",
+                exit_code=1,
+                artifact=_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1),
+            )
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                cache_target = root / VIEWER_CACHE_DIR / "direct.json"
+                self.assertFalse(convert_replay_to_artifact(replay_path, cache_target))
+                self.assertFalse(cache_target.exists())
+
+                app = create_app(root)
+                client = app.test_client()
+                prep = client.post("/api/artifacts/bad_replay.json/prepare")
+                self.assertEqual(prep.status_code, 200)
+                status = _poll_status_until_done(client, "bad_replay.json")
+                self.assertEqual(status, {"status": "error"})
+
+                # Neither cache file nor derived ndjson/index files may exist.
+                cache_dir = root / VIEWER_CACHE_DIR
+                cached_files = list(cache_dir.iterdir()) if cache_dir.exists() else []
+                self.assertEqual(cached_files, [])
+                self.assertFalse((root / "bad_replay.json.ndjson").exists())
+                self.assertFalse((root / "bad_replay.json.ndjson.idx").exists())
+
+                # Re-preparing must still report error (never falsely ready from cache).
+                prep_again = client.post("/api/artifacts/bad_replay.json/prepare")
+                self.assertEqual(prep_again.status_code, 200)
+                self.assertEqual(_poll_status_until_done(client, "bad_replay.json"), {"status": "error"})
+
+    def test_zero_exit_with_failure_outcome_is_rejected_and_not_cached(self) -> None:
+        for bad_outcome in (OUTCOME_ERROR, OUTCOME_STUCK):
+            with self.subTest(outcome=bad_outcome), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                replay_path = root / "legacy_fail.json"
+                replay_path.write_text(
+                    json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 999999]}),
+                    encoding="utf-8",
+                )
+                fake_cli = _write_fake_mk_cli(
+                    root,
+                    "fake-mk-cli-zero-bad",
+                    exit_code=0,
+                    artifact=_sample_artifact(bad_outcome, game_ended=False, steps=1),
+                )
+
+                with mock.patch(
+                    "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                    return_value=fake_cli,
+                ):
+                    app = create_app(root)
+                    client = app.test_client()
+                    self.assertEqual(
+                        client.post("/api/artifacts/legacy_fail.json/prepare").status_code, 200
+                    )
+                    self.assertEqual(
+                        _poll_status_until_done(client, "legacy_fail.json"),
+                        {"status": "error"},
+                    )
+                    cache_dir = root / VIEWER_CACHE_DIR
+                    cached_files = list(cache_dir.iterdir()) if cache_dir.exists() else []
+                    self.assertEqual(cached_files, [])
+
+    def test_stale_failed_cache_entry_is_evicted_not_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "stale.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 999999]}),
+                encoding="utf-8",
+            )
+            cache_dir = root / VIEWER_CACHE_DIR
+            cache_dir.mkdir(parents=True)
+            stale_cache = cache_dir / "stale.json"
+            stale_cache.write_text(
+                json.dumps(_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1)),
+                encoding="utf-8",
+            )
+
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-fail",
+                exit_code=1,
+                artifact=_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1),
+            )
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app = create_app(root)
+                client = app.test_client()
+                self.assertEqual(
+                    client.post("/api/artifacts/stale.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client, "stale.json"),
+                    {"status": "error"},
+                )
+                self.assertFalse(stale_cache.exists())
+
+    def test_valid_prefix_in_progress_loads_ready_in_viewer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "prefix.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0]}),
+                encoding="utf-8",
+            )
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-prefix",
+                exit_code=0,
+                artifact=_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1),
+            )
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app = create_app(root)
+                client = app.test_client()
+                self.assertEqual(
+                    client.post("/api/artifacts/prefix.json/prepare").status_code, 200
+                )
+                status = _poll_status_until_done(client, "prefix.json")
+                self.assertEqual(status, {"status": "ready", "total": 1, "hasStates": True})
+
+                entries_resp = client.get("/api/artifacts/prefix.json/entries?offset=0&limit=10")
+                self.assertEqual(entries_resp.status_code, 200)
+                self.assertEqual(len(entries_resp.get_json()["entries"]), 1)
+
+                state_resp = client.get("/api/artifacts/prefix.json/state?step=0")
+                self.assertEqual(state_resp.status_code, 200)
+                updates = state_resp.get_json()["updates"]
+                self.assertEqual(updates[0]["payload"]["state"]["gameEnded"], False)
+
+                cached = root / VIEWER_CACHE_DIR / "prefix.json"
+                self.assertTrue(cached.is_file())
+                self.assertEqual(read_artifact_outcome(cached), OUTCOME_IN_PROGRESS)
+
+    def test_complete_replay_ended_loads_ready_in_viewer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "complete.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 1]}),
+                encoding="utf-8",
+            )
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-complete",
+                exit_code=0,
+                artifact=_sample_artifact(OUTCOME_ENDED, game_ended=True, steps=2),
+            )
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app = create_app(root)
+                client = app.test_client()
+                self.assertEqual(
+                    client.post("/api/artifacts/complete.json/prepare").status_code, 200
+                )
+                status = _poll_status_until_done(client, "complete.json")
+                self.assertEqual(status, {"status": "ready", "total": 2, "hasStates": True})
+
+                state_resp = client.get("/api/artifacts/complete.json/state?step=1")
+                self.assertEqual(state_resp.status_code, 200)
+                updates = state_resp.get_json()["updates"]
+                self.assertEqual(updates[0]["payload"]["state"]["gameEnded"], True)
+
+                cached = root / VIEWER_CACHE_DIR / "complete.json"
+                self.assertTrue(cached.is_file())
+                self.assertEqual(read_artifact_outcome(cached), OUTCOME_ENDED)
+
+    def test_read_artifact_outcome_handles_fast_path_v2_and_ijson_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # Fast path (run first)
+            fast_path = root / "fast.json"
+            fast_path.write_text(
+                json.dumps(_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False)),
+                encoding="utf-8",
+            )
+            self.assertEqual(read_artifact_outcome(fast_path), OUTCOME_IN_PROGRESS)
+            self.assertTrue(is_valid_converted_artifact(fast_path))
+
+            # Fast path with artifact_version before run (forward-compatible with #1345)
+            v2_path = root / "v2.json"
+            v2_path.write_text(
+                json.dumps({"artifact_version": 2, **_sample_artifact(OUTCOME_ENDED, game_ended=True)}),
+                encoding="utf-8",
+            )
+            self.assertEqual(read_artifact_outcome(v2_path), OUTCOME_ENDED)
+
+            # Fallback path where "run" appears after >4KB of messageLog (sorted keys)
+            padded_messages = [
+                {
+                    "player_id": "player_0",
+                    "message_type": "state_update",
+                    "payload": {"padding": "x" * 1024, "state": {"gameEnded": False}},
+                }
+                for _ in range(6)
+            ]
+            fallback_path = root / "sorted.json"
+            fallback_path.write_text(
+                json.dumps(
+                    {
+                        "messageLog": padded_messages,
+                        "run": {"seed": 42, "outcome": OUTCOME_ENDED, "steps": 6},
+                    },
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(read_artifact_outcome(fallback_path), OUTCOME_ENDED)
+
+            # Corrupt and missing-outcome files fail closed
+            corrupt_path = root / "corrupt.json"
+            corrupt_path.write_text("{not valid json", encoding="utf-8")
+            self.assertIsNone(read_artifact_outcome(corrupt_path))
+            self.assertFalse(is_valid_converted_artifact(corrupt_path))
+
+            missing_outcome_path = root / "no_outcome.json"
+            missing_outcome_path.write_text(
+                json.dumps({"run": {"seed": 42}, "messageLog": []}),
+                encoding="utf-8",
+            )
+            self.assertIsNone(read_artifact_outcome(missing_outcome_path))
+            self.assertFalse(is_valid_converted_artifact(missing_outcome_path))
+
+    def test_direct_failure_artifact_remains_viewable_and_apps_are_isolated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp1, tempfile.TemporaryDirectory() as tmp2:
+            root1 = Path(tmp1)
+            root2 = Path(tmp2)
+
+            # Direct artifact (not a lightweight replay) with failure outcome still loads
+            direct_path = root1 / "shared_name.json"
+            direct_path.write_text(
+                json.dumps(_sample_artifact(OUTCOME_INVARIANT_FAILURE, game_ended=False, steps=1)),
+                encoding="utf-8",
+            )
+            app1 = create_app(root1)
+            client1 = app1.test_client()
+            self.assertEqual(
+                client1.post("/api/artifacts/shared_name.json/prepare").status_code, 200
+            )
+            self.assertEqual(
+                _poll_status_until_done(client1, "shared_name.json"),
+                {"status": "ready", "total": 1, "hasStates": True},
+            )
+
+            # Separate app with the same filename must not inherit app1's ready state
+            bad_replay = root2 / "shared_name.json"
+            bad_replay.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 999999]}),
+                encoding="utf-8",
+            )
+            fake_cli = _write_fake_mk_cli(
+                root2,
+                "fake-mk-cli-fail",
+                exit_code=1,
+                artifact=_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1),
+            )
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app2 = create_app(root2)
+                client2 = app2.test_client()
+                self.assertEqual(
+                    client2.post("/api/artifacts/shared_name.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client2, "shared_name.json"),
+                    {"status": "error"},
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
