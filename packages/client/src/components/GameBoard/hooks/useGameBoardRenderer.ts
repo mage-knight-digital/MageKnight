@@ -53,6 +53,7 @@ import {
 } from "../pixi/rendering";
 import { preloadIntroAssets } from "../pixi/preloadIntroAssets";
 import {
+  INCOMPLETE_LAYER_SIGNATURE,
   computeHeroRenderSignature,
   computeHeroVisualKey,
   computeMapRenderSignatures,
@@ -323,6 +324,8 @@ export function useGameBoardRenderer({
       flipAnimationInProgressRef.current = true;
 
       let remainingGroups = activeGroups;
+      let enemiesFlipIncomplete = false;
+      let ruinsFlipIncomplete = false;
       const handleGroupComplete = () => {
         if (sessionIdRef.current !== sessionId) return;
         remainingGroups -= 1;
@@ -330,6 +333,17 @@ export function useGameBoardRenderer({
         pendingFlipTokenIdsRef.current = new Set();
         pendingRuinsFlipHexKeysRef.current = new Set();
         flipAnimationInProgressRef.current = false;
+        if ((enemiesFlipIncomplete || ruinsFlipIncomplete) && prevMapSignaturesRef.current) {
+          prevMapSignaturesRef.current = {
+            ...prevMapSignaturesRef.current,
+            enemies: enemiesFlipIncomplete
+              ? INCOMPLETE_LAYER_SIGNATURE
+              : prevMapSignaturesRef.current.enemies,
+            ruins: ruinsFlipIncomplete
+              ? INCOMPLETE_LAYER_SIGNATURE
+              : prevMapSignaturesRef.current.ruins,
+          };
+        }
         if (hasDeferredUpdateDuringFlipRef.current) {
           hasDeferredUpdateDuringFlipRef.current = false;
           setPostFlipUpdateCounter((c) => c + 1);
@@ -345,7 +359,12 @@ export function useGameBoardRenderer({
             targetAnimManager,
             targetParticleManager,
             0,
-            handleGroupComplete,
+            (allSucceeded) => {
+              if (!allSucceeded) {
+                enemiesFlipIncomplete = true;
+              }
+              handleGroupComplete();
+            },
             isSessionEnded
           );
         }
@@ -357,6 +376,9 @@ export function useGameBoardRenderer({
                 return Boolean(token?.isRevealed && token.tokenId === target.tokenId);
               })
             : ruinsTargets;
+          if (liveRuinsTargets.length < ruinsTargets.length) {
+            ruinsFlipIncomplete = true;
+          }
           if (liveRuinsTargets.length === 0) {
             handleGroupComplete();
           } else {
@@ -366,7 +388,12 @@ export function useGameBoardRenderer({
               targetAnimManager,
               targetParticleManager,
               0,
-              handleGroupComplete,
+              (allSucceeded) => {
+                if (!allSucceeded) {
+                  ruinsFlipIncomplete = true;
+                }
+                handleGroupComplete();
+              },
               isSessionEnded
             );
           }
@@ -464,7 +491,7 @@ export function useGameBoardRenderer({
     if (!wasFlipInProgress) {
       const { currentRevealedEnemyIds, enemyInfoByTokenId } =
         collectRevealedEnemies(currentMap.hexes);
-      const { currentRevealedRuins, ruinsCoordByHexKey } = collectRevealedRuins(
+      const { currentRevealedRuins, ruinsMetaByHexKey } = collectRevealedRuins(
         currentMap.hexes
       );
 
@@ -479,9 +506,13 @@ export function useGameBoardRenderer({
       const newlyRevealedRuins: RuinsFlipTarget[] = [];
       for (const [key, tokenId] of currentRevealedRuins) {
         if (revealedRuinsHexKeysRef.current.get(key) !== tokenId) {
-          const hexCoord = ruinsCoordByHexKey.get(key);
-          if (hexCoord) {
-            newlyRevealedRuins.push({ tokenId, hexCoord });
+          const meta = ruinsMetaByHexKey.get(key);
+          if (meta) {
+            newlyRevealedRuins.push({
+              tokenId,
+              hexCoord: meta.hexCoord,
+              hasEnemies: meta.hasEnemies,
+            });
           }
         }
       }
@@ -533,10 +564,14 @@ export function useGameBoardRenderer({
         const appendRuinsTarget = (key: string, tokenId: string) => {
           if (reconciledRuinsKeys.has(key)) return;
           if (currentRevealedRuins.get(key) !== tokenId) return;
-          const hexCoord = ruinsCoordByHexKey.get(key);
-          if (!hexCoord) return;
+          const meta = ruinsMetaByHexKey.get(key);
+          if (!meta) return;
           reconciledRuinsKeys.add(key);
-          reconciledRuinsTargets.push({ tokenId, hexCoord });
+          reconciledRuinsTargets.push({
+            tokenId,
+            hexCoord: meta.hexCoord,
+            hasEnemies: meta.hasEnemies,
+          });
         };
         for (const existing of pendingRuinsFlipTargetsRef.current) {
           appendRuinsTarget(hexKey(existing.hexCoord), existing.tokenId);
@@ -742,7 +777,7 @@ export function useGameBoardRenderer({
                       : 0;
                   const heroRevealTime = tileAnimationTime + estimatedEnemyDuration;
 
-                  await renderEnemies(
+                  const introEnemiesResult = await renderEnemies(
                     layers,
                     currentMap.hexes,
                     animManager,
@@ -759,7 +794,7 @@ export function useGameBoardRenderer({
                   );
                   if (isCancelledOrReset()) return;
 
-                  await renderRuinsTokens(
+                  const introRuinsResult = await renderRuinsTokens(
                     layers,
                     currentMap.hexes,
                     animManager,
@@ -780,7 +815,15 @@ export function useGameBoardRenderer({
                     latestShieldRenderKeyRef.current,
                     true
                   );
-                  prevMapSignaturesRef.current = currentSignatures;
+                  prevMapSignaturesRef.current = {
+                    ...currentSignatures,
+                    enemies: introEnemiesResult.complete
+                      ? currentSignatures.enemies
+                      : INCOMPLETE_LAYER_SIGNATURE,
+                    ruins: introRuinsResult.complete
+                      ? currentSignatures.ruins
+                      : INCOMPLETE_LAYER_SIGNATURE,
+                  };
 
                   // Render all heroes with intro animation using latest player state
                   const introPlayers = latestPlayersRef.current ?? [];
@@ -945,7 +988,7 @@ export function useGameBoardRenderer({
                 particleManager &&
                 hexKeysToReveal.size > 0
               ) {
-                await renderEnemies(
+                const revealEnemiesResult = await renderEnemies(
                   layers,
                   currentMap.hexes,
                   animManager,
@@ -964,7 +1007,16 @@ export function useGameBoardRenderer({
                 );
                 if (isCancelledOrReset()) return;
 
-                await renderRuinsTokens(
+                if (prevMapSignaturesRef.current) {
+                  prevMapSignaturesRef.current = {
+                    ...prevMapSignaturesRef.current,
+                    enemies: revealEnemiesResult.complete
+                      ? currentSignatures.enemies
+                      : INCOMPLETE_LAYER_SIGNATURE,
+                  };
+                }
+
+                const revealRuinsResult = await renderRuinsTokens(
                   layers,
                   currentMap.hexes,
                   animManager,
@@ -982,8 +1034,9 @@ export function useGameBoardRenderer({
                 if (prevMapSignaturesRef.current) {
                   prevMapSignaturesRef.current = {
                     ...prevMapSignaturesRef.current,
-                    enemies: currentSignatures.enemies,
-                    ruins: currentSignatures.ruins,
+                    ruins: revealRuinsResult.complete
+                      ? currentSignatures.ruins
+                      : INCOMPLETE_LAYER_SIGNATURE,
                   };
                 }
               } else {
@@ -1010,9 +1063,12 @@ export function useGameBoardRenderer({
           setRevealingUpdateCounter((c) => c + 1);
         }
 
+        let enemyRenderIncomplete = false;
+        let ruinsRenderIncomplete = false;
+
         if (!deferredEnemiesToReveal && !wasFlipInProgress) {
           if (layerPlan.renderEnemies) {
-            await renderEnemies(
+            const enemyResult = await renderEnemies(
               layers,
               currentMap.hexes,
               animManager,
@@ -1027,10 +1083,21 @@ export function useGameBoardRenderer({
               isCancelledOrReset
             );
             if (isCancelledOrReset()) return;
+            enemyRenderIncomplete = !enemyResult.complete;
+            // Record enemy swap before awaiting ruins so a cancelled ruins load during scrub-back
+            // still tells the next frame to restore the enemy layer cleanly.
+            if (prevMapSignaturesRef.current) {
+              prevMapSignaturesRef.current = {
+                ...prevMapSignaturesRef.current,
+                enemies: enemyResult.complete
+                  ? currentSignatures.enemies
+                  : INCOMPLETE_LAYER_SIGNATURE,
+              };
+            }
           }
 
           if (layerPlan.renderRuins) {
-            await renderRuinsTokens(
+            const ruinsResult = await renderRuinsTokens(
               layers,
               currentMap.hexes,
               animManager,
@@ -1043,6 +1110,7 @@ export function useGameBoardRenderer({
               isCancelledOrReset
             );
             if (isCancelledOrReset()) return;
+            ruinsRenderIncomplete = !ruinsResult.complete;
           }
 
           if (
@@ -1066,7 +1134,11 @@ export function useGameBoardRenderer({
           prevSigs,
           currentSignatures,
           layerPlan,
-          wasFlipInProgress || deferredEnemiesToReveal
+          {
+            deferEnemyCommit: wasFlipInProgress || deferredEnemiesToReveal,
+            enemyRenderIncomplete,
+            ruinsRenderIncomplete,
+          }
         );
       } catch (error) {
         console.error("[useGameBoardRenderer] Map render failed:", error);
@@ -1316,17 +1388,20 @@ function collectRevealedEnemies(hexes: Record<string, ClientHexState>) {
 
 function collectRevealedRuins(hexes: Record<string, ClientHexState>) {
   const currentRevealedRuins = new Map<string, string>();
-  const ruinsCoordByHexKey = new Map<string, HexCoord>();
+  const ruinsMetaByHexKey = new Map<string, { hexCoord: HexCoord; hasEnemies: boolean }>();
 
   for (const hex of Object.values(hexes)) {
     if (hex.ruinsToken?.isRevealed && hex.ruinsToken.tokenId) {
       const key = hexKey(hex.coord);
       currentRevealedRuins.set(key, hex.ruinsToken.tokenId);
-      ruinsCoordByHexKey.set(key, hex.coord);
+      ruinsMetaByHexKey.set(key, {
+        hexCoord: hex.coord,
+        hasEnemies: hex.enemies.length > 0,
+      });
     }
   }
 
-  return { currentRevealedRuins, ruinsCoordByHexKey };
+  return { currentRevealedRuins, ruinsMetaByHexKey };
 }
 
 /**

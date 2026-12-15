@@ -15,7 +15,6 @@ import {
   getTileImageUrl,
   getEnemyTokenBackUrl,
   getHeroTokenUrl,
-  getRuinsTokenBackUrl,
   getRuinsTokenFaceUrl,
   type EnemyTokenColor,
 } from "../../../assets/assetPaths";
@@ -72,7 +71,7 @@ export async function preloadIntroAssets(
   // Optional ruins artwork URLs: failures must not abort unrelated board layer updates.
   const optionalRuinsUrls: string[] = [];
   if (hasRuinsTokens) {
-    optionalRuinsUrls.push(getRuinsTokenBackUrl());
+    optionalRuinsUrls.push(getEnemyTokenBackUrl("yellow"));
   }
   for (const tokenId of revealedRuinsTokenIds) {
     optionalRuinsUrls.push(getRuinsTokenFaceUrl(tokenId));

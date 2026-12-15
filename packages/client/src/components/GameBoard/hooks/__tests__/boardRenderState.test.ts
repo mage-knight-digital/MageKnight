@@ -283,7 +283,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
+      renderRuins: false,
       renderShields: false,
     });
 
@@ -310,7 +310,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
+      renderRuins: false,
       renderShields: false,
     });
 
@@ -334,7 +334,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
+      renderRuins: false,
       renderShields: false,
     });
   });
@@ -531,7 +531,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
+      renderRuins: false,
       renderShields: false,
     });
     expect(
@@ -588,7 +588,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
+      renderRuins: false,
       renderShields: false,
     });
   });
@@ -715,5 +715,40 @@ describe("boardRenderState", () => {
       renderRuins: true,
       renderShields: false,
     });
+
+    // Adding an enemy on the SAME hex as an active ruins token updates ruins layout signature
+    const sharedHexEnemyRuinsMap: ClientMapState = {
+      ...revealedRuinsMap,
+      hexes: {
+        ...revealedRuinsMap.hexes,
+        "0,1": {
+          ...revealedRuinsMap.hexes["0,1"]!,
+          enemies: [{ color: "green", isRevealed: true, tokenId: "orc_1" }],
+        },
+      },
+    };
+    expect(
+      planBoardLayerUpdates(
+        revealedSig,
+        computeMapRenderSignatures(sharedHexEnemyRuinsMap)
+      )
+    ).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderEnemies: true,
+      renderRuins: true,
+      renderShields: false,
+    });
+
+    // Incomplete ruins render forces retry on both next frame and scrub-back without blocking tiles
+    const incompleteSig = resolvePostRenderMapSignatures(
+      unrevealedSig,
+      revealedSig,
+      ruinsOnlyPlan,
+      { ruinsRenderIncomplete: true }
+    );
+    expect(planBoardLayerUpdates(incompleteSig, revealedSig).renderRuins).toBe(true);
+    expect(planBoardLayerUpdates(incompleteSig, unrevealedSig).renderRuins).toBe(true);
+    expect(planBoardLayerUpdates(incompleteSig, revealedSig).renderTiles).toBe(false);
   });
 });

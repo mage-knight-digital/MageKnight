@@ -81,7 +81,8 @@ export function computeMapRenderSignatures(
     .map((k) => {
       const hex = map.hexes[k];
       if (!hex || hex.ruinsToken === null) return "";
-      return `${k}:${hex.ruinsToken.isRevealed ? 1 : 0}:${hex.ruinsToken.tokenId ?? ""}`;
+      const hasEnemies = hex.enemies.length > 0 ? 1 : 0;
+      return `${k}:${hex.ruinsToken.isRevealed ? 1 : 0}:${hex.ruinsToken.tokenId ?? ""}:${hasEnemies}`;
     })
     .filter(Boolean)
     .join("|");
@@ -128,8 +129,9 @@ export function planBoardLayerUpdates(
   const renderBoardShape = prev.tileSlots !== next.tileSlots;
   const renderTiles = prev.tiles !== next.tiles;
   const renderEnemies = prev.enemies !== next.enemies;
-  // renderEnemies clears layers.enemies (which also hosts ruins tokens), so any enemy redraw must redraw ruins.
-  const renderRuins = renderEnemies || prev.ruins !== next.ruins;
+  // Enemies and ruins each own only their prefixed children (`enemy-*` vs `ruins-*`), so
+  // unrelated enemy updates never clear ruins; shared-hex enemy presence is encoded in `ruins`.
+  const renderRuins = prev.ruins !== next.ruins;
   const renderShields = prev.shields !== next.shields;
 
   return {
@@ -141,27 +143,53 @@ export function planBoardLayerUpdates(
   };
 }
 
+export const INCOMPLETE_LAYER_SIGNATURE = "__incomplete__";
+
+export interface PostRenderSignatureOptions {
+  readonly deferEnemyCommit?: boolean;
+  readonly enemyRenderIncomplete?: boolean;
+  readonly ruinsRenderIncomplete?: boolean;
+}
+
 /**
  * Resolve the signatures to commit after a render pass.
- * When enemy/ruins rendering was skipped or deferred (flip animation already in
- * flight, or tile-reveal callback still pending), preserve the previous signature
- * so a catch-up or interrupting render pass will still draw them.
+ * Preserves `prev` when enemy/ruins rendering was deferred (flip animation in flight or
+ * tile-reveal callback pending), and marks the layer `INCOMPLETE_LAYER_SIGNATURE` when a
+ * texture failed to load so any subsequent pass (retry, scrub-back, or removal) reconciles it
+ * without blocking unrelated layers.
  */
 export function resolvePostRenderMapSignatures(
   prev: MapRenderSignatures | null,
   next: MapRenderSignatures,
   layerPlan: BoardLayerUpdatePlan,
-  deferEnemyCommit: boolean
+  deferEnemyCommitOrOptions: boolean | PostRenderSignatureOptions
 ): MapRenderSignatures {
-  if (deferEnemyCommit && prev && (layerPlan.renderEnemies || layerPlan.renderRuins)) {
-    return {
-      ...next,
-      enemies: layerPlan.renderEnemies ? prev.enemies : next.enemies,
-      ruins: layerPlan.renderRuins ? prev.ruins : next.ruins,
-    };
+  const opts: PostRenderSignatureOptions =
+    typeof deferEnemyCommitOrOptions === "boolean"
+      ? { deferEnemyCommit: deferEnemyCommitOrOptions }
+      : deferEnemyCommitOrOptions;
+
+  const deferEnemyCommit = Boolean(opts.deferEnemyCommit);
+  const enemies = opts.enemyRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : deferEnemyCommit && prev && layerPlan.renderEnemies
+      ? prev.enemies
+      : next.enemies;
+  const ruins = opts.ruinsRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : deferEnemyCommit && prev && layerPlan.renderRuins
+      ? prev.ruins
+      : next.ruins;
+
+  if (enemies === next.enemies && ruins === next.ruins) {
+    return next;
   }
 
-  return next;
+  return {
+    ...next,
+    enemies,
+    ruins,
+  };
 }
 
 /**

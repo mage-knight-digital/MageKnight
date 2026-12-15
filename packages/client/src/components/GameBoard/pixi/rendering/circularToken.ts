@@ -21,13 +21,45 @@ export const TOKEN_BOUNCE_DURATION = 100;
 export interface TokenAnimData {
   readonly container: Container;
   readonly position: PixelPosition;
+  readonly tokenSize: number;
 }
 
-export interface StagedCircularToken {
+export interface CircularTokenSpec {
+  readonly label: string;
+  readonly imageUrl: string;
+  /** Optional fallback image (e.g. token back) used when `imageUrl` fails to load. */
+  readonly fallbackImageUrl?: string;
+  readonly position: PixelPosition;
+  readonly tokenSize: number;
+  readonly shouldAnimate: boolean;
+}
+
+interface StagedCircularToken {
   readonly label: string;
   readonly texture: Texture;
   readonly position: PixelPosition;
+  readonly tokenSize: number;
   readonly shouldAnimate: boolean;
+}
+
+export interface RenderCircularTokenBatchOptions {
+  readonly layers: WorldLayers;
+  readonly labelPrefix: string;
+  readonly idPrefix: string;
+  readonly logLabel: string;
+  readonly specs: readonly CircularTokenSpec[];
+  readonly playIntro: boolean;
+  readonly animManager: AnimationManager | null;
+  readonly particleManager: ParticleManager | null;
+  readonly initialDelayMs: number;
+  readonly onIntroComplete?: () => void;
+  readonly isCancelled?: () => boolean;
+  readonly isDropCancelled?: () => boolean;
+}
+
+export interface RenderCircularTokenBatchResult {
+  /** False when cancelled or one or more primary textures failed to load. */
+  readonly complete: boolean;
 }
 
 export async function loadCachedTexture(url: string): Promise<Texture> {
@@ -173,27 +205,25 @@ export interface TokenDropIntroOptions {
   readonly playIntro: boolean;
   readonly animManager: AnimationManager | null;
   readonly particleManager: ParticleManager | null;
-  readonly tokenSize: number;
   readonly layers: WorldLayers;
   readonly initialDelayMs: number;
   readonly onIntroComplete?: () => void;
   readonly isDropCancelled?: () => boolean;
 }
 
-export function playTokenDropIntro({
+function playTokenDropIntro({
   idPrefix,
   tokens,
   playIntro,
   animManager,
   particleManager,
-  tokenSize,
   layers,
   initialDelayMs,
   onIntroComplete,
   isDropCancelled,
 }: TokenDropIntroOptions): void {
   if (playIntro && animManager && particleManager && tokens.length > 0) {
-    tokens.forEach(({ container, position }, index) => {
+    tokens.forEach(({ container, position, tokenSize }, index) => {
       animateTokenDrop({
         idPrefix,
         container,
@@ -218,29 +248,139 @@ export function playTokenDropIntro({
   }
 }
 
+/**
+ * Shared staged renderer for circular board token groups (`enemy-*`, `ruins-*`) hosted on `layers.enemies`.
+ * Stages all async texture loads (with optional fallback placeholders) before atomically replacing only
+ * children matching `labelPrefix`, then plays optional drop-intro animations.
+ */
+export async function renderCircularTokenBatch({
+  layers,
+  labelPrefix,
+  idPrefix,
+  logLabel,
+  specs,
+  playIntro,
+  animManager,
+  particleManager,
+  initialDelayMs,
+  onIntroComplete,
+  isCancelled,
+  isDropCancelled,
+}: RenderCircularTokenBatchOptions): Promise<RenderCircularTokenBatchResult> {
+  if (isCancelled?.()) return { complete: false };
+
+  const shouldAnimateIntro = Boolean(playIntro && animManager && particleManager);
+  const staged: StagedCircularToken[] = [];
+  let complete = true;
+
+  for (const spec of specs) {
+    try {
+      const texture = await loadCachedTexture(spec.imageUrl);
+      if (isCancelled?.()) return { complete: false };
+      staged.push({
+        label: spec.label,
+        texture,
+        position: spec.position,
+        tokenSize: spec.tokenSize,
+        shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
+      });
+    } catch (error) {
+      complete = false;
+      console.error(`Failed to load ${logLabel} texture: ${spec.imageUrl}`, error);
+      if (spec.fallbackImageUrl && spec.fallbackImageUrl !== spec.imageUrl) {
+        try {
+          const fallbackTexture = await loadCachedTexture(spec.fallbackImageUrl);
+          if (isCancelled?.()) return { complete: false };
+          staged.push({
+            label: spec.label,
+            texture: fallbackTexture,
+            position: spec.position,
+            tokenSize: spec.tokenSize,
+            shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
+          });
+        } catch (fallbackError) {
+          console.error(
+            `Failed to load fallback ${logLabel} texture: ${spec.fallbackImageUrl}`,
+            fallbackError
+          );
+        }
+      }
+    }
+  }
+
+  if (isCancelled?.()) return { complete: false };
+
+  // Atomically replace only children owned by this token group (`labelPrefix`).
+  const toRemove: Container[] = [];
+  for (const child of layers.enemies.children) {
+    if (child.label?.startsWith(labelPrefix)) {
+      toRemove.push(child as Container);
+    }
+  }
+  for (const child of toRemove) {
+    layers.enemies.removeChild(child);
+    child.destroy({ children: true });
+  }
+
+  const animatedTokens: TokenAnimData[] = [];
+  for (const entry of staged) {
+    const tokenContainer = createCircularTokenContainer(
+      entry.texture,
+      entry.label,
+      entry.position,
+      entry.tokenSize
+    );
+
+    if (entry.shouldAnimate) {
+      tokenContainer.alpha = 0;
+      tokenContainer.scale.set(0);
+      animatedTokens.push({
+        container: tokenContainer,
+        position: entry.position,
+        tokenSize: entry.tokenSize,
+      });
+    }
+
+    layers.enemies.addChild(tokenContainer);
+  }
+
+  playTokenDropIntro({
+    idPrefix,
+    tokens: animatedTokens,
+    playIntro,
+    animManager,
+    particleManager,
+    layers,
+    initialDelayMs,
+    onIntroComplete,
+    isDropCancelled,
+  });
+
+  return { complete };
+}
+
 export interface CircularTokenFlipTarget {
   readonly containerLabel: string;
   readonly revealedUrl: string;
   readonly position: PixelPosition;
+  readonly tokenSize: number;
 }
 
 export interface TokenFlipsOptions {
   readonly idPrefix: string;
   readonly logPrefix: string;
-  readonly tokenSize: number;
   readonly layers: WorldLayers;
   readonly targets: readonly CircularTokenFlipTarget[];
   readonly animManager: AnimationManager;
   readonly particleManager: ParticleManager;
   readonly initialDelayMs: number;
-  readonly onComplete?: () => void;
+  readonly onComplete?: (allSucceeded: boolean) => void;
   readonly isCancelled?: () => boolean;
 }
 
 export async function animateTokenFlips({
   idPrefix,
   logPrefix,
-  tokenSize,
   layers,
   targets,
   animManager,
@@ -250,23 +390,27 @@ export async function animateTokenFlips({
   isCancelled,
 }: TokenFlipsOptions): Promise<void> {
   if (targets.length === 0) {
-    onComplete?.();
+    onComplete?.(true);
     return;
   }
 
   let completedCount = 0;
+  let hadFailure = false;
   const totalToAnimate = targets.length;
-  const markComplete = () => {
+  const markComplete = (succeeded: boolean) => {
+    if (!succeeded) {
+      hadFailure = true;
+    }
     completedCount += 1;
     if (completedCount === totalToAnimate) {
-      onComplete?.();
+      onComplete?.(!hadFailure);
     }
   };
 
   for (let i = 0; i < targets.length; i++) {
     const target = targets[i];
     if (!target) {
-      markComplete();
+      markComplete(false);
       continue;
     }
 
@@ -276,14 +420,14 @@ export async function animateTokenFlips({
 
     if (!container) {
       console.warn(`[${logPrefix}] Could not find container: ${target.containerLabel}`);
-      markComplete();
+      markComplete(false);
       continue;
     }
 
     const sprite = container.children[1] as Sprite | undefined;
     if (!sprite) {
       console.warn(`[${logPrefix}] No sprite in container: ${target.containerLabel}`);
-      markComplete();
+      markComplete(false);
       continue;
     }
 
@@ -293,7 +437,7 @@ export async function animateTokenFlips({
     setTimeout(async () => {
       if (isCancelled?.()) return;
       if (container.destroyed || sprite.destroyed) {
-        markComplete();
+        markComplete(false);
         return;
       }
 
@@ -301,7 +445,7 @@ export async function animateTokenFlips({
         const revealedTexture = await loadCachedTexture(target.revealedUrl);
         if (isCancelled?.()) return;
         if (container.destroyed || sprite.destroyed) {
-          markComplete();
+          markComplete(false);
           return;
         }
 
@@ -312,27 +456,29 @@ export async function animateTokenFlips({
         if (mask) additionalScaleTargets.push(mask);
         if (border) additionalScaleTargets.push(border);
 
+        let didSwapTexture = false;
         animateFlip(animManager, `${idPrefix}-flip-${i}`, container, {
           duration: ENEMY_FLIP_DURATION_MS,
           additionalScaleTargets,
           onMidpoint: () => {
             if (isCancelled?.() || container.destroyed || sprite.destroyed) return;
             sprite.texture = revealedTexture;
-            sprite.width = tokenSize;
-            sprite.height = tokenSize;
+            sprite.width = target.tokenSize;
+            sprite.height = target.tokenSize;
+            didSwapTexture = true;
           },
           onComplete: () => {
             if (isCancelled?.()) return;
             if (!container.destroyed && container.parent && !layers.particles.destroyed) {
-              particleManager.miniDustBurst(layers.particles, target.position, tokenSize / 2);
+              particleManager.miniDustBurst(layers.particles, target.position, target.tokenSize / 2);
             }
-            markComplete();
+            markComplete(didSwapTexture);
           },
         });
       } catch (error) {
         console.error(`[${logPrefix}] Failed to load texture: ${target.revealedUrl}`, error);
         if (!isCancelled?.()) {
-          markComplete();
+          markComplete(false);
         }
       }
     }, delay);

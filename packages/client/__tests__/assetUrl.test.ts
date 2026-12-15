@@ -4,7 +4,7 @@ import {
   assetUrl,
   getAssetsBaseUrl,
   getBoardImageUrl,
-  getRuinsTokenBackUrl,
+  getEnemyTokenBackUrl,
   getRuinsTokenFaceUrl,
   setAssetsBaseUrlForSession,
 } from "../src/assets/assetPaths";
@@ -54,13 +54,15 @@ describe("assetUrl", () => {
   });
 
   it("resolves Ancient Ruins token back and face URLs under the active asset base", () => {
-    expect(getRuinsTokenBackUrl()).toBe("/assets/enemies/backs/yellow.png");
+    expect(getEnemyTokenBackUrl("yellow")).toBe("/assets/enemies/backs/yellow.png");
     expect(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE)).toBe(
       `/assets/sites/ruins/${TEST_RUINS_TOKEN_ALTAR_BLUE}.png`
     );
 
     setAssetsBaseUrlForSession("https://cdn.example.com/assets");
-    expect(getRuinsTokenBackUrl()).toBe("https://cdn.example.com/assets/enemies/backs/yellow.png");
+    expect(getEnemyTokenBackUrl("yellow")).toBe(
+      "https://cdn.example.com/assets/enemies/backs/yellow.png"
+    );
     expect(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE)).toBe(
       `https://cdn.example.com/assets/sites/ruins/${TEST_RUINS_TOKEN_ALTAR_BLUE}.png`
     );

@@ -17,7 +17,6 @@ import type {
 import {
   getEnemyImageUrl,
   getEnemyTokenBackUrl,
-  getRuinsTokenBackUrl,
   getRuinsTokenFaceUrl,
 } from "../src/assets/assetPaths";
 import { preloadIntroAssets } from "../src/components/GameBoard/pixi/preloadIntroAssets";
@@ -46,12 +45,13 @@ import { hexToPixel } from "../src/components/GameBoard/pixi/hexMath";
 import {
   TOKEN_BOUNCE_DURATION,
   TOKEN_DROP_DURATION,
+  getRuinsTokenLayout,
   renderEnemies,
   renderRuinsTokens,
 } from "../src/components/GameBoard/pixi/rendering";
 import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
 import { createInitialCameraState } from "../src/components/GameBoard/pixi/camera";
-import type { WorldLayers } from "../src/components/GameBoard/pixi/types";
+import { ENEMY_TOKEN_SIZE, type WorldLayers } from "../src/components/GameBoard/pixi/types";
 import {
   createCityHexState,
   createMinimalPlayer,
@@ -793,7 +793,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
     try {
       const players = [createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA })];
       await preloadIntroAssets(createCityMap([]), players);
-      expect(loadedUrls).not.toContain(getRuinsTokenBackUrl());
+      expect(loadedUrls).not.toContain(getEnemyTokenBackUrl("yellow"));
 
       loadedUrls.length = 0;
       const ruinsMap: ClientMapState = {
@@ -812,7 +812,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         },
       };
       await preloadIntroAssets(ruinsMap, players);
-      expect(loadedUrls).toContain(getRuinsTokenBackUrl());
+      expect(loadedUrls).toContain(getEnemyTokenBackUrl("yellow"));
       expect(loadedUrls).toContain(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE));
     } finally {
       loadSpy.mockRestore();
@@ -888,11 +888,11 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       await flushAsyncRender(550);
 
       expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
-        getTexture(getRuinsTokenBackUrl())
+        getTexture(getEnemyTokenBackUrl("yellow"))
       );
 
-      // Frame 2: Enemy-only change on another hex wipes layers.enemies via renderEnemies;
-      // planBoardLayerUpdates must force renderRuins so the ruins token survives.
+      // Frame 2: Enemy-only change on another hex only replaces enemy-* children,
+      // leaving the ruins-* token intact without needing to redraw ruins.
       await act(async () => {
         harness.root.render(
           <RendererHarness
@@ -915,7 +915,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         getTexture(getEnemyTokenBackUrl("grey"))
       );
       expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
-        getTexture(getRuinsTokenBackUrl())
+        getTexture(getEnemyTokenBackUrl("yellow"))
       );
 
       // Frame 3: Dawn reveals BOTH the enemy and the ruins token simultaneously.
@@ -942,7 +942,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         getTexture(getEnemyTokenBackUrl("grey"))
       );
       expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
-        getTexture(getRuinsTokenBackUrl())
+        getTexture(getEnemyTokenBackUrl("yellow"))
       );
 
       // Wait past FLIP_DELAY_AFTER_MOVE (HERO_MOVE_DURATION_MS + 100) + flip jitter.
@@ -979,7 +979,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         getTexture(getEnemyImageUrl("guardsmen"))
       );
       expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
-        getTexture(getRuinsTokenBackUrl())
+        getTexture(getEnemyTokenBackUrl("yellow"))
       );
 
       // Midpoint of ruins flip swaps the sprite texture to the revealed altar face.
@@ -1541,7 +1541,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       // No stale ruins flip may fire on the unrevealed ruins token.
       expect(startedAnimations.some((id) => id.startsWith("ruins-flip-"))).toBe(false);
       expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
-        getTexture(getRuinsTokenBackUrl())
+        getTexture(getEnemyTokenBackUrl("yellow"))
       );
       animateSpy.mockRestore();
     } finally {
@@ -1602,7 +1602,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
     }
   });
 
-  it("destroys removed enemy and ruins children on renderEnemies redraw and makes CircleShadow.destroy idempotent", async () => {
+  it("destroys only owned children per renderer, makes CircleShadow.destroy idempotent, and invokes AnimationManager onCancel on replacement and cancelAll", async () => {
     const loadSpy = spyAssetsLoad();
 
     try {
@@ -1628,17 +1628,22 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       expect(oldEnemy).toBeDefined();
       expect(oldRuins).toBeDefined();
       const oldEnemySprite = oldEnemy!.children[1] as Sprite | undefined;
+      const oldRuinsSprite = oldRuins!.children[1] as Sprite | undefined;
       expect(oldEnemySprite).toBeDefined();
-      expect(oldEnemy!.destroyed).toBe(false);
-      expect(oldEnemySprite!.destroyed).toBe(false);
-      expect(oldRuins!.destroyed).toBe(false);
+      expect(oldRuinsSprite).toBeDefined();
 
-      // Re-rendering enemies with an empty map must destroy removed children and their nested sprites.
+      // Re-rendering enemies destroys only enemy-* children and leaves ruins-* untouched.
       await renderEnemies(layers, {}, null, null, false);
-      expect(layers.enemies.children).toHaveLength(0);
       expect(oldEnemy!.destroyed).toBe(true);
       expect(oldEnemySprite!.destroyed).toBe(true);
+      expect(oldRuins!.destroyed).toBe(false);
+      expect(layers.enemies.children).toEqual([oldRuins!]);
+
+      // Re-rendering ruins destroys ruins-* children and their nested sprites.
+      await renderRuinsTokens(layers, {}, null, null, false);
       expect(oldRuins!.destroyed).toBe(true);
+      expect(oldRuinsSprite!.destroyed).toBe(true);
+      expect(layers.enemies.children).toHaveLength(0);
 
       // CircleShadow.destroy() must safely tolerate duplicate calls (e.g. onCancel + onComplete).
       const shadow = new CircleShadow(layers.particles, { x: 0, y: 0 }, 24);
@@ -1646,26 +1651,49 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       shadow.destroy();
       expect(() => shadow.destroy()).not.toThrow();
       expect(layers.particles.children).toHaveLength(0);
+
+      // AnimationManager must invoke onCancel on same-id replacement and cancelAll.
+      const animManager = new AnimationManager();
+      const target = new Container();
+      let replacedCancels = 0;
+      let cancelAllCancels = 0;
+      animManager.animate("slot-a", target, {
+        endAlpha: 0,
+        duration: 200,
+        onCancel: () => {
+          replacedCancels += 1;
+        },
+      });
+      animManager.animate("slot-a", target, {
+        endAlpha: 1,
+        duration: 200,
+        onCancel: () => {
+          cancelAllCancels += 1;
+        },
+      });
+      expect(replacedCancels).toBe(1);
+      expect(cancelAllCancels).toBe(0);
+      animManager.cancelAll();
+      expect(cancelAllCancels).toBe(1);
     } finally {
       loadSpy.mockRestore();
     }
   });
 
-  it("preserves the previous frame's ruins token when a newer ruins redraw is cancelled on scrub-back", async () => {
+  it("preserves the previous frame's ruins token when renderRuinsTokens is cancelled mid-load on scrub-back", async () => {
     const harness = createPixiDomHarness({ width: 800, height: 600 });
     const { loadSpy, getTexture } = createUrlKeyedTextureSpy();
-    let suspendGreenBrown = false;
+    let greenBrownRequests = 0;
     let resolveGreenBrown: ((tex: Texture) => void) | null = null;
     loadSpy.mockImplementation((async (url: unknown) => {
-      if (
-        suspendGreenBrown &&
-        typeof url === "string" &&
-        url.includes(TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN)
-      ) {
-        suspendGreenBrown = false;
-        return await new Promise<Texture>((resolve) => {
-          resolveGreenBrown = resolve;
-        });
+      if (typeof url === "string" && url.includes(TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN)) {
+        greenBrownRequests += 1;
+        // Call 1 is preloadIntroAssets (let it settle); Call 2 is renderRuinsTokens (suspend it).
+        if (greenBrownRequests === 2) {
+          return await new Promise<Texture>((resolve) => {
+            resolveGreenBrown = resolve;
+          });
+        }
       }
       return typeof url === "string" ? getTexture(url) : Texture.WHITE;
     }) as typeof Assets.load);
@@ -1707,8 +1735,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE))
       );
 
-      // Frame B starts a ruins-only update whose texture load suspends mid-flight.
-      suspendGreenBrown = true;
+      // Frame B settles preloadIntroAssets (call 1) and suspends inside renderRuinsTokens (call 2).
       await act(async () => {
         harness.root.render(
           <RendererHarness
@@ -1723,9 +1750,10 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         );
       });
       await flushAsyncRender();
+      expect(greenBrownRequests).toBe(2);
       expect(resolveGreenBrown).not.toBeNull();
 
-      // Scrub back to Frame A (matching prevMapSignaturesRef) BEFORE Frame B resolves.
+      // Scrub back to Frame A (matching prevMapSignaturesRef) BEFORE renderRuinsTokens resolves.
       await act(async () => {
         harness.root.render(
           <RendererHarness
@@ -2014,6 +2042,414 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       expect(portalCalls[0]).toEqual(hexToPixel(movedCoord));
 
       portalSpy.mockRestore();
+      animateSpy.mockRestore();
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        loadSpy.mockRestore();
+      }
+    }
+  });
+
+  it("restores both enemies and ruins cleanly when scrubbing back mid-ruins-load after an enemy swap", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    const { loadSpy, getTexture } = createUrlKeyedTextureSpy();
+    let greenBrownRequests = 0;
+    let resolveGreenBrown: ((tex: Texture) => void) | null = null;
+    loadSpy.mockImplementation((async (url: unknown) => {
+      if (typeof url === "string" && url.includes(TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN)) {
+        greenBrownRequests += 1;
+        if (greenBrownRequests === 2) {
+          return await new Promise<Texture>((resolve) => {
+            resolveGreenBrown = resolve;
+          });
+        }
+      }
+      return typeof url === "string" ? getTexture(url) : Texture.WHITE;
+    }) as typeof Assets.load);
+
+    try {
+      const { app } = createMockPixiApp(800, 600);
+      const { world, layers } = createWorldLayers();
+      app.stage.addChild(world);
+
+      const players = [createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA })];
+      const makeFrame = (
+        enemy: ClientHexEnemy,
+        ruinsToken: ClientRuinsToken
+      ): ClientMapState => ({
+        tiles: [
+          {
+            centerCoord: { q: 0, r: 0 },
+            revealed: true,
+            tileId: TILE_STARTING_A,
+            rotation: 0,
+          },
+        ],
+        hexes: {
+          [ORIGIN_HEX_KEY]: createCityHexState({
+            coord: { q: 0, r: 0 },
+            tileId: TILE_STARTING_A,
+            ruinsToken,
+          }),
+          "1,0": createCityHexState({
+            coord: { q: 1, r: 0 },
+            tileId: TILE_STARTING_A,
+            enemies: [enemy],
+          }),
+        },
+        tileSlots: {},
+      });
+
+      const frameA = makeFrame(
+        { color: ENEMY_COLOR_GRAY, isRevealed: false, tokenId: null },
+        { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE }
+      );
+      const frameB = makeFrame(
+        { color: ENEMY_COLOR_GRAY, isRevealed: true, tokenId: TOKEN_GUARDSMEN },
+        { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN }
+      );
+
+      // Frame A settles with unrevealed grey enemy + altar_blue ruins.
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameA}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={null}
+            particleManager={null}
+          />
+        );
+      });
+      await flushAsyncRender();
+
+      // Frame B swaps enemy to revealed guardsmen, then suspends inside renderRuinsTokens.
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameB}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={null}
+            particleManager={null}
+          />
+        );
+      });
+      await flushAsyncRender();
+      expect(greenBrownRequests).toBe(2);
+      expect(resolveGreenBrown).not.toBeNull();
+      expect(getTokenSpriteTexture(layers, "enemy-1,0-0")).toBe(
+        getTexture(getEnemyImageUrl("guardsmen"))
+      );
+      expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
+        getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE))
+      );
+
+      // Scrub back to Frame A BEFORE Frame B's ruins load resolves.
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameA}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={null}
+            particleManager={null}
+          />
+        );
+      });
+      resolveGreenBrown!(getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN)));
+      await flushAsyncRender();
+
+      // Both Frame A's unrevealed grey enemy and Frame A's altar_blue ruins must be displayed.
+      expect(getTokenSpriteTexture(layers, "enemy-1,0-0")).toBe(
+        getTexture(getEnemyTokenBackUrl("grey"))
+      );
+      expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
+        getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE))
+      );
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        loadSpy.mockRestore();
+      }
+    }
+  });
+
+  it("retains a yellow-back placeholder on failed ruins face load and retries on a later update", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    const warnSpy = spyOn(console, "warn").mockImplementation(noop);
+    const errorSpy = spyOn(console, "error").mockImplementation(noop);
+    const { loadSpy, getTexture } = createUrlKeyedTextureSpy();
+    let failAltarFace = true;
+    loadSpy.mockImplementation((async (url: unknown) => {
+      if (failAltarFace && typeof url === "string" && url.includes(TEST_RUINS_TOKEN_ALTAR_BLUE)) {
+        throw new Error("simulated transient ruins face failure");
+      }
+      return typeof url === "string" ? getTexture(url) : Texture.WHITE;
+    }) as typeof Assets.load);
+
+    try {
+      const { app } = createMockPixiApp(800, 600);
+      const { world, layers } = createWorldLayers();
+      app.stage.addChild(world);
+
+      const players = [createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA })];
+      const revealedRuins: ClientRuinsToken = {
+        isRevealed: true,
+        tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE,
+      };
+
+      // Frame 1: face texture fails -> yellow-back placeholder is rendered (never absent) and signature stays incomplete.
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={createCityMap([PLAYER_0], { ruinsToken: revealedRuins })}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={null}
+            particleManager={null}
+          />
+        );
+      });
+      await flushAsyncRender();
+      expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
+        getTexture(getEnemyTokenBackUrl("yellow"))
+      );
+
+      // Frame 2: transient error clears and an unrelated shield update triggers a map render pass ->
+      // incomplete ruins signature forces a retry and installs the revealed face.
+      failAltarFace = false;
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={createCityMap([PLAYER_0, PLAYER_1], { ruinsToken: revealedRuins })}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={null}
+            particleManager={null}
+          />
+        );
+      });
+      await flushAsyncRender();
+      expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
+        getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE))
+      );
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        loadSpy.mockRestore();
+        warnSpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+    }
+  });
+
+  it("offsets and shrinks an active ruins token when a surviving enemy shares the hex and restores centered full size once cleared", async () => {
+    const loadSpy = spyAssetsLoad();
+
+    try {
+      const { layers } = createWorldLayers();
+      const coord = { q: 0, r: 0 };
+      const sharedHexes: Record<string, ClientHexState> = {
+        [ORIGIN_HEX_KEY]: createCityHexState({
+          coord,
+          tileId: TILE_STARTING_A,
+          enemies: [{ color: ENEMY_COLOR_GRAY, isRevealed: true, tokenId: TOKEN_GUARDSMEN }],
+          ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN },
+        }),
+      };
+
+      await renderEnemies(layers, sharedHexes, null, null, false);
+      await renderRuinsTokens(layers, sharedHexes, null, null, false);
+
+      const enemyContainer = layers.enemies.children.find(
+        (c) => c.label === `enemy-${ORIGIN_HEX_KEY}-0`
+      ) as Container | undefined;
+      const sharedRuins = layers.enemies.children.find(
+        (c) => c.label === `ruins-${ORIGIN_HEX_KEY}`
+      ) as Container | undefined;
+      expect(enemyContainer).toBeDefined();
+      expect(sharedRuins).toBeDefined();
+
+      const sharedLayout = getRuinsTokenLayout(coord, true);
+      const sharedSprite = sharedRuins!.children[1] as Sprite;
+      expect(sharedRuins!.position.x).toBe(sharedLayout.position.x);
+      expect(sharedRuins!.position.y).toBe(sharedLayout.position.y);
+      expect(sharedRuins!.position.x).not.toBe(enemyContainer!.position.x);
+      expect(sharedSprite.width).toBeCloseTo(sharedLayout.tokenSize, 3);
+      expect(sharedSprite.width).toBeLessThan(ENEMY_TOKEN_SIZE);
+
+      // Once the surviving enemy is gone, ruins returns to centered full ENEMY_TOKEN_SIZE.
+      const emptyEnemyHexes: Record<string, ClientHexState> = {
+        [ORIGIN_HEX_KEY]: createCityHexState({
+          coord,
+          tileId: TILE_STARTING_A,
+          enemies: [],
+          ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN },
+        }),
+      };
+      await renderRuinsTokens(layers, emptyEnemyHexes, null, null, false);
+      const centeredRuins = layers.enemies.children.find(
+        (c) => c.label === `ruins-${ORIGIN_HEX_KEY}`
+      ) as Container | undefined;
+      const centeredLayout = getRuinsTokenLayout(coord, false);
+      const centeredSprite = centeredRuins!.children[1] as Sprite;
+      expect(centeredRuins!.position.x).toBe(centeredLayout.position.x);
+      expect(centeredRuins!.position.y).toBe(centeredLayout.position.y);
+      expect(centeredSprite.width).toBeCloseTo(ENEMY_TOKEN_SIZE, 3);
+    } finally {
+      loadSpy.mockRestore();
+    }
+  });
+
+  it("reconciles revealed ruins on catch-up after a replay seek skips a queued ruins flip while an enemy flip is still running", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    const { loadSpy, getTexture } = createUrlKeyedTextureSpy();
+
+    try {
+      const { app } = createMockPixiApp(800, 600);
+      const { world, layers } = createWorldLayers();
+      app.stage.addChild(world);
+
+      const animationManager = new AnimationManager();
+      const pendingFlips = new Map<string, () => void>();
+      const animateSpy = spyOn(animationManager, "animate").mockImplementation(
+        (id, _target, opts) => {
+          if (id === "board-fade-in") {
+            opts.onComplete?.();
+            return;
+          }
+          if (id.includes("-flip-")) {
+            pendingFlips.set(id, () => opts.onComplete?.());
+          }
+        }
+      );
+      const particleManager = new ParticleManager();
+      const players = [createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA })];
+
+      const makeMap = (revealed: boolean): ClientMapState => ({
+        tiles: [
+          {
+            centerCoord: { q: 0, r: 0 },
+            revealed: true,
+            tileId: TILE_STARTING_A,
+            rotation: 0,
+          },
+        ],
+        hexes: {
+          [ORIGIN_HEX_KEY]: createCityHexState({
+            coord: { q: 0, r: 0 },
+            tileId: TILE_STARTING_A,
+            ruinsToken: revealed
+              ? { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE }
+              : { isRevealed: false, tokenId: null },
+          }),
+          "1,0": createCityHexState({
+            coord: { q: 1, r: 0 },
+            tileId: TILE_STARTING_A,
+            enemies: [
+              revealed
+                ? { color: ENEMY_COLOR_GRAY, isRevealed: true, tokenId: TOKEN_GUARDSMEN }
+                : { color: ENEMY_COLOR_GRAY, isRevealed: false, tokenId: null },
+            ],
+          }),
+        },
+        tileSlots: {},
+      });
+
+      const frameA = makeMap(false);
+      const frameB = makeMap(true);
+
+      // Step 1: Frame A settles (both unrevealed).
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameA}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+          />
+        );
+      });
+      await flushAsyncRender(550);
+
+      // Step 2: Seek to Frame B (queues both enemy and ruins flips, draws backs, commits B signatures).
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameB}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+          />
+        );
+      });
+      await flushAsyncRender();
+
+      // Step 3: Seek back to Frame A BEFORE the flip timer fires -> timer drops ruins target, enemy flip still starts.
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameA}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+          />
+        );
+      });
+      await flushAsyncRender(500);
+      expect(pendingFlips.has("enemy-flip-0-out")).toBe(true);
+      expect(pendingFlips.has("ruins-flip-0-out")).toBe(false);
+
+      // Step 4: Seek forward to Frame B BEFORE the enemy flip finishes.
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameB}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+          />
+        );
+      });
+      await flushAsyncRender();
+
+      // Step 5: Complete the enemy flip -> catch-up pass must invalidate stale ruins signature and draw B's face.
+      await act(async () => {
+        pendingFlips.get("enemy-flip-0-out")?.();
+        pendingFlips.get("enemy-flip-0-in")?.();
+      });
+      await flushAsyncRender();
+
+      expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
+        getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE))
+      );
       animateSpy.mockRestore();
     } finally {
       try {
