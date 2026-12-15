@@ -10,7 +10,7 @@ use mk_data::enemies::get_enemy;
 use mk_data::units::get_unit;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events};
 use mk_engine::client_state::to_client_state;
-use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+use mk_engine::legal_actions::{enumerate_legal_actions, enumerate_legal_actions_with_undo};
 use mk_engine::setup::{create_solo_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::*;
@@ -207,9 +207,7 @@ fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) {
             return;
         }
 
-        let mut action_set = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
-        // Filter undo to match RL training action indices
-        action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
+        let action_set = enumerate_legal_actions(&state, player_idx);
 
         if action_set.actions.is_empty() {
             println!("  Step {}: No legal actions — game stuck!", step_num);
@@ -281,6 +279,26 @@ fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) {
 // Artifact generation
 // =============================================================================
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReplayOutcome {
+    Ended,
+    InProgress,
+    Stuck,
+    Error,
+}
+
+impl ReplayOutcome {
+    fn is_failure(self) -> bool {
+        matches!(self, Self::Stuck | Self::Error)
+    }
+}
+
+fn record_stuck(step_num: usize) -> ReplayOutcome {
+    eprintln!("  Step {}: No legal actions — game stuck!", step_num);
+    ReplayOutcome::Stuck
+}
+
 #[derive(Serialize)]
 struct ArtifactFile {
     run: ArtifactRun,
@@ -291,7 +309,7 @@ struct ArtifactFile {
 #[derive(Serialize)]
 struct ArtifactRun {
     seed: u32,
-    outcome: String,
+    outcome: ReplayOutcome,
     steps: usize,
     run_index: u32,
     game_id: String,
@@ -316,45 +334,31 @@ struct ArtifactPayload {
     chosen_action: Option<String>,
 }
 
-fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
-    let file_content = match std::fs::read_to_string(&replay_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("  Failed to read {}: {}", replay_path.display(), e);
-            std::process::exit(1);
-        }
-    };
-
-    let replay: ReplayFile = match serde_json::from_str(&file_content) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("  Failed to parse replay JSON: {}", e);
-            std::process::exit(1);
-        }
-    };
-
+fn build_replay_artifact(replay: &ReplayFile) -> (ArtifactFile, u32) {
     let hero = parse_replay_hero(&replay.hero);
-    let hero_name = hero_display_name(hero);
-    let player_id_str = "player_0";
-
-    println!(
-        "  Generating artifact: seed={} hero={} actions={}",
-        replay.seed, hero_name, replay.actions.len()
-    );
-
     let mut state = create_solo_game(replay.seed, hero);
     place_initial_tiles(&mut state);
+    build_replay_artifact_from_state(state, replay.seed, hero, &replay.actions)
+}
+
+fn build_replay_artifact_from_state(
+    mut state: GameState,
+    seed: u32,
+    hero: Hero,
+    actions: &[usize],
+) -> (ArtifactFile, u32) {
     let mut undo = UndoStack::new();
     let player_idx = 0;
     let player_id = state.players[player_idx].id.clone();
+    let player_id_str = player_id.as_str().to_string();
 
     let mut message_log = Vec::new();
 
     // Initial frame
-    let init_events = initial_events(&state, replay.seed, hero);
+    let init_events = initial_events(&state, seed, hero);
     let init_client = to_client_state(&state, &player_id);
     message_log.push(ArtifactMessage {
-        player_id: player_id_str.to_string(),
+        player_id: player_id_str.clone(),
         message_type: "state_update".to_string(),
         payload: ArtifactPayload {
             events: init_events,
@@ -365,20 +369,17 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
         },
     });
 
-    let mut outcome = "ended".to_string();
+    let mut failure_outcome: Option<ReplayOutcome> = None;
 
-    for (step_num, &action_index) in replay.actions.iter().enumerate() {
+    for (step_num, &action_index) in actions.iter().enumerate() {
         if state.game_ended {
             break;
         }
 
-        let mut action_set = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
-        // Filter undo to match RL training action indices
-        action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
+        let action_set = enumerate_legal_actions(&state, player_idx);
 
         if action_set.actions.is_empty() {
-            eprintln!("  Step {}: No legal actions — game stuck!", step_num);
-            outcome = "stuck".to_string();
+            failure_outcome = Some(record_stuck(step_num));
             break;
         }
 
@@ -387,7 +388,7 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
                 "  Step {}: action index {} out of range (0..{})",
                 step_num, action_index, action_set.actions.len()
             );
-            outcome = "error".to_string();
+            failure_outcome = Some(ReplayOutcome::Error);
             break;
         }
 
@@ -406,7 +407,7 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
             Ok(result) => {
                 let client = to_client_state(&state, &player_id);
                 message_log.push(ArtifactMessage {
-                    player_id: player_id_str.to_string(),
+                    player_id: player_id_str.clone(),
                     message_type: "state_update".to_string(),
                     payload: ArtifactPayload {
                         events: result.events,
@@ -419,36 +420,92 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
             }
             Err(e) => {
                 eprintln!("  Step {}: ERROR: {:?}", step_num, e);
-                outcome = "error".to_string();
+                failure_outcome = Some(ReplayOutcome::Error);
                 break;
             }
         }
     }
 
+    let steps = message_log.len().saturating_sub(1); // subtract initial frame
+    let outcome = match failure_outcome {
+        Some(failure) => failure,
+        None if state.game_ended => ReplayOutcome::Ended,
+        None => {
+            if enumerate_legal_actions(&state, player_idx).actions.is_empty() {
+                record_stuck(steps)
+            } else {
+                ReplayOutcome::InProgress
+            }
+        }
+    };
+
     let artifact = ArtifactFile {
         run: ArtifactRun {
-            seed: replay.seed,
+            seed,
             outcome,
-            steps: message_log.len().saturating_sub(1), // subtract initial frame
+            steps,
             run_index: 0,
-            game_id: format!("replay-{}", replay.seed),
+            game_id: format!("replay-{}", seed),
         },
         message_log,
     };
 
-    match std::fs::write(&artifact_path, serde_json::to_string(&artifact).unwrap()) {
+    (artifact, state.players[player_idx].fame)
+}
+
+fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
+    let file_content = match std::fs::read_to_string(&replay_path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("  Failed to read {}: {}", replay_path.display(), e);
+            std::process::exit(1);
+        }
+    };
+
+    let replay: ReplayFile = match serde_json::from_str(&file_content) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("  Failed to parse replay JSON: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let hero_name = hero_display_name(parse_replay_hero(&replay.hero));
+
+    println!(
+        "  Generating artifact: seed={} hero={} actions={}",
+        replay.seed, hero_name, replay.actions.len()
+    );
+
+    let (artifact, final_fame) = build_replay_artifact(&replay);
+    let outcome = artifact.run.outcome;
+
+    let serialized = match serde_json::to_string(&artifact) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("  Failed to serialize artifact: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    match std::fs::write(&artifact_path, serialized) {
         Ok(()) => {
             println!("  Wrote artifact to {}", artifact_path.display());
             println!(
-                "  Frames: {}, Final fame: {}",
+                "  Outcome: {:?}, Frames: {}, Final fame: {}",
+                outcome,
                 artifact.run.steps,
-                state.players[player_idx].fame
+                final_fame
             );
         }
         Err(e) => {
             eprintln!("  Failed to write artifact: {}", e);
             std::process::exit(1);
         }
+    }
+
+    if outcome.is_failure() {
+        std::process::exit(1);
     }
 }
 
@@ -1547,5 +1604,63 @@ mod choice_label_tests {
             format_unit_row(&unit, &attachments),
             "Peasants [Ready] (Banner of Courage (used))"
         );
+    }
+}
+
+#[cfg(test)]
+mod replay_outcome_tests {
+    use super::*;
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    const HERO_ARYTHEA: &str = "Arythea";
+    const TEST_SEED: u32 = 42;
+    const OUTCOME_IN_PROGRESS: &str = "in_progress";
+    const OUTCOME_STUCK: &str = "stuck";
+
+    #[test]
+    fn replay_outcome_classifies_empty_actions_and_stuck_state() {
+        // Empty action list does not end the game -> in_progress (non-failure).
+        let empty_replay = ReplayFile {
+            seed: TEST_SEED,
+            hero: HERO_ARYTHEA.to_string(),
+            actions: Vec::new(),
+            steps: None,
+            fame: None,
+            episode: None,
+        };
+        let (empty_artifact, _) = build_replay_artifact(&empty_replay);
+        assert_eq!(empty_artifact.run.outcome, ReplayOutcome::InProgress);
+        assert!(!empty_artifact.run.outcome.is_failure());
+        assert_eq!(empty_artifact.run.steps, 0);
+        let empty_json = serde_json::to_value(&empty_artifact).expect("serialize empty");
+        assert_eq!(empty_json["run"]["outcome"], OUTCOME_IN_PROGRESS);
+
+        // Stuck state (no legal actions while game is still active) -> stuck (failure).
+        let mut stuck_state = create_solo_game(TEST_SEED, Hero::Arythea);
+        place_initial_tiles(&mut stuck_state);
+        stuck_state.round_phase = RoundPhase::PlayerTurns;
+        stuck_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: Vec::new(),
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        // Stuck state at final position even with no further recorded actions -> stuck (failure).
+        let (stuck_end_artifact, _) =
+            build_replay_artifact_from_state(stuck_state.clone(), TEST_SEED, Hero::Arythea, &[]);
+        assert_eq!(stuck_end_artifact.run.outcome, ReplayOutcome::Stuck);
+        assert!(stuck_end_artifact.run.outcome.is_failure());
+        assert_eq!(stuck_end_artifact.run.steps, 0);
+
+        let (stuck_artifact, _) =
+            build_replay_artifact_from_state(stuck_state, TEST_SEED, Hero::Arythea, &[0]);
+        assert_eq!(stuck_artifact.run.outcome, ReplayOutcome::Stuck);
+        assert!(stuck_artifact.run.outcome.is_failure());
+        assert_eq!(stuck_artifact.run.steps, 0);
+        let stuck_json = serde_json::to_value(&stuck_artifact).expect("serialize stuck");
+        assert_eq!(stuck_json["run"]["outcome"], OUTCOME_STUCK);
     }
 }

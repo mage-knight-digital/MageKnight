@@ -192,6 +192,8 @@ Flask web app for inspecting simulation artifacts. Optional dependency (`pip ins
 - `test_rl_embedding_network.py` — Network architecture tests
 - `test_native_runner.py` — Native game runner
 - `test_reporting.py` — Run result reporting
+- `test_viewer_ndjson_index.py` — Replay viewer NDJSON event summarization
+- `test_viewer_replay_conversion.py` — Replay-to-artifact conversion, outcome gating, and viewer cache/status handling
 
 ## File Reference
 
