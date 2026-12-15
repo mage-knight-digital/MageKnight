@@ -496,4 +496,28 @@ mod tests {
         let restored: VolkareState = serde_json::from_value(json).unwrap();
         assert_eq!(restored.army, None);
     }
+
+    #[test]
+    fn respawning_volkare_returns_previous_army_tokens_to_discard_piles() {
+        let mut state = create_solo_game(123, Hero::Norowas);
+        spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
+        let army = create_volkare_army(8, false, &mut state.enemy_tokens, &mut state.rng);
+        let original_tokens: Vec<(EnemyTokenId, EnemyColor)> = army
+            .tokens
+            .iter()
+            .map(|t| (t.token_id.clone(), t.color))
+            .collect();
+        state.volkare.as_mut().unwrap().army = Some(army);
+
+        // Respawning Volkare replaces state.volkare and must return all previously owned tokens.
+        spawn_volkare(&mut state, None, VolkareMovementMode::Static);
+        assert!(state.volkare.as_ref().unwrap().army.is_none());
+        for (token_id, color) in &original_tokens {
+            let (_, discard) = state.enemy_tokens.piles_mut(*color);
+            assert!(
+                discard.contains(token_id),
+                "respawn must return {token_id:?} to {color:?} discard pile"
+            );
+        }
+    }
 }

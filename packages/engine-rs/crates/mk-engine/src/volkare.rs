@@ -4,6 +4,7 @@
 //! `GameState::players` or `DummyPlayer`. When moving, Volkare participates in
 //! `turn_order` under `VOLKARE_ACTOR_ID`.
 
+use mk_data::pile_helpers::TokenPileStore;
 use mk_types::enums::ManaColor;
 use mk_types::hex::HexCoord;
 use mk_types::ids::PlayerId;
@@ -37,6 +38,8 @@ pub struct VolkareMoveResult {
 
 /// Spawn Volkare onto `state`, rolling his initial mana die via `state.rng`.
 ///
+/// If Volkare already exists with an attached army, any tokens still owned by that army
+/// are returned to `state.enemy_tokens` discard piles so no tokens are lost from supply.
 /// When `movement_mode == VolkareMovementMode::Moving`, ensures `VOLKARE_ACTOR_ID`
 /// is present in `state.turn_order` without duplicating it.
 pub fn spawn_volkare(
@@ -44,6 +47,11 @@ pub fn spawn_volkare(
     position: Option<HexCoord>,
     movement_mode: VolkareMovementMode,
 ) {
+    if let Some(old_army) = state.volkare.as_mut().and_then(|v| v.army.take()) {
+        for token in old_army.tokens {
+            state.enemy_tokens.discard_token(token.color, &token.token_id);
+        }
+    }
     let mana_die = crate::mana::roll_die_color(&mut state.rng);
     state.volkare = Some(VolkareState {
         position,
