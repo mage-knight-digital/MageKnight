@@ -448,6 +448,18 @@ fn pending_kind(active: &ActivePending) -> &'static str {
 // Map filtering
 // =============================================================================
 
+pub(crate) fn to_client_hex_enemy(enemy: &HexEnemy) -> ClientHexEnemy {
+    ClientHexEnemy {
+        color: enemy.color,
+        is_revealed: enemy.is_revealed,
+        token_id: if enemy.is_revealed {
+            Some(enemy.token_id.clone())
+        } else {
+            None
+        },
+    }
+}
+
 fn to_client_map(map: &MapState) -> ClientMapState {
     ClientMapState {
         hexes: map
@@ -468,19 +480,7 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                         mine_color: s.mine_color,
                     }),
                     rampaging_enemies: hex.rampaging_enemies.to_vec(),
-                    enemies: hex
-                        .enemies
-                        .iter()
-                        .map(|e| ClientHexEnemy {
-                            color: e.color,
-                            is_revealed: e.is_revealed,
-                            token_id: if e.is_revealed {
-                                Some(e.token_id.clone())
-                            } else {
-                                None
-                            },
-                        })
-                        .collect(),
+                    enemies: hex.enemies.iter().map(to_client_hex_enemy).collect(),
                     ruins_token: hex.ruins_token.as_ref().map(|rt| ClientRuinsToken {
                         is_revealed: rt.is_revealed,
                         token_id: if rt.is_revealed {
@@ -792,6 +792,10 @@ fn to_client_volkare(volkare: &VolkareState) -> ClientVolkareState {
         selected_tactic: volkare.selected_tactic.clone(),
         round_order_token_flipped: volkare.round_order_token_flipped,
         is_defeated: volkare.is_defeated,
+        army: volkare
+            .army
+            .as_ref()
+            .map(crate::volkare_army::to_client_volkare_army),
     }
 }
 

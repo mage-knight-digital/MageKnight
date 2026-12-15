@@ -327,7 +327,7 @@ pub struct ClientRuinsToken {
 }
 
 /// Filtered hex enemy — token_id hidden when unrevealed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientHexEnemy {
@@ -527,6 +527,16 @@ pub struct ClientDummyPlayer {
 // Volkare
 // =============================================================================
 
+/// Client-visible Volkare army — unrevealed tokens redact `token_id` to `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientVolkareArmy {
+    pub level: u32,
+    pub tokens: Vec<ClientHexEnemy>,
+    pub is_defeated: bool,
+}
+
 /// Client-visible Volkare state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -538,6 +548,9 @@ pub struct ClientVolkareState {
     pub selected_tactic: Option<TacticId>,
     pub round_order_token_flipped: bool,
     pub is_defeated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub army: Option<ClientVolkareArmy>,
 }
 
 #[cfg(test)]

@@ -1026,6 +1026,33 @@ pub enum VolkareMovementMode {
     Moving,
 }
 
+/// General Volkare's army tokens and configured Clix Base level.
+///
+/// Uses `Vec<HexEnemy>` instead of `ArrayVec<HexEnemy, MAX_HEX_ENEMIES>` because
+/// scaled Volkare levels (`> 15`) routinely exceed `MAX_HEX_ENEMIES` (`8`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareArmyState {
+    pub level: u32,
+    pub tokens: Vec<HexEnemy>,
+}
+
+impl VolkareArmyState {
+    /// Returns `true` when all enemy tokens protecting Volkare have been eliminated.
+    pub fn is_defeated(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
+    /// Number of enemy tokens still remaining in Volkare's army.
+    pub fn remaining_count(&self) -> usize {
+        self.tokens.len()
+    }
+
+    /// Number of face-down (unrevealed) enemy tokens in Volkare's army.
+    pub fn unrevealed_count(&self) -> usize {
+        self.tokens.iter().filter(|t| !t.is_revealed).count()
+    }
+}
+
 /// Volkare entity state (Lost Legion antagonist).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolkareState {
@@ -1035,6 +1062,8 @@ pub struct VolkareState {
     pub selected_tactic: Option<TacticId>,
     pub round_order_token_flipped: bool,
     pub is_defeated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub army: Option<VolkareArmyState>,
 }
 
 /// Dummy player for solo mode.

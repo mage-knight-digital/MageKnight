@@ -31,24 +31,6 @@ fn push_to_hex_bucket(
     }
 }
 
-/// Remove `tokens_to_remove` from `hex.enemies` one-for-one by exact `EnemyTokenId`
-/// and discard each removed token to its color discard pile.
-fn remove_and_discard_hex_tokens(
-    hex: &mut HexState,
-    enemy_tokens: &mut EnemyTokenPiles,
-    tokens_to_remove: &[EnemyTokenId],
-) -> Vec<(EnemyTokenId, EnemyColor)> {
-    let mut removed_tokens = Vec::new();
-    for token_id in tokens_to_remove {
-        if let Some(pos) = hex.enemies.iter().position(|he| he.token_id == *token_id) {
-            let removed = hex.enemies.remove(pos);
-            enemy_tokens.discard_token(removed.color, &removed.token_id);
-            removed_tokens.push((removed.token_id, removed.color));
-        }
-    }
-    removed_tokens
-}
-
 /// Number of turn ends (counting the current triggering turn) before the game
 /// ends once a scenario's final-round objective is met (e.g., all cities
 /// conquered, or all tiles revealed and all mines liberated).
@@ -197,8 +179,11 @@ fn reconcile_combat_tokens(
     for (hex_coord, defeated_tokens) in &summary.defeated_map_tokens_by_hex {
         let hex_key = hex_coord.key();
         if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
-            let to_remove =
-                remove_and_discard_hex_tokens(hex, &mut state.enemy_tokens, defeated_tokens);
+            let to_remove = crate::combat::remove_and_discard_enemy_tokens(
+                &mut hex.enemies,
+                &mut state.enemy_tokens,
+                defeated_tokens,
+            );
 
             // Spawning Grounds failed combat: undefeated enemies remain on the site and
             // each defeated enemy is replaced by a newly drawn enemy token (face up).
@@ -262,7 +247,11 @@ fn reconcile_combat_tokens(
     //    Spawning Grounds replacement or rampaging reputation bonuses.
     for (hex_coord, discard_tokens) in &summary.failure_discard_tokens_by_hex {
         if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
-            remove_and_discard_hex_tokens(hex, &mut state.enemy_tokens, discard_tokens);
+            crate::combat::remove_and_discard_enemy_tokens(
+                &mut hex.enemies,
+                &mut state.enemy_tokens,
+                discard_tokens,
+            );
         }
     }
 

@@ -279,6 +279,7 @@ When processing effects that read and mutate state: collect from read-only → p
 ### Volkare/Entity Support (Lost Legion)
 The Lost Legion expansion adds Volkare, a non-player antagonist entity stored in `GameState::volkare: Option<VolkareState>` (with constant actor ID `VOLKARE_ACTOR_ID` in `turn_order` when `VolkareMovementMode::Moving`) and map hex-edge walls in `MapState::walls: BTreeSet<HexEdge>`:
 - Lifecycle, mana die, movement, and turn dispatch live in `mk-engine::volkare` (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`, `roll_volkare_mana_die`, `execute_volkare_move`, `execute_volkare_turn(state: &mut GameState)`)
+- Army Clix Base composition (`4..=15` + deterministic balanced scaling above `15`) lives in `mk-data::volkare_army` (`get_volkare_dial_counts`, `get_volkare_army_counts`, `VolkareArmyCounts`); army state (`VolkareState::army: Option<VolkareArmyState>`, projected as `ClientVolkareState::army: Option<ClientVolkareArmy>`) and token lifecycle (`create_volkare_army`, `add_volkare_army_token`, `reveal_all_volkare_tokens`, `reveal_volkare_token`, `eliminate_volkare_tokens`, `to_client_volkare_army`) live in `mk-engine::volkare_army`
 - `advance_past_non_player_turns` (`end_turn.rs`) and `apply_select_tactic` (`action_pipeline/tactics.rs`) handle both `DUMMY_PLAYER_ID` and `VOLKARE_ACTOR_ID`
 - Avoid hardcoding player index where a generic actor ID could work, keep combat state extensible (initiator/defender tracking), and don't assume a `PlayerState` exists without checking for `DummyPlayer` or `VolkareState`
 
@@ -354,6 +355,7 @@ When in doubt, fix the code to satisfy the linter rather than silencing the warn
 | Card definitions (basic, AA, artifacts, spells) | `packages/engine-rs/crates/mk-data/src/cards.rs` |
 | Skill definitions | `packages/engine-rs/crates/mk-data/src/skills.rs` |
 | Enemy definitions | `packages/engine-rs/crates/mk-data/src/enemies.rs` |
+| Volkare Clix Base army tables | `packages/engine-rs/crates/mk-data/src/volkare_army.rs` |
 | Faction token definitions & piles | `packages/engine-rs/crates/mk-data/src/faction_tokens.rs` |
 | Unit definitions | `packages/engine-rs/crates/mk-data/src/units.rs` |
 | Site properties | `packages/engine-rs/crates/mk-data/src/sites.rs` |
@@ -368,6 +370,7 @@ When in doubt, fix the code to satisfy the linter rather than silencing the warn
 | End turn / round | `packages/engine-rs/crates/mk-engine/src/end_turn.rs` |
 | Mana operations | `packages/engine-rs/crates/mk-engine/src/mana.rs` |
 | Undo system | `packages/engine-rs/crates/mk-engine/src/undo.rs` |
+| Volkare entity & army lifecycle | `packages/engine-rs/crates/mk-engine/src/volkare.rs`, `packages/engine-rs/crates/mk-engine/src/volkare_army.rs` |
 | RL feature encoding | `packages/engine-rs/crates/mk-features/src/` |
 | CLI game runner | `packages/engine-rs/tools/mk-cli/` |
 | WebSocket server | `packages/engine-rs/tools/mk-server/` |

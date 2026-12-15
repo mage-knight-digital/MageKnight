@@ -53,6 +53,55 @@ impl Default for EnterCombatOptions {
     }
 }
 
+/// Abstraction over `Vec<HexEnemy>` (Volkare army) and `ArrayVec<HexEnemy, N>` (hex garrisons)
+/// for one-for-one token removal and discard.
+pub(crate) trait HexEnemyList {
+    fn as_slice(&self) -> &[HexEnemy];
+    fn remove_at(&mut self, index: usize) -> HexEnemy;
+}
+
+impl HexEnemyList for Vec<HexEnemy> {
+    fn as_slice(&self) -> &[HexEnemy] {
+        self.as_slice()
+    }
+
+    fn remove_at(&mut self, index: usize) -> HexEnemy {
+        self.remove(index)
+    }
+}
+
+impl<const N: usize> HexEnemyList for arrayvec::ArrayVec<HexEnemy, N> {
+    fn as_slice(&self) -> &[HexEnemy] {
+        self.as_slice()
+    }
+
+    fn remove_at(&mut self, index: usize) -> HexEnemy {
+        self.remove(index)
+    }
+}
+
+/// Remove `tokens_to_remove` one-for-one by exact `EnemyTokenId` and discard each
+/// removed token to its color discard pile, preserving removal order.
+pub(crate) fn remove_and_discard_enemy_tokens<L: HexEnemyList>(
+    enemies: &mut L,
+    enemy_tokens: &mut EnemyTokenPiles,
+    tokens_to_remove: &[EnemyTokenId],
+) -> Vec<(EnemyTokenId, EnemyColor)> {
+    let mut removed_tokens = Vec::new();
+    for token_id in tokens_to_remove {
+        if let Some(pos) = enemies
+            .as_slice()
+            .iter()
+            .position(|he| he.token_id == *token_id)
+        {
+            let removed = enemies.remove_at(pos);
+            enemy_tokens.discard_token(removed.color, &removed.token_id);
+            removed_tokens.push((removed.token_id, removed.color));
+        }
+    }
+    removed_tokens
+}
+
 /// Construct a [`CombatEnemy`] with initialized multi-attack tracking vectors.
 pub fn build_combat_enemy(
     instance_id: CombatInstanceId,
