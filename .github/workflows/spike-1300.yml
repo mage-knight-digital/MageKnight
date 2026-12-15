@@ -17,6 +17,9 @@ jobs:
       OUT: test-results
       VITE_ASSETS_BASE_URL: /assets
       VITE_RUST_SERVER_URL: wss://invalid.invalid/ws
+      # 1.58.2 lacks an Ubuntu 26.04 entry. Select its Linux x64 download
+      # and dependency list while measuring the actual ubuntu-latest host.
+      PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: ubuntu24.04-x64
     steps:
       - uses: actions/checkout@v7
         with:
