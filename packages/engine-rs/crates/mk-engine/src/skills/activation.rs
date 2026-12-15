@@ -129,18 +129,9 @@ fn is_custom_skill_precondition_met(
             )
         }
         SKILL_BRAEVALAR_NATURES_VENGEANCE => state.combat.as_ref().is_some_and(|combat| {
-            combat.enemies.iter().any(|e| {
-                !e.is_defeated
-                    && !e.is_summoner_hidden
-                    && !e.is_volkare()
-                    && crate::combat_resolution::enemy_definition(e).is_some_and(|def| {
-                        !crate::combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                            && !crate::combat_resolution::has_ability(
-                                def,
-                                EnemyAbilityType::SummonGreen,
-                            )
-                    })
-            })
+            super::skills_interactive::natures_vengeance_eligible_enemies(combat)
+                .next()
+                .is_some()
         }),
         _ => true,
     }

@@ -942,7 +942,9 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
     for enemy in combat
         .enemies
         .iter()
-        .filter(|enemy| !enemy.is_defeated && !enemy.is_volkare())
+        .filter(|enemy| {
+            !enemy.is_defeated && crate::combat_resolution::is_targetable_by_player_effects(enemy)
+        })
     {
         let definition = crate::combat_resolution::enemy_definition(enemy).ok_or_else(|| {
             GreedyCombatError::UnknownEnemy {
@@ -3325,7 +3327,9 @@ fn upper_bound(
         let remaining: Vec<(u32, u32)> = combat
             .enemies
             .iter()
-            .filter(|e| !e.is_defeated && !e.is_volkare())
+            .filter(|e| {
+                !e.is_defeated && crate::combat_resolution::is_targetable_by_player_effects(e)
+            })
             .filter_map(|e| {
                 let def = crate::combat_resolution::enemy_definition(e)?;
                 let current_armor = crate::combat_resolution::effective_enemy_armor(

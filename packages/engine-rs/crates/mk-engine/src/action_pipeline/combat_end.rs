@@ -111,17 +111,14 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
         .iter()
         .filter(|e| e.is_required_for_conquest)
         .all(|e| e.is_defeated);
-    let non_summoned_count = combat
+    let (non_summoned_count, all_non_summoned_defeated) = combat
         .enemies
         .iter()
         .filter(|e| !e.is_summoned() && !e.is_volkare())
-        .count();
-    let all_non_summoned_defeated = non_summoned_count > 0
-        && combat
-            .enemies
-            .iter()
-            .filter(|e| !e.is_summoned() && !e.is_volkare())
-            .all(|e| e.is_defeated);
+        .fold((0usize, true), |(count, all_defeated), enemy| {
+            (count + 1, all_defeated && enemy.is_defeated)
+        });
+    let all_non_summoned_defeated = non_summoned_count > 0 && all_non_summoned_defeated;
     let all_volkare_troops_defeated = combat.all_volkare_troops_defeated();
     let site_conquered = if combat.is_volkare_combat() {
         false

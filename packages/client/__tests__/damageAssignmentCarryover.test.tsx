@@ -5,7 +5,6 @@ import { act } from "react";
 import {
   ABILITY_BRUTAL,
   COMBAT_PHASE_ASSIGN_DAMAGE,
-  COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   ELEMENT_COLD_FIRE,
   ELEMENT_FIRE,
@@ -480,7 +479,7 @@ describe("CombatOverlay Volkare victory phase-track readout", () => {
       dom.render(
         render(
           createCombatState({
-            phase: COMBAT_PHASE_ATTACK,
+            phase: COMBAT_PHASE_BLOCK,
             enemies: [defeatedTroop, volkare],
             isCombatWon: true,
           }),

@@ -1821,7 +1821,7 @@ pub(crate) fn know_your_prey_targets<'a>(
     combat.enemies.iter().filter(move |enemy| {
         !enemy.is_defeated
             && !enemy.is_summoner_hidden
-            && !enemy.is_volkare()
+            && combat_resolution::is_targetable_by_player_effects(enemy)
             && combat_resolution::player_faces_enemy(combat, player_id, enemy)
             && combat_resolution::enemy_definition(enemy).is_some_and(|def| {
                 !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)

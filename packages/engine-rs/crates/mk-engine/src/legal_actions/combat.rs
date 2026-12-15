@@ -273,7 +273,7 @@ pub fn eligible_attack_targets(
     let player_id_owned = player_id.map(mk_types::ids::PlayerId::from);
     combat_resolution::active_faced_enemies(combat, player_id)
         .filter(|(enemy, def)| {
-            !enemy.is_volkare()
+            combat_resolution::is_targetable_by_player_effects(enemy)
                 && (combat.phase != CombatPhase::RangedSiege
                     || combat_resolution::enemy_fortification(
                         combat,
@@ -534,7 +534,7 @@ pub(super) fn enumerate_banner_fear(
 
     for banner in &eligible_units {
         for enemy in &combat.enemies {
-            if enemy.is_defeated || enemy.is_volkare() {
+            if enemy.is_defeated || !combat_resolution::is_targetable_by_player_effects(enemy) {
                 continue;
             }
 

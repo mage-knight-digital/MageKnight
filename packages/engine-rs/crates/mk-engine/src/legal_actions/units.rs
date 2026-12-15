@@ -227,9 +227,7 @@ pub(crate) fn ability_is_playable_in_combat(
 ///
 /// Reuses `eligible_attack_targets` (backed by `combat_resolution::enemy_fortification`) so
 /// unit Ranged abilities stay in parity with `is_wall_fortified`, `RuleOverride::IgnoreFortification`,
-/// `Unfortified` enemies, provoked rampagers, `Expose`, and `AddSiegeToAttacks`.
-/// Falls back to `(is_at_fortified_site || is_wall_fortified)` when `combat.enemies` is empty
-/// (synthetic unit-ability fixtures without enemy entries).
+/// `Unfortified` enemies, provoked rampagers, `Expose`, `AddSiegeToAttacks`, and declared targets.
 fn ranged_attack_blocked_by_fortification(
     state: &GameState,
     player_idx: usize,
@@ -244,17 +242,6 @@ fn ranged_attack_blocked_by_fortification(
         crate::modifiers::ModifierTarget::Player(player_id),
     )
     .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks));
-    let has_ignore_fort = crate::modifiers::is_rule_active(
-        state,
-        player_idx,
-        mk_types::modifier::RuleOverride::IgnoreFortification,
-    );
-
-    if combat.enemies.is_empty() {
-        return (combat.is_at_fortified_site || combat.is_wall_fortified)
-            && !has_ignore_fort
-            && !has_add_siege;
-    }
 
     let effective_type = if has_add_siege {
         CombatType::Siege

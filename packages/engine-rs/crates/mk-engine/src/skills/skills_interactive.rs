@@ -318,6 +318,20 @@ pub(crate) fn execute_ritual_of_pain_discard(
 
 
 /// Nature's Vengeance: target an enemy for attack -1 + cumbersome.
+pub(crate) fn natures_vengeance_eligible_enemies(
+    combat: &CombatState,
+) -> impl Iterator<Item = &CombatEnemy> {
+    combat.enemies.iter().filter(|e| {
+        !e.is_defeated
+            && !e.is_summoner_hidden
+            && combat_resolution::is_targetable_by_player_effects(e)
+            && combat_resolution::enemy_definition(e).is_some_and(|def| {
+                !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
+                    && !combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
+            })
+    })
+}
+
 pub(crate) fn apply_natures_vengeance(
     state: &mut GameState,
     player_idx: usize,
@@ -328,14 +342,7 @@ pub(crate) fn apply_natures_vengeance(
     let combat = state.combat.as_ref()
         .ok_or_else(|| ApplyError::InternalError("Nature's Vengeance: no combat".into()))?;
 
-    let eligible: Vec<String> = combat.enemies.iter()
-        .filter(|e| {
-            !e.is_defeated && !e.is_summoner_hidden && !e.is_volkare()
-            && combat_resolution::enemy_definition(e).is_some_and(|def| {
-                !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                && !combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
-            })
-        })
+    let eligible: Vec<String> = natures_vengeance_eligible_enemies(combat)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -496,21 +503,7 @@ pub(crate) fn apply_return_interactive_skill(
                 ApplyError::InternalError("ReturnNaturesVengeance: no combat".into())
             })?;
 
-            let eligible: Vec<String> = combat
-                .enemies
-                .iter()
-                .filter(|e| {
-                    !e.is_defeated
-                        && !e.is_summoner_hidden
-                        && !e.is_volkare()
-                        && combat_resolution::enemy_definition(e).is_some_and(|def| {
-                            !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                                && !combat_resolution::has_ability(
-                                    def,
-                                    EnemyAbilityType::SummonGreen,
-                                )
-                        })
-                })
+            let eligible: Vec<String> = natures_vengeance_eligible_enemies(combat)
                 .map(|e| e.instance_id.as_str().to_string())
                 .collect();
 

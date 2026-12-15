@@ -29,6 +29,13 @@ pub fn enemy_definition(enemy: &CombatEnemy) -> Option<&'static EnemyDefinition>
     }
 }
 
+/// Returns true if `enemy` can be targeted or altered by player attacks, skills, spells,
+/// banners, or combat modifiers. General Volkare's personal attack is untargetable and
+/// immune to all player effects (blockable only).
+pub fn is_targetable_by_player_effects(enemy: &CombatEnemy) -> bool {
+    !enemy.is_volkare()
+}
+
 // =============================================================================
 // Elemental attack math
 // =============================================================================
@@ -651,7 +658,7 @@ pub(crate) fn evaluate_attack(
         let (index, enemy) = combat.enemies.iter().enumerate().find(|(_, enemy)| {
             enemy.instance_id == *target_id
                 && !enemy.is_defeated
-                && !enemy.is_volkare()
+                && is_targetable_by_player_effects(enemy)
                 && player_faces_enemy(combat, player.id.as_str(), enemy)
         })?;
         let def = enemy_definition(enemy)?;
@@ -1907,7 +1914,7 @@ pub(crate) fn is_eligible_dueling_target(
     modifiers: &[ActiveModifier],
 ) -> bool {
     !enemy.is_defeated
-        && !enemy.is_volkare()
+        && is_targetable_by_player_effects(enemy)
         && player_faces_enemy(combat, player_id.as_str(), enemy)
         && !is_enemy_attacks_skipped_for_player(modifiers, enemy.instance_id.as_str(), Some(player_id))
 }
@@ -1921,7 +1928,7 @@ pub(crate) fn has_cumbersome_enemy_in_combat(
 ) -> bool {
     combat.enemies.iter().any(|enemy| {
         if enemy.is_defeated
-            || enemy.is_volkare()
+            || !is_targetable_by_player_effects(enemy)
             || !player_faces_enemy(combat, player_id.as_str(), enemy)
         {
             return false;
@@ -1948,7 +1955,7 @@ pub(crate) fn can_attack_player(
     !enemy.is_defeated
         && !enemy.is_summoner_hidden
         && player_faces_enemy(combat, player_id.as_str(), enemy)
-        && (enemy.is_volkare()
+        && (!is_targetable_by_player_effects(enemy)
             || !is_enemy_attacks_skipped_for_player(
                 modifiers,
                 enemy.instance_id.as_str(),
