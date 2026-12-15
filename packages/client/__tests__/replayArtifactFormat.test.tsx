@@ -745,7 +745,9 @@ describe("replay artifact boundary validation and format fixtures", () => {
       }).ok
     ).toBe(true);
 
-    const { ruinsToken: _omitted, ...legacyHex } = validHex;
+    const legacyHex = Object.fromEntries(
+      Object.entries(validHex).filter(([key]) => key !== "ruinsToken")
+    );
     const malformedHexes: unknown[] = [
       legacyHex,
       { ...validHex, ruinsToken: "altar_blue" },

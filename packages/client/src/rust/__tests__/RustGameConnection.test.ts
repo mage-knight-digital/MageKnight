@@ -838,7 +838,9 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
       tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE,
     });
 
-    const { ruinsToken: _omittedRuins, ...legacyHex } = sampleHex;
+    const legacyHex = Object.fromEntries(
+      Object.entries(sampleHex).filter(([key]) => key !== "ruinsToken")
+    );
     const malformedRuinsHexCases: unknown[] = [
       legacyHex,
       { ...sampleHex, ruinsToken: { isRevealed: false, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE } },
