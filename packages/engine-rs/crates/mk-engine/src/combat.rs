@@ -24,6 +24,7 @@ pub enum CombatError {
     UnknownEnemy(String),
     NoEnemies,
     VolkareNotActive,
+    InvalidVolkareTroop(EnemyTokenId),
 }
 
 // =============================================================================
@@ -308,7 +309,7 @@ pub fn execute_enter_combat(
 }
 
 /// Options for entering combat against General Volkare and his troops (`#487`).
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct VolkareCombatOptions {
     pub troop_token_ids: Vec<EnemyTokenId>,
     pub provoked_entries: Vec<CombatEnemyEntry>,
@@ -321,10 +322,27 @@ pub struct VolkareCombatOptions {
     pub units_allowed: bool,
 }
 
+impl Default for VolkareCombatOptions {
+    fn default() -> Self {
+        Self {
+            troop_token_ids: Vec::new(),
+            provoked_entries: Vec::new(),
+            pre_rolled_die: None,
+            is_at_fortified_site: false,
+            is_wall_fortified: false,
+            assault_origin: None,
+            combat_hex_coord: None,
+            night_mana_rules: false,
+            units_allowed: true,
+        }
+    }
+}
+
 /// Enter combat against General Volkare and a slice (or all) of his army tokens.
 ///
-/// Validates Volkare's active state, non-empty `troop_token_ids`, and all enemy
-/// definitions before mutating `state` (mana die roll, army reveal, healing clear).
+/// Validates Volkare's active state, non-empty `troop_token_ids`, enemy definitions,
+/// and one-for-one membership of every requested troop token in `volkare.army.tokens`
+/// before mutating `state` (mana die roll, army reveal, healing clear).
 /// Returns the resolved Volkare mana die color driving his personal attack.
 ///
 /// Callers (`#489`, `#490`, `#491`) should mark an irreversible undo checkpoint when
@@ -340,11 +358,18 @@ pub fn execute_enter_volkare_combat(
     if options.troop_token_ids.is_empty() {
         return Err(CombatError::NoEnemies);
     }
-    if volkare.army.as_ref().is_none_or(VolkareArmyState::is_defeated) {
+    let Some(army) = volkare.army.as_ref().filter(|a| !a.is_defeated()) else {
         return Err(CombatError::VolkareNotActive);
+    };
+
+    // Track remaining multiplicity of each army token so every requested troop matches a
+    // distinct token currently in `volkare.army.tokens`.
+    let mut available_troops: BTreeMap<&EnemyTokenId, usize> = BTreeMap::new();
+    for token in &army.tokens {
+        *available_troops.entry(&token.token_id).or_insert(0) += 1;
     }
 
-    // Validate all troop and provoked enemy definitions before mutating state.
+    // Validate all troop and provoked enemy definitions + army membership before mutating state.
     let mut enemies = Vec::with_capacity(
         options.troop_token_ids.len() + options.provoked_entries.len() + 1,
     );
@@ -352,6 +377,10 @@ pub fn execute_enter_volkare_combat(
         let enemy_id_str = enemy_id_from_token(&token_id);
         let def = get_enemy(&enemy_id_str)
             .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
+        match available_troops.get_mut(&token_id) {
+            Some(remaining) if *remaining > 0 => *remaining -= 1,
+            _ => return Err(CombatError::InvalidVolkareTroop(token_id)),
+        }
         enemies.push(build_combat_enemy(
             CombatInstanceId::from(format!("enemy_{i}")),
             EnemyId::from(enemy_id_str),

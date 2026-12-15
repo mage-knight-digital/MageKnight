@@ -220,16 +220,14 @@ impl EventContext {
                 });
             }
         } else if self.pre_combat && !post_combat {
-            // Combat ended: report the outcome recorded as it finished. Fame adds any
-            // change from the ending action itself (e.g. Dueling bonus, Keep halving).
+            // Combat ended: report the finalized outcome recorded by `end_combat`
+            // (already includes any end-of-combat adjustments like Dueling, Keep halving,
+            // or immediate site rewards, without re-adding pre-end_combat BowPhaseFameTracking).
             if let Some(outcome) = state.completed_combat.as_ref() {
-                let fame_delta =
-                    i64::from(state.players[player_idx].fame) - i64::from(self.pre_fame);
-                let combat_fame = (i64::from(outcome.fame_gained) + fame_delta).max(0) as u32;
                 delta_events.push(GameEvent::CombatEnded {
                     player_id: self.player_id.clone(),
                     victory: Some(outcome.victory),
-                    total_fame_gained: Some(combat_fame),
+                    total_fame_gained: Some(outcome.fame_gained),
                     enemies_defeated: Some(outcome.enemies_defeated),
                 });
             }

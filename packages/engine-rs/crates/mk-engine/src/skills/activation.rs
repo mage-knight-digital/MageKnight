@@ -115,10 +115,11 @@ fn is_custom_skill_precondition_met(
                             .is_some_and(|d| d.abilities.contains(&EnemyAbilityType::Fortified)))
             })
         }),
-        SKILL_BRAEVALAR_FORKED_LIGHTNING => state
-            .combat
-            .as_ref()
-            .is_some_and(|combat| combat.enemies.iter().any(|e| !e.is_defeated && !e.is_volkare())),
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => state.combat.as_ref().is_some_and(|combat| {
+            skills_complex::forked_lightning_eligible_enemies(combat, &[])
+                .next()
+                .is_some()
+        }),
         SKILL_WOLFHAWK_KNOW_YOUR_PREY => state.combat.as_ref().is_some_and(|combat| {
             skills_complex::know_your_prey_targets(combat, player.id.as_str())
                 .next()

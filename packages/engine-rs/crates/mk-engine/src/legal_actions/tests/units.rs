@@ -6074,6 +6074,7 @@ fn setup_assault_combat_with_units(
     .unwrap();
     let combat = state.combat.as_mut().unwrap();
     combat.assault_origin = Some(origin);
+    combat.enemies[0].is_required_for_conquest = true;
     combat.phase = phase;
     (state, UndoStack::new())
 }

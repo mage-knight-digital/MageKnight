@@ -962,15 +962,11 @@ pub fn describe_choice_resolution_semantics(
             already_targeted,
         } => {
             let combat = state.combat.as_ref()?;
-            let eligible: Vec<_> = combat
-                .enemies
-                .iter()
-                .filter(|e| {
-                    !e.is_defeated
-                        && !already_targeted
-                            .iter()
-                            .any(|targeted| targeted.as_str() == e.instance_id.as_str())
-                })
+            let eligible: Vec<_> =
+                crate::skills::skills_complex::forked_lightning_eligible_enemies(
+                    combat,
+                    already_targeted,
+                )
                 .collect();
             if *remaining < 3 && choice_index == eligible.len() {
                 Some(Sem::Done)

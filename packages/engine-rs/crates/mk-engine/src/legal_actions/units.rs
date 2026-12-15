@@ -5,7 +5,7 @@
 
 use mk_data::cards::CARD_WOUND;
 use mk_data::units::{get_unit, is_combat_ability, is_noncombat_ability, UnitAbility};
-use mk_types::enums::{CombatPhase, ManaColor, UnitState};
+use mk_types::enums::{CombatPhase, CombatType, ManaColor, UnitState};
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::UnitAbilityChoiceOption;
 use mk_types::state::{CombatState, GameState, PlayerFlags};
@@ -223,6 +223,53 @@ pub(crate) fn ability_is_playable_in_combat(
     })
 }
 
+/// Whether `UnitAbility::RangedAttack` is blocked by fortification in `CombatPhase::RangedSiege`.
+///
+/// Reuses `eligible_attack_targets` (backed by `combat_resolution::enemy_fortification`) so
+/// unit Ranged abilities stay in parity with `is_wall_fortified`, `RuleOverride::IgnoreFortification`,
+/// `Unfortified` enemies, provoked rampagers, `Expose`, and `AddSiegeToAttacks`.
+/// Falls back to `(is_at_fortified_site || is_wall_fortified)` when `combat.enemies` is empty
+/// (synthetic unit-ability fixtures without enemy entries).
+fn ranged_attack_blocked_by_fortification(
+    state: &GameState,
+    player_idx: usize,
+    combat: &CombatState,
+) -> bool {
+    if combat.phase != CombatPhase::RangedSiege {
+        return false;
+    }
+    let player_id = &state.players[player_idx].id;
+    let has_add_siege = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks));
+    let has_ignore_fort = crate::modifiers::is_rule_active(
+        state,
+        player_idx,
+        mk_types::modifier::RuleOverride::IgnoreFortification,
+    );
+
+    if combat.enemies.is_empty() {
+        return (combat.is_at_fortified_site || combat.is_wall_fortified)
+            && !has_ignore_fort
+            && !has_add_siege;
+    }
+
+    let effective_type = if has_add_siege {
+        CombatType::Siege
+    } else {
+        CombatType::Ranged
+    };
+    super::combat::eligible_attack_targets(
+        combat,
+        effective_type,
+        &state.active_modifiers,
+        Some(player_id.as_str()),
+    )
+    .is_empty()
+}
+
 /// `ability_is_playable_in_combat` with a caller-supplied mana affordability check.
 fn ability_is_playable_in_combat_with(
     state: &GameState,
@@ -234,7 +281,8 @@ fn ability_is_playable_in_combat_with(
     if matches!(slot.ability, UnitAbility::Other { .. }) || !is_combat_ability(&slot.ability) {
         return false;
     }
-    if !phase_allows_ability(&slot.ability, combat.phase, combat.is_at_fortified_site) {
+    let ranged_blocked = ranged_attack_blocked_by_fortification(state, player_idx, combat);
+    if !phase_allows_ability(&slot.ability, combat.phase, ranged_blocked) {
         return false;
     }
     if let UnitAbility::SelectCombatEnemy(template) = &slot.ability {

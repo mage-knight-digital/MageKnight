@@ -1439,6 +1439,22 @@ pub(crate) fn execute_curse_attack_index(
 // Forked Lightning skill handler (iterative loop)
 // =============================================================================
 
+/// Eligible undefeated, non-Volkare enemies for Braevalar's Forked Lightning
+/// not yet included in `already_targeted`. Shared across skill activation,
+/// execution, and `choice_description` so labels and indices never drift.
+pub(crate) fn forked_lightning_eligible_enemies<'a>(
+    combat: &'a CombatState,
+    already_targeted: &'a [String],
+) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
+    combat.enemies.iter().filter(move |e| {
+        !e.is_defeated
+            && !e.is_volkare()
+            && !already_targeted
+                .iter()
+                .any(|targeted| targeted.as_str() == e.instance_id.as_str())
+    })
+}
+
 pub(crate) fn apply_forked_lightning(
     state: &mut GameState,
     player_idx: usize,
@@ -1451,10 +1467,7 @@ pub(crate) fn apply_forked_lightning(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Forked Lightning: not in combat".into()))?;
 
-    let eligible: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| !e.is_defeated && !e.is_volkare())
+    let eligible: Vec<String> = forked_lightning_eligible_enemies(combat, &[])
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -1519,19 +1532,12 @@ pub(crate) fn execute_forked_lightning_target(
 ) {
     use mk_types::pending::ChoiceResolution;
 
-    // Build eligible list (alive, not already targeted)
+    // Build eligible list (alive, non-Volkare, not already targeted)
     let eligible: Vec<String> = {
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
-        combat
-            .enemies
-            .iter()
-            .filter(|e| {
-                !e.is_defeated
-                    && !e.is_volkare()
-                    && !already_targeted.contains(&e.instance_id.as_str().to_string())
-            })
+        forked_lightning_eligible_enemies(combat, already_targeted)
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };
@@ -1563,14 +1569,7 @@ pub(crate) fn execute_forked_lightning_target(
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
-        combat
-            .enemies
-            .iter()
-            .filter(|e| {
-                !e.is_defeated
-                    && !e.is_volkare()
-                    && !new_targeted.contains(&e.instance_id.as_str().to_string())
-            })
+        forked_lightning_eligible_enemies(combat, &new_targeted)
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };

@@ -5,6 +5,8 @@ import { act } from "react";
 import {
   ABILITY_BRUTAL,
   COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
   ELEMENT_COLD_FIRE,
   ELEMENT_FIRE,
   ELEMENT_ICE,
@@ -463,7 +465,7 @@ describe("CombatOverlay Volkare victory phase-track readout", () => {
 
     const dom = mountInDom(
       render(
-        createCombatState({ phase: "attack", enemies: [livingTroop, volkare] }),
+        createCombatState({ phase: COMBAT_PHASE_ATTACK, enemies: [livingTroop, volkare] }),
         ["EndCombatPhase"],
       ),
     );
@@ -474,7 +476,53 @@ describe("CombatOverlay Volkare victory phase-track readout", () => {
 
       dom.render(
         render(
-          createCombatState({ phase: "attack", enemies: [defeatedTroop, volkare] }),
+          createCombatState({ phase: COMBAT_PHASE_ATTACK, enemies: [defeatedTroop, volkare] }),
+          ["EndCombatPhase"],
+        ),
+      );
+      expect(instruction()).toBe("No enemy is left standing.");
+
+      // In Block phase, combat is not yet won while Volkare's personal attack is unblocked.
+      dom.render(
+        render(
+          createCombatState({ phase: COMBAT_PHASE_BLOCK, enemies: [defeatedTroop, { ...volkare, isBlocked: false }] }),
+          ["EndCombatPhase"],
+        ),
+      );
+      expect(instruction()).not.toBe("No enemy is left standing.");
+
+      dom.render(
+        render(
+          createCombatState({ phase: COMBAT_PHASE_BLOCK, enemies: [defeatedTroop, { ...volkare, isBlocked: true }] }),
+          ["EndCombatPhase"],
+        ),
+      );
+      expect(instruction()).toBe("No enemy is left standing.");
+
+      // In Assign Damage phase, combat is not yet won while Volkare still has unassigned damage.
+      dom.render(
+        render(
+          createCombatState({
+            phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+            enemies: [
+              defeatedTroop,
+              { ...volkare, isBlocked: false, attacksDamageRemaining: [brutalPhysical(6, 6)] },
+            ],
+          }),
+          ["EndCombatPhase"],
+        ),
+      );
+      expect(instruction()).not.toBe("No enemy is left standing.");
+
+      dom.render(
+        render(
+          createCombatState({
+            phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+            enemies: [
+              defeatedTroop,
+              { ...volkare, isBlocked: false, attacksDamageRemaining: [brutalPhysical(0, 6)] },
+            ],
+          }),
           ["EndCombatPhase"],
         ),
       );

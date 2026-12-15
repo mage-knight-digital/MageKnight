@@ -1301,10 +1301,29 @@ fn is_combat_terminal(state: &GameState, num_actions: usize) -> bool {
     if num_actions == 0 || state.game_ended || state.combat.is_none() {
         return true;
     }
-    state
-        .combat
-        .as_ref()
-        .is_some_and(|c| c.enemies.iter().all(|e| e.is_volkare() || e.is_defeated))
+    state.combat.as_ref().is_some_and(|c| {
+        if !c.enemies.iter().all(|e| e.is_volkare() || e.is_defeated) {
+            return false;
+        }
+        if !c.is_volkare_combat() {
+            return true;
+        }
+        match c.phase {
+            CombatPhase::RangedSiege => c.all_volkare_troops_defeated(),
+            CombatPhase::Attack => true,
+            CombatPhase::Block => c.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
+                (0..e.attacks_blocked.len())
+                    .all(|i| crate::combat_resolution::attack_is_prevented(e, i))
+            }),
+            CombatPhase::AssignDamage => {
+                !c.has_paralyze_damage_to_hero
+                    && c.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
+                        (0..e.attacks_damage_assigned.len())
+                            .all(|i| !crate::combat_resolution::attack_awaits_assignment(e, i))
+                    })
+            }
+        }
+    })
 }
 
 fn step(state: &GameState, action: &LegalAction) -> Option<(GameState, LegalActionSet)> {

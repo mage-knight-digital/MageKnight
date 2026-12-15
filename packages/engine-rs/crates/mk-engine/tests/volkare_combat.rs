@@ -6,17 +6,21 @@ use mk_data::cards::{
     CARD_DEMOLISH, CARD_MARCH, CARD_SHIELD_BASH, CARD_WHIRLWIND, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::{
-    ENEMY_DIGGERS, ENEMY_GRIM_LEGIONNARIES, ENEMY_PROWLERS, ENEMY_SHADOW,
+    ENEMY_DIGGERS, ENEMY_GRIM_LEGIONNARIES, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS, ENEMY_SHADOW,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
     SKILL_BRAEVALAR_FORKED_LIGHTNING, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_KRANG_CURSE,
     SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
 };
-use mk_data::units::{UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS};
+use mk_data::units::{UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS, UNIT_UTEM_CROSSBOWMEN};
 use mk_data::volkare_attack::{get_volkare_attack, ENEMY_VOLKARE};
 use mk_engine::action_pipeline::{
     apply_legal_action, apply_select_enemy_effects_pub, ApplyError,
+};
+use mk_engine::choice_description::{
+    describe_pending_choice_option_semantics, ChoiceEnemyAction, ChoiceResolutionOptionSemantics,
+    PendingChoiceOptionSemantics,
 };
 use mk_engine::client_state::to_client_state;
 use mk_engine::combat::{
@@ -56,6 +60,9 @@ use mk_types::state::{
 const TEST_UNIT_PEASANTS: &str = "unit_peasants_0";
 const TEST_UNIT_THUGS: &str = "unit_thugs_0";
 const TEST_UNIT_SHOCKTROOPS: &str = "unit_shocktroops_0";
+const TEST_UNIT_CROSSBOWMEN: &str = "unit_crossbowmen_0";
+const TEST_ENEMY_0: &str = "enemy_0";
+const TEST_ENEMY_1: &str = "enemy_1";
 const TEST_MOD_ID: &str = "test_volkare_mod";
 
 fn token_id(enemy_id: &str, copy: u32) -> EnemyTokenId {
@@ -735,6 +742,11 @@ fn volkare_personal_attack_enforces_assassination_and_brutal() {
         },
     );
     apply(&mut black_state, &mut u, LegalAction::EndCombatPhase);
+    assert_eq!(
+        black_state.players[0].hand.len(),
+        2,
+        "Black die (3*2=6 vs armor 3) must add 2 wounds to hand"
+    );
     assert!(
         black_state.players[0]
             .hand
@@ -743,6 +755,13 @@ fn volkare_personal_attack_enforces_assassination_and_brutal() {
         "Black die Paralyze must discard all non-wound cards from hand"
     );
     assert_eq!(black_state.players[0].discard.len(), 2);
+    assert!(
+        black_state.players[0]
+            .discard
+            .iter()
+            .all(|c| c.as_str() == CARD_MARCH),
+        "Black die Paralyze must discard the 2 non-wound March cards"
+    );
 
     // White: 3 Physical + Swift -> 5 Physical block is insufficient; 6 Physical block succeeds.
     let mut white_state = setup_volkare_state(
@@ -1860,7 +1879,7 @@ fn volkare_combat_works_with_combat_search_and_enemy_definition() {
     assert_eq!(def.attack, 3);
     assert_eq!(def.attack_element, Element::Fire);
 
-    // Running combat_search over a Volkare combat must succeed without panicking or failing on UnknownEnemy.
+    // Running combat_search over a Volkare combat must succeed and produce a winning plan.
     state.players[0].combat_accumulator.attack.ranged = 3;
     state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
     let result = search_combat(
@@ -1872,4 +1891,459 @@ fn volkare_combat_works_with_combat_search_and_enemy_definition() {
         },
     );
     assert!(!result.actions.is_empty(), "combat_search should find winning sequence");
+    assert_eq!(result.fame_gained, 2);
+    assert_eq!(result.wounds_taken, 0);
+
+    // Replay the returned actions on a copy and close out any trailing EndCombatPhase to verify victory.
+    let mut replayed = state.clone();
+    let mut replay_undo = UndoStack::new();
+    for action in &result.actions {
+        let epoch = replayed.action_epoch;
+        apply_legal_action(&mut replayed, &mut replay_undo, 0, action, epoch)
+            .expect("replayed combat_search action must succeed");
+    }
+    while replayed.combat.is_some() {
+        let epoch = replayed.action_epoch;
+        apply_legal_action(
+            &mut replayed,
+            &mut replay_undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            epoch,
+        )
+        .expect("trailing EndCombatPhase must close Volkare combat");
+    }
+    let completed = replayed
+        .completed_combat
+        .as_ref()
+        .expect("completed_combat must be populated after replaying combat_search plan");
+    assert!(completed.victory, "replayed combat_search plan must win Volkare combat");
+    assert_eq!(completed.fame_gained, 2);
+    assert!(
+        completed
+            .volkare_outcome
+            .as_ref()
+            .expect("volkare_outcome must be present")
+            .volkare_army_defeated
+    );
+}
+
+#[test]
+fn volkare_combat_search_does_not_skip_unblocked_volkare_in_block_phase() {
+    let volkare_coord = HexCoord::new(1, 0);
+    // Case 1: Troop already defeated in Block phase, player has 3 Ice block -> search must
+    // block Volkare's Red die (3 Fire + Brutal + Assassination) instead of returning empty actions.
+    let mut blockable = setup_volkare_state(
+        62,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true)],
+        volkare_coord,
+    );
+    blockable.players[0].hand.clear();
+    execute_enter_volkare_combat(
+        &mut blockable,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![token_id(ENEMY_PROWLERS, 1)],
+            pre_rolled_die: Some(ManaColor::Red),
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+    blockable.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+    blockable.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    blockable.players[0].combat_accumulator.block = 3;
+    blockable.players[0].combat_accumulator.block_elements.ice = 3;
+
+    let block_result = search_combat(
+        &blockable,
+        &CombatSearchConfig {
+            node_limit: 500,
+            seed_rollouts: 2,
+            ..CombatSearchConfig::default()
+        },
+    );
+    let expected_block = LegalAction::DeclareBlock {
+        enemy_instance_id: CombatInstanceId::from(VOLKARE_COMBAT_INSTANCE_ID),
+        attack_index: 0,
+    };
+    assert!(
+        block_result.actions.contains(&expected_block),
+        "combat_search must declare block against Volkare instead of terminating early in Block: {:?}",
+        block_result.actions
+    );
+    assert_eq!(block_result.wounds_taken, 0);
+
+    // Case 2: Same state with 0 block -> search must advance out of Block so auto-assigned
+    // Assassination+Brutal damage (3*2=6 vs Arythea armor 2 -> 3 wounds) is charged, not 0.
+    let mut unblockable = blockable.clone();
+    unblockable.players[0].combat_accumulator.block = 0;
+    unblockable.players[0].combat_accumulator.block_elements.ice = 0;
+    let unblockable_result = search_combat(
+        &unblockable,
+        &CombatSearchConfig {
+            node_limit: 500,
+            seed_rollouts: 2,
+            ..CombatSearchConfig::default()
+        },
+    );
+    assert_eq!(
+        unblockable_result.wounds_taken, 3,
+        "combat_search must account for Volkare's unblocked 3*2 Brutal damage (3 wounds vs armor 2)"
+    );
+    assert_eq!(
+        unblockable_result.actions,
+        vec![LegalAction::EndCombatPhase],
+        "unblockable Volkare search must advance past Block to apply Assassination damage"
+    );
+
+    // Case 3: AssignDamage phase with Black die (Brutal + Paralyze) and non-wounds in hand:
+    // search must neither stop before assigning damage nor stop before Paralyze discards hand.
+    let mut paralyze_state = setup_volkare_state(
+        68,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true)],
+        volkare_coord,
+    );
+    paralyze_state.players[0].armor = 3;
+    paralyze_state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+    execute_enter_volkare_combat(
+        &mut paralyze_state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![token_id(ENEMY_PROWLERS, 1)],
+            pre_rolled_die: Some(ManaColor::Black),
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+    paralyze_state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+    paralyze_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let paralyze_result = search_combat(
+        &paralyze_state,
+        &CombatSearchConfig {
+            node_limit: 500,
+            seed_rollouts: 2,
+            ..CombatSearchConfig::default()
+        },
+    );
+    assert_eq!(
+        paralyze_result.wounds_taken, 2,
+        "Black die AssignDamage search must apply 3*2=6 vs armor 3 -> 2 wounds"
+    );
+    assert_eq!(
+        paralyze_result.cards_remaining, 0,
+        "Black die Paralyze must discard both non-wound March cards on EndCombatPhase"
+    );
+    assert!(
+        paralyze_result
+            .actions
+            .contains(&LegalAction::AssignDamageToHero {
+                enemy_index: 1,
+                attack_index: 0,
+            }),
+        "AssignDamage search must explicitly assign Volkare's damage: {:?}",
+        paralyze_result.actions
+    );
+    assert!(
+        paralyze_result.actions.contains(&LegalAction::EndCombatPhase),
+        "AssignDamage search must advance past Paralyze hand discard: {:?}",
+        paralyze_result.actions
+    );
+}
+
+#[test]
+fn volkare_forked_lightning_choice_descriptions_exclude_volkare_and_label_done() {
+    let volkare_coord = HexCoord::new(1, 0);
+    let t1 = token_id(ENEMY_PROWLERS, 1);
+    let t2 = token_id(ENEMY_PROWLERS, 2);
+    let mut state = setup_volkare_state(
+        63,
+        vec![
+            hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true),
+            hex_enemy(ENEMY_PROWLERS, 2, EnemyColor::Green, true),
+        ],
+        volkare_coord,
+    );
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING));
+    execute_enter_volkare_combat(
+        &mut state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![t1, t2],
+            pre_rolled_die: Some(ManaColor::Red),
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+
+    let mut undo = UndoStack::new();
+    apply(
+        &mut state,
+        &mut undo,
+        LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING),
+        },
+    );
+    // First target selection: 2 troops only (Volkare excluded).
+    let active_1 = state.players[0]
+        .pending
+        .active
+        .as_ref()
+        .expect("Forked Lightning choice must be active");
+    assert!(matches!(
+        describe_pending_choice_option_semantics(active_1, &state, 0, 0),
+        Some(PendingChoiceOptionSemantics::ChoiceResolution(
+            ChoiceResolutionOptionSemantics::EnemyTarget {
+                ref instance_id,
+                enemy_id: Some(ref eid),
+                action: ChoiceEnemyAction::Target,
+            }
+        )) if instance_id == TEST_ENEMY_0 && eid.as_str() == ENEMY_PROWLERS
+    ));
+    assert!(matches!(
+        describe_pending_choice_option_semantics(active_1, &state, 0, 1),
+        Some(PendingChoiceOptionSemantics::ChoiceResolution(
+            ChoiceResolutionOptionSemantics::EnemyTarget {
+                ref instance_id,
+                enemy_id: Some(ref eid),
+                action: ChoiceEnemyAction::Target,
+            }
+        )) if instance_id == TEST_ENEMY_1 && eid.as_str() == ENEMY_PROWLERS
+    ));
+    assert!(describe_pending_choice_option_semantics(active_1, &state, 0, 2).is_none());
+
+    // Pick first troop -> second pick offers enemy_1 at index 0 and Done at index 1 (never volkare_0).
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    let active_2 = state.players[0]
+        .pending
+        .active
+        .as_ref()
+        .expect("second Forked Lightning choice must be active");
+    assert!(matches!(
+        describe_pending_choice_option_semantics(active_2, &state, 0, 0),
+        Some(PendingChoiceOptionSemantics::ChoiceResolution(
+            ChoiceResolutionOptionSemantics::EnemyTarget {
+                ref instance_id,
+                enemy_id: Some(ref eid),
+                action: ChoiceEnemyAction::Target,
+            }
+        )) if instance_id == TEST_ENEMY_1 && eid.as_str() == ENEMY_PROWLERS
+    ));
+    assert!(matches!(
+        describe_pending_choice_option_semantics(active_2, &state, 0, 1),
+        Some(PendingChoiceOptionSemantics::ChoiceResolution(
+            ChoiceResolutionOptionSemantics::Done
+        ))
+    ));
+    assert!(describe_pending_choice_option_semantics(active_2, &state, 0, 2).is_none());
+}
+
+#[test]
+fn volkare_ranged_wipeout_bow_fame_tracking_is_not_double_counted() {
+    let volkare_coord = HexCoord::new(1, 0);
+    let mut state = setup_volkare_state(
+        64,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true)],
+        volkare_coord,
+    );
+    execute_enter_volkare_combat(
+        &mut state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![token_id(ENEMY_PROWLERS, 1)],
+            pre_rolled_die: Some(ManaColor::Red),
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+    let pre_fame = state.players[0].fame;
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(TEST_MOD_ID),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::BowPhaseFameTracking { fame_per_enemy: 1 },
+        created_at_round: state.round,
+        created_by_player_id: player_id,
+    });
+    state.players[0].combat_accumulator.attack.ranged = 3;
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
+
+    let mut undo = UndoStack::new();
+    declare_and_resolve_single(&mut state, &mut undo, 0);
+    let epoch = state.action_epoch;
+    let end_result = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .expect("EndCombatPhase should conclude Volkare ranged wipeout");
+
+    // Prowlers base fame = 2 + BowPhaseFameTracking (+1) = 3 total (never double-counted to 4).
+    assert_eq!(state.players[0].fame, pre_fame + 3);
+    assert_eq!(state.completed_combat.as_ref().unwrap().fame_gained, 3);
+    let combat_ended_fame = end_result.events.iter().find_map(|event| match event {
+        GameEvent::CombatEnded {
+            total_fame_gained, ..
+        } => *total_fame_gained,
+        _ => None,
+    });
+    assert_eq!(
+        combat_ended_fame,
+        Some(3),
+        "CombatEnded event must report exact fame gained without double-counting BowPhaseFameTracking"
+    );
+}
+
+#[test]
+fn volkare_unit_ranged_attack_respects_wall_fortification_and_overrides() {
+    let volkare_coord = HexCoord::new(1, 0);
+    let crossbowmen_ranged_action = LegalAction::ActivateUnit {
+        unit_instance_id: UnitInstanceId::from(TEST_UNIT_CROSSBOWMEN),
+        ability_index: 2,
+    };
+
+    // Subcase A: Wall-fortified Volkare combat with regular troop blocks unit RangedAttack in RangedSiege.
+    let mut state = setup_volkare_state(
+        65,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true)],
+        volkare_coord,
+    );
+    state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from(TEST_UNIT_CROSSBOWMEN),
+        unit_id: UnitId::from(UNIT_UTEM_CROSSBOWMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    execute_enter_volkare_combat(
+        &mut state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![token_id(ENEMY_PROWLERS, 1)],
+            pre_rolled_die: Some(ManaColor::Red),
+            is_wall_fortified: true,
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+    let legal_wall_blocked = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal_wall_blocked.actions.contains(&crossbowmen_ranged_action),
+        "Unit RangedAttack must be blocked when all troops are wall-fortified in RangedSiege"
+    );
+
+    // Subcase B: RuleOverride::IgnoreFortification unlocks unit RangedAttack across walls.
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(TEST_MOD_ID),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::IgnoreFortification,
+        },
+        created_at_round: state.round,
+        created_by_player_id: player_id,
+    });
+    let legal_ignore_fort = enumerate_legal_actions(&state, 0);
+    assert!(
+        legal_ignore_fort.actions.contains(&crossbowmen_ranged_action),
+        "RuleOverride::IgnoreFortification must re-enable unit RangedAttack in wall-fortified Volkare combat"
+    );
+
+    // Subcase C: At a fortified site with an Unfortified troop (Orc War Beasts), unit RangedAttack IS legal.
+    let mut unfort_state = setup_volkare_state(
+        66,
+        vec![hex_enemy(ENEMY_ORC_WAR_BEASTS, 1, EnemyColor::Green, true)],
+        volkare_coord,
+    );
+    unfort_state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from(TEST_UNIT_CROSSBOWMEN),
+        unit_id: UnitId::from(UNIT_UTEM_CROSSBOWMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    execute_enter_volkare_combat(
+        &mut unfort_state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![token_id(ENEMY_ORC_WAR_BEASTS, 1)],
+            pre_rolled_die: Some(ManaColor::Red),
+            is_at_fortified_site: true,
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+    let legal_unfort = enumerate_legal_actions(&unfort_state, 0);
+    assert!(
+        legal_unfort.actions.contains(&crossbowmen_ranged_action),
+        "Unit RangedAttack must remain legal at a fortified site when an Unfortified troop is targetable"
+    );
+}
+
+#[test]
+fn volkare_combat_entry_defaults_and_troop_validation_are_atomic() {
+    assert!(
+        VolkareCombatOptions::default().units_allowed,
+        "VolkareCombatOptions::default() must allow units by default"
+    );
+
+    let volkare_coord = HexCoord::new(1, 0);
+    let t1 = token_id(ENEMY_PROWLERS, 1);
+    let stale_tok = token_id(ENEMY_DIGGERS, 1);
+    let mut state = setup_volkare_state(
+        67,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        volkare_coord,
+    );
+    let pre_rng = state.rng;
+    let pre_die = state.volkare.as_ref().unwrap().mana_die;
+
+    // 1. Stale troop token not in Volkare's army must fail with zero state mutation.
+    let err_stale = execute_enter_volkare_combat(
+        &mut state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![stale_tok.clone()],
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err_stale, CombatError::InvalidVolkareTroop(stale_tok));
+    assert!(state.combat.is_none());
+    assert_eq!(state.rng, pre_rng);
+    assert_eq!(state.volkare.as_ref().unwrap().mana_die, pre_die);
+    assert!(!state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens[0].is_revealed);
+    assert_eq!(state.players[0].healing_points, 3);
+
+    // 2. Duplicate troop token exceeding army multiplicity must also fail atomically.
+    let err_dup = execute_enter_volkare_combat(
+        &mut state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![t1.clone(), t1.clone()],
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err_dup, CombatError::InvalidVolkareTroop(t1));
+    assert!(state.combat.is_none());
+    assert_eq!(state.rng, pre_rng);
+    assert_eq!(state.volkare.as_ref().unwrap().mana_die, pre_die);
+    assert!(!state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens[0].is_revealed);
+    assert_eq!(state.players[0].healing_points, 3);
 }

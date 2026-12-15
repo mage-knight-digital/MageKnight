@@ -74,6 +74,7 @@ struct CombatEndOutcomes {
 /// Outcome reported by `CombatEnded`, taken from the combat as it finishes.
 fn completed_combat(
     combat: &CombatState,
+    fame_gained: u32,
     troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
     volkare_army_defeated: bool,
 ) -> CompletedCombat {
@@ -86,7 +87,7 @@ fn completed_combat(
                 .iter()
                 .filter(|e| !e.is_volkare() && e.is_defeated)
                 .count() as u32,
-            fame_gained: combat.fame_gained,
+            fame_gained,
             volkare_outcome: Some(VolkareCombatOutcome {
                 troops_defeated,
                 all_troops_in_combat_defeated,
@@ -97,7 +98,7 @@ fn completed_combat(
         CompletedCombat {
             victory: combat.enemies.iter().all(|e| e.is_defeated),
             enemies_defeated: combat.enemies.iter().filter(|e| e.is_defeated).count() as u32,
-            fame_gained: combat.fame_gained,
+            fame_gained,
             volkare_outcome: None,
         }
     }
@@ -531,6 +532,7 @@ fn resolve_site_conquest(
 
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
 pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
+    let fame_before_end_combat = state.players[player_idx].fame;
     let summary = state.combat.as_deref().map(summarize_combat_end);
 
     let (outcomes, combat_context, participant_player_ids, eliminated_volkare_tokens) =
@@ -548,15 +550,6 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
             (CombatEndOutcomes::default(), None, Vec::new(), Vec::new())
         };
 
-    let volkare_army_defeated = state
-        .volkare
-        .as_ref()
-        .and_then(|v| v.army.as_ref())
-        .is_some_and(VolkareArmyState::is_defeated);
-    state.completed_combat = state.combat.as_deref().map(|combat| {
-        completed_combat(combat, eliminated_volkare_tokens, volkare_army_defeated)
-    });
-
     if outcomes.burn_monastery_reward {
         sites::queue_site_reward(state, player_idx, SiteReward::Artifact { count: 1 });
     }
@@ -571,6 +564,23 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
 
     // Dueling: award fame bonus if target defeated without unit involvement
     skills_complex::resolve_dueling_fame_bonus(state, player_idx);
+
+    let end_combat_fame_delta =
+        i64::from(state.players[player_idx].fame) - i64::from(fame_before_end_combat);
+    let volkare_army_defeated = state
+        .volkare
+        .as_ref()
+        .and_then(|v| v.army.as_ref())
+        .is_some_and(VolkareArmyState::is_defeated);
+    state.completed_combat = state.combat.as_deref().map(|combat| {
+        let total_fame = (i64::from(combat.fame_gained) + end_combat_fame_delta).max(0) as u32;
+        completed_combat(
+            combat,
+            total_fame,
+            eliminated_volkare_tokens,
+            volkare_army_defeated,
+        )
+    });
 
     // Expire combat-duration modifiers
     crate::modifiers::expire_modifiers_combat(&mut state.active_modifiers);

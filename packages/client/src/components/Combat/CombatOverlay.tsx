@@ -7,6 +7,13 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
+import {
+  COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
+  COMBAT_PHASE_RANGED_SIEGE,
+  type CombatPhase,
+} from "@mage-knight/shared";
 import type { ClientCombatEnemy, ClientCombatState } from "../../rust/types";
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
@@ -44,6 +51,26 @@ function describeEnemy(enemy: ClientCombatEnemy, isTargeted: boolean): string {
   if (enemy.isDefeated) return `${enemy.name}, defeated`;
   if (isTargeted) return `${enemy.name}, your target`;
   return enemy.isBlocked ? `${enemy.name}, blocked` : enemy.name;
+}
+
+function isCombatWon(phase: CombatPhase, enemies: readonly ClientCombatEnemy[]): boolean {
+  if (!enemies.some((enemy) => !enemy.isVolkare)) return false;
+  return enemies.every((enemy) => {
+    if (!enemy.isVolkare) return enemy.isDefeated;
+    switch (phase) {
+      case COMBAT_PHASE_RANGED_SIEGE:
+      case COMBAT_PHASE_ATTACK:
+        return true;
+      case COMBAT_PHASE_BLOCK:
+        return enemy.isBlocked;
+      case COMBAT_PHASE_ASSIGN_DAMAGE:
+        return (
+          enemy.isBlocked ||
+          (Boolean(enemy.attacksDamageRemaining?.length) &&
+            enemy.attacksDamageRemaining!.every((attack) => attack.remainingDamage === 0))
+        );
+    }
+  });
 }
 
 export function CombatOverlay({ combat }: CombatOverlayProps) {
@@ -129,13 +156,7 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   return (
     <div data-testid="combat-overlay">
       <PixiScreenEffects activeEffect={effect} effectKey={count} />
-      <CombatPhaseTrack
-        phase={phase}
-        isWon={
-          combat.enemies.some((enemy) => !enemy.isVolkare) &&
-          combat.enemies.every((enemy) => enemy.isVolkare || enemy.isDefeated)
-        }
-      />
+      <CombatPhaseTrack phase={phase} isWon={isCombatWon(phase, combat.enemies)} />
       <PixiEnemyTokens enemies={tokens} onEnemyClick={setDetailEnemyId} />
       <PixiEnemyCard enemies={cards} onEnemyClick={setDetailEnemyId} onMove={handleMove} />
 
