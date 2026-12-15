@@ -76,15 +76,15 @@ impl UndoPolicy {
                 }
             }
 
-            // Combat completion (Attack phase exit) is unconditionally irreversible;
+            // Combat completion (Attack phase exit, or Volkare RangedSiege wipeout with
+            // no surviving non-Volkare enemies) is unconditionally irreversible;
             // earlier phase exits save speculatively (RangedSiege -> Block dynamically
             // escalates to checkpoint if resolve_summons draws a hidden enemy token).
             LegalAction::EndCombatPhase => {
-                if state
-                    .combat
-                    .as_ref()
-                    .is_some_and(|c| c.phase == CombatPhase::Attack)
-                {
+                if state.combat.as_ref().is_some_and(|c| {
+                    c.phase == CombatPhase::Attack
+                        || (c.phase == CombatPhase::RangedSiege && c.volkare_wipeout_ends_combat())
+                }) {
                     Self::Checkpoint
                 } else {
                     Self::Save

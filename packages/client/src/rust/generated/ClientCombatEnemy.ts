@@ -28,4 +28,8 @@ attacks: Array<ClientEnemyAttack> | null,
  * Per-attack incoming/remaining damage during `CombatPhase::AssignDamage`, indexed by
  * `attack_index` (omitted outside AssignDamage).
  */
-attacksDamageRemaining?: Array<ClientEnemyAttackDamage>, isBlocked: boolean, isDefeated: boolean, };
+attacksDamageRemaining?: Array<ClientEnemyAttackDamage>, isBlocked: boolean, isDefeated: boolean, 
+/**
+ * True when this combat participant is General Volkare's personal attack.
+ */
+isVolkare: boolean, };

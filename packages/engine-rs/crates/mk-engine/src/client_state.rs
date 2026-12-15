@@ -3,7 +3,6 @@
 //! Hides private information (other players' hands, deck contents, unrevealed
 //! enemies/tiles) and hydrates combat enemy definitions from `mk-data`.
 
-use mk_data::enemies::get_enemy;
 use mk_types::client_state::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
@@ -656,6 +655,7 @@ fn to_client_combat(
         declared_attack_armor_needed,
         pending_damage_enemy_id,
         eligible_attack_targets,
+        is_combat_won: combat.is_won(),
     }
 }
 
@@ -665,7 +665,7 @@ fn hydrate_combat_enemy(
     enemy: &CombatEnemy,
     current_player_id: &PlayerId,
 ) -> ClientCombatEnemy {
-    let def = get_enemy(enemy.enemy_id.as_str());
+    let def = crate::combat_resolution::enemy_definition(enemy);
     let armor = def.map(|d| d.armor).unwrap_or(0);
     let acting_player_id = if combat.enemy_assignments.is_some() {
         state
@@ -697,8 +697,7 @@ fn hydrate_combat_enemy(
             .filter(|&resist| {
                 crate::combat_resolution::enemy_has_resistance(
                     &state.active_modifiers,
-                    &enemy.instance_id,
-                    &enemy.enemy_id,
+                    enemy,
                     resist,
                     Some(acting_player_id),
                 )
@@ -768,6 +767,7 @@ fn hydrate_combat_enemy(
 
         is_blocked: enemy.is_blocked,
         is_defeated: enemy.is_defeated,
+        is_volkare: enemy.is_volkare(),
     }
 }
 
@@ -1966,7 +1966,7 @@ mod tests {
                 continue;
             };
             let enemy = &combat.enemies[*enemy_index];
-            let def = get_enemy(enemy.enemy_id.as_str()).unwrap();
+            let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
             let engine_remaining = crate::combat_resolution::effective_enemy_attack(
                 combat,
                 enemy,

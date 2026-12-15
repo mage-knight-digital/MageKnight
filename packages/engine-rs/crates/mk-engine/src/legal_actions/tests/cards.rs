@@ -608,11 +608,9 @@ fn chill_powered_reduces_armor() {
     let _ = apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch);
 
     // Check armor modifier on prowlers
-    let (armor_change, armor_min) = crate::combat_resolution::get_enemy_armor_modifier(
-        &state.active_modifiers,
-        &mk_types::ids::CombatInstanceId::from("enemy_0"),
-        &mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
-    );
+    let prowlers = &state.combat.as_ref().unwrap().enemies[0];
+    let (armor_change, armor_min) =
+        crate::combat_resolution::get_enemy_armor_modifier(&state.active_modifiers, prowlers);
     assert_eq!(armor_change, -4, "chill powered should reduce armor by 4");
     assert_eq!(armor_min, 1, "minimum armor should be 1");
 }

@@ -8,6 +8,7 @@ use crate::action_result::ApplyError;
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_data::pile_helpers::TokenPileStore;
+use mk_data::volkare_attack::{get_volkare_attack_def, ENEMY_VOLKARE};
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
@@ -22,6 +23,8 @@ use mk_types::state::*;
 pub enum CombatError {
     UnknownEnemy(String),
     NoEnemies,
+    VolkareNotActive,
+    InvalidVolkareTroop(EnemyTokenId),
 }
 
 // =============================================================================
@@ -168,6 +171,38 @@ impl CombatEnemyEntry {
 // Enter combat
 // =============================================================================
 
+/// Resolve `entries` into indexed `CombatEnemy` values, validating every enemy ID before mutation.
+/// When `force_required_for_conquest` is `Some(flag)`, it overrides each entry's conquest flag.
+fn build_entry_enemies(
+    entries: &[CombatEnemyEntry],
+    index_offset: usize,
+    force_required_for_conquest: Option<bool>,
+) -> Result<Vec<CombatEnemy>, CombatError> {
+    let mut enemies = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let enemy_id_str = enemy_id_from_token(&entry.token_id);
+        let def = get_enemy(&enemy_id_str)
+            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
+        enemies.push(build_combat_enemy(
+            CombatInstanceId::from(format!("enemy_{}", index_offset + i)),
+            EnemyId::from(enemy_id_str),
+            attack_count(def),
+            force_required_for_conquest.unwrap_or(entry.is_required_for_conquest),
+            None,
+            entry.origin.clone(),
+        ));
+    }
+    Ok(enemies)
+}
+
+/// Finalize combat entry: clear unspent healing (rulebook), discard any previous
+/// `completed_combat` snapshot, and install the active `CombatState`.
+fn install_combat_state(state: &mut GameState, player_idx: usize, combat: CombatState) {
+    state.players[player_idx].healing_points = 0;
+    state.completed_combat = None;
+    state.combat = Some(Box::new(combat));
+}
+
 /// Enter combat with explicit per-enemy provenance entries.
 ///
 /// Steps:
@@ -188,64 +223,24 @@ pub fn execute_enter_combat_entries(
         return Err(CombatError::NoEnemies);
     }
 
-    let mut enemies = Vec::with_capacity(entries.len());
-
-    for (i, entry) in entries.iter().enumerate() {
-        let enemy_id_str = enemy_id_from_token(&entry.token_id);
-        let def = get_enemy(&enemy_id_str)
-            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
-
-        let num_attacks = attack_count(def);
-
-        enemies.push(build_combat_enemy(
-            CombatInstanceId::from(format!("enemy_{}", i)),
-            EnemyId::from(enemy_id_str),
-            num_attacks,
-            entry.is_required_for_conquest,
-            None,
-            entry.origin.clone(),
-        ));
-    }
+    let enemies = build_entry_enemies(entries, 0, None)?;
 
     let combat = CombatState {
         phase: CombatPhase::RangedSiege,
         enemies,
-        wounds_this_combat: 0,
-        wounds_added_to_hand_this_combat: false,
-        fame_gained: 0,
         is_at_fortified_site: is_fortified,
         units_allowed: options.units_allowed,
         night_mana_rules: options.night_mana_rules,
         assault_origin: options.assault_origin,
         combat_hex_coord,
-        all_damage_blocked_this_phase: false,
         discard_enemies_on_failure: options.discard_enemies_on_failure,
         combat_context: options.combat_context,
-        per_enemy_attack: BTreeMap::new(),
-        cumbersome_reductions: BTreeMap::new(),
-        cumbersome_attack_reductions: BTreeMap::new(),
-        attack_damage_absorbed: BTreeMap::new(),
-        used_defend: BTreeMap::new(),
-        defend_bonuses: BTreeMap::new(),
-        vampiric_armor_bonus: BTreeMap::new(),
-        paid_thugs_damage_influence: BTreeMap::new(),
-        paid_thugs_damage_influence_by_player: BTreeMap::new(),
-        damage_redirects: BTreeMap::new(),
         enemy_assignments: options.enemy_assignments,
-        paid_heroes_assault_influence: false,
-        declared_attack_targets: None,
-        declared_attack_type: None,
-        has_paralyze_damage_to_hero: false,
-        wounds_to_hand_by_player: BTreeMap::new(),
-        ranged_siege_defeats: 0,
         city_color: options.city_color,
-        defeat_order: Vec::new(),
+        ..CombatState::default()
     };
 
-    // Clear healing points (rulebook: unspent healing disappears when entering combat)
-    state.players[player_idx].healing_points = 0;
-
-    state.combat = Some(Box::new(combat));
+    install_combat_state(state, player_idx, combat);
 
     Ok(())
 }
@@ -301,6 +296,138 @@ pub fn execute_enter_combat(
         combat_hex_coord,
         options,
     )
+}
+
+/// Options for entering combat against General Volkare and his troops (`#487`).
+#[derive(Debug, Clone)]
+pub struct VolkareCombatOptions {
+    pub troop_token_ids: Vec<EnemyTokenId>,
+    pub provoked_entries: Vec<CombatEnemyEntry>,
+    pub pre_rolled_die: Option<ManaColor>,
+    pub is_at_fortified_site: bool,
+    pub is_wall_fortified: bool,
+    pub assault_origin: Option<HexCoord>,
+    pub combat_hex_coord: Option<HexCoord>,
+    pub night_mana_rules: bool,
+    pub units_allowed: bool,
+}
+
+impl Default for VolkareCombatOptions {
+    fn default() -> Self {
+        Self {
+            troop_token_ids: Vec::new(),
+            provoked_entries: Vec::new(),
+            pre_rolled_die: None,
+            is_at_fortified_site: false,
+            is_wall_fortified: false,
+            assault_origin: None,
+            combat_hex_coord: None,
+            night_mana_rules: false,
+            units_allowed: true,
+        }
+    }
+}
+
+/// Enter combat against General Volkare and a slice (or all) of his army tokens.
+///
+/// Validates Volkare's active state, non-empty `troop_token_ids`, enemy definitions,
+/// and one-for-one membership of every requested troop token in `volkare.army.tokens`
+/// before mutating `state` (mana die roll, army reveal, healing clear).
+/// Returns the resolved Volkare mana die color driving his personal attack.
+///
+/// Callers (`#489`, `#490`, `#491`) should mark an irreversible undo checkpoint when
+/// `options.pre_rolled_die.is_none()` or any token transitioned from unrevealed to revealed.
+pub fn execute_enter_volkare_combat(
+    state: &mut GameState,
+    player_idx: usize,
+    options: VolkareCombatOptions,
+) -> Result<ManaColor, CombatError> {
+    let Some(volkare) = state.volkare.as_ref().filter(|v| !v.is_defeated) else {
+        return Err(CombatError::VolkareNotActive);
+    };
+    if options.troop_token_ids.is_empty() {
+        return Err(CombatError::NoEnemies);
+    }
+    let Some(army) = volkare.army.as_ref().filter(|a| !a.is_defeated()) else {
+        return Err(CombatError::VolkareNotActive);
+    };
+
+    // Track remaining multiplicity of each army token so every requested troop matches a
+    // distinct token currently in `volkare.army.tokens`.
+    let mut available_troops: BTreeMap<&EnemyTokenId, usize> = BTreeMap::new();
+    for token in &army.tokens {
+        *available_troops.entry(&token.token_id).or_insert(0) += 1;
+    }
+
+    // Validate all troop definitions and one-for-one army membership, then provoked definitions,
+    // before mutating state.
+    let troop_entries: Vec<CombatEnemyEntry> = options
+        .troop_token_ids
+        .into_iter()
+        .map(|token_id| CombatEnemyEntry {
+            origin: CombatEnemyOrigin::VolkareTroop {
+                token_id: token_id.clone(),
+            },
+            token_id,
+            is_required_for_conquest: true,
+        })
+        .collect();
+    let mut enemies = Vec::with_capacity(troop_entries.len() + options.provoked_entries.len() + 1);
+    enemies.extend(build_entry_enemies(&troop_entries, 0, None)?);
+    for entry in &troop_entries {
+        match available_troops.get_mut(&entry.token_id) {
+            Some(remaining) if *remaining > 0 => *remaining -= 1,
+            _ => return Err(CombatError::InvalidVolkareTroop(entry.token_id.clone())),
+        }
+    }
+    enemies.extend(build_entry_enemies(
+        &options.provoked_entries,
+        enemies.len(),
+        Some(false),
+    )?);
+
+    // Resolve Volkare's mana die (shared pre-roll or fresh RNG roll).
+    let die_color = match options.pre_rolled_die {
+        Some(color) => {
+            if let Some(ref mut v) = state.volkare {
+                v.mana_die = color;
+            }
+            color
+        }
+        None => crate::volkare::roll_volkare_mana_die(state)
+            .ok_or(CombatError::VolkareNotActive)?,
+    };
+
+    if let Some(army) = state.volkare.as_mut().and_then(|v| v.army.as_mut()) {
+        crate::volkare_army::reveal_all_volkare_tokens(army);
+    }
+
+    let volkare_def = get_volkare_attack_def(die_color);
+    enemies.push(build_combat_enemy(
+        CombatInstanceId::from(VOLKARE_COMBAT_INSTANCE_ID),
+        EnemyId::from(ENEMY_VOLKARE),
+        attack_count(volkare_def),
+        false,
+        None,
+        CombatEnemyOrigin::VolkarePersonal { die_color },
+    ));
+
+    let combat = CombatState {
+        phase: CombatPhase::RangedSiege,
+        enemies,
+        is_at_fortified_site: options.is_at_fortified_site,
+        is_wall_fortified: options.is_wall_fortified,
+        units_allowed: options.units_allowed,
+        night_mana_rules: options.night_mana_rules,
+        assault_origin: options.assault_origin,
+        combat_hex_coord: options.combat_hex_coord,
+        combat_context: CombatContext::Volkare,
+        ..CombatState::default()
+    };
+
+    install_combat_state(state, player_idx, combat);
+
+    Ok(die_color)
 }
 
 // =============================================================================
@@ -400,7 +527,7 @@ pub(crate) fn settle_defeated_enemies(
 
     for &idx in enemy_indices {
         let enemy = &mut combat.enemies[idx];
-        if enemy.is_defeated {
+        if enemy.is_defeated || enemy.is_volkare() {
             continue;
         }
         enemy.is_defeated = true;
@@ -411,7 +538,7 @@ pub(crate) fn settle_defeated_enemies(
             if let Some(token_id) = enemy.token_id() {
                 defeated_token_ids.push(token_id.clone());
             }
-            if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
+            if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
                 base_fame += def.fame;
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;

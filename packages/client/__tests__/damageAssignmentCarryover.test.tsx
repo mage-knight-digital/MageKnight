@@ -5,6 +5,7 @@ import { act } from "react";
 import {
   ABILITY_BRUTAL,
   COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_BLOCK,
   ELEMENT_COLD_FIRE,
   ELEMENT_FIRE,
   ELEMENT_ICE,
@@ -435,6 +436,59 @@ describe("PixiEnemyCard damage move", () => {
     } finally {
       await harness.cleanup();
       app.destroy(true);
+    }
+  });
+});
+
+describe("CombatOverlay Volkare victory phase-track readout", () => {
+  it("renders the engine-computed isCombatWon state on the phase track while Volkare remains undefeated", () => {
+    const sent: LegalAction[] = [];
+    const render = mountOverlay([], sent);
+    const volkare = createCombatEnemy({
+      instanceId: "volkare_0",
+      enemyId: "volkare",
+      name: "General Volkare",
+      color: "red",
+      attack: 3,
+      attackElement: "fire",
+      armor: 0,
+      effectiveArmor: 0,
+      fame: 0,
+      abilities: ["brutal", "assassination", "arcane_immunity"],
+      resistances: [],
+      isDefeated: false,
+      isVolkare: true,
+    });
+    const defeatedTroop = createCombatEnemy({ instanceId: "enemy_0", isDefeated: true });
+
+    const dom = mountInDom(
+      render(
+        createCombatState({
+          phase: COMBAT_PHASE_BLOCK,
+          enemies: [defeatedTroop, volkare],
+          isCombatWon: false,
+        }),
+        ["EndCombatPhase"],
+      ),
+    );
+    try {
+      const instruction = () =>
+        dom.happyWindow.document.body.querySelector(".phase-track__instruction")?.textContent?.trim();
+      expect(instruction()).not.toBe("No enemy is left standing.");
+
+      dom.render(
+        render(
+          createCombatState({
+            phase: COMBAT_PHASE_BLOCK,
+            enemies: [defeatedTroop, volkare],
+            isCombatWon: true,
+          }),
+          ["EndCombatPhase"],
+        ),
+      );
+      expect(instruction()).toBe("No enemy is left standing.");
+    } finally {
+      dom.unmount();
     }
   });
 });

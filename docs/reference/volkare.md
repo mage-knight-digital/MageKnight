@@ -34,3 +34,24 @@ For cooperative or higher-difficulty scenarios requiring a level above `15`, `mk
 - **Visibility**: Tokens start face down (`is_revealed: false`) unless scenario rules specify `face_up: true`. `ClientVolkareArmy` redacts `token_id` to `None` while face down via `client_state::to_client_hex_enemy`.
 - **Reinforcements & elimination**: `add_volkare_army_token` appends a drawn token; `eliminate_volkare_tokens` removes defeated tokens one-for-one by exact `EnemyTokenId` and discards them to their color discard pile.
 - **Defeat condition**: `VolkareArmyState::is_defeated()` is `true` once `tokens` is empty (all troops protecting Volkare have been eliminated).
+
+## Personal Attack Table (Mana Die Roll)
+
+Before Volkare combat starts, Volkare's dedicated 6-sided mana die is rolled (or reused via `VolkareCombatOptions::pre_rolled_die` for sequential cooperative combat) to determine his single personal attack (`mk_data::volkare_attack::get_volkare_attack_def`). Every die face includes `Brutal`, `Assassination`, and `ArcaneImmunity`:
+
+| Mana Die | Attack | Element | Abilities |
+|---|---:|---|---|
+| Red | 3 | Fire | Brutal, Assassination, Arcane Immunity |
+| Blue | 3 | Ice | Brutal, Assassination, Arcane Immunity |
+| Green | 4 | Physical | Brutal, Assassination, Arcane Immunity, Poison |
+| White | 3 | Physical | Brutal, Assassination, Arcane Immunity, Swift |
+| Black | 3 | Physical | Brutal, Assassination, Arcane Immunity, Paralyze |
+| Gold | 3 | ColdFire | Brutal, Assassination, Arcane Immunity |
+
+## Combat Core Rules (`CombatContext::Volkare`)
+
+- **Combat structure & fortification**: Uses the standard 4-phase combat pipeline (`RangedSiege -> Block -> AssignDamage -> Attack`). Volkare's troops (`CombatEnemyOrigin::VolkareTroop`, `is_required_for_conquest == true`) are **not fortified by default**; fortification applies only when attacking Volkare at a fortified site (`is_at_fortified_site`) or across a map wall (`is_wall_fortified`), stacking with printed `Fortified` up to `Fortification::Triple` (ignored by `Unfortified` troops or `RuleOverride::IgnoreFortification`, and never applied to provoked rampaging enemies).
+- **Untargetability & stronger Arcane Immunity**: General Volkare (`CombatEnemyOrigin::VolkarePersonal`, `VOLKARE_COMBAT_INSTANCE_ID = "volkare_0"`) cannot be targeted by attacks (`RangedSiege` or `Attack`) and is immune to **all** special effects that would destroy him, skip his attack, reduce/alter his stats or abilities, or redirect his damage — strictly stronger than base-game `ArcaneImmunity` (blocks `Disintegrate`, `Curse`, `Weaken`, `Chilling Stare`, `Taunt`, `Wings of Night`, `Possess`, `Forked Lightning`, `Know Your Prey`, `Dueling`, `Nature's Vengeance`, `Disease`, `Banner of Fear`, `Burning Shield` Destroy, and `Shield Bash`).
+- **Blocking & damage**: Volkare's personal attack can be blocked in any order alongside surviving troops during `Block`. Unblocked personal attacks enforce `Assassination` (units cannot absorb damage; Hero must take it) and `Brutal` (2× damage; wounds go to hand).
+- **Defeat & Ranged/Siege wipeout**: To defeat Volkare, all of his troops must be eliminated. If all `VolkareTroop`s in combat are defeated during `RangedSiege`, Volkare's personal attack is skipped immediately (ending combat right away with an irreversible undo checkpoint when no provoked rampagers survive, or cancelling Volkare's attack while proceeding to `Block` for surviving rampagers).
+- **End-of-combat reconciliation**: Defeated `VolkareTroop` tokens are permanently removed from `VolkareState.army` and discarded to `state.enemy_tokens`, even on partial/failed combats. Fighting Volkare never conquers any site or places shields on `combat_hex_coord`; failed assaults with `assault_origin.is_some()` withdraw the player regardless of `is_at_fortified_site`; once `VolkareState.army` becomes empty, `remove_volkare_from_map` marks Volkare defeated. Exact results are exported via `CompletedCombat::volkare_outcome` (`VolkareCombatOutcome`).

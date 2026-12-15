@@ -1,6 +1,5 @@
 //! Shared, index-preserving descriptions of pending choices.
 
-use mk_data::enemies::get_enemy;
 use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
 use mk_types::ids::{CardId, EnemyId, SkillId, UnitId};
 use mk_types::modifier::ShapeshiftTarget;
@@ -595,7 +594,7 @@ fn enemy_name_from_instance(instance_id: &str, state: &GameState) -> String {
     });
     match enemy {
         Some(enemy) if enemy.is_summoner_hidden => "hidden enemy".to_string(),
-        Some(enemy) => get_enemy(enemy.enemy_id.as_str())
+        Some(enemy) => crate::combat_resolution::enemy_definition(enemy)
             .map(|definition| definition.name.to_string())
             .unwrap_or_else(|| instance_id.to_string()),
         None => instance_id.to_string(),
@@ -963,15 +962,11 @@ pub fn describe_choice_resolution_semantics(
             already_targeted,
         } => {
             let combat = state.combat.as_ref()?;
-            let eligible: Vec<_> = combat
-                .enemies
-                .iter()
-                .filter(|e| {
-                    !e.is_defeated
-                        && !already_targeted
-                            .iter()
-                            .any(|targeted| targeted.as_str() == e.instance_id.as_str())
-                })
+            let eligible: Vec<_> =
+                crate::skills::skills_complex::forked_lightning_eligible_enemies(
+                    combat,
+                    already_targeted,
+                )
                 .collect();
             if *remaining < 3 && choice_index == eligible.len() {
                 Some(Sem::Done)
@@ -1166,7 +1161,7 @@ pub fn describe_choice_resolution_semantics(
                         .iter()
                         .find(|e| e.instance_id.as_str() == enemy_instance_id.as_str())
                 })
-                .and_then(|e| get_enemy(e.enemy_id.as_str()))
+                .and_then(crate::combat_resolution::enemy_definition)
                 .and_then(|def| def.attacks)
                 .and_then(|attacks| attacks.get(choice_index))
                 .map(|atk| (Some(atk.damage), Some(atk.element)))

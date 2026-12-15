@@ -129,7 +129,7 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   return (
     <div data-testid="combat-overlay">
       <PixiScreenEffects activeEffect={effect} effectKey={count} />
-      <CombatPhaseTrack phase={phase} isWon={combat.enemies.every((enemy) => enemy.isDefeated)} />
+      <CombatPhaseTrack phase={phase} isWon={combat.isCombatWon} />
       <PixiEnemyTokens enemies={tokens} onEnemyClick={setDetailEnemyId} />
       <PixiEnemyCard enemies={cards} onEnemyClick={setDetailEnemyId} onMove={handleMove} />
 

@@ -24,7 +24,6 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use mk_data::cards::{CARD_STOUT_RESOLVE, CARD_WOUND};
-use mk_data::enemies::get_enemy;
 use mk_types::enums::{CombatPhase, CombatType, Element, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
 use mk_types::state::{ElementalValues, GameState};
@@ -258,7 +257,7 @@ fn search_combat_impl(
             c.enemies
                 .iter()
                 .map(|e| {
-                    mk_data::enemies::get_enemy(e.enemy_id.as_str())
+                    crate::combat_resolution::enemy_definition(e)
                         .map(|d| d.fame)
                         .unwrap_or(0)
                 })
@@ -940,11 +939,18 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
     let combat = state.combat.as_ref().unwrap();
     let mut remaining_attack = f64::from(max_future_melee_attack(state));
     let mut candidates = Vec::new();
-    for enemy in combat.enemies.iter().filter(|enemy| !enemy.is_defeated) {
-        let definition =
-            get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| GreedyCombatError::UnknownEnemy {
+    for enemy in combat
+        .enemies
+        .iter()
+        .filter(|enemy| {
+            !enemy.is_defeated && crate::combat_resolution::is_targetable_by_player_effects(enemy)
+        })
+    {
+        let definition = crate::combat_resolution::enemy_definition(enemy).ok_or_else(|| {
+            GreedyCombatError::UnknownEnemy {
                 enemy_id: enemy.enemy_id.as_str().to_owned(),
-            })?;
+            }
+        })?;
         let Some(evaluation) = crate::combat_resolution::evaluate_attack(
             state,
             &state.players[0],
@@ -1017,7 +1023,7 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
                 .iter()
                 .find(|enemy| enemy.instance_id == *instance_id)
                 .expect("declared attack target must exist");
-            let definition = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
+            let definition = crate::combat_resolution::enemy_definition(enemy).ok_or_else(|| {
                 GreedyCombatError::UnknownEnemy {
                     enemy_id: enemy.enemy_id.as_str().to_owned(),
                 }
@@ -1033,10 +1039,11 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
             .iter()
             .find(|enemy| enemy.instance_id == instance_id)
             .expect("eligible attack target must exist");
-        let definition =
-            get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| GreedyCombatError::UnknownEnemy {
+        let definition = crate::combat_resolution::enemy_definition(enemy).ok_or_else(|| {
+            GreedyCombatError::UnknownEnemy {
                 enemy_id: enemy.enemy_id.as_str().to_owned(),
-            })?;
+            }
+        })?;
         let Some(evaluation) = crate::combat_resolution::evaluate_attack(
             state,
             player,
@@ -1296,11 +1303,22 @@ fn is_combat_terminal(state: &GameState, num_actions: usize) -> bool {
     if num_actions == 0 || state.game_ended || state.combat.is_none() {
         return true;
     }
-    state
-        .combat
-        .as_ref()
-        .map(|c| c.enemies.iter().all(|e| e.is_defeated))
-        .unwrap_or(false)
+    state.combat.as_ref().is_some_and(|c| {
+        if c.enemies.is_empty() {
+            return true;
+        }
+        if !c.is_won() {
+            return false;
+        }
+        match c.phase {
+            CombatPhase::RangedSiege if c.is_volkare_combat() => !state
+                .active_modifiers
+                .iter()
+                .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. })),
+            CombatPhase::AssignDamage if c.is_volkare_combat() => !c.has_paralyze_damage_to_hero,
+            _ => true,
+        }
+    })
 }
 
 fn step(state: &GameState, action: &LegalAction) -> Option<(GameState, LegalActionSet)> {
@@ -1696,6 +1714,14 @@ impl KeyEncoder {
             CombatEnemyOrigin::EncounterOnly { token_id } => {
                 self.write_u8(3);
                 self.write_option(token_id, |e, id| e.write_str(id.as_str()));
+            }
+            CombatEnemyOrigin::VolkareTroop { token_id } => {
+                self.write_u8(4);
+                self.write_str(token_id.as_str());
+            }
+            CombatEnemyOrigin::VolkarePersonal { die_color } => {
+                self.write_u8(5);
+                self.write_mana_color(*die_color);
             }
         }
     }
@@ -2371,6 +2397,7 @@ fn build_combat_transposition_key(
             wounds_added_to_hand_this_combat,
             fame_gained,
             is_at_fortified_site,
+            is_wall_fortified,
             units_allowed,
             night_mana_rules,
             assault_origin,
@@ -2410,6 +2437,7 @@ fn build_combat_transposition_key(
         e.write_bool(*wounds_added_to_hand_this_combat);
         e.write_u32(*fame_gained);
         e.write_bool(*is_at_fortified_site);
+        e.write_bool(*is_wall_fortified);
         e.write_bool(*units_allowed);
         e.write_bool(*night_mana_rules);
         e.write_option(assault_origin, |e, h| e.write_hex_coord(*h));
@@ -2422,6 +2450,7 @@ fn build_combat_transposition_key(
             CombatContext::CooperativeAssault => 2,
             CombatContext::AncientRuins => 3,
             CombatContext::OtherPlayerKeep => 4,
+            CombatContext::Volkare => 5,
         });
 
         e.write_usize(per_enemy_attack.len());
@@ -3298,9 +3327,11 @@ fn upper_bound(
         let remaining: Vec<(u32, u32)> = combat
             .enemies
             .iter()
-            .filter(|e| !e.is_defeated)
-            .map(|e| {
-                let def = mk_data::enemies::get_enemy(e.enemy_id.as_str()).unwrap();
+            .filter(|e| {
+                !e.is_defeated && crate::combat_resolution::is_targetable_by_player_effects(e)
+            })
+            .filter_map(|e| {
+                let def = crate::combat_resolution::enemy_definition(e)?;
                 let current_armor = crate::combat_resolution::effective_enemy_armor(
                     combat,
                     e,
@@ -3325,15 +3356,19 @@ fn upper_bound(
                 } else {
                     current_armor
                 };
-                (min_armor, def.fame)
+                Some((min_armor, def.fame))
             })
             .collect();
 
-        // Try all subsets of remaining enemies (max 2^N, N ≤ ~8).
+        // Try all subsets of remaining enemies for small combats (N ≤ 12, max 4,096 subsets).
         // If any card, unit, modifier, pending effect, or skill can reduce armor,
-        // defeat enemies directly, or generate unmodeled attack, assume all
-        // remaining enemies could be defeated so the bound stays strictly sound.
-        let best_remaining_fame = if state_has_special_defeat_or_armor_reduction(state) {
+        // defeat enemies directly, or generate unmodeled attack — or when a large Volkare
+        // army exceeds the exact enumeration cap — fall back to summing all remaining fame
+        // so the upper bound stays strictly sound and O(N).
+        const EXACT_SUBSET_BOUND_MAX_ENEMIES: usize = 12;
+        let best_remaining_fame = if state_has_special_defeat_or_armor_reduction(state)
+            || remaining.len() > EXACT_SUBSET_BOUND_MAX_ENEMIES
+        {
             remaining.iter().map(|&(_, fame)| fame).sum()
         } else {
             let n = remaining.len();

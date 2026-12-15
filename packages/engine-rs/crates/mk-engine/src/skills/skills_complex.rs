@@ -1227,6 +1227,33 @@ pub(crate) fn execute_polarization(
 // Curse skill handler (3-step)
 // =============================================================================
 
+pub(crate) fn curse_eligible_enemies<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    combat: &'a CombatState,
+) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
+    let player_id = &state.players[player_idx].id;
+    let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
+    combat.enemies.iter().filter(move |e| {
+        if e.is_defeated || e.is_volkare() {
+            return false;
+        }
+        if !is_ranged_siege {
+            return true;
+        }
+        crate::combat_resolution::enemy_definition(e).is_some_and(|def| {
+            crate::combat_resolution::enemy_fortification(
+                combat,
+                e,
+                def,
+                &state.active_modifiers,
+                Some(player_id),
+            )
+            .allows(CombatType::Ranged)
+        })
+    })
+}
+
 pub(crate) fn apply_curse(
     state: &mut GameState,
     player_idx: usize,
@@ -1239,15 +1266,7 @@ pub(crate) fn apply_curse(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Curse: not in combat".into()))?;
 
-    let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
-
-    let eligible: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| {
-            !e.is_defeated
-                && (!is_ranged_siege || !is_enemy_fortified(e.enemy_id.as_str()))
-        })
+    let eligible: Vec<String> = curse_eligible_enemies(state, player_idx, combat)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -1299,8 +1318,11 @@ pub(crate) fn setup_curse_mode(
     else {
         return;
     };
+    if enemy.is_volkare() {
+        return;
+    }
 
-    let enemy_def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str());
+    let enemy_def = combat_resolution::enemy_definition(enemy);
     let has_ai = enemy_def
         .map(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))
         .unwrap_or(false);
@@ -1364,7 +1386,7 @@ pub(crate) fn execute_curse_mode(
                 else {
                     return;
                 };
-                mk_data::enemies::get_enemy(enemy.enemy_id.as_str())
+                combat_resolution::enemy_definition(enemy)
             };
             let num_attacks = enemy_def.map(mk_data::enemies::attack_count).unwrap_or(1);
             super::set_skill_placeholder_choice(
@@ -1435,6 +1457,22 @@ pub(crate) fn execute_curse_attack_index(
 // Forked Lightning skill handler (iterative loop)
 // =============================================================================
 
+/// Eligible undefeated, non-Volkare enemies for Braevalar's Forked Lightning
+/// not yet included in `already_targeted`. Shared across skill activation,
+/// execution, and `choice_description` so labels and indices never drift.
+pub(crate) fn forked_lightning_eligible_enemies<'a>(
+    combat: &'a CombatState,
+    already_targeted: &'a [String],
+) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
+    combat.enemies.iter().filter(move |e| {
+        !e.is_defeated
+            && !e.is_volkare()
+            && !already_targeted
+                .iter()
+                .any(|targeted| targeted.as_str() == e.instance_id.as_str())
+    })
+}
+
 pub(crate) fn apply_forked_lightning(
     state: &mut GameState,
     player_idx: usize,
@@ -1447,10 +1485,7 @@ pub(crate) fn apply_forked_lightning(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Forked Lightning: not in combat".into()))?;
 
-    let eligible: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| !e.is_defeated)
+    let eligible: Vec<String> = forked_lightning_eligible_enemies(combat, &[])
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -1515,15 +1550,12 @@ pub(crate) fn execute_forked_lightning_target(
 ) {
     use mk_types::pending::ChoiceResolution;
 
-    // Build eligible list (alive, not already targeted)
+    // Build eligible list (alive, non-Volkare, not already targeted)
     let eligible: Vec<String> = {
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
-        combat
-            .enemies
-            .iter()
-            .filter(|e| !e.is_defeated && !already_targeted.contains(&e.instance_id.as_str().to_string()))
+        forked_lightning_eligible_enemies(combat, already_targeted)
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };
@@ -1555,10 +1587,7 @@ pub(crate) fn execute_forked_lightning_target(
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
-        combat
-            .enemies
-            .iter()
-            .filter(|e| !e.is_defeated && !new_targeted.contains(&e.instance_id.as_str().to_string()))
+        forked_lightning_eligible_enemies(combat, &new_targeted)
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };
@@ -1649,7 +1678,7 @@ pub(crate) fn setup_know_your_prey_options(
     else {
         return;
     };
-    let enemy_def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str());
+    let enemy_def = combat_resolution::enemy_definition(enemy);
 
     let mut strip_options: Vec<KnowYourPreyApplyOption> = Vec::new();
 
@@ -1773,13 +1802,6 @@ pub(crate) fn execute_know_your_prey_option(
 // Enemy helpers
 // =============================================================================
 
-pub(crate) fn is_enemy_fortified(enemy_id: &str) -> bool {
-    mk_data::enemies::get_enemy(enemy_id)
-        .map(|d| d.abilities.contains(&EnemyAbilityType::Fortified))
-        .unwrap_or(false)
-}
-
-
 const KNOW_YOUR_PREY_ABILITIES: [EnemyAbilityType; 9] = [
     EnemyAbilityType::Assassination,
     EnemyAbilityType::Brutal,
@@ -1799,8 +1821,9 @@ pub(crate) fn know_your_prey_targets<'a>(
     combat.enemies.iter().filter(move |enemy| {
         !enemy.is_defeated
             && !enemy.is_summoner_hidden
+            && combat_resolution::is_targetable_by_player_effects(enemy)
             && combat_resolution::player_faces_enemy(combat, player_id, enemy)
-            && mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
+            && combat_resolution::enemy_definition(enemy).is_some_and(|def| {
                 !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
                     && (!def.resistances.is_empty()
                         || def

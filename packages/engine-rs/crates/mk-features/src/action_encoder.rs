@@ -4,7 +4,6 @@
 //! and scalar features for the scoring network.
 
 use mk_data::cards::get_card;
-use mk_data::enemies::get_enemy;
 use mk_data::faction_tokens::{
     FACTION_TOKEN_INTERACTION_FAME, FACTION_TOKEN_INTERACTION_INFLUENCE,
 };
@@ -366,7 +365,7 @@ fn populate_action_features(
                     .find(|e| e.instance_id == *enemy_instance_id)
                 {
                     entities.enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
-                    if let Some(def) = get_enemy(e.enemy_id.as_str()) {
+                    if let Some(def) = mk_engine::combat_resolution::enemy_definition(e) {
                         let idx = *attack_index;
                         if let Some(attacks) = def.attacks {
                             if idx < attacks.len() {
@@ -1781,5 +1780,59 @@ mod tests {
             );
             assert_eq!(feat.scalars[SLOT_AMOUNT], expected_amount, "{label}: SLOT_AMOUNT");
         }
+    }
+
+    #[test]
+    fn action_encoder_hydrates_declare_block_against_volkare() {
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::combat::{execute_enter_volkare_combat, VolkareCombatOptions};
+        use mk_engine::setup::create_solo_game;
+        use mk_engine::volkare::spawn_volkare;
+        use mk_types::enums::{CombatPhase, EnemyColor, Hero, ManaColor};
+        use mk_types::ids::{CombatInstanceId, EnemyTokenId};
+        use mk_types::state::{
+            HexEnemy, VolkareArmyState, VolkareMovementMode, VOLKARE_COMBAT_INSTANCE_ID,
+        };
+
+        let mut state = create_solo_game(7, Hero::Arythea);
+        spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
+        let tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 4,
+            tokens: vec![HexEnemy {
+                token_id: tok.clone(),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            }],
+        });
+        // White die = 3 Physical + Swift + Brutal
+        execute_enter_volkare_combat(
+            &mut state,
+            0,
+            VolkareCombatOptions {
+                troop_token_ids: vec![tok],
+                pre_rolled_die: Some(ManaColor::White),
+                units_allowed: true,
+                ..VolkareCombatOptions::default()
+            },
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+        let encoded = encode_actions(
+            &state,
+            0,
+            &[LegalAction::DeclareBlock {
+                enemy_instance_id: CombatInstanceId::from(VOLKARE_COMBAT_INSTANCE_ID),
+                attack_index: 0,
+            }],
+        );
+        let feat = &encoded[0];
+        assert!((feat.scalars[SLOT_REQUIRED_BLOCK] - scale(3.0, 20.0)).abs() < 1e-6);
+        assert!((feat.scalars[SLOT_ENEMY_ATTACK] - scale(3.0, 10.0)).abs() < 1e-6);
+        assert_eq!(feat.scalars[SLOT_ENEMY_SWIFT], 1.0);
+        assert_eq!(feat.scalars[SLOT_ENEMY_BRUTAL], 1.0);
+        assert_eq!(feat.scalars[SLOT_ENEMY_ARMOR], 0.0);
     }
 }

@@ -114,6 +114,7 @@ export function createCombatEnemy(
     resistances: [],
     isBlocked: false,
     isDefeated: false,
+    isVolkare: false,
     ...overrides,
   };
 }
@@ -130,6 +131,7 @@ export function createCombatState(
     declaredAttackTargets: null,
     declaredAttackType: null,
     declaredAttackArmorNeeded: null,
+    isCombatWon: false,
     ...overrides,
   };
 }

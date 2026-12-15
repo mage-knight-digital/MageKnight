@@ -2959,7 +2959,6 @@ fn amotep_freezers_freeze_targets_ice_resistant_enemy_after_resistance_removal()
 fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
     const UNIT_DM_WHITE: &str = "unit_dm_white";
     const UNIT_DM_RED: &str = "unit_dm_red";
-    const ENEMY_0: &str = "enemy_0";
     const DELPHANA_DESTROY_IF_BLOCKED_ABILITY: usize = 1;
     const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
 
@@ -2993,11 +2992,11 @@ fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
     );
 
     let player_id = &state.players[0].id;
+    let blood_demon = &state.combat.as_ref().unwrap().enemies[0];
     assert!(
         crate::combat_resolution::enemy_has_resistance(
             &state.active_modifiers,
-            &mk_types::ids::CombatInstanceId::from(ENEMY_0),
-            &mk_types::ids::EnemyId::from(ENEMY_BLOOD_DEMON),
+            blood_demon,
             ResistanceElement::Fire,
             Some(player_id),
         ),
@@ -6074,6 +6073,7 @@ fn setup_assault_combat_with_units(
     .unwrap();
     let combat = state.combat.as_mut().unwrap();
     combat.assault_origin = Some(origin);
+    combat.enemies[0].is_required_for_conquest = true;
     combat.phase = phase;
     (state, UndoStack::new())
 }

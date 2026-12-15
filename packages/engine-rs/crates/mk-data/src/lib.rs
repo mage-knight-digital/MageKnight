@@ -21,3 +21,4 @@ pub mod tiles;
 pub mod unit_offers;
 pub mod units;
 pub mod volkare_army;
+pub mod volkare_attack;

@@ -416,6 +416,10 @@ pub struct ClientCombatState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub eligible_attack_targets: Option<Vec<CombatInstanceId>>,
+    /// True once all non-Volkare enemies are defeated and (in Volkare combat)
+    /// Volkare's personal attack has no remaining work in the current phase.
+    #[serde(default)]
+    pub is_combat_won: bool,
 }
 
 /// Combat enemy with hydrated definition fields.
@@ -452,6 +456,9 @@ pub struct ClientCombatEnemy {
     // Per-enemy combat state
     pub is_blocked: bool,
     pub is_defeated: bool,
+    /// True when this combat participant is General Volkare's personal attack.
+    #[serde(default)]
+    pub is_volkare: bool,
 }
 
 /// Per-attack damage assignment state exposed during `CombatPhase::AssignDamage`.

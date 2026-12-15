@@ -1,12 +1,14 @@
 //! Combat-specific legal action enumeration: block and attack declarations.
 
 use mk_data::cards::CARD_BANNER_OF_FEAR;
-use mk_data::enemies::{attack_count, get_enemy};
+use mk_data::enemies::attack_count;
 use mk_types::enums::*;
 use mk_types::legal_action::LegalAction;
 use mk_types::state::*;
 
-use crate::combat_resolution::{self, attack_is_prevented, can_attack_player, has_ability};
+use crate::combat_resolution::{
+    self, attack_is_prevented, can_attack_player, enemy_definition, has_ability,
+};
 
 // =============================================================================
 // Block enumeration
@@ -42,7 +44,7 @@ pub(super) fn enumerate_block_declarations(
         if !can_attack_player(combat, enemy, &player.id, &state.active_modifiers) {
             continue;
         }
-        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+        let Some(def) = enemy_definition(enemy) else {
             continue;
         };
         for attack_index in 0..attack_count(def) {
@@ -271,15 +273,16 @@ pub fn eligible_attack_targets(
     let player_id_owned = player_id.map(mk_types::ids::PlayerId::from);
     combat_resolution::active_faced_enemies(combat, player_id)
         .filter(|(enemy, def)| {
-            combat.phase != CombatPhase::RangedSiege
-                || combat_resolution::enemy_fortification(
-                    combat,
-                    enemy,
-                    def,
-                    modifiers,
-                    player_id_owned.as_ref(),
-                )
-                .allows(attack_type)
+            combat_resolution::is_targetable_by_player_effects(enemy)
+                && (combat.phase != CombatPhase::RangedSiege
+                    || combat_resolution::enemy_fortification(
+                        combat,
+                        enemy,
+                        def,
+                        modifiers,
+                        player_id_owned.as_ref(),
+                    )
+                    .allows(attack_type))
         })
         .map(|(e, _)| e.instance_id.clone())
         .collect()
@@ -531,7 +534,7 @@ pub(super) fn enumerate_banner_fear(
 
     for banner in &eligible_units {
         for enemy in &combat.enemies {
-            if enemy.is_defeated {
+            if enemy.is_defeated || !combat_resolution::is_targetable_by_player_effects(enemy) {
                 continue;
             }
 
@@ -544,7 +547,7 @@ pub(super) fn enumerate_banner_fear(
                 continue;
             }
 
-            let def = match get_enemy(enemy.enemy_id.as_str()) {
+            let def = match enemy_definition(enemy) {
                 Some(d) => d,
                 None => continue,
             };

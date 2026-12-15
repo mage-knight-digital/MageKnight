@@ -106,19 +106,15 @@ fn is_custom_skill_precondition_met(
             .any(|(idx, _)| excluded_hand_index != Some(idx)),
         SKILL_ARYTHEA_POLARIZATION => skills_complex::has_polarization_options(state, player_idx),
         SKILL_KRANG_CURSE => state.combat.as_ref().is_some_and(|combat| {
-            let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
-            combat.enemies.iter().any(|e| {
-                !e.is_defeated
-                    && (!is_ranged_siege
-                        || !mk_data::enemies::get_enemy(e.enemy_id.as_str())
-                            .map(|d| d.abilities.contains(&EnemyAbilityType::Fortified))
-                            .unwrap_or(false))
-            })
+            skills_complex::curse_eligible_enemies(state, player_idx, combat)
+                .next()
+                .is_some()
         }),
-        SKILL_BRAEVALAR_FORKED_LIGHTNING => state
-            .combat
-            .as_ref()
-            .is_some_and(|combat| combat.enemies.iter().any(|e| !e.is_defeated)),
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => state.combat.as_ref().is_some_and(|combat| {
+            skills_complex::forked_lightning_eligible_enemies(combat, &[])
+                .next()
+                .is_some()
+        }),
         SKILL_WOLFHAWK_KNOW_YOUR_PREY => state.combat.as_ref().is_some_and(|combat| {
             skills_complex::know_your_prey_targets(combat, player.id.as_str())
                 .next()
@@ -133,17 +129,9 @@ fn is_custom_skill_precondition_met(
             )
         }
         SKILL_BRAEVALAR_NATURES_VENGEANCE => state.combat.as_ref().is_some_and(|combat| {
-            combat.enemies.iter().any(|e| {
-                !e.is_defeated
-                    && !e.is_summoner_hidden
-                    && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and(|def| {
-                        !crate::combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                            && !crate::combat_resolution::has_ability(
-                                def,
-                                EnemyAbilityType::SummonGreen,
-                            )
-                    })
-            })
+            super::skills_interactive::natures_vengeance_eligible_enemies(combat)
+                .next()
+                .is_some()
         }),
         _ => true,
     }
