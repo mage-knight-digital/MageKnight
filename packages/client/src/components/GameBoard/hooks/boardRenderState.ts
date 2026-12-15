@@ -162,20 +162,15 @@ export function resolvePostRenderMapSignatures(
   prev: MapRenderSignatures | null,
   next: MapRenderSignatures,
   layerPlan: BoardLayerUpdatePlan,
-  deferEnemyCommitOrOptions: boolean | PostRenderSignatureOptions
+  options: PostRenderSignatureOptions = {}
 ): MapRenderSignatures {
-  const opts: PostRenderSignatureOptions =
-    typeof deferEnemyCommitOrOptions === "boolean"
-      ? { deferEnemyCommit: deferEnemyCommitOrOptions }
-      : deferEnemyCommitOrOptions;
-
-  const deferEnemyCommit = Boolean(opts.deferEnemyCommit);
-  const enemies = opts.enemyRenderIncomplete
+  const deferEnemyCommit = Boolean(options.deferEnemyCommit);
+  const enemies = options.enemyRenderIncomplete
     ? INCOMPLETE_LAYER_SIGNATURE
     : deferEnemyCommit && prev && layerPlan.renderEnemies
       ? prev.enemies
       : next.enemies;
-  const ruins = opts.ruinsRenderIncomplete
+  const ruins = options.ruinsRenderIncomplete
     ? INCOMPLETE_LAYER_SIGNATURE
     : deferEnemyCommit && prev && layerPlan.renderRuins
       ? prev.ruins

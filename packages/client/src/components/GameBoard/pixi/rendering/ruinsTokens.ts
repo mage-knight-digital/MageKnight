@@ -15,17 +15,17 @@ import { ENEMY_TOKEN_SIZE, HEX_SIZE } from "../types";
 import type { AnimationManager } from "../animations";
 import type { ParticleManager } from "../particles";
 import {
+  RUINS_LABEL_PREFIX,
   animateTokenFlips,
   renderCircularTokenBatch,
   type CircularTokenSpec,
   type RenderCircularTokenBatchResult,
 } from "./circularToken";
 
-const RUINS_LABEL_PREFIX = "ruins-";
 const SHARED_HEX_RUINS_SCALE = 0.45;
 const SHARED_HEX_RUINS_OFFSET = HEX_SIZE * 0.48;
 
-export interface RuinsTokenLayout {
+interface RuinsTokenLayout {
   readonly position: PixelPosition;
   readonly tokenSize: number;
 }
@@ -35,7 +35,7 @@ export interface RuinsTokenLayout {
  * Centered full-size on empty hexes; shifted to a compact upper-right badge when surviving
  * enemies share the hex (e.g., after retreating from a partially defeated ruins encounter).
  */
-export function getRuinsTokenLayout(hexCoord: HexCoord, hasEnemies: boolean): RuinsTokenLayout {
+function getRuinsTokenLayout(hexCoord: HexCoord, hasEnemies: boolean): RuinsTokenLayout {
   const center = hexToPixel(hexCoord);
   if (!hasEnemies) {
     return { position: center, tokenSize: ENEMY_TOKEN_SIZE };

@@ -16,13 +16,13 @@ import { ENEMY_TOKEN_SIZE } from "../types";
 import type { AnimationManager } from "../animations";
 import type { ParticleManager } from "../particles";
 import {
+  ENEMY_LABEL_PREFIX,
+  RUINS_LABEL_PREFIX,
   animateTokenFlips,
   renderCircularTokenBatch,
   type CircularTokenSpec,
   type RenderCircularTokenBatchResult,
 } from "./circularToken";
-
-const ENEMY_LABEL_PREFIX = "enemy-";
 
 /**
  * Render enemy tokens on hexes with optional theatrical intro.
@@ -79,6 +79,7 @@ export async function renderEnemies(
   return renderCircularTokenBatch({
     layers,
     labelPrefix: ENEMY_LABEL_PREFIX,
+    insertBeforePrefix: RUINS_LABEL_PREFIX,
     idPrefix: "enemy",
     logLabel: "enemy",
     specs,

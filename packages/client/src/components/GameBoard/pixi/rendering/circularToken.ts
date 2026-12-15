@@ -17,8 +17,10 @@ import { CircleShadow } from "../particles";
 export const TOKEN_DROP_DURATION = 250;
 const TOKEN_DROP_HEIGHT = 120;
 export const TOKEN_BOUNCE_DURATION = 100;
+export const ENEMY_LABEL_PREFIX = "enemy-";
+export const RUINS_LABEL_PREFIX = "ruins-";
 
-export interface TokenAnimData {
+interface TokenAnimData {
   readonly container: Container;
   readonly position: PixelPosition;
   readonly tokenSize: number;
@@ -45,6 +47,8 @@ interface StagedCircularToken {
 export interface RenderCircularTokenBatchOptions {
   readonly layers: WorldLayers;
   readonly labelPrefix: string;
+  /** Keep this group stacked beneath children starting with this prefix (e.g. enemies below ruins). */
+  readonly insertBeforePrefix?: string;
   readonly idPrefix: string;
   readonly logLabel: string;
   readonly specs: readonly CircularTokenSpec[];
@@ -62,7 +66,7 @@ export interface RenderCircularTokenBatchResult {
   readonly complete: boolean;
 }
 
-export async function loadCachedTexture(url: string): Promise<Texture> {
+async function loadCachedTexture(url: string): Promise<Texture> {
   if (Assets.cache.has(url)) {
     return Assets.get(url);
   }
@@ -73,7 +77,7 @@ export async function loadCachedTexture(url: string): Promise<Texture> {
  * Create a circular masked token container with child order `[mask, sprite, border]`.
  * Both drop and flip animations rely on this layout.
  */
-export function createCircularTokenContainer(
+function createCircularTokenContainer(
   texture: Texture,
   label: string,
   position: PixelPosition,
@@ -105,7 +109,7 @@ export function createCircularTokenContainer(
   return container;
 }
 
-export interface TokenDropOptions {
+interface TokenDropOptions {
   readonly idPrefix: string;
   readonly container: Container;
   readonly position: PixelPosition;
@@ -120,7 +124,7 @@ export interface TokenDropOptions {
   readonly isCancelled?: () => boolean;
 }
 
-export function animateTokenDrop({
+function animateTokenDrop({
   idPrefix,
   container,
   position,
@@ -199,7 +203,7 @@ export function animateTokenDrop({
   }, delay);
 }
 
-export interface TokenDropIntroOptions {
+interface TokenDropIntroOptions {
   readonly idPrefix: string;
   readonly tokens: readonly TokenAnimData[];
   readonly playIntro: boolean;
@@ -256,6 +260,7 @@ function playTokenDropIntro({
 export async function renderCircularTokenBatch({
   layers,
   labelPrefix,
+  insertBeforePrefix,
   idPrefix,
   logLabel,
   specs,
@@ -271,19 +276,22 @@ export async function renderCircularTokenBatch({
 
   const shouldAnimateIntro = Boolean(playIntro && animManager && particleManager);
   const staged: StagedCircularToken[] = [];
+  const pushStaged = (spec: CircularTokenSpec, texture: Texture) => {
+    staged.push({
+      label: spec.label,
+      texture,
+      position: spec.position,
+      tokenSize: spec.tokenSize,
+      shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
+    });
+  };
   let complete = true;
 
   for (const spec of specs) {
     try {
       const texture = await loadCachedTexture(spec.imageUrl);
       if (isCancelled?.()) return { complete: false };
-      staged.push({
-        label: spec.label,
-        texture,
-        position: spec.position,
-        tokenSize: spec.tokenSize,
-        shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
-      });
+      pushStaged(spec, texture);
     } catch (error) {
       complete = false;
       console.error(`Failed to load ${logLabel} texture: ${spec.imageUrl}`, error);
@@ -291,13 +299,7 @@ export async function renderCircularTokenBatch({
         try {
           const fallbackTexture = await loadCachedTexture(spec.fallbackImageUrl);
           if (isCancelled?.()) return { complete: false };
-          staged.push({
-            label: spec.label,
-            texture: fallbackTexture,
-            position: spec.position,
-            tokenSize: spec.tokenSize,
-            shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
-          });
+          pushStaged(spec, fallbackTexture);
         } catch (fallbackError) {
           console.error(
             `Failed to load fallback ${logLabel} texture: ${spec.fallbackImageUrl}`,
@@ -322,6 +324,11 @@ export async function renderCircularTokenBatch({
     child.destroy({ children: true });
   }
 
+  const firstFollowingIdx = insertBeforePrefix
+    ? layers.enemies.children.findIndex((child) => child.label?.startsWith(insertBeforePrefix))
+    : -1;
+  let insertIndex = firstFollowingIdx >= 0 ? firstFollowingIdx : layers.enemies.children.length;
+
   const animatedTokens: TokenAnimData[] = [];
   for (const entry of staged) {
     const tokenContainer = createCircularTokenContainer(
@@ -341,7 +348,8 @@ export async function renderCircularTokenBatch({
       });
     }
 
-    layers.enemies.addChild(tokenContainer);
+    layers.enemies.addChildAt(tokenContainer, insertIndex);
+    insertIndex += 1;
   }
 
   playTokenDropIntro({
@@ -472,7 +480,7 @@ export async function animateTokenFlips({
             if (!container.destroyed && container.parent && !layers.particles.destroyed) {
               particleManager.miniDustBurst(layers.particles, target.position, target.tokenSize / 2);
             }
-            markComplete(didSwapTexture);
+            markComplete(didSwapTexture && !container.destroyed);
           },
         });
       } catch (error) {

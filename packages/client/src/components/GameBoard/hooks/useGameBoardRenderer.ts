@@ -136,7 +136,7 @@ export function useGameBoardRenderer({
   const introInProgressRef = useRef(false);
   const prevTileCountRef = useRef(0);
   const knownTileIdsRef = useRef<Set<string>>(new Set());
-  const revealedEnemyTokenIdsRef = useRef<Set<string>>(new Set());
+  const revealedEnemyTokenIdsRef = useRef<Map<string, string>>(new Map());
   const pendingFlipTokenIdsRef = useRef<Set<string>>(new Set());
   const pendingFlipTargetsRef = useRef<EnemyFlipTarget[]>([]);
   const revealedRuinsHexKeysRef = useRef<Map<string, string>>(new Map());
@@ -267,6 +267,7 @@ export function useGameBoardRenderer({
     const sessionId = sessionIdRef.current;
     let introTimerId: ReturnType<typeof setTimeout> | null = null;
     let introSettled = false;
+    let introPortalScheduled = false;
 
     const layers = layersRef.current;
     const world = worldRef.current;
@@ -344,7 +345,7 @@ export function useGameBoardRenderer({
               : prevMapSignaturesRef.current.ruins,
           };
         }
-        if (hasDeferredUpdateDuringFlipRef.current) {
+        if (hasDeferredUpdateDuringFlipRef.current || enemiesFlipIncomplete || ruinsFlipIncomplete) {
           hasDeferredUpdateDuringFlipRef.current = false;
           setPostFlipUpdateCounter((c) => c + 1);
         }
@@ -489,101 +490,37 @@ export function useGameBoardRenderer({
     }
 
     if (!wasFlipInProgress) {
-      const { currentRevealedEnemyIds, enemyInfoByTokenId } =
-        collectRevealedEnemies(currentMap.hexes);
-      const { currentRevealedRuins, ruinsMetaByHexKey } = collectRevealedRuins(
-        currentMap.hexes
-      );
-
-      const newlyRevealedTokenIds: string[] = [];
-      for (const tokenId of currentRevealedEnemyIds) {
-        if (!revealedEnemyTokenIdsRef.current.has(tokenId)) {
-          newlyRevealedTokenIds.push(tokenId);
-        }
-      }
-      revealedEnemyTokenIdsRef.current = currentRevealedEnemyIds;
-
-      const newlyRevealedRuins: RuinsFlipTarget[] = [];
-      for (const [key, tokenId] of currentRevealedRuins) {
-        if (revealedRuinsHexKeysRef.current.get(key) !== tokenId) {
-          const meta = ruinsMetaByHexKey.get(key);
-          if (meta) {
-            newlyRevealedRuins.push({
-              tokenId,
-              hexCoord: meta.hexCoord,
-              hasEnemies: meta.hasEnemies,
-            });
-          }
-        }
-      }
-      revealedRuinsHexKeysRef.current = currentRevealedRuins;
-
       const canPlayFlips =
         !isFirstLoad &&
         Boolean(animManager) &&
         Boolean(particleManager);
       const shouldAppendNewFlips = canPlayFlips && !isExploration && !isInCinematicRef.current;
 
-      if (!canPlayFlips) {
-        pendingFlipTokenIdsRef.current = new Set();
-        pendingFlipTargetsRef.current = [];
-        pendingRuinsFlipHexKeysRef.current = new Set();
-        pendingRuinsFlipTargetsRef.current = [];
-      } else {
-        // Reconcile unstarted flips from cancelled passes (or exploration cinematics)
-        // against current state so undone/conquered tokens never leak stale flip targets,
-        // while preserving valid queued targets across mid-cinematic unrelated updates.
-        const reconciledEnemyIds = new Set<string>();
-        const reconciledEnemyTargets: EnemyFlipTarget[] = [];
-        const appendEnemyTarget = (tokenId: string) => {
-          if (reconciledEnemyIds.has(tokenId)) return;
-          const info = enemyInfoByTokenId.get(tokenId);
-          if (!info) return;
-          reconciledEnemyIds.add(tokenId);
-          reconciledEnemyTargets.push({
-            tokenId,
-            hexCoord: info.hexCoord,
-            color: info.color,
-            indexInHex: info.indexInHex,
-            totalInHex: info.totalInHex,
-          });
-        };
-        for (const existing of pendingFlipTargetsRef.current) {
-          appendEnemyTarget(existing.tokenId);
-        }
-        if (shouldAppendNewFlips) {
-          for (const tokenId of newlyRevealedTokenIds) {
-            appendEnemyTarget(tokenId);
-          }
-        }
-        pendingFlipTokenIdsRef.current = reconciledEnemyIds;
-        pendingFlipTargetsRef.current = reconciledEnemyTargets;
+      const enemyReconciled = reconcilePendingFlips({
+        currentByKey: collectRevealedEnemies(currentMap.hexes),
+        previousSignatureByKey: revealedEnemyTokenIdsRef.current,
+        existingTargets: pendingFlipTargetsRef.current,
+        keyOf: (target) => target.tokenId,
+        signatureOf: (target) => target.tokenId,
+        canPlayFlips,
+        shouldAppendNewFlips,
+      });
+      revealedEnemyTokenIdsRef.current = enemyReconciled.nextSignatureByKey;
+      pendingFlipTokenIdsRef.current = enemyReconciled.pendingKeys;
+      pendingFlipTargetsRef.current = enemyReconciled.pendingTargets;
 
-        const reconciledRuinsKeys = new Set<string>();
-        const reconciledRuinsTargets: RuinsFlipTarget[] = [];
-        const appendRuinsTarget = (key: string, tokenId: string) => {
-          if (reconciledRuinsKeys.has(key)) return;
-          if (currentRevealedRuins.get(key) !== tokenId) return;
-          const meta = ruinsMetaByHexKey.get(key);
-          if (!meta) return;
-          reconciledRuinsKeys.add(key);
-          reconciledRuinsTargets.push({
-            tokenId,
-            hexCoord: meta.hexCoord,
-            hasEnemies: meta.hasEnemies,
-          });
-        };
-        for (const existing of pendingRuinsFlipTargetsRef.current) {
-          appendRuinsTarget(hexKey(existing.hexCoord), existing.tokenId);
-        }
-        if (shouldAppendNewFlips) {
-          for (const target of newlyRevealedRuins) {
-            appendRuinsTarget(hexKey(target.hexCoord), target.tokenId);
-          }
-        }
-        pendingRuinsFlipHexKeysRef.current = reconciledRuinsKeys;
-        pendingRuinsFlipTargetsRef.current = reconciledRuinsTargets;
-      }
+      const ruinsReconciled = reconcilePendingFlips({
+        currentByKey: collectRevealedRuins(currentMap.hexes),
+        previousSignatureByKey: revealedRuinsHexKeysRef.current,
+        existingTargets: pendingRuinsFlipTargetsRef.current,
+        keyOf: (target) => hexKey(target.hexCoord),
+        signatureOf: (target) => target.tokenId,
+        canPlayFlips,
+        shouldAppendNewFlips,
+      });
+      revealedRuinsHexKeysRef.current = ruinsReconciled.nextSignatureByKey;
+      pendingRuinsFlipHexKeysRef.current = ruinsReconciled.pendingKeys;
+      pendingRuinsFlipTargetsRef.current = ruinsReconciled.pendingTargets;
     }
 
     const prevSigs = prevMapSignaturesRef.current;
@@ -621,6 +558,9 @@ export function useGameBoardRenderer({
       introPlayedRef.current = true;
       introInProgressRef.current = false;
       startIntro(tileCount, enemyCount);
+      if (!introPortalScheduled) {
+        emitAnimationEvent("hero-complete");
+      }
       if (hasDeferredHeroUpdateDuringIntroRef.current) {
         hasDeferredHeroUpdateDuringIntroRef.current = false;
         setPostIntroHeroCounter((c) => c + 1);
@@ -884,6 +824,7 @@ export function useGameBoardRenderer({
                   if (introHeroPosition) {
                     const fallbackTargetPixel = hexToPixel(introHeroPosition);
                     const fallbackHeroId = introLocalPlayer?.hero ?? null;
+                    introPortalScheduled = true;
 
                     scheduleTimer(() => {
                       if (isSessionEnded() || layers.particles.destroyed) return;
@@ -904,8 +845,14 @@ export function useGameBoardRenderer({
                       particleManager.createPortal(layers.particles, portalPixel, {
                         heroId: portalHeroId ?? undefined,
                         onHeroEmerge: () => {
-                          for (const entry of liveHeroEntries) {
-                            if (entry.container.destroyed) continue;
+                          const activeEntries = liveHeroEntries.filter(
+                            (entry) => !entry.container.destroyed
+                          );
+                          if (activeEntries.length === 0) {
+                            emitAnimationEvent("hero-complete");
+                            return;
+                          }
+                          for (const entry of activeEntries) {
                             animManager.animate(
                               `hero-emerge-${entry.playerId}`,
                               entry.container,
@@ -916,7 +863,7 @@ export function useGameBoardRenderer({
                                 easing: Easing.easeOutCubic,
                                 onComplete: () => {
                                   heroesEmerged++;
-                                  if (heroesEmerged >= totalHeroes) {
+                                  if (heroesEmerged >= activeEntries.length) {
                                     emitAnimationEvent("hero-complete");
                                   }
                                 },
@@ -1336,7 +1283,7 @@ function collectTileHexKeys(tiles: readonly TileState[]): Set<string> {
 function collectAdjacentFlipTargets(
   hexes: Record<string, ClientHexState>,
   excludedHexKeys: Set<string>,
-  revealedEnemyTokenIds: Set<string>
+  revealedEnemyTokenIds: ReadonlyMap<string, string>
 ): EnemyFlipTarget[] {
   const adjacentFlipTargets: EnemyFlipTarget[] = [];
   for (const hex of Object.values(hexes)) {
@@ -1361,19 +1308,69 @@ function collectAdjacentFlipTargets(
   return adjacentFlipTargets;
 }
 
-function collectRevealedEnemies(hexes: Record<string, ClientHexState>) {
-  const currentRevealedEnemyIds = new Set<string>();
-  const enemyInfoByTokenId = new Map<
-    string,
-    { hexCoord: { q: number; r: number }; color: string; indexInHex: number; totalInHex: number }
-  >();
+function reconcilePendingFlips<K, T>(params: {
+  currentByKey: ReadonlyMap<K, T>;
+  previousSignatureByKey: ReadonlyMap<K, string>;
+  existingTargets: readonly T[];
+  keyOf: (target: T) => K;
+  signatureOf: (target: T) => string;
+  canPlayFlips: boolean;
+  shouldAppendNewFlips: boolean;
+}): {
+  nextSignatureByKey: Map<K, string>;
+  pendingKeys: Set<K>;
+  pendingTargets: T[];
+} {
+  const nextSignatureByKey = new Map<K, string>();
+  const newlyRevealed: T[] = [];
+  for (const [key, target] of params.currentByKey) {
+    const sig = params.signatureOf(target);
+    nextSignatureByKey.set(key, sig);
+    if (params.previousSignatureByKey.get(key) !== sig) {
+      newlyRevealed.push(target);
+    }
+  }
+
+  if (!params.canPlayFlips) {
+    return { nextSignatureByKey, pendingKeys: new Set(), pendingTargets: [] };
+  }
+
+  // Reconcile unstarted flips from cancelled passes (or exploration cinematics) against
+  // current state so undone/conquered tokens never leak stale targets, while preserving
+  // valid queued targets across mid-cinematic unrelated updates.
+  const pendingKeys = new Set<K>();
+  const pendingTargets: T[] = [];
+  const appendIfCurrent = (key: K, expectedSig: string) => {
+    if (pendingKeys.has(key)) return;
+    const live = params.currentByKey.get(key);
+    if (!live || params.signatureOf(live) !== expectedSig) return;
+    pendingKeys.add(key);
+    pendingTargets.push(live);
+  };
+
+  for (const existing of params.existingTargets) {
+    appendIfCurrent(params.keyOf(existing), params.signatureOf(existing));
+  }
+  if (params.shouldAppendNewFlips) {
+    for (const target of newlyRevealed) {
+      appendIfCurrent(params.keyOf(target), params.signatureOf(target));
+    }
+  }
+
+  return { nextSignatureByKey, pendingKeys, pendingTargets };
+}
+
+function collectRevealedEnemies(
+  hexes: Record<string, ClientHexState>
+): Map<string, EnemyFlipTarget> {
+  const enemiesByTokenId = new Map<string, EnemyFlipTarget>();
 
   for (const hex of Object.values(hexes)) {
     for (let i = 0; i < hex.enemies.length; i++) {
       const enemy = hex.enemies[i];
       if (enemy?.isRevealed && enemy.tokenId) {
-        currentRevealedEnemyIds.add(enemy.tokenId);
-        enemyInfoByTokenId.set(enemy.tokenId, {
+        enemiesByTokenId.set(enemy.tokenId, {
+          tokenId: enemy.tokenId,
           hexCoord: hex.coord,
           color: enemy.color,
           indexInHex: i,
@@ -1383,25 +1380,25 @@ function collectRevealedEnemies(hexes: Record<string, ClientHexState>) {
     }
   }
 
-  return { currentRevealedEnemyIds, enemyInfoByTokenId };
+  return enemiesByTokenId;
 }
 
-function collectRevealedRuins(hexes: Record<string, ClientHexState>) {
-  const currentRevealedRuins = new Map<string, string>();
-  const ruinsMetaByHexKey = new Map<string, { hexCoord: HexCoord; hasEnemies: boolean }>();
+function collectRevealedRuins(
+  hexes: Record<string, ClientHexState>
+): Map<string, RuinsFlipTarget> {
+  const ruinsByHexKey = new Map<string, RuinsFlipTarget>();
 
   for (const hex of Object.values(hexes)) {
     if (hex.ruinsToken?.isRevealed && hex.ruinsToken.tokenId) {
-      const key = hexKey(hex.coord);
-      currentRevealedRuins.set(key, hex.ruinsToken.tokenId);
-      ruinsMetaByHexKey.set(key, {
+      ruinsByHexKey.set(hexKey(hex.coord), {
+        tokenId: hex.ruinsToken.tokenId,
         hexCoord: hex.coord,
         hasEnemies: hex.enemies.length > 0,
       });
     }
   }
 
-  return { currentRevealedRuins, ruinsMetaByHexKey };
+  return ruinsByHexKey;
 }
 
 /**

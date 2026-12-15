@@ -569,17 +569,14 @@ describe("boardRenderState", () => {
     const plan = planBoardLayerUpdates(prevSig, nextSig);
 
     // Normal reveal (wasFlipInProgress=false) commits the newly rendered enemies signature
-    expect(resolvePostRenderMapSignatures(prevSig, nextSig, plan, false)).toEqual(
-      nextSig
-    );
+    expect(
+      resolvePostRenderMapSignatures(prevSig, nextSig, plan, { deferEnemyCommit: false })
+    ).toEqual(nextSig);
 
     // Update arriving while flip was already in flight (wasFlipInProgress=true) preserves old enemies
-    const deferredSig = resolvePostRenderMapSignatures(
-      prevSig,
-      nextSig,
-      plan,
-      true
-    );
+    const deferredSig = resolvePostRenderMapSignatures(prevSig, nextSig, plan, {
+      deferEnemyCommit: true,
+    });
     expect(deferredSig.tiles).toBe(nextSig.tiles);
     expect(deferredSig.enemies).toBe(prevSig.enemies);
 
@@ -704,7 +701,7 @@ describe("boardRenderState", () => {
       unrevealedSig,
       revealedSig,
       ruinsOnlyPlan,
-      true
+      { deferEnemyCommit: true }
     );
     expect(deferredRuinsSig.ruins).toBe(unrevealedSig.ruins);
     expect(deferredRuinsSig.enemies).toBe(revealedSig.enemies);
