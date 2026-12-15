@@ -8,6 +8,8 @@ if [ ! -d "$bundle_dir" ]; then
   exit 1
 fi
 
+real_bundle_dir=$(cd "$bundle_dir" && pwd -P)
+
 bundle_files=()
 while IFS= read -r -d '' file; do
   bundle_files+=("$file")
@@ -32,7 +34,7 @@ fi
 
 external_font_cdn_pattern='fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|fonts\.bunny\.net|fast\.fonts\.net|cdn\.jsdelivr\.net/npm/@fontsource|unpkg\.com/@fontsource'
 external_font_url_pattern='(https?:)?//[^"'\''()[:space:]]+\.(woff2?|ttf|otf|eot)([?#"'\'')[:space:]]|$)'
-external_css_import_pattern='@import[[:space:]]+(url\([[:space:]]*)?["'\'']?(https?:)?//'
+external_css_import_pattern='@import[[:space:]]*(url\([[:space:]]*["'\'']?|["'\''])(https?:)?//'
 
 if grep -iE "$external_font_cdn_pattern" "${bundle_files[@]}" >/dev/null; then
   echo "Production client bundle contains external font CDN references." >&2
@@ -72,28 +74,73 @@ if [ "${#css_files[@]}" -eq 0 ]; then
   exit 1
 fi
 
-font_face_blocks=$(tr '\n' ' ' < <(cat "${css_files[@]}") | grep -Eo '@font-face[[:space:]]*\{[^}]+\}' || true)
-if [ -z "$font_face_blocks" ]; then
+all_font_face_blocks=""
+for css_file in "${css_files[@]}"; do
+  css_dir=$(dirname "$css_file")
+  while IFS= read -r block; do
+    [ -z "$block" ] && continue
+    all_font_face_blocks+="${block}"$'\n'
+
+    face_urls=()
+    while IFS= read -r raw_url; do
+      [ -z "$raw_url" ] && continue
+      face_urls+=("$raw_url")
+    done < <(grep -Eo 'url\([^)]+\)' <<< "$block" || true)
+
+    if [ "${#face_urls[@]}" -eq 0 ]; then
+      echo "Production client bundle has @font-face without a local font src in $css_file." >&2
+      exit 1
+    fi
+
+    for raw_url in "${face_urls[@]}"; do
+      url=${raw_url#url(}
+      url=${url%)}
+      url=$(printf '%s' "$url" | sed -E 's/^[[:space:]"'\'']+//; s/[[:space:]"'\'']+$//')
+
+      if [[ "$url" == data:font/woff2\;base64,* ]]; then
+        payload=${url#data:font/woff2;base64,}
+        if [ -z "$payload" ]; then
+          echo "Production client bundle has empty inlined woff2 font payload in $css_file." >&2
+          exit 1
+        fi
+      elif [[ "$url" == data:* ]]; then
+        echo "Production client bundle has unsupported data URI in @font-face ($css_file)." >&2
+        exit 1
+      else
+        clean_path=${url%%[?#]*}
+        if [[ "$clean_path" == /* ]]; then
+          target="$bundle_dir$clean_path"
+        else
+          target="$css_dir/$clean_path"
+        fi
+        if [ ! -f "$target" ]; then
+          echo "Production client bundle references missing font file: $clean_path (from $css_file)" >&2
+          exit 1
+        fi
+        real_target_dir=$(cd "$(dirname "$target")" && pwd -P)
+        case "$real_target_dir" in
+          "$real_bundle_dir"|"$real_bundle_dir"/*) ;;
+          *)
+            echo "Production client bundle font reference escapes bundle directory: $clean_path (from $css_file)" >&2
+            exit 1
+            ;;
+        esac
+      fi
+    done
+  done < <(tr '\n' ' ' < "$css_file" | grep -Eo '@font-face[[:space:]]*\{[^}]+\}' || true)
+done
+
+if [ -z "$all_font_face_blocks" ]; then
   echo "Production client bundle is missing local @font-face declarations." >&2
   exit 1
 fi
 
 for family in "IM Fell English SC" "JetBrains Mono" "Spectral"; do
-  if ! grep -E "font-family:[[:space:]]*[\"']?${family}[\"']?[[:space:]]*(;|\\})" <<< "$font_face_blocks" >/dev/null; then
+  if ! grep -E "font-family:[[:space:]]*[\"']?${family}[\"']?[[:space:]]*(;|\\})" <<< "$all_font_face_blocks" >/dev/null; then
     echo "Production client bundle is missing local @font-face for: $family" >&2
     exit 1
   fi
 done
-
-woff2_files=()
-while IFS= read -r -d '' file; do
-  woff2_files+=("$file")
-done < <(find "$bundle_dir" -type f -name '*.woff2' -print0)
-
-if [ "${#woff2_files[@]}" -eq 0 ] && ! grep -F 'data:font/woff2;base64,' <<< "$font_face_blocks" >/dev/null; then
-  echo "Production client bundle is missing local woff2 font payloads." >&2
-  exit 1
-fi
 
 if [ ! -f "$bundle_dir/THIRD_PARTY_NOTICES.txt" ]; then
   echo "Production client bundle is missing THIRD_PARTY_NOTICES.txt." >&2

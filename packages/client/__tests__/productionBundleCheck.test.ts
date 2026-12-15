@@ -103,7 +103,7 @@ describe("production bundle check", () => {
     expect(result.stderr.toString()).toContain("external font file URLs");
   });
 
-  it("rejects external CSS @import statements", async () => {
+  it("rejects external CSS @import statements with or without whitespace", async () => {
     const bundleDir = await createValidBundleDir();
 
     await writeFile(
@@ -111,10 +111,46 @@ describe("production bundle check", () => {
       '@import url("https://cdn.example.com/fonts.css");\n'
     );
 
-    const result = runBundleCheck(bundleDir);
+    const urlResult = runBundleCheck(bundleDir);
+    expect(urlResult.exitCode).toBe(1);
+    expect(urlResult.stderr.toString()).toContain("external CSS @import references");
 
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain("external CSS @import references");
+    await writeFile(
+      join(bundleDir, "chunk.css"),
+      [
+        '@import"https://cdn.example.com/fonts.css";',
+        "@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        "@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        "@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+      ].join("\n")
+    );
+
+    const compactResult = runBundleCheck(bundleDir);
+    expect(compactResult.exitCode).toBe(1);
+    expect(compactResult.stderr.toString()).toContain("external CSS @import references");
+  });
+
+  it("validates file-backed @font-face payloads per face and rejects a missing referenced file", async () => {
+    const bundleDir = await createValidBundleDir();
+    await Promise.all([
+      writeFile(join(bundleDir, "fell.woff2"), "wOF2"),
+      writeFile(join(bundleDir, "mono.woff2"), "wOF2"),
+      writeFile(
+        join(bundleDir, "chunk.css"),
+        [
+          "@font-face{font-family:IM Fell English SC;src:url(./fell.woff2)format(woff2)}",
+          "@font-face{font-family:JetBrains Mono;src:url(./mono.woff2)format(woff2)}",
+          "@font-face{font-family:Spectral;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        ].join("\n")
+      ),
+    ]);
+
+    expect(runBundleCheck(bundleDir).exitCode).toBe(0);
+
+    await rm(join(bundleDir, "mono.woff2"));
+    const missingResult = runBundleCheck(bundleDir);
+    expect(missingResult.exitCode).toBe(1);
+    expect(missingResult.stderr.toString()).toContain("missing font file: ./mono.woff2");
   });
 
   it("rejects bundles missing local font payloads or notices", async () => {
