@@ -148,7 +148,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Paths filter — run Rust job on engine, Python, shared, or wire-contract changes
+      - name: Paths filter — run Rust job on engine, Python, shared, README, or wire-contract changes
         id: rust-changes
         uses: dorny/paths-filter@v4
         with:
@@ -163,6 +163,7 @@ jobs:
               - 'packages/client/tsconfig.json'
               - 'tsconfig.json'
               - 'bun.lock'
+              - 'README.md'
               - '.github/workflows/ci.yml'
 
       - name: rustup stable + clippy + llvm-tools
@@ -252,10 +253,11 @@ jobs:
           python -m venv "$PYTHON_VENV"
           source "$PYTHON_VENV/bin/activate"
           python -m pip install --upgrade pip
-          python -m pip install 'maturin>=1.0,<2.0' 'packages/python-sdk[rl]'
+          python -m pip install 'packages/python-sdk[dev,rl]'
           cd packages/engine-rs
           maturin develop --release
           cd ../..
+          python -m unittest discover -s packages/python-sdk/tests -p test_native_runner.py
           python -m unittest discover -s packages/python-sdk/tests -p test_rl_features.py
           python -m unittest discover -s packages/python-sdk/tests -p test_rl_rewards.py
           python -m unittest discover -s packages/python-sdk/tests -p test_vec_env.py

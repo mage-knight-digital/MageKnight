@@ -48,7 +48,9 @@ mage-knight-train-rl = "mage_knight_sdk.cli.train_rl:main"
 mage-knight-evaluate = "mage_knight_sdk.cli.evaluate:main"
 
 [project.optional-dependencies]
-dev = []
+dev = [
+  "maturin>=1.0,<2.0",
+]
 viewer = [
   "flask>=3.0",
   "ijson>=3.2",
