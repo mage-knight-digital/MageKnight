@@ -330,8 +330,8 @@ pub(crate) fn apply_natures_vengeance(
 
     let eligible: Vec<String> = combat.enemies.iter()
         .filter(|e| {
-            !e.is_defeated && !e.is_summoner_hidden
-            && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and( |def| {
+            !e.is_defeated && !e.is_summoner_hidden && !e.is_volkare()
+            && combat_resolution::enemy_definition(e).is_some_and(|def| {
                 !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
                 && !combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
             })
@@ -502,7 +502,8 @@ pub(crate) fn apply_return_interactive_skill(
                 .filter(|e| {
                     !e.is_defeated
                         && !e.is_summoner_hidden
-                        && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and(|def| {
+                        && !e.is_volkare()
+                        && combat_resolution::enemy_definition(e).is_some_and(|def| {
                             !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
                                 && !combat_resolution::has_ability(
                                     def,

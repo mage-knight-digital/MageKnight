@@ -532,7 +532,7 @@ pub(super) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
             .map(|c| {
                 c.enemies
                     .iter()
-                    .filter(|e| !e.is_defeated && e.summoned_by_instance_id.is_none())
+                    .filter(|e| !e.is_defeated && !e.is_volkare() && e.summoned_by_instance_id.is_none())
                     .count() as u32
             })
             .unwrap_or(0),

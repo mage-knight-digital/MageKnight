@@ -206,7 +206,6 @@ impl EventContext {
         }
 
         // Detect combat start/end
-        let completed_combat = state.completed_combat.take();
         let post_combat = state.combat.is_some();
         if !self.pre_combat && post_combat {
             if let Some(hex) = post_position {
@@ -223,7 +222,7 @@ impl EventContext {
         } else if self.pre_combat && !post_combat {
             // Combat ended: report the outcome recorded as it finished. Fame adds any
             // change from the ending action itself (e.g. Dueling bonus, Keep halving).
-            if let Some(outcome) = completed_combat {
+            if let Some(outcome) = state.completed_combat.as_ref() {
                 let fame_delta =
                     i64::from(state.players[player_idx].fame) - i64::from(self.pre_fame);
                 let combat_fame = (i64::from(outcome.fame_gained) + fame_delta).max(0) as u32;
@@ -269,7 +268,7 @@ impl EventContext {
                     let fame = if enemy.summoned_by_instance_id.is_some() {
                         Some(0)
                     } else {
-                        mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).map(|def| def.fame)
+                        crate::combat_resolution::enemy_definition(enemy).map(|def| def.fame)
                     };
                     delta_events.push(GameEvent::EnemyDefeated {
                         player_id: self.player_id.clone(),

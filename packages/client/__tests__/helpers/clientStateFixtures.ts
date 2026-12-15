@@ -114,6 +114,7 @@ export function createCombatEnemy(
     resistances: [],
     isBlocked: false,
     isDefeated: false,
+    isVolkare: false,
     ...overrides,
   };
 }

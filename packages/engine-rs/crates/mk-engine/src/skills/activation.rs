@@ -109,16 +109,16 @@ fn is_custom_skill_precondition_met(
             let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
             combat.enemies.iter().any(|e| {
                 !e.is_defeated
+                    && !e.is_volkare()
                     && (!is_ranged_siege
-                        || !mk_data::enemies::get_enemy(e.enemy_id.as_str())
-                            .map(|d| d.abilities.contains(&EnemyAbilityType::Fortified))
-                            .unwrap_or(false))
+                        || !crate::combat_resolution::enemy_definition(e)
+                            .is_some_and(|d| d.abilities.contains(&EnemyAbilityType::Fortified)))
             })
         }),
         SKILL_BRAEVALAR_FORKED_LIGHTNING => state
             .combat
             .as_ref()
-            .is_some_and(|combat| combat.enemies.iter().any(|e| !e.is_defeated)),
+            .is_some_and(|combat| combat.enemies.iter().any(|e| !e.is_defeated && !e.is_volkare())),
         SKILL_WOLFHAWK_KNOW_YOUR_PREY => state.combat.as_ref().is_some_and(|combat| {
             skills_complex::know_your_prey_targets(combat, player.id.as_str())
                 .next()
@@ -136,7 +136,8 @@ fn is_custom_skill_precondition_met(
             combat.enemies.iter().any(|e| {
                 !e.is_defeated
                     && !e.is_summoner_hidden
-                    && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and(|def| {
+                    && !e.is_volkare()
+                    && crate::combat_resolution::enemy_definition(e).is_some_and(|def| {
                         !crate::combat_resolution::has_ability(def, EnemyAbilityType::Summon)
                             && !crate::combat_resolution::has_ability(
                                 def,

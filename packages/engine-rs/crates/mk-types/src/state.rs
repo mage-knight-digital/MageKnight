@@ -512,8 +512,11 @@ impl PlayerState {
 // Combat Types
 // =============================================================================
 
+/// Canonical combat instance ID for General Volkare's personal attack participant.
+pub const VOLKARE_COMBAT_INSTANCE_ID: &str = "volkare_0";
+
 /// Provenance of a combat enemy — keeps map-linked tokens, summoned tokens,
-/// and encounter-only enemies distinct during combat cleanup.
+/// Volkare troops/personal attack, and encounter-only enemies distinct during combat cleanup.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CombatEnemyOrigin {
     /// Linked to a specific enemy token on a specific map hex.
@@ -533,6 +536,10 @@ pub enum CombatEnemyOrigin {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token_id: Option<EnemyTokenId>,
     },
+    /// Enemy token drawn from `VolkareState.army`.
+    VolkareTroop { token_id: EnemyTokenId },
+    /// General Volkare's personal attack participant (untargetable, immune to special effects).
+    VolkarePersonal { die_color: ManaColor },
 }
 
 impl Default for CombatEnemyOrigin {
@@ -569,13 +576,24 @@ impl CombatEnemy {
             )
     }
 
+    /// Whether this participant is General Volkare's personal attack.
+    pub fn is_volkare(&self) -> bool {
+        matches!(self.origin, CombatEnemyOrigin::VolkarePersonal { .. })
+    }
+
+    /// Whether this enemy is one of General Volkare's army troops.
+    pub fn is_volkare_troop(&self) -> bool {
+        matches!(self.origin, CombatEnemyOrigin::VolkareTroop { .. })
+    }
+
     /// Underlying enemy token identity, if this combat enemy originated from a concrete token.
     pub fn token_id(&self) -> Option<&EnemyTokenId> {
         match &self.origin {
             CombatEnemyOrigin::MapToken { token_id, .. }
-            | CombatEnemyOrigin::Summoned { token_id, .. } => Some(token_id),
+            | CombatEnemyOrigin::Summoned { token_id, .. }
+            | CombatEnemyOrigin::VolkareTroop { token_id } => Some(token_id),
             CombatEnemyOrigin::EncounterOnly { token_id } => token_id.as_ref(),
-            CombatEnemyOrigin::SummonedReturned => None,
+            CombatEnemyOrigin::SummonedReturned | CombatEnemyOrigin::VolkarePersonal { .. } => None,
         }
     }
 }
@@ -589,6 +607,8 @@ pub struct CombatState {
     pub wounds_added_to_hand_this_combat: bool,
     pub fame_gained: u32,
     pub is_at_fortified_site: bool,
+    #[serde(default)]
+    pub is_wall_fortified: bool,
     pub units_allowed: bool,
     pub night_mana_rules: bool,
     pub assault_origin: Option<HexCoord>,
@@ -659,6 +679,7 @@ impl Default for CombatState {
             wounds_added_to_hand_this_combat: false,
             fame_gained: 0,
             is_at_fortified_site: false,
+            is_wall_fortified: false,
             units_allowed: true,
             night_mana_rules: false,
             assault_origin: None,
@@ -690,6 +711,26 @@ impl Default for CombatState {
 }
 
 impl CombatState {
+    /// Returns true if this combat is against General Volkare's army.
+    pub fn is_volkare_combat(&self) -> bool {
+        self.combat_context == CombatContext::Volkare
+    }
+
+    /// Returns true iff at least one `VolkareTroop` exists in `self.enemies`
+    /// and every `VolkareTroop` has been defeated.
+    pub fn all_volkare_troops_defeated(&self) -> bool {
+        let mut saw_troop = false;
+        for enemy in &self.enemies {
+            if enemy.is_volkare_troop() {
+                saw_troop = true;
+                if !enemy.is_defeated {
+                    return false;
+                }
+            }
+        }
+        saw_troop
+    }
+
     /// Wounds taken to hand by `player_id` during this combat.
     pub fn wounds_to_hand_for_player(&self, player_id: &PlayerId) -> u32 {
         self.wounds_to_hand_by_player
@@ -1240,21 +1281,33 @@ pub struct GameState {
     #[serde(skip)]
     pub event_buffer: Vec<crate::events::GameEvent>,
 
-    /// Transient outcome recorded when combat ends, consumed by the action pipeline
-    /// to synthesize `CombatEnded`. Not persisted or serialized.
+    /// Transient outcome recorded when the most recent combat ended, read by the
+    /// action pipeline to synthesize `CombatEnded` and retained for post-combat
+    /// scenario/assault/coop hooks until cleared on the next combat entry. Not persisted or serialized.
     #[serde(skip)]
     pub completed_combat: Option<CompletedCombat>,
 }
 
+/// Volkare-specific outcome recorded on `CompletedCombat` for downstream
+/// scenario/assault/coop handling (`#489`, `#490`, `#491`, `#499`, `#506`, `#508`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareCombatOutcome {
+    pub troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
+    pub all_troops_in_combat_defeated: bool,
+    pub volkare_army_defeated: bool,
+}
+
 /// Outcome of a combat as it actually finished (recorded at combat end).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletedCombat {
-    /// Every enemy in the combat was defeated.
+    /// Every enemy in the combat was defeated (or all Volkare troops in Volkare combat).
     pub victory: bool,
     /// Number of defeated enemies remaining in combat at its end.
     pub enemies_defeated: u32,
     /// Fame accumulated by the combat's attacks before end-of-combat adjustments.
     pub fame_gained: u32,
+    /// Volkare-specific defeat details when `combat_context == CombatContext::Volkare`.
+    pub volkare_outcome: Option<VolkareCombatOutcome>,
 }
 
 #[cfg(test)]

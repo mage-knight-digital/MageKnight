@@ -165,7 +165,8 @@ When resolution pauses, remaining queue entries become a source-attributed conti
 - City defender bonuses by color: White (+1 Armor), Blue (+2 Attack Ice/Fire), Red (Brutal on Physical), Green (Poison on Physical)
 - Dungeons/Tombs: units cannot participate, night mana rules apply
 - Enemy abilities: Fortified, Unfortified, Swift, Brutal, Poison, Paralyze, Summon, SummonGreen, Cumbersome, Vampiric, ColdFireAttack, IceAttack, FireAttack, Elusive, ArcaneImmunity, Assassination, Defend, Resistance
-- Instance IDs: `"enemy_0"`, `"enemy_1"` (not token-based)
+- Instance IDs: `"enemy_0"`, `"enemy_1"` (not token-based); General Volkare's personal attack uses `VOLKARE_COMBAT_INSTANCE_ID` (`"volkare_0"`) with `CombatEnemyOrigin::VolkarePersonal { die_color }`
+- Volkare combat (`CombatContext::Volkare`): entered via `combat::execute_enter_volkare_combat()` with `VolkareCombatOptions`, using `combat_resolution::enemy_definition()` (backed by 6 compile-time profiles in `mk_data::volkare_attack`), stronger Arcane Immunity (untargetable by attacks and immune to all special effects including `Disintegrate`/`Curse`/`Weaken`/`Chilling Stare`/`Taunt`), site/wall fortification up to `Triple` on `VolkareTroop`s only, Ranged/Siege troop-wipeout short-circuit, and `CompletedCombat::volkare_outcome` (`VolkareCombatOutcome`) retained until the next combat entry
 
 ### Action Pipeline
 
@@ -356,6 +357,7 @@ When in doubt, fix the code to satisfy the linter rather than silencing the warn
 | Skill definitions | `packages/engine-rs/crates/mk-data/src/skills.rs` |
 | Enemy definitions | `packages/engine-rs/crates/mk-data/src/enemies.rs` |
 | Volkare Clix Base army tables | `packages/engine-rs/crates/mk-data/src/volkare_army.rs` |
+| Volkare personal attack profiles | `packages/engine-rs/crates/mk-data/src/volkare_attack.rs` |
 | Faction token definitions & piles | `packages/engine-rs/crates/mk-data/src/faction_tokens.rs` |
 | Unit definitions | `packages/engine-rs/crates/mk-data/src/units.rs` |
 | Site properties | `packages/engine-rs/crates/mk-data/src/sites.rs` |

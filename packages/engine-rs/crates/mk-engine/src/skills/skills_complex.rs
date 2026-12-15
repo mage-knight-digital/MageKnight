@@ -1246,6 +1246,7 @@ pub(crate) fn apply_curse(
         .iter()
         .filter(|e| {
             !e.is_defeated
+                && !e.is_volkare()
                 && (!is_ranged_siege || !is_enemy_fortified(e.enemy_id.as_str()))
         })
         .map(|e| e.instance_id.as_str().to_string())
@@ -1299,8 +1300,11 @@ pub(crate) fn setup_curse_mode(
     else {
         return;
     };
+    if enemy.is_volkare() {
+        return;
+    }
 
-    let enemy_def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str());
+    let enemy_def = combat_resolution::enemy_definition(enemy);
     let has_ai = enemy_def
         .map(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))
         .unwrap_or(false);
@@ -1364,7 +1368,7 @@ pub(crate) fn execute_curse_mode(
                 else {
                     return;
                 };
-                mk_data::enemies::get_enemy(enemy.enemy_id.as_str())
+                combat_resolution::enemy_definition(enemy)
             };
             let num_attacks = enemy_def.map(mk_data::enemies::attack_count).unwrap_or(1);
             super::set_skill_placeholder_choice(
@@ -1450,7 +1454,7 @@ pub(crate) fn apply_forked_lightning(
     let eligible: Vec<String> = combat
         .enemies
         .iter()
-        .filter(|e| !e.is_defeated)
+        .filter(|e| !e.is_defeated && !e.is_volkare())
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -1523,7 +1527,11 @@ pub(crate) fn execute_forked_lightning_target(
         combat
             .enemies
             .iter()
-            .filter(|e| !e.is_defeated && !already_targeted.contains(&e.instance_id.as_str().to_string()))
+            .filter(|e| {
+                !e.is_defeated
+                    && !e.is_volkare()
+                    && !already_targeted.contains(&e.instance_id.as_str().to_string())
+            })
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };
@@ -1558,7 +1566,11 @@ pub(crate) fn execute_forked_lightning_target(
         combat
             .enemies
             .iter()
-            .filter(|e| !e.is_defeated && !new_targeted.contains(&e.instance_id.as_str().to_string()))
+            .filter(|e| {
+                !e.is_defeated
+                    && !e.is_volkare()
+                    && !new_targeted.contains(&e.instance_id.as_str().to_string())
+            })
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };
@@ -1649,7 +1661,7 @@ pub(crate) fn setup_know_your_prey_options(
     else {
         return;
     };
-    let enemy_def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str());
+    let enemy_def = combat_resolution::enemy_definition(enemy);
 
     let mut strip_options: Vec<KnowYourPreyApplyOption> = Vec::new();
 
@@ -1799,8 +1811,9 @@ pub(crate) fn know_your_prey_targets<'a>(
     combat.enemies.iter().filter(move |enemy| {
         !enemy.is_defeated
             && !enemy.is_summoner_hidden
+            && !enemy.is_volkare()
             && combat_resolution::player_faces_enemy(combat, player_id, enemy)
-            && mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
+            && combat_resolution::enemy_definition(enemy).is_some_and(|def| {
                 !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
                     && (!def.resistances.is_empty()
                         || def

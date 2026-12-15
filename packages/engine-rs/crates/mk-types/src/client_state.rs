@@ -452,6 +452,9 @@ pub struct ClientCombatEnemy {
     // Per-enemy combat state
     pub is_blocked: bool,
     pub is_defeated: bool,
+    /// True when this combat participant is General Volkare's personal attack.
+    #[serde(default)]
+    pub is_volkare: bool,
 }
 
 /// Per-attack damage assignment state exposed during `CombatPhase::AssignDamage`.

@@ -3,7 +3,7 @@
 //! Directly accesses Rust structs instead of crawling JSON dicts.
 
 use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
-use mk_data::enemies::{get_enemy, EnemyDefinition};
+use mk_data::enemies::EnemyDefinition;
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_engine::movement::evaluate_move_step;
 use mk_types::enums::{
@@ -462,7 +462,7 @@ fn extract_combat(
     let eff_block = compute_effective_block(acc);
 
     for enemy in &combat.enemies {
-        let def = get_enemy(enemy.enemy_id.as_str());
+        let def = mk_engine::combat_resolution::enemy_definition(enemy);
 
         // Primary attack: use first multi-attack entry if present, else single attack fields
         let (armor, attack_damage, attack_elem) = if let Some(d) = def {
@@ -1265,5 +1265,53 @@ mod tests {
             (walled_cost_scalar - base_cost_scalar - 0.1).abs() < 1e-6,
             "Expected +0.1 (+1 / 10.0) move-cost scalar for walled neighbor: before={base_cost_scalar}, after={walled_cost_scalar}"
         );
+    }
+
+    #[test]
+    fn state_encoder_hydrates_volkare_personal_attack_from_enemy_definition() {
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::combat::{execute_enter_volkare_combat, VolkareCombatOptions};
+        use mk_engine::setup::create_solo_game;
+        use mk_engine::volkare::spawn_volkare;
+        use mk_types::enums::{EnemyColor, Hero, ManaColor};
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::state::{HexEnemy, VolkareArmyState, VolkareMovementMode};
+
+        let mut state = create_solo_game(7, Hero::Arythea);
+        spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
+        let tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 4,
+            tokens: vec![HexEnemy {
+                token_id: tok.clone(),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            }],
+        });
+        // White die = 3 Physical + Brutal + Swift
+        execute_enter_volkare_combat(
+            &mut state,
+            0,
+            VolkareCombatOptions {
+                troop_token_ids: vec![tok],
+                pre_rolled_die: Some(ManaColor::White),
+                units_allowed: true,
+                ..VolkareCombatOptions::default()
+            },
+        )
+        .unwrap();
+
+        let features = encode_state(&state, 0);
+        // VolkarePersonal is the second combat enemy (index 1).
+        let volkare_scalars = &features.combat_enemy_scalars[1];
+        assert_eq!(volkare_scalars[0], 0.0, "Volkare armor is 0");
+        assert!(
+            (volkare_scalars[1] - scale(3.0, 10.0)).abs() < 1e-6,
+            "Volkare White die attack must be 3/10"
+        );
+        assert_eq!(volkare_scalars[2], 1.0, "White die element is Physical");
+        assert_eq!(volkare_scalars[11], 1.0, "White die has Swift");
+        assert_eq!(volkare_scalars[12], 1.0, "Volkare always has Brutal");
     }
 }

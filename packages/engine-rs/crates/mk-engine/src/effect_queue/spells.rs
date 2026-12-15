@@ -347,11 +347,11 @@ pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> Resol
 
     let player_id = state.players[player_idx].id.clone();
 
-    // Find all enemies where ALL attacks are blocked (is_blocked = true)
+    // Find all non-Volkare enemies where ALL attacks are blocked (is_blocked = true)
     let blocked_enemy_ids: Vec<String> = combat
         .enemies
         .iter()
-        .filter(|e| !e.is_defeated && !e.is_summoner_hidden && e.is_blocked)
+        .filter(|e| !e.is_defeated && !e.is_summoner_hidden && !e.is_volkare() && e.is_blocked)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -802,7 +802,7 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
     // Find enemy and get its attack value + element from enemy definition
     let (attack_amount, attack_element) = if let Some(combat) = state.combat.as_ref() {
         if let Some(enemy) = combat.enemies.iter().find(|e| e.instance_id.as_str() == enemy_id) {
-            if let Some(def) = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()) {
+            if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
                 (def.attack, def.attack_element)
             } else {
                 (0, Element::Physical)

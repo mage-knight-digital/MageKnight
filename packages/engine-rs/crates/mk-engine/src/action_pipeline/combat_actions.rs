@@ -57,7 +57,7 @@ pub(super) fn apply_declare_block(
         .find(|(_, enemy)| enemy.instance_id == *enemy_instance_id)
         .ok_or_else(|| ApplyError::InternalError("DeclareBlock: enemy not found".into()))?;
     let enemy_id = enemy.enemy_id.clone();
-    let def = get_enemy(enemy_id.as_str())
+    let def = combat_resolution::enemy_definition(enemy)
         .ok_or_else(|| ApplyError::InternalError("DeclareBlock: unknown enemy".into()))?;
     if attack_index >= attack_count(def)
         || attack_index >= enemy.attacks_blocked.len()
@@ -193,29 +193,33 @@ pub(super) fn apply_burning_shield_on_block(
                         ))
                     })?;
                 let enemy = &combat.enemies[enemy_idx];
-                let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
-                    ApplyError::InternalError(format!(
-                        "BurningShield: unknown enemy definition {}",
-                        enemy.enemy_id.as_str()
-                    ))
-                })?;
-
-                // Destroy fails if fire-resistant or arcane immune
-                let has_fire_resist = combat_resolution::enemy_has_resistance(
-                    active_modifiers,
-                    blocked_enemy_id,
-                    &enemy.enemy_id,
-                    ResistanceElement::Fire,
-                    Some(&pid),
-                );
-                let has_arcane_immune = def
-                    .abilities
-                    .contains(&EnemyAbilityType::ArcaneImmunity);
-
-                if !has_fire_resist && !has_arcane_immune {
-                    Some(enemy_idx)
-                } else {
+                if enemy.is_volkare() {
                     None
+                } else {
+                    let def = combat_resolution::enemy_definition(enemy).ok_or_else(|| {
+                        ApplyError::InternalError(format!(
+                            "BurningShield: unknown enemy definition {}",
+                            enemy.enemy_id.as_str()
+                        ))
+                    })?;
+
+                    // Destroy fails if fire-resistant or arcane immune
+                    let has_fire_resist = combat_resolution::enemy_has_resistance(
+                        active_modifiers,
+                        blocked_enemy_id,
+                        &enemy.enemy_id,
+                        ResistanceElement::Fire,
+                        Some(&pid),
+                    );
+                    let has_arcane_immune = def
+                        .abilities
+                        .contains(&EnemyAbilityType::ArcaneImmunity);
+
+                    if !has_fire_resist && !has_arcane_immune {
+                        Some(enemy_idx)
+                    } else {
+                        None
+                    }
                 }
             };
             if let Some(enemy_idx) = destroy_idx {
@@ -280,7 +284,11 @@ fn apply_shield_bash_on_block(
         None => return,
     };
 
-    let def = match get_enemy(enemy.enemy_id.as_str()) {
+    if enemy.is_volkare() {
+        return;
+    }
+
+    let def = match combat_resolution::enemy_definition(enemy) {
         Some(d) => d,
         None => return,
     };
@@ -552,7 +560,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
             continue;
         }
 
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
+        let def = match combat_resolution::enemy_definition(enemy) {
             Some(d) => d,
             None => continue,
         };
@@ -792,6 +800,34 @@ pub(super) fn apply_end_combat_phase(
                 }
             }
 
+            // Volkare Ranged/Siege wipeout: if all Volkare troops were defeated in
+            // RangedSiege, Volkare's personal attack is skipped immediately. When no
+            // provoked rampagers survive, end combat right away (irreversible checkpoint);
+            // otherwise cancel Volkare's attack and proceed to Block for the rampagers.
+            let volkare_troops_wiped = combat_ref(state, "EndCombatPhase")
+                .is_ok_and(|c| c.is_volkare_combat() && c.all_volkare_troops_defeated());
+            if volkare_troops_wiped {
+                let no_surviving_other_enemies = combat_ref(state, "EndCombatPhase")?
+                    .enemies
+                    .iter()
+                    .all(|e| e.is_volkare() || e.is_defeated);
+                if no_surviving_other_enemies {
+                    undo_stack.set_checkpoint();
+                    combat_end::end_combat(state, player_idx);
+                    return Ok(ApplyResult {
+                        needs_reenumeration: true,
+                        game_ended: false,
+                        events: Vec::new(),
+                    });
+                }
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                for enemy in &mut combat.enemies {
+                    if enemy.is_volkare() {
+                        enemy.attacks_cancelled.fill(true);
+                    }
+                }
+            }
+
             combat_mut(state, "EndCombatPhase")?.phase = CombatPhase::Block;
 
             // Resolve summons at the start of Block phase; checkpoint only if a hidden token was drawn.
@@ -823,7 +859,7 @@ pub(super) fn apply_end_combat_phase(
                     ) {
                         continue;
                     }
-                    let def = get_enemy(enemy.enemy_id.as_str());
+                    let def = combat_resolution::enemy_definition(enemy);
                     for (i, &is_blocked) in enemy.attacks_blocked.iter().enumerate() {
                         if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
                             continue;
@@ -854,7 +890,7 @@ pub(super) fn apply_end_combat_phase(
                 let combat = combat_ref(state, "EndCombatPhase")?;
                 let mut indices = Vec::new();
                 for (idx, enemy) in combat.enemies.iter().enumerate() {
-                    if enemy.is_defeated {
+                    if enemy.is_defeated || enemy.is_volkare() {
                         continue;
                     }
                     if !combat_resolution::has_defeat_if_blocked_for_player(
@@ -895,9 +931,16 @@ pub(super) fn apply_end_combat_phase(
                     .enemies
                     .iter()
                     .filter(|enemy| {
+                        let volkare_cancelled = enemy.is_volkare()
+                            && enemy.attacks_cancelled.iter().all(|&c| c);
                         !enemy.is_defeated
                             && !enemy.is_summoner_hidden
-                            && combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
+                            && !volkare_cancelled
+                            && combat_resolution::player_faces_enemy(
+                                combat,
+                                player_id.as_str(),
+                                enemy,
+                            )
                     })
                     .all(|enemy| enemy.is_blocked)
             };
@@ -1054,7 +1097,7 @@ fn record_zeroed_attacks_as_blocked(
             ) {
                 continue;
             }
-            let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+            let Some(def) = combat_resolution::enemy_definition(enemy) else {
                 continue;
             };
             for attack_index in 0..attack_count(def) {
@@ -1201,7 +1244,7 @@ fn validate_damage_assignment_target<'a>(
         ))
     })?;
 
-    let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
+    let def = combat_resolution::enemy_definition(enemy).ok_or_else(|| {
         ApplyError::InternalError(format!(
             "{action_name}: unknown enemy '{}'",
             enemy.enemy_id.as_str()
@@ -1400,8 +1443,7 @@ pub(super) fn apply_assign_damage_to_unit(
                 "AssignDamageToUnit: units are not allowed in this combat"
             } else if unpaid_thugs {
                 "AssignDamageToUnit: Thugs require 2 influence payment before absorbing damage"
-            } else if !attack.allows_unit_assignment(combat, &enemy.instance_id, unit_instance_id)
-            {
+            } else if !attack.allows_unit_assignment(combat, enemy, unit_instance_id) {
                 "AssignDamageToUnit: Assassination requires hero assignment"
             } else {
                 "AssignDamageToUnit: unit is not eligible to absorb damage"

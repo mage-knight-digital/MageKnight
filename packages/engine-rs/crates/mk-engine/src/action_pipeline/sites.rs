@@ -926,56 +926,74 @@ pub(super) fn apply_use_banner_fear(
     enemy_instance_id: &CombatInstanceId,
     attack_index: usize,
 ) -> Result<ApplyResult, ApplyError> {
+    // Validate banner, unit, and enemy target in full before mutating state.
+    let (banner_idx, unit_idx) = {
+        let player = &state.players[player_idx];
+        let banner_idx = player
+            .attached_banners
+            .iter()
+            .position(|b| {
+                b.banner_id.as_str() == CARD_BANNER_OF_FEAR
+                    && b.unit_instance_id == *unit_instance_id
+                    && !b.is_used_this_round
+            })
+            .ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "UseBannerFear: no unused fear banner on unit '{}'",
+                    unit_instance_id.as_str()
+                ))
+            })?;
+        let unit_idx = player
+            .units
+            .iter()
+            .position(|u| u.instance_id == *unit_instance_id)
+            .ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "UseBannerFear: unit '{}' not found",
+                    unit_instance_id.as_str()
+                ))
+            })?;
+        (banner_idx, unit_idx)
+    };
+
+    let enemy_idx = {
+        let combat = state
+            .combat
+            .as_ref()
+            .ok_or_else(|| ApplyError::InternalError("UseBannerFear: no combat".into()))?;
+        let (idx, enemy) = combat
+            .enemies
+            .iter()
+            .enumerate()
+            .find(|(_, e)| e.instance_id == *enemy_instance_id)
+            .ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "UseBannerFear: enemy '{}' not found",
+                    enemy_instance_id.as_str()
+                ))
+            })?;
+        if enemy.is_volkare()
+            || crate::combat_resolution::enemy_definition(enemy)
+                .is_some_and(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))
+        {
+            return Err(ApplyError::InternalError(format!(
+                "UseBannerFear: enemy '{}' is immune",
+                enemy_instance_id.as_str()
+            )));
+        }
+        idx
+    };
+
+    // Mark banner as used this round and spend the unit
     let player = &mut state.players[player_idx];
-
-    // Find the banner attachment
-    let banner_idx = player
-        .attached_banners
-        .iter()
-        .position(|b| {
-            b.banner_id.as_str() == CARD_BANNER_OF_FEAR
-                && b.unit_instance_id == *unit_instance_id
-                && !b.is_used_this_round
-        })
-        .ok_or_else(|| {
-            ApplyError::InternalError(format!(
-                "UseBannerFear: no unused fear banner on unit '{}'",
-                unit_instance_id.as_str()
-            ))
-        })?;
-
-    // Mark banner as used this round
     player.attached_banners[banner_idx].is_used_this_round = true;
-
-    // Spend the unit (cost of using fear)
-    let unit_idx = player
-        .units
-        .iter()
-        .position(|u| u.instance_id == *unit_instance_id)
-        .ok_or_else(|| {
-            ApplyError::InternalError(format!(
-                "UseBannerFear: unit '{}' not found",
-                unit_instance_id.as_str()
-            ))
-        })?;
-
     player.units[unit_idx].state = UnitState::Spent;
 
     // Cancel the enemy attack
     let combat = state.combat.as_mut().ok_or_else(|| {
         ApplyError::InternalError("UseBannerFear: no combat".into())
     })?;
-
-    let enemy = combat
-        .enemies
-        .iter_mut()
-        .find(|e| e.instance_id == *enemy_instance_id)
-        .ok_or_else(|| {
-            ApplyError::InternalError(format!(
-                "UseBannerFear: enemy '{}' not found",
-                enemy_instance_id.as_str()
-            ))
-        })?;
+    let enemy = &mut combat.enemies[enemy_idx];
 
     if attack_index < enemy.attacks_cancelled.len() {
         enemy.attacks_cancelled[attack_index] = true;

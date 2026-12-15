@@ -361,6 +361,7 @@ pub enum CombatContext {
     CooperativeAssault,
     AncientRuins,
     OtherPlayerKeep,
+    Volkare,
 }
 
 // =============================================================================

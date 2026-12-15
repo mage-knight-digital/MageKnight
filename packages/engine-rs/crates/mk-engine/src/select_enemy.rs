@@ -2,7 +2,6 @@
 
 use crate::action_result::ApplyError;
 use crate::combat_resolution;
-use mk_data::enemies::get_enemy;
 use mk_types::enums::{CombatType, EnemyAbilityType};
 use mk_types::modifier::ModifierEffect;
 use mk_types::pending::SelectEnemyTemplate;
@@ -50,6 +49,9 @@ fn select_enemy_targets<'a>(
     let player_id = &state.players[player_idx].id;
     combat_resolution::active_faced_enemies(combat, Some(player_id.as_str())).filter_map(
         move |(enemy, def)| {
+            if enemy.is_volkare() {
+                return None;
+            }
             if template.exclude_fortified
                 && !combat_resolution::enemy_fortification(
                     combat,
@@ -141,6 +143,22 @@ pub(crate) fn apply_select_enemy_effects(
         }
     };
 
+    // General Volkare is completely immune to all special effects (`SelectCombatEnemy`).
+    {
+        let combat = state
+            .combat
+            .as_ref()
+            .ok_or_else(|| ApplyError::InternalError("SelectCombatEnemy: no combat".into()))?;
+        if combat
+            .enemies
+            .iter()
+            .find(|e| e.instance_id.as_str() == enemy_instance_id)
+            .is_some_and(CombatEnemy::is_volkare)
+        {
+            return Ok(());
+        }
+    }
+
     // Check if target has ArcaneImmunity
     let has_ai = {
         let combat = state
@@ -151,7 +169,7 @@ pub(crate) fn apply_select_enemy_effects(
             .enemies
             .iter()
             .find(|e| e.instance_id.as_str() == enemy_instance_id)
-            .and_then(|e| get_enemy(e.enemy_id.as_str()))
+            .and_then(combat_resolution::enemy_definition)
             .is_some_and(|def| {
                 combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
             })
@@ -168,7 +186,7 @@ pub(crate) fn apply_select_enemy_effects(
             .iter()
             .find(|e| e.instance_id.as_str() == enemy_instance_id)
             .is_some_and(|enemy| {
-                get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
+                combat_resolution::enemy_definition(enemy).is_some_and(|def| {
                     !combat_resolution::enemy_fortification(
                         combat,
                         enemy,
@@ -227,7 +245,7 @@ pub(crate) fn apply_select_enemy_effects(
                 .enemies
                 .iter()
                 .find(|e| e.instance_id.as_str() == enemy_instance_id)
-                .and_then(|e| get_enemy(e.enemy_id.as_str()))
+                .and_then(combat_resolution::enemy_definition)
                 .map_or(0, |def| def.resistances.len() as i32)
         };
         template.armor_change * num_resistances

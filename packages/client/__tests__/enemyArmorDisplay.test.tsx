@@ -174,6 +174,45 @@ describe("EnemyDetailPanel effective armor display", () => {
       mounted.unmount();
     }
   });
+
+  it("hides armor and fame stats for General Volkare while showing his die-rolled attack and abilities", () => {
+    const volkareEnemy = createCombatEnemy({
+      instanceId: "volkare_0",
+      enemyId: "volkare",
+      name: "General Volkare",
+      color: "red",
+      attack: 3,
+      attackElement: "fire",
+      armor: 0,
+      effectiveArmor: 0,
+      fame: 0,
+      abilities: ["brutal", "assassination", "arcane_immunity"],
+      resistances: [],
+      isVolkare: true,
+    });
+    const mounted = mountInDom(<EnemyDetailPanel enemy={volkareEnemy} onClose={noop} />);
+    try {
+      const body = mounted.happyWindow.document.body as unknown as Document["body"];
+      const statLabels = Array.from(body.querySelectorAll(".enemy-detail-stat-label")).map((el) =>
+        el.textContent?.trim()
+      );
+      expect(statLabels).toEqual(["Fire"]);
+      expect(statLabels).not.toContain("Armor");
+      expect(statLabels).not.toContain("Fame");
+
+      const attackValue = body.querySelector(".enemy-detail-attack-group .enemy-detail-stat-value");
+      expect(attackValue?.textContent?.trim()).toBe("3");
+
+      const abilityNames = Array.from(body.querySelectorAll(".enemy-detail-ability-name")).map((el) =>
+        el.textContent?.trim()
+      );
+      expect(abilityNames).toContain("Brutal");
+      expect(abilityNames).toContain("Assassination");
+      expect(abilityNames).toContain("Arcane Immunity");
+    } finally {
+      mounted.unmount();
+    }
+  });
 });
 
 describe("PixiEnemyCard modified armor badge", () => {

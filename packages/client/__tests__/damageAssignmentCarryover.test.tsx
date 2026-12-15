@@ -438,3 +438,49 @@ describe("PixiEnemyCard damage move", () => {
     }
   });
 });
+
+describe("CombatOverlay Volkare victory phase-track readout", () => {
+  it("marks combat won once all non-Volkare troops are defeated even while Volkare remains undefeated", () => {
+    const sent: LegalAction[] = [];
+    const render = mountOverlay([], sent);
+    const volkare = createCombatEnemy({
+      instanceId: "volkare_0",
+      enemyId: "volkare",
+      name: "General Volkare",
+      color: "red",
+      attack: 3,
+      attackElement: "fire",
+      armor: 0,
+      effectiveArmor: 0,
+      fame: 0,
+      abilities: ["brutal", "assassination", "arcane_immunity"],
+      resistances: [],
+      isDefeated: false,
+      isVolkare: true,
+    });
+    const livingTroop = createCombatEnemy({ instanceId: "enemy_0", isDefeated: false });
+    const defeatedTroop = createCombatEnemy({ instanceId: "enemy_0", isDefeated: true });
+
+    const dom = mountInDom(
+      render(
+        createCombatState({ phase: "attack", enemies: [livingTroop, volkare] }),
+        ["EndCombatPhase"],
+      ),
+    );
+    try {
+      const instruction = () =>
+        dom.happyWindow.document.body.querySelector(".phase-track__instruction")?.textContent?.trim();
+      expect(instruction()).not.toBe("No enemy is left standing.");
+
+      dom.render(
+        render(
+          createCombatState({ phase: "attack", enemies: [defeatedTroop, volkare] }),
+          ["EndCombatPhase"],
+        ),
+      );
+      expect(instruction()).toBe("No enemy is left standing.");
+    } finally {
+      dom.unmount();
+    }
+  });
+});

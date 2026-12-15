@@ -8,13 +8,26 @@ use std::collections::BTreeMap;
 use mk_data::cards::{CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY};
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_data::units::UnitDefinition;
+use mk_data::volkare_attack::get_volkare_attack_def;
 use mk_types::enums::*;
 use mk_types::ids::{CombatInstanceId, EnemyId, ModifierId, PlayerId, UnitInstanceId};
 use mk_types::state::{
-    AccumulatedAttack, BannerAttachment, CombatAccumulator, CombatEnemy, CombatState,
-    ElementalValues, GameState,
-    PlayerFlags, PlayerState, PlayerUnit,
+    AccumulatedAttack, BannerAttachment, CombatAccumulator, CombatEnemy, CombatEnemyOrigin,
+    CombatState, ElementalValues, GameState, PlayerFlags, PlayerState, PlayerUnit,
+    VOLKARE_COMBAT_INSTANCE_ID,
 };
+
+/// Resolve the static [`EnemyDefinition`] for any combat participant.
+///
+/// Maps `CombatEnemyOrigin::VolkarePersonal { die_color }` to General Volkare's
+/// compile-time attack definition for `die_color`, and all other origins to
+/// `mk_data::enemies::get_enemy`.
+pub fn enemy_definition(enemy: &CombatEnemy) -> Option<&'static EnemyDefinition> {
+    match &enemy.origin {
+        CombatEnemyOrigin::VolkarePersonal { die_color } => Some(get_volkare_attack_def(*die_color)),
+        _ => get_enemy(enemy.enemy_id.as_str()),
+    }
+}
 
 // =============================================================================
 // Elemental attack math
@@ -638,9 +651,10 @@ pub(crate) fn evaluate_attack(
         let (index, enemy) = combat.enemies.iter().enumerate().find(|(_, enemy)| {
             enemy.instance_id == *target_id
                 && !enemy.is_defeated
+                && !enemy.is_volkare()
                 && player_faces_enemy(combat, player.id.as_str(), enemy)
         })?;
-        let def = get_enemy(enemy.enemy_id.as_str())?;
+        let def = enemy_definition(enemy)?;
         if combat.phase == CombatPhase::RangedSiege {
             let fortification =
                 enemy_fortification(combat, enemy, def, modifiers, Some(&player.id));
@@ -850,7 +864,7 @@ fn plan_defend<'a>(
         if enemy.is_defeated || used_defend.contains_key(enemy.instance_id.as_str()) {
             return None;
         }
-        let def = get_enemy(enemy.enemy_id.as_str())?;
+        let def = enemy_definition(enemy)?;
         let bonus = def.defend.filter(|_| {
             effective_enemy_has_ability(
                 def,
@@ -1203,6 +1217,9 @@ pub(crate) fn is_enemy_attacks_skipped_for_player(
     enemy_id: &str,
     player_id: Option<&PlayerId>,
 ) -> bool {
+    if enemy_id == VOLKARE_COMBAT_INSTANCE_ID {
+        return false;
+    }
     crate::modifiers::modifiers_for(
         modifiers,
         crate::modifiers::ModifierTarget::Enemy {
@@ -1348,7 +1365,7 @@ pub(crate) fn active_faced_enemies<'a>(
         if player_id.is_some_and(|id| !player_faces_enemy(combat, id, enemy)) {
             return None;
         }
-        let def = get_enemy(enemy.enemy_id.as_str())?;
+        let def = enemy_definition(enemy)?;
         Some((enemy, def))
     })
 }
@@ -1584,7 +1601,7 @@ fn thugs_unit_can_absorb_pending_attack(
                                 })
                     });
                 !redirected_elsewhere
-                    && attack.allows_unit_assignment(combat, &enemy.instance_id, &unit.instance_id)
+                    && attack.allows_unit_assignment(combat, enemy, &unit.instance_id)
             },
         );
     if !can_absorb_pending_attack {
@@ -1669,22 +1686,24 @@ pub(crate) fn damage_assignment_options(
     enemy: &CombatEnemy,
     attack: &EffectiveEnemyAttack,
 ) -> DamageAssignmentOptions {
-    if let Some(redirected_unit) = combat
-        .damage_redirects
-        .get(enemy.instance_id.as_str())
-        .and_then(|redirected_id| {
-            player
-                .units
-                .iter()
-                .find(|unit| unit.instance_id.as_str() == redirected_id.as_str())
-        })
-        .filter(|unit| unit_can_absorb_damage(combat, &player.id, unit))
-    {
-        return DamageAssignmentOptions {
-            hero_allowed: false,
-            eligible_unit_ids: vec![redirected_unit.instance_id.clone()],
-            forced_unit_id: Some(redirected_unit.instance_id.clone()),
-        };
+    if !enemy.is_volkare() {
+        if let Some(redirected_unit) = combat
+            .damage_redirects
+            .get(enemy.instance_id.as_str())
+            .and_then(|redirected_id| {
+                player
+                    .units
+                    .iter()
+                    .find(|unit| unit.instance_id.as_str() == redirected_id.as_str())
+            })
+            .filter(|unit| unit_can_absorb_damage(combat, &player.id, unit))
+        {
+            return DamageAssignmentOptions {
+                hero_allowed: false,
+                eligible_unit_ids: vec![redirected_unit.instance_id.clone()],
+                forced_unit_id: Some(redirected_unit.instance_id.clone()),
+            };
+        }
     }
 
     let eligible_unit_ids = player
@@ -1692,7 +1711,7 @@ pub(crate) fn damage_assignment_options(
         .iter()
         .filter(|unit| {
             unit_can_absorb_damage(combat, &player.id, unit)
-                && attack.allows_unit_assignment(combat, &enemy.instance_id, &unit.instance_id)
+                && attack.allows_unit_assignment(combat, enemy, &unit.instance_id)
         })
         .map(|unit| unit.instance_id.clone())
         .collect();
@@ -1721,14 +1740,15 @@ impl EffectiveEnemyAttack {
     pub(crate) fn allows_unit_assignment(
         &self,
         combat: &CombatState,
-        enemy_id: &CombatInstanceId,
+        enemy: &CombatEnemy,
         unit_id: &UnitInstanceId,
     ) -> bool {
         !self.is_assassination
-            || combat
-                .damage_redirects
-                .get(enemy_id.as_str())
-                .is_some_and(|redirected| redirected == unit_id.as_str())
+            || (!enemy.is_volkare()
+                && combat
+                    .damage_redirects
+                    .get(enemy.instance_id.as_str())
+                    .is_some_and(|redirected| redirected == unit_id.as_str()))
     }
 
     pub(crate) fn damage_to_target(&self) -> u32 {
@@ -1756,6 +1776,24 @@ pub(crate) fn effective_enemy_attack(
     modifiers: &[ActiveModifier],
     player_id: &PlayerId,
 ) -> EffectiveEnemyAttack {
+    // General Volkare's stronger Arcane Immunity ignores all attack stat modifiers,
+    // element conversions, ability nullifiers (even `ignore_arcane_immunity: true`),
+    // and Cumbersome reductions.
+    if enemy.is_volkare() {
+        let (damage, element, is_swift) = get_enemy_attack_info(def, attack_index);
+        return EffectiveEnemyAttack {
+            damage,
+            reduced_to_zero: false,
+            absorbed_damage: 0,
+            element,
+            is_swift,
+            is_poison: has_ability(def, EnemyAbilityType::Poison),
+            is_paralyze: has_ability(def, EnemyAbilityType::Paralyze),
+            is_assassination: has_ability(def, EnemyAbilityType::Assassination),
+            is_brutal: has_ability(def, EnemyAbilityType::Brutal),
+            is_vampiric: has_ability(def, EnemyAbilityType::Vampiric),
+        };
+    }
     let city_color = effective_city_color_for_enemy(combat, enemy);
     let (base_damage, printed_element, _) =
         get_enemy_attack_info_with_city(def, attack_index, city_color);
@@ -1840,7 +1878,10 @@ pub(crate) fn next_cumbersome_attack(
     modifiers: &[ActiveModifier],
     player_id: &PlayerId,
 ) -> Option<usize> {
-    let def = get_enemy(enemy.enemy_id.as_str())?;
+    if enemy.is_volkare() {
+        return None;
+    }
+    let def = enemy_definition(enemy)?;
     if !effective_enemy_has_ability(
         def,
         enemy.instance_id.as_str(),
@@ -1856,7 +1897,7 @@ pub(crate) fn next_cumbersome_attack(
     })
 }
 
-/// Shared Dueling target eligibility: assigned to `player_id`, alive, and attacks not skipped.
+/// Shared Dueling target eligibility: assigned to `player_id`, alive, not Volkare, and attacks not skipped.
 pub(crate) fn is_eligible_dueling_target(
     combat: &CombatState,
     enemy: &CombatEnemy,
@@ -1864,6 +1905,7 @@ pub(crate) fn is_eligible_dueling_target(
     modifiers: &[ActiveModifier],
 ) -> bool {
     !enemy.is_defeated
+        && !enemy.is_volkare()
         && player_faces_enemy(combat, player_id.as_str(), enemy)
         && !is_enemy_attacks_skipped_for_player(modifiers, enemy.instance_id.as_str(), Some(player_id))
 }
@@ -1876,10 +1918,13 @@ pub(crate) fn has_cumbersome_enemy_in_combat(
     player_id: &PlayerId,
 ) -> bool {
     combat.enemies.iter().any(|enemy| {
-        if enemy.is_defeated || !player_faces_enemy(combat, player_id.as_str(), enemy) {
+        if enemy.is_defeated
+            || enemy.is_volkare()
+            || !player_faces_enemy(combat, player_id.as_str(), enemy)
+        {
             return false;
         }
-        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+        let Some(def) = enemy_definition(enemy) else {
             return false;
         };
         effective_enemy_has_ability(
@@ -1901,7 +1946,12 @@ pub(crate) fn can_attack_player(
     !enemy.is_defeated
         && !enemy.is_summoner_hidden
         && player_faces_enemy(combat, player_id.as_str(), enemy)
-        && !is_enemy_attacks_skipped_for_player(modifiers, enemy.instance_id.as_str(), Some(player_id))
+        && (enemy.is_volkare()
+            || !is_enemy_attacks_skipped_for_player(
+                modifiers,
+                enemy.instance_id.as_str(),
+                Some(player_id),
+            ))
 }
 
 pub(crate) fn attack_is_prevented(enemy: &CombatEnemy, index: usize) -> bool {
@@ -1953,7 +2003,7 @@ pub(crate) fn unassigned_attacks<'a>(
         .enumerate()
         .filter(move |(_, enemy)| can_attack_player(combat, enemy, player_id, modifiers))
         .flat_map(move |(enemy_index, enemy)| {
-            get_enemy(enemy.enemy_id.as_str())
+            enemy_definition(enemy)
                 .into_iter()
                 .flat_map(move |def| {
                     (0..attack_count(def)).filter_map(move |attack_index| {
@@ -2029,18 +2079,19 @@ pub(crate) fn has_defeat_if_blocked_for_player(
     .any(|m| matches!(&m.effect, ModifierEffect::DefeatIfBlocked))
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fortification {
     None,
     Single,
     Double,
+    Triple,
 }
 
 impl Fortification {
     pub(crate) fn allows(&self, attack_type: CombatType) -> bool {
         match attack_type {
             CombatType::Melee => true,
-            CombatType::Siege => *self != Self::Double,
+            CombatType::Siege => matches!(self, Self::None | Self::Single),
             CombatType::Ranged => *self == Self::None,
         }
     }
@@ -2056,16 +2107,36 @@ pub(crate) fn enemy_fortification(
     let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, player_id);
     let printed = has_ability(def, EnemyAbilityType::Fortified)
         && effects.nullifiers(EnemyAbilityType::Fortified).next().is_none();
-    // Only the garrison benefits during an assault. Direct fortified encounters
-    // without assault provenance apply the site flag to the whole encounter.
-    let site = combat.is_at_fortified_site
-        && (combat.assault_origin.is_none() || enemy.is_required_for_conquest)
+    let ignore_site = player_id.is_some_and(|pid| {
+        crate::modifiers::modifiers_for(modifiers, crate::modifiers::ModifierTarget::Player(pid))
+            .any(|m| {
+                matches!(
+                    m.effect,
+                    ModifierEffect::RuleOverride {
+                        rule: mk_types::modifier::RuleOverride::IgnoreFortification,
+                    }
+                )
+            })
+    });
+    // Only the garrison (or Volkare's troops in Volkare combat) benefits from site/wall
+    // fortification; provoked rampaging enemies (`is_required_for_conquest == false`) stay
+    // unfortified. Direct non-Volkare encounters without assault provenance apply to all.
+    let applies_to_enemy = if combat.is_volkare_combat() {
+        enemy.is_required_for_conquest
+    } else {
+        combat.assault_origin.is_none() || enemy.is_required_for_conquest
+    };
+    let can_gain_positional = applies_to_enemy
+        && !ignore_site
         && !has_ability(def, EnemyAbilityType::Unfortified)
         && effects.keeps_granted_ability(EnemyAbilityType::Fortified);
-    match (printed, site) {
-        (true, true) => Fortification::Double,
-        (true, false) | (false, true) => Fortification::Single,
-        (false, false) => Fortification::None,
+    let site = combat.is_at_fortified_site && can_gain_positional;
+    let wall = combat.is_wall_fortified && can_gain_positional;
+    match u8::from(printed) + u8::from(site) + u8::from(wall) {
+        0 => Fortification::None,
+        1 => Fortification::Single,
+        2 => Fortification::Double,
+        _ => Fortification::Triple,
     }
 }
 
