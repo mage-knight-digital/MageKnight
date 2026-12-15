@@ -106,15 +106,11 @@ pub fn eliminate_volkare_tokens(
     defeated_token_ids: &[EnemyTokenId],
     enemy_tokens: &mut EnemyTokenPiles,
 ) -> Vec<(EnemyTokenId, EnemyColor)> {
-    let mut removed_tokens = Vec::new();
-    for token_id in defeated_token_ids {
-        if let Some(pos) = army.tokens.iter().position(|t| t.token_id == *token_id) {
-            let removed = army.tokens.remove(pos);
-            enemy_tokens.discard_token(removed.color, &removed.token_id);
-            removed_tokens.push((removed.token_id, removed.color));
-        }
-    }
-    removed_tokens
+    crate::combat::remove_and_discard_enemy_tokens(
+        &mut army.tokens,
+        enemy_tokens,
+        defeated_token_ids,
+    )
 }
 
 /// Project `VolkareArmyState` to its client-visible view, redacting `token_id` to
@@ -253,19 +249,41 @@ mod tests {
     }
 
     #[test]
-    fn add_volkare_army_token_appends_and_handles_empty_pile() {
+    fn add_volkare_army_token_appends_face_up_and_face_down_and_handles_empty_pile() {
         let mut rng = RngState::new(13);
         let mut piles = create_enemy_token_piles(&mut rng);
         let mut army = create_volkare_army(4, false, &mut piles, &mut rng);
         assert_eq!(army.remaining_count(), 4);
+        assert_eq!(army.unrevealed_count(), 4);
 
-        let added = add_volkare_army_token(&mut army, EnemyColor::Gray, true, &mut piles, &mut rng)
-            .expect("gray pile has tokens available");
+        let added_face_up =
+            add_volkare_army_token(&mut army, EnemyColor::Gray, true, &mut piles, &mut rng)
+                .expect("gray pile has tokens available");
         assert_eq!(army.remaining_count(), 5);
-        let last = army.tokens.last().unwrap();
-        assert_eq!(last.token_id, added);
-        assert_eq!(last.color, EnemyColor::Gray);
-        assert!(last.is_revealed);
+        assert_eq!(army.unrevealed_count(), 4);
+        let face_up_token = army.tokens.last().unwrap();
+        assert_eq!(face_up_token.token_id, added_face_up);
+        assert_eq!(face_up_token.color, EnemyColor::Gray);
+        assert!(face_up_token.is_revealed);
+        let client_after_face_up = to_client_volkare_army(&army);
+        let client_face_up = client_after_face_up.tokens.last().unwrap();
+        assert!(client_face_up.is_revealed);
+        assert_eq!(client_face_up.token_id, Some(added_face_up));
+
+        let added_face_down =
+            add_volkare_army_token(&mut army, EnemyColor::Red, false, &mut piles, &mut rng)
+                .expect("red pile has tokens available");
+        assert_eq!(army.remaining_count(), 6);
+        assert_eq!(army.unrevealed_count(), 5);
+        let face_down_token = army.tokens.last().unwrap();
+        assert_eq!(face_down_token.token_id, added_face_down);
+        assert_eq!(face_down_token.color, EnemyColor::Red);
+        assert!(!face_down_token.is_revealed);
+        let client_after_face_down = to_client_volkare_army(&army);
+        let client_face_down = client_after_face_down.tokens.last().unwrap();
+        assert_eq!(client_face_down.color, EnemyColor::Red);
+        assert!(!client_face_down.is_revealed);
+        assert_eq!(client_face_down.token_id, None);
 
         // Exhaust Gray draw + discard and verify None without mutating army.
         piles.gray_draw.clear();
@@ -274,7 +292,62 @@ mod tests {
             add_volkare_army_token(&mut army, EnemyColor::Gray, false, &mut piles, &mut rng),
             None
         );
+        assert_eq!(army.remaining_count(), 6);
+    }
+
+    #[test]
+    fn create_and_recruit_reshuffle_nonempty_discard_when_draw_pile_is_empty() {
+        let mut rng = RngState::new(71);
+        let mut piles = create_enemy_token_piles(&mut rng);
+
+        // Move all White and Green draw tokens into their discard piles so draw piles are empty.
+        let white_pool = std::mem::take(&mut piles.white_draw);
+        let green_pool = std::mem::take(&mut piles.green_draw);
+        let white_total = white_pool.len();
+        let green_total = green_pool.len();
+        piles.white_discard = white_pool.clone();
+        piles.green_discard = green_pool.clone();
+
+        // Level 5 requires (1 White, 0 Gray, 1 Red, 2 Green).
+        let mut army = create_volkare_army(5, false, &mut piles, &mut rng);
+        assert_eq!(army.remaining_count(), 4);
+        assert!(piles.white_discard.is_empty());
+        assert!(piles.green_discard.is_empty());
+        assert_eq!(piles.white_draw.len(), white_total - 1);
+        assert_eq!(piles.green_draw.len(), green_total - 2);
+        let drawn_white: Vec<&EnemyTokenId> = army
+            .tokens
+            .iter()
+            .filter(|t| t.color == EnemyColor::White)
+            .map(|t| &t.token_id)
+            .collect();
+        assert_eq!(drawn_white.len(), 1);
+        assert!(white_pool.contains(drawn_white[0]));
+        let drawn_green: Vec<&EnemyTokenId> = army
+            .tokens
+            .iter()
+            .filter(|t| t.color == EnemyColor::Green)
+            .map(|t| &t.token_id)
+            .collect();
+        assert_eq!(drawn_green.len(), 2);
+        assert!(drawn_green.iter().all(|id| green_pool.contains(*id)));
+
+        // Recruit a face-down Gray token when gray_draw is empty and gray_discard has 2 tokens.
+        let gray_discard_pair: Vec<EnemyTokenId> = piles.gray_draw.drain(..2).collect();
+        piles.gray_draw.clear();
+        piles.gray_discard = gray_discard_pair.clone();
+
+        let recruited =
+            add_volkare_army_token(&mut army, EnemyColor::Gray, false, &mut piles, &mut rng)
+                .expect("should reshuffle gray discard pile and draw one token");
+        assert!(gray_discard_pair.contains(&recruited));
+        assert!(piles.gray_discard.is_empty());
+        assert_eq!(piles.gray_draw.len(), 1);
         assert_eq!(army.remaining_count(), 5);
+        let last = army.tokens.last().unwrap();
+        assert_eq!(last.token_id, recruited);
+        assert!(!last.is_revealed);
+        assert_eq!(to_client_volkare_army(&army).tokens.last().unwrap().token_id, None);
     }
 
     #[test]
