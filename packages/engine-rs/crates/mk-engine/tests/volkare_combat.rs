@@ -1639,11 +1639,19 @@ fn volkare_ranged_siege_wipeout_with_surviving_provoked_rampager_cancels_volkare
         "Cancelled Volkare attack must not be offered for blocking even with sufficient Ice block"
     );
 
-    // Also verify client projection on Ranged/Siege wipeout + powered Disintegrate defeating
-    // the surviving provoked Prowler during Block: Volkare projects `is_attack_cancelled == true`
-    // while `is_blocked == false`.
+    // Also verify engine-computed `is_combat_won` projection on Ranged/Siege wipeout + powered
+    // Disintegrate defeating the surviving provoked Prowler during Block: Volkare's personal attack
+    // is cancelled (`is_blocked == false`), so `is_combat_won` flips from false -> true.
     {
         let mut disintegrate_state = state.clone();
+        assert!(
+            !to_client_state(&disintegrate_state, &disintegrate_state.players[0].id)
+                .combat
+                .as_ref()
+                .unwrap()
+                .is_combat_won,
+            "is_combat_won must be false while the provoked Prowler is still alive"
+        );
         disintegrate_state.source.dice.clear();
         disintegrate_state.players[0].hand = vec![CardId::from(CARD_DEMOLISH)];
         add_mana_token(&mut disintegrate_state, ManaColor::Red);
@@ -1664,18 +1672,16 @@ fn volkare_ranged_siege_wipeout_with_surviving_provoked_rampager_cancels_volkare
             "Powered Disintegrate must auto-target and defeat the surviving provoked Prowler"
         );
         let client_after = to_client_state(&disintegrate_state, &disintegrate_state.players[0].id);
-        let client_volkare = client_after
-            .combat
-            .as_ref()
-            .unwrap()
+        let client_combat = client_after.combat.as_ref().unwrap();
+        let client_volkare = client_combat
             .enemies
             .iter()
             .find(|e| e.is_volkare)
             .expect("Volkare must remain in client combat state");
         assert!(!client_volkare.is_blocked);
         assert!(
-            client_volkare.is_attack_cancelled,
-            "Client projection must expose is_attack_cancelled=true for cancelled Volkare attack"
+            client_combat.is_combat_won,
+            "Client combat projection must report is_combat_won=true once all non-Volkare enemies are defeated and Volkare's attack is cancelled"
         );
     }
 
@@ -2105,6 +2111,14 @@ fn volkare_combat_search_does_not_skip_unblocked_volkare_in_block_phase() {
     blockable.combat.as_mut().unwrap().phase = CombatPhase::Block;
     blockable.players[0].combat_accumulator.block = 3;
     blockable.players[0].combat_accumulator.block_elements.ice = 3;
+    assert!(
+        !to_client_state(&blockable, &blockable.players[0].id)
+            .combat
+            .as_ref()
+            .unwrap()
+            .is_combat_won,
+        "Block phase must report is_combat_won=false while Volkare's attack is unblocked"
+    );
 
     let block_result = search_combat(
         &blockable,
@@ -2124,6 +2138,17 @@ fn volkare_combat_search_does_not_skip_unblocked_volkare_in_block_phase() {
         block_result.actions
     );
     assert_eq!(block_result.wounds_taken, 0);
+    let mut after_block = blockable.clone();
+    let mut bu = UndoStack::new();
+    apply(&mut after_block, &mut bu, expected_block);
+    assert!(
+        to_client_state(&after_block, &after_block.players[0].id)
+            .combat
+            .as_ref()
+            .unwrap()
+            .is_combat_won,
+        "Block phase must report is_combat_won=true once Volkare's attack is blocked"
+    );
 
     // Case 2: Same state with 0 block -> search must advance out of Block so auto-assigned
     // Assassination+Brutal damage (3*2=6 vs Arythea armor 2 -> 3 wounds) is charged, not 0.
@@ -2668,6 +2693,10 @@ fn volkare_curse_respects_wall_fortification_and_preserves_absorbed_damage() {
             .insert(0, 2);
     }
     let client_state = to_client_state(&absorb_state, &absorb_state.players[0].id);
+    assert!(
+        !client_state.combat.as_ref().unwrap().is_combat_won,
+        "AssignDamage must report is_combat_won=false while Volkare's damage awaits assignment"
+    );
     let client_volkare = client_state
         .combat
         .as_ref()
@@ -2693,6 +2722,14 @@ fn volkare_curse_respects_wall_fortification_and_preserves_absorbed_damage() {
             enemy_index: 1,
             attack_index: 0,
         },
+    );
+    assert!(
+        to_client_state(&absorb_state, &absorb_state.players[0].id)
+            .combat
+            .as_ref()
+            .unwrap()
+            .is_combat_won,
+        "AssignDamage must report is_combat_won=true once Volkare's damage has been assigned"
     );
     assert_eq!(
         absorb_state

@@ -243,7 +243,6 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             isBlocked: false,
             isDefeated: false,
             isVolkare: false,
-            isAttackCancelled: false,
           },
         ],
         woundsThisCombat: 1,
@@ -252,6 +251,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         declaredAttackTargets: null,
         declaredAttackType: null,
         declaredAttackArmorNeeded: null,
+        isCombatWon: false,
       },
     });
 

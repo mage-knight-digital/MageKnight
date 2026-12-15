@@ -596,6 +596,22 @@ impl CombatEnemy {
             CombatEnemyOrigin::SummonedReturned | CombatEnemyOrigin::VolkarePersonal { .. } => None,
         }
     }
+
+    /// Whether `attack_index` has been prevented (blocked or cancelled).
+    pub fn attack_is_prevented(&self, index: usize) -> bool {
+        self.attacks_blocked.get(index).copied().unwrap_or(false)
+            || self.attacks_cancelled.get(index).copied().unwrap_or(false)
+    }
+
+    /// Whether `attack_index` still needs damage assigned (not blocked, cancelled, or assigned).
+    pub fn attack_awaits_assignment(&self, attack_index: usize) -> bool {
+        !self.attack_is_prevented(attack_index)
+            && !self
+                .attacks_damage_assigned
+                .get(attack_index)
+                .copied()
+                .unwrap_or(true)
+    }
 }
 
 /// Full combat state.
@@ -738,6 +754,31 @@ impl CombatState {
         self.is_volkare_combat()
             && self.all_volkare_troops_defeated()
             && self.enemies.iter().all(|e| e.is_volkare() || e.is_defeated)
+    }
+
+    /// Returns true once no non-Volkare enemy remains undefeated AND, in Volkare
+    /// combat, General Volkare's personal attack has no remaining work in the
+    /// current phase (`RangedSiege` wipeout, `Attack`, blocked/cancelled in `Block`,
+    /// or blocked/cancelled/assigned in `AssignDamage`).
+    pub fn is_won(&self) -> bool {
+        if !self.enemies.iter().any(|e| !e.is_volkare())
+            || !self.enemies.iter().all(|e| e.is_volkare() || e.is_defeated)
+        {
+            return false;
+        }
+        if !self.is_volkare_combat() {
+            return true;
+        }
+        match self.phase {
+            CombatPhase::RangedSiege => self.volkare_wipeout_ends_combat(),
+            CombatPhase::Attack => true,
+            CombatPhase::Block => self.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
+                (0..e.attacks_blocked.len()).all(|i| e.attack_is_prevented(i))
+            }),
+            CombatPhase::AssignDamage => self.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
+                (0..e.attacks_damage_assigned.len()).all(|i| !e.attack_awaits_assignment(i))
+            }),
+        }
     }
 
     /// Wounds taken to hand by `player_id` during this combat.

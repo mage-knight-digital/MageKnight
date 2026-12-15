@@ -362,6 +362,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
                 declaredAttackTargets: null,
                 declaredAttackType: null,
                 declaredAttackArmorNeeded: null,
+                isCombatWon: false,
               },
               players: [
                 createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
@@ -1015,6 +1016,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       declaredAttackTargets: null,
       declaredAttackType: null,
       declaredAttackArmorNeeded: null,
+      isCombatWon: false,
     };
     const combatState = { ...sharedState, viewerPlayerId: TEST_PLAYER_1, combat: activeCombat };
     expect(

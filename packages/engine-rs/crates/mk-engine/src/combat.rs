@@ -195,6 +195,14 @@ fn build_entry_enemies(
     Ok(enemies)
 }
 
+/// Finalize combat entry: clear unspent healing (rulebook), discard any previous
+/// `completed_combat` snapshot, and install the active `CombatState`.
+fn install_combat_state(state: &mut GameState, player_idx: usize, combat: CombatState) {
+    state.players[player_idx].healing_points = 0;
+    state.completed_combat = None;
+    state.combat = Some(Box::new(combat));
+}
+
 /// Enter combat with explicit per-enemy provenance entries.
 ///
 /// Steps:
@@ -220,44 +228,19 @@ pub fn execute_enter_combat_entries(
     let combat = CombatState {
         phase: CombatPhase::RangedSiege,
         enemies,
-        wounds_this_combat: 0,
-        wounds_added_to_hand_this_combat: false,
-        fame_gained: 0,
         is_at_fortified_site: is_fortified,
-        is_wall_fortified: false,
         units_allowed: options.units_allowed,
         night_mana_rules: options.night_mana_rules,
         assault_origin: options.assault_origin,
         combat_hex_coord,
-        all_damage_blocked_this_phase: false,
         discard_enemies_on_failure: options.discard_enemies_on_failure,
         combat_context: options.combat_context,
-        per_enemy_attack: BTreeMap::new(),
-        cumbersome_reductions: BTreeMap::new(),
-        cumbersome_attack_reductions: BTreeMap::new(),
-        attack_damage_absorbed: BTreeMap::new(),
-        used_defend: BTreeMap::new(),
-        defend_bonuses: BTreeMap::new(),
-        vampiric_armor_bonus: BTreeMap::new(),
-        paid_thugs_damage_influence: BTreeMap::new(),
-        paid_thugs_damage_influence_by_player: BTreeMap::new(),
-        damage_redirects: BTreeMap::new(),
         enemy_assignments: options.enemy_assignments,
-        paid_heroes_assault_influence: false,
-        declared_attack_targets: None,
-        declared_attack_type: None,
-        has_paralyze_damage_to_hero: false,
-        wounds_to_hand_by_player: BTreeMap::new(),
-        ranged_siege_defeats: 0,
         city_color: options.city_color,
-        defeat_order: Vec::new(),
+        ..CombatState::default()
     };
 
-    // Clear healing points (rulebook: unspent healing disappears when entering combat)
-    state.players[player_idx].healing_points = 0;
-    state.completed_combat = None;
-
-    state.combat = Some(Box::new(combat));
+    install_combat_state(state, player_idx, combat);
 
     Ok(())
 }
@@ -442,10 +425,7 @@ pub fn execute_enter_volkare_combat(
         ..CombatState::default()
     };
 
-    // Clear healing points (rulebook: unspent healing disappears when entering combat)
-    state.players[player_idx].healing_points = 0;
-    state.completed_combat = None;
-    state.combat = Some(Box::new(combat));
+    install_combat_state(state, player_idx, combat);
 
     Ok(die_color)
 }

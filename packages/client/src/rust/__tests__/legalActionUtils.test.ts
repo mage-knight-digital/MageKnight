@@ -607,6 +607,7 @@ describe("cooperative assault legal action extractors", () => {
       declaredAttackTargets: null,
       declaredAttackType: null,
       declaredAttackArmorNeeded: null,
+      isCombatWon: false,
     };
     expect(
       isCooperativeAssaultResponder({ ...state, combat: activeCombat }, "player_1", [accept, decline]),

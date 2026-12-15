@@ -655,6 +655,7 @@ fn to_client_combat(
         declared_attack_armor_needed,
         pending_damage_enemy_id,
         eligible_attack_targets,
+        is_combat_won: combat.is_won(),
     }
 }
 
@@ -767,8 +768,6 @@ fn hydrate_combat_enemy(
         is_blocked: enemy.is_blocked,
         is_defeated: enemy.is_defeated,
         is_volkare: enemy.is_volkare(),
-        is_attack_cancelled: !enemy.attacks_cancelled.is_empty()
-            && enemy.attacks_cancelled.iter().all(|&cancelled| cancelled),
     }
 }
 

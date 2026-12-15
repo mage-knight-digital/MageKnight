@@ -1957,18 +1957,12 @@ pub(crate) fn can_attack_player(
 }
 
 pub(crate) fn attack_is_prevented(enemy: &CombatEnemy, index: usize) -> bool {
-    enemy.attacks_blocked.get(index).copied().unwrap_or(false)
-        || enemy.attacks_cancelled.get(index).copied().unwrap_or(false)
+    enemy.attack_is_prevented(index)
 }
 
 /// Whether `attack_index` still needs damage assigned (not blocked, cancelled, or fully assigned).
 pub(crate) fn attack_awaits_assignment(enemy: &CombatEnemy, attack_index: usize) -> bool {
-    !attack_is_prevented(enemy, attack_index)
-        && !enemy
-            .attacks_damage_assigned
-            .get(attack_index)
-            .copied()
-            .unwrap_or(true)
+    enemy.attack_awaits_assignment(attack_index)
 }
 
 /// Unassigned damage left on `attack_index` for `player_id`.

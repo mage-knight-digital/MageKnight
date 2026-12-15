@@ -1302,34 +1302,19 @@ fn is_combat_terminal(state: &GameState, num_actions: usize) -> bool {
         return true;
     }
     state.combat.as_ref().is_some_and(|c| {
-        if !c.enemies.iter().all(|e| e.is_volkare() || e.is_defeated) {
-            return false;
-        }
-        if !c.is_volkare_combat() {
+        if c.enemies.is_empty() {
             return true;
         }
+        if !c.is_won() {
+            return false;
+        }
         match c.phase {
-            CombatPhase::RangedSiege => {
-                let has_bow_phase_fame = state.active_modifiers.iter().any(|m| {
-                    matches!(
-                        m.effect,
-                        mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. }
-                    )
-                });
-                c.volkare_wipeout_ends_combat() && !has_bow_phase_fame
-            }
-            CombatPhase::Attack => true,
-            CombatPhase::Block => c.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
-                (0..e.attacks_blocked.len())
-                    .all(|i| crate::combat_resolution::attack_is_prevented(e, i))
-            }),
-            CombatPhase::AssignDamage => {
-                !c.has_paralyze_damage_to_hero
-                    && c.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
-                        (0..e.attacks_damage_assigned.len())
-                            .all(|i| !crate::combat_resolution::attack_awaits_assignment(e, i))
-                    })
-            }
+            CombatPhase::RangedSiege if c.is_volkare_combat() => !state
+                .active_modifiers
+                .iter()
+                .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. })),
+            CombatPhase::AssignDamage if c.is_volkare_combat() => !c.has_paralyze_damage_to_hero,
+            _ => true,
         }
     })
 }
