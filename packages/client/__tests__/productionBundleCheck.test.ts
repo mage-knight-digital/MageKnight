@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
+const clientRoot = join(repoRoot, "packages/client");
+const clientDistDir = join(clientRoot, "dist");
 const bundleCheckScript = join(repoRoot, "scripts/check-client-production-bundle.sh");
 let tempDirs: string[] = [];
 
@@ -241,20 +243,51 @@ describe("production bundle check", () => {
     expect(result.stderr.toString()).toContain("missing local @font-face for: JetBrains Mono");
   });
 
-  it("declares all expected local font faces and keeps index.html free of Google Fonts", async () => {
-    const [indexHtml, fontsCss] = await Promise.all([
-      readFile(join(repoRoot, "packages/client/index.html"), "utf8"),
-      readFile(join(repoRoot, "packages/client/src/styles/fonts.css"), "utf8"),
+  it("builds the real client production bundle with all 8 local font faces, notices, and zero Google Fonts", async () => {
+    const buildEnv: Record<string, string | undefined> = {
+      ...process.env,
+      VITE_ASSETS_BASE_URL: "/assets",
+      VITE_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
+    };
+    delete buildEnv["MK_BUNDLE_ASSETS"];
+
+    const buildResult = Bun.spawnSync(["bun", "run", "./build.ts"], {
+      cwd: clientRoot,
+      env: buildEnv,
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(buildResult.exitCode).toBe(0);
+
+    const checkResult = runBundleCheck(clientDistDir);
+    expect(checkResult.exitCode).toBe(0);
+
+    const [sourceNotices, distNotices, distHtml, distEntries] = await Promise.all([
+      readFile(join(clientRoot, "THIRD_PARTY_NOTICES.txt"), "utf8"),
+      readFile(join(clientDistDir, "THIRD_PARTY_NOTICES.txt"), "utf8"),
+      readFile(join(clientDistDir, "index.html"), "utf8"),
+      readdir(clientDistDir),
     ]);
 
-    expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
+    expect(distNotices).toBe(sourceNotices);
+    expect(distHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
 
-    const faceBlocks = fontsCss.match(/@font-face\s*\{[^}]+\}/g) ?? [];
+    const cssFiles = distEntries.filter((name) => name.endsWith(".css"));
+    expect(cssFiles.length).toBeGreaterThan(0);
+
+    const builtCss = (
+      await Promise.all(cssFiles.map((name) => readFile(join(clientDistDir, name), "utf8")))
+    ).join("\n");
+
+    const faceBlocks = builtCss.match(/@font-face\s*\{[^}]+\}/g) ?? [];
     const declared = faceBlocks.map((block) => ({
-      family: block.match(/font-family:\s*"([^"]+)"/)?.[1],
-      style: block.match(/font-style:\s*([^;]+);/)?.[1]?.trim(),
-      weight: block.match(/font-weight:\s*([^;]+);/)?.[1]?.trim(),
-      display: block.match(/font-display:\s*([^;]+);/)?.[1]?.trim(),
+      family: block
+        .match(/font-family:\s*([^;]+)/)?.[1]
+        ?.trim()
+        .replace(/^["']|["']$/g, ""),
+      style: block.match(/font-style:\s*([^;]+)/)?.[1]?.trim(),
+      weight: block.match(/font-weight:\s*([^;]+)/)?.[1]?.trim(),
+      display: block.match(/font-display:\s*([^;]+)/)?.[1]?.trim(),
     }));
 
     expect(declared).toEqual([

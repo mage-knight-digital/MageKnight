@@ -111,22 +111,8 @@ function artifactServerPlugin(): Plugin {
   };
 }
 
-function thirdPartyNoticesPlugin(): Plugin {
-  return {
-    name: "third-party-notices",
-    async generateBundle() {
-      const source = await readFile(join(__dirname, "THIRD_PARTY_NOTICES.txt"));
-      this.emitFile({
-        type: "asset",
-        fileName: "THIRD_PARTY_NOTICES.txt",
-        source,
-      });
-    },
-  };
-}
-
 export default defineConfig({
-  plugins: [react(), artifactServerPlugin(), thirdPartyNoticesPlugin()],
+  plugins: [react(), artifactServerPlugin()],
   server: {
     port: 3000,
   },
