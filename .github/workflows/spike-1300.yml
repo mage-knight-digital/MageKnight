@@ -33,6 +33,7 @@ jobs:
           path: .spike-assets
           key: spike-assets-${{ hashFiles('spike/manifest.json') }}
       - name: Verify all bytes, downloading only on a cache miss
+        shell: bash
         run: |
           mkdir -p "$OUT"
           if [[ '${{ steps.assets.outputs.cache-hit }}' != true ]]; then

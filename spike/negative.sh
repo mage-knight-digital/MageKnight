@@ -17,7 +17,7 @@ printf X >>"$bad/atlas.json"
 check_failure checksum node spike/assets.mjs verify "$bad"
 grep -Fq 'atlas.json: SHA-256 checksum mismatch' "$OUT/checksum.log"
 
-OMIT_ASSET=$(node -p 'require(process.env.ASSET_ROOT + "/atlas.json").sheets.advanced_actions.file')
+OMIT_ASSET=$(node -p 'require(require("node:path").resolve(process.env.ASSET_ROOT, "atlas.json")).sheets.advanced_actions.file')
 CLIENT_PORT=4174 OMIT_ASSET="$OMIT_ASSET" bun spike/serve.ts &
 fault=$!
 trap 'kill "$fault"' EXIT

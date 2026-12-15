@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
-export async function game(page, name, result, dir, sample, sheets) {
+export async function game(page, name, result, dir, sample, atlas) {
+  const { sheets } = atlas;
   const wedge = name === "wedge";
   const button = name => page.getByRole("button", { name });
   const now = () => page.evaluate(() => Math.round(performance.now()));
@@ -33,6 +34,7 @@ export async function game(page, name, result, dir, sample, sheets) {
     await settled(".tactic-row");
     times.tactics = await now();
     result.tactics = await cards(page, ".tactic-row__card", sheets.tactics, await shot(name + "-tactics"));
+    assert.equal(result.tactics.length, 6);
     await rethink.press("Enter");
     await button(/Keep this hand/i).press("Enter");
   }
@@ -44,7 +46,9 @@ export async function game(page, name, result, dir, sample, sheets) {
     const hand = window.__PIXI_APP__.stage.getChildByLabel("floating-hand", true);
     if (!hand.visible || !hand.isRenderable) throw Error("hand hidden");
     return hand.children.map(card => {
-      const { source, frame } = card.children.find(c => c.texture?.source).texture;
+      const sprite = card.children.find(c => c.texture?.source);
+      if (!card.isRenderable || !sprite.isRenderable) throw Error("hidden hand sprite");
+      const { source, frame } = sprite.texture;
       if (source.resource instanceof HTMLCanvasElement && source.width === 200 && source.height === 300)
         throw Error("200x300 placeholder");
       return [source.width, source.height, frame.x, frame.y];
@@ -52,7 +56,13 @@ export async function game(page, name, result, dir, sample, sheets) {
   });
   for (const [width,height] of result.hand)
     assert.deepEqual([width,height], [sheets.basic_actions.width,sheets.basic_actions.height]);
-  if (wedge) assert.equal(await button(/Pick up March/i).count(), 5);
+  if (wedge) {
+    assert.equal(await button(/Pick up March/i).count(), 5);
+    const { col, row } = atlas.cards.basic_actions.march;
+    const { cardWidth, cardHeight } = sheets.basic_actions;
+    for (const [, , x, y] of result.hand)
+      assert.deepEqual([x, y], [col * cardWidth, row * cardHeight]);
+  }
   await settled(".turn-plate");
   await shot(name + "-hand");
   if (wedge) return;
@@ -62,6 +72,7 @@ export async function game(page, name, result, dir, sample, sheets) {
   await page.getByRole("button", { name: "Advanced actions", pressed: true }).waitFor();
   await settled(".offer-view__row");
   result.aa = await cards(page, ".offer-view__row .piece__face", sheets.advanced_actions, await shot(name + "-aa"));
+  assert.equal(result.aa.length, 3);
   times.aa = await now();
 }
 
@@ -76,7 +87,9 @@ async function cards(page, selector, sheet, png) {
     const ctx = canvas.getContext("2d", {willReadFrequently:true});
     return Array.from(document.querySelectorAll(selector), el => {
       const { x,y,width:w,height:h } = el.getBoundingClientRect();
-      if (!getComputedStyle(el).backgroundImage.includes("/assets/" + sheet.file) ||
+      if (!el.checkVisibility({opacityProperty: true, visibilityProperty: true}) ||
+          !el.contains(document.elementFromPoint(x+w/2, y+h/2)) ||
+          !getComputedStyle(el).backgroundImage.includes("/assets/" + sheet.file) ||
           x < 0 || y < 0 || x+w > image.width+1 || y+h > image.height+1)
         throw Error("Invalid sprite: " + el.outerHTML);
       ctx.drawImage(image,x+w*.1,y+h*.1,w*.8,h*.8,0,0,64,64);

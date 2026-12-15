@@ -12,7 +12,8 @@ mkdirSync(dir, { recursive: true });
 const manifest = readFileSync("spike/manifest.json");
 const { files, manifestSha256 } = JSON.parse(manifest);
 const allowed = new Set(files.map(f => f.path));
-const { sheets } = JSON.parse(readFileSync(process.env.ASSET_ROOT + "/atlas.json"));
+const atlas = JSON.parse(readFileSync(process.env.ASSET_ROOT + "/atlas.json"));
+const { sheets } = atlas;
 const args = ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"];
 if (process.platform === "darwin") args.push("--enable-unsafe-swiftshader", "--use-angle=swiftshader");
 const pw = "spike/node_modules/playwright-core/";
@@ -34,7 +35,7 @@ async function play(browser, name, sample) {
   const result = report.games[name] = { assets: [], errors: [] };
   await observe(page, result, sheets, allowed);
   try {
-    await game(page, name, result, dir, sample, sheets);
+    await game(page, name, result, dir, sample, atlas);
     result.gl = await page.evaluate(gpuFacts);
     if (result.gl.error) throw Error("gl.getError=" + result.gl.error);
     console.log(name, result.ms, result.gl);
@@ -150,7 +151,7 @@ if (process.argv[2]) {
   save();
   writeFileSync(dir + "/trace.json", JSON.stringify([...new Set(Object.values(report.games).flatMap(g => g.assets))].sort()));
   if (report.exception || report.errors.length || Object.values(report.games).some(g => g.errors.length)) {
-    console.error("NO-GO", report.exception, report.errors);
+    console.error("NO-GO", report.exception ?? report.errors, "See report.json for per-game errors");
     process.exitCode = 1;
   }
 }
