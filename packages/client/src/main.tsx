@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { loadAtlas } from "./utils/cardAtlas";
 import { preloadAllSpriteSheets } from "./components/PixiCard/PixiCardCanvas";
+import "./styles/fonts.css";
 import "./styles/index.css";
 import "./styles/animations/tile-reveal.css";
 

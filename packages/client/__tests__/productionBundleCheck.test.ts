@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -12,10 +12,54 @@ afterEach(async () => {
   tempDirs = [];
 });
 
+async function createValidBundleDir(): Promise<string> {
+  const bundleDir = await mkdtemp(join(tmpdir(), "mk-client-bundle-"));
+  tempDirs.push(bundleDir);
+
+  await Promise.all([
+    writeFile(join(bundleDir, "index.html"), "<!doctype html><html><head></head><body></body></html>"),
+    writeFile(join(bundleDir, "chunk.js"), "const api = 'wss://api.mageknightdigital.app/ws';\n"),
+    writeFile(
+      join(bundleDir, "chunk.css"),
+      [
+        "@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        "@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        "@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+      ].join("\n")
+    ),
+    writeFile(join(bundleDir, "THIRD_PARTY_NOTICES.txt"), "SIL OPEN FONT LICENSE Version 1.1\n"),
+  ]);
+
+  return bundleDir;
+}
+
+function runBundleCheck(bundleDir: string) {
+  return Bun.spawnSync(["bash", bundleCheckScript, bundleDir], {
+    cwd: repoRoot,
+    stderr: "pipe",
+    stdout: "pipe",
+  });
+}
+
 describe("production bundle check", () => {
+  it("accepts a clean production bundle with large inlined woff2 payloads and notices", async () => {
+    const bundleDir = await createValidBundleDir();
+    const largePayload = "A".repeat(128 * 1024);
+    await writeFile(
+      join(bundleDir, "chunk.css"),
+      [
+        `@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,${largePayload})format(woff2)}`,
+        `@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,${largePayload})format(woff2)}`,
+        `@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,${largePayload})format(woff2)}`,
+      ].join("\n")
+    );
+    const result = runBundleCheck(bundleDir);
+
+    expect(result.exitCode).toBe(0);
+  });
+
   it("rejects React development-mode references", async () => {
-    const bundleDir = await mkdtemp(join(tmpdir(), "mk-client-bundle-"));
-    tempDirs.push(bundleDir);
+    const bundleDir = await createValidBundleDir();
 
     await writeFile(
       join(bundleDir, "chunk.js"),
@@ -25,13 +69,106 @@ describe("production bundle check", () => {
       ].join("\n")
     );
 
-    const result = Bun.spawnSync(["bash", bundleCheckScript, bundleDir], {
-      cwd: repoRoot,
-      stderr: "pipe",
-      stdout: "pipe",
-    });
+    const result = runBundleCheck(bundleDir);
 
     expect(result.exitCode).toBe(1);
     expect(result.stderr.toString()).toContain("React development-mode references");
+  });
+
+  it("rejects Google Fonts stylesheet and preconnect references in HTML", async () => {
+    const bundleDir = await createValidBundleDir();
+
+    await writeFile(
+      join(bundleDir, "index.html"),
+      '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />'
+    );
+
+    const result = runBundleCheck(bundleDir);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("external font CDN references");
+  });
+
+  it("rejects remote font file URLs in CSS", async () => {
+    const bundleDir = await createValidBundleDir();
+
+    await writeFile(
+      join(bundleDir, "chunk.css"),
+      "@font-face{font-family:Spectral;src:url(https://cdn.example.com/spectral.woff2) format(woff2)}"
+    );
+
+    const result = runBundleCheck(bundleDir);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("external font file URLs");
+  });
+
+  it("rejects external CSS @import statements", async () => {
+    const bundleDir = await createValidBundleDir();
+
+    await writeFile(
+      join(bundleDir, "chunk.css"),
+      '@import url("https://cdn.example.com/fonts.css");\n'
+    );
+
+    const result = runBundleCheck(bundleDir);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("external CSS @import references");
+  });
+
+  it("rejects bundles missing local font payloads or notices", async () => {
+    const bundleDir = await createValidBundleDir();
+    await rm(join(bundleDir, "THIRD_PARTY_NOTICES.txt"));
+
+    const result = runBundleCheck(bundleDir);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("THIRD_PARTY_NOTICES.txt");
+  });
+
+  it("rejects bundles missing a required local @font-face even if font-family is referenced", async () => {
+    const bundleDir = await createValidBundleDir();
+    await writeFile(
+      join(bundleDir, "chunk.css"),
+      [
+        "@font-face{font-family:IM Fell English SC;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        "@font-face{font-family:Spectral;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        'code{font-family:"JetBrains Mono",monospace}',
+      ].join("\n")
+    );
+
+    const result = runBundleCheck(bundleDir);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("missing local @font-face for: JetBrains Mono");
+  });
+
+  it("declares all expected local font faces and keeps index.html free of Google Fonts", async () => {
+    const [indexHtml, fontsCss] = await Promise.all([
+      readFile(join(repoRoot, "packages/client/index.html"), "utf8"),
+      readFile(join(repoRoot, "packages/client/src/styles/fonts.css"), "utf8"),
+    ]);
+
+    expect(indexHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
+
+    const faceBlocks = fontsCss.match(/@font-face\s*\{[^}]+\}/g) ?? [];
+    const declared = faceBlocks.map((block) => ({
+      family: block.match(/font-family:\s*"([^"]+)"/)?.[1],
+      style: block.match(/font-style:\s*([^;]+);/)?.[1]?.trim(),
+      weight: block.match(/font-weight:\s*([^;]+);/)?.[1]?.trim(),
+      display: block.match(/font-display:\s*([^;]+);/)?.[1]?.trim(),
+    }));
+
+    expect(declared).toEqual([
+      { family: "IM Fell English SC", style: "normal", weight: "400", display: "swap" },
+      { family: "JetBrains Mono", style: "normal", weight: "400", display: "swap" },
+      { family: "JetBrains Mono", style: "normal", weight: "700", display: "swap" },
+      { family: "Spectral", style: "normal", weight: "400", display: "swap" },
+      { family: "Spectral", style: "italic", weight: "400", display: "swap" },
+      { family: "Spectral", style: "normal", weight: "600", display: "swap" },
+      { family: "Spectral", style: "normal", weight: "700", display: "swap" },
+      { family: "Spectral", style: "normal", weight: "800", display: "swap" },
+    ]);
   });
 });
