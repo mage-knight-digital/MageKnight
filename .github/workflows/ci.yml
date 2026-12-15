@@ -53,7 +53,7 @@ jobs:
 
       - name: check production client server URLs
         env:
-          VITE_RUST_SERVER_URL: wss://api.mageknightdigital.app/ws
+          MK_RUST_SERVER_URL: wss://api.mageknightdigital.app/ws
         run: |
           bun run --filter @mage-knight/client build
           bash scripts/check-client-production-bundle.sh

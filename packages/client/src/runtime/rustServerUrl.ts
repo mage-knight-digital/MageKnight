@@ -1,6 +1,6 @@
 type RuntimeImportMeta = ImportMeta & {
   env?: {
-    VITE_RUST_SERVER_URL?: string;
+    MK_RUST_SERVER_URL?: string;
   };
 };
 
@@ -61,7 +61,7 @@ export function getRuntimeRustServerUrl(searchParams: URLSearchParams, location:
   const queryOverride = searchParams.get("serverUrl");
   if (queryOverride) return queryOverride;
 
-  const envOverride = (import.meta as RuntimeImportMeta).env?.VITE_RUST_SERVER_URL?.trim();
+  const envOverride = (import.meta as RuntimeImportMeta).env?.MK_RUST_SERVER_URL?.trim();
   if (envOverride) return envOverride;
 
   return getDefaultRustServerUrl(location);

@@ -67,4 +67,21 @@ describe("assetUrl", () => {
       `https://cdn.example.com/assets/sites/ruins/${TEST_RUINS_TOKEN_ALTAR_BLUE}.png`
     );
   });
+
+  it("reads MK_ASSETS_BASE_URL from import.meta.env when no session override is set", () => {
+    const previous = process.env["MK_ASSETS_BASE_URL"];
+    try {
+      process.env["MK_ASSETS_BASE_URL"] = "https://cdn.example.com/mageknight/v3/assets/";
+      expect(getAssetsBaseUrl()).toBe("https://cdn.example.com/mageknight/v3/assets");
+      expect(assetUrl("icons/attack.png")).toBe(
+        "https://cdn.example.com/mageknight/v3/assets/icons/attack.png"
+      );
+    } finally {
+      if (previous === undefined) {
+        delete process.env["MK_ASSETS_BASE_URL"];
+      } else {
+        process.env["MK_ASSETS_BASE_URL"] = previous;
+      }
+    }
+  });
 });

@@ -34,6 +34,22 @@ describe("getRuntimeRustServerUrl", () => {
       )
     ).toBe("ws://example.test/ws");
   });
+
+  it("reads MK_RUST_SERVER_URL from import.meta.env when no query override is present", () => {
+    const previous = process.env["MK_RUST_SERVER_URL"];
+    try {
+      process.env["MK_RUST_SERVER_URL"] = "wss://env-override.example.test/ws";
+      expect(
+        getRuntimeRustServerUrl(new URLSearchParams(), locationFor("http://localhost:3000"))
+      ).toBe("wss://env-override.example.test/ws");
+    } finally {
+      if (previous === undefined) {
+        delete process.env["MK_RUST_SERVER_URL"];
+      } else {
+        process.env["MK_RUST_SERVER_URL"] = previous;
+      }
+    }
+  });
 });
 
 describe("getRustServerHttpUrl", () => {

@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Fast production build using Bun's native bundler
- * Alternative to Vite's Rollup-based build
+ * Production client build using Bun's native bundler.
  */
 
 import { rm, mkdir, cp, readdir } from "node:fs/promises";
@@ -12,8 +11,8 @@ const DIST = join(ROOT, "dist");
 const PUBLIC = join(ROOT, "public");
 const mkBundleAssets = process.env["MK_BUNDLE_ASSETS"];
 const BUNDLE_ASSETS = mkBundleAssets === "1" || mkBundleAssets === "true";
-const ASSETS_BASE_URL = process.env["VITE_ASSETS_BASE_URL"];
-const RUST_SERVER_URL = process.env["VITE_RUST_SERVER_URL"];
+const ASSETS_BASE_URL = process.env["MK_ASSETS_BASE_URL"];
+const RUST_SERVER_URL = process.env["MK_RUST_SERVER_URL"];
 
 async function clean() {
   await rm(DIST, { recursive: true, force: true });
@@ -54,8 +53,8 @@ async function build() {
       "import.meta.env": JSON.stringify({
         DEV: false,
         PROD: true,
-        VITE_ASSETS_BASE_URL: ASSETS_BASE_URL,
-        VITE_RUST_SERVER_URL: RUST_SERVER_URL,
+        MK_ASSETS_BASE_URL: ASSETS_BASE_URL,
+        MK_RUST_SERVER_URL: RUST_SERVER_URL,
       }),
     },
     // External packages that should not be bundled

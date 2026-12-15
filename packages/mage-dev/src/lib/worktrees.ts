@@ -313,7 +313,7 @@ export function killDevServer(name: string): boolean {
     const pid = parseInt(readFileSync(pidFile, "utf-8").trim(), 10);
 
     // Kill the entire process group (negative PID kills all children)
-    // This ensures Bun and its child processes (including Vite HMR) are terminated
+    // This ensures Bun and its child processes (including the HMR dev server) are terminated
     try {
       process.kill(-pid, "SIGTERM");
     } catch {
