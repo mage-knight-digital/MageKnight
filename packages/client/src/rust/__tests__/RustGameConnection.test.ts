@@ -86,9 +86,11 @@ import {
   WS_CLOSE_POLICY_VIOLATION,
 } from "../onlineRoomApi";
 import {
+  createCityHexState,
   createMinimalState,
   TEST_CARD_CRYSTAL_MASTERY,
   TEST_CARD_REFRESHING_WALK,
+  TEST_RUINS_TOKEN_ALTAR_BLUE,
 } from "../../../__tests__/helpers/clientStateFixtures";
 import {
   MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
@@ -800,6 +802,68 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     }
     expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(4);
     expect(conn.options.onError).toHaveBeenCalledTimes(10 + malformedOffersCases.length);
+
+    // 10. decodeServerMessage accepts valid map.hexes[*].ruinsToken and rejects missing/malformed ruinsToken.
+    const sampleHex = createCityHexState({ coord: { q: 0, r: 0 } });
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...validState,
+          map: {
+            ...validState.map,
+            hexes: {
+              "0,0": { ...sampleHex, ruinsToken: null },
+              "1,0": {
+                ...sampleHex,
+                coord: { q: 1, r: 0 },
+                ruinsToken: { isRevealed: false, tokenId: null },
+              },
+              "0,1": {
+                ...sampleHex,
+                coord: { q: 0, r: 1 },
+                ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE },
+              },
+            },
+          },
+        },
+        legal_actions: [],
+        epoch: 11,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(5);
+    expect(conn.options.onGameUpdate.mock.calls[4]?.[0].map.hexes["0,1"]?.ruinsToken).toEqual({
+      isRevealed: true,
+      tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE,
+    });
+
+    const { ruinsToken: _omittedRuins, ...legacyHex } = sampleHex;
+    const malformedRuinsHexCases: unknown[] = [
+      legacyHex,
+      { ...sampleHex, ruinsToken: { isRevealed: false, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE } },
+      { ...sampleHex, ruinsToken: { isRevealed: true, tokenId: null } },
+      { ...sampleHex, ruinsToken: { isRevealed: true, tokenId: "" } },
+      { ...sampleHex, ruinsToken: "altar_blue" },
+    ];
+    for (const badHex of malformedRuinsHexCases) {
+      conn.deliver(
+        JSON.stringify({
+          type: SERVER_MSG_STATE_UPDATE,
+          state: {
+            ...validState,
+            map: { ...validState.map, hexes: { "0,0": badHex } },
+          },
+          legal_actions: [],
+          epoch: 12,
+          events: [],
+        })
+      );
+    }
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(5);
+    expect(conn.options.onError).toHaveBeenCalledTimes(
+      10 + malformedOffersCases.length + malformedRuinsHexCases.length
+    );
   } finally {
     conn.connection.disconnect();
   }
@@ -1664,23 +1728,24 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
   }
 });
 
-test("rejects the protocol used before monastery offers became required", () => {
-  const previousOffersProtocolVersion = 1;
-  const { connection, deliver, options } = openConnection(SESSION_MODE_ONLINE, {
-    autoHello: false,
-  });
+test("rejects the protocol used before ruinsToken became required", () => {
+  for (const previousProtocolVersion of [1, 2]) {
+    const { connection, deliver, options } = openConnection(SESSION_MODE_ONLINE, {
+      autoHello: false,
+    });
 
-  try {
-    deliver(JSON.stringify({
-      type: SERVER_MSG_HELLO,
-      protocolVersion: previousOffersProtocolVersion,
-    }));
-    expect(options.onStatusChange).toHaveBeenLastCalledWith("error");
-    expect(options.onError).toHaveBeenCalledWith(
-      PROTOCOL_MISMATCH_MESSAGE,
-      ERR_PROTOCOL_MISMATCH
-    );
-  } finally {
-    connection.disconnect();
+    try {
+      deliver(JSON.stringify({
+        type: SERVER_MSG_HELLO,
+        protocolVersion: previousProtocolVersion,
+      }));
+      expect(options.onStatusChange).toHaveBeenLastCalledWith("error");
+      expect(options.onError).toHaveBeenCalledWith(
+        PROTOCOL_MISMATCH_MESSAGE,
+        ERR_PROTOCOL_MISMATCH
+      );
+    } finally {
+      connection.disconnect();
+    }
   }
 });

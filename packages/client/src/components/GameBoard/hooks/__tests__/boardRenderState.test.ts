@@ -42,6 +42,7 @@ function createBaseMap(): ClientMapState {
         site: null,
         rampagingEnemies: [],
         enemies: [],
+        ruinsToken: null,
         shieldTokens: [],
       },
       "1,0": {
@@ -51,6 +52,7 @@ function createBaseMap(): ClientMapState {
         site: null,
         rampagingEnemies: [],
         enemies: [{ color: "green", isRevealed: false, tokenId: null }],
+        ruinsToken: null,
         shieldTokens: [],
       },
       "0,1": {
@@ -60,6 +62,7 @@ function createBaseMap(): ClientMapState {
         site: null,
         rampagingEnemies: [],
         enemies: [],
+        ruinsToken: null,
         shieldTokens: [],
       },
     },

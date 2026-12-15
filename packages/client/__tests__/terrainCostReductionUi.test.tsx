@@ -96,6 +96,7 @@ function makeHexState(coord: HexCoord, terrain: Terrain): ClientHexState {
     site: null,
     rampagingEnemies: [],
     enemies: [],
+    ruinsToken: null,
     shieldTokens: [],
   };
 }

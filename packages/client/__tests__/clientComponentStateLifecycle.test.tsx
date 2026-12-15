@@ -157,6 +157,7 @@ describe("tooltip animation stagger indices", () => {
       },
       enemies: [],
       rampagingEnemies: [],
+      ruinsToken: null,
       shieldTokens: [],
     };
     const html = renderToStaticMarkup(
@@ -329,6 +330,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
       },
       enemies: [],
       rampagingEnemies: [],
+      ruinsToken: null,
       shieldTokens: [],
     };
     const siteLegalActions: LegalAction[] = ["BeginInteraction"];
@@ -441,6 +443,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
       },
       enemies: [],
       rampagingEnemies: [],
+      ruinsToken: null,
       shieldTokens: [],
     };
     const state = createMinimalState({

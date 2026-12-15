@@ -47,6 +47,21 @@ export function isClientOffers(value: unknown): boolean {
   );
 }
 
+function isClientRuinsToken(value: unknown): boolean {
+  if (value === null) return true;
+  if (!isRecord(value) || typeof value["isRevealed"] !== "boolean") return false;
+  return value["isRevealed"] ? isId(value["tokenId"]) : value["tokenId"] === null;
+}
+
+export function isClientMap(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value["hexes"]) || !Array.isArray(value["tiles"])) {
+    return false;
+  }
+  return Object.values(value["hexes"]).every(
+    (hex) => isRecord(hex) && isClientRuinsToken(hex["ruinsToken"])
+  );
+}
+
 function isCounter(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -147,7 +162,7 @@ function isSnapshot(value: unknown): boolean {
     Array.isArray(turnOrder) && turnOrder.every(isId) &&
     Array.isArray(players) &&
     players.every((player: unknown) => isRecord(player) && isId(player["id"])) &&
-    isRecord(map) && isRecord(map["hexes"]) && Array.isArray(map["tiles"]) &&
+    isClientMap(map) &&
     isRecord(source) && Array.isArray(source["dice"]) &&
     isClientOffers(offers) &&
     isRecord(deckCounts) &&

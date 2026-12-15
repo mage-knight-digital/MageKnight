@@ -536,6 +536,7 @@ describe("useGameBoardRenderer shield layer behavior", () => {
             isRevealed: true,
           },
         ],
+        ruinsToken: null,
         shieldTokens: [],
       };
       const frame2Map: ClientMapState = {
