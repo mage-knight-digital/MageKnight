@@ -1768,6 +1768,19 @@ impl EffectiveEnemyAttack {
     }
 }
 
+fn recorded_absorbed_damage(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    attack_index: usize,
+) -> u32 {
+    combat
+        .attack_damage_absorbed
+        .get(enemy.instance_id.as_str())
+        .and_then(|attacks| attacks.get(&attack_index))
+        .copied()
+        .unwrap_or(0)
+}
+
 pub(crate) fn effective_enemy_attack(
     combat: &CombatState,
     enemy: &CombatEnemy,
@@ -1784,7 +1797,7 @@ pub(crate) fn effective_enemy_attack(
         return EffectiveEnemyAttack {
             damage,
             reduced_to_zero: false,
-            absorbed_damage: 0,
+            absorbed_damage: recorded_absorbed_damage(combat, enemy, attack_index),
             element,
             is_swift,
             is_poison: has_ability(def, EnemyAbilityType::Poison),
@@ -1851,12 +1864,7 @@ pub(crate) fn effective_enemy_attack(
             reduction.saturating_add(legacy_total.saturating_sub(earlier_damage).min(base_damage));
     }
     let damage = modified_damage.saturating_sub(reduction);
-    let absorbed_damage = combat
-        .attack_damage_absorbed
-        .get(id)
-        .and_then(|attacks| attacks.get(&attack_index))
-        .copied()
-        .unwrap_or(0);
+    let absorbed_damage = recorded_absorbed_damage(combat, enemy, attack_index);
     EffectiveEnemyAttack {
         damage,
         reduced_to_zero: damage == 0 && modified_damage.max(base_damage) > 0,

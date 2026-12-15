@@ -1309,7 +1309,15 @@ fn is_combat_terminal(state: &GameState, num_actions: usize) -> bool {
             return true;
         }
         match c.phase {
-            CombatPhase::RangedSiege => c.all_volkare_troops_defeated(),
+            CombatPhase::RangedSiege => {
+                let has_bow_phase_fame = state.active_modifiers.iter().any(|m| {
+                    matches!(
+                        m.effect,
+                        mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. }
+                    )
+                });
+                c.all_volkare_troops_defeated() && !has_bow_phase_fame
+            }
             CombatPhase::Attack => true,
             CombatPhase::Block => c.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
                 (0..e.attacks_blocked.len())

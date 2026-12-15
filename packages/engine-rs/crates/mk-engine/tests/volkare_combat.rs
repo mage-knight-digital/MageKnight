@@ -2174,6 +2174,25 @@ fn volkare_ranged_wipeout_bow_fame_tracking_is_not_double_counted() {
     state.players[0].combat_accumulator.attack.ranged = 3;
     state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
 
+    // combat_search must also advance through EndCombatPhase so BowPhaseFameTracking is scored.
+    let search_result = search_combat(
+        &state,
+        &CombatSearchConfig {
+            node_limit: 500,
+            seed_rollouts: 2,
+            ..CombatSearchConfig::default()
+        },
+    );
+    assert_eq!(
+        search_result.fame_gained, 3,
+        "combat_search must execute EndCombatPhase to score BowPhaseFameTracking (+1) on Volkare ranged wipeout"
+    );
+    assert!(
+        search_result.actions.contains(&LegalAction::EndCombatPhase),
+        "combat_search must include EndCombatPhase when BowPhaseFameTracking is active: {:?}",
+        search_result.actions
+    );
+
     let mut undo = UndoStack::new();
     declare_and_resolve_single(&mut state, &mut undo, 0);
     let epoch = state.action_epoch;
@@ -2346,4 +2365,136 @@ fn volkare_combat_entry_defaults_and_troop_validation_are_atomic() {
     assert_eq!(state.volkare.as_ref().unwrap().mana_die, pre_die);
     assert!(!state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens[0].is_revealed);
     assert_eq!(state.players[0].healing_points, 3);
+}
+
+#[test]
+fn volkare_curse_respects_wall_fortification_and_preserves_absorbed_damage() {
+    let volkare_coord = HexCoord::new(1, 0);
+    let use_curse = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_CURSE),
+    };
+
+    // 1. Curse cannot target wall-fortified Volkare troops in RangedSiege.
+    let mut state = setup_volkare_state(
+        69,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true)],
+        volkare_coord,
+    );
+    state.players[0].skills.push(SkillId::from(SKILL_KRANG_CURSE));
+    execute_enter_volkare_combat(
+        &mut state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![token_id(ENEMY_PROWLERS, 1)],
+            pre_rolled_die: Some(ManaColor::Red),
+            is_wall_fortified: true,
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+    let legal_wall = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal_wall.actions.contains(&use_curse),
+        "Curse must not be offered in RangedSiege when all Volkare troops are wall-fortified"
+    );
+    let mut undo = UndoStack::new();
+    let mut wall_attempt = state.clone();
+    let wall_epoch = wall_attempt.action_epoch;
+    assert!(
+        apply_legal_action(&mut wall_attempt, &mut undo, 0, &use_curse, wall_epoch).is_err(),
+        "Direct Curse activation must fail against wall-fortified troops in RangedSiege"
+    );
+
+    // Once IgnoreFortification is active (or after RangedSiege ends), Curse becomes legal again.
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(TEST_MOD_ID),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::IgnoreFortification,
+        },
+        created_at_round: state.round,
+        created_by_player_id: player_id,
+    });
+    let legal_unblocked = enumerate_legal_actions(&state, 0);
+    assert!(
+        legal_unblocked.actions.contains(&use_curse),
+        "Curse must be offered once wall fortification is ignored"
+    );
+    apply(&mut state, &mut undo, use_curse);
+    assert!(
+        state.players[0].pending.has_active(),
+        "Curse should enter mode selection against the unfortified troop"
+    );
+
+    // 2. Recorded attack_damage_absorbed on Volkare's personal attack is respected in client readout and hero damage.
+    let mut absorb_state = setup_volkare_state(
+        70,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true)],
+        volkare_coord,
+    );
+    absorb_state.players[0].armor = 2;
+    absorb_state.players[0].hand.clear();
+    execute_enter_volkare_combat(
+        &mut absorb_state,
+        0,
+        VolkareCombatOptions {
+            troop_token_ids: vec![token_id(ENEMY_PROWLERS, 1)],
+            pre_rolled_die: Some(ManaColor::Red),
+            ..VolkareCombatOptions::default()
+        },
+    )
+    .unwrap();
+    {
+        let combat = absorb_state.combat.as_mut().unwrap();
+        combat.enemies[0].is_defeated = true;
+        combat.phase = CombatPhase::AssignDamage;
+        combat
+            .attack_damage_absorbed
+            .entry(VOLKARE_COMBAT_INSTANCE_ID.to_string())
+            .or_default()
+            .insert(0, 2);
+    }
+    let client_state = to_client_state(&absorb_state, &absorb_state.players[0].id);
+    let client_volkare = client_state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| e.is_volkare)
+        .expect("Volkare must appear in client combat enemies");
+    let dmg = client_volkare
+        .attacks_damage_remaining
+        .first()
+        .expect("Volkare remaining damage readout must be populated in AssignDamage");
+    assert_eq!(dmg.total_damage, 6);
+    assert_eq!(
+        dmg.remaining_damage, 4,
+        "client remaining damage must subtract recorded absorbed_damage on Volkare"
+    );
+
+    apply(
+        &mut absorb_state,
+        &mut undo,
+        LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+    );
+    assert_eq!(
+        absorb_state
+            .players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count(),
+        2,
+        "4 remaining damage vs armor 2 must deal 2 wounds (not 3 from unreduced 6)"
+    );
 }

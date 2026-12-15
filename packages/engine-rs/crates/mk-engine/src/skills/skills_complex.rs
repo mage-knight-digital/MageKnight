@@ -1227,6 +1227,33 @@ pub(crate) fn execute_polarization(
 // Curse skill handler (3-step)
 // =============================================================================
 
+pub(crate) fn curse_eligible_enemies<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    combat: &'a CombatState,
+) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
+    let player_id = &state.players[player_idx].id;
+    let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
+    combat.enemies.iter().filter(move |e| {
+        if e.is_defeated || e.is_volkare() {
+            return false;
+        }
+        if !is_ranged_siege {
+            return true;
+        }
+        crate::combat_resolution::enemy_definition(e).is_some_and(|def| {
+            crate::combat_resolution::enemy_fortification(
+                combat,
+                e,
+                def,
+                &state.active_modifiers,
+                Some(player_id),
+            )
+            .allows(CombatType::Ranged)
+        })
+    })
+}
+
 pub(crate) fn apply_curse(
     state: &mut GameState,
     player_idx: usize,
@@ -1239,16 +1266,7 @@ pub(crate) fn apply_curse(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Curse: not in combat".into()))?;
 
-    let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
-
-    let eligible: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| {
-            !e.is_defeated
-                && !e.is_volkare()
-                && (!is_ranged_siege || !is_enemy_fortified(e.enemy_id.as_str()))
-        })
+    let eligible: Vec<String> = curse_eligible_enemies(state, player_idx, combat)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -1783,13 +1801,6 @@ pub(crate) fn execute_know_your_prey_option(
 // =============================================================================
 // Enemy helpers
 // =============================================================================
-
-pub(crate) fn is_enemy_fortified(enemy_id: &str) -> bool {
-    mk_data::enemies::get_enemy(enemy_id)
-        .map(|d| d.abilities.contains(&EnemyAbilityType::Fortified))
-        .unwrap_or(false)
-}
-
 
 const KNOW_YOUR_PREY_ABILITIES: [EnemyAbilityType; 9] = [
     EnemyAbilityType::Assassination,

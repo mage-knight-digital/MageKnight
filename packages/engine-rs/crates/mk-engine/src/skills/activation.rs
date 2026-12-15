@@ -106,14 +106,9 @@ fn is_custom_skill_precondition_met(
             .any(|(idx, _)| excluded_hand_index != Some(idx)),
         SKILL_ARYTHEA_POLARIZATION => skills_complex::has_polarization_options(state, player_idx),
         SKILL_KRANG_CURSE => state.combat.as_ref().is_some_and(|combat| {
-            let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
-            combat.enemies.iter().any(|e| {
-                !e.is_defeated
-                    && !e.is_volkare()
-                    && (!is_ranged_siege
-                        || !crate::combat_resolution::enemy_definition(e)
-                            .is_some_and(|d| d.abilities.contains(&EnemyAbilityType::Fortified)))
-            })
+            skills_complex::curse_eligible_enemies(state, player_idx, combat)
+                .next()
+                .is_some()
         }),
         SKILL_BRAEVALAR_FORKED_LIGHTNING => state.combat.as_ref().is_some_and(|combat| {
             skills_complex::forked_lightning_eligible_enemies(combat, &[])
