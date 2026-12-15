@@ -83,10 +83,7 @@ impl UndoPolicy {
             LegalAction::EndCombatPhase => {
                 if state.combat.as_ref().is_some_and(|c| {
                     c.phase == CombatPhase::Attack
-                        || (c.phase == CombatPhase::RangedSiege
-                            && c.is_volkare_combat()
-                            && c.all_volkare_troops_defeated()
-                            && c.enemies.iter().all(|e| e.is_volkare() || e.is_defeated))
+                        || (c.phase == CombatPhase::RangedSiege && c.volkare_wipeout_ends_combat())
                 }) {
                     Self::Checkpoint
                 } else {

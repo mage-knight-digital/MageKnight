@@ -171,6 +171,30 @@ impl CombatEnemyEntry {
 // Enter combat
 // =============================================================================
 
+/// Resolve `entries` into indexed `CombatEnemy` values, validating every enemy ID before mutation.
+/// When `force_required_for_conquest` is `Some(flag)`, it overrides each entry's conquest flag.
+fn build_entry_enemies(
+    entries: &[CombatEnemyEntry],
+    index_offset: usize,
+    force_required_for_conquest: Option<bool>,
+) -> Result<Vec<CombatEnemy>, CombatError> {
+    let mut enemies = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let enemy_id_str = enemy_id_from_token(&entry.token_id);
+        let def = get_enemy(&enemy_id_str)
+            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
+        enemies.push(build_combat_enemy(
+            CombatInstanceId::from(format!("enemy_{}", index_offset + i)),
+            EnemyId::from(enemy_id_str),
+            attack_count(def),
+            force_required_for_conquest.unwrap_or(entry.is_required_for_conquest),
+            None,
+            entry.origin.clone(),
+        ));
+    }
+    Ok(enemies)
+}
+
 /// Enter combat with explicit per-enemy provenance entries.
 ///
 /// Steps:
@@ -191,24 +215,7 @@ pub fn execute_enter_combat_entries(
         return Err(CombatError::NoEnemies);
     }
 
-    let mut enemies = Vec::with_capacity(entries.len());
-
-    for (i, entry) in entries.iter().enumerate() {
-        let enemy_id_str = enemy_id_from_token(&entry.token_id);
-        let def = get_enemy(&enemy_id_str)
-            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
-
-        let num_attacks = attack_count(def);
-
-        enemies.push(build_combat_enemy(
-            CombatInstanceId::from(format!("enemy_{}", i)),
-            EnemyId::from(enemy_id_str),
-            num_attacks,
-            entry.is_required_for_conquest,
-            None,
-            entry.origin.clone(),
-        ));
-    }
+    let enemies = build_entry_enemies(entries, 0, None)?;
 
     let combat = CombatState {
         phase: CombatPhase::RangedSiege,
@@ -369,42 +376,32 @@ pub fn execute_enter_volkare_combat(
         *available_troops.entry(&token.token_id).or_insert(0) += 1;
     }
 
-    // Validate all troop and provoked enemy definitions + army membership before mutating state.
-    let mut enemies = Vec::with_capacity(
-        options.troop_token_ids.len() + options.provoked_entries.len() + 1,
-    );
-    for (i, token_id) in options.troop_token_ids.into_iter().enumerate() {
-        let enemy_id_str = enemy_id_from_token(&token_id);
-        let def = get_enemy(&enemy_id_str)
-            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
-        match available_troops.get_mut(&token_id) {
+    // Validate all troop definitions and one-for-one army membership, then provoked definitions,
+    // before mutating state.
+    let troop_entries: Vec<CombatEnemyEntry> = options
+        .troop_token_ids
+        .into_iter()
+        .map(|token_id| CombatEnemyEntry {
+            origin: CombatEnemyOrigin::VolkareTroop {
+                token_id: token_id.clone(),
+            },
+            token_id,
+            is_required_for_conquest: true,
+        })
+        .collect();
+    let mut enemies = Vec::with_capacity(troop_entries.len() + options.provoked_entries.len() + 1);
+    enemies.extend(build_entry_enemies(&troop_entries, 0, None)?);
+    for entry in &troop_entries {
+        match available_troops.get_mut(&entry.token_id) {
             Some(remaining) if *remaining > 0 => *remaining -= 1,
-            _ => return Err(CombatError::InvalidVolkareTroop(token_id)),
+            _ => return Err(CombatError::InvalidVolkareTroop(entry.token_id.clone())),
         }
-        enemies.push(build_combat_enemy(
-            CombatInstanceId::from(format!("enemy_{i}")),
-            EnemyId::from(enemy_id_str),
-            attack_count(def),
-            true,
-            None,
-            CombatEnemyOrigin::VolkareTroop { token_id },
-        ));
     }
-
-    let provoked_offset = enemies.len();
-    for (j, entry) in options.provoked_entries.into_iter().enumerate() {
-        let enemy_id_str = enemy_id_from_token(&entry.token_id);
-        let def = get_enemy(&enemy_id_str)
-            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
-        enemies.push(build_combat_enemy(
-            CombatInstanceId::from(format!("enemy_{}", provoked_offset + j)),
-            EnemyId::from(enemy_id_str),
-            attack_count(def),
-            false,
-            None,
-            entry.origin,
-        ));
-    }
+    enemies.extend(build_entry_enemies(
+        &options.provoked_entries,
+        enemies.len(),
+        Some(false),
+    )?);
 
     // Resolve Volkare's mana die (shared pre-roll or fresh RNG roll).
     let die_color = match options.pre_rolled_die {

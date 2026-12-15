@@ -731,6 +731,15 @@ impl CombatState {
         saw_troop
     }
 
+    /// Returns true when ending `CombatPhase::RangedSiege` immediately concludes
+    /// a Volkare combat: Volkare combat with all `VolkareTroop`s defeated and no
+    /// surviving non-Volkare enemies (such as provoked rampagers).
+    pub fn volkare_wipeout_ends_combat(&self) -> bool {
+        self.is_volkare_combat()
+            && self.all_volkare_troops_defeated()
+            && self.enemies.iter().all(|e| e.is_volkare() || e.is_defeated)
+    }
+
     /// Wounds taken to hand by `player_id` during this combat.
     pub fn wounds_to_hand_for_player(&self, player_id: &PlayerId) -> u32 {
         self.wounds_to_hand_by_player

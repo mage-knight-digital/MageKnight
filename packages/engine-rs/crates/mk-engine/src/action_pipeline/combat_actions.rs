@@ -802,22 +802,18 @@ pub(super) fn apply_end_combat_phase(
             // RangedSiege, Volkare's personal attack is skipped immediately. When no
             // provoked rampagers survive, end combat right away (irreversible checkpoint);
             // otherwise cancel Volkare's attack and proceed to Block for the rampagers.
-            let volkare_troops_wiped = combat_ref(state, "EndCombatPhase")
-                .is_ok_and(|c| c.is_volkare_combat() && c.all_volkare_troops_defeated());
-            if volkare_troops_wiped {
-                let no_surviving_other_enemies = combat_ref(state, "EndCombatPhase")?
-                    .enemies
-                    .iter()
-                    .all(|e| e.is_volkare() || e.is_defeated);
-                if no_surviving_other_enemies {
-                    undo_stack.set_checkpoint();
-                    combat_end::end_combat(state, player_idx);
-                    return Ok(ApplyResult {
-                        needs_reenumeration: true,
-                        game_ended: false,
-                        events: Vec::new(),
-                    });
-                }
+            if combat_ref(state, "EndCombatPhase")?.volkare_wipeout_ends_combat() {
+                undo_stack.set_checkpoint();
+                combat_end::end_combat(state, player_idx);
+                return Ok(ApplyResult {
+                    needs_reenumeration: true,
+                    game_ended: false,
+                    events: Vec::new(),
+                });
+            }
+            if combat_ref(state, "EndCombatPhase")
+                .is_ok_and(|c| c.is_volkare_combat() && c.all_volkare_troops_defeated())
+            {
                 let combat = combat_mut(state, "EndCombatPhase")?;
                 for enemy in &mut combat.enemies {
                     if enemy.is_volkare() {

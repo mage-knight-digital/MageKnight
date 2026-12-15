@@ -74,12 +74,12 @@ struct CombatEndOutcomes {
 /// Outcome reported by `CombatEnded`, taken from the combat as it finishes.
 fn completed_combat(
     combat: &CombatState,
+    all_troops_in_combat_defeated: bool,
     fame_gained: u32,
     troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
     volkare_army_defeated: bool,
 ) -> CompletedCombat {
     if combat.is_volkare_combat() {
-        let all_troops_in_combat_defeated = combat.all_volkare_troops_defeated();
         CompletedCombat {
             victory: all_troops_in_combat_defeated,
             enemies_defeated: combat
@@ -574,8 +574,12 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
         .is_some_and(VolkareArmyState::is_defeated);
     state.completed_combat = state.combat.as_deref().map(|combat| {
         let total_fame = (i64::from(combat.fame_gained) + end_combat_fame_delta).max(0) as u32;
+        let all_volkare_troops_defeated = summary
+            .as_ref()
+            .is_some_and(|s| s.all_volkare_troops_defeated);
         completed_combat(
             combat,
+            all_volkare_troops_defeated,
             total_fame,
             eliminated_volkare_tokens,
             volkare_army_defeated,

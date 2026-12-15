@@ -1316,7 +1316,7 @@ fn is_combat_terminal(state: &GameState, num_actions: usize) -> bool {
                         mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. }
                     )
                 });
-                c.all_volkare_troops_defeated() && !has_bow_phase_fame
+                c.volkare_wipeout_ends_combat() && !has_bow_phase_fame
             }
             CombatPhase::Attack => true,
             CombatPhase::Block => c.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
