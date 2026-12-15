@@ -50,12 +50,14 @@ def _safe_artifact_path(root: Path, name: str) -> Path | None:
         return None
 
 
-def _safe_unlink(path: Path) -> None:
-    """Remove path if present, logging and continuing on filesystem errors."""
+def _safe_unlink(path: Path) -> bool:
+    """Remove path if present, returning False on filesystem errors."""
     try:
         path.unlink(missing_ok=True)
+        return True
     except OSError:
         logging.warning("Could not remove %s", path)
+        return False
 
 
 def _has_valid_replay_cache(root: Path, json_path: Path) -> bool:
@@ -131,7 +133,8 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
         def _ensure_replay_artifact() -> Path | None:
             cache_artifact = root / VIEWER_CACHE_DIR / artifact_key
             if cache_artifact.is_file() and not is_valid_converted_artifact(cache_artifact):
-                _safe_unlink(cache_artifact)
+                if not _safe_unlink(cache_artifact):
+                    return None
             if not cache_artifact.is_file():
                 if not convert_replay_to_artifact(json_path, cache_artifact):
                     return None
@@ -150,6 +153,8 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
             return json_path
 
         def do_build_states_only():
+            import ijson
+
             effective: Path | None = None
             try:
                 effective = _resolve_effective_json()
@@ -161,8 +166,11 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                     effective, states_path, states_index_path,
                     action_trace_total=total_for_states,
                 )
-            except Exception:
-                logging.exception("Failed to build states ndjson")
+                with build_lock:
+                    if build_status.get(artifact_key) == "error":
+                        build_status[artifact_key] = total_for_states
+            except ijson.JSONError:
+                logging.exception("Failed to parse artifact while building states ndjson")
                 cache_artifact = root / VIEWER_CACHE_DIR / artifact_key
                 used_cache = effective is not None and effective == cache_artifact
                 if used_cache:
@@ -173,6 +181,10 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                     with build_lock:
                         effective_json.pop(artifact_key, None)
                         build_status[artifact_key] = "error"
+            except Exception:
+                logging.exception("Failed to build states ndjson")
+                for partial in (states_path, states_index_path):
+                    _safe_unlink(partial)
 
         with build_lock:
             if ndjson_path.exists() and index_path.exists():
@@ -244,7 +256,12 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                         effective_json.pop(artifact_key, None)
                     build_status[artifact_key] = "error"
 
-        threading.Thread(target=do_build, daemon=True).start()
+        try:
+            threading.Thread(target=do_build, daemon=True).start()
+        except RuntimeError:
+            with build_lock:
+                build_status.pop(artifact_key, None)
+            raise
         return jsonify({"status": "building"})
 
     @app.route("/api/artifacts/<path:name>/status")

@@ -9,11 +9,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from mage_knight_sdk.sim.reporting import OUTCOME_ENDED
+from mage_knight_sdk.sim.reporting import OUTCOME_ENDED, OUTCOME_IN_PROGRESS
 
-OUTCOME_IN_PROGRESS = "in_progress"
-OUTCOME_STUCK = "stuck"
-OUTCOME_ERROR = "error"
 SUCCESSFUL_REPLAY_OUTCOMES = frozenset({OUTCOME_ENDED, OUTCOME_IN_PROGRESS})
 
 _RUN_OBJECT_PREFIX_RE = re.compile(
@@ -39,17 +36,7 @@ def read_artifact_outcome(artifact_path: Path) -> str | None:
             outcome = run_obj.get("outcome")
             return outcome if isinstance(outcome, str) else None
 
-    try:
-        import ijson
-    except ImportError:
-        try:
-            with open(artifact_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            return None
-        run_obj = data.get("run") if isinstance(data, dict) else None
-        outcome = run_obj.get("outcome") if isinstance(run_obj, dict) else None
-        return outcome if isinstance(outcome, str) else None
+    import ijson
 
     try:
         with open(artifact_path, "rb") as f:

@@ -16,11 +16,14 @@ SDK_SRC = REPO_ROOT / "packages/python-sdk/src"
 if str(SDK_SRC) not in sys.path:
     sys.path.insert(0, str(SDK_SRC))
 
-from mage_knight_sdk.sim.reporting import OUTCOME_ENDED, OUTCOME_INVARIANT_FAILURE
-from mage_knight_sdk.viewer.replay_converter import (
+from mage_knight_sdk.sim.reporting import (
+    OUTCOME_ENDED,
     OUTCOME_ERROR,
     OUTCOME_IN_PROGRESS,
+    OUTCOME_INVARIANT_FAILURE,
     OUTCOME_STUCK,
+)
+from mage_knight_sdk.viewer.replay_converter import (
     convert_replay_to_artifact,
     is_valid_converted_artifact,
     read_artifact_outcome,
@@ -358,30 +361,14 @@ class TestViewerReplayConversion(unittest.TestCase):
             root1 = Path(tmp1)
             root2 = Path(tmp2)
 
-            # Direct artifact (not a lightweight replay) with failure outcome still loads
-            direct_path = root1 / "shared_name.json"
-            direct_path.write_text(
-                json.dumps(_sample_artifact(OUTCOME_INVARIANT_FAILURE, game_ended=False, steps=1)),
-                encoding="utf-8",
-            )
-            app1 = create_app(root1)
-            client1 = app1.test_client()
-            self.assertEqual(
-                client1.post("/api/artifacts/shared_name.json/prepare").status_code, 200
-            )
-            self.assertEqual(
-                _poll_status_until_done(client1, "shared_name.json"),
-                {"status": "ready", "total": 1, "hasStates": True},
-            )
-
-            # Separate app with the same filename must not inherit app1's ready state
-            bad_replay = root2 / "shared_name.json"
+            # app1 fails preparing shared_name.json, leaving build_status["shared_name.json"] = "error".
+            bad_replay = root1 / "shared_name.json"
             bad_replay.write_text(
                 json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 999999]}),
                 encoding="utf-8",
             )
             fake_cli = _write_fake_mk_cli(
-                root2,
+                root1,
                 "fake-mk-cli-fail",
                 exit_code=1,
                 artifact=_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1),
@@ -390,15 +377,38 @@ class TestViewerReplayConversion(unittest.TestCase):
                 "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
                 return_value=fake_cli,
             ):
-                app2 = create_app(root2)
-                client2 = app2.test_client()
+                app1 = create_app(root1)
+                client1 = app1.test_client()
                 self.assertEqual(
-                    client2.post("/api/artifacts/shared_name.json/prepare").status_code, 200
+                    client1.post("/api/artifacts/shared_name.json/prepare").status_code, 200
                 )
                 self.assertEqual(
-                    _poll_status_until_done(client2, "shared_name.json"),
+                    _poll_status_until_done(client1, "shared_name.json"),
                     {"status": "error"},
                 )
+
+            # Before app2 ever calls prepare, its /status for the same filename must be "none"
+            # (would leak app1's "error" if build_status were module-level).
+            direct_path = root2 / "shared_name.json"
+            direct_path.write_text(
+                json.dumps(_sample_artifact(OUTCOME_INVARIANT_FAILURE, game_ended=False, steps=1)),
+                encoding="utf-8",
+            )
+            app2 = create_app(root2)
+            client2 = app2.test_client()
+            self.assertEqual(
+                client2.get("/api/artifacts/shared_name.json/status").get_json(),
+                {"status": "none"},
+            )
+
+            # Direct artifact (not a lightweight replay) with failure outcome still loads.
+            self.assertEqual(
+                client2.post("/api/artifacts/shared_name.json/prepare").status_code, 200
+            )
+            self.assertEqual(
+                _poll_status_until_done(client2, "shared_name.json"),
+                {"status": "ready", "total": 1, "hasStates": True},
+            )
 
     def test_rebuild_states_in_fresh_app_resolves_cached_replay_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -645,6 +655,91 @@ class TestViewerReplayConversion(unittest.TestCase):
                     _poll_status_until_done(client, "cleanup_err.json"),
                     {"status": "error"},
                 )
+
+    def test_subdirectory_path_variant_uses_canonical_cache_and_status_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ok_replay = root / "canon.json"
+            ok_replay.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0]}),
+                encoding="utf-8",
+            )
+            bad_replay = root / "bad_canon.json"
+            bad_replay.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 999999]}),
+                encoding="utf-8",
+            )
+            fake_ok = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-ok",
+                exit_code=0,
+                artifact=_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1),
+            )
+            fake_fail = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-fail",
+                exit_code=1,
+                artifact=_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1),
+            )
+
+            app = create_app(root)
+            client = app.test_client()
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_ok,
+            ):
+                self.assertEqual(
+                    client.post("/api/artifacts/sub/canon.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client, "canon.json"),
+                    {"status": "ready", "total": 1, "hasStates": True},
+                )
+                cache_dir = root / VIEWER_CACHE_DIR
+                self.assertEqual([p.name for p in cache_dir.iterdir()], ["canon.json"])
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_fail,
+            ):
+                self.assertEqual(
+                    client.post("/api/artifacts/sub/bad_canon.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client, "bad_canon.json"),
+                    {"status": "error"},
+                )
+                self.assertTrue(bad_replay.is_file())
+
+    def test_invalid_cache_whose_eviction_fails_returns_error_without_indexing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "locked.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 999999]}),
+                encoding="utf-8",
+            )
+            cache_dir = root / VIEWER_CACHE_DIR
+            cache_dir.mkdir(parents=True)
+            locked_cache = cache_dir / "locked.json"
+            locked_cache.write_text(
+                json.dumps(_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1)),
+                encoding="utf-8",
+            )
+
+            app = create_app(root)
+            client = app.test_client()
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError("read-only")):
+                self.assertEqual(
+                    client.post("/api/artifacts/locked.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client, "locked.json"),
+                    {"status": "error"},
+                )
+            self.assertFalse((root / "locked.json.ndjson").exists())
+            self.assertFalse((root / "locked.json.ndjson.idx").exists())
 
 
 if __name__ == "__main__":

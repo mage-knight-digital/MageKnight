@@ -294,15 +294,6 @@ impl ReplayOutcome {
     fn is_failure(self) -> bool {
         matches!(self, Self::Stuck | Self::Error)
     }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Ended => "ended",
-            Self::InProgress => "in_progress",
-            Self::Stuck => "stuck",
-            Self::Error => "error",
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -506,10 +497,11 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
 
     match std::fs::write(&artifact_path, serialized) {
         Ok(()) => {
+            let outcome_json = serde_json::to_string(&outcome).unwrap_or_default();
             println!("  Wrote artifact to {}", artifact_path.display());
             println!(
                 "  Outcome: {}, Frames: {}, Final fame: {}",
-                outcome.as_str(),
+                outcome_json.trim_matches('"'),
                 artifact.run.steps,
                 final_fame
             );
