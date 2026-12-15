@@ -42,6 +42,7 @@ export type { ClientSourceDie } from "./ClientSourceDie";
 export type { ClientStolenDie } from "./ClientStolenDie";
 export type { ClientTilePlacement } from "./ClientTilePlacement";
 export type { ClientTileSlot } from "./ClientTileSlot";
+export type { ClientVolkareArmy } from "./ClientVolkareArmy";
 export type { ClientVolkareState } from "./ClientVolkareState";
 export type { CombatInstanceId } from "./CombatInstanceId";
 export type { CombatPhase } from "./CombatPhase";

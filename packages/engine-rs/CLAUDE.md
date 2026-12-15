@@ -60,7 +60,7 @@ All core game systems are implemented:
 | `enums.rs` | All game enums (ManaColor, Element, Terrain, GamePhase, CombatPhase, Hero, EnemyColor, SiteType, TileId, etc.) |
 | `hex.rs` | HexCoord {q,r}, HexDirection, HexEdge (canonicalized wall/edge pair), `rotate_hex_offset()`, tile placement offsets |
 | `legal_action.rs` | Executable `LegalAction` enum and payload types, including `ManaSourceInfo` |
-| `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`), PlayerFlags bitfield (22 bools → u32) |
+| `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`, `VolkareArmyState`), PlayerFlags bitfield (22 bools → u32) |
 | `pending.rs` | ActivePending (28 variants) + DeferredPending (4 variants) + PendingQueue |
 | `effect.rs` | EffectType enum (100+ discriminants), CardEffect enum, EffectCondition, ScalingFactor |
 | `modifier.rs` | ModifierEffect union (50+ variants), ActiveModifier, ModifierDuration/Scope/Source, RuleOverride (21 variants) |
@@ -81,6 +81,7 @@ All core game systems are implemented:
 | `combat/` | Combat resolution, city bonuses, elemental calculations, enemy abilities |
 | `undo.rs` | `UndoStack` (snapshot-based): `save`, monotonic-epoch `restore_preserving_epoch` / `restore_next_epoch`, `peek_snapshot`, `set_checkpoint`, `clear` |
 | `volkare.rs` | Volkare lifecycle (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`), mana die (`roll_volkare_mana_die`), `execute_volkare_move()`, `execute_volkare_turn()` |
+| `volkare_army.rs` | Volkare army creation (`create_volkare_army`), reinforcement (`add_volkare_army_token`), reveal (`reveal_all_volkare_tokens`, `reveal_volkare_token`), elimination (`eliminate_volkare_tokens`), and client projection (`to_client_volkare_army`) |
 
 ### mk-data Module Guide
 
@@ -96,6 +97,7 @@ All core game systems are implemented:
 | `ruins_tokens.rs` | 15 ruins token definitions (altars + enemy encounters) |
 | `levels.rs` | Fame thresholds, level stats (armor, hand limit, command slots) |
 | `tactics.rs` | Day/night tactic IDs and effects |
+| `volkare_army.rs` | General Volkare Clix Base army counts (`4..=15`) and balanced scaling above `15` |
 
 ## Key Design Decisions
 

@@ -7,7 +7,7 @@
 use mk_types::enums::ManaColor;
 use mk_types::hex::HexCoord;
 use mk_types::ids::PlayerId;
-use mk_types::state::{GameState, VolkareMovementMode, VolkareState};
+use mk_types::state::{GameState, VolkareArmyState, VolkareMovementMode, VolkareState};
 
 /// Volkare's actor ID in `turn_order`.
 pub use mk_types::state::VOLKARE_ACTOR_ID;
@@ -52,6 +52,7 @@ pub fn spawn_volkare(
         selected_tactic: None,
         round_order_token_flipped: false,
         is_defeated: false,
+        army: VolkareArmyState::default(),
     });
     if movement_mode == VolkareMovementMode::Moving {
         let volkare_id = PlayerId::from(VOLKARE_ACTOR_ID);

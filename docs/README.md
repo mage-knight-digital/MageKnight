@@ -31,6 +31,7 @@ docs/
 - `reference/enemy-abilities.md` - Enemy abilities
 - `reference/faction-tokens.md` - Shades of Tezla faction token lifecycle & enemy factions
 - `reference/sites.md` - Sites and interactions
+- `reference/volkare.md` - Lost Legion General Volkare Clix Base army composition & lifecycle
 
 ### Design
 - `design/adding-new-card-effects.md` - How to model card effect systems
