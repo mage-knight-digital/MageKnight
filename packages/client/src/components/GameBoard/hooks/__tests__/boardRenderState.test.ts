@@ -22,7 +22,11 @@ import {
   shouldDeferEnemiesToTileReveal,
   shouldRenderShieldLayer,
 } from "../boardRenderState";
-import { createMinimalPlayer } from "../../../../../__tests__/helpers/clientStateFixtures";
+import {
+  createMinimalPlayer,
+  TEST_RUINS_TOKEN_ALTAR_BLUE,
+  TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN,
+} from "../../../../../__tests__/helpers/clientStateFixtures";
 
 function createBaseMap(): ClientMapState {
   return {
@@ -81,6 +85,7 @@ describe("boardRenderState", () => {
       tiles: "",
       tileSlots: "",
       enemies: "",
+      ruins: "",
       shields: "",
     });
     expect(computeMapRenderSignatures(undefined)).toEqual(emptySig);
@@ -92,12 +97,14 @@ describe("boardRenderState", () => {
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: true,
     });
     expect(planBoardLayerUpdates(emptySig, nextSig)).toEqual({
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: true,
     });
   });
@@ -232,6 +239,7 @@ describe("boardRenderState", () => {
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: false,
+      renderRuins: false,
       renderShields: false,
     });
   });
@@ -275,6 +283,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: false,
     });
 
@@ -301,6 +310,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: false,
     });
 
@@ -324,6 +334,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: false,
     });
   });
@@ -363,6 +374,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: false,
+      renderRuins: false,
       renderShields: true,
     });
 
@@ -395,6 +407,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: false,
+      renderRuins: false,
       renderShields: true,
     });
 
@@ -429,6 +442,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: false,
+      renderRuins: false,
       renderShields: true,
     });
     expect(
@@ -440,6 +454,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: false,
+      renderRuins: false,
       renderShields: true,
     });
 
@@ -516,6 +531,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: false,
     });
     expect(
@@ -572,6 +588,7 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: false,
     });
   });
@@ -621,8 +638,82 @@ describe("boardRenderState", () => {
         renderBoardShape: false,
         renderTiles: true,
         renderEnemies: false,
+        renderRuins: false,
         renderShields: false,
       });
     }
+  });
+
+  it("plans ruins-only updates across placement, reveal, token change, and conquest without redrawing enemies", () => {
+    const emptyMap = createBaseMap();
+    const unrevealedRuinsMap: ClientMapState = {
+      ...emptyMap,
+      hexes: {
+        ...emptyMap.hexes,
+        "0,1": {
+          ...emptyMap.hexes["0,1"]!,
+          ruinsToken: { isRevealed: false, tokenId: null },
+        },
+      },
+    };
+    const revealedRuinsMap: ClientMapState = {
+      ...emptyMap,
+      hexes: {
+        ...emptyMap.hexes,
+        "0,1": {
+          ...emptyMap.hexes["0,1"]!,
+          ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE },
+        },
+      },
+    };
+    const swappedRuinsMap: ClientMapState = {
+      ...emptyMap,
+      hexes: {
+        ...emptyMap.hexes,
+        "0,1": {
+          ...emptyMap.hexes["0,1"]!,
+          ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN },
+        },
+      },
+    };
+
+    const emptySig = computeMapRenderSignatures(emptyMap);
+    const unrevealedSig = computeMapRenderSignatures(unrevealedRuinsMap);
+    const revealedSig = computeMapRenderSignatures(revealedRuinsMap);
+    const swappedSig = computeMapRenderSignatures(swappedRuinsMap);
+
+    for (const [prev, next] of [
+      [emptySig, unrevealedSig],
+      [unrevealedSig, revealedSig],
+      [revealedSig, swappedSig],
+      [revealedSig, emptySig],
+    ] as const) {
+      expect(planBoardLayerUpdates(prev, next)).toEqual({
+        renderBoardShape: false,
+        renderTiles: false,
+        renderEnemies: false,
+        renderRuins: true,
+        renderShields: false,
+      });
+    }
+
+    // Deferred commit during a ruins-only reveal or exploration preserves prev.ruins
+    // so a follow-up pass after flip/interruption still redraws the ruins layer.
+    const ruinsOnlyPlan = planBoardLayerUpdates(unrevealedSig, revealedSig);
+    const deferredRuinsSig = resolvePostRenderMapSignatures(
+      unrevealedSig,
+      revealedSig,
+      ruinsOnlyPlan,
+      true
+    );
+    expect(deferredRuinsSig.ruins).toBe(unrevealedSig.ruins);
+    expect(deferredRuinsSig.enemies).toBe(revealedSig.enemies);
+    expect(planBoardLayerUpdates(deferredRuinsSig, revealedSig)).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderEnemies: false,
+      renderRuins: true,
+      renderShields: false,
+    });
   });
 });

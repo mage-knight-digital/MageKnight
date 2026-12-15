@@ -5,6 +5,7 @@ export interface MapRenderSignatures {
   readonly tiles: string;
   readonly tileSlots: string;
   readonly enemies: string;
+  readonly ruins: string;
   readonly shields: string;
 }
 
@@ -12,6 +13,7 @@ export interface BoardLayerUpdatePlan {
   readonly renderBoardShape: boolean;
   readonly renderTiles: boolean;
   readonly renderEnemies: boolean;
+  readonly renderRuins: boolean;
   readonly renderShields: boolean;
 }
 
@@ -28,6 +30,7 @@ const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   tiles: "",
   tileSlots: "",
   enemies: "",
+  ruins: "",
   shields: "",
 };
 
@@ -74,6 +77,15 @@ export function computeMapRenderSignatures(
     .filter(Boolean)
     .join("|");
 
+  const ruins = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      if (!hex || hex.ruinsToken === null) return "";
+      return `${k}:${hex.ruinsToken.isRevealed ? 1 : 0}:${hex.ruinsToken.tokenId ?? ""}`;
+    })
+    .filter(Boolean)
+    .join("|");
+
   const shields = hexKeys
     .map((k) => {
       const hex = map.hexes[k];
@@ -87,10 +99,11 @@ export function computeMapRenderSignatures(
     .join("|");
 
   return {
-    combined: `${tiles}#${tileSlots}#${enemies}#${shields}`,
+    combined: `${tiles}#${tileSlots}#${enemies}#${ruins}#${shields}`,
     tiles,
     tileSlots,
     enemies,
+    ruins,
     shields,
   };
 }
@@ -107,6 +120,7 @@ export function planBoardLayerUpdates(
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: true,
     };
   }
@@ -114,21 +128,24 @@ export function planBoardLayerUpdates(
   const renderBoardShape = prev.tileSlots !== next.tileSlots;
   const renderTiles = prev.tiles !== next.tiles;
   const renderEnemies = prev.enemies !== next.enemies;
+  // renderEnemies clears layers.enemies (which also hosts ruins tokens), so any enemy redraw must redraw ruins.
+  const renderRuins = renderEnemies || prev.ruins !== next.ruins;
   const renderShields = prev.shields !== next.shields;
 
   return {
     renderBoardShape,
     renderTiles,
     renderEnemies,
+    renderRuins,
     renderShields,
   };
 }
 
 /**
  * Resolve the signatures to commit after a render pass.
- * When enemy rendering was skipped or deferred (flip animation already in
+ * When enemy/ruins rendering was skipped or deferred (flip animation already in
  * flight, or tile-reveal callback still pending), preserve the previous signature
- * so a catch-up or interrupting render pass will still draw enemies.
+ * so a catch-up or interrupting render pass will still draw them.
  */
 export function resolvePostRenderMapSignatures(
   prev: MapRenderSignatures | null,
@@ -136,10 +153,11 @@ export function resolvePostRenderMapSignatures(
   layerPlan: BoardLayerUpdatePlan,
   deferEnemyCommit: boolean
 ): MapRenderSignatures {
-  if (deferEnemyCommit && prev && layerPlan.renderEnemies) {
+  if (deferEnemyCommit && prev && (layerPlan.renderEnemies || layerPlan.renderRuins)) {
     return {
       ...next,
-      enemies: prev.enemies,
+      enemies: layerPlan.renderEnemies ? prev.enemies : next.enemies,
+      ruins: layerPlan.renderRuins ? prev.ruins : next.ruins,
     };
   }
 

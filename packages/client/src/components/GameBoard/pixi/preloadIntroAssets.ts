@@ -15,6 +15,8 @@ import {
   getTileImageUrl,
   getEnemyTokenBackUrl,
   getHeroTokenUrl,
+  getRuinsTokenBackUrl,
+  getRuinsTokenFaceUrl,
   type EnemyTokenColor,
 } from "../../../assets/assetPaths";
 
@@ -47,16 +49,30 @@ export async function preloadIntroAssets(
     }
   }
 
-  // Collect enemy token back URLs (we only need the back colors for unrevealed enemies)
+  // Collect enemy token back URLs and ruins token back/face URLs
   const enemyColors = new Set<EnemyTokenColor>();
+  let hasRuinsTokens = false;
+  const revealedRuinsTokenIds = new Set<string>();
   for (const hex of Object.values(map.hexes)) {
     for (const enemy of hex.enemies) {
       const color = (enemy.color === "gray" ? "grey" : enemy.color) as EnemyTokenColor;
       enemyColors.add(color);
     }
+    if (hex.ruinsToken) {
+      hasRuinsTokens = true;
+      if (hex.ruinsToken.isRevealed && hex.ruinsToken.tokenId) {
+        revealedRuinsTokenIds.add(hex.ruinsToken.tokenId);
+      }
+    }
   }
   for (const color of enemyColors) {
     urlsToPreload.push(getEnemyTokenBackUrl(color));
+  }
+  if (hasRuinsTokens) {
+    urlsToPreload.push(getRuinsTokenBackUrl());
+  }
+  for (const tokenId of revealedRuinsTokenIds) {
+    urlsToPreload.push(getRuinsTokenFaceUrl(tokenId));
   }
 
   // Collect hero token URLs for all players

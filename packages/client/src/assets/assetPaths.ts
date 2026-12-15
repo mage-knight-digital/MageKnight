@@ -94,6 +94,14 @@ export function getEnemyTokenBackUrl(color: EnemyTokenColor): string {
   return assetUrl(`enemies/backs/${color}.png`);
 }
 
+export function getRuinsTokenFaceUrl(tokenId: string): string {
+  return assetUrl(`sites/ruins/${tokenId}.png`);
+}
+
+export function getRuinsTokenBackUrl(): string {
+  return assetUrl("enemies/backs/yellow.png");
+}
+
 /**
  * Extract the base enemy ID from a token ID.
  * Token IDs are formatted as "{enemyId}_{counter}" (e.g., "diggers_1" -> "diggers")
