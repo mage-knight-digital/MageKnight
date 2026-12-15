@@ -23,7 +23,7 @@ import {
 import { preloadIntroAssets } from "../src/components/GameBoard/pixi/preloadIntroAssets";
 import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
-import { CinematicProvider } from "../src/contexts/CinematicContext";
+import { CinematicProvider, type CinematicSequence } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
@@ -36,12 +36,19 @@ import {
   animateFlip,
 } from "../src/components/GameBoard/pixi/animations";
 import {
+  CircleShadow,
   HEX_OUTLINE_DURATION_MS,
   ParticleManager,
   TILE_RISE_DURATION_MS,
   TILE_SLAM_DURATION_MS,
 } from "../src/components/GameBoard/pixi/particles";
-import { renderRuinsTokens } from "../src/components/GameBoard/pixi/rendering";
+import { hexToPixel } from "../src/components/GameBoard/pixi/hexMath";
+import {
+  TOKEN_BOUNCE_DURATION,
+  TOKEN_DROP_DURATION,
+  renderEnemies,
+  renderRuinsTokens,
+} from "../src/components/GameBoard/pixi/rendering";
 import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
 import { createInitialCameraState } from "../src/components/GameBoard/pixi/camera";
 import type { WorldLayers } from "../src/components/GameBoard/pixi/types";
@@ -127,6 +134,8 @@ interface RendererHarnessProps {
   readonly animationManager: AnimationManager | null;
   readonly particleManager: ParticleManager | null;
   readonly renderTick?: number;
+  readonly isInCinematic?: boolean;
+  readonly playCinematic?: (sequence: CinematicSequence) => void;
   readonly onRevealingRef?: (ref: { current: Set<string> }) => void;
   readonly onResetRenderer?: (reset: () => void) => void;
 }
@@ -139,6 +148,8 @@ function RendererHarness({
   layers,
   animationManager,
   particleManager,
+  isInCinematic = false,
+  playCinematic = noop,
   onRevealingRef,
   onResetRenderer,
 }: RendererHarnessProps) {
@@ -174,8 +185,8 @@ function RendererHarness({
     centerAndApplyCamera: noop,
     emitAnimationEvent: noop,
     startIntro: noop,
-    isInCinematic: false,
-    playCinematic: noop,
+    isInCinematic,
+    playCinematic,
   });
 
   useEffect(() => {
@@ -1588,6 +1599,428 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       expect(flipCompletions).toBe(1);
     } finally {
       loadSpy.mockRestore();
+    }
+  });
+
+  it("destroys removed enemy and ruins children on renderEnemies redraw and makes CircleShadow.destroy idempotent", async () => {
+    const loadSpy = spyAssetsLoad();
+
+    try {
+      const { layers } = createWorldLayers();
+      const populatedHexes: Record<string, ClientHexState> = {
+        [ORIGIN_HEX_KEY]: createCityHexState({
+          coord: { q: 0, r: 0 },
+          tileId: TILE_STARTING_A,
+          enemies: [{ color: ENEMY_COLOR_GRAY, isRevealed: false, tokenId: null }],
+          ruinsToken: { isRevealed: false, tokenId: null },
+        }),
+      };
+
+      await renderEnemies(layers, populatedHexes, null, null, false);
+      await renderRuinsTokens(layers, populatedHexes, null, null, false);
+
+      const oldEnemy = layers.enemies.children.find(
+        (c) => c.label === `enemy-${ORIGIN_HEX_KEY}-0`
+      ) as Container | undefined;
+      const oldRuins = layers.enemies.children.find(
+        (c) => c.label === `ruins-${ORIGIN_HEX_KEY}`
+      ) as Container | undefined;
+      expect(oldEnemy).toBeDefined();
+      expect(oldRuins).toBeDefined();
+      const oldEnemySprite = oldEnemy!.children[1] as Sprite | undefined;
+      expect(oldEnemySprite).toBeDefined();
+      expect(oldEnemy!.destroyed).toBe(false);
+      expect(oldEnemySprite!.destroyed).toBe(false);
+      expect(oldRuins!.destroyed).toBe(false);
+
+      // Re-rendering enemies with an empty map must destroy removed children and their nested sprites.
+      await renderEnemies(layers, {}, null, null, false);
+      expect(layers.enemies.children).toHaveLength(0);
+      expect(oldEnemy!.destroyed).toBe(true);
+      expect(oldEnemySprite!.destroyed).toBe(true);
+      expect(oldRuins!.destroyed).toBe(true);
+
+      // CircleShadow.destroy() must safely tolerate duplicate calls (e.g. onCancel + onComplete).
+      const shadow = new CircleShadow(layers.particles, { x: 0, y: 0 }, 24);
+      expect(layers.particles.children).toHaveLength(1);
+      shadow.destroy();
+      expect(() => shadow.destroy()).not.toThrow();
+      expect(layers.particles.children).toHaveLength(0);
+    } finally {
+      loadSpy.mockRestore();
+    }
+  });
+
+  it("preserves the previous frame's ruins token when a newer ruins redraw is cancelled on scrub-back", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    const { loadSpy, getTexture } = createUrlKeyedTextureSpy();
+    let suspendGreenBrown = false;
+    let resolveGreenBrown: ((tex: Texture) => void) | null = null;
+    loadSpy.mockImplementation((async (url: unknown) => {
+      if (
+        suspendGreenBrown &&
+        typeof url === "string" &&
+        url.includes(TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN)
+      ) {
+        suspendGreenBrown = false;
+        return await new Promise<Texture>((resolve) => {
+          resolveGreenBrown = resolve;
+        });
+      }
+      return typeof url === "string" ? getTexture(url) : Texture.WHITE;
+    }) as typeof Assets.load);
+
+    try {
+      const { app } = createMockPixiApp(800, 600);
+      const { world, layers } = createWorldLayers();
+      app.stage.addChild(world);
+
+      const players = [createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA })];
+      const frameAMap = createCityMap([PLAYER_0], {
+        ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE },
+      });
+      const frameBMap = createCityMap([PLAYER_0], {
+        ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN },
+      });
+
+      // Frame A commits altar_blue ruins token.
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameAMap}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={null}
+            particleManager={null}
+          />
+        );
+      });
+      await flushAsyncRender();
+
+      const frameARuins = layers.enemies.children.find(
+        (c) => c.label === `ruins-${ORIGIN_HEX_KEY}`
+      ) as Container | undefined;
+      expect(frameARuins).toBeDefined();
+      expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
+        getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE))
+      );
+
+      // Frame B starts a ruins-only update whose texture load suspends mid-flight.
+      suspendGreenBrown = true;
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameBMap}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={null}
+            particleManager={null}
+          />
+        );
+      });
+      await flushAsyncRender();
+      expect(resolveGreenBrown).not.toBeNull();
+
+      // Scrub back to Frame A (matching prevMapSignaturesRef) BEFORE Frame B resolves.
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frameAMap}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={null}
+            particleManager={null}
+          />
+        );
+      });
+      resolveGreenBrown!(getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN)));
+      await flushAsyncRender();
+
+      // Frame A's ruins token must remain intact and unblanked on layers.enemies.
+      expect(frameARuins!.destroyed).toBe(false);
+      expect(layers.enemies.children).toContain(frameARuins!);
+      expect(getTokenSpriteTexture(layers, `ruins-${ORIGIN_HEX_KEY}`)).toBe(
+        getTexture(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE))
+      );
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        loadSpy.mockRestore();
+      }
+    }
+  });
+
+  it("preserves queued exploration enemy flips across a mid-cinematic ruins-only update until cinematic completion", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    const { loadSpy } = createUrlKeyedTextureSpy();
+
+    try {
+      const { app } = createMockPixiApp(800, 600);
+      const { world, layers } = createWorldLayers();
+      app.stage.addChild(world);
+
+      const animationManager = new AnimationManager();
+      const startedAnimations: string[] = [];
+      const animateSpy = spyOn(animationManager, "animate").mockImplementation(
+        (id, _target, opts) => {
+          startedAnimations.push(id);
+          if (id === "board-fade-in" || id.startsWith("tile-reveal-")) {
+            opts.onComplete?.();
+          }
+        }
+      );
+      const particleManager = new ParticleManager();
+      const players = [createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA })];
+      let capturedCinematic: CinematicSequence | null = null;
+
+      const baseHexes = (
+        enemy: ClientHexEnemy,
+        ruinsToken: ClientRuinsToken | null
+      ): Record<string, ClientHexState> => ({
+        [ORIGIN_HEX_KEY]: createCityHexState({
+          coord: { q: 0, r: 0 },
+          tileId: TILE_STARTING_A,
+          enemies: [enemy],
+        }),
+        "1,0": createCityHexState({
+          coord: { q: 1, r: 0 },
+          tileId: TILE_STARTING_A,
+          ruinsToken,
+        }),
+      });
+
+      // Frame 1: Initial board with unrevealed enemy at 0,0 and unrevealed ruins at 1,0.
+      const frame1Map: ClientMapState = {
+        tiles: [
+          {
+            centerCoord: { q: 0, r: 0 },
+            revealed: true,
+            tileId: TILE_STARTING_A,
+            rotation: 0,
+          },
+        ],
+        hexes: baseHexes(
+          { color: ENEMY_COLOR_GRAY, isRevealed: false, tokenId: null },
+          { isRevealed: false, tokenId: null }
+        ),
+        tileSlots: {},
+      };
+
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frame1Map}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+            isInCinematic={false}
+            playCinematic={(seq) => {
+              capturedCinematic = seq;
+            }}
+          />
+        );
+      });
+      await flushAsyncRender(550);
+      startedAnimations.length = 0;
+
+      // Frame 2: Explore countryside_1 while the adjacent enemy at 0,0 becomes revealed.
+      const exploredTiles: ClientMapState["tiles"] = [
+        ...frame1Map.tiles,
+        {
+          centerCoord: { q: 1, r: -3 },
+          revealed: true,
+          tileId: TILE_COUNTRYSIDE_1,
+          rotation: 0,
+        },
+      ];
+      const frame2Map: ClientMapState = {
+        tiles: exploredTiles,
+        hexes: {
+          ...baseHexes(
+            { color: ENEMY_COLOR_GRAY, isRevealed: true, tokenId: TOKEN_GUARDSMEN },
+            { isRevealed: false, tokenId: null }
+          ),
+          [EXPLORED_HEX_KEY]: createCityHexState({
+            coord: { q: 1, r: -3 },
+            tileId: TILE_COUNTRYSIDE_1,
+          }),
+        },
+        tileSlots: {},
+      };
+
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frame2Map}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+            isInCinematic={false}
+            playCinematic={(seq) => {
+              capturedCinematic = seq;
+            }}
+          />
+        );
+      });
+      await flushAsyncRender(250);
+      expect(capturedCinematic).not.toBeNull();
+
+      // Frame 3: Mid-cinematic ruins-only update arrives BEFORE explorationCinematic.onComplete.
+      const frame3Map: ClientMapState = {
+        ...frame2Map,
+        hexes: {
+          ...frame2Map.hexes,
+          "1,0": createCityHexState({
+            coord: { q: 1, r: 0 },
+            tileId: TILE_STARTING_A,
+            ruinsToken: null,
+          }),
+        },
+      };
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frame3Map}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+            isInCinematic={true}
+            playCinematic={(seq) => {
+              capturedCinematic = seq;
+            }}
+          />
+        );
+      });
+      await flushAsyncRender(500);
+
+      // The enemy flip must NOT start early during the active cinematic.
+      expect(startedAnimations).not.toContain("enemy-flip-0-out");
+
+      // Completing the exploration cinematic must still play the preserved queued enemy flip.
+      await act(async () => {
+        capturedCinematic!.onComplete?.();
+      });
+      await flushAsyncRender(350);
+
+      expect(startedAnimations).toContain("enemy-flip-0-out");
+      animateSpy.mockRestore();
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        loadSpy.mockRestore();
+      }
+    }
+  });
+
+  it("opens the delayed intro portal at the updated hero position when the player moves before heroRevealTime", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    const loadSpy = spyAssetsLoad();
+
+    try {
+      const { app } = createMockPixiApp(800, 600);
+      const { world, layers } = createWorldLayers();
+      app.stage.addChild(world);
+
+      const animationManager = new AnimationManager();
+      const animateSpy = spyOn(animationManager, "animate").mockImplementation(
+        (id, _target, opts) => {
+          if (id === "board-fade-in") {
+            opts.onComplete?.();
+          }
+        }
+      );
+      const particleManager = new ParticleManager();
+      const originalCreatePortal = particleManager.createPortal.bind(particleManager);
+      const portalCalls: Array<{ x: number; y: number }> = [];
+      const portalSpy = spyOn(particleManager, "createPortal").mockImplementation(
+        (layer, position, options) => {
+          portalCalls.push({ x: position.x, y: position.y });
+          return originalCreatePortal(layer, position, options);
+        }
+      );
+
+      const map = createCityMap([PLAYER_0], {
+        ruinsToken: { isRevealed: false, tokenId: null },
+      });
+      const initialPlayers = [
+        createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA, position: { q: 0, r: 0 } }),
+      ];
+
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={map}
+            players={initialPlayers}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+          />
+        );
+      });
+      await flushAsyncRender(550);
+      expect(portalCalls).toHaveLength(0);
+
+      // Update local hero position BEFORE heroRevealTime fires.
+      const movedCoord = { q: 1, r: 0 };
+      const movedPlayers = [
+        createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA, position: movedCoord }),
+      ];
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={map}
+            players={movedPlayers}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+          />
+        );
+      });
+
+      const waitPastPortalMs =
+        HEX_OUTLINE_DURATION_MS +
+        TILE_RISE_DURATION_MS +
+        TILE_SLAM_DURATION_MS +
+        200 +
+        INTRO_PHASE_GAP_MS +
+        TOKEN_DROP_DURATION +
+        TOKEN_BOUNCE_DURATION +
+        200 +
+        250;
+      await flushAsyncRender(waitPastPortalMs);
+
+      expect(portalCalls).toHaveLength(1);
+      expect(portalCalls[0]).toEqual(hexToPixel(movedCoord));
+
+      portalSpy.mockRestore();
+      animateSpy.mockRestore();
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        loadSpy.mockRestore();
+      }
     }
   });
 });

@@ -2,7 +2,6 @@
  * Enemy token rendering for PixiJS hex grid
  */
 
-import type { Container } from "pixi.js";
 import { hexKey } from "@mage-knight/shared";
 import type { ClientHexState } from "../../../../rust";
 import {
@@ -12,21 +11,18 @@ import {
   type EnemyTokenColor,
 } from "../../../../assets/assetPaths";
 import { hexToPixel, getEnemyOffset } from "../hexMath";
-import type { WorldLayers, PixelPosition } from "../types";
+import type { WorldLayers } from "../types";
 import { ENEMY_TOKEN_SIZE } from "../types";
 import type { AnimationManager } from "../animations";
 import type { ParticleManager } from "../particles";
 import {
-  animateTokenDrop,
   animateTokenFlips,
   createCircularTokenContainer,
   loadCachedTexture,
+  playTokenDropIntro,
+  type StagedCircularToken,
+  type TokenAnimData,
 } from "./circularToken";
-
-interface EnemyAnimData {
-  container: Container;
-  position: PixelPosition;
-}
 
 /**
  * Render enemy tokens on hexes with optional theatrical intro.
@@ -45,12 +41,9 @@ export async function renderEnemies(
   isDropCancelled?: () => boolean
 ): Promise<void> {
   if (isCancelled?.()) return;
-  for (const child of layers.enemies.removeChildren()) {
-    child.destroy({ children: true });
-  }
 
   const shouldAnimateIntro = Boolean(playIntro && animManager && particleManager);
-  const enemyData: EnemyAnimData[] = [];
+  const staged: StagedCircularToken[] = [];
 
   for (const hex of Object.values(hexes)) {
     if (hex.enemies.length === 0) continue;
@@ -82,20 +75,12 @@ export async function renderEnemies(
         const texture = await loadCachedTexture(imageUrl);
         if (isCancelled?.()) return;
 
-        const enemyContainer = createCircularTokenContainer(
+        staged.push({
+          label: `enemy-${thisHexKey}-${i}`,
           texture,
-          `enemy-${thisHexKey}-${i}`,
-          enemyPos,
-          ENEMY_TOKEN_SIZE
-        );
-
-        if (shouldAnimateIntro && shouldAnimateThisHex) {
-          enemyContainer.alpha = 0;
-          enemyContainer.scale.set(0);
-          enemyData.push({ container: enemyContainer, position: enemyPos });
-        }
-
-        layers.enemies.addChild(enemyContainer);
+          position: enemyPos,
+          shouldAnimate: shouldAnimateIntro && shouldAnimateThisHex,
+        });
       } catch (error) {
         console.error(`Failed to load enemy texture: ${imageUrl}`, error);
       }
@@ -104,30 +89,40 @@ export async function renderEnemies(
 
   if (isCancelled?.()) return;
 
-  if (shouldAnimateIntro && animManager && particleManager && enemyData.length > 0) {
-    enemyData.forEach(({ container, position }, index) => {
-      animateTokenDrop({
-        idPrefix: "enemy",
-        container,
-        position,
-        index,
-        isLast: index === enemyData.length - 1,
-        tokenSize: ENEMY_TOKEN_SIZE,
-        layers,
-        animManager,
-        particleManager,
-        initialDelayMs,
-        onIntroComplete,
-        isCancelled: isDropCancelled,
-      });
-    });
-  } else if (playIntro && enemyData.length === 0 && onIntroComplete) {
-    setTimeout(() => {
-      if (!isDropCancelled?.()) {
-        onIntroComplete();
-      }
-    }, initialDelayMs);
+  for (const child of layers.enemies.removeChildren()) {
+    child.destroy({ children: true });
   }
+
+  const enemyData: TokenAnimData[] = [];
+  for (const entry of staged) {
+    const enemyContainer = createCircularTokenContainer(
+      entry.texture,
+      entry.label,
+      entry.position,
+      ENEMY_TOKEN_SIZE
+    );
+
+    if (entry.shouldAnimate) {
+      enemyContainer.alpha = 0;
+      enemyContainer.scale.set(0);
+      enemyData.push({ container: enemyContainer, position: entry.position });
+    }
+
+    layers.enemies.addChild(enemyContainer);
+  }
+
+  playTokenDropIntro({
+    idPrefix: "enemy",
+    tokens: enemyData,
+    playIntro,
+    animManager,
+    particleManager,
+    tokenSize: ENEMY_TOKEN_SIZE,
+    layers,
+    initialDelayMs,
+    onIntroComplete,
+    isDropCancelled,
+  });
 }
 
 /**

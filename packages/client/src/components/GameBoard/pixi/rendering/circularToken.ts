@@ -14,9 +14,21 @@ import {
 import type { ParticleManager } from "../particles";
 import { CircleShadow } from "../particles";
 
-const TOKEN_DROP_DURATION = 250;
+export const TOKEN_DROP_DURATION = 250;
 const TOKEN_DROP_HEIGHT = 120;
-const TOKEN_BOUNCE_DURATION = 100;
+export const TOKEN_BOUNCE_DURATION = 100;
+
+export interface TokenAnimData {
+  readonly container: Container;
+  readonly position: PixelPosition;
+}
+
+export interface StagedCircularToken {
+  readonly label: string;
+  readonly texture: Texture;
+  readonly position: PixelPosition;
+  readonly shouldAnimate: boolean;
+}
 
 export async function loadCachedTexture(url: string): Promise<Texture> {
   if (Assets.cache.has(url)) {
@@ -153,6 +165,57 @@ export function animateTokenDrop({
       },
     });
   }, delay);
+}
+
+export interface TokenDropIntroOptions {
+  readonly idPrefix: string;
+  readonly tokens: readonly TokenAnimData[];
+  readonly playIntro: boolean;
+  readonly animManager: AnimationManager | null;
+  readonly particleManager: ParticleManager | null;
+  readonly tokenSize: number;
+  readonly layers: WorldLayers;
+  readonly initialDelayMs: number;
+  readonly onIntroComplete?: () => void;
+  readonly isDropCancelled?: () => boolean;
+}
+
+export function playTokenDropIntro({
+  idPrefix,
+  tokens,
+  playIntro,
+  animManager,
+  particleManager,
+  tokenSize,
+  layers,
+  initialDelayMs,
+  onIntroComplete,
+  isDropCancelled,
+}: TokenDropIntroOptions): void {
+  if (playIntro && animManager && particleManager && tokens.length > 0) {
+    tokens.forEach(({ container, position }, index) => {
+      animateTokenDrop({
+        idPrefix,
+        container,
+        position,
+        index,
+        isLast: index === tokens.length - 1,
+        tokenSize,
+        layers,
+        animManager,
+        particleManager,
+        initialDelayMs,
+        onIntroComplete,
+        isCancelled: isDropCancelled,
+      });
+    });
+  } else if (playIntro && tokens.length === 0 && onIntroComplete) {
+    setTimeout(() => {
+      if (!isDropCancelled?.()) {
+        onIntroComplete();
+      }
+    }, initialDelayMs);
+  }
 }
 
 export interface CircularTokenFlipTarget {

@@ -40,6 +40,8 @@ import {
   animateEnemyFlips,
   renderRuinsTokens,
   animateRuinsFlips,
+  TOKEN_DROP_DURATION,
+  TOKEN_BOUNCE_DURATION,
   renderShieldTokens,
   renderHeroIntoContainer,
   getOrCreateHeroContainer,
@@ -485,20 +487,21 @@ export function useGameBoardRenderer({
       }
       revealedRuinsHexKeysRef.current = currentRevealedRuins;
 
-      const canScheduleFlips =
-        !isInCinematicRef.current &&
+      const canPlayFlips =
         !isFirstLoad &&
         Boolean(animManager) &&
         Boolean(particleManager);
+      const shouldAppendNewFlips = canPlayFlips && !isExploration && !isInCinematicRef.current;
 
-      if (!canScheduleFlips) {
+      if (!canPlayFlips) {
         pendingFlipTokenIdsRef.current = new Set();
         pendingFlipTargetsRef.current = [];
         pendingRuinsFlipHexKeysRef.current = new Set();
         pendingRuinsFlipTargetsRef.current = [];
       } else {
-        // Reconcile unstarted flips from cancelled passes (or exploration adjacency)
-        // against current state so undone/conquered tokens never leak stale flip targets.
+        // Reconcile unstarted flips from cancelled passes (or exploration cinematics)
+        // against current state so undone/conquered tokens never leak stale flip targets,
+        // while preserving valid queued targets across mid-cinematic unrelated updates.
         const reconciledEnemyIds = new Set<string>();
         const reconciledEnemyTargets: EnemyFlipTarget[] = [];
         const appendEnemyTarget = (tokenId: string) => {
@@ -517,7 +520,7 @@ export function useGameBoardRenderer({
         for (const existing of pendingFlipTargetsRef.current) {
           appendEnemyTarget(existing.tokenId);
         }
-        if (!isExploration) {
+        if (shouldAppendNewFlips) {
           for (const tokenId of newlyRevealedTokenIds) {
             appendEnemyTarget(tokenId);
           }
@@ -538,7 +541,7 @@ export function useGameBoardRenderer({
         for (const existing of pendingRuinsFlipTargetsRef.current) {
           appendRuinsTarget(hexKey(existing.hexCoord), existing.tokenId);
         }
-        if (!isExploration) {
+        if (shouldAppendNewFlips) {
           for (const target of newlyRevealedRuins) {
             appendRuinsTarget(hexKey(target.hexCoord), target.tokenId);
           }
@@ -725,8 +728,6 @@ export function useGameBoardRenderer({
                     PHASE5_SINGLE_TILE_TIME +
                     INTRO_PHASE_GAP_MS;
 
-                  const ENEMY_DROP_DURATION = 250;
-                  const ENEMY_BOUNCE_DURATION = 100;
                   const ruinsCount = Object.values(currentMap.hexes).reduce(
                     (count, hex) => count + (hex.ruinsToken ? 1 : 0),
                     0
@@ -735,8 +736,8 @@ export function useGameBoardRenderer({
                   const estimatedEnemyDuration =
                     maxTokenDropCount > 0
                       ? (maxTokenDropCount - 1) * ENEMY_FLIP_STAGGER_MS +
-                        ENEMY_DROP_DURATION +
-                        ENEMY_BOUNCE_DURATION +
+                        TOKEN_DROP_DURATION +
+                        TOKEN_BOUNCE_DURATION +
                         200
                       : 0;
                   const heroRevealTime = tileAnimationTime + estimatedEnemyDuration;
@@ -789,11 +790,6 @@ export function useGameBoardRenderer({
                     introPlayers.find((p) => p.id === introMyPlayerId) ?? null;
                   const introHeroPosition = introLocalPlayer?.position ?? null;
                   const introHerosByHex = buildHerosByHex(introPlayers);
-                  const heroContainerEntries: Array<{
-                    container: Container;
-                    playerId: string;
-                    isLocal: boolean;
-                  }> = [];
 
                   for (const p of introPlayers) {
                     if (!p.position) continue;
@@ -828,11 +824,6 @@ export function useGameBoardRenderer({
                       canRightClick ? handleHeroRightClickStable : undefined
                     );
 
-                    heroContainerEntries.push({
-                      container: heroContainer,
-                      playerId: p.id,
-                      isLocal,
-                    });
                     prevHeroPositionsRef.current.set(p.id, p.position);
                     prevHeroVisualKeysRef.current.set(
                       p.id,
@@ -848,17 +839,30 @@ export function useGameBoardRenderer({
 
                   // Play portal animation at local hero position, emerge all heroes
                   if (introHeroPosition) {
-                    const targetPixel = hexToPixel(introHeroPosition);
-                    const activeHeroId = introLocalPlayer?.hero ?? null;
-                    const totalHeroes = heroContainerEntries.length;
-                    let heroesEmerged = 0;
+                    const fallbackTargetPixel = hexToPixel(introHeroPosition);
+                    const fallbackHeroId = introLocalPlayer?.hero ?? null;
 
                     scheduleTimer(() => {
-                      if (isSessionEnded()) return;
-                      particleManager.createPortal(layers.particles, targetPixel, {
-                        heroId: activeHeroId ?? undefined,
+                      if (isSessionEnded() || layers.particles.destroyed) return;
+                      const livePlayers = latestPlayersRef.current ?? [];
+                      const liveMyPlayerId = latestMyPlayerIdRef.current;
+                      const liveLocalPlayer =
+                        livePlayers.find((p) => p.id === liveMyPlayerId) ?? null;
+                      const portalPixel = liveLocalPlayer?.position
+                        ? hexToPixel(liveLocalPlayer.position)
+                        : fallbackTargetPixel;
+                      const portalHeroId = liveLocalPlayer?.hero ?? fallbackHeroId;
+                      const liveHeroEntries = Array.from(heroContainersRef.current.entries())
+                        .filter(([, container]) => !container.destroyed)
+                        .map(([playerId, container]) => ({ playerId, container }));
+                      const totalHeroes = liveHeroEntries.length;
+                      let heroesEmerged = 0;
+
+                      particleManager.createPortal(layers.particles, portalPixel, {
+                        heroId: portalHeroId ?? undefined,
                         onHeroEmerge: () => {
-                          for (const entry of heroContainerEntries) {
+                          for (const entry of liveHeroEntries) {
+                            if (entry.container.destroyed) continue;
                             animManager.animate(
                               `hero-emerge-${entry.playerId}`,
                               entry.container,
@@ -1042,6 +1046,8 @@ export function useGameBoardRenderer({
           }
 
           if (
+            !isExploration &&
+            !isInCinematicRef.current &&
             (layerPlan.renderEnemies || layerPlan.renderRuins) &&
             animManager &&
             particleManager
