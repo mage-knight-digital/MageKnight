@@ -450,6 +450,114 @@ class TestViewerReplayConversion(unittest.TestCase):
             updates = state_resp.get_json()["updates"]
             self.assertEqual(updates[0]["payload"]["state"]["gameEnded"], False)
 
+    def test_preexisting_derived_files_from_failed_cache_are_not_reported_ready(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "old_bad.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0, 999999]}),
+                encoding="utf-8",
+            )
+            cache_dir = root / VIEWER_CACHE_DIR
+            cache_dir.mkdir(parents=True)
+            stale_cache = cache_dir / "old_bad.json"
+            stale_cache.write_text(
+                json.dumps(_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1)),
+                encoding="utf-8",
+            )
+            # Simulate derived files left behind by an older viewer version.
+            ndjson_path = root / "old_bad.json.ndjson"
+            index_path = root / "old_bad.json.ndjson.idx"
+            states_path = root / "old_bad.json.states.ndjson"
+            ndjson_path.write_text('{"step": 0}\n', encoding="utf-8")
+            index_path.write_text("0\t0\ntotal\t1\n", encoding="utf-8")
+            states_path.write_text('{"payload": {}}\n', encoding="utf-8")
+
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-fail",
+                exit_code=1,
+                artifact=_sample_artifact(OUTCOME_ERROR, game_ended=False, steps=1),
+            )
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app = create_app(root)
+                client = app.test_client()
+
+                listed = client.get("/api/artifacts").get_json()["artifacts"]
+                self.assertEqual(len(listed), 1)
+                self.assertFalse(listed[0]["ready"])
+                self.assertFalse(listed[0]["hasStates"])
+                self.assertIsNone(listed[0]["total"])
+
+                self.assertEqual(
+                    client.get("/api/artifacts/old_bad.json/status").get_json(),
+                    {"status": "none"},
+                )
+
+                prep = client.post("/api/artifacts/old_bad.json/prepare")
+                self.assertEqual(prep.status_code, 200)
+                self.assertEqual(prep.get_json(), {"status": "building"})
+                self.assertEqual(
+                    _poll_status_until_done(client, "old_bad.json"),
+                    {"status": "error"},
+                )
+                self.assertFalse(stale_cache.exists())
+                self.assertFalse(ndjson_path.exists())
+                self.assertFalse(index_path.exists())
+                self.assertFalse(states_path.exists())
+
+    def test_truncated_cached_artifact_is_evicted_on_parse_failure_and_recovers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "recoverable.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0]}),
+                encoding="utf-8",
+            )
+            cache_dir = root / VIEWER_CACHE_DIR
+            cache_dir.mkdir(parents=True)
+            truncated_cache = cache_dir / "recoverable.json"
+            # Complete run object (passes fast outcome check), but truncated messageLog.
+            truncated_cache.write_text(
+                '{"run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
+                encoding="utf-8",
+            )
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-ok",
+                exit_code=0,
+                artifact=_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1),
+            )
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app = create_app(root)
+                client = app.test_client()
+
+                # First prepare hits parse failure on truncated cache and evicts it.
+                self.assertEqual(
+                    client.post("/api/artifacts/recoverable.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client, "recoverable.json"),
+                    {"status": "error"},
+                )
+                self.assertFalse(truncated_cache.exists())
+
+                # Second prepare reconverts cleanly from the valid source replay.
+                self.assertEqual(
+                    client.post("/api/artifacts/recoverable.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client, "recoverable.json"),
+                    {"status": "ready", "total": 1, "hasStates": True},
+                )
+                self.assertTrue(truncated_cache.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

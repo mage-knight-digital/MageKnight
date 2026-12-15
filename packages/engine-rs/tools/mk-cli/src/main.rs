@@ -438,7 +438,21 @@ fn build_replay_artifact_from_state(
     let outcome = match failure_outcome {
         Some(failure) => failure,
         None if state.game_ended => ReplayOutcome::Ended,
-        None => ReplayOutcome::InProgress,
+        None => {
+            let mut next_actions = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
+            next_actions
+                .actions
+                .retain(|a| !matches!(a, LegalAction::Undo));
+            if next_actions.actions.is_empty() {
+                eprintln!(
+                    "  Step {}: No legal actions — game stuck!",
+                    message_log.len().saturating_sub(1)
+                );
+                ReplayOutcome::Stuck
+            } else {
+                ReplayOutcome::InProgress
+            }
+        }
     };
 
     let artifact = ArtifactFile {
@@ -1650,6 +1664,13 @@ mod replay_outcome_tests {
             movement_bonus_applied: false,
             resolution: ChoiceResolution::Standard,
         }));
+        // Stuck state at final position even with no further recorded actions -> stuck (failure).
+        let (stuck_end_artifact, _) =
+            build_replay_artifact_from_state(stuck_state.clone(), TEST_SEED, Hero::Arythea, &[]);
+        assert_eq!(stuck_end_artifact.run.outcome, ReplayOutcome::Stuck);
+        assert!(stuck_end_artifact.run.outcome.is_failure());
+        assert_eq!(stuck_end_artifact.run.steps, 0);
+
         let (stuck_artifact, _) =
             build_replay_artifact_from_state(stuck_state, TEST_SEED, Hero::Arythea, &[0]);
         assert_eq!(stuck_artifact.run.outcome, ReplayOutcome::Stuck);
