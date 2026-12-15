@@ -42,7 +42,8 @@ export async function renderRuinsTokens(
   onIntroComplete?: () => void,
   pendingFlipHexKeys?: Set<string>,
   onlyAnimateHexKeys?: Set<string>,
-  isCancelled?: () => boolean
+  isCancelled?: () => boolean,
+  isDropCancelled?: () => boolean
 ): Promise<void> {
   if (isCancelled?.()) return;
 
@@ -57,6 +58,7 @@ export async function renderRuinsTokens(
     token.destroy({ children: true });
   }
 
+  const shouldAnimateIntro = Boolean(playIntro && animManager && particleManager);
   const ruinsData: RuinsAnimData[] = [];
 
   for (const hex of Object.values(hexes)) {
@@ -86,7 +88,7 @@ export async function renderRuinsTokens(
         ENEMY_TOKEN_SIZE
       );
 
-      if (playIntro && animManager && shouldAnimateThisHex) {
+      if (shouldAnimateIntro && shouldAnimateThisHex) {
         tokenContainer.alpha = 0;
         tokenContainer.scale.set(0);
         ruinsData.push({ container: tokenContainer, position: tokenPos });
@@ -100,7 +102,7 @@ export async function renderRuinsTokens(
 
   if (isCancelled?.()) return;
 
-  if (playIntro && animManager && particleManager && ruinsData.length > 0) {
+  if (shouldAnimateIntro && animManager && particleManager && ruinsData.length > 0) {
     ruinsData.forEach(({ container, position }, index) => {
       animateTokenDrop({
         idPrefix: "ruins",
@@ -114,12 +116,12 @@ export async function renderRuinsTokens(
         particleManager,
         initialDelayMs,
         onIntroComplete,
-        isCancelled,
+        isCancelled: isDropCancelled,
       });
     });
   } else if (playIntro && ruinsData.length === 0 && onIntroComplete) {
     setTimeout(() => {
-      if (!isCancelled?.()) {
+      if (!isDropCancelled?.()) {
         onIntroComplete();
       }
     }, initialDelayMs);

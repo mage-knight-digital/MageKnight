@@ -95,7 +95,9 @@ export function animateTokenDrop({
   const delay = Math.max(0, initialDelayMs + index * ENEMY_FLIP_STAGGER_MS + jitter);
 
   setTimeout(() => {
-    if (isCancelled?.() || container.destroyed) return;
+    if (isCancelled?.() || container.destroyed || !container.parent || layers.particles.destroyed) {
+      return;
+    }
 
     const shadow = new CircleShadow(layers.particles, position, tokenRadius);
     shadow.alpha = 0.08;
@@ -113,29 +115,29 @@ export function animateTokenDrop({
       duration: TOKEN_DROP_DURATION,
       easing: Easing.easeInQuad,
       onUpdate: (progress) => {
-        if (container.destroyed) {
-          shadow.destroy();
-          return;
-        }
         const currentScale = startScale - (startScale - 1) * progress;
         container.scale.set(currentScale);
 
         shadow.scale = 2.5 - 1.5 * progress;
         shadow.alpha = 0.08 + 0.27 * progress;
       },
+      onCancel: () => {
+        shadow.destroy();
+      },
       onComplete: () => {
         shadow.destroy();
-        if (container.destroyed) return;
+        if (container.destroyed || !container.parent) return;
         container.scale.set(1);
 
-        particleManager.miniDustBurst(layers.particles, position, tokenRadius);
+        if (!layers.particles.destroyed) {
+          particleManager.miniDustBurst(layers.particles, position, tokenRadius);
+        }
 
         animManager.animate(`${idPrefix}-bounce-${index}`, container, {
           endScale: 1,
           duration: TOKEN_BOUNCE_DURATION,
           easing: Easing.easeOutQuad,
           onUpdate: (p) => {
-            if (container.destroyed) return;
             const squash = p < 0.5 ? 1 + 0.08 * (p * 2) : 1 + 0.08 * (2 - p * 2);
             const stretch = p < 0.5 ? 1 - 0.06 * (p * 2) : 1 - 0.06 * (2 - p * 2);
             container.scale.set(squash, stretch);
@@ -258,7 +260,9 @@ export async function animateTokenFlips({
           },
           onComplete: () => {
             if (isCancelled?.()) return;
-            particleManager.miniDustBurst(layers.particles, target.position, tokenSize / 2);
+            if (!container.destroyed && container.parent && !layers.particles.destroyed) {
+              particleManager.miniDustBurst(layers.particles, target.position, tokenSize / 2);
+            }
             markComplete();
           },
         });

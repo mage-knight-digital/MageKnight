@@ -41,11 +41,13 @@ export async function renderEnemies(
   onIntroComplete?: () => void,
   onlyAnimateHexKeys?: Set<string>,
   pendingFlipTokenIds?: Set<string>,
-  isCancelled?: () => boolean
+  isCancelled?: () => boolean,
+  isDropCancelled?: () => boolean
 ): Promise<void> {
   if (isCancelled?.()) return;
   layers.enemies.removeChildren();
 
+  const shouldAnimateIntro = Boolean(playIntro && animManager && particleManager);
   const enemyData: EnemyAnimData[] = [];
 
   for (const hex of Object.values(hexes)) {
@@ -85,7 +87,7 @@ export async function renderEnemies(
           ENEMY_TOKEN_SIZE
         );
 
-        if (playIntro && animManager && shouldAnimateThisHex) {
+        if (shouldAnimateIntro && shouldAnimateThisHex) {
           enemyContainer.alpha = 0;
           enemyContainer.scale.set(0);
           enemyData.push({ container: enemyContainer, position: enemyPos });
@@ -100,7 +102,7 @@ export async function renderEnemies(
 
   if (isCancelled?.()) return;
 
-  if (playIntro && animManager && particleManager && enemyData.length > 0) {
+  if (shouldAnimateIntro && animManager && particleManager && enemyData.length > 0) {
     enemyData.forEach(({ container, position }, index) => {
       animateTokenDrop({
         idPrefix: "enemy",
@@ -114,12 +116,12 @@ export async function renderEnemies(
         particleManager,
         initialDelayMs,
         onIntroComplete,
-        isCancelled,
+        isCancelled: isDropCancelled,
       });
     });
   } else if (playIntro && enemyData.length === 0 && onIntroComplete) {
     setTimeout(() => {
-      if (!isCancelled?.()) {
+      if (!isDropCancelled?.()) {
         onIntroComplete();
       }
     }, initialDelayMs);

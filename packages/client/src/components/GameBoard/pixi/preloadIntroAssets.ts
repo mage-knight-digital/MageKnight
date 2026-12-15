@@ -68,11 +68,14 @@ export async function preloadIntroAssets(
   for (const color of enemyColors) {
     urlsToPreload.push(getEnemyTokenBackUrl(color));
   }
+
+  // Optional ruins artwork URLs: failures must not abort unrelated board layer updates.
+  const optionalRuinsUrls: string[] = [];
   if (hasRuinsTokens) {
-    urlsToPreload.push(getRuinsTokenBackUrl());
+    optionalRuinsUrls.push(getRuinsTokenBackUrl());
   }
   for (const tokenId of revealedRuinsTokenIds) {
-    urlsToPreload.push(getRuinsTokenFaceUrl(tokenId));
+    optionalRuinsUrls.push(getRuinsTokenFaceUrl(tokenId));
   }
 
   // Collect hero token URLs for all players
@@ -88,6 +91,17 @@ export async function preloadIntroAssets(
     if (!Assets.cache.has(url)) {
       await Assets.load(url);
       // Yield to event loop after each texture upload so animations can run
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  }
+
+  for (const url of optionalRuinsUrls) {
+    if (!Assets.cache.has(url)) {
+      try {
+        await Assets.load(url);
+      } catch (error) {
+        console.warn(`[preloadIntroAssets] Failed to preload ruins texture: ${url}`, error);
+      }
       await new Promise(resolve => setTimeout(resolve, 0));
     }
   }

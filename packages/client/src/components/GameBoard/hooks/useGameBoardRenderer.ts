@@ -451,6 +451,9 @@ export function useGameBoardRenderer({
     if (!wasFlipInProgress) {
       const { currentRevealedEnemyIds, enemyInfoByTokenId } =
         collectRevealedEnemies(currentMap.hexes);
+      const { currentRevealedRuins, ruinsCoordByHexKey } = collectRevealedRuins(
+        currentMap.hexes
+      );
 
       const newlyRevealedTokenIds: string[] = [];
       for (const tokenId of currentRevealedEnemyIds) {
@@ -458,38 +461,7 @@ export function useGameBoardRenderer({
           newlyRevealedTokenIds.push(tokenId);
         }
       }
-
       revealedEnemyTokenIdsRef.current = currentRevealedEnemyIds;
-
-      const shouldPlayEnemyReveal =
-        newlyRevealedTokenIds.length > 0 &&
-        !isExploration &&
-        !isInCinematicRef.current &&
-        !isFirstLoad &&
-        animManager &&
-        particleManager;
-
-      if (shouldPlayEnemyReveal) {
-        pendingFlipTokenIdsRef.current = new Set(newlyRevealedTokenIds);
-
-        pendingFlipTargetsRef.current = newlyRevealedTokenIds
-          .map((tokenId) => {
-            const info = enemyInfoByTokenId.get(tokenId);
-            if (!info) return null;
-            return {
-              tokenId,
-              hexCoord: info.hexCoord,
-              color: info.color,
-              indexInHex: info.indexInHex,
-              totalInHex: info.totalInHex,
-            };
-          })
-          .filter((t): t is EnemyFlipTarget => t !== null);
-      }
-
-      const { currentRevealedRuins, ruinsCoordByHexKey } = collectRevealedRuins(
-        currentMap.hexes
-      );
 
       const newlyRevealedRuins: RuinsFlipTarget[] = [];
       for (const [key, tokenId] of currentRevealedRuins) {
@@ -500,22 +472,68 @@ export function useGameBoardRenderer({
           }
         }
       }
-
       revealedRuinsHexKeysRef.current = currentRevealedRuins;
 
-      const shouldPlayRuinsReveal =
-        newlyRevealedRuins.length > 0 &&
-        !isExploration &&
+      const canScheduleFlips =
         !isInCinematicRef.current &&
         !isFirstLoad &&
-        animManager &&
-        particleManager;
+        Boolean(animManager) &&
+        Boolean(particleManager);
 
-      if (shouldPlayRuinsReveal) {
-        pendingRuinsFlipHexKeysRef.current = new Set(
-          newlyRevealedRuins.map((target) => hexKey(target.hexCoord))
-        );
-        pendingRuinsFlipTargetsRef.current = newlyRevealedRuins;
+      if (!canScheduleFlips) {
+        pendingFlipTokenIdsRef.current = new Set();
+        pendingFlipTargetsRef.current = [];
+        pendingRuinsFlipHexKeysRef.current = new Set();
+        pendingRuinsFlipTargetsRef.current = [];
+      } else {
+        // Reconcile unstarted flips from cancelled passes (or exploration adjacency)
+        // against current state so undone/conquered tokens never leak stale flip targets.
+        const reconciledEnemyIds = new Set<string>();
+        const reconciledEnemyTargets: EnemyFlipTarget[] = [];
+        const appendEnemyTarget = (tokenId: string) => {
+          if (reconciledEnemyIds.has(tokenId)) return;
+          const info = enemyInfoByTokenId.get(tokenId);
+          if (!info) return;
+          reconciledEnemyIds.add(tokenId);
+          reconciledEnemyTargets.push({
+            tokenId,
+            hexCoord: info.hexCoord,
+            color: info.color,
+            indexInHex: info.indexInHex,
+            totalInHex: info.totalInHex,
+          });
+        };
+        for (const existing of pendingFlipTargetsRef.current) {
+          appendEnemyTarget(existing.tokenId);
+        }
+        if (!isExploration) {
+          for (const tokenId of newlyRevealedTokenIds) {
+            appendEnemyTarget(tokenId);
+          }
+        }
+        pendingFlipTokenIdsRef.current = reconciledEnemyIds;
+        pendingFlipTargetsRef.current = reconciledEnemyTargets;
+
+        const reconciledRuinsKeys = new Set<string>();
+        const reconciledRuinsTargets: RuinsFlipTarget[] = [];
+        const appendRuinsTarget = (key: string, tokenId: string) => {
+          if (reconciledRuinsKeys.has(key)) return;
+          if (currentRevealedRuins.get(key) !== tokenId) return;
+          const hexCoord = ruinsCoordByHexKey.get(key);
+          if (!hexCoord) return;
+          reconciledRuinsKeys.add(key);
+          reconciledRuinsTargets.push({ tokenId, hexCoord });
+        };
+        for (const existing of pendingRuinsFlipTargetsRef.current) {
+          appendRuinsTarget(hexKey(existing.hexCoord), existing.tokenId);
+        }
+        if (!isExploration) {
+          for (const target of newlyRevealedRuins) {
+            appendRuinsTarget(hexKey(target.hexCoord), target.tokenId);
+          }
+        }
+        pendingRuinsFlipHexKeysRef.current = reconciledRuinsKeys;
+        pendingRuinsFlipTargetsRef.current = reconciledRuinsTargets;
       }
     }
 
@@ -724,7 +742,8 @@ export function useGameBoardRenderer({
                     },
                     undefined,
                     undefined,
-                    isCancelledOrReset
+                    isCancelledOrReset,
+                    isSessionEnded
                   );
                   if (isCancelledOrReset()) return;
 
@@ -738,7 +757,8 @@ export function useGameBoardRenderer({
                     undefined,
                     undefined,
                     undefined,
-                    isCancelledOrReset
+                    isCancelledOrReset,
+                    isSessionEnded
                   );
                   if (isCancelledOrReset()) return;
 
@@ -898,6 +918,12 @@ export function useGameBoardRenderer({
                 setRevealingUpdateCounter((c) => c + 1);
                 return;
               }
+              if (wasFlipInProgress || flipAnimationInProgressRef.current) {
+                hasDeferredUpdateDuringFlipRef.current = true;
+                revealingHexKeysRef.current = new Set();
+                setRevealingUpdateCounter((c) => c + 1);
+                return;
+              }
               if (
                 isExploration &&
                 animManager &&
@@ -918,7 +944,8 @@ export function useGameBoardRenderer({
                   },
                   hexKeysToReveal,
                   pendingFlipTokenIdsRef.current,
-                  isCancelledOrReset
+                  isCancelledOrReset,
+                  isSessionEnded
                 );
                 if (isCancelledOrReset()) return;
 
@@ -932,7 +959,8 @@ export function useGameBoardRenderer({
                   undefined,
                   pendingRuinsFlipHexKeysRef.current,
                   hexKeysToReveal,
-                  isCancelledOrReset
+                  isCancelledOrReset,
+                  isSessionEnded
                 );
                 if (isCancelledOrReset()) return;
 
