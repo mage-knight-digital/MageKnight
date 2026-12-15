@@ -60,7 +60,7 @@ export async function renderRuinsTokens(
   playIntro: boolean = false,
   initialDelayMs: number = 0,
   onIntroComplete?: () => void,
-  pendingFlipHexKeys?: Set<string>,
+  isPendingFlip?: (hexKey: string) => boolean,
   onlyAnimateHexKeys?: Set<string>,
   isCancelled?: () => boolean,
   isDropCancelled?: () => boolean
@@ -74,19 +74,17 @@ export async function renderRuinsTokens(
     const key = hexKey(hex.coord);
     const layout = getRuinsTokenLayout(hex.coord, hex.enemies.length > 0);
     const shouldAnimateThisHex = !onlyAnimateHexKeys || onlyAnimateHexKeys.has(key);
-
-    const isPendingFlip = pendingFlipHexKeys?.has(key) ?? false;
-    const shouldShowRevealed =
-      hex.ruinsToken.isRevealed && Boolean(hex.ruinsToken.tokenId) && !isPendingFlip;
-
-    const imageUrl =
-      shouldShowRevealed && hex.ruinsToken.tokenId
+    const revealedFaceUrl =
+      hex.ruinsToken.isRevealed && hex.ruinsToken.tokenId
         ? getRuinsTokenFaceUrl(hex.ruinsToken.tokenId)
-        : backUrl;
+        : null;
+    const resolveImageUrl = () =>
+      revealedFaceUrl && !(isPendingFlip?.(key) ?? false) ? revealedFaceUrl : backUrl;
 
     specs.push({
       label: `${RUINS_LABEL_PREFIX}${key}`,
-      imageUrl,
+      imageUrl: resolveImageUrl(),
+      resolveLiveImageUrl: revealedFaceUrl && isPendingFlip ? resolveImageUrl : undefined,
       fallbackImageUrl: backUrl,
       position: layout.position,
       tokenSize: layout.tokenSize,

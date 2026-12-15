@@ -747,5 +747,33 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(incompleteSig, revealedSig).renderRuins).toBe(true);
     expect(planBoardLayerUpdates(incompleteSig, unrevealedSig).renderRuins).toBe(true);
     expect(planBoardLayerUpdates(incompleteSig, revealedSig).renderTiles).toBe(false);
+
+    // Incomplete enemy render forces retry on both next frame and scrub-back without blocking unrelated layers
+    const enemyMap: ClientMapState = {
+      ...emptyMap,
+      hexes: {
+        ...emptyMap.hexes,
+        "1,0": {
+          ...emptyMap.hexes["1,0"]!,
+          enemies: [{ color: "green", isRevealed: true, tokenId: "orc_1" }],
+        },
+      },
+    };
+    const enemySig = computeMapRenderSignatures(enemyMap);
+    const enemyOnlyPlan = planBoardLayerUpdates(emptySig, enemySig);
+    const incompleteEnemySig = resolvePostRenderMapSignatures(
+      emptySig,
+      enemySig,
+      enemyOnlyPlan,
+      { enemyRenderIncomplete: true }
+    );
+    expect(planBoardLayerUpdates(incompleteEnemySig, enemySig)).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderEnemies: true,
+      renderRuins: false,
+      renderShields: false,
+    });
+    expect(planBoardLayerUpdates(incompleteEnemySig, emptySig).renderEnemies).toBe(true);
   });
 });

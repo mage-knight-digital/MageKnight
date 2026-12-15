@@ -29,6 +29,8 @@ interface TokenAnimData {
 export interface CircularTokenSpec {
   readonly label: string;
   readonly imageUrl: string;
+  /** Optional live URL getter re-checked right before commit (e.g. if a pending flip settled mid-batch). */
+  readonly resolveLiveImageUrl?: () => string;
   /** Optional fallback image (e.g. token back) used when `imageUrl` fails to load. */
   readonly fallbackImageUrl?: string;
   readonly position: PixelPosition;
@@ -37,14 +39,13 @@ export interface CircularTokenSpec {
 }
 
 interface StagedCircularToken {
-  readonly label: string;
-  readonly texture: Texture;
-  readonly position: PixelPosition;
-  readonly tokenSize: number;
+  readonly spec: CircularTokenSpec;
+  readonly loadedUrl: string;
+  texture: Texture;
   readonly shouldAnimate: boolean;
 }
 
-export interface RenderCircularTokenBatchOptions {
+interface RenderCircularTokenBatchOptions {
   readonly layers: WorldLayers;
   readonly labelPrefix: string;
   /** Keep this group stacked beneath children starting with this prefix (e.g. enemies below ruins). */
@@ -276,12 +277,11 @@ export async function renderCircularTokenBatch({
 
   const shouldAnimateIntro = Boolean(playIntro && animManager && particleManager);
   const staged: StagedCircularToken[] = [];
-  const pushStaged = (spec: CircularTokenSpec, texture: Texture) => {
+  const pushStaged = (spec: CircularTokenSpec, loadedUrl: string, texture: Texture) => {
     staged.push({
-      label: spec.label,
+      spec,
+      loadedUrl,
       texture,
-      position: spec.position,
-      tokenSize: spec.tokenSize,
       shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
     });
   };
@@ -291,7 +291,7 @@ export async function renderCircularTokenBatch({
     try {
       const texture = await loadCachedTexture(spec.imageUrl);
       if (isCancelled?.()) return { complete: false };
-      pushStaged(spec, texture);
+      pushStaged(spec, spec.imageUrl, texture);
     } catch (error) {
       complete = false;
       console.error(`Failed to load ${logLabel} texture: ${spec.imageUrl}`, error);
@@ -299,7 +299,7 @@ export async function renderCircularTokenBatch({
         try {
           const fallbackTexture = await loadCachedTexture(spec.fallbackImageUrl);
           if (isCancelled?.()) return { complete: false };
-          pushStaged(spec, fallbackTexture);
+          pushStaged(spec, spec.fallbackImageUrl, fallbackTexture);
         } catch (fallbackError) {
           console.error(
             `Failed to load fallback ${logLabel} texture: ${spec.fallbackImageUrl}`,
@@ -307,6 +307,21 @@ export async function renderCircularTokenBatch({
           );
         }
       }
+    }
+  }
+
+  // Re-check live image URLs right before swapping containers so a pending flip that
+  // completed while another token in this batch was loading is not overwritten by a stale back.
+  for (const entry of staged) {
+    const liveUrl = entry.spec.resolveLiveImageUrl?.();
+    if (!liveUrl || liveUrl === entry.loadedUrl) continue;
+    try {
+      const liveTexture = await loadCachedTexture(liveUrl);
+      if (isCancelled?.()) return { complete: false };
+      entry.texture = liveTexture;
+    } catch (error) {
+      complete = false;
+      console.error(`Failed to load live ${logLabel} texture: ${liveUrl}`, error);
     }
   }
 
@@ -333,9 +348,9 @@ export async function renderCircularTokenBatch({
   for (const entry of staged) {
     const tokenContainer = createCircularTokenContainer(
       entry.texture,
-      entry.label,
-      entry.position,
-      entry.tokenSize
+      entry.spec.label,
+      entry.spec.position,
+      entry.spec.tokenSize
     );
 
     if (entry.shouldAnimate) {
@@ -343,8 +358,8 @@ export async function renderCircularTokenBatch({
       tokenContainer.scale.set(0);
       animatedTokens.push({
         container: tokenContainer,
-        position: entry.position,
-        tokenSize: entry.tokenSize,
+        position: entry.spec.position,
+        tokenSize: entry.spec.tokenSize,
       });
     }
 
@@ -367,14 +382,14 @@ export async function renderCircularTokenBatch({
   return { complete };
 }
 
-export interface CircularTokenFlipTarget {
+interface CircularTokenFlipTarget {
   readonly containerLabel: string;
   readonly revealedUrl: string;
   readonly position: PixelPosition;
   readonly tokenSize: number;
 }
 
-export interface TokenFlipsOptions {
+interface TokenFlipsOptions {
   readonly idPrefix: string;
   readonly logPrefix: string;
   readonly layers: WorldLayers;

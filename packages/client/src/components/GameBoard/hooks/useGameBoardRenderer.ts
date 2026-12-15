@@ -268,6 +268,7 @@ export function useGameBoardRenderer({
     let introTimerId: ReturnType<typeof setTimeout> | null = null;
     let introSettled = false;
     let introPortalScheduled = false;
+    let introFallbackEmitted = false;
 
     const layers = layersRef.current;
     const world = worldRef.current;
@@ -559,6 +560,7 @@ export function useGameBoardRenderer({
       introInProgressRef.current = false;
       startIntro(tileCount, enemyCount);
       if (!introPortalScheduled) {
+        introFallbackEmitted = true;
         emitAnimationEvent("hero-complete");
       }
       if (hasDeferredHeroUpdateDuringIntroRef.current) {
@@ -687,7 +689,9 @@ export function useGameBoardRenderer({
                     true,
                     knownTileIdsRef.current,
                     () => {
-                      emitAnimationEvent("tiles-complete");
+                      if (!introFallbackEmitted) {
+                        emitAnimationEvent("tiles-complete");
+                      }
                     }
                   );
                   if (isCancelledOrReset()) return;
@@ -725,7 +729,9 @@ export function useGameBoardRenderer({
                     true,
                     tileAnimationTime,
                     () => {
-                      emitAnimationEvent("enemies-complete");
+                      if (!introFallbackEmitted) {
+                        emitAnimationEvent("enemies-complete");
+                      }
                     },
                     undefined,
                     undefined,
@@ -971,7 +977,7 @@ export function useGameBoardRenderer({
                   true,
                   100,
                   undefined,
-                  pendingRuinsFlipHexKeysRef.current,
+                  (key) => pendingRuinsFlipHexKeysRef.current.has(key),
                   hexKeysToReveal,
                   isCancelledOrReset,
                   isSessionEnded
@@ -1052,7 +1058,7 @@ export function useGameBoardRenderer({
               false,
               0,
               undefined,
-              pendingRuinsFlipHexKeysRef.current,
+              (key) => pendingRuinsFlipHexKeysRef.current.has(key),
               undefined,
               isCancelledOrReset
             );
