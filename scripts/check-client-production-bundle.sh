@@ -53,11 +53,13 @@ while IFS= read -r -d '' file; do
   css_and_html_files+=("$file")
 done < <(find "$bundle_dir" -type f \( -name '*.html' -o -name '*.css' \) -print0)
 
-if [ "${#css_and_html_files[@]}" -gt 0 ] && grep -iE "$external_css_import_pattern" "${css_and_html_files[@]}" >/dev/null; then
-  echo "Production client bundle contains external CSS @import references." >&2
-  grep -n -iE "$external_css_import_pattern" "${css_and_html_files[@]}" >&2
-  exit 1
-fi
+for file in "${css_and_html_files[@]}"; do
+  if tr '\r\n' '  ' < "$file" | grep -iE "$external_css_import_pattern" >/dev/null; then
+    echo "Production client bundle contains external CSS @import references ($file)." >&2
+    tr '\r\n' '  ' < "$file" | grep -o -iE "$external_css_import_pattern" >&2
+    exit 1
+  fi
+done
 
 if ! grep 'wss://api.mageknightdigital.app/ws' "${bundle_files[@]}" >/dev/null; then
   echo "Production client bundle does not contain the expected API WebSocket URL." >&2

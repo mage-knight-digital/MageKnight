@@ -128,6 +128,21 @@ describe("production bundle check", () => {
     const compactResult = runBundleCheck(bundleDir);
     expect(compactResult.exitCode).toBe(1);
     expect(compactResult.stderr.toString()).toContain("external CSS @import references");
+
+    await writeFile(
+      join(bundleDir, "chunk.css"),
+      [
+        "@import",
+        'url("https://cdn.example.com/fonts.css");',
+        "@font-face{font-family:IM Fell English SC;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        "@font-face{font-family:JetBrains Mono;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+        "@font-face{font-family:Spectral;font-weight:400;src:url(data:font/woff2;base64,AA==)format(woff2)}",
+      ].join("\n")
+    );
+
+    const multilineResult = runBundleCheck(bundleDir);
+    expect(multilineResult.exitCode).toBe(1);
+    expect(multilineResult.stderr.toString()).toContain("external CSS @import references");
   });
 
   it("validates file-backed @font-face payloads per face and rejects a missing referenced file", async () => {
