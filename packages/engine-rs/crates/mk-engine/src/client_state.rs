@@ -792,8 +792,10 @@ fn to_client_volkare(volkare: &VolkareState) -> ClientVolkareState {
         selected_tactic: volkare.selected_tactic.clone(),
         round_order_token_flipped: volkare.round_order_token_flipped,
         is_defeated: volkare.is_defeated,
-        army: (volkare.army.level > 0 || !volkare.army.tokens.is_empty())
-            .then(|| crate::volkare_army::to_client_volkare_army(&volkare.army)),
+        army: volkare
+            .army
+            .as_ref()
+            .map(crate::volkare_army::to_client_volkare_army),
     }
 }
 

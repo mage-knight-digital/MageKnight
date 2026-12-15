@@ -1062,8 +1062,8 @@ pub struct VolkareState {
     pub selected_tactic: Option<TacticId>,
     pub round_order_token_flipped: bool,
     pub is_defeated: bool,
-    #[serde(default)]
-    pub army: VolkareArmyState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub army: Option<VolkareArmyState>,
 }
 
 /// Dummy player for solo mode.

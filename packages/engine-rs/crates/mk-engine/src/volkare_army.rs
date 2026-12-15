@@ -21,7 +21,17 @@ pub fn create_volkare_army(
     rng: &mut RngState,
 ) -> VolkareArmyState {
     let counts = get_volkare_army_counts(level);
-    let mut tokens = Vec::with_capacity(counts.total() as usize);
+    let capacity: usize = counts
+        .by_color()
+        .into_iter()
+        .map(|(color, count)| {
+            let (draw, discard) = enemy_tokens.piles_mut(color);
+            usize::try_from(count)
+                .unwrap_or(usize::MAX)
+                .min(draw.len().saturating_add(discard.len()))
+        })
+        .sum();
+    let mut tokens = Vec::with_capacity(capacity);
 
     for (color, count) in counts.by_color() {
         for _ in 0..count {
@@ -233,6 +243,16 @@ mod tests {
     }
 
     #[test]
+    fn create_volkare_army_does_not_overallocate_on_huge_level_with_empty_piles() {
+        let mut rng = RngState::new(1);
+        let mut empty_piles = EnemyTokenPiles::default();
+        let army = create_volkare_army(u32::MAX, false, &mut empty_piles, &mut rng);
+        assert_eq!(army.level, u32::MAX);
+        assert!(army.tokens.is_empty());
+        assert!(army.is_defeated());
+    }
+
+    #[test]
     fn add_volkare_army_token_appends_and_handles_empty_pile() {
         let mut rng = RngState::new(13);
         let mut piles = create_enemy_token_piles(&mut rng);
@@ -364,14 +384,16 @@ mod tests {
         let mut state = create_solo_game(42, Hero::Norowas);
         spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
 
-        // Uninitialized army (level 0, empty tokens) is omitted from client projection.
+        // Uninitialized army (`None`) is omitted from serialized state and client projection.
+        let volkare_json = serde_json::to_value(state.volkare.as_ref().unwrap()).unwrap();
+        assert!(volkare_json.get("army").is_none());
         let client_before = crate::client_state::to_client_state(&state, &state.players[0].id);
         assert!(client_before.volkare.unwrap().army.is_none());
 
         // Populate a level-4 face-down army on VolkareState.
         let army = create_volkare_army(4, false, &mut state.enemy_tokens, &mut state.rng);
         let token_ids: Vec<EnemyTokenId> = army.tokens.iter().map(|t| t.token_id.clone()).collect();
-        state.volkare.as_mut().unwrap().army = army;
+        state.volkare.as_mut().unwrap().army = Some(army);
 
         let client_hidden = crate::client_state::to_client_state(&state, &state.players[0].id);
         let client_army = client_hidden.volkare.unwrap().army.unwrap();
@@ -385,7 +407,7 @@ mod tests {
 
         // Eliminate every token -> initialized level 4 army still projects with is_defeated = true.
         eliminate_volkare_tokens(
-            &mut state.volkare.as_mut().unwrap().army,
+            state.volkare.as_mut().unwrap().army.as_mut().unwrap(),
             &token_ids,
             &mut state.enemy_tokens,
         );
@@ -395,10 +417,10 @@ mod tests {
         assert!(defeated_army.tokens.is_empty());
         assert!(defeated_army.is_defeated);
 
-        // Legacy JSON missing `army` deserializes cleanly via #[serde(default)].
+        // Legacy JSON missing `army` deserializes cleanly as `None` via #[serde(default)].
         let mut json = serde_json::to_value(state.volkare.as_ref().unwrap()).unwrap();
         json.as_object_mut().unwrap().remove("army");
         let restored: VolkareState = serde_json::from_value(json).unwrap();
-        assert_eq!(restored.army, VolkareArmyState::default());
+        assert_eq!(restored.army, None);
     }
 }
