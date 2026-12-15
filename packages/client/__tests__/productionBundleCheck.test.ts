@@ -309,4 +309,26 @@ describe("production bundle check", () => {
       { family: "Spectral", style: "normal", weight: "800", display: "swap" },
     ]);
   });
+
+  it("fails build.ts loudly when legacy VITE_* env vars are supplied", () => {
+    for (const [legacy, replacement] of [
+      ["VITE_ASSETS_BASE_URL", "MK_ASSETS_BASE_URL"],
+      ["VITE_RUST_SERVER_URL", "MK_RUST_SERVER_URL"],
+    ] as const) {
+      const buildEnv: Record<string, string | undefined> = {
+        ...process.env,
+        [legacy]: "https://legacy.example.invalid",
+      };
+      const result = Bun.spawnSync(["bun", "run", "./build.ts"], {
+        cwd: clientRoot,
+        env: buildEnv,
+        stderr: "pipe",
+        stdout: "pipe",
+      });
+      expect(result.exitCode).toBe(1);
+      const stderr = result.stderr.toString();
+      expect(stderr).toContain(legacy);
+      expect(stderr).toContain(replacement);
+    }
+  });
 });

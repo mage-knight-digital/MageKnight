@@ -68,7 +68,7 @@ describe("assetUrl", () => {
     );
   });
 
-  it("reads MK_ASSETS_BASE_URL from import.meta.env when no session override is set", () => {
+  it("reads MK_ASSETS_BASE_URL from environment when no session override is set", () => {
     const previous = process.env["MK_ASSETS_BASE_URL"];
     try {
       process.env["MK_ASSETS_BASE_URL"] = "https://cdn.example.com/mageknight/v3/assets/";

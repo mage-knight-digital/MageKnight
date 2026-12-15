@@ -72,7 +72,23 @@ async function build() {
   return result;
 }
 
+const LEGACY_ENV_RENAMES: ReadonlyArray<readonly [string, string]> = [
+  ["VITE_ASSETS_BASE_URL", "MK_ASSETS_BASE_URL"],
+  ["VITE_RUST_SERVER_URL", "MK_RUST_SERVER_URL"],
+];
+
+function rejectLegacyViteEnvVars(): void {
+  const present = LEGACY_ENV_RENAMES.filter(([legacy]) => process.env[legacy] !== undefined);
+  if (present.length === 0) return;
+  for (const [legacy, replacement] of present) {
+    console.error(`Legacy env var ${legacy} is no longer supported; use ${replacement} instead.`);
+  }
+  process.exit(1);
+}
+
 async function main() {
+  rejectLegacyViteEnvVars();
+
   const start = performance.now();
 
   await clean();

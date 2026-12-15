@@ -35,7 +35,7 @@ describe("getRuntimeRustServerUrl", () => {
     ).toBe("ws://example.test/ws");
   });
 
-  it("reads MK_RUST_SERVER_URL from import.meta.env when no query override is present", () => {
+  it("reads MK_RUST_SERVER_URL from environment when no query override is present", () => {
     const previous = process.env["MK_RUST_SERVER_URL"];
     try {
       process.env["MK_RUST_SERVER_URL"] = "wss://env-override.example.test/ws";
