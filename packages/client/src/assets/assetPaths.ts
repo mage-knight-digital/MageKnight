@@ -31,7 +31,7 @@ const MANA_ICON_FILES: Record<ManaColor, string> = {
 type RuntimeImportMeta = ImportMeta & {
   env?: {
     DEV?: boolean;
-    VITE_ASSETS_BASE_URL?: string;
+    MK_ASSETS_BASE_URL?: string;
   };
 };
 
@@ -64,7 +64,7 @@ export function setAssetsBaseUrlForSession(baseUrl: string | null): void {
 export function getAssetsBaseUrl(): string {
   const url =
     sessionAssetsBaseUrl ??
-    normalizeAssetsBaseUrl((import.meta as RuntimeImportMeta).env?.VITE_ASSETS_BASE_URL) ??
+    normalizeAssetsBaseUrl((import.meta as RuntimeImportMeta).env?.MK_ASSETS_BASE_URL) ??
     DEFAULT_ASSETS_BASE;
   logAssetsBaseUrlForDevelopment(url);
   return url;

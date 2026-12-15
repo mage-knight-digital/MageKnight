@@ -243,11 +243,12 @@ describe("production bundle check", () => {
     expect(result.stderr.toString()).toContain("missing local @font-face for: JetBrains Mono");
   });
 
-  it("builds the real client production bundle with all 8 local font faces, notices, and zero Google Fonts", async () => {
+  it("builds the real client production bundle with MK_* env vars, all 8 local font faces, notices, and zero Google Fonts", async () => {
+    const customAssetsBase = "https://cdn.example.invalid/mk-assets";
     const buildEnv: Record<string, string | undefined> = {
       ...process.env,
-      VITE_ASSETS_BASE_URL: "/assets",
-      VITE_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
+      MK_ASSETS_BASE_URL: customAssetsBase,
+      MK_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
     };
     delete buildEnv["MK_BUNDLE_ASSETS"];
 
@@ -271,6 +272,13 @@ describe("production bundle check", () => {
 
     expect(distNotices).toBe(sourceNotices);
     expect(distHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
+
+    const jsFiles = distEntries.filter((name) => name.endsWith(".js"));
+    expect(jsFiles.length).toBeGreaterThan(0);
+    const builtJs = (
+      await Promise.all(jsFiles.map((name) => readFile(join(clientDistDir, name), "utf8")))
+    ).join("\n");
+    expect(builtJs).toContain(customAssetsBase);
 
     const cssFiles = distEntries.filter((name) => name.endsWith(".css"));
     expect(cssFiles.length).toBeGreaterThan(0);
@@ -300,5 +308,27 @@ describe("production bundle check", () => {
       { family: "Spectral", style: "normal", weight: "700", display: "swap" },
       { family: "Spectral", style: "normal", weight: "800", display: "swap" },
     ]);
+  });
+
+  it("fails build.ts loudly when legacy VITE_* env vars are supplied", () => {
+    for (const [legacy, replacement] of [
+      ["VITE_ASSETS_BASE_URL", "MK_ASSETS_BASE_URL"],
+      ["VITE_RUST_SERVER_URL", "MK_RUST_SERVER_URL"],
+    ] as const) {
+      const buildEnv: Record<string, string | undefined> = {
+        ...process.env,
+        [legacy]: "https://legacy.example.invalid",
+      };
+      const result = Bun.spawnSync(["bun", "run", "./build.ts"], {
+        cwd: clientRoot,
+        env: buildEnv,
+        stderr: "pipe",
+        stdout: "pipe",
+      });
+      expect(result.exitCode).toBe(1);
+      const stderr = result.stderr.toString();
+      expect(stderr).toContain(legacy);
+      expect(stderr).toContain(replacement);
+    }
   });
 });

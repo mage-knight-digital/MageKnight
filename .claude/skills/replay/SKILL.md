@@ -42,7 +42,7 @@ ls packages/python-sdk/training/runs/
 
 ### 3. Generate Artifacts
 
-**IMPORTANT**: Output directory must use `sim-artifacts/` (hyphen, not underscore) to match the Vite server config.
+**IMPORTANT**: Output directory must use `sim-artifacts/` (hyphen, not underscore) to match the client dev server config.
 
 ```bash
 cd packages/python-sdk && source .venv/bin/activate
@@ -71,5 +71,5 @@ Tell the user:
 - `set_rl_mode(True)` is already called by the script — this disables undo actions
 - Combat oracle uses exhaustive tree search (1M node limit) for optimal combat play
 - Artifact files contain full state snapshots at every step, viewable frame-by-frame in the UI
-- The Vite dev server auto-discovers artifacts from `packages/python-sdk/sim-artifacts/` via the `/__artifacts` endpoint
+- The Bun dev server auto-discovers artifacts from `packages/python-sdk/sim-artifacts/` via the `/__artifacts` endpoint
 - The `sim-artifacts/` directory is gitignored

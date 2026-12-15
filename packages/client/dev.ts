@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Bun fullstack dev server with HMR
- * Alternative to Vite dev server
+ * Bun fullstack dev server with HMR.
  *
  * Port: defaults to 3000. If busy, tries 3001, 3002, … Prefer
  * CLIENT_DEV_PORT (SERVER also honors PORT via mk-server — use CLIENT_DEV_PORT
