@@ -10,7 +10,7 @@ use mk_data::enemies::get_enemy;
 use mk_data::units::get_unit;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events};
 use mk_engine::client_state::to_client_state;
-use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+use mk_engine::legal_actions::{enumerate_legal_actions, enumerate_legal_actions_with_undo};
 use mk_engine::setup::{create_solo_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::*;
@@ -207,32 +207,33 @@ fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) {
             return;
         }
 
-        let (legal_actions, epoch) = non_undo_legal_actions(&state, player_idx, &undo);
+        let action_set = enumerate_legal_actions(&state, player_idx);
 
-        if legal_actions.is_empty() {
+        if action_set.actions.is_empty() {
             println!("  Step {}: No legal actions — game stuck!", step_num);
             display_state(&state, player_idx);
             return;
         }
 
-        if action_index >= legal_actions.len() {
+        if action_index >= action_set.actions.len() {
             println!(
                 "  Step {}: action index {} out of range (0..{})",
                 step_num,
                 action_index,
-                legal_actions.len()
+                action_set.actions.len()
             );
             display_state(&state, player_idx);
             return;
         }
 
-        let action = legal_actions[action_index].clone();
+        let action = action_set.actions[action_index].clone();
+        let epoch = action_set.epoch;
 
         if step_num >= interactive_from {
             println!("  ── Step {} ──", step_num);
             display_state(&state, player_idx);
-            println!("  Candidates ({}):", legal_actions.len());
-            for (i, a) in legal_actions.iter().enumerate() {
+            println!("  Candidates ({}):", action_set.actions.len());
+            for (i, a) in action_set.actions.iter().enumerate() {
                 let marker = if i == action_index { ">>" } else { "  " };
                 // lgtm[rust/cleartext-logging] — local interactive CLI; game state displayed intentionally to the operator
                 println!("  {} [{:>3}] {}", marker, i, format_action(a, &state, player_idx));
@@ -291,29 +292,6 @@ impl ReplayOutcome {
     fn is_failure(self) -> bool {
         matches!(self, Self::Stuck | Self::Error)
     }
-}
-
-impl std::fmt::Display for ReplayOutcome {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let label = match self {
-            Self::Ended => "ended",
-            Self::InProgress => "in_progress",
-            Self::Stuck => "stuck",
-            Self::Error => "error",
-        };
-        f.write_str(label)
-    }
-}
-
-fn non_undo_legal_actions(
-    state: &GameState,
-    player_idx: usize,
-    undo: &UndoStack,
-) -> (Vec<LegalAction>, u64) {
-    let mut action_set = enumerate_legal_actions_with_undo(state, player_idx, undo);
-    // Filter undo to match RL training action indices
-    action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
-    (action_set.actions, action_set.epoch)
 }
 
 fn record_stuck(step_num: usize) -> ReplayOutcome {
@@ -398,26 +376,28 @@ fn build_replay_artifact_from_state(
             break;
         }
 
-        let (legal_actions, epoch) = non_undo_legal_actions(&state, player_idx, &undo);
+        let action_set = enumerate_legal_actions(&state, player_idx);
 
-        if legal_actions.is_empty() {
+        if action_set.actions.is_empty() {
             failure_outcome = Some(record_stuck(step_num));
             break;
         }
 
-        if action_index >= legal_actions.len() {
+        if action_index >= action_set.actions.len() {
             eprintln!(
                 "  Step {}: action index {} out of range (0..{})",
-                step_num, action_index, legal_actions.len()
+                step_num, action_index, action_set.actions.len()
             );
             failure_outcome = Some(ReplayOutcome::Error);
             break;
         }
 
-        let action = legal_actions[action_index].clone();
+        let action = action_set.actions[action_index].clone();
+        let epoch = action_set.epoch;
 
         // Serialize legal actions for the artifact
-        let legal_action_strings: Vec<String> = legal_actions
+        let legal_action_strings: Vec<String> = action_set
+            .actions
             .iter()
             .map(|a| format!("{:?}", a))
             .collect();
@@ -451,8 +431,7 @@ fn build_replay_artifact_from_state(
         Some(failure) => failure,
         None if state.game_ended => ReplayOutcome::Ended,
         None => {
-            let (next_actions, _) = non_undo_legal_actions(&state, player_idx, &undo);
-            if next_actions.is_empty() {
+            if enumerate_legal_actions(&state, player_idx).actions.is_empty() {
                 record_stuck(steps)
             } else {
                 ReplayOutcome::InProgress
@@ -513,7 +492,7 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
         Ok(()) => {
             println!("  Wrote artifact to {}", artifact_path.display());
             println!(
-                "  Outcome: {}, Frames: {}, Final fame: {}",
+                "  Outcome: {:?}, Frames: {}, Final fame: {}",
                 outcome,
                 artifact.run.steps,
                 final_fame

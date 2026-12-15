@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mk_engine::action_pipeline::apply_legal_action;
-use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+use mk_engine::legal_actions::enumerate_legal_actions;
 use mk_engine::setup::{create_solo_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::Hero;
@@ -79,8 +79,7 @@ fn record_complete_solo_actions(seed: u32, hero: Hero) -> Vec<usize> {
         if state.game_ended {
             return recorded;
         }
-        let mut action_set = enumerate_legal_actions_with_undo(&state, 0, &undo);
-        action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
+        let action_set = enumerate_legal_actions(&state, 0);
         assert!(
             !action_set.actions.is_empty(),
             "solo game unexpectedly stuck at step {}",
