@@ -1,7 +1,7 @@
 use super::*;
 use mk_data::cards::{
-    CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_SWIFTNESS,
-    CARD_WOUND,
+    CARD_AGILITY, CARD_BANNER_OF_COMMAND, CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL, CARD_MARCH,
+    CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS};
 use mk_data::skills::{
@@ -991,9 +991,11 @@ fn bright_negotiation_turn_cooldown() {
 #[test]
 fn on_her_own_no_unit_recruited_influence_3() {
     let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_ON_HER_OWN);
-    // No unit recruited flag → should get 3
+    // No unit recruited flag → offers choice: 0 = +3 & CannotRecruit, 1 = +1
     let before = state.players[0].influence_points;
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 0);
     assert_eq!(state.players[0].influence_points, before + 3);
 }
 
@@ -1012,6 +1014,494 @@ fn on_her_own_turn_cooldown() {
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_WOLFHAWK_ON_HER_OWN));
+}
+
+fn setup_wolfhawk_at_site(
+    site_type: SiteType,
+    is_conquered: bool,
+    city_color: Option<BasicManaColor>,
+) -> (GameState, UndoStack) {
+    let (mut state, undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_ON_HER_OWN);
+    let coord = mk_types::hex::HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        mk_types::state::HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(mk_types::state::Site {
+                site_type,
+                owner: None,
+                is_conquered,
+                is_burned: false,
+                city_color,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(coord);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    (state, undo)
+}
+
+#[test]
+fn on_her_own_plus_3_blocks_recruit_unit() {
+    // Standard 4-cost unit blocked
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].influence_points = 1;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::RecruitUnit { .. })),
+        "RecruitUnit must not be legal after On Her Own +3 Influence"
+    );
+    let recruit_err = crate::commerce::validate_recruit_unit(
+        &state,
+        0,
+        &mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        0,
+        4,
+    );
+    assert!(
+        recruit_err.is_err(),
+        "validate_recruit_unit must reject recruitment after On Her Own +3 Influence"
+    );
+
+    // 0-cost unit discounted by Bonds of Loyalty is also blocked
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0);
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::RecruitUnit { .. })),
+        "RecruitUnit must remain hidden even for 0-cost Bonds of Loyalty unit"
+    );
+    assert!(
+        crate::commerce::validate_recruit_unit(
+            &state,
+            0,
+            &mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            0,
+            0,
+        )
+        .is_err(),
+        "validate_recruit_unit must reject 0-cost Bonds of Loyalty recruitment when CannotRecruit is active"
+    );
+}
+
+#[test]
+fn on_her_own_cannot_recruit_does_not_block_other_commerce_free_recruit_or_unit_reward() {
+    // 1. HealUnitAtSite at Village
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 Influence & CannotRecruit
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::HealUnitAtSite { .. })));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+        },
+        epoch,
+    )
+    .expect("HealUnitAtSite must succeed under CannotRecruit");
+    assert!(!state.players[0].units[0].wounded);
+
+    // 2. LearnAdvancedAction at Monastery
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Monastery, false, None);
+    state.players[0].influence_points = 3;
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_AGILITY)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 -> 6 Influence & CannotRecruit
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::LearnAdvancedAction { .. })));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::LearnAdvancedAction {
+            card_id: CardId::from(CARD_AGILITY),
+            offer_index: 0,
+        },
+        epoch,
+    )
+    .expect("LearnAdvancedAction must succeed under CannotRecruit");
+
+    // 3. BuySpell at conquered MageTower
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::MageTower, true, None);
+    state.players[0].influence_points = 4;
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Red,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 -> 7 Influence & CannotRecruit
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::BuySpell { .. })));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::BuySpell {
+            card_id: CardId::from(CARD_FIREBALL),
+            offer_index: 0,
+            mana_color: BasicManaColor::Red,
+        },
+        epoch,
+    )
+    .expect("BuySpell must succeed under CannotRecruit");
+
+    // 4. AddEliteToOffer at conquered White City
+    let (mut state, mut undo) =
+        setup_wolfhawk_at_site(SiteType::City, true, Some(BasicManaColor::White));
+    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 Influence & CannotRecruit
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions.actions.contains(&LegalAction::AddEliteToOffer));
+
+    // 5. FreeRecruit (Banner of Command powered)
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .expect("FreeRecruit card must remain playable under CannotRecruit");
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].units[0].unit_id.as_str(), UNIT_PEASANTS);
+
+    // 6. SiteReward::Unit
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+    state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: mk_types::pending::SiteReward::Unit,
+        reward_index: 0,
+    });
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let reward_action = LegalAction::SelectReward {
+        card_id: CardId::from(UNIT_PEASANTS),
+        unit_id: Some(mk_types::ids::UnitId::from(UNIT_PEASANTS)),
+        reward_index: 0,
+    };
+    assert!(actions.actions.contains(&reward_action));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &reward_action, epoch)
+        .expect("SiteReward::Unit must remain selectable under CannotRecruit");
+    assert_eq!(state.players[0].units.len(), 1);
+}
+
+#[test]
+fn on_her_own_choice_1_allows_recruit_and_recruit_first_auto_grants_1() {
+    // Part A: choosing +1 allows RecruitUnit immediately afterward
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].influence_points = 3;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 1); // +1 Influence, no CannotRecruit
+
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(!crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+
+    let recruit_action = LegalAction::RecruitUnit {
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+    };
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions.actions.contains(&recruit_action));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch)
+        .expect("RecruitUnit should succeed after choosing On Her Own +1");
+    assert_eq!(state.players[0].units.len(), 1);
+
+    // Part B: recruiting first auto-grants +1 with no choice prompt
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].influence_points = 4;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::HAS_RECRUITED_UNIT_THIS_TURN));
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "No choice prompt should appear after already recruiting a unit"
+    );
+    assert_eq!(state.players[0].influence_points, 1);
+}
+
+#[test]
+fn on_her_own_circlet_basic_both_orders() {
+    // Order 1: +1 first, then +3 & CannotRecruit → total +4 Influence and recruiting blocked
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].skills.clear();
+    state.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_ON_HER_OWN)];
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    resolve_choice(&mut state, &mut undo, 1); // +1
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+    assert!(state.players[0].pending.active.is_none());
+
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RecruitUnit { .. })));
+
+    // Order 2: +3 & CannotRecruit first, then +1 → total +4 Influence and recruiting still blocked
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].skills.clear();
+    state.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_ON_HER_OWN)];
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 1); // +1
+    assert!(state.players[0].pending.active.is_none());
+
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RecruitUnit { .. })));
+}
+
+#[test]
+fn on_her_own_hidden_outside_interaction_is_influence_only() {
+    let def = mk_data::skills::get_skill(SKILL_WOLFHAWK_ON_HER_OWN).unwrap();
+    assert!(crate::legal_actions::cards::is_influence_only(
+        def.effect.as_ref().unwrap()
+    ));
+
+    let (mut state, undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_ON_HER_OWN);
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_ON_HER_OWN
+        )),
+        "On Her Own must stay hidden outside interaction"
+    );
+
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_ON_HER_OWN
+        )),
+        "On Her Own must be available during interaction"
+    );
+}
+
+#[test]
+fn on_her_own_undo_restores_cannot_recruit_and_reenables_recruit() {
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].influence_points = 4;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    let recruit_action = LegalAction::RecruitUnit {
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+    };
+
+    let before_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(before_actions.actions.contains(&recruit_action));
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+
+    assert_eq!(state.players[0].influence_points, 7);
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    let blocked_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!blocked_actions.actions.contains(&recruit_action));
+
+    // Undo choice resolution → CannotRecruit cleared, pending choice restored
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(!crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    assert!(state.players[0].pending.active.is_some());
+
+    // Undo skill activation → influence restored and RecruitUnit re-enabled
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(!crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    let restored_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(restored_actions.actions.contains(&recruit_action));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch)
+        .expect("RecruitUnit must succeed after Undo");
+    assert_eq!(state.players[0].units.len(), 1);
 }
 
 // ---- Arcane Disguise (Krang) ----
