@@ -240,16 +240,20 @@ pub fn classify_volkare_card(card_id: &str) -> Option<VolkareCardAction> {
 
 /// Flip the top card (index `0`) of Volkare's Deed Deck onto `deed_discard`.
 ///
-/// Validates before mutating: returns `None` without modifying deck state when Volkare is
-/// absent, static, defeated, has an empty deck, or has an unclassifiable top card.
+/// Returns `None` without mutating deck state when Volkare is absent, static, defeated,
+/// or has an empty deck. If a popped card cannot be classified (e.g. an artifact), it is
+/// still discarded and `None` is returned so subsequent turns are not wedged.
 pub fn flip_volkare_card(state: &mut GameState) -> Option<VolkareFlippedCard> {
     let volkare = state.volkare.as_mut()?;
-    if volkare.movement_mode == VolkareMovementMode::Static || volkare.is_defeated {
+    if volkare.movement_mode == VolkareMovementMode::Static
+        || volkare.is_defeated
+        || volkare.deed_deck.is_empty()
+    {
         return None;
     }
-    let action = classify_volkare_card(volkare.deed_deck.first()?.as_str())?;
     let card_id = volkare.deed_deck.remove(0);
     volkare.deed_discard.push(card_id.clone());
+    let action = classify_volkare_card(card_id.as_str())?;
     Some(VolkareFlippedCard { card_id, action })
 }
 
@@ -285,42 +289,43 @@ pub fn reroll_volkare_matching_source_die(
 }
 
 /// Execute Volkare's shared card-flip prelude (roll mana die on Wound, reroll matching Source
-/// die on Action/Spell, or emit `Frenzy` without touching Source when empty).
-pub fn resolve_volkare_card_prelude(state: &mut GameState) -> VolkareTurnDirective {
-    match flip_volkare_card(state) {
-        None => VolkareTurnDirective::Frenzy,
-        Some(VolkareFlippedCard {
-            card_id,
-            action: VolkareCardAction::Wound,
-        }) => {
+/// die on Action/Spell, or emit `Some(Frenzy)` without touching Source when an active moving
+/// Volkare's deck is empty).
+///
+/// Returns `None` when Volkare is absent, static, defeated, or flips an unclassifiable card.
+pub fn resolve_volkare_card_prelude(state: &mut GameState) -> Option<VolkareTurnDirective> {
+    let volkare = state.volkare.as_ref()?;
+    if volkare.movement_mode == VolkareMovementMode::Static || volkare.is_defeated {
+        return None;
+    }
+    if volkare.deed_deck.is_empty() {
+        return Some(VolkareTurnDirective::Frenzy);
+    }
+    let flipped = flip_volkare_card(state)?;
+    match flipped.action {
+        VolkareCardAction::Wound => {
             let rolled_mana = roll_volkare_mana_die(state)
                 .expect("volkare verified present by flip_volkare_card");
-            VolkareTurnDirective::Wound {
-                card_id,
+            Some(VolkareTurnDirective::Wound {
+                card_id: flipped.card_id,
                 rolled_mana,
-            }
+            })
         }
-        Some(VolkareFlippedCard {
-            card_id,
-            action: VolkareCardAction::Action { color },
-        }) => {
+        VolkareCardAction::Action { color } => {
             let rerolled_die_id = reroll_volkare_matching_source_die(state, color);
-            VolkareTurnDirective::Action {
-                card_id,
+            Some(VolkareTurnDirective::Action {
+                card_id: flipped.card_id,
                 color,
                 rerolled_die_id,
-            }
+            })
         }
-        Some(VolkareFlippedCard {
-            card_id,
-            action: VolkareCardAction::Spell { color },
-        }) => {
+        VolkareCardAction::Spell { color } => {
             let rerolled_die_id = reroll_volkare_matching_source_die(state, color);
-            VolkareTurnDirective::Spell {
-                card_id,
+            Some(VolkareTurnDirective::Spell {
+                card_id: flipped.card_id,
                 color,
                 rerolled_die_id,
-            }
+            })
         }
     }
 }
@@ -1205,11 +1210,29 @@ mod tests {
             ]
         );
 
-        // Unclassifiable top card (artifact) returns None without mutating deck or discard.
-        state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
+        // Unclassifiable top card (artifact) is discarded and returns None without wedging cards behind it.
+        state.volkare.as_mut().unwrap().deed_deck = vec![
+            CardId::from(CARD_BANNER_OF_COMMAND),
+            CardId::from(CARD_MARCH),
+        ];
         assert_eq!(flip_volkare_card(&mut state), None);
-        assert_eq!(state.volkare.as_ref().unwrap().deed_deck.len(), 1);
-        assert_eq!(state.volkare.as_ref().unwrap().deed_discard.len(), 4);
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_deck,
+            vec![CardId::from(CARD_MARCH)]
+        );
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_discard.last(),
+            Some(&CardId::from(CARD_BANNER_OF_COMMAND))
+        );
+        assert_eq!(
+            flip_volkare_card(&mut state),
+            Some(VolkareFlippedCard {
+                card_id: CardId::from(CARD_MARCH),
+                action: VolkareCardAction::Action {
+                    color: BasicManaColor::Green,
+                },
+            })
+        );
 
         // Static, defeated, and absent Volkare return None without mutating deck.
         state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
@@ -1246,11 +1269,11 @@ mod tests {
         let d1 = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d1,
-            VolkareTurnDirective::Action {
+            Some(VolkareTurnDirective::Action {
                 card_id: CardId::from(CARD_RAGE),
                 color: BasicManaColor::Red,
                 rerolled_die_id: Some(SourceDieId::from(DIE_1)),
-            }
+            })
         );
         assert_eq!(state.source.dice[0].color, ManaColor::Gold);
         assert_eq!(state.source.dice[1].color, expected_die_1_color);
@@ -1269,11 +1292,11 @@ mod tests {
         let d2 = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d2,
-            VolkareTurnDirective::Spell {
+            Some(VolkareTurnDirective::Spell {
                 card_id: CardId::from(CARD_MANA_CLAIM),
                 color: BasicManaColor::Blue,
                 rerolled_die_id: Some(SourceDieId::from(DIE_0)),
-            }
+            })
         );
         assert_eq!(state.source.dice[0].color, expected_die_0_color);
         assert_eq!(state.rng, expected_rng);
@@ -1290,11 +1313,11 @@ mod tests {
         let d_night = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d_night,
-            VolkareTurnDirective::Action {
+            Some(VolkareTurnDirective::Action {
                 card_id: CardId::from(CARD_RAGE),
                 color: BasicManaColor::Red,
                 rerolled_die_id: None,
-            }
+            })
         );
         assert_eq!(state.rng, rng_before);
         assert_eq!(state.source.dice[0].color, ManaColor::Gold);
@@ -1361,11 +1384,11 @@ mod tests {
         let d_held = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d_held,
-            VolkareTurnDirective::Action {
+            Some(VolkareTurnDirective::Action {
                 card_id: CardId::from(CARD_RAGE),
                 color: BasicManaColor::Red,
                 rerolled_die_id: None,
-            }
+            })
         );
         assert_eq!(state.rng, rng_before);
         for i in 0..5 {
@@ -1384,11 +1407,11 @@ mod tests {
         let d_free = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d_free,
-            VolkareTurnDirective::Action {
+            Some(VolkareTurnDirective::Action {
                 card_id: CardId::from(CARD_RAGE),
                 color: BasicManaColor::Red,
                 rerolled_die_id: Some(SourceDieId::from(DIE_6)),
-            }
+            })
         );
         assert_eq!(state.source.dice[6].color, expected_die_6_color);
         assert_eq!(state.rng, expected_rng);
@@ -1398,6 +1421,10 @@ mod tests {
         assert_eq!(state.source.dice[5].color, ManaColor::Gold);
 
         // 4. Wound updates volkare.mana_die deterministically via roll_volkare_mana_die without touching Source.
+        state.players[0].used_die_ids.clear();
+        state.players[0].mana_draw_die_ids.clear();
+        state.players[0].tactic_state.stored_mana_die = None;
+        state.active_modifiers.clear();
         state.source.dice = vec![make_source_die(DIE_0, ManaColor::Red, false)];
         state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_WOUND)];
         let mut expected_rng = state.rng;
@@ -1405,21 +1432,51 @@ mod tests {
         let d_wound = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d_wound,
-            VolkareTurnDirective::Wound {
+            Some(VolkareTurnDirective::Wound {
                 card_id: CardId::from(CARD_WOUND),
                 rolled_mana: expected_mana,
-            }
+            })
         );
         assert_eq!(state.volkare.as_ref().unwrap().mana_die, expected_mana);
         assert_eq!(state.rng, expected_rng);
         assert_eq!(state.source.dice[0].color, ManaColor::Red);
 
-        // 5. Empty deck returns Frenzy without touching Source or advancing RNG.
+        // 5. Empty deck on active moving Volkare returns Some(Frenzy) without touching Source or advancing RNG.
         let rng_before = state.rng;
         let d_frenzy = resolve_volkare_card_prelude(&mut state);
-        assert_eq!(d_frenzy, VolkareTurnDirective::Frenzy);
+        assert_eq!(d_frenzy, Some(VolkareTurnDirective::Frenzy));
         assert_eq!(state.rng, rng_before);
         assert_eq!(state.source.dice[0].color, ManaColor::Red);
+
+        // 6. Unclassifiable top card in a non-empty deck returns None (NOT Frenzy) and advances past it.
+        state.volkare.as_mut().unwrap().deed_deck = vec![
+            CardId::from(CARD_BANNER_OF_COMMAND),
+            CardId::from(CARD_RAGE),
+        ];
+        let rng_before = state.rng;
+        assert_eq!(resolve_volkare_card_prelude(&mut state), None);
+        assert_eq!(state.rng, rng_before);
+        assert_eq!(state.source.dice[0].color, ManaColor::Red);
+        // Next turn flips CARD_RAGE normally (deck is not wedged).
+        assert!(matches!(
+            resolve_volkare_card_prelude(&mut state),
+            Some(VolkareTurnDirective::Action {
+                ref card_id,
+                color: BasicManaColor::Red,
+                rerolled_die_id: Some(_),
+            }) if card_id.as_str() == CARD_RAGE
+        ));
+
+        // 7. Static, defeated, and absent Volkare return None (never Frenzy).
+        state.volkare.as_mut().unwrap().movement_mode = VolkareMovementMode::Static;
+        assert_eq!(resolve_volkare_card_prelude(&mut state), None);
+
+        state.volkare.as_mut().unwrap().movement_mode = VolkareMovementMode::Moving;
+        state.volkare.as_mut().unwrap().is_defeated = true;
+        assert_eq!(resolve_volkare_card_prelude(&mut state), None);
+
+        state.volkare = None;
+        assert_eq!(resolve_volkare_card_prelude(&mut state), None);
     }
 
     #[test]
