@@ -1155,6 +1155,10 @@ pub struct VolkareState {
     pub is_defeated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub army: Option<VolkareArmyState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deed_deck: Vec<CardId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deed_discard: Vec<CardId>,
 }
 
 /// Dummy player for solo mode.

@@ -558,6 +558,10 @@ pub struct ClientVolkareState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub army: Option<ClientVolkareArmy>,
+    #[serde(default)]
+    pub deed_deck_count: usize,
+    #[serde(default)]
+    pub deed_discard: Vec<CardId>,
 }
 
 #[cfg(test)]

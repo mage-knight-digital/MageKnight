@@ -60,7 +60,7 @@ All core game systems are implemented:
 | `enums.rs` | All game enums (ManaColor, Element, Terrain, GamePhase, CombatPhase, Hero, EnemyColor, SiteType, TileId, etc.) |
 | `hex.rs` | HexCoord {q,r}, HexDirection, HexEdge (canonicalized wall/edge pair), `rotate_hex_offset()`, tile placement offsets |
 | `legal_action.rs` | Executable `LegalAction` enum and payload types, including `ManaSourceInfo` |
-| `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`, `VolkareArmyState`), PlayerFlags bitfield (22 bools → u32) |
+| `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`, `VolkareArmyState`, `deed_deck`/`deed_discard`), PlayerFlags bitfield (22 bools → u32) |
 | `pending.rs` | ActivePending (28 variants) + DeferredPending (4 variants) + PendingQueue |
 | `effect.rs` | EffectType enum (100+ discriminants), CardEffect enum, EffectCondition, ScalingFactor |
 | `modifier.rs` | ModifierEffect union (50+ variants), ActiveModifier, ModifierDuration/Scope/Source, RuleOverride (21 variants) |
@@ -80,7 +80,7 @@ All core game systems are implemented:
 | `action_pipeline/` | `apply_legal_action()` dispatch (`mod.rs`), event synthesis & state-delta diffing (`event_synthesis.rs`), exhaustive error-safe undo classification (`undo_policy.rs`), and domain handlers (`choices`, `combat_actions`, `combat_end`, `conversions`, `sites`, `tactics`, `turn_flow`, `units`) |
 | `combat/` | Combat resolution, city bonuses, elemental calculations, enemy abilities |
 | `undo.rs` | `UndoStack` (snapshot-based): `save`, monotonic-epoch `restore_preserving_epoch` / `restore_next_epoch`, `peek_snapshot`, `set_checkpoint`, `clear` |
-| `volkare.rs` | Volkare lifecycle (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`), mana die (`roll_volkare_mana_die`), `execute_volkare_move()`, `execute_volkare_turn()` |
+| `volkare.rs` | Volkare lifecycle (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`), mana die (`roll_volkare_mana_die`), `execute_volkare_move()`, Deed Deck & turn prelude (`VolkareDeckConfig`, `compose_volkare_deed_deck`, `init_volkare_deed_deck`, `classify_volkare_card`, `flip_volkare_card`, `reroll_volkare_matching_source_die`, `resolve_volkare_card_prelude`, `VolkareTurnDirective`), `execute_volkare_turn()` |
 | `volkare_army.rs` | Volkare army creation (`create_volkare_army`), reinforcement (`add_volkare_army_token`), reveal (`reveal_all_volkare_tokens`, `reveal_volkare_token`), elimination (`eliminate_volkare_tokens`), and client projection (`to_client_volkare_army`) |
 
 ### mk-data Module Guide
@@ -88,7 +88,7 @@ All core game systems are implemented:
 | Module | What's in it |
 |--------|-------------|
 | `cards/` | Basic actions (by color), advanced actions, artifact cards, spell definitions |
-| `heroes.rs` | Standard deck, per-hero replacements, `build_starting_deck()`, starting stats |
+| `heroes.rs` | Standard deck, per-hero replacements, `build_starting_deck()`, `select_unused_hero()`, starting stats |
 | `tiles.rs` | Tile hex layouts (starting, countryside, core), portals, rampaging enemies |
 | `enemies.rs` | 72 enemy definitions with abilities, resistances, attacks |
 | `units.rs` | 31 unit definitions with recruitment costs, abilities, activation effects |

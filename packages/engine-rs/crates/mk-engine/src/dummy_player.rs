@@ -11,7 +11,7 @@
 
 use mk_data::cards::{get_card_color, get_spell_color};
 use mk_data::heroes::{
-    available_heroes, build_starting_deck_for_expansions, hero_starting_crystals, ALL_EXPANSIONS,
+    build_starting_deck_for_expansions, hero_starting_crystals, select_unused_hero, ALL_EXPANSIONS,
 };
 use mk_types::enums::{BasicManaColor, Hero};
 use mk_types::ids::CardId;
@@ -36,14 +36,7 @@ pub fn select_dummy_hero_for_expansions(
     enabled_expansions: &[ExpansionId],
     rng: &mut RngState,
 ) -> Hero {
-    let available: Vec<Hero> = available_heroes(enabled_expansions)
-        .into_iter()
-        .filter(|h| !used_heroes.contains(h))
-        .collect();
-    let idx = rng
-        .random_index(available.len())
-        .expect("No available heroes for dummy player");
-    available[idx]
+    select_unused_hero(used_heroes, enabled_expansions, rng)
 }
 
 /// Select a random hero not already in use (across all expansions).
