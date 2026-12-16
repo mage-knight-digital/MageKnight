@@ -78,6 +78,8 @@ Protocol version 2 requires `offers.monasteryAdvancedActions` in every snapshot 
 
 Protocol version 3 requires `map.hexes[*].ruinsToken` (`ClientRuinsToken | null`) on every hex in every snapshot (#1392). A version 2 server omits that field, so a version 3 client rejects the connection during the handshake. Replay snapshots produced before the field was introduced need to be regenerated.
 
+Protocol version 4 adds `ResolveVolkareAttack` (#489). Older clients cannot respond to the blocking defender prompt. Deploy the server and client together.
+
 ## Independently deliverable action flows
 
 Existing exact legal tokens can be dispatched without waiting for type generation. #1242 shipped in #1263, which also changed the wire by adding owner-visible choice data and `viewerPlayerId`; #1254 can proceed where public tokens already carry the data. Do not make all of #1230 depend on this RFC.

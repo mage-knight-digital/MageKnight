@@ -11,7 +11,11 @@ import {
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  VOLKARE_ATTACK_FLEE,
+  VOLKARE_ATTACK_FULL_TURN,
+  VOLKARE_ATTACK_LIMITED,
   MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
   SERVER_MSG_ERROR,
   SERVER_MSG_GAME_STARTED,
@@ -201,6 +205,10 @@ export function isActionToken(value: unknown): value is LegalAction {
   if (keys.length !== 1 || !isId(variant)) return false;
   const payload = value[variant];
   if (!isRecord(payload)) return false;
+  if (variant === ACTION_RESOLVE_VOLKARE_ATTACK) {
+    const decision = payload["decision"];
+    return decision === VOLKARE_ATTACK_LIMITED || decision === VOLKARE_ATTACK_FULL_TURN || decision === VOLKARE_ATTACK_FLEE;
+  }
   if (variant === ACTION_PROPOSE_COOPERATIVE_ASSAULT) {
     return isCooperativeProposePayload(payload);
   }

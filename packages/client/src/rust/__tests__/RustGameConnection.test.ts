@@ -76,6 +76,7 @@ import {
   RustGameConnection,
   type RustGameConnectionOptions,
 } from "../RustGameConnection";
+import { isActionToken } from "../decodeServerMessage";
 import { findAction, hasAction } from "../legalActionUtils";
 import {
   ERR_GAME_NOT_FOUND,
@@ -1568,6 +1569,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       { ...validUpdate, epoch: -1 },
       { ...validUpdate, epoch: Number.MAX_SAFE_INTEGER + 1 },
       { ...validUpdate, legal_actions: [{ SelectTactic: null }] },
+      { ...validUpdate, legal_actions: [{ ResolveVolkareAttack: { decision: null } }] },
       { ...validUpdate, events: [null] },
       { ...validUpdate, state: { ...initial, players: [null] } },
     ];
@@ -1585,6 +1587,8 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     // Compile-time verification: every live Rust frame and exhaustive sample must typecheck
     // directly against the ts-rs generated declarations under strict TypeScript.
     const samples = fixture["contractSamples"] as Record<string, unknown>;
+    const legalActions = samples["legalActions"];
+    expect(Array.isArray(legalActions) && legalActions.every(isActionToken)).toBe(true);
 
     // Lock Setup UI's expandDayNightSequencePreview directly to Rust's authoritative roundSchedule.
     solo.deliver(
@@ -1730,8 +1734,8 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
   }
 });
 
-test("rejects the protocol used before ruinsToken became required", () => {
-  for (const previousProtocolVersion of [1, 2]) {
+test("rejects protocols predating the Volkare attack decision", () => {
+  for (const previousProtocolVersion of [1, 2, 3]) {
     const { connection, deliver, options } = openConnection(SESSION_MODE_ONLINE, {
       autoHello: false,
     });
