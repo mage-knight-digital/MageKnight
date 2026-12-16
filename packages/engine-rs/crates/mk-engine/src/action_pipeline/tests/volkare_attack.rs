@@ -113,9 +113,14 @@ fn volkare_attack_flee_applies_consequence_and_advances_turn() {
     .unwrap();
     initiate_volkare_attack(&mut state, options).unwrap();
     undo.save(&state);
-    apply_enumerated(&mut state, &mut undo, |a| {
+    let result = apply_enumerated(&mut state, &mut undo, |a| {
         matches!(a, LegalAction::ResolveVolkareAttack { decision: Flee })
     });
+    const RESPONSE: &str = "ResolveVolkareAttack";
+    assert!(matches!(result.events.first(),
+        Some(GameEvent::ActionTaken { player_id, action_type, detail: Some(label) })
+        if *player_id == state.players[0].id && action_type == RESPONSE && label == "Flee"
+    ));
     assert!(!undo.can_undo());
     assert_eq!(state.wound_pile_count, Some(2));
     let player = &state.players[0];
@@ -214,6 +219,24 @@ fn volkare_attack_full_turn_flips_token_runs_end_turn_and_skips_next_turn() {
     assert_eq!(active_player_id(&state), Some(&state.players[1].id));
     assert!(!state.players[0].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
     assert_eq!(state.players[0].hand, hand);
+}
+
+#[test]
+fn volkare_attack_full_turn_closes_an_announced_round_after_the_last_defender() {
+    let (mut state, mut undo) = attack_game();
+    state.end_of_round_announced_by = Some(state.players[1].id.clone());
+    state.players_with_final_turn = vec![state.players[0].id.clone()];
+    let old_round = state.round;
+    respond(&mut state, &mut undo, FaceVolkareFullTurn);
+    ranged_victory(&mut state, &mut undo);
+    let result = apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::EndTurn);
+    assert_eq!(state.round, old_round + 1);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert!(state.pending_volkare_attack.is_none());
+    assert!(state.players_with_final_turn.is_empty());
+    assert!(result.events.iter().any(|event| {
+        matches!(event, GameEvent::RoundEnded { round } if *round == old_round)
+    }));
 }
 
 #[test]
@@ -426,4 +449,67 @@ fn volkare_attack_limited_discards_powered_box_without_losing_the_revealed_artif
     assert!(state.combat.is_none());
     assert_eq!(state.players[0].discard, [CardId::from(CARD_MYSTERIOUS_BOX)]);
     assert_eq!(state.decks.artifact_deck, expected);
+}
+
+#[test]
+fn volkare_attack_limited_search_scores_wounds_and_knockout_after_cleanup() {
+    use crate::combat_search::{search_combat, CombatSearchConfig};
+
+    let (mut state, mut undo) = attack_game();
+    state.players[0].hand.clear();
+    state.players[0].skills.clear();
+    state.volkare.as_mut().unwrap().army.as_mut().unwrap().tokens.push(prowlers(2));
+    respond(&mut state, &mut undo, FaceVolkareLimited);
+    for _ in 0..3 {
+        apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::EndCombatPhase);
+    }
+    let player = &state.players[0];
+    let damage = player.wounds_received_this_turn.hand;
+    assert!(damage >= 5 && player.flags.contains(PlayerFlags::KNOCKED_OUT));
+    let config = CombatSearchConfig { seed_rollouts: 0, ..Default::default() };
+    let result = search_combat(&state, &config);
+    assert_eq!(result.actions.last(), Some(&LegalAction::EndCombatPhase));
+    assert_eq!(result.wounds_taken, damage);
+    assert!(result.knocked_out);
+    assert_eq!(
+        result.score,
+        -f64::from(damage) * config.eval_weights.wound - config.eval_weights.knocked_out_penalty
+    );
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::EndCombatPhase);
+    assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
+}
+
+#[test]
+fn volkare_attack_grants_starting_mana_only_for_full_turn() {
+    use mk_data::cards::CARD_MANA_CLAIM;
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
+
+    let (mut state, _) = attack_game();
+    place_site(&mut state, SiteType::MagicalGlade);
+    let player_id = state.players[0].id.clone();
+    let claimed_die_id = state.source.dice[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut state,
+        0,
+        CARD_MANA_CLAIM,
+        ModifierSource::Card { card_id: CardId::from(CARD_MANA_CLAIM), player_id },
+        ModifierDuration::Round,
+        ModifierScope::SelfScope,
+        ModifierEffect::ManaClaimSustained { color: BasicManaColor::White, claimed_die_id },
+    );
+    for decision in [FaceVolkareFullTurn, FaceVolkareLimited, Flee] {
+        let mut game = state.clone();
+        let options = VolkareAttackOptions::standard(&game, 0, VolkareFleeConsequence::None).unwrap();
+        initiate_volkare_attack(&mut game, options).unwrap();
+        apply_enumerated(&mut game, &mut UndoStack::new(), |a| {
+            *a == LegalAction::ResolveVolkareAttack { decision }
+        });
+        let colors: Vec<_> = game.players[0].pure_mana.iter().map(|m| m.color).collect();
+        if decision == FaceVolkareFullTurn {
+            assert_eq!(colors, [ManaColor::White, ManaColor::Gold]);
+        } else {
+            assert!(colors.is_empty());
+        }
+    }
 }

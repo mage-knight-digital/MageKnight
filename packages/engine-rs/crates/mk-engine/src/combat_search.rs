@@ -555,8 +555,9 @@ impl CombatScore {
     fn evaluate(pre: &PreCombatSnapshot, state: &GameState, w: &CombatEvalWeights) -> Self {
         let player = &state.players[0];
         let fame_gained = player.fame.saturating_sub(pre.fame);
-        let wounds_taken =
-            player.wounds_received_this_turn.hand + player.wounds_received_this_turn.discard;
+        let wounds = player.wounds_received_this_turn;
+        let wounds_taken = state.completed_combat.as_ref()
+            .map_or(wounds.hand + wounds.discard, |end| end.wounds_taken);
         let cards_remaining = player.hand.iter().filter(|c| c.as_str() != CARD_WOUND).count();
         let crystals_now = player.crystals.red
             + player.crystals.blue
@@ -570,7 +571,8 @@ impl CombatScore {
             .combat
             .as_ref()
             .map_or(0, |c| c.wounds_to_hand_for_player(&player.id));
-        let knocked_out = player.flags.contains(mk_types::state::PlayerFlags::KNOCKED_OUT)
+        let knocked_out = state.completed_combat.as_ref().is_some_and(|end| end.knocked_out)
+            || player.flags.contains(mk_types::state::PlayerFlags::KNOCKED_OUT)
             || crate::combat_resolution::is_knockout_triggered(
                 combat_wounds_to_hand,
                 crate::combat_resolution::printed_hand_limit(player),

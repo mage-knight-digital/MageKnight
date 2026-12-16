@@ -1025,7 +1025,12 @@ fn complete_player_end_turn(
 
 /// Auto-execute any consecutive non-player turns (dummy player or moving Volkare)
 /// starting at `*next_turn_idx`.
-pub(crate) fn advance_past_non_player_turns(state: &mut GameState, next_turn_idx: &mut usize) {
+/// A resumed attack completes the current Volkare slot without repeating its Deed.
+pub(crate) fn advance_past_non_player_turns(
+    state: &mut GameState,
+    next_turn_idx: &mut usize,
+    mut finished_attack: Option<VolkareAttackOutcome>,
+) {
     let turn_order_len = state.turn_order.len();
     if turn_order_len == 0 {
         return;
@@ -1054,11 +1059,14 @@ pub(crate) fn advance_past_non_player_turns(state: &mut GameState, next_turn_idx
         } else if crate::volkare::is_volkare_actor(actor_id) {
             // Volkare neither announces End of Round nor takes turns after a player
             // announces End of Round or scenario end triggers (#506).
-            if !state.scenario_end_triggered
-                && state.end_of_round_announced_by.is_none()
-                && crate::volkare::execute_volkare_turn(state)
-                    == crate::volkare::VolkareTurnOutcome::PausedForInteraction
-            {
+            let outcome = if let Some(attack) = finished_attack.take() {
+                crate::volkare::on_volkare_attack_finished(state, attack)
+            } else if state.scenario_end_triggered || state.end_of_round_announced_by.is_some() {
+                crate::volkare::VolkareTurnOutcome::Completed
+            } else {
+                crate::volkare::execute_volkare_turn(state)
+            };
+            if outcome == crate::volkare::VolkareTurnOutcome::PausedForInteraction {
                 return;
             }
             *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
@@ -1167,7 +1175,7 @@ fn advance_turn_with_round_end_candidates(
         return EndTurnResult::GameEnded;
     }
 
-    advance_from_turn_slot(state)
+    advance_from_turn_slot(state, None)
 }
 
 /// Resume after Volkare without charging a player for an additional turn.
@@ -1186,19 +1194,21 @@ pub(crate) fn finish_volkare_turn_and_advance(state: &mut GameState) -> EndTurnR
         took_full_turn: attack.phase == VolkareAttackPhase::InFullTurn,
         combat_outcome: attack.combat_outcome,
     };
-    match crate::volkare::on_volkare_attack_finished(state, outcome) {
-        crate::volkare::VolkareTurnOutcome::Completed => advance_from_turn_slot(state),
-        crate::volkare::VolkareTurnOutcome::PausedForInteraction => EndTurnResult::VolkareInteraction,
-    }
+    advance_from_turn_slot(state, Some(outcome))
 }
 
-fn advance_from_turn_slot(state: &mut GameState) -> EndTurnResult {
-    // Advance through turn_order, auto-executing dummy player turns
+fn advance_from_turn_slot(
+    state: &mut GameState,
+    finished_attack: Option<VolkareAttackOutcome>,
+) -> EndTurnResult {
     let turn_order_len = state.turn_order.len();
-    let mut next_turn_idx = (state.current_player_index as usize + 1) % turn_order_len;
-
-    // Auto-execute non-player turns (dummy / moving Volkare) before checking real players (FAQ S17)
-    advance_past_non_player_turns(state, &mut next_turn_idx);
+    let current = state.current_player_index as usize;
+    let mut next_turn_idx = if finished_attack.is_some() {
+        current
+    } else {
+        (current + 1) % turn_order_len
+    };
+    advance_past_non_player_turns(state, &mut next_turn_idx, finished_attack);
 
     // Auto-skip players with flipped round-order tokens (from cooperative assaults)
     {
@@ -1251,7 +1261,7 @@ fn advance_from_turn_slot(state: &mut GameState) -> EndTurnResult {
 
                     // 5. Advance past this player, skip any non-player actors
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-                    advance_past_non_player_turns(state, &mut next_turn_idx);
+                    advance_past_non_player_turns(state, &mut next_turn_idx, None);
 
                     safety += 1;
                     continue;
@@ -1297,11 +1307,7 @@ fn advance_from_turn_slot(state: &mut GameState) -> EndTurnResult {
         }
     }
 
-    // Grant Mana Claim sustained tokens for the next player
-    grant_mana_claim_sustained_tokens(state, next_player_idx);
-
-    // Setup next player: Magical Glade mana
-    apply_magical_glade_mana(state, next_player_idx);
+    grant_turn_start_mana(state, next_player_idx);
 
     // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
     // against the player's current hand, deck, and Mana Source BEFORE plunder setup so a
@@ -1899,6 +1905,11 @@ fn apply_deep_mine_choice(state: &mut GameState, player_idx: usize) -> bool {
         // 0 gainable — all maxed, skip
     }
     false
+}
+
+pub(crate) fn grant_turn_start_mana(state: &mut GameState, player_idx: usize) {
+    grant_mana_claim_sustained_tokens(state, player_idx);
+    apply_magical_glade_mana(state, player_idx);
 }
 
 /// Grant Mana Claim sustained tokens: for each ManaClaimSustained modifier owned by the player,

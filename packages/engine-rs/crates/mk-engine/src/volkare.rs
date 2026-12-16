@@ -363,6 +363,7 @@ pub enum VolkareTurnOutcome {
 }
 
 impl VolkareAttackOptions {
+    /// Scenario default: all current troops, flight allowed and a fresh combat die.
     pub fn standard(
         state: &GameState,
         target_player_idx: usize,
@@ -529,6 +530,7 @@ pub(crate) fn apply_resolve_volkare_attack(
     if full {
         player.flags.insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
         attack.phase = VolkareAttackPhase::InFullTurn;
+        crate::end_turn::grant_turn_start_mana(state, player_idx);
     } else {
         player
             .flags
@@ -1011,7 +1013,7 @@ mod tests {
         // DummyPlayer turn still executes normally in turn_order alongside static Volkare.
         let dummy_idx_before = state.dummy_player.as_ref().unwrap().current_turn_index;
         let mut next_turn_idx = 1; // points to __dummy__
-        crate::end_turn::advance_past_non_player_turns(&mut state, &mut next_turn_idx);
+        crate::end_turn::advance_past_non_player_turns(&mut state, &mut next_turn_idx, None);
         assert_eq!(next_turn_idx, 0);
         assert_eq!(
             state.dummy_player.as_ref().unwrap().current_turn_index,

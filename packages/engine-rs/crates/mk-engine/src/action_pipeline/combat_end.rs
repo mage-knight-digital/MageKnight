@@ -74,33 +74,33 @@ struct CombatEndOutcomes {
 /// Outcome reported by `CombatEnded`, taken from the combat as it finishes.
 fn completed_combat(
     combat: &CombatState,
+    player: &PlayerState,
     all_troops_in_combat_defeated: bool,
     fame_gained: u32,
     troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
     volkare_army_defeated: bool,
 ) -> CompletedCombat {
-    if combat.is_volkare_combat() {
-        CompletedCombat {
-            victory: all_troops_in_combat_defeated,
-            enemies_defeated: combat
-                .enemies
-                .iter()
-                .filter(|e| !e.is_volkare() && e.is_defeated)
-                .count() as u32,
-            fame_gained,
-            volkare_outcome: Some(VolkareCombatOutcome {
-                troops_defeated,
-                all_troops_in_combat_defeated,
-                volkare_army_defeated,
-            }),
-        }
-    } else {
-        CompletedCombat {
-            victory: combat.enemies.iter().all(|e| e.is_defeated),
-            enemies_defeated: combat.enemies.iter().filter(|e| e.is_defeated).count() as u32,
-            fame_gained,
-            volkare_outcome: None,
-        }
+    let volkare = combat.is_volkare_combat();
+    let wounds = player.wounds_received_this_turn;
+    CompletedCombat {
+        victory: if volkare {
+            all_troops_in_combat_defeated
+        } else {
+            combat.enemies.iter().all(|e| e.is_defeated)
+        },
+        enemies_defeated: combat
+            .enemies
+            .iter()
+            .filter(|e| e.is_defeated && !e.is_volkare())
+            .count() as u32,
+        fame_gained,
+        wounds_taken: wounds.hand + wounds.discard,
+        knocked_out: player.flags.contains(PlayerFlags::KNOCKED_OUT),
+        volkare_outcome: volkare.then_some(VolkareCombatOutcome {
+            troops_defeated,
+            all_troops_in_combat_defeated,
+            volkare_army_defeated,
+        }),
     }
 }
 
@@ -579,6 +579,7 @@ pub(super) fn end_combat(
             .is_some_and(|s| s.all_volkare_troops_defeated);
         completed_combat(
             combat,
+            &state.players[player_idx],
             all_volkare_troops_defeated,
             total_fame,
             eliminated_volkare_tokens,

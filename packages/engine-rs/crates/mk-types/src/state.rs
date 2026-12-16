@@ -1411,6 +1411,9 @@ pub struct CompletedCombat {
     pub enemies_defeated: u32,
     /// Fame accumulated by the combat's attacks before end-of-combat adjustments.
     pub fame_gained: u32,
+    /// Damage for the acting hero before out-of-turn cleanup resets the turn counters.
+    pub wounds_taken: u32,
+    pub knocked_out: bool,
     /// Volkare-specific defeat details when `combat_context == CombatContext::Volkare`.
     pub volkare_outcome: Option<VolkareCombatOutcome>,
 }

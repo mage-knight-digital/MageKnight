@@ -144,7 +144,7 @@ pub(super) fn apply_select_tactic(
 
     // Advance past any leading non-player turns (dummy / moving Volkare).
     let mut next_turn_idx = state.current_player_index as usize;
-    end_turn::advance_past_non_player_turns(state, &mut next_turn_idx);
+    end_turn::advance_past_non_player_turns(state, &mut next_turn_idx, None);
     state.current_player_index = next_turn_idx as u32;
 
     Ok(ApplyResult {

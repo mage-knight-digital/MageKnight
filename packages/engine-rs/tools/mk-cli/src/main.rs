@@ -1529,6 +1529,28 @@ mod choice_label_tests {
     }
 
     #[test]
+    fn volkare_response_labels_match_the_client() {
+        use mk_types::legal_action::VolkareAttackDecision::*;
+        use mk_types::pending::PendingVolkareAttackChoice;
+
+        let mut state = create_solo_game(42, Hero::Goldyx);
+        state.players[0].pending.active = Some(ActivePending::VolkareAttack(
+            PendingVolkareAttackChoice { can_flee: true, token_already_flipped: false },
+        ));
+        let client = to_client_state(&state, &state.players[0].id);
+        let options = &client.players[0].pending.as_ref().unwrap().options;
+        for (index, (decision, label)) in [
+            (FaceVolkareLimited, "Face Volkare (Limited)"),
+            (FaceVolkareFullTurn, "Face Volkare (Full Turn)"),
+            (Flee, "Flee"),
+        ].into_iter().enumerate() {
+            let action = LegalAction::ResolveVolkareAttack { decision };
+            assert_eq!(format_action(&action, &state, 0), label);
+            assert_eq!(options[index], label);
+        }
+    }
+
+    #[test]
     fn resolve_choice_cli_uses_same_indexed_labels_as_client() {
         let mut state = create_solo_game(42, Hero::Goldyx);
         state.round_phase = RoundPhase::PlayerTurns;
