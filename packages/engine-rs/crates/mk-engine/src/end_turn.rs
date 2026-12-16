@@ -928,6 +928,8 @@ fn complete_player_end_turn(
     }) {
         // The skipped regular slot consumes the defender's final turn exactly once.
         if check_round_end_for_participants(state, player_idx, &[finishing_id]) {
+            let outcome = take_volkare_attack_outcome(state);
+            crate::volkare::on_volkare_attack_finished(state, outcome);
             return finish_round(state);
         }
         return finish_volkare_turn_and_advance(state);
@@ -1180,6 +1182,11 @@ fn advance_turn_with_round_end_candidates(
 
 /// Resume after Volkare without charging a player for an additional turn.
 pub(crate) fn finish_volkare_turn_and_advance(state: &mut GameState) -> EndTurnResult {
+    let outcome = take_volkare_attack_outcome(state);
+    advance_from_turn_slot(state, Some(outcome))
+}
+
+fn take_volkare_attack_outcome(state: &mut GameState) -> VolkareAttackOutcome {
     let attack = state
         .pending_volkare_attack
         .take()
@@ -1188,13 +1195,12 @@ pub(crate) fn finish_volkare_turn_and_advance(state: &mut GameState) -> EndTurnR
     if pending.is_none() {
         *pending = attack.stashed_turn_start_pending;
     }
-    let outcome = VolkareAttackOutcome {
+    VolkareAttackOutcome {
         target_player_idx: attack.target_player_idx,
         fled: attack.phase == VolkareAttackPhase::AwaitingResponse,
         took_full_turn: attack.phase == VolkareAttackPhase::InFullTurn,
         combat_outcome: attack.combat_outcome,
-    };
-    advance_from_turn_slot(state, Some(outcome))
+    }
 }
 
 fn advance_from_turn_slot(

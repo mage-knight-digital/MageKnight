@@ -233,6 +233,10 @@ fn volkare_attack_full_turn_closes_an_announced_round_after_the_last_defender() 
     assert_eq!(state.round, old_round + 1);
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
     assert!(state.pending_volkare_attack.is_none());
+    let outcome = state.last_volkare_attack_outcome.as_ref().expect("round-ending defense");
+    assert_eq!(outcome.target_player_idx, 0);
+    assert!(outcome.took_full_turn && !outcome.fled);
+    assert!(outcome.combat_outcome.as_ref().unwrap().volkare_army_defeated);
     assert!(state.players_with_final_turn.is_empty());
     assert!(result.events.iter().any(|event| {
         matches!(event, GameEvent::RoundEnded { round } if *round == old_round)
