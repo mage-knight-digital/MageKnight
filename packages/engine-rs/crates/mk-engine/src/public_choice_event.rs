@@ -349,6 +349,7 @@ pub(crate) fn public_choice_description(
         | ActivePending::SourceOpeningReroll { .. }
         | ActivePending::Meditation(_)
         | ActivePending::PlunderDecision
+        | ActivePending::VolkareAttack(_)
         | ActivePending::UnitMaintenance(_)
         | ActivePending::TerrainCostReduction(_)
         | ActivePending::CardEndTurnEffect(_)

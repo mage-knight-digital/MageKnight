@@ -13,6 +13,7 @@ import { LongNightDecision } from "../src/components/Overlays/LongNightDecision"
 import { ManaStealDecision } from "../src/components/Overlays/ManaStealDecision";
 import { MeditationDecision } from "../src/components/Overlays/MeditationDecision";
 import { PlunderDecisionOverlay } from "../src/components/Overlays/PlunderDecisionOverlay";
+import { VolkareAttackOverlay } from "../src/components/Overlays/VolkareAttackOverlay";
 import { PreparationDecision } from "../src/components/Overlays/PreparationDecision";
 import { PENDING_KIND_TACTIC_DECISION } from "../src/components/Overlays/tacticDecision";
 import { TerrainCostReductionOverlay } from "../src/components/Overlays/TerrainCostReductionOverlay";
@@ -26,6 +27,9 @@ import type { ClientSourceDie } from "../src/rust/generated/ClientSourceDie";
 import { getSkillDescription } from "../src/rust/generated/skillDescriptions";
 import {
   PENDING_KIND_TERRAIN_COST_REDUCTION,
+  VOLKARE_ATTACK_FLEE,
+  VOLKARE_ATTACK_FULL_TURN,
+  VOLKARE_ATTACK_LIMITED,
   PENDING_PHASE_TERRAIN_COST_REDUCTION,
   type ClientPendingInfo,
   type ClientPlayer,
@@ -179,6 +183,35 @@ describe("Meditation", () => {
       ]);
       table.press("On top: Rage, then March");
       expect(table.sent).toEqual([meditate(1, true)]);
+    } finally {
+      table.unmount();
+    }
+  });
+});
+
+describe("Volkare attacks", () => {
+  const limited = { ResolveVolkareAttack: { decision: VOLKARE_ATTACK_LIMITED } };
+  const full = { ResolveVolkareAttack: { decision: VOLKARE_ATTACK_FULL_TURN } };
+  const flee = { ResolveVolkareAttack: { decision: VOLKARE_ATTACK_FLEE } };
+
+  it("sends the chosen action even when the engine orders the decisions differently", () => {
+    const table = ask(<VolkareAttackOverlay />, [flee, limited, full]);
+    try {
+      table.press("Face Volkare (Full Turn)");
+      table.press("Flee");
+      table.press("Face Volkare (Limited)");
+      expect(table.sent).toEqual([full, flee, limited]);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("only offers limited combat when the defender cannot flee or take a turn", () => {
+    const table = ask(<VolkareAttackOverlay />, [limited, UNDO]);
+    try {
+      expect(table.answers()).toHaveLength(1);
+      table.press("Face Volkare (Limited)");
+      expect(table.sent).toEqual([limited]);
     } finally {
       table.unmount();
     }

@@ -635,12 +635,12 @@ pub fn cooperative_end_turn_participant(state: &GameState) -> Option<usize> {
 /// Return `true` when `player_idx` may not gain an extra turn (`The Right Moment`
 /// or powered `Space Bending` / Time Bending): either their Round Order token is
 /// flipped (they gave up their next turn) or they are a non-proposer participant
-/// in cooperative assault Step 8.
+/// in cooperative assault Step 8, or they are in Limited Combat.
 pub(crate) fn is_extra_turn_forbidden(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
     if player
         .flags
-        .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+        .intersects(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
     {
         return true;
     }

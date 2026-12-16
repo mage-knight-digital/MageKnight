@@ -2,6 +2,7 @@
 
 use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
 use mk_types::ids::{CardId, EnemyId, SkillId, UnitId};
+use mk_types::legal_action::VolkareAttackDecision;
 use mk_types::modifier::ShapeshiftTarget;
 use mk_types::pending::{
     ActivePending, CardManaPayment, ChoiceResolution, EffectMode, KnowYourPreyApplyOption,
@@ -365,6 +366,7 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
         ActivePending::SourceOpeningReroll { .. } => "Source opening reroll",
         ActivePending::Meditation(_) => "Meditation",
         ActivePending::PlunderDecision => "Plunder decision",
+        ActivePending::VolkareAttack(_) => "Volkare attacks",
         ActivePending::UnitMaintenance(_) => "Unit maintenance",
         ActivePending::TerrainCostReduction(_) => "Terrain cost reduction",
         ActivePending::CardEndTurnEffect(pending) => match pending.effect {
@@ -416,8 +418,20 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
     }
 }
 
+pub fn volkare_attack_label(decision: VolkareAttackDecision) -> &'static str {
+    match decision {
+        VolkareAttackDecision::FaceVolkareLimited => "Face Volkare (Limited)",
+        VolkareAttackDecision::FaceVolkareFullTurn => "Face Volkare (Full Turn)",
+        VolkareAttackDecision::Flee => "Flee",
+    }
+}
+
 fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameState) -> Vec<String> {
     match active {
+        ActivePending::VolkareAttack(choice) => choice
+            .decisions()
+            .map(|decision| volkare_attack_label(decision).to_owned())
+            .collect(),
         ActivePending::Choice(choice) => (0..choice.options.len())
             .map(|index| {
                 describe_choice_option(active, player, state, index)
@@ -751,7 +765,8 @@ pub fn describe_pending_choice_option_semantics(
             })
         }
         // All other pending variants use dedicated LegalAction variants, not ResolveChoice.
-        ActivePending::DiscardForBonus(_)
+        ActivePending::VolkareAttack(_)
+        | ActivePending::DiscardForBonus(_)
         | ActivePending::Decompose(_)
         | ActivePending::MaximalEffect(_)
         | ActivePending::BookOfWisdom(_)

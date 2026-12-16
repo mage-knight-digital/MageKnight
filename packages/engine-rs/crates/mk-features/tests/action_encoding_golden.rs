@@ -159,6 +159,59 @@ fn setup_base_state() -> GameState {
     state
 }
 
+#[test]
+fn volkare_attack_encodes_defender_and_distinguishes_responses() {
+    use mk_engine::legal_actions::enumerate_legal_actions;
+    use mk_engine::volkare::{initiate_volkare_attack, spawn_volkare, VolkareAttackOptions};
+    use mk_engine::volkare_army::create_volkare_army;
+    use mk_features::{encode_step, MODE_VOCAB};
+    use mk_types::legal_action::VolkareAttackDecision;
+    use mk_types::state::{VolkareFleeConsequence, VolkareMovementMode};
+
+    const MODE: &str = "pending_volkare_attack";
+    const ACTION: &str = "RESOLVE_VOLKARE_ATTACK";
+    const FLEE: &str = "volkare_attack.flee";
+    const FULL: &str = "volkare_attack.full_turn";
+    const LIMITED: &str = "volkare_attack.limited";
+    const IS_CURRENT: usize = 8;
+
+    let mut state = create_two_player_game(42, Hero::Goldyx, Hero::Tovak);
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    spawn_volkare(
+        &mut state,
+        Some(HexCoord::new(0, 0)),
+        VolkareMovementMode::Moving,
+    );
+    state.current_player_index = (state.turn_order.len() - 1) as u32;
+    state.volkare.as_mut().unwrap().army = Some(create_volkare_army(
+        4,
+        false,
+        &mut state.enemy_tokens,
+        &mut state.rng,
+    ));
+    let options = VolkareAttackOptions::standard(&state, 1, VolkareFleeConsequence::None).unwrap();
+    initiate_volkare_attack(&mut state, options).unwrap();
+
+    let legal = enumerate_legal_actions(&state, 1);
+    let step = encode_step(&state, 1, &legal);
+    assert_eq!(step.state.scalars[IS_CURRENT], 1.0);
+    let other = mk_features::state_encoder::encode_state(&state, 0);
+    assert_eq!(other.scalars[IS_CURRENT], 0.0);
+    assert_eq!(step.state.mode_id, known_vocab_id(&MODE_VOCAB, MODE));
+    assert_eq!(step.actions.len(), 3);
+    for (decision, source) in [
+        (VolkareAttackDecision::Flee, FLEE),
+        (VolkareAttackDecision::FaceVolkareFullTurn, FULL),
+        (VolkareAttackDecision::FaceVolkareLimited, LIMITED),
+    ] {
+        let choice = LegalAction::ResolveVolkareAttack { decision };
+        let idx = legal.actions.iter().position(|a| *a == choice).unwrap();
+        assert_eq!(step.actions[idx].action_type_id, known_action_type(ACTION));
+        assert_eq!(step.actions[idx].source_id, known_source(source));
+    }
+}
+
 // =============================================================================
 // Golden observation tests: numeric v2 slot layout, movement, cards, combat
 // =============================================================================

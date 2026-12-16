@@ -100,7 +100,7 @@ mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
 
 ### Crates
 
-- **mk-types**: Core types — 13 branded ID newtypes (`CardId`, `SkillId`, `UnitId`, `EnemyId`, etc.), all game enums (`ManaColor`, `Element`, `Terrain`, `GamePhase`, `CombatPhase`, `Hero`, etc.), hex coordinates, `LegalAction` enum, `GameState`/`PlayerState`/`CombatState`/`MapState`, `PlayerFlags` bitfield (u32, 22 flags), `ActivePending` (28 variants) + `DeferredPending` (4 variants), `EffectType` (100+ discriminants), `CardEffect` enum, `ModifierEffect` (50+ variants), `ActiveModifier`, Mulberry32 RNG (seed-parity with TS)
+- **mk-types**: Core types — 13 branded ID newtypes (`CardId`, `SkillId`, `UnitId`, `EnemyId`, etc.), all game enums (`ManaColor`, `Element`, `Terrain`, `GamePhase`, `CombatPhase`, `Hero`, etc.), hex coordinates, `LegalAction` enum, `GameState`/`PlayerState`/`CombatState`/`MapState`, `PlayerFlags` bitfield (u32, 24 flags), `ActivePending` (26 variants) + `DeferredPending` (4 variants), `EffectType` (100+ discriminants), `CardEffect` enum, `ModifierEffect` (50+ variants), `ActiveModifier`, Mulberry32 RNG (seed-parity with TS)
 
 - **mk-data**: Static game data — 120+ card definitions (basic actions, advanced actions, artifacts, spells), 31 unit definitions with 16 ability variants, 72 enemy definitions, 70 skill definitions with passive modifiers, 25 artifact cards, tile layouts (starting tiles + countryside + core), site properties, ruins tokens, hero decks, fame/level thresholds, tactic IDs
 
@@ -235,7 +235,7 @@ Mulberry32 PRNG with seed-for-seed parity with the TS engine.
 **BTreeMap** everywhere instead of HashMap for deterministic iteration order. `ManaColor` derives `PartialOrd + Ord` for use as BTreeMap key.
 
 ### PlayerFlags Bitfield
-22 boolean fields packed into `PlayerFlags(u32)` using `bitflags!`. Manual serde (serialize as u32).
+24 boolean fields packed into `PlayerFlags(u32)` using `bitflags!`. Manual serde (serialize as u32).
 
 ### Boxed CombatState
 `GameState.combat` is `Option<Box<CombatState>>` — boxed because CombatState is large and combat is uncommon.
@@ -283,6 +283,7 @@ The Lost Legion expansion adds Volkare, a non-player antagonist entity stored in
 - Deed Deck persistence (`VolkareState::{deed_deck, deed_discard}`, projected as `ClientVolkareState::{deed_deck_count, deed_discard}` with face-down cards hidden): index `0` is top of `deed_deck`, `deed_discard.last()` is top of discard; `end_round` never reshuffles Volkare's deck, depleting `deed_deck` triggers `VolkareTurnDirective::Frenzy` without announcing End of Round, and slowed turns (`round_order_token_flipped`) flip the token face up without flipping a Deed card; non-playing hero selection is shared with `dummy_player` via `mk_data::heroes::select_unused_hero`
 - Army Clix Base composition (`4..=15` + deterministic balanced scaling above `15`) lives in `mk-data::volkare_army` (`get_volkare_dial_counts`, `get_volkare_army_counts`, `VolkareArmyCounts`); army state (`VolkareState::army: Option<VolkareArmyState>`, projected as `ClientVolkareState::army: Option<ClientVolkareArmy>`) and token lifecycle (`create_volkare_army`, `add_volkare_army_token`, `reveal_all_volkare_tokens`, `reveal_volkare_token`, `eliminate_volkare_tokens`, `to_client_volkare_army`) live in `mk-engine::volkare_army`
 - `advance_past_non_player_turns` (`end_turn.rs`) and `apply_select_tactic` (`action_pipeline/tactics.rs`) handle both `DUMMY_PLAYER_ID` and `VOLKARE_ACTOR_ID`
+- Scenarios call `volkare::initiate_volkare_attack` with the defender, troops and flee rules. `PendingVolkareAttack` routes play to the defender while Volkare retains his turn slot. `VolkareAttackDecision` allows fleeing when permitted, a Full Turn with turn-start mana grants, normal end-turn effects and a flipped token that skips the next regular turn (`TOOK_TURN_IN_ADVANCE` prevents a second expiration of new interactive skills), or Limited Combat without the free Source die, once-per-turn skills, extra turns or end-turn rewards and draw. A flipped token rules out a Full Turn. Both combat exits preserve the outcome for `on_volkare_attack_finished`. Combat search reads damage from `CompletedCombat` after Limited Combat clears the defender’s turn counters.
 - Avoid hardcoding player index where a generic actor ID could work, keep combat state extensible (initiator/defender tracking), and don't assume a `PlayerState` exists without checking for `DummyPlayer` or `VolkareState`
 
 ---

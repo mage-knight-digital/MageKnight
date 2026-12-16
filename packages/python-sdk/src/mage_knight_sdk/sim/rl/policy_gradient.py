@@ -33,15 +33,16 @@ from .vocabularies import (
 )
 
 
-# v5 vocabulary / v4 encoding:
+# v6 vocabulary / v4 encoding:
 # - vocabulary v4 (#1253): removed legacy unused action-type, source, and mode rows;
 #   intentional checkpoint compatibility boundary (pre-v4 checkpoints are rejected).
 # - vocabulary v5 (#526): added Shades of Tezla faction token action types and sources;
 #   intentional checkpoint compatibility boundary (pre-v5 checkpoints are rejected).
+# - vocabulary v6 (#489): added Volkare attack decisions, sources and pending mode.
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 5
+CHECKPOINT_VOCABULARY_VERSION = 6
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
@@ -96,8 +97,7 @@ def _load_and_validate_checkpoint_payload(
         raise ValueError(
             f"Incompatible checkpoint {checkpoint_path}: "
             f"vocabulary_version={vocabulary_version!r}, expected {CHECKPOINT_VOCABULARY_VERSION} "
-            "(legacy unused vocabulary rows were removed in #1253; "
-            "checkpoints from earlier vocabulary versions cannot be resumed or evaluated — "
+            "(checkpoints from earlier vocabulary versions cannot be resumed or evaluated — "
             "start a new training run)"
         )
 

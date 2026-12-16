@@ -246,6 +246,7 @@ pub fn enumerate_legal_actions_with_undo(
         && player.deck.is_empty()
         && !player.flags.contains(PlayerFlags::IS_RESTING)
         && state.combat.is_none()
+        && state.pending_volkare_attack.is_none()
         && state.pending_cooperative_assault_end_turn.is_none()
     {
         if state.players.len() == 1 {
@@ -367,6 +368,9 @@ pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::
     match state.round_phase {
         RoundPhase::TacticsSelection => state.current_tactic_selector.as_ref(),
         RoundPhase::PlayerTurns => {
+            if let Some(idx) = crate::volkare::volkare_attack_active_player(state) {
+                return state.players.get(idx).map(|p| &p.id);
+            }
             if let Some(step8_idx) =
                 crate::cooperative_assault::cooperative_end_turn_participant(state)
             {
@@ -379,7 +383,7 @@ pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::
 
 /// Return the currently acting player ID for client/event turn attribution:
 /// during `PlayerTurns`, prioritizes cooperative damage assignment before
-/// delegating to [`turn_owner_player_id`] (Step 8 participant → `turn_order[current_player_index]`).
+/// delegating to [`turn_owner_player_id`] (Volkare defender or Step 8 participant before the turn slot).
 pub fn active_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
     if state.round_phase == RoundPhase::PlayerTurns {
         if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
