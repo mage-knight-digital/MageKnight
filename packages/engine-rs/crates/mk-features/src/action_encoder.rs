@@ -24,7 +24,10 @@ use mk_types::state::GameState;
 
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
-use crate::vocab::{ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB};
+use crate::vocab::{
+    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB,
+    UNIT_VOCAB,
+};
 
 // =============================================================================
 // Action scalar slot layout (ACTION_SCALAR_DIM = 34)
@@ -190,6 +193,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         | LegalAction::HealUnitAtSite { .. }
         | LegalAction::SpendHealingOnUnit { .. } => "INTERACT",
         LegalAction::PlunderSite => "PLUNDER_VILLAGE",
+        LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
         LegalAction::RecruitUnit { .. } => "RECRUIT_UNIT",
@@ -681,6 +685,7 @@ fn populate_action_features(
         | LegalAction::EnterSite
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
+        | LegalAction::ResolveVolkareAttack { .. }
         | LegalAction::ResolveGladeWound { .. }
         | LegalAction::DeclareRest
         | LegalAction::CompleteRest {
@@ -1361,7 +1366,7 @@ mod tests {
         use mk_types::ids::{
             CombatInstanceId, FactionTokenId, SkillId, TacticId, UnitId, UnitInstanceId,
         };
-        use mk_types::legal_action::{CardEndTurnDecision, TacticDecisionData};
+        use mk_types::legal_action::{CardEndTurnDecision, TacticDecisionData, VolkareAttackDecision};
         use mk_types::modifier::CombatValueType;
 
         const TEST_UNIT_INST: &str = "unit_0";
@@ -1400,6 +1405,7 @@ mod tests {
             LegalAction::SpendHealingOnUnit { unit_instance_id: unit_inst.clone() },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
+            LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
             LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
             LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },

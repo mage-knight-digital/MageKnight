@@ -213,7 +213,7 @@ _ACTION_TYPE_IDS: tuple[str, ...] = (
     "RESOLVE_MEDITATION", "RESOLVE_SOURCE_OPENING_REROLL",
     "RESOLVE_CARD_END_TURN_EFFECT", "RESOLVE_TACTIC_DECISION",
     "RESOLVE_TERRAIN_COST_REDUCTION", "RESOLVE_TRAINING",
-    "RESOLVE_UNIT_MAINTENANCE",
+    "RESOLVE_UNIT_MAINTENANCE", "RESOLVE_VOLKARE_ATTACK",
     "RESPOND_TO_COOPERATIVE_PROPOSAL",
     "RETURN_INTERACTIVE_SKILL",
     "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
@@ -247,7 +247,7 @@ _MODE_IDS: tuple[str, ...] = (
     "pending_reward",
     "pending_source_opening_reroll", "pending_steady_tempo",
     "pending_tactic_decision", "pending_terrain_cost_reduction",
-    "pending_training", "pending_unit_maintenance",
+    "pending_training", "pending_unit_maintenance", "pending_volkare_attack",
     "tactics_selection",
 )
 
@@ -324,6 +324,7 @@ _SOURCE_IDS: tuple[str, ...] = (
     "turn.end_turn", "turn.undo",
     "unit_maintenance.disband", "unit_maintenance.keep",
     "unit_reward.disband", "unit_reward.forfeit",
+    "volkare_attack.flee", "volkare_attack.full_turn", "volkare_attack.limited",
     "circlet_of_proficiency.card",
     "combat.apply_block_boost",
     "combat.resolve_attack",

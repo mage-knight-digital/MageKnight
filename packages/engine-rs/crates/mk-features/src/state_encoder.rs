@@ -5,6 +5,7 @@
 use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
 use mk_data::enemies::EnemyDefinition;
 use mk_data::enemy_piles::enemy_id_from_token;
+use mk_engine::legal_actions::active_player_id;
 use mk_engine::movement::evaluate_move_step;
 use mk_types::enums::{
     BasicManaColor, CombatPhase, Element, EnemyAbilityType, EnemyColor, ManaColor,
@@ -23,7 +24,7 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
     let pos = player.position.unwrap_or(HexCoord::new(0, 0));
 
     // Build scalar groups
-    let player_core = extract_player_core(state, player, player_idx); // 10
+    let player_core = extract_player_core(state, player); // 10
     let resources = extract_resources(player); // 13
     let tempo = extract_tempo(state, player); // 12
     let (combat_scalars, combat_enemy_ids, combat_enemy_scalars) =
@@ -120,12 +121,8 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
 // Player Core (10 scalars)
 // =============================================================================
 
-fn extract_player_core(state: &GameState, player: &PlayerState, player_idx: usize) -> [f32; 10] {
-    let is_current = if state.current_player_index as usize == player_idx {
-        1.0
-    } else {
-        0.0
-    };
+fn extract_player_core(state: &GameState, player: &PlayerState) -> [f32; 10] {
+    let is_current = f32::from(active_player_id(state) == Some(&player.id));
     let wounds_in_hand = player
         .hand
         .iter()
