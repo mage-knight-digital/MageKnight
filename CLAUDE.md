@@ -89,16 +89,19 @@ bun run tensorboard      # View metrics
 
 ## Architecture
 
-The game engine is a Rust workspace at `packages/engine-rs/` with 6 crates and 3 tool binaries.
+The game engine is a Rust workspace at `packages/engine-rs/` with 8 crates and 3 tool binaries.
 
 ### Crate Dependency Graph
 
 ```
 mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
+                                        └─→ mk-adapter ←─ rl-core
                                                     tools: mk-cli, mk-server, mk-combat-search
 ```
 
 ### Crates
+
+- **rl-core**: Generic vectorized RL environment framework for turn-based games
 
 - **mk-types**: Core types — 13 branded ID newtypes (`CardId`, `SkillId`, `UnitId`, `EnemyId`, etc.), all game enums (`ManaColor`, `Element`, `Terrain`, `GamePhase`, `CombatPhase`, `Hero`, etc.), hex coordinates, `LegalAction` enum, `GameState`/`PlayerState`/`CombatState`/`MapState`, `PlayerFlags` bitfield (u32, 24 flags), `ActivePending` (26 variants) + `DeferredPending` (4 variants), `EffectType` (100+ discriminants), `CardEffect` enum, `ModifierEffect` (50+ variants), `ActiveModifier`, Mulberry32 RNG (seed-parity with TS)
 
@@ -107,6 +110,8 @@ mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
 - **mk-engine**: Game logic — action pipeline (`apply_action()` → validate → execute → compute legal actions), effect queue (VecDeque-based, replaces TS recursive resolution), combat system (4-phase: Ranged/Siege → Block → Assign Damage → Attack), movement (terrain costs, provocation, tile exploration), mana operations (die pool, tokens, crystals), card play (basic/powered/sideways with mana payment), end turn/round, valid actions enumeration, card playability evaluation, site interactions (commerce, monastery, ruins), cooperative assaults, modifier system, reward system, undo (snapshot-based)
 
 - **mk-features**: RL integration — state encoder (85 scalars + entity pools), action encoder (6 IDs + 34 scalars per action), 9 vocab tables, mode/source derivation, PyO3 `GameEngine` class with `encode_step()`
+
+- **mk-adapter**: Mage Knight adapter implementing `rl-core` traits (`MkAdapter`, batch packing, step signals)
 
 - **mk-env**: Vectorized RL environment for parallel training via Rayon
 
