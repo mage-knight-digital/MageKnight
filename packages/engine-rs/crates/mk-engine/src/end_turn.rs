@@ -1225,26 +1225,27 @@ fn advance_from_turn_slot(
                     .flags
                     .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
                 {
-                    // 1. Clear the flipped flag (flip back)
-                    state.players[pidx]
-                        .flags
-                        .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
-
-                    // 2. Expire UntilNextTurn modifiers and interactive skill center placements owned by this player
+                    let flags = &mut state.players[pidx].flags;
+                    let already_played = flags.contains(PlayerFlags::TOOK_TURN_IN_ADVANCE);
+                    flags.remove(
+                        PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::TOOK_TURN_IN_ADVANCE,
+                    );
                     let skipped_id = state.players[pidx].id.clone();
-                    crate::modifiers::expire_modifiers_turn_start(
-                        &mut state.active_modifiers,
-                        &skipped_id,
-                    );
-                    crate::skills::skills_interactive::expire_interactive_skills_for_player(
-                        state,
-                        &skipped_id,
-                    );
+                    // A Full Turn defense already ran turn-start expiry and EndTurn.
+                    // Its new placements must survive until the next actual turn.
+                    if !already_played {
+                        crate::modifiers::expire_modifiers_turn_start(
+                            &mut state.active_modifiers,
+                            &skipped_id,
+                        );
+                        crate::skills::skills_interactive::expire_interactive_skills_for_player(
+                            state,
+                            &skipped_id,
+                        );
+                        cleanup_turn_without_draw(state, pidx);
+                    }
 
-                    // 3. Return held Source dice, expire Turn modifiers, and reset turn state (no draw occurred)
-                    cleanup_turn_without_draw(state, pidx);
-
-                    // 4. Remove from players_with_final_turn if present, consume one
+                    // Remove from players_with_final_turn if present, consume one
                     //    scenario final turn when scenario_end_triggered (FAQ S17: a flipped
                     //    Round Order token forfeits the player's next turn, even their final turn),
                     //    and end the announced round if skipping emptied players_with_final_turn.
@@ -1259,7 +1260,7 @@ fn advance_from_turn_slot(
                         return finish_round(state);
                     }
 
-                    // 5. Advance past this player, skip any non-player actors
+                    // Advance past this player, skip any non-player actors
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
                     advance_past_non_player_turns(state, &mut next_turn_idx, None);
 
@@ -1275,7 +1276,6 @@ fn advance_from_turn_slot(
     if crate::volkare::is_volkare_actor(state.turn_order[next_turn_idx].as_str()) {
         return EndTurnResult::VolkareInteraction;
     }
-    state.turn_number += 1;
 
     // Find the player index in state.players for this turn_order entry
     let next_player_id = &state.turn_order[next_turn_idx];
@@ -1285,29 +1285,7 @@ fn advance_from_turn_slot(
         .position(|p| &p.id == next_player_id)
         .expect("Turn order entry not found in players");
 
-    // Expire UntilNextTurn modifiers for the next player (at their turn start)
-    {
-        let player_id = state.players[next_player_idx].id.clone();
-        crate::modifiers::expire_modifiers_turn_start(
-            &mut state.active_modifiers,
-            &player_id,
-        );
-    }
-
-    // Expire interactive skill center placements owned by the next player
-    {
-        let next_pid = state.players[next_player_idx].id.clone();
-        if state.players.len() == 1 {
-            crate::skills::skills_interactive::expire_solo_interactive_skills(state, &next_pid);
-        } else {
-            crate::skills::skills_interactive::expire_interactive_skills_for_player(
-                state,
-                &next_pid,
-            );
-        }
-    }
-
-    grant_turn_start_mana(state, next_player_idx);
+    start_player_turn(state, next_player_idx);
 
     // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
     // against the player's current hand, deck, and Mana Source BEFORE plunder setup so a
@@ -1758,6 +1736,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     player.flags.remove(PlayerFlags::TACTIC_FLIPPED);
     player.flags.remove(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
     player.flags.remove(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+    player.flags.remove(PlayerFlags::TOOK_TURN_IN_ADVANCE);
     player.flags.remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
     player.tactic_state = TacticState::default();
@@ -1907,7 +1886,17 @@ fn apply_deep_mine_choice(state: &mut GameState, player_idx: usize) -> bool {
     false
 }
 
-pub(crate) fn grant_turn_start_mana(state: &mut GameState, player_idx: usize) {
+/// Start the player's turn without installing regular-slot tactic or site prompts.
+pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
+    state.turn_number += 1;
+    let player_id = state.players[player_idx].id.clone();
+    crate::modifiers::expire_modifiers_turn_start(&mut state.active_modifiers, &player_id);
+    if state.players.len() == 1 {
+        crate::skills::skills_interactive::expire_solo_interactive_skills(state, &player_id);
+    } else {
+        crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &player_id);
+    }
+
     grant_mana_claim_sustained_tokens(state, player_idx);
     apply_magical_glade_mana(state, player_idx);
 }

@@ -88,6 +88,7 @@ bitflags! {
         const IS_PEACEFUL_MOMENT_HEALING       = 1 << 20;
         const PEACEFUL_MOMENT_ALLOW_REFRESH    = 1 << 21;
         const IS_OUT_OF_TURN_LIMITED_COMBAT     = 1 << 22;
+        const TOOK_TURN_IN_ADVANCE              = 1 << 23;
     }
 }
 

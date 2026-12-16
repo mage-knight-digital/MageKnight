@@ -60,7 +60,7 @@ All core game systems are implemented:
 | `enums.rs` | All game enums (ManaColor, Element, Terrain, GamePhase, CombatPhase, Hero, EnemyColor, SiteType, TileId, etc.) |
 | `hex.rs` | HexCoord {q,r}, HexDirection, HexEdge (canonicalized wall/edge pair), `rotate_hex_offset()`, tile placement offsets |
 | `legal_action.rs` | Executable `LegalAction` enum and payload types, including `ManaSourceInfo` and `LegalAction::ResolveVolkareAttack` |
-| `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`, `VolkareArmyState`, `deed_deck`/`deed_discard`), PlayerFlags bitfield (23 bools → u32, including `IS_OUT_OF_TURN_LIMITED_COMBAT`) |
+| `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`, `VolkareArmyState`, `deed_deck`/`deed_discard`), PlayerFlags bitfield (24 bools → u32, including `IS_OUT_OF_TURN_LIMITED_COMBAT` and `TOOK_TURN_IN_ADVANCE`) |
 | `pending.rs` | ActivePending (26 variants including `ActivePending::VolkareAttack`) + DeferredPending (4 variants) + PendingQueue |
 | `effect.rs` | EffectType enum (100+ discriminants), CardEffect enum, EffectCondition, ScalingFactor |
 | `modifier.rs` | ModifierEffect union (50+ variants), ActiveModifier, ModifierDuration/Scope/Source, RuleOverride (21 variants) |
@@ -112,7 +112,7 @@ The TS `Player` had 20+ separate `pending*` Option fields. In Rust these are con
 - `PendingQueue` — owns both, with `has_active()`, `is_empty()` helpers
 
 ### 3. PlayerFlags Bitfield
-23 boolean fields packed into `PlayerFlags(u32)` using `bitflags!`. Manual serde implementation (serialize as u32).
+24 boolean fields packed into `PlayerFlags(u32)` using `bitflags!`. Manual serde implementation (serialize as u32).
 
 ### 4. Boxed CombatState
 `GameState.combat` is `Option<Box<CombatState>>` — boxed because CombatState is large and combat is the uncommon path.

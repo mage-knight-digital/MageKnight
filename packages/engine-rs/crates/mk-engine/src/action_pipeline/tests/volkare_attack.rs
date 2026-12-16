@@ -513,3 +513,44 @@ fn volkare_attack_grants_starting_mana_only_for_full_turn() {
         }
     }
 }
+
+#[test]
+fn volkare_attack_solo_full_turn_opens_the_next_interactive_skill_window() {
+    use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+    let (mut state, mut undo) = attack_game();
+    state.players.truncate(1);
+    state.turn_order.truncate(2);
+    let skill_id = SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    state.interactive_skill_center.push(InteractiveSkillPlacement {
+        skill_id: skill_id.clone(),
+        owner_id: state.players[0].id.clone(),
+        placement_turn: state.turn_number,
+        payload: InteractiveSkillPayload::PrayerOfWeather,
+    });
+    let action = LegalAction::ReturnInteractiveSkill { skill_id };
+    let mut limited = state.clone();
+    respond(&mut limited, &mut UndoStack::new(), FaceVolkareLimited);
+    assert!(!enumerate_legal_actions(&limited, 0).actions.contains(&action));
+    respond(&mut state, &mut undo, FaceVolkareFullTurn);
+    assert!(enumerate_legal_actions(&state, 0).actions.contains(&action));
+}
+
+#[test]
+fn volkare_attack_skipped_slot_does_not_expire_new_full_turn_placements() {
+    use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+    let (mut state, mut undo) = attack_game();
+    state.turn_order.swap(0, 2);
+    let skill_id = SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    state.players[0].skills.push(skill_id.clone());
+    respond(&mut state, &mut undo, FaceVolkareFullTurn);
+    ranged_victory(&mut state, &mut undo);
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id: id } if *id == skill_id)
+    });
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::EndTurn);
+    assert!(!state.players[0].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+    assert!(enumerate_legal_actions(&state, 1).actions.contains(
+        &LegalAction::ReturnInteractiveSkill { skill_id }
+    ));
+}

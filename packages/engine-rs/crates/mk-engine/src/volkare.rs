@@ -528,9 +528,11 @@ pub(crate) fn apply_resolve_volkare_attack(
         .as_mut()
         .expect("validated attack");
     if full {
-        player.flags.insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+        player.flags.insert(
+            PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::TOOK_TURN_IN_ADVANCE,
+        );
         attack.phase = VolkareAttackPhase::InFullTurn;
-        crate::end_turn::grant_turn_start_mana(state, player_idx);
+        crate::end_turn::start_player_turn(state, player_idx);
     } else {
         player
             .flags
