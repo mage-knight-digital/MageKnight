@@ -844,21 +844,28 @@ pub(crate) fn resolve_dueling_fame_bonus(
 }
 
 
-/// Mark unit involvement on the DuelingTarget modifier.
-/// Called when any unit combat ability is activated.
+/// Mark unit involvement on matching `DuelingTarget` modifiers owned by `player_idx`.
+///
+/// When `target_enemy_id` is `Some(enemy_id)` (e.g. damage assignment or Banner of Fear),
+/// only modifiers targeting that enemy are marked. When `None` (e.g. pooled unit combat
+/// abilities), all Dueling targets owned by the player are marked.
 pub(crate) fn mark_dueling_unit_involvement(
     state: &mut GameState,
     player_idx: usize,
+    target_enemy_id: Option<&str>,
 ) {
     let player_id = &state.players[player_idx].id;
     for m in &mut state.active_modifiers {
         if crate::modifiers::modifier_applies_to_player(m, player_id) {
             if let mk_types::modifier::ModifierEffect::DuelingTarget {
+                ref enemy_instance_id,
                 ref mut unit_involved,
                 ..
             } = m.effect
             {
-                *unit_involved = true;
+                if target_enemy_id.is_none_or(|id| enemy_instance_id == id) {
+                    *unit_involved = true;
+                }
             }
         }
     }
