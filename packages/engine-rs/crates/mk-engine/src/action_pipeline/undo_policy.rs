@@ -143,7 +143,8 @@ impl UndoPolicy {
 
             // Unconditionally irreversible actions (RNG, hidden draws, offer/pool changes,
             // turn boundaries, or cross-player settlement).
-            LegalAction::SelectTactic { .. }
+            LegalAction::ResolveVolkareAttack { .. }
+            | LegalAction::SelectTactic { .. }
             | LegalAction::Explore { .. }
             | LegalAction::ResolveTacticDecision { .. }
             | LegalAction::ActivateTactic

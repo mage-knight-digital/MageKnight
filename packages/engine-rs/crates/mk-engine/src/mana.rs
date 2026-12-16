@@ -60,7 +60,7 @@ fn is_round_claim(state: &GameState, die_id: &SourceDieId) -> bool {
     })
 }
 
-/// Total shared Source dice a player may spend this turn (1 base die plus any applicable
+/// Total shared Source dice a player may spend this turn (no base die in Limited Combat, otherwise one, plus
 /// `ExtraSourceDie` modifiers, optionally including Source Opening's extra allowance).
 pub(crate) fn source_dice_allowance(
     state: &GameState,
@@ -88,7 +88,8 @@ pub(crate) fn source_dice_allowance(
                 && (include_source_opening || !is_source_opening)
         })
         .count();
-    1 + extra
+    let base = usize::from(!player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT));
+    base + extra
 }
 
 /// Remaining spends from the common pool. Mana Steal reserves its own die.

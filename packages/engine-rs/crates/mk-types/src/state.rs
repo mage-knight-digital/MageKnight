@@ -87,6 +87,7 @@ bitflags! {
         const DISCARDED_CARD_THIS_TURN         = 1 << 19;
         const IS_PEACEFUL_MOMENT_HEALING       = 1 << 20;
         const PEACEFUL_MOMENT_ALLOW_REFRESH    = 1 << 21;
+        const IS_OUT_OF_TURN_LIMITED_COMBAT     = 1 << 22;
     }
 }
 
@@ -1309,6 +1310,11 @@ pub struct GameState {
     pub game_ended: bool,
     pub winning_player_id: Option<PlayerId>,
 
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_volkare_attack: Option<PendingVolkareAttack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_volkare_attack_outcome: Option<VolkareAttackOutcome>,
+
     // Cooperative
     pub pending_cooperative_assault: Option<CooperativeAssaultProposal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1340,6 +1346,51 @@ pub struct GameState {
     /// scenario/assault/coop hooks until cleared on the next combat entry. Not persisted or serialized.
     #[serde(skip)]
     pub completed_combat: Option<CompletedCombat>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum VolkareFleeConsequence {
+    None,
+    Penalty {
+        #[serde(default)]
+        wounds_to_hand: u32,
+        #[serde(default)]
+        reputation_delta: i8,
+        #[serde(default)]
+        fame_delta: i32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareAttackPhase {
+    AwaitingResponse,
+    InLimitedCombat,
+    InFullTurn,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingVolkareAttack {
+    pub target_player_idx: usize,
+    pub troop_token_ids: Vec<EnemyTokenId>,
+    pub phase: VolkareAttackPhase,
+    pub can_flee: bool,
+    pub flee_consequence: VolkareFleeConsequence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_rolled_die: Option<ManaColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combat_outcome: Option<VolkareCombatOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stashed_turn_start_pending: Option<crate::pending::ActivePending>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareAttackOutcome {
+    pub target_player_idx: usize,
+    pub fled: bool,
+    pub took_full_turn: bool,
+    pub combat_outcome: Option<VolkareCombatOutcome>,
 }
 
 /// Volkare-specific outcome recorded on `CompletedCombat` for downstream

@@ -10,10 +10,17 @@ use mk_data::offers::COMPETITIVE_SPELL_IDS;
 use mk_data::pile_helpers::TokenPileStore;
 use mk_types::enums::{BasicManaColor, DeedCardType, Hero, ManaColor, TimeOfDay};
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, PlayerId, SourceDieId};
+use mk_types::ids::{CardId, EnemyTokenId, PlayerId, SourceDieId};
+use mk_types::legal_action::VolkareAttackDecision;
+use mk_types::pending::{ActivePending, PendingVolkareAttackChoice};
 use mk_types::rng::RngState;
 use mk_types::scoring::ExpansionId;
-use mk_types::state::{GameState, VolkareMovementMode, VolkareState};
+use mk_types::state::{
+    GameState, PendingVolkareAttack, PlayerFlags, VolkareArmyState, VolkareAttackOutcome,
+    VolkareAttackPhase, VolkareFleeConsequence, VolkareMovementMode, VolkareState,
+};
+
+use crate::action_result::{ApplyError, ApplyResult};
 
 /// Volkare's actor ID in `turn_order`.
 pub use mk_types::state::VOLKARE_ACTOR_ID;
@@ -330,23 +337,241 @@ pub fn resolve_volkare_card_prelude(state: &mut GameState) -> Option<VolkareTurn
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct VolkareAttackOptions {
+    pub target_player_idx: usize,
+    pub troop_token_ids: Vec<EnemyTokenId>,
+    pub can_flee: bool,
+    pub flee_consequence: VolkareFleeConsequence,
+    pub pre_rolled_die: Option<ManaColor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VolkareAttackError {
+    NoVolkare,
+    Defeated,
+    NoTroops,
+    InvalidPlayer,
+    CombatAlreadyActive,
+    AttackAlreadyPending,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolkareTurnOutcome {
+    Completed,
+    PausedForInteraction,
+}
+
+impl VolkareAttackOptions {
+    pub fn standard(
+        state: &GameState,
+        target_player_idx: usize,
+        flee_consequence: VolkareFleeConsequence,
+    ) -> Result<Self, VolkareAttackError> {
+        let army = attacking_army(state)?;
+        Ok(Self {
+            target_player_idx,
+            troop_token_ids: army.tokens.iter().map(|t| t.token_id.clone()).collect(),
+            can_flee: true,
+            flee_consequence,
+            pre_rolled_die: None,
+        })
+    }
+}
+
+fn attacking_army(state: &GameState) -> Result<&VolkareArmyState, VolkareAttackError> {
+    let volkare = state
+        .volkare
+        .as_ref()
+        .ok_or(VolkareAttackError::NoVolkare)?;
+    if volkare.is_defeated {
+        return Err(VolkareAttackError::Defeated);
+    }
+    volkare
+        .army
+        .as_ref()
+        .filter(|a| !a.is_defeated())
+        .ok_or(VolkareAttackError::NoTroops)
+}
+
+/// Interrupt Volkare's turn for the scenario-selected defender. The turn slot
+/// stays with Volkare until the response and any ensuing combat are complete.
+pub fn initiate_volkare_attack(
+    state: &mut GameState,
+    options: VolkareAttackOptions,
+) -> Result<(), VolkareAttackError> {
+    if state.pending_volkare_attack.is_some() {
+        return Err(VolkareAttackError::AttackAlreadyPending);
+    }
+    if state.combat.is_some() {
+        return Err(VolkareAttackError::CombatAlreadyActive);
+    }
+    let army = attacking_army(state)?;
+    // An invalid mandatory attack would leave the defender with no executable response.
+    if options.troop_token_ids.is_empty()
+        || options.troop_token_ids.iter().any(|id| {
+            mk_data::enemies::get_enemy(&mk_data::enemy_piles::enemy_id_from_token(id)).is_none()
+        })
+        || crate::combat::validate_volkare_troops(army, &options.troop_token_ids).is_err()
+    {
+        return Err(VolkareAttackError::NoTroops);
+    }
+    let player = state
+        .players
+        .get_mut(options.target_player_idx)
+        .ok_or(VolkareAttackError::InvalidPlayer)?;
+    if player
+        .pending
+        .active
+        .as_ref()
+        .is_some_and(|p| !crate::legal_actions::is_turn_start_tactic_pending(p))
+    {
+        return Err(VolkareAttackError::InvalidPlayer);
+    }
+    let choice = PendingVolkareAttackChoice {
+        can_flee: options.can_flee,
+        token_already_flipped: player
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
+    };
+    state.pending_volkare_attack = Some(PendingVolkareAttack {
+        target_player_idx: options.target_player_idx,
+        troop_token_ids: options.troop_token_ids,
+        phase: VolkareAttackPhase::AwaitingResponse,
+        can_flee: options.can_flee,
+        flee_consequence: options.flee_consequence,
+        pre_rolled_die: options.pre_rolled_die,
+        combat_outcome: None,
+        stashed_turn_start_pending: player
+            .pending
+            .active
+            .replace(ActivePending::VolkareAttack(choice)),
+    });
+    Ok(())
+}
+
+pub(crate) fn volkare_attack_active_player(state: &GameState) -> Option<usize> {
+    state
+        .pending_volkare_attack
+        .as_ref()
+        .map(|a| a.target_player_idx)
+}
+
+pub(crate) fn apply_resolve_volkare_attack(
+    state: &mut GameState,
+    player_idx: usize,
+    decision: VolkareAttackDecision,
+) -> Result<ApplyResult, ApplyError> {
+    let attack = state
+        .pending_volkare_attack
+        .as_ref()
+        .filter(|a| {
+            a.phase == VolkareAttackPhase::AwaitingResponse && a.target_player_idx == player_idx
+        })
+        .ok_or_else(|| {
+            ApplyError::InternalError("No Volkare attack awaiting this player".into())
+        })?;
+    let player = &mut state.players[player_idx];
+    if decision == VolkareAttackDecision::Flee {
+        if !attack.can_flee {
+            return Err(ApplyError::InternalError("Cannot flee this attack".into()));
+        }
+        player.pending.active = None;
+        if let VolkareFleeConsequence::Penalty {
+            wounds_to_hand,
+            reputation_delta,
+            fame_delta,
+        } = attack.flee_consequence
+        {
+            player.hand.extend(
+                std::iter::repeat_with(|| CardId::from(CARD_WOUND)).take(wounds_to_hand as usize),
+            );
+            if let Some(count) = &mut state.wound_pile_count {
+                *count = count.saturating_sub(wounds_to_hand);
+            }
+            player.reputation = player
+                .reputation
+                .saturating_add(reputation_delta)
+                .clamp(-7, 7);
+            player.fame = player.fame.saturating_add_signed(fame_delta);
+        }
+        return crate::action_pipeline::end_turn_result_to_apply(
+            Ok(crate::end_turn::finish_volkare_turn_and_advance(state)),
+            state,
+        );
+    }
+
+    let full = decision == VolkareAttackDecision::FaceVolkareFullTurn;
+    if full
+        && player
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return Err(ApplyError::InternalError(
+            "Round Order token already flipped".into(),
+        ));
+    }
+    let options = crate::combat::VolkareCombatOptions {
+        troop_token_ids: attack.troop_token_ids.clone(),
+        pre_rolled_die: attack.pre_rolled_die,
+        combat_hex_coord: player.position,
+        ..Default::default()
+    };
+    // Entry validates troop membership before consuming RNG or changing the prompt.
+    crate::combat::execute_enter_volkare_combat(state, player_idx, options)
+        .map_err(|err| ApplyError::InternalError(format!("Volkare combat: {err:?}")))?;
+    let player = &mut state.players[player_idx];
+    player.pending.active = None;
+    let attack = state
+        .pending_volkare_attack
+        .as_mut()
+        .expect("validated attack");
+    if full {
+        player.flags.insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+        attack.phase = VolkareAttackPhase::InFullTurn;
+    } else {
+        player
+            .flags
+            .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+        attack.phase = VolkareAttackPhase::InLimitedCombat;
+    }
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+/// Scenario hook for retreats, slow-down and subsequent defenders (#506, #508).
+pub(crate) fn on_volkare_attack_finished(
+    state: &mut GameState,
+    outcome: VolkareAttackOutcome,
+) -> VolkareTurnOutcome {
+    state.last_volkare_attack_outcome = Some(outcome);
+    VolkareTurnOutcome::Completed
+}
+
 /// Execute Volkare's turn in `turn_order`.
 ///
 /// Returns immediately when absent, static, or defeated. When slowed (`round_order_token_flipped`),
 /// restores the token face up and ends without flipping a Deed card; otherwise runs the Deed Deck
-/// prelude (scenario movement and combat AI live in `#506`, `#508`, and `#489`).
-pub fn execute_volkare_turn(state: &mut GameState) {
+/// prelude (scenario movement and combat AI live in `#506` and `#508`).
+pub fn execute_volkare_turn(state: &mut GameState) -> VolkareTurnOutcome {
+    if state.pending_volkare_attack.is_some() {
+        return VolkareTurnOutcome::PausedForInteraction;
+    }
     let Some(ref mut volkare) = state.volkare else {
-        return;
+        return VolkareTurnOutcome::Completed;
     };
     if volkare.movement_mode == VolkareMovementMode::Static || volkare.is_defeated {
-        return;
+        return VolkareTurnOutcome::Completed;
     }
     if volkare.round_order_token_flipped {
         volkare.round_order_token_flipped = false;
-        return;
+        return VolkareTurnOutcome::Completed;
     }
     let _directive = resolve_volkare_card_prelude(state);
+    VolkareTurnOutcome::Completed
 }
 
 #[cfg(test)]
@@ -424,6 +649,138 @@ mod tests {
         state.turn_order = vec![state.players[0].id.clone()];
         spawn_volkare(&mut state, Some(HexCoord::new(0, 0)), mode);
         state
+    }
+
+    #[test]
+    fn volkare_attack_rejects_unknown_troops_before_a_mandatory_fight() {
+        const UNKNOWN_ENEMY: &str = "unknown_volkare_troop";
+        let mut state = setup_solo_volkare_game(51, VolkareMovementMode::Moving);
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 4,
+            tokens: vec![HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(UNKNOWN_ENEMY, 1)),
+                color: EnemyColor::Green,
+                is_revealed: false,
+            }],
+        });
+        let mut options =
+            VolkareAttackOptions::standard(&state, 0, VolkareFleeConsequence::None).unwrap();
+        options.can_flee = false;
+        assert_eq!(
+            initiate_volkare_attack(&mut state, options),
+            Err(VolkareAttackError::NoTroops)
+        );
+        assert!(state.pending_volkare_attack.is_none());
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn volkare_attack_rejects_invalid_interruptions_without_overwriting_a_choice() {
+        use VolkareAttackError::*;
+        let mut state = create_solo_game(43, Hero::Norowas);
+        let standard = |state: &GameState| {
+            VolkareAttackOptions::standard(state, 0, VolkareFleeConsequence::None)
+        };
+        assert_eq!(standard(&state).unwrap_err(), NoVolkare);
+        spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
+        assert_eq!(standard(&state).unwrap_err(), NoTroops);
+        let army = crate::volkare_army::create_volkare_army(
+            4,
+            false,
+            &mut state.enemy_tokens,
+            &mut state.rng,
+        );
+        state.volkare.as_mut().unwrap().army = Some(army);
+        let options = standard(&state).unwrap();
+        let mut bad = options.clone();
+        bad.troop_token_ids.clear();
+        assert_eq!(initiate_volkare_attack(&mut state, bad), Err(NoTroops));
+        let mut duplicate = options.clone();
+        duplicate
+            .troop_token_ids
+            .push(options.troop_token_ids[0].clone());
+        assert_eq!(
+            initiate_volkare_attack(&mut state, duplicate),
+            Err(NoTroops)
+        );
+        let invalid = VolkareAttackOptions {
+            target_player_idx: 1,
+            ..options.clone()
+        };
+        assert_eq!(
+            initiate_volkare_attack(&mut state, invalid),
+            Err(InvalidPlayer)
+        );
+        state.combat = Some(Box::default());
+        assert_eq!(
+            initiate_volkare_attack(&mut state, options.clone()),
+            Err(CombatAlreadyActive)
+        );
+        state.combat = None;
+        state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+        assert_eq!(
+            initiate_volkare_attack(&mut state, options.clone()),
+            Err(InvalidPlayer)
+        );
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::PlunderDecision)
+        ));
+        assert!(state.pending_volkare_attack.is_none());
+        remove_volkare_from_map(&mut state);
+        assert_eq!(initiate_volkare_attack(&mut state, options), Err(Defeated));
+    }
+
+    #[test]
+    fn volkare_attack_resumes_at_the_prompt_without_replaying_the_deed() {
+        let mut state = setup_solo_volkare_game(41, VolkareMovementMode::Moving);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let army = crate::volkare_army::create_volkare_army(
+            4,
+            false,
+            &mut state.enemy_tokens,
+            &mut state.rng,
+        );
+        let general = state.volkare.as_mut().unwrap();
+        general.army = Some(army);
+        general.deed_deck.push(CardId::from(CARD_WOUND));
+        let mut options =
+            VolkareAttackOptions::standard(&state, 0, VolkareFleeConsequence::None).unwrap();
+        options.can_flee = false;
+        options.troop_token_ids.truncate(1);
+        initiate_volkare_attack(&mut state, options.clone()).unwrap();
+        assert_eq!(
+            initiate_volkare_attack(&mut state, options),
+            Err(VolkareAttackError::AttackAlreadyPending)
+        );
+        let mut restored: GameState =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(matches!(
+            crate::end_turn::advance_turn_pub(&mut restored, 0),
+            crate::end_turn::EndTurnResult::VolkareInteraction
+        ));
+        assert_eq!(restored.current_player_index, 1);
+        assert_eq!(restored.volkare.as_ref().unwrap().deed_deck.len(), 1);
+        let rng = restored.rng;
+        assert!(
+            apply_resolve_volkare_attack(&mut restored, 0, VolkareAttackDecision::Flee).is_err()
+        );
+        assert!(apply_resolve_volkare_attack(
+            &mut restored,
+            1,
+            VolkareAttackDecision::FaceVolkareLimited
+        )
+        .is_err());
+        assert_eq!(restored.rng, rng);
+        apply_resolve_volkare_attack(&mut restored, 0, VolkareAttackDecision::FaceVolkareLimited)
+            .unwrap();
+        assert_eq!(restored.combat.as_ref().unwrap().enemies.len(), 2);
+        assert!(apply_resolve_volkare_attack(
+            &mut restored,
+            0,
+            VolkareAttackDecision::FaceVolkareFullTurn
+        )
+        .is_err());
     }
 
     fn play_first_card_and_end_turn(

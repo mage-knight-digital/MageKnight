@@ -16,6 +16,7 @@ pub const PENDING_PHASE_SELECT_SPELL: &str = "select_spell";
 pub const PENDING_PHASE_HEX_COST_REDUCTION: &str = "hex";
 pub const PENDING_PHASE_TERRAIN_COST_REDUCTION: &str = "terrain";
 
+const PENDING_KIND_VOLKARE_ATTACK: &str = "volkare_attack";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -426,6 +427,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::SourceOpeningReroll { .. } => "source_opening_reroll",
         ActivePending::Meditation(_) => "meditation",
         ActivePending::PlunderDecision => "plunder_decision",
+        ActivePending::VolkareAttack(_) => PENDING_KIND_VOLKARE_ATTACK,
         ActivePending::UnitMaintenance(_) => "unit_maintenance",
         ActivePending::TerrainCostReduction(_) => "terrain_cost_reduction",
         ActivePending::CardEndTurnEffect(pending) => match pending.effect {
@@ -1073,6 +1075,34 @@ mod tests {
             other_pending.card_ids.is_empty(),
             "Opponent should not see private artifact selection card IDs"
         );
+    }
+
+    #[test]
+    fn volkare_attack_options_match_the_remaining_decisions_for_the_defender() {
+        use mk_types::legal_action::{LegalAction, VolkareAttackDecision};
+        use mk_types::pending::PendingVolkareAttackChoice;
+
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.players[1].pending.active = Some(ActivePending::VolkareAttack(
+            PendingVolkareAttackChoice {
+                can_flee: true,
+                token_already_flipped: true,
+            },
+        ));
+        let defender = &state.players[1];
+        let owner_view = to_client_state(&state, &defender.id);
+        let prompt = owner_view.players[1].pending.as_ref().unwrap();
+        assert_eq!(prompt.kind, PENDING_KIND_VOLKARE_ATTACK);
+        assert_eq!(prompt.options, ["Face Volkare (Limited)", "Flee"]);
+        let active = defender.pending.active.as_ref().unwrap();
+        assert_eq!(
+            crate::choice_identity::option_action_identity(active, defender, 1),
+            Some(LegalAction::ResolveVolkareAttack {
+                decision: VolkareAttackDecision::Flee,
+            })
+        );
+        let other_view = to_client_state(&state, &state.players[0].id);
+        assert!(other_view.players[1].pending.as_ref().unwrap().options.is_empty());
     }
 
     #[test]

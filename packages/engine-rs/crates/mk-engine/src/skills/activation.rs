@@ -153,6 +153,13 @@ pub(crate) fn is_skill_usable_in_context(
     let in_combat = state.combat.is_some();
     let combat_phase = state.combat.as_ref().map(|c| c.phase);
 
+    // This restriction also applies when borrowing a skill through Circlet.
+    if matches!(def.usage_type, mk_data::skills::SkillUsageType::OncePerTurn)
+        && player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+    {
+        return false;
+    }
+
     // Motivation cross-player cooldown
     if def.is_motivation {
         let motivation_used_this_round = state.players.iter().any(|p| {
@@ -354,6 +361,11 @@ pub(crate) fn apply_use_skill(
     let player = &mut state.players[player_idx];
     match def.usage_type {
         SkillUsageType::OncePerTurn => {
+            if player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT) {
+                return Err(ApplyError::InternalError(
+                    "Once-per-turn skills are unavailable in limited combat".into(),
+                ));
+            }
             player
                 .skill_cooldowns
                 .used_this_turn

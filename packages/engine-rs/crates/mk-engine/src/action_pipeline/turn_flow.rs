@@ -195,7 +195,9 @@ pub(crate) fn end_turn_result_to_apply(
                 events,
             })
         }
-        Ok(_) => Ok(ApplyResult {
+        Ok(end_turn::EndTurnResult::VolkareInteraction
+        | end_turn::EndTurnResult::AwaitingLevelUpRewards
+        | end_turn::EndTurnResult::AwaitingEndTurnChoice) => Ok(ApplyResult {
             needs_reenumeration: true,
             game_ended: false,
             events: Vec::new(),

@@ -528,7 +528,10 @@ fn resolve_site_conquest(
 }
 
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
-pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
+pub(super) fn end_combat(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Option<crate::end_turn::EndTurnResult> {
     let fame_before_end_combat = state.players[player_idx].fame;
     let summary = state.combat.as_deref().map(summarize_combat_end);
 
@@ -615,5 +618,15 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
             &participant_player_ids,
         );
     }
+
+    if combat_context == Some(CombatContext::Volkare) {
+        let attack = state.pending_volkare_attack.as_mut()?;
+        attack.combat_outcome = state.completed_combat.as_ref()?.volkare_outcome.clone();
+        if attack.phase == VolkareAttackPhase::InLimitedCombat {
+            crate::end_turn::cleanup_limited_combat_turn(state, player_idx);
+            return Some(crate::end_turn::finish_volkare_turn_and_advance(state));
+        }
+    }
+    None
 }
 

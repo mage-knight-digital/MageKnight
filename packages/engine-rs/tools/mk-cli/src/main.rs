@@ -967,6 +967,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             format!("Spend healing points on unit: {}", unit_label)
         }
         LegalAction::PlunderSite => "Plunder site".into(),
+        LegalAction::ResolveVolkareAttack { decision } => {
+            mk_engine::choice_description::volkare_attack_label(*decision).into()
+        }
         LegalAction::DeclinePlunder => "Decline plunder".into(),
         LegalAction::ResolveGladeWound { choice } => {
             format!("Remove wound from {:?}", choice)

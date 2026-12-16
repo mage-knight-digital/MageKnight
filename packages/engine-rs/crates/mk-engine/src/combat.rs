@@ -328,6 +328,26 @@ impl Default for VolkareCombatOptions {
     }
 }
 
+pub(crate) fn validate_volkare_troops<'a>(
+    army: &VolkareArmyState,
+    troop_token_ids: impl IntoIterator<Item = &'a EnemyTokenId>,
+) -> Result<(), CombatError> {
+    // Track remaining multiplicity of each army token so every requested troop matches a
+    // distinct token currently in `volkare.army.tokens`.
+    let mut available_troops: BTreeMap<&EnemyTokenId, usize> = BTreeMap::new();
+    for token in &army.tokens {
+        *available_troops.entry(&token.token_id).or_insert(0) += 1;
+    }
+
+    for token_id in troop_token_ids {
+        match available_troops.get_mut(token_id) {
+            Some(remaining) if *remaining > 0 => *remaining -= 1,
+            _ => return Err(CombatError::InvalidVolkareTroop(token_id.clone())),
+        }
+    }
+    Ok(())
+}
+
 /// Enter combat against General Volkare and a slice (or all) of his army tokens.
 ///
 /// Validates Volkare's active state, non-empty `troop_token_ids`, enemy definitions,
@@ -352,13 +372,6 @@ pub fn execute_enter_volkare_combat(
         return Err(CombatError::VolkareNotActive);
     };
 
-    // Track remaining multiplicity of each army token so every requested troop matches a
-    // distinct token currently in `volkare.army.tokens`.
-    let mut available_troops: BTreeMap<&EnemyTokenId, usize> = BTreeMap::new();
-    for token in &army.tokens {
-        *available_troops.entry(&token.token_id).or_insert(0) += 1;
-    }
-
     // Validate all troop definitions and one-for-one army membership, then provoked definitions,
     // before mutating state.
     let troop_entries: Vec<CombatEnemyEntry> = options
@@ -374,12 +387,7 @@ pub fn execute_enter_volkare_combat(
         .collect();
     let mut enemies = Vec::with_capacity(troop_entries.len() + options.provoked_entries.len() + 1);
     enemies.extend(build_entry_enemies(&troop_entries, 0, None)?);
-    for entry in &troop_entries {
-        match available_troops.get_mut(&entry.token_id) {
-            Some(remaining) if *remaining > 0 => *remaining -= 1,
-            _ => return Err(CombatError::InvalidVolkareTroop(entry.token_id.clone())),
-        }
-    }
+    validate_volkare_troops(army, troop_entries.iter().map(|entry| &entry.token_id))?;
     enemies.extend(build_entry_enemies(
         &options.provoked_entries,
         enemies.len(),

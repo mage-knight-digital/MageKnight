@@ -79,6 +79,11 @@ pub(super) fn enumerate_pending(
                 actions.push(LegalAction::ResolveChoice { choice_index: i });
             }
         }
+        ActivePending::VolkareAttack(choice) => {
+            actions.extend(
+                choice.decisions().map(|decision| LegalAction::ResolveVolkareAttack { decision }),
+            );
+        }
         ActivePending::PlunderDecision => {
             actions.push(LegalAction::PlunderSite);
             actions.push(LegalAction::DeclinePlunder);

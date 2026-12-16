@@ -1966,6 +1966,8 @@ fn build_combat_transposition_key(
         winning_player_id: _,
         pending_cooperative_assault: _,
         pending_cooperative_assault_end_turn: _,
+        pending_volkare_attack: _,
+        last_volkare_attack_outcome: _,
         final_score_result: _,
         dummy_player,
         volkare: _,

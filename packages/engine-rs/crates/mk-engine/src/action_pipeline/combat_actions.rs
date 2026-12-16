@@ -804,12 +804,7 @@ pub(super) fn apply_end_combat_phase(
             // otherwise cancel Volkare's attack and proceed to Block for the rampagers.
             if combat_ref(state, "EndCombatPhase")?.volkare_wipeout_ends_combat() {
                 undo_stack.set_checkpoint();
-                combat_end::end_combat(state, player_idx);
-                return Ok(ApplyResult {
-                    needs_reenumeration: true,
-                    game_ended: false,
-                    events: Vec::new(),
-                });
+                return finish_combat_phase(state, player_idx);
             }
             if combat_ref(state, "EndCombatPhase")
                 .is_ok_and(|c| c.is_volkare_combat() && c.all_volkare_troops_defeated())
@@ -1057,12 +1052,7 @@ pub(super) fn apply_end_combat_phase(
         CombatPhase::Attack => {
             // Combat completion is unconditionally irreversible (classified as Checkpoint
             // by undo_policy: conquest rewards, RNG rolls, token reconciliation, scenario end).
-            combat_end::end_combat(state, player_idx);
-            return Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            });
+            return finish_combat_phase(state, player_idx);
         }
     }
 
@@ -1073,6 +1063,17 @@ pub(super) fn apply_end_combat_phase(
     })
 }
 
+
+fn finish_combat_phase(state: &mut GameState, player_idx: usize) -> Result<ApplyResult, ApplyError> {
+    if let Some(result) = combat_end::end_combat(state, player_idx) {
+        return super::end_turn_result_to_apply(Ok(result), state);
+    }
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
 
 /// Zeroing an attack during Block is a successful block, including for Elusive.
 fn record_zeroed_attacks_as_blocked(
