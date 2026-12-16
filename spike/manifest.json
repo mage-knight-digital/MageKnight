@@ -1,0 +1,232 @@
+{
+  "version": 1,
+  "sourceBaseUrl": "https://assets.mageknightdigital.app/mageknight/v1/assets",
+  "manifestSha256": "4487a367b107d64796d50b6476635da3b977df206f433d175a79c0da2cebf089",
+  "files": [
+    {
+      "path": "atlas.json",
+      "sha256": "3f460b3f11e27a76b8766da2eda24980672a6a7d4ffbfa22d715231beb3e83b8",
+      "bytes": 19776
+    },
+    {
+      "path": "atlas/cards/advanced_actions.jpg",
+      "sha256": "ec97aab7effdb36fdacc35cccd31f1c1e1747b395c093f6a7a2a1247e1477cc3",
+      "bytes": 38430321
+    },
+    {
+      "path": "atlas/cards/artifacts.jpg",
+      "sha256": "fb521dd1e45d0eef204ce075818d51567301ff6922d5a92c21ddd61e7c9c74d6",
+      "bytes": 21457777
+    },
+    {
+      "path": "atlas/cards/basic_actions.jpg",
+      "sha256": "1f85b057c872ee2627e7ba15d33d3c514a90950f00846385aee225e9543b84da",
+      "bytes": 24333908
+    },
+    {
+      "path": "atlas/cards/card_back.jpg",
+      "sha256": "7dba7e9ab06d79e1105308536fe00fbd0dfcdf3fdcd994d8be038a987586b8df",
+      "bytes": 466354
+    },
+    {
+      "path": "atlas/cards/heroes.jpg",
+      "sha256": "ca2edbcf0fbbc527f3a25a0b79421075374e85781f11ebb74dfe38c4c3370666",
+      "bytes": 6973364
+    },
+    {
+      "path": "atlas/cards/spells.jpg",
+      "sha256": "215922538c90cf0f552e8f81ddd2d305f5abb1cb0a2d82916e158c8fc2834384",
+      "bytes": 18456939
+    },
+    {
+      "path": "atlas/cards/wound.jpg",
+      "sha256": "d2f961495dab0694d7fcf138ac0b878e95d1315f4e1acd1ad47e29acd500db84",
+      "bytes": 887737
+    },
+    {
+      "path": "atlas/tactics/tactics_spritesheet.png",
+      "sha256": "c1122b429a9ef00e9f537db47e382f55cf2f78477a05f7b6622a72fa2615c97e",
+      "bytes": 40273656
+    },
+    {
+      "path": "atlas/units/units_elite.jpg",
+      "sha256": "6caa93c037ddd03af0e0b0fd88dcc266d6bcca08fb6017924ddbe7e6ab3705ad",
+      "bytes": 15803177
+    },
+    {
+      "path": "atlas/units/units_regular.jpg",
+      "sha256": "606f730c35ded4a132bb4c1f91d656842eca4a769b3730c07676ac6296f410bd",
+      "bytes": 13330185
+    },
+    {
+      "path": "audio/sounds/card_deal_1.wav",
+      "sha256": "816daf4a95d12572832519cc82b1208f0561b2ebc836167dd373511dd5012176",
+      "bytes": 162590
+    },
+    {
+      "path": "audio/sounds/card_deal_2.wav",
+      "sha256": "af56ff3d79ea9bf69a3ec61e3e02a4121f358674810e66e7d121eff5fd4256c8",
+      "bytes": 69084
+    },
+    {
+      "path": "audio/sounds/card_deal_3.wav",
+      "sha256": "e890e2b91852bc9b1620d19d3146dd24116212b5aed5ab23048c7bd6ed08f1dd",
+      "bytes": 131794
+    },
+    {
+      "path": "audio/sounds/card_hover.wav",
+      "sha256": "08b7010fed86c830cc16a70b644781651f24ae76c870ae62176a6019162fcd33",
+      "bytes": 46976
+    },
+    {
+      "path": "audio/sounds/card_play.wav",
+      "sha256": "ceb05802c45687c46128d84040f70c2d66581a88b81f6505c690abb4ad002eb3",
+      "bytes": 155106
+    },
+    {
+      "path": "audio/sounds/card_slide_2.wav",
+      "sha256": "7d860cd6273e09a06017979312f9d7de236480662624e34ca0f1c8756b7329ef",
+      "bytes": 46976
+    },
+    {
+      "path": "enemies/backs/green.png",
+      "sha256": "2407f6670501ce1814b4d631210599b661e666dc93f4501f60b07ccb79ee656d",
+      "bytes": 62360
+    },
+    {
+      "path": "enemies/elven_protectors.jpg",
+      "sha256": "52358d609ebbe262710085a06437ebe7111f0288ba56e50ad6ab02d506fbb076",
+      "bytes": 377417
+    },
+    {
+      "path": "enemies/ironclads.jpg",
+      "sha256": "c8afa68462f416937ba5cd05379720417dc8c5021afb7bf97167d1e1586e03c7",
+      "bytes": 471627
+    },
+    {
+      "path": "heroes/arythea_card.png",
+      "sha256": "f9ea7779dac736ecedc4a69fa53b22cb7525da9d95988e3fff91cf1dcf17cd48",
+      "bytes": 584782
+    },
+    {
+      "path": "heroes/day_board.png",
+      "sha256": "aea2dc700e2a846c979d52fe9df14440335f1c04d72d67061753234cb42ddc5e",
+      "bytes": 701437
+    },
+    {
+      "path": "heroes/goldyx_card.png",
+      "sha256": "1c8985f8e39667280d755b8f21ae2be6a49e10c12bcd0236fec0c190371925cb",
+      "bytes": 827609
+    },
+    {
+      "path": "heroes/norowas_card.png",
+      "sha256": "7bf48990c7de2b5ccc7ceab6d8d3400a9ae621339571f9a6785532b3b4c913e2",
+      "bytes": 745555
+    },
+    {
+      "path": "heroes/tovak_card.png",
+      "sha256": "f4c7acfa1738ab60aee1f0673275ac8a1be33026255db04aedeb00892add5ae8",
+      "bytes": 626022
+    },
+    {
+      "path": "icons/armor.png",
+      "sha256": "d7e664031014b4ee810f234c05e0ae37a6c8546297d7cc8f5537e1715eeee587",
+      "bytes": 2035705
+    },
+    {
+      "path": "icons/basic_crystals.png",
+      "sha256": "031841e085d7a99bf8039660b9e2f61c9abb7684364ee791510751f177370335",
+      "bytes": 2539019
+    },
+    {
+      "path": "icons/end_turn.png",
+      "sha256": "c1db12d5d2a8af51e6d525b02bc2c66edf7dd61d7e2cac3f285888c387c8435c",
+      "bytes": 1440912
+    },
+    {
+      "path": "icons/fame.png",
+      "sha256": "9d5206bbc2813459151025a9e30b806e92987a08b769c85697be4164c0c1398d",
+      "bytes": 2088592
+    },
+    {
+      "path": "mana_icons/flat/black.png",
+      "sha256": "afc6f16a5ee87fb11998d48765eba4a49352b4ebfcdb65c6e1555a0290ed5f3d",
+      "bytes": 1435502
+    },
+    {
+      "path": "mana_icons/flat/red.png",
+      "sha256": "307841ab79dd7b24cfce7f7481af2272bd7521a1af664ad92a7d06c4e99d3537",
+      "bytes": 264057
+    },
+    {
+      "path": "mana_icons/glossy/red.png",
+      "sha256": "2e15a0a7e202b8bdc9dff71edda76d72597007f525d49194cf12561267603f66",
+      "bytes": 210582
+    },
+    {
+      "path": "tiles/core_1.png",
+      "sha256": "ceaf682ad70bfce0ffa3e5301f95c920aa98ebad8dbec297fb37a413f8c2ae6d",
+      "bytes": 79614
+    },
+    {
+      "path": "tiles/core_2.png",
+      "sha256": "388274f2e112a32038ada285926a75dc9c19e4182b3f6c1218380e4cef59d27c",
+      "bytes": 109562
+    },
+    {
+      "path": "tiles/core_3.png",
+      "sha256": "28eb4e411ce2e37685c377462e286f8f1f24fb1e8c18d312173817cc0a66e157",
+      "bytes": 109976
+    },
+    {
+      "path": "tiles/core_8_red_city.png",
+      "sha256": "967795a9e37b24f8b4d88feb0026a0a7e80af1b170dd063be7a9129643aa58a1",
+      "bytes": 96952
+    },
+    {
+      "path": "tiles/countryside_1.png",
+      "sha256": "9b160b696f89d6ea4d9e042bf524ce92f012d76d4a58e84446f69629c3e53dd2",
+      "bytes": 114746
+    },
+    {
+      "path": "tiles/countryside_2.png",
+      "sha256": "a417c198e691acce3e4038986c4f4d2865b5f90f1815d39827c809e761a491f9",
+      "bytes": 107698
+    },
+    {
+      "path": "tiles/countryside_3.png",
+      "sha256": "6ecc70f9eafe4ea0e66de86396cc672435dcb31b392da4d948dcf7569d152690",
+      "bytes": 106104
+    },
+    {
+      "path": "tiles/countryside_4.png",
+      "sha256": "0d2657e05ae4b0411e9aa70ca59a089bc593d8fb383b3936332a9fd593e8ad7d",
+      "bytes": 82174
+    },
+    {
+      "path": "tiles/countryside_5.png",
+      "sha256": "ddcae93af7e611d5b6f8c514e05bab929dc9b7d9993c61149d3a5dacbaa032f4",
+      "bytes": 112782
+    },
+    {
+      "path": "tiles/countryside_6.png",
+      "sha256": "aeb6eaddf94837d00d4e4ca7aff072e624c8b405c888d14c7d2194662058439a",
+      "bytes": 110302
+    },
+    {
+      "path": "tiles/countryside_7.png",
+      "sha256": "89d3dcd3a2eeed49ad41958549d73b8f4d68f7d63ef0f0e86993ccc61714f534",
+      "bytes": 112296
+    },
+    {
+      "path": "tiles/countryside_8.png",
+      "sha256": "f5826a6ae04cb45f73026c5fb8e6e83a28add1c81f27ba9b3b1595a23fcbf2e6",
+      "bytes": 121828
+    },
+    {
+      "path": "tiles/starting_a.png",
+      "sha256": "3a3360e3f7e94adffc13cdd6c1027c41821632df3091e0332b4fcb44b6b4c711",
+      "bytes": 96902
+    }
+  ]
+}
