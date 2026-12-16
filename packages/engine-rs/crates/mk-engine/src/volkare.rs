@@ -484,16 +484,13 @@ pub(crate) fn apply_resolve_volkare_attack(
             fame_delta,
         } = attack.flee_consequence
         {
-            player.hand.extend(
-                std::iter::repeat_with(|| CardId::from(CARD_WOUND)).take(wounds_to_hand as usize),
-            );
+            // Flight incurs a fixed scenario penalty (#489). Draw the specified number
+            // from the pile without spending Mist Form's immunity to a TakeWound effect.
+            crate::effect_queue::add_wounds_to_hand(player, wounds_to_hand);
             if let Some(count) = &mut state.wound_pile_count {
                 *count = count.saturating_sub(wounds_to_hand);
             }
-            player.reputation = player
-                .reputation
-                .saturating_add(reputation_delta)
-                .clamp(-7, 7);
+            crate::effect_queue::change_reputation(player, i32::from(reputation_delta));
             player.fame = player.fame.saturating_add_signed(fame_delta);
         }
         return crate::action_pipeline::end_turn_result_to_apply(

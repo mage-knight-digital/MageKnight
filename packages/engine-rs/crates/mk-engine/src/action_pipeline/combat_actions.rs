@@ -1325,11 +1325,7 @@ pub(super) fn apply_assign_damage_to_hero(
     if resolution.wound_immunity_consumed {
         player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
     }
-    for _ in 0..resolution.hand_wounds {
-        player
-            .hand
-            .push(CardId::from(CARD_WOUND));
-    }
+    crate::effect_queue::add_wounds_to_hand(player, resolution.hand_wounds);
     for _ in 0..resolution.discard_wounds {
         player
             .discard

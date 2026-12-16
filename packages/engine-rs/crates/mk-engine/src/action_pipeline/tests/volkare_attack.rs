@@ -104,6 +104,7 @@ fn volkare_attack_flee_applies_consequence_and_advances_turn() {
     state.players[0].pending.active = build_turn_start_tactic_pending(&state, 0, TACTIC_MANA_STEAL);
     state.players[0].reputation = -6;
     state.players[0].fame = 1;
+    state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
     state.wound_pile_count = Some(4);
     let options = VolkareAttackOptions::standard(
         &state,
@@ -124,6 +125,7 @@ fn volkare_attack_flee_applies_consequence_and_advances_turn() {
     assert!(!undo.can_undo());
     assert_eq!(state.wound_pile_count, Some(2));
     let player = &state.players[0];
+    assert!(player.flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
     assert_eq!(player.hand, [CARD_SWIFTNESS, CARD_WOUND, CARD_WOUND].map(CardId::from));
     assert_eq!((player.reputation, player.fame), (-7, 0));
     assert!(matches!(
