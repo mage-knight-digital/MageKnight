@@ -796,6 +796,8 @@ fn to_client_volkare(volkare: &VolkareState) -> ClientVolkareState {
             .army
             .as_ref()
             .map(crate::volkare_army::to_client_volkare_army),
+        deed_deck_count: volkare.deed_deck.len(),
+        deed_discard: volkare.deed_discard.clone(),
     }
 }
 

@@ -650,6 +650,15 @@ mod tests {
                 && !client_ruins.contains("tokenId?:"),
             "ClientRuinsToken must export required isRevealed and nullable tokenId:\n{client_ruins}"
         );
+        let client_volkare = files
+            .get("ClientVolkareState.ts")
+            .expect("ClientVolkareState.ts must be exported");
+        assert!(
+            client_volkare.contains("deedDeckCount: number,")
+                && client_volkare.contains("deedDiscard: Array<CardId>,")
+                && !client_volkare.contains("deedDeck:"),
+            "ClientVolkareState must expose deedDeckCount and deedDiscard without leaking deedDeck:\n{client_volkare}"
+        );
         let game_event = &files["GameEvent.ts"];
         for field in [
             "effect_description?: string,",
