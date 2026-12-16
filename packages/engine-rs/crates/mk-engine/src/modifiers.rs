@@ -7,8 +7,8 @@
 use mk_types::enums::Element;
 use mk_types::ids::{ModifierId, PlayerId};
 use mk_types::modifier::{
-    ActiveModifier, CombatValueType, ModifierDuration, ModifierEffect, ModifierScope,
-    ModifierSource, RuleOverride,
+    ActiveModifier, CombatValueType, LeadershipBonusType, ModifierDuration, ModifierEffect,
+    ModifierScope, ModifierSource, RuleOverride,
 };
 use mk_types::state::GameState;
 
@@ -266,6 +266,34 @@ pub fn effective_influence_to_block_cost(
             _ => None,
         })
         .min()
+}
+
+/// Consume and return the first queued `LeadershipBonus` matching `kind` for `player_idx`,
+/// or `0` if none is active.
+pub(crate) fn consume_leadership_bonus(
+    state: &mut GameState,
+    player_idx: usize,
+    kind: LeadershipBonusType,
+) -> i32 {
+    let player_id = &state.players[player_idx].id;
+    let idx = state.active_modifiers.iter().position(|m| {
+        modifier_applies_to_player(m, player_id)
+            && matches!(
+                &m.effect,
+                ModifierEffect::LeadershipBonus { bonus_type, .. } if *bonus_type == kind
+            )
+    });
+    match idx {
+        Some(idx) => {
+            let bonus = match &state.active_modifiers[idx].effect {
+                ModifierEffect::LeadershipBonus { amount, .. } => *amount,
+                _ => 0,
+            };
+            state.active_modifiers.remove(idx);
+            bonus
+        }
+        None => 0,
+    }
 }
 
 #[cfg(test)]

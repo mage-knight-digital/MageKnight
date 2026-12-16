@@ -206,7 +206,13 @@ pub(crate) fn apply_select_enemy_effects(
                     .units
                     .iter()
                     .position(|u| u.instance_id == *uid);
-                compute_unit_combat_bonuses(state, player_idx, unit_idx, uid).0
+                let unit_bonus = compute_unit_combat_bonuses(state, player_idx, unit_idx, uid).0;
+                let leadership_bonus = crate::modifiers::consume_leadership_bonus(
+                    state,
+                    player_idx,
+                    mk_types::modifier::LeadershipBonusType::RangedAttack,
+                );
+                unit_bonus + leadership_bonus
             })
             .unwrap_or(0)
     } else {
