@@ -9,12 +9,12 @@ use mk_types::state::*;
 
 use mk_types::modifier::ModifierEffect;
 
-use crate::combat::{add_to_elemental, apply_attack_with_modifiers};
-use crate::select_enemy::{
-    apply_select_enemy_effects, compute_unit_combat_bonuses, record_unit_attack_or_block,
-};
+use crate::select_enemy::{apply_select_enemy_effects, compute_unit_combat_bonuses};
 use crate::undo::UndoStack;
-use crate::unit_abilities::{consume_mana_for_unit, execute_unit_ability, UnitAbilityActor};
+use crate::unit_abilities::{
+    apply_unit_attack, apply_unit_block, consume_mana_for_unit, execute_unit_ability,
+    UnitAbilityActor,
+};
 use crate::{commerce, mana};
 
 use super::{ApplyError, ApplyResult};
@@ -268,16 +268,25 @@ fn resolve_unit_ability_choice_option(
             state.players[player_idx].influence_points += value;
         }
         UnitAbilityChoiceOption::GainAttack { value, element } => {
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
-            record_unit_attack_or_block(state, player_idx, &unit_instance_id);
+            apply_unit_attack(
+                state,
+                player_idx,
+                &unit_instance_id,
+                value,
+                unit_attack_bonus,
+                CombatType::Melee,
+                element,
+            );
         }
         UnitAbilityChoiceOption::GainBlock { value, element } => {
-            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
-            let acc = &mut state.players[player_idx].combat_accumulator;
-            acc.block += boosted;
-            add_to_elemental(&mut acc.block_elements, element, boosted);
-            record_unit_attack_or_block(state, player_idx, &unit_instance_id);
+            apply_unit_block(
+                state,
+                player_idx,
+                &unit_instance_id,
+                value,
+                unit_block_bonus,
+                element,
+            );
         }
         UnitAbilityChoiceOption::GainManaToken { color } => {
             state.players[player_idx].pure_mana.push(ManaToken {
@@ -308,17 +317,26 @@ fn resolve_unit_ability_choice_option(
         }
         UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
             consume_altem_mana(state, player_idx, mana_cost)?;
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, Element::ColdFire);
-            record_unit_attack_or_block(state, player_idx, &unit_instance_id);
+            apply_unit_attack(
+                state,
+                player_idx,
+                &unit_instance_id,
+                value,
+                unit_attack_bonus,
+                CombatType::Melee,
+                Element::ColdFire,
+            );
         }
         UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
             consume_altem_mana(state, player_idx, mana_cost)?;
-            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
-            let acc = &mut state.players[player_idx].combat_accumulator;
-            acc.block += boosted;
-            add_to_elemental(&mut acc.block_elements, Element::ColdFire, boosted);
-            record_unit_attack_or_block(state, player_idx, &unit_instance_id);
+            apply_unit_block(
+                state,
+                player_idx,
+                &unit_instance_id,
+                value,
+                unit_block_bonus,
+                Element::ColdFire,
+            );
         }
         UnitAbilityChoiceOption::TransformAttacksToColdFire => {
             push_combat_modifier(state, player_idx, ModifierEffect::TransformAttacksColdFire);

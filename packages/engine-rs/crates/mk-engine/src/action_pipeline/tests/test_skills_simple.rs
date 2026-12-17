@@ -1667,6 +1667,495 @@ fn leadership_turn_cooldown() {
         .any(|s| s.as_str() == SKILL_NOROWAS_LEADERSHIP));
 }
 
+const LEADERSHIP_UNIT_0: &str = "unit_0";
+const LEADERSHIP_UNIT_1: &str = "unit_1";
+const LEADERSHIP_UNIT_2: &str = "unit_2";
+const LEADERSHIP_ENEMY_0: &str = "enemy_0";
+
+fn activate_unit_ability(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    unit_instance_id: &str,
+    ability_index: usize,
+) {
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        state,
+        undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(unit_instance_id),
+            ability_index,
+        },
+        epoch,
+    )
+    .unwrap();
+}
+
+#[test]
+fn leadership_block_bonus_applies_to_unit_block_and_consumes() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 0); // Block +3
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Peasants Block 2
+
+    assert_eq!(state.players[0].combat_accumulator.block, 5);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 5);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )),
+        "LeadershipBonus should be consumed after boosting the first matching unit"
+    );
+}
+
+#[test]
+fn leadership_attack_bonus_applies_to_unit_melee_and_consumes() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 1); // Attack +2
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Peasants Attack 2
+
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 4);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )),
+        "LeadershipBonus should be consumed after boosting the first matching unit"
+    );
+}
+
+#[test]
+fn leadership_ranged_bonus_applies_to_unit_ranged_and_consumes() {
+    use mk_data::units::UNIT_UTEM_CROSSBOWMEN;
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_UTEM_CROSSBOWMEN, 2, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 2); // RangedAttack +1
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 2); // Utem Crossbowmen Ranged Attack 2
+
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.physical, 3);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )),
+        "LeadershipBonus should be consumed after boosting the first matching unit"
+    );
+}
+
+#[test]
+fn leadership_second_unit_in_same_combat_receives_no_bonus() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_1, UNIT_PEASANTS, 1, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 1); // Attack +2
+
+    // First unit receives +2 (2 + 2 = 4) and consumes the bonus.
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+
+    // Second unit receives NO bonus (4 + 2 = 6).
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_1, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+}
+
+#[test]
+fn leadership_block_stays_queued_across_melee_and_non_combat_until_block_unit() {
+    use mk_data::units::UNIT_HERBALIST;
+
+    // Case 1: Queue Block +3, activate Melee unit -> Block +3 stays queued, applies to subsequent Block unit.
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_1, UNIT_PEASANTS, 1, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 0); // Block +3
+
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Peasants Attack 2
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus {
+                bonus_type: mk_types::modifier::LeadershipBonusType::Block,
+                amount: 3,
+            }
+        )),
+        "Block +3 must remain queued after non-matching Melee activation"
+    );
+
+    // Subsequent combat in Block phase on the same turn consumes Block +3.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_1, 1); // Peasants Block 2
+    assert_eq!(state.players[0].combat_accumulator.block, 5);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+    )));
+
+    // Case 2: Move, Influence, and Heal unit activations outside combat neither receive nor consume Block +3.
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 0); // Block +3
+    state.combat = None;
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_1, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_2, UNIT_HERBALIST, 1, false));
+
+    for (uid, ability_index) in [(LEADERSHIP_UNIT_0, 2), (LEADERSHIP_UNIT_1, 3), (LEADERSHIP_UNIT_2, 0)] {
+        activate_unit_ability(&mut state, &mut undo, uid, ability_index);
+    }
+    assert_eq!(state.players[0].influence_points, 2);
+    assert_eq!(state.players[0].move_points, 2);
+    assert!(state.players[0].hand.is_empty(), "Herbalist Heal 2 should heal 1 wound");
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus {
+                bonus_type: mk_types::modifier::LeadershipBonusType::Block,
+                amount: 3,
+            }
+        )),
+        "Move/Influence/Heal must leave LeadershipBonus queued"
+    );
+}
+
+#[test]
+fn leadership_siege_neither_receives_nor_consumes_attack_or_ranged() {
+    use mk_data::units::UNIT_CATAPULTS;
+
+    for (choice_idx, expected_kind) in [
+        (1, mk_types::modifier::LeadershipBonusType::Attack),
+        (2, mk_types::modifier::LeadershipBonusType::RangedAttack),
+    ] {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_CATAPULTS, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, choice_idx);
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Catapults Siege Attack 3
+
+        assert_eq!(
+            state.players[0].combat_accumulator.attack.siege, 3,
+            "SiegeAttack must not receive {expected_kind:?}"
+        );
+        assert!(
+            state.active_modifiers.iter().any(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::LeadershipBonus { bonus_type, .. }
+                    if *bonus_type == expected_kind
+            )),
+            "SiegeAttack must not consume {expected_kind:?}"
+        );
+    }
+}
+
+#[test]
+fn leadership_preserves_elements_and_boosts_bundled_ranged_and_choice_abilities() {
+    use mk_data::units::{
+        UNIT_ALTEM_MAGES, UNIT_FIRE_MAGES, UNIT_ICE_MAGES, UNIT_SHOCKTROOPS, UNIT_SORCERERS,
+        UNIT_THUGS, UNIT_UTEM_SWORDSMEN,
+    };
+
+    // 1. Fire Mages Ranged Attack 3 Fire -> 4 Fire (element preserved).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_FIRE_MAGES, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 2); // RangedAttack +1
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Fire Mages Ranged Attack 3 Fire
+
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.fire, 4);
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.physical, 0);
+    }
+
+    // 2. Ice Mages Attack 4 Ice -> 6 Ice (element preserved).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_ICE_MAGES, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 1); // Attack +2
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Ice Mages Attack 4 Ice
+
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 6);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 0);
+    }
+
+    // 3. Fire Mages Block 6 Fire (cost Red) -> 9 Fire (element preserved).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_FIRE_MAGES, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 0); // Block +3
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 2); // Fire Mages Block 6 Fire
+
+        assert_eq!(state.players[0].combat_accumulator.block, 9);
+        assert_eq!(state.players[0].combat_accumulator.block_elements.fire, 9);
+        assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 0);
+    }
+
+    // 4. Sorcerers bundled_ranged_attack (Strip Fortification + Ranged 3) receives RangedAttack +1 -> 4.
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_SORCERERS, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 2); // RangedAttack +1
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Sorcerers STRIP_FORT_RANGED_TEMPLATE
+
+        let enemy_entry = state
+            .combat
+            .as_ref()
+            .unwrap()
+            .per_enemy_attack
+            .get(LEADERSHIP_ENEMY_0)
+            .expect("bundled_ranged_attack should populate per_enemy_attack");
+        assert_eq!(enemy_entry.ranged, 4);
+        assert_eq!(enemy_entry.ranged_elements.physical, 4);
+        assert!(!state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )));
+    }
+
+    // 5. Altem Mages choice-based GainColdFireAttack (+2 -> 7 ColdFire) & GainColdFireBlock (+3 -> 8 ColdFire).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_ALTEM_MAGES, 4, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 1); // Attack +2
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Altem Mages ColdFire choice
+        resolve_choice(&mut state, &mut undo, 0); // GainColdFireAttack (base 5)
+
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 7);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 7);
+        assert!(!state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )));
+    }
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_ALTEM_MAGES, 4, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 0); // Block +3
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Altem Mages ColdFire choice
+        resolve_choice(&mut state, &mut undo, 1); // GainColdFireBlock (base 5)
+
+        assert_eq!(state.players[0].combat_accumulator.block, 8);
+        assert_eq!(state.players[0].combat_accumulator.block_elements.cold_fire, 8);
+        assert!(!state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )));
+    }
+
+    // 6. Utem Swordsmen AttackOrBlockWoundSelf choice (GainAttack 6 -> 8).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_UTEM_SWORDSMEN, 2, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 1); // Attack +2
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 2); // AttackOrBlockWoundSelf 6
+        resolve_choice(&mut state, &mut undo, 0); // GainAttack 6
+
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+        assert!(state.players[0].units[0].wounded);
+    }
+
+    // 7. Thugs AttackWithRepCost (Attack 3, -1 rep) +2 -> 5; Shocktroops CoordinatedFire (Ranged 1) +1 -> 2.
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_THUGS, 1, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 1); // Attack +2
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Thugs Attack 3, -1 rep
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    }
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_SHOCKTROOPS, 2, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 2); // RangedAttack +1
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Shocktroops CoordinatedFire
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 2);
+    }
+}
+
+#[test]
+fn leadership_applies_to_call_to_arms_borrowed_unit_and_consumes() {
+    use mk_data::cards::CARD_CALL_TO_ARMS;
+
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(state.players[0].units.is_empty(), "player holds no recruited units");
+    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    // Activating Leadership must be allowed even with 0 recruited units.
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 1); // Attack +2
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Single borrowable unit (Peasants) auto-selects Attack 2 upon choosing the unit.
+    resolve_choice(&mut state, &mut undo, 0);
+
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )),
+        "Call to Arms borrowed unit must consume LeadershipBonus"
+    );
+}
+
+#[test]
+fn leadership_circlet_double_activation_boosts_two_units_and_undo_restores() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_INSPIRATION, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.offers.common_skills = vec![SkillId::from(SKILL_NOROWAS_LEADERSHIP)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_1, UNIT_PEASANTS, 1, false));
+
+    // Circlet of Proficiency basic borrows OncePerTurn Leadership and executes it twice.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 1); // 1st repetition: Attack +2
+    resolve_choice(&mut state, &mut undo, 1); // 2nd repetition: Attack +2
+
+    let count_leadership_attack = |s: &GameState| {
+        s.active_modifiers
+            .iter()
+            .filter(|m| {
+                matches!(
+                    &m.effect,
+                    mk_types::modifier::ModifierEffect::LeadershipBonus {
+                        bonus_type: mk_types::modifier::LeadershipBonusType::Attack,
+                        amount: 2,
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(
+        count_leadership_attack(&state),
+        2,
+        "Circlet basic should queue 2 LeadershipBonus modifiers"
+    );
+
+    // Activating unit_0 consumes only ONE modifier (+2, not +4).
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert_eq!(count_leadership_attack(&state), 1);
+
+    // Undo restores the consumed modifier and readies unit_0.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    assert_eq!(count_leadership_attack(&state), 2);
+
+    // Re-activate both units: each receives +2 (2+2 + 2+2 = 8).
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(count_leadership_attack(&state), 1);
+
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_1, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+    assert_eq!(count_leadership_attack(&state), 0);
+}
+
 // ---- I Feel No Pain (Tovak): Discard wound → draw 1 ----
 
 #[test]

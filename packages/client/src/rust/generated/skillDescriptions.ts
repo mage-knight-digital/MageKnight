@@ -38,7 +38,7 @@ export const SKILL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   norowas_bright_negotiation: "Once a turn, outside combat: Influence 3 (Day) or Influence 2 (Night/Underground)",
   norowas_leaves_in_the_wind: "Once a round, outside combat: Green Crystal, White Mana 1",
   norowas_whispers_in_the_treetops: "Once a round, outside combat: White Crystal, Green Mana 1",
-  norowas_leadership: "Once a turn, in combat: Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (this turn; unit bonuses not yet implemented)",
+  norowas_leadership: "Once a turn, in combat: Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (one unit activation this turn)",
   norowas_bonds_of_loyalty: "Always: Extra command slot, -5 Influence unit recruit discount, cannot be disbanded (passive)",
   norowas_motivation: "Once a round, outside combat: Draw 2, White Mana 1 if lowest Fame",
   norowas_prayer_of_weather: "Once a round, outside combat: Terrain costs -2 (min 1) this turn; place in center (returner gets -1)",

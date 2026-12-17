@@ -7,8 +7,8 @@
 use mk_types::enums::Element;
 use mk_types::ids::{ModifierId, PlayerId};
 use mk_types::modifier::{
-    ActiveModifier, CombatValueType, ModifierDuration, ModifierEffect, ModifierScope,
-    ModifierSource, RuleOverride,
+    ActiveModifier, CombatValueType, LeadershipBonusType, ModifierDuration, ModifierEffect,
+    ModifierScope, ModifierSource, RuleOverride,
 };
 use mk_types::state::GameState;
 
@@ -268,6 +268,35 @@ pub fn effective_influence_to_block_cost(
         .min()
 }
 
+/// Consume and return the first queued `LeadershipBonus` matching `kind` for `player_idx`,
+/// or `0` if none is active.
+pub(crate) fn consume_leadership_bonus(
+    state: &mut GameState,
+    player_idx: usize,
+    kind: LeadershipBonusType,
+) -> i32 {
+    let player_id = &state.players[player_idx].id;
+    let found = state
+        .active_modifiers
+        .iter()
+        .enumerate()
+        .find_map(|(idx, m)| match &m.effect {
+            ModifierEffect::LeadershipBonus { bonus_type, amount }
+                if *bonus_type == kind && modifier_applies_to_player(m, player_id) =>
+            {
+                Some((idx, *amount))
+            }
+            _ => None,
+        });
+    match found {
+        Some((idx, bonus)) => {
+            state.active_modifiers.remove(idx);
+            bonus
+        }
+        None => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +461,36 @@ mod tests {
         assert!(modifier_applies_to_enemy(&one_enemy, "enemy_0", Some(&p0)));
         assert!(!modifier_applies_to_enemy(&one_enemy, "enemy_1", Some(&p0)));
         assert!(!modifier_applies_to_enemy(&one_enemy, "enemy_0", Some(&p1)));
+    }
+
+    #[test]
+    fn consume_leadership_bonus_is_player_and_kind_scoped() {
+        let mut state = create_two_player_game(42, Hero::Norowas, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        push_modifier(
+            &mut state,
+            0,
+            "mod",
+            ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_NOROWAS_LEADERSHIP),
+                player_id: p0,
+            },
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::LeadershipBonus {
+                bonus_type: LeadershipBonusType::Block,
+                amount: 3,
+            },
+        );
+
+        // Wrong player and wrong kind leave the modifier queued.
+        assert_eq!(consume_leadership_bonus(&mut state, 1, LeadershipBonusType::Block), 0);
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Attack), 0);
+        assert_eq!(state.active_modifiers.len(), 1);
+
+        // Matching player and kind consumes once and returns the amount.
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Block), 3);
+        assert!(state.active_modifiers.is_empty());
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Block), 0);
     }
 }

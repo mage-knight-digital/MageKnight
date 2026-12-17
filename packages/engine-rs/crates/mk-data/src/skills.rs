@@ -791,7 +791,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        // Leadership: Turn-duration LeadershipBonus modifier (+3 Block, +2 Attack, or +1 Ranged Attack)
+        // Leadership: Single-unit-activation LeadershipBonus modifier (+3 Block, +2 Attack, or +1 Ranged Attack; expires at end of turn if unused)
         SKILL_NOROWAS_LEADERSHIP => Some(SkillDefinition {
             id: SKILL_NOROWAS_LEADERSHIP,
             usage_type: SkillUsageType::OncePerTurn,
@@ -1407,7 +1407,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
     if id == SKILL_KRANG_BATTLE_FRENZY {
         desc.push_str(" (flips face-down)");
     } else if id == SKILL_NOROWAS_LEADERSHIP {
-        desc.push_str(" (this turn; unit bonuses not yet implemented)");
+        desc.push_str(" (one unit activation this turn)");
     }
 
     let passives: Vec<String> = get_passive_modifiers(id)
@@ -1846,7 +1846,7 @@ mod tests {
             (SKILL_NOROWAS_BRIGHT_NEGOTIATION, "Influence 3 (Day) or Influence 2 (Night/Underground)"),
             (SKILL_NOROWAS_LEAVES_IN_THE_WIND, "Green Crystal, White Mana 1"),
             (SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS, "White Crystal, Green Mana 1"),
-            (SKILL_NOROWAS_LEADERSHIP, "Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (this turn; unit bonuses not yet implemented)"),
+            (SKILL_NOROWAS_LEADERSHIP, "Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (one unit activation this turn)"),
             (SKILL_NOROWAS_BONDS_OF_LOYALTY, "Extra command slot, -5 Influence unit recruit discount, cannot be disbanded (passive)"),
             (SKILL_NOROWAS_MOTIVATION, "Draw 2, White Mana 1 if lowest Fame"),
             (SKILL_NOROWAS_PRAYER_OF_WEATHER, "Terrain costs -2 (min 1) this turn; place in center (returner gets -1)"),
