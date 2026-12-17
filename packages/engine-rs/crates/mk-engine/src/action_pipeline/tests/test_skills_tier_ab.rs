@@ -1,5 +1,6 @@
 use super::*;
 use mk_data::cards::{
+    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_CIRCLET_OF_PROFICIENCY,
     CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_MANA_DRAW,
     CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN,
     CARD_TRANQUILITY, CARD_WOUND,
@@ -23,7 +24,7 @@ use mk_data::skills::{
     SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
-use mk_data::units::{UNIT_ICE_MAGES, UNIT_PEASANTS, UNIT_SHOCKTROOPS};
+use mk_data::units::{UNIT_GUARDIAN_GOLEMS, UNIT_ICE_MAGES, UNIT_PEASANTS, UNIT_SHOCKTROOPS};
 
 // =============================================================================
 // Sideways value skill tests
@@ -657,32 +658,391 @@ fn dueling_fame_bonus_on_defeat() {
     assert_eq!(state.players[0].fame, fame_before + 1);
 }
 
-#[test]
-fn dueling_no_fame_with_unit_involvement() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING);
-    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
-    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
-    crate::combat::execute_enter_combat(
-        &mut state, 0, &tokens, false, None, Default::default(),
-    ).unwrap();
-    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+const DUELING_UNIT_0: &str = "unit_0";
+const DUELING_ENEMY_0: &str = "enemy_0";
+const DUELING_ENEMY_1: &str = "enemy_1";
 
-    // Activate dueling
+fn end_combat_phase(state: &mut GameState, undo: &mut UndoStack) {
+    let epoch = state.action_epoch;
+    apply_legal_action(state, undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+}
+
+fn assign_damage_to_unit(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    enemy_index: usize,
+    unit_id: &str,
+) {
     let epoch = state.action_epoch;
     apply_legal_action(
-        &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_DUELING) },
+        state,
+        undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(unit_id),
+        },
         epoch,
-    ).unwrap();
+    )
+    .unwrap();
+}
 
-    // Mark unit involvement
-    mark_dueling_unit_involvement(&mut state, 0);
+fn assign_damage_to_hero(state: &mut GameState, undo: &mut UndoStack, enemy_index: usize) {
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        state,
+        undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+}
 
-    // Mark enemy as defeated
+fn finish_combat_with_physical_attack(state: &mut GameState, undo: &mut UndoStack, attack: u32, target_count: usize) {
+    state.players[0].combat_accumulator.attack.normal = attack;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = attack;
+    execute_attack(state, undo, CombatType::Melee, target_count);
+    end_combat_phase(state, undo);
+    assert!(state.combat.is_none(), "Combat should have ended");
+}
+
+#[test]
+fn dueling_no_fame_with_unit_involvement() {
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_DUELING,
+        &[ENEMY_DIGGERS],
+    );
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    // Activate dueling (auto-targets enemy_0)
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
+
+    // Block -> AssignDamage
+    end_combat_phase(&mut state, &mut undo);
+
+    // Assign dueled enemy's damage to unit_0 via real AssignDamageToUnit action
+    assign_damage_to_unit(&mut state, &mut undo, 0, DUELING_UNIT_0);
+
+    // Mark enemy as defeated and verify Dueling fame bonus is forfeited
     state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
-
     let bonus = resolve_dueling_fame_bonus(&mut state, 0);
-    assert_eq!(bonus, 0, "Should NOT get fame bonus when units were involved");
+    assert_eq!(bonus, 0, "Should NOT get fame bonus when unit absorbed dueled enemy damage");
+}
+
+#[test]
+fn dueling_assign_damage_to_unit_forfeits_fame_end_to_end() {
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_DUELING,
+        &[ENEMY_DIGGERS],
+    );
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    // Activate Dueling (auto-targets enemy_0: Diggers, armor 3, attack 3, fame 2)
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
+
+    // Block -> AssignDamage
+    end_combat_phase(&mut state, &mut undo);
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+
+    // Assign Diggers' attack damage to Peasants (unit_0)
+    assign_damage_to_unit(&mut state, &mut undo, 0, DUELING_UNIT_0);
+
+    // AssignDamage -> Attack
+    end_combat_phase(&mut state, &mut undo);
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+
+    // Defeat Diggers and end combat
+    let fame_before = state.players[0].fame;
+    finish_combat_with_physical_attack(&mut state, &mut undo, 3, 1);
+
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 2,
+        "Defeating dueled enemy after assigning its damage to a unit must forfeit Dueling's +1 Fame"
+    );
+}
+
+#[test]
+fn dueling_assign_damage_zero_wounds_resistance_or_fortitude_forfeits_fame() {
+    // Case A: Resistant unit (Guardian Golems: armor 3, Physical resistance) takes 0 wounds from Diggers (3 Physical)
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_DUELING,
+        &[ENEMY_DIGGERS],
+    );
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_GUARDIAN_GOLEMS, 2, false));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
+    end_combat_phase(&mut state, &mut undo);
+    assign_damage_to_unit(&mut state, &mut undo, 0, DUELING_UNIT_0);
+    assert!(!state.players[0].units[0].wounded, "Resistant unit should take 0 wounds");
+    assert!(state.players[0].units[0].used_resistance_this_combat);
+
+    end_combat_phase(&mut state, &mut undo);
+    let fame_before = state.players[0].fame;
+    finish_combat_with_physical_attack(&mut state, &mut undo, 3, 1);
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 2,
+        "0-wound damage assignment via unit resistance must still forfeit Dueling's +1 Fame"
+    );
+
+    // Case B: Unit with Banner of Fortitude (Peasants: armor 3) takes 0 wounds from Diggers (3 Physical)
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_DUELING,
+        &[ENEMY_DIGGERS],
+    );
+    let unit_iid = mk_types::ids::UnitInstanceId::from(DUELING_UNIT_0);
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+        unit_instance_id: unit_iid,
+        is_used_this_round: false,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
+    end_combat_phase(&mut state, &mut undo);
+    assign_damage_to_unit(&mut state, &mut undo, 0, DUELING_UNIT_0);
+    assert!(!state.players[0].units[0].wounded, "Banner of Fortitude should negate the wound");
+    assert!(state.players[0].attached_banners[0].is_used_this_round);
+
+    end_combat_phase(&mut state, &mut undo);
+    let fame_before = state.players[0].fame;
+    finish_combat_with_physical_attack(&mut state, &mut undo, 3, 1);
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 2,
+        "0-wound damage assignment negated by Banner of Fortitude must still forfeit Dueling's +1 Fame"
+    );
+}
+
+#[test]
+fn dueling_assign_damage_from_other_enemy_preserves_fame_including_circlet() {
+    // Case A: Single Dueling targets enemy_0; unit absorbs damage from enemy_1 only -> enemy_0 +1 Fame preserved
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_DUELING,
+        &[ENEMY_DIGGERS, ENEMY_DIGGERS],
+    );
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
+    resolve_choice(&mut state, &mut undo, 0); // Target enemy_0
+
+    end_combat_phase(&mut state, &mut undo); // -> AssignDamage
+    assign_damage_to_hero(&mut state, &mut undo, 0);
+    assign_damage_to_unit(&mut state, &mut undo, 1, DUELING_UNIT_0);
+
+    end_combat_phase(&mut state, &mut undo); // -> Attack
+    let fame_before = state.players[0].fame;
+    finish_combat_with_physical_attack(&mut state, &mut undo, 6, 2);
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 4 + 1,
+        "Assigning enemy_1's damage to unit must not forfeit Dueling's +1 Fame on enemy_0"
+    );
+
+    // Case B: Circlet of Proficiency x2 Dueling on enemy_0 and enemy_1; unit absorbs enemy_1 only
+    let mut state = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_DIGGERS]);
+    state.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_DUELING)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0); // First Dueling -> enemy_0
+    resolve_choice(&mut state, &mut undo, 1); // Second Dueling -> enemy_1
+
+    end_combat_phase(&mut state, &mut undo); // -> AssignDamage
+    assign_damage_to_hero(&mut state, &mut undo, 0);
+    assign_damage_to_unit(&mut state, &mut undo, 1, DUELING_UNIT_0);
+
+    end_combat_phase(&mut state, &mut undo); // -> Attack
+    let fame_before = state.players[0].fame;
+    finish_combat_with_physical_attack(&mut state, &mut undo, 6, 2);
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 4 + 1,
+        "Circlet x2 Dueling: unit damage from enemy_1 forfeits enemy_1's +1 Fame but preserves enemy_0's +1 Fame"
+    );
+}
+
+#[test]
+fn dueling_use_banner_fear_on_dueled_enemy_forfeits_fame_end_to_end() {
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_DUELING,
+        &[ENEMY_DIGGERS],
+    );
+    let unit_iid = mk_types::ids::UnitInstanceId::from(DUELING_UNIT_0);
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    // Activate Dueling (auto-targets enemy_0: Diggers, armor 3, fame 2)
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
+
+    let fame_before = state.players[0].fame;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid,
+            enemy_instance_id: CombatInstanceId::from(DUELING_ENEMY_0),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Block -> AssignDamage -> Attack
+    end_combat_phase(&mut state, &mut undo);
+    end_combat_phase(&mut state, &mut undo);
+
+    // Defeat Diggers and end combat
+    finish_combat_with_physical_attack(&mut state, &mut undo, 3, 1);
+
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 1 + 2,
+        "Banner of Fear grants +1 Fame and defeating Diggers grants +2 Fame, but Dueling's +1 Fame must be forfeited"
+    );
+}
+
+#[test]
+fn dueling_use_banner_fear_on_other_enemy_preserves_fame() {
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_DUELING,
+        &[ENEMY_DIGGERS, ENEMY_DIGGERS],
+    );
+    let unit_iid = mk_types::ids::UnitInstanceId::from(DUELING_UNIT_0);
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    // Duel enemy_0, then use Banner of Fear on enemy_1
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
+    resolve_choice(&mut state, &mut undo, 0);
+
+    let fame_before = state.players[0].fame;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid,
+            enemy_instance_id: CombatInstanceId::from(DUELING_ENEMY_1),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Block -> AssignDamage; assign enemy_0 to hero
+    end_combat_phase(&mut state, &mut undo);
+    assign_damage_to_hero(&mut state, &mut undo, 0);
+
+    // AssignDamage -> Attack; defeat both enemies and end combat
+    end_combat_phase(&mut state, &mut undo);
+    finish_combat_with_physical_attack(&mut state, &mut undo, 6, 2);
+
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 1 + 4 + 1,
+        "Banner of Fear on enemy_1 must preserve Dueling's +1 Fame on enemy_0"
+    );
+}
+
+#[test]
+fn dueling_undo_assign_damage_to_unit_restores_fame() {
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_DUELING,
+        &[ENEMY_DIGGERS],
+    );
+    state.players[0].units.push(make_unit(DUELING_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
+    end_combat_phase(&mut state, &mut undo); // -> AssignDamage
+    assign_damage_to_unit(&mut state, &mut undo, 0, DUELING_UNIT_0);
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::DuelingTarget { unit_involved: true, .. }
+        )),
+        "AssignDamageToUnit should set unit_involved = true"
+    );
+
+    // Undo AssignDamageToUnit -> unit_involved restored to false
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::DuelingTarget { unit_involved: false, .. }
+        )),
+        "Undo must restore unit_involved = false"
+    );
+
+    // Assign damage to hero instead, defeat Diggers, and verify +1 Fame is preserved
+    assign_damage_to_hero(&mut state, &mut undo, 0);
+    end_combat_phase(&mut state, &mut undo);
+
+    let fame_before = state.players[0].fame;
+    finish_combat_with_physical_attack(&mut state, &mut undo, 3, 1);
+
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 2 + 1,
+        "Undoing AssignDamageToUnit and assigning to hero must preserve Dueling's +1 Fame"
+    );
 }
 
 #[test]

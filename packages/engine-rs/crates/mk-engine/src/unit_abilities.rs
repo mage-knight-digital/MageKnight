@@ -488,7 +488,7 @@ pub(crate) fn execute_unit_ability(
         if combat_resolution::unit_requires_heroes_assault_payment(combat, actor.unit_id) {
             combat.paid_heroes_assault_influence = false;
         }
-        skills_complex::mark_dueling_unit_involvement(state, player_idx);
+        skills_complex::mark_dueling_unit_involvement(state, player_idx, None);
     }
 
     Ok(())

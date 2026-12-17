@@ -1003,6 +1003,12 @@ pub(super) fn apply_use_banner_fear(
     state.players[player_idx].fame += 1;
     crate::end_turn::process_level_ups_pub(state, player_idx);
 
+    crate::skills::skills_complex::mark_dueling_unit_involvement(
+        state,
+        player_idx,
+        Some(enemy_instance_id.as_str()),
+    );
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,

@@ -1511,6 +1511,12 @@ pub(super) fn apply_assign_damage_to_unit(
     }
     recompute_enemy_damage_assigned(&mut combat.enemies[enemy_index]);
 
+    crate::skills::skills_complex::mark_dueling_unit_involvement(
+        state,
+        player_idx,
+        Some(enemy_instance_id.as_str()),
+    );
+
     let player_id = state.players[player_idx].id.clone();
     let wounds = if unit_took_wound {
         if outcome.unit_poisoned {
