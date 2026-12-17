@@ -177,7 +177,7 @@ fn volkare_attack_full_turn_flips_token_runs_end_turn_and_skips_next_turn() {
     state.players[0].fame = 1;
     respond(&mut state, &mut undo, FaceVolkareFullTurn);
     assert!(state.players[0].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
-    assert_eq!(source_dice_allowance(&state, 0, false), 1);
+    assert_eq!(source_dice_allowance(&state, 0), 1);
     assert!(enumerate_legal_actions(&state, 0)
         .actions
         .contains(&LegalAction::UseSkill { skill_id: SkillId::from(SKILL_ARYTHEA_BURNING_POWER) }));
@@ -312,7 +312,7 @@ fn volkare_attack_limited_restricts_normal_die_and_once_per_turn_skills_without_
     let deck = player.deck.clone();
     respond(&mut state, &mut undo, FaceVolkareLimited);
     let legal = enumerate_legal_actions(&state, 0);
-    assert_eq!(source_dice_allowance(&state, 0, false), 0);
+    assert_eq!(source_dice_allowance(&state, 0), 0);
     assert!(!legal
         .actions
         .iter()
@@ -338,7 +338,7 @@ fn volkare_attack_limited_restricts_normal_die_and_once_per_turn_skills_without_
         &mut undo,
         |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_DRAW),
     );
-    assert_eq!(source_dice_allowance(&state, 0, false), 1);
+    assert_eq!(source_dice_allowance(&state, 0), 1);
     let mut expected_rng = state.rng;
     let rerolled = crate::mana::roll_die_color(&mut expected_rng);
     let result = ranged_victory(&mut state, &mut undo);
@@ -355,7 +355,7 @@ fn volkare_attack_limited_restricts_normal_die_and_once_per_turn_skills_without_
     assert_eq!(state.source.dice[0].taken_by_player_id, None);
     assert_eq!(state.source.dice[0].color, rerolled);
     assert_eq!(state.rng, expected_rng);
-    assert_eq!(source_dice_allowance(&state, 0, false), 1);
+    assert_eq!(source_dice_allowance(&state, 0), 1);
 }
 
 #[test]

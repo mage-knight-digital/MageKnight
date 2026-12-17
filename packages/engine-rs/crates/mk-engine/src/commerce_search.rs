@@ -461,7 +461,7 @@ fn commerce_state_hash(state: &GameState) -> u64 {
         die.is_depleted.hash(&mut h);
         die.taken_by_player_id.is_some().hash(&mut h);
     }
-    crate::mana::source_dice_remaining(state, 0, false).hash(&mut h);
+    crate::mana::source_dice_budget(state, 0).hash(&mut h);
     p.tactic_state.mana_steal_used_this_turn.hash(&mut h);
     p.tactic_state
         .stored_mana_die

@@ -2338,7 +2338,7 @@ mod tests {
         assert_eq!(state.players[0].used_die_ids, vec![SourceDieId::from(DIE_0)]);
         assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
         assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
-        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 0), 0);
 
         // Proposing cooperative assault must remain legal after using a Source die pre-assault.
         let legal_propose = enumerate_legal_actions(&state, 0);
@@ -2373,7 +2373,7 @@ mod tests {
 
         // FAQ S13: Initiator gets NO second free Source die during the assault; pre-assault
         // die hold, tokens, and Turn modifiers remain intact.
-        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 0), 0);
         assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
         assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
         assert_eq!(state.players[0].used_die_ids, vec![SourceDieId::from(DIE_0)]);
@@ -2406,7 +2406,7 @@ mod tests {
         );
 
         // Invitee has not spent a Source die yet and enters with 1 free shared die.
-        assert_eq!(mana::source_dice_remaining(&state, 1, false), 1);
+        assert_eq!(mana::source_dice_remaining(&state, 1), 1);
 
         // Positive control: explicit ExtraSourceDie (Mana Draw basic) unlocks powering Swiftness with DIE_1.
         let play_mana_draw = legal_combat
@@ -2417,7 +2417,7 @@ mod tests {
             .clone();
         apply_legal_action(&mut state, &mut undo, 0, &play_mana_draw, legal_combat.epoch).unwrap();
 
-        assert_eq!(mana::source_dice_remaining(&state, 0, false), 1);
+        assert_eq!(mana::source_dice_remaining(&state, 0), 1);
         let legal_after_draw = enumerate_legal_actions(&state, 0);
         let play_swiftness = legal_after_draw
             .actions
@@ -2433,7 +2433,7 @@ mod tests {
             vec![SourceDieId::from(DIE_0), SourceDieId::from(DIE_1)]
         );
         assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p0_id));
-        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 0), 0);
     }
 
     #[test]
@@ -2482,8 +2482,8 @@ mod tests {
             apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
             apply_respond(&mut state, 1, true).unwrap();
 
-            assert_eq!(mana::source_dice_remaining(&state, 0, false), 1);
-            assert_eq!(mana::source_dice_remaining(&state, 1, false), 1);
+            assert_eq!(mana::source_dice_remaining(&state, 0), 1);
+            assert_eq!(mana::source_dice_remaining(&state, 1), 1);
 
             // SourceBlocked (e.g., Who Needs Magic) blocks invitee's shared die without affecting initiator.
             {
@@ -2502,29 +2502,29 @@ mod tests {
                     created_at_round: blocked.round,
                     created_by_player_id: p1_id.clone(),
                 });
-                assert_eq!(mana::source_dice_remaining(&blocked, 1, false), 0);
-                assert!(!mana::spend_source_die(&mut blocked, 1, DIE_1, false));
-                assert_eq!(mana::source_dice_remaining(&blocked, 0, false), 1);
+                assert_eq!(mana::source_dice_remaining(&blocked, 1), 0);
+                assert!(!mana::spend_source_die(&mut blocked, 1, DIE_1));
+                assert_eq!(mana::source_dice_remaining(&blocked, 0), 1);
             }
 
             // Initiator spends DIE_0; cannot spend a second die; invitee cannot see or spend DIE_0.
-            assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
+            assert!(mana::spend_source_die(&mut state, 0, DIE_0));
             assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
             assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
-            assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
-            assert!(!mana::spend_source_die(&mut state, 0, DIE_2, false));
+            assert_eq!(mana::source_dice_remaining(&state, 0), 0);
+            assert!(!mana::spend_source_die(&mut state, 0, DIE_2));
             assert!(
-                !mana::spendable_source_dice(&state, 1, 1).any(|d| d.id.as_str() == DIE_0),
+                !mana::spendable_source_dice(&state, 1, mana::source_dice_budget(&state, 1)).any(|d| d.id.as_str() == DIE_0),
                 "Invitee must not see initiator's held die as spendable"
             );
-            assert!(!mana::spend_source_die(&mut state, 1, DIE_0, false));
+            assert!(!mana::spend_source_die(&mut state, 1, DIE_0));
 
             // Invitee spends DIE_1; cannot spend a second die.
-            assert!(mana::spend_source_die(&mut state, 1, DIE_1, false));
+            assert!(mana::spend_source_die(&mut state, 1, DIE_1));
             assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p1_id));
             assert!(!mana::is_in_source(&state, find_die(&state, DIE_1)));
-            assert_eq!(mana::source_dice_remaining(&state, 1, false), 0);
-            assert!(!mana::spend_source_die(&mut state, 1, DIE_2, false));
+            assert_eq!(mana::source_dice_remaining(&state, 1), 0);
+            assert!(!mana::spend_source_die(&mut state, 1, DIE_2));
 
             // Finish combat (either conquered or withdrawn) via pipeline EndCombatPhase.
             {
@@ -2632,7 +2632,7 @@ mod tests {
         apply_respond(&mut state, 2, true).unwrap();
 
         // Participant 0 holds DIE_0 (Red).
-        assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
+        assert!(mana::spend_source_die(&mut state, 0, DIE_0));
         assert_eq!(find_die(&state, DIE_0).color, ManaColor::Red);
 
         // Participant 1 casts Mana Storm powered using a White token (not a Source die).
@@ -2677,26 +2677,26 @@ mod tests {
         }
 
         // 3x ExtraSourceDie + BlackAsAnyColor + GoldAsAnyColor are SelfScope to Participant 1 only.
-        assert_eq!(mana::source_dice_allowance(&state, 1, false), 4);
+        assert_eq!(mana::source_dice_allowance(&state, 1), 4);
         assert!(is_rule_active(&state, 1, RuleOverride::BlackAsAnyColor));
         assert!(is_rule_active(&state, 1, RuleOverride::GoldAsAnyColor));
-        assert_eq!(mana::source_dice_allowance(&state, 2, false), 1);
+        assert_eq!(mana::source_dice_allowance(&state, 2), 1);
         assert!(!is_rule_active(&state, 2, RuleOverride::BlackAsAnyColor));
         assert!(!is_rule_active(&state, 2, RuleOverride::GoldAsAnyColor));
 
         // Participant 1 spends all 4 remaining Source dice (1 base + 3 ExtraSourceDie).
         for die_id in [DIE_1, DIE_2, DIE_3, DIE_4] {
             assert!(
-                mana::spend_source_die(&mut state, 1, die_id, false),
+                mana::spend_source_die(&mut state, 1, die_id),
                 "Participant 1 should be able to spend {die_id} with Mana Storm powered allowance"
             );
             assert_eq!(find_die(&state, die_id).taken_by_player_id.as_ref(), Some(&p1_id));
         }
-        assert_eq!(mana::source_dice_remaining(&state, 1, false), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 1), 0);
 
         // FAQ S14: Participant 2 still has a 1-die budget, but 0 shared dice remain in Source.
-        assert_eq!(mana::source_dice_remaining(&state, 2, false), 1);
-        assert_eq!(mana::spendable_source_dice(&state, 2, 1).count(), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 2), 1);
+        assert_eq!(mana::spendable_source_dice(&state, 2, mana::source_dice_budget(&state, 2)).count(), 0);
         state.players[2].hand = vec![CardId::from(CARD_SWIFTNESS)];
         state.players[2].pure_mana.clear();
         state.players[2].crystals = Crystals::default();
@@ -2824,10 +2824,10 @@ mod tests {
         assert_eq!(find_die(&state, DIE_2).taken_by_player_id.as_ref(), Some(&p2_id));
 
         for die_id in [DIE_1, DIE_3, DIE_4] {
-            assert!(mana::spend_source_die(&mut state, 1, die_id, false));
+            assert!(mana::spend_source_die(&mut state, 1, die_id));
         }
-        assert!(!mana::spend_source_die(&mut state, 1, DIE_0, false));
-        assert!(!mana::spend_source_die(&mut state, 1, DIE_2, false));
+        assert!(!mana::spend_source_die(&mut state, 1, DIE_0));
+        assert!(!mana::spend_source_die(&mut state, 1, DIE_2));
         assert_eq!(
             state
                 .source
@@ -2839,7 +2839,7 @@ mod tests {
         );
 
         // Even with 0 shared Source dice remaining, Participant 2's private Mana Steal die is spendable.
-        let p2_spendable: Vec<&str> = mana::spendable_source_dice(&state, 2, 1)
+        let p2_spendable: Vec<&str> = mana::spendable_source_dice(&state, 2, mana::source_dice_budget(&state, 2))
             .map(|d| d.id.as_str())
             .collect();
         assert_eq!(p2_spendable, vec![DIE_2]);
@@ -2864,7 +2864,7 @@ mod tests {
         play_card(&mut state, 2, 0, true, None).unwrap();
         assert!(state.players[2].tactic_state.mana_steal_used_this_turn);
         assert_eq!(
-            mana::source_dice_remaining(&state, 2, false),
+            mana::source_dice_remaining(&state, 2),
             1,
             "Spending private Mana Steal die must not consume Participant 2's free shared Source die"
         );
@@ -2975,11 +2975,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(state.pending_source_opening_returns.len(), 1);
-        assert_eq!(mana::source_dice_allowance(&state, 1, true), 2);
+        assert_eq!(mana::source_dice_allowance(&state, 1), 2);
 
-        assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
-        assert!(mana::spend_source_die(&mut state, 1, DIE_2, false));
-        assert!(mana::spend_source_die(&mut state, 1, DIE_1, true));
+        assert!(mana::spend_source_die(&mut state, 0, DIE_0));
+        assert!(mana::spend_source_die(&mut state, 1, DIE_2));
+        assert!(mana::spend_source_die(&mut state, 1, DIE_1));
 
         // End combat cleanly via pipeline.
         {
@@ -3021,7 +3021,7 @@ mod tests {
             1,
             "Owner ending turn first must preserve co-participant's ReturnedSourceOpening"
         );
-        assert_eq!(mana::source_dice_allowance(&state, 1, true), 2);
+        assert_eq!(mana::source_dice_allowance(&state, 1), 2);
         assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p1_id));
         assert_eq!(find_die(&state, DIE_2).taken_by_player_id.as_ref(), Some(&p1_id));
 

@@ -198,8 +198,7 @@ pub(crate) fn resolve_paid_card_with_continuation(
         .then(|| get_card(card_id.as_str()))
         .flatten();
     if let Some(payment) = payment {
-        let is_spell = definition.as_ref().is_some_and(|card| card.card_type == DeedCardType::Spell);
-        card_payment::spend(state, player_idx, payment, is_spell);
+        card_payment::spend(state, player_idx, payment);
     }
 
     let trigger_effect = (payment.is_some() && mode == EffectMode::Powered).then(|| effect.clone());
@@ -248,7 +247,6 @@ pub(crate) fn consume_specific_mana_source_with(
     state: &mut GameState,
     player_idx: usize,
     source: &ManaSourceInfo,
-    include_source_opening: bool,
     token_matches: impl Fn(&ManaToken) -> bool,
 ) -> ManaColor {
     match source.source_type {
@@ -286,7 +284,7 @@ pub(crate) fn consume_specific_mana_source_with(
         }
         ManaSourceType::Die => {
             if let Some(die_id) = &source.die_id {
-                crate::mana::spend_source_die(state, player_idx, die_id, include_source_opening);
+                crate::mana::spend_source_die(state, player_idx, die_id);
             }
             source.color
         }

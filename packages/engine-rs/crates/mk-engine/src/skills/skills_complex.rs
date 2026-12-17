@@ -1345,7 +1345,7 @@ pub(crate) fn execute_polarization(
             }) else {
                 return false;
             };
-            if !crate::mana::spend_source_die(state, player_idx, die_id.as_str(), false) {
+            if !crate::mana::spend_source_die(state, player_idx, die_id.as_str()) {
                 return false;
             }
         }

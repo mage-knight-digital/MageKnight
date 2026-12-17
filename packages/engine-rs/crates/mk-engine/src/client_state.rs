@@ -2534,7 +2534,7 @@ mod tests {
         let die_before = before.players[0].stolen_mana_die.as_ref().unwrap();
         assert_eq!(die_before.is_used, None);
 
-        assert!(crate::mana::spend_source_die(&mut state, 0, DIE_ID, false));
+        assert!(crate::mana::spend_source_die(&mut state, 0, DIE_ID));
         let after = to_client_state(&state, &player_id);
         let die_after = after.players[0].stolen_mana_die.as_ref().unwrap();
         assert_eq!(die_after.is_used, Some(true));
