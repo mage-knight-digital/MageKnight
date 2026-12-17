@@ -382,11 +382,9 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
             phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Conditional {
-                condition: EffectCondition::TimeOfDay {
-                    time: mk_types::enums::TimeOfDay::Day,
-                },
-                then_effect: Box::new(CardEffect::GainMove { amount: 2 }),
-                else_effect: Some(Box::new(CardEffect::GainMove { amount: 1 })),
+                condition: EffectCondition::IsNightOrUnderground,
+                then_effect: Box::new(CardEffect::GainMove { amount: 1 }),
+                else_effect: Some(Box::new(CardEffect::GainMove { amount: 2 })),
             }),
         }),
         SKILL_TOVAK_NIGHT_SHARPSHOOTING => Some(SkillDefinition {
@@ -1820,7 +1818,7 @@ mod tests {
             (SKILL_ARYTHEA_MOTIVATION, "Draw 2, Red Mana 1 if lowest Fame"),
             (SKILL_ARYTHEA_RITUAL_OF_PAIN, "Throw away up to 2 Wounds; place in center (returner plays Wounds sideways as 3)"),
             // Tovak (10)
-            (SKILL_TOVAK_DOUBLE_TIME, "Move 2 (Day) or Move 1 (Night)"),
+            (SKILL_TOVAK_DOUBLE_TIME, "Move 2 (Day) or Move 1 (Night/Underground)"),
             (SKILL_TOVAK_NIGHT_SHARPSHOOTING, "Ranged Attack 1 (Day) or Ranged Attack 2 (Night/Underground)"),
             (SKILL_TOVAK_COLD_SWORDSMANSHIP, "Attack 2 OR Attack 2 Ice"),
             (SKILL_TOVAK_SHIELD_MASTERY, "Block 3 OR Block 2 Fire OR Block 2 Ice"),

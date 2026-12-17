@@ -12,7 +12,7 @@ export const SKILL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   arythea_polarization: "Once a turn, outside combat: Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)",
   arythea_motivation: "Once a round, outside combat: Draw 2, Red Mana 1 if lowest Fame",
   arythea_ritual_of_pain: "Once a round, outside combat: Throw away up to 2 Wounds; place in center (returner plays Wounds sideways as 3)",
-  tovak_double_time: "Once a turn: Move 2 (Day) or Move 1 (Night)",
+  tovak_double_time: "Once a turn: Move 2 (Day) or Move 1 (Night/Underground)",
   tovak_night_sharpshooting: "Once a turn, Ranged/Siege or Attack phase: Ranged Attack 1 (Day) or Ranged Attack 2 (Night/Underground)",
   tovak_cold_swordsmanship: "Once a turn, Attack phase: Attack 2 OR Attack 2 Ice",
   tovak_shield_mastery: "Once a turn, Block phase: Block 3 OR Block 2 Fire OR Block 2 Ice",

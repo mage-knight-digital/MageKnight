@@ -488,15 +488,10 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
             .contains(PlayerFlags::HAS_RECRUITED_UNIT_THIS_TURN),
 
         EffectCondition::LowestFame => {
-            let player_fame = player.fame;
-            let min_fame = state.players.iter().map(|p| p.fame).min().unwrap_or(0);
-            player_fame <= min_fame
+            crate::skills::skills_complex::has_strictly_lowest_fame(state, player_idx)
         }
 
-        EffectCondition::IsNightOrUnderground => {
-            state.time_of_day == TimeOfDay::Night
-                || state.combat.as_ref().is_some_and(|c| c.night_mana_rules)
-        }
+        EffectCondition::IsNightOrUnderground => crate::mana::is_night_mana_rules(state),
 
         EffectCondition::InInteraction => {
             // Simplified: check if player is at a site (full check needs site properties)

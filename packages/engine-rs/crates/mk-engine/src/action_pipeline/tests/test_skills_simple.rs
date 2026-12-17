@@ -899,6 +899,35 @@ fn double_time_night_move_1() {
 }
 
 #[test]
+fn double_time_day_in_dungeon_move_1() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_DOUBLE_TIME);
+    state.time_of_day = mk_types::enums::TimeOfDay::Day;
+    let token = mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1"));
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[token],
+        false,
+        None,
+        crate::combat::EnterCombatOptions {
+            units_allowed: false,
+            night_mana_rules: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(state.combat.as_ref().is_some_and(|c| c.night_mana_rules));
+
+    let before = state.players[0].move_points;
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_DOUBLE_TIME);
+    assert_eq!(
+        state.players[0].move_points,
+        before + 1,
+        "Day inside a Dungeon (night_mana_rules == true) should grant Move 1"
+    );
+}
+
+#[test]
 fn double_time_turn_cooldown() {
     let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_DOUBLE_TIME);
     activate_skill(&mut state, &mut undo, SKILL_TOVAK_DOUBLE_TIME);
@@ -1886,14 +1915,55 @@ fn wolfhawk_motivation_cross_player_cooldown() {
 }
 
 #[test]
-fn wolfhawk_motivation_tied_fame_counts_as_lowest() {
+fn wolfhawk_motivation_tied_fame_does_not_count_as_lowest() {
     let (mut state, mut undo) = setup_motivation(Hero::Wolfhawk, SKILL_WOLFHAWK_MOTIVATION);
     state.players[0].fame = 5;
     state.players[1].fame = 5;
     let before_fame = state.players[0].fame;
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_MOTIVATION);
-    assert_eq!(state.players[0].fame, before_fame + 1,
-        "Tied fame should count as lowest (<=)");
+    assert_eq!(state.players[0].fame, before_fame,
+        "Tied fame must not count as strictly lowest");
+}
+
+#[test]
+fn arythea_motivation_tied_zero_fame_no_bonus_strictly_lower_grants_bonus() {
+    let (mut state, mut undo) = setup_motivation(Hero::Arythea, SKILL_ARYTHEA_MOTIVATION);
+    state.players[0].fame = 0;
+    state.players[1].fame = 0;
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_MOTIVATION);
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Tied lowest Fame (0 == 0) should NOT grant Motivation mana bonus"
+    );
+
+    let (mut state_lower, mut undo_lower) = setup_motivation(Hero::Arythea, SKILL_ARYTHEA_MOTIVATION);
+    state_lower.players[0].fame = 0;
+    state_lower.players[1].fame = 1;
+    activate_skill(&mut state_lower, &mut undo_lower, SKILL_ARYTHEA_MOTIVATION);
+    assert!(
+        state_lower.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red),
+        "Strictly lowest Fame (0 < 1) should grant Red mana"
+    );
+}
+
+#[test]
+fn motivation_solo_no_lowest_fame_bonus() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_MOTIVATION);
+    state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_MOTIVATION);
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Solo Motivation should NOT grant lowest-Fame mana bonus"
+    );
+
+    let (mut wh_state, mut wh_undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_MOTIVATION);
+    wh_state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    let before_fame = wh_state.players[0].fame;
+    activate_skill(&mut wh_state, &mut wh_undo, SKILL_WOLFHAWK_MOTIVATION);
+    assert_eq!(
+        wh_state.players[0].fame, before_fame,
+        "Solo Motivation should NOT grant lowest-Fame fame bonus"
+    );
 }
 
 
