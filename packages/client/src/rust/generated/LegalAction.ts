@@ -46,7 +46,7 @@ from_common_pool: boolean, } } | { "ChooseLevelUpAdvancedAction": { advanced_act
 /**
  * true = remove all wounds received this turn, false = keep them
  */
-remove_all: boolean, } } | "EndTurn" | "DeclareRest" | { "CompleteRest": { discard_hand_index: number | null, } } | { "UseSkill": { skill_id: SkillId, } } | { "ReturnInteractiveSkill": { skill_id: SkillId, } } | { "ResolveSourceOpeningReroll": { reroll: boolean, } } | { "ResolveTraining": { 
+remove_all: boolean, } } | "EndTurn" | "DeclareRest" | { "CompleteRest": { discard_hand_index: number | null, } } | { "UseSkill": { skill_id: SkillId, } } | "RotateMasterOfChaosFree" | { "ReturnInteractiveSkill": { skill_id: SkillId, } } | { "ResolveSourceOpeningReroll": { reroll: boolean, } } | { "ResolveTraining": { 
 /**
  * In SelectCard phase: hand index of the card to throw away.
  * In SelectFromOffer phase: index into available_offer_cards.

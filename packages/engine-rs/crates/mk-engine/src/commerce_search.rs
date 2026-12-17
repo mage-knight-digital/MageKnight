@@ -502,6 +502,12 @@ fn commerce_state_hash(state: &GameState) -> u64 {
     // Pending choice
     p.pending.has_active().hash(&mut h);
 
+    // Master of Chaos wheel state (free rotate / current color)
+    p.master_of_chaos_state
+        .as_ref()
+        .map(|m| (m.position as u8, m.free_rotate_available))
+        .hash(&mut h);
+
     // Active modifiers
     state.active_modifiers.len().hash(&mut h);
 
@@ -536,6 +542,8 @@ fn action_priority(action: &LegalAction) -> u32 {
         LegalAction::ResolveChoice { .. } => 7,
         LegalAction::SubsetSelect { .. } => 7,
         LegalAction::SubsetConfirm => 7,
+        // Free start-of-turn MoC rotation before skill activation
+        LegalAction::RotateMasterOfChaosFree => 7,
         // Use skill (might generate influence)
         LegalAction::UseSkill { .. } => 8,
         // EndTurn last
@@ -566,6 +574,7 @@ fn action_weight(action: &LegalAction) -> u32 {
         LegalAction::PlayCardBasic { .. } => 10,
         LegalAction::PlayCardSideways { .. } => 8,
         LegalAction::ActivateUnit { .. } => 8,
+        LegalAction::RotateMasterOfChaosFree => 8,
         LegalAction::UseSkill { .. } => 8,
         LegalAction::DiscardFactionTokenForBonus { .. } => 8,
         // Choices

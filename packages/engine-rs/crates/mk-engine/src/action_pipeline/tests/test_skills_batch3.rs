@@ -1131,6 +1131,396 @@ fn master_of_chaos_free_rotate_not_opened_when_used() {
     assert!(!moc.free_rotate_available, "free_rotate should NOT open when skill was used");
 }
 
+#[test]
+fn master_of_chaos_free_rotate_at_turn_start_and_double_step() {
+    // Turn 1: Krang has MoC at Gold, skips MoC, plays March, ends turn.
+    // Turn 2: RotateMasterOfChaosFree is offered -> advances Gold -> Blue with NO Block 3 bonus,
+    // and does NOT mark MoC used_this_turn so UseSkill(MoC) can still rotate Blue -> Green (+1 Move).
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
+    state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+        position: ManaColor::Gold,
+        free_rotate_available: false,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+    ];
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+    // Turn 2 start: free rotate must be offered.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&LegalAction::RotateMasterOfChaosFree),
+        "RotateMasterOfChaosFree should be offered at start of turn 2"
+    );
+
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RotateMasterOfChaosFree,
+        legal.epoch,
+    )
+    .unwrap();
+
+    let moc = state.players[0].master_of_chaos_state.as_ref().unwrap();
+    assert_eq!(moc.position, ManaColor::Blue);
+    assert!(!moc.free_rotate_available);
+    assert_eq!(state.players[0].move_points, 0);
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS),
+        "Free rotation must not consume Master of Chaos once-per-turn cooldown"
+    );
+
+    // Master of Chaos is still usable this same turn for a 2nd step (Blue -> Green = Move 1).
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_after.actions.contains(&LegalAction::RotateMasterOfChaosFree),
+        "RotateMasterOfChaosFree must only be usable once per turn"
+    );
+    assert!(
+        legal_after.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS
+        )),
+        "UseSkill(MasterOfChaos) should still be available after free rotation"
+    );
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
+    let moc = state.players[0].master_of_chaos_state.as_ref().unwrap();
+    assert_eq!(moc.position, ManaColor::Green);
+    assert_eq!(state.players[0].move_points, 1);
+}
+
+#[test]
+fn master_of_chaos_used_on_turn_1_does_not_offer_free_rotate_on_turn_2() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
+    state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+        position: ManaColor::Blue,
+        free_rotate_available: false,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 5];
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+    assert!(
+        !state.players[0]
+            .master_of_chaos_state
+            .as_ref()
+            .unwrap()
+            .free_rotate_available
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.contains(&LegalAction::RotateMasterOfChaosFree),
+        "RotateMasterOfChaosFree must NOT be offered after using MoC on turn 1"
+    );
+}
+
+#[test]
+fn master_of_chaos_free_rotate_window_closes_mid_turn() {
+    use mk_data::skills::SKILL_ARYTHEA_MOTIVATION;
+    use mk_data::tactics::TACTIC_EARLY_BIRD;
+    use mk_types::hex::HexCoord;
+
+    let make_turn_start = || {
+        let (mut state, undo) = setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
+        state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+            position: ManaColor::Blue,
+            free_rotate_available: true,
+        });
+        state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        (state, undo)
+    };
+
+    // 1. Card play closes the window.
+    {
+        let (mut state, mut undo) = make_turn_start();
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardBasic { .. })
+        });
+        assert!(!state.players[0].master_of_chaos_state.as_ref().unwrap().free_rotate_available);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    }
+
+    // 2. Move closes the window.
+    {
+        let (mut state, mut undo) = make_turn_start();
+        state.players[0].move_points = 4;
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::Move { .. }));
+        assert!(!state.players[0].master_of_chaos_state.as_ref().unwrap().free_rotate_available);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    }
+
+    // 3. Entering combat (ChallengeRampaging) closes the window.
+    {
+        let (mut state, mut undo) = make_turn_start();
+        let adj = HexCoord::new(1, 0);
+        if let Some(hex) = state.map.hexes.get_mut(&adj.key()) {
+            hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            hex.enemies.push(mk_types::state::HexEnemy {
+                token_id: mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            });
+        }
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::ChallengeRampaging { .. })
+        });
+        assert!(!state.players[0].master_of_chaos_state.as_ref().unwrap().free_rotate_available);
+    }
+
+    // 4. Using another skill (even OncePerRound Motivation) closes the window.
+    {
+        let (mut state, mut undo) = make_turn_start();
+        state.players[0]
+            .skills
+            .push(mk_types::ids::SkillId::from(SKILL_ARYTHEA_MOTIVATION));
+        activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_MOTIVATION);
+        assert!(!state.players[0].master_of_chaos_state.as_ref().unwrap().free_rotate_available);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    }
+
+    // 5. Declaring rest closes the window.
+    {
+        let (mut state, mut undo) = make_turn_start();
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::DeclareRest));
+        assert!(!state.players[0].master_of_chaos_state.as_ref().unwrap().free_rotate_available);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    }
+
+    // 6. Site/unit action (BeginInteraction) closes the window.
+    {
+        let (mut state, mut undo) = make_turn_start();
+        let pos = state.players[0].position.unwrap();
+        if let Some(hex) = state.map.hexes.get_mut(&pos.key()) {
+            hex.site = Some(Site {
+                site_type: SiteType::Village,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            });
+        }
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::BeginInteraction)
+        });
+        assert!(!state.players[0].master_of_chaos_state.as_ref().unwrap().free_rotate_available);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    }
+
+    // 7. Announcing end of round closes the window.
+    {
+        let (mut state, mut undo) = make_turn_start();
+        state.players[0].deck.clear();
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::AnnounceEndOfRound)
+        });
+        assert!(!state.players[0].master_of_chaos_state.as_ref().unwrap().free_rotate_available);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    }
+}
+
+#[test]
+fn master_of_chaos_free_rotate_survives_round_boundary() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
+    state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+        position: ManaColor::Red,
+        free_rotate_available: false,
+    });
+    // Keep 2 cards in hand so playing 1 still allows EndTurn (not forced ForfeitTurn).
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+    state.players[0].deck.clear();
+    // Dummy deck empty so round ends after Krang's final turn.
+    if let Some(ref mut dummy) = state.dummy_player {
+        dummy.deck.clear();
+    }
+    state.end_of_round_announced_by = Some(mk_types::ids::PlayerId::from(
+        crate::dummy_player::DUMMY_PLAYER_ID,
+    ));
+    state.players_with_final_turn = vec![state.players[0].id.clone()];
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+    assert_eq!(state.round, 2);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    let moc = state.players[0].master_of_chaos_state.as_ref().unwrap();
+    assert_eq!(moc.position, ManaColor::Red);
+    assert!(
+        moc.free_rotate_available,
+        "free_rotate_available must survive round boundary"
+    );
+
+    // Must NOT be offered during TacticsSelection.
+    let legal_tactics = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal_tactics.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+
+    // Select a tactic to enter Round 2 Turn 1 (hand drawn, normal turn).
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::SelectTactic { .. })
+    });
+    assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+
+    let legal_r2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal_r2.actions.contains(&LegalAction::RotateMasterOfChaosFree),
+        "RotateMasterOfChaosFree must be offered on Round 2 Turn 1 after tactic selection"
+    );
+}
+
+#[test]
+fn master_of_chaos_free_rotate_is_undoable() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
+    state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+        position: ManaColor::Blue,
+        free_rotate_available: true,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RotateMasterOfChaosFree,
+        legal.epoch,
+    )
+    .unwrap();
+
+    assert_eq!(
+        state.players[0].master_of_chaos_state.as_ref().unwrap().position,
+        ManaColor::Green
+    );
+    assert!(
+        !state.players[0]
+            .master_of_chaos_state
+            .as_ref()
+            .unwrap()
+            .free_rotate_available
+    );
+    assert!(undo.can_undo());
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::Undo));
+
+    let moc = state.players[0].master_of_chaos_state.as_ref().unwrap();
+    assert_eq!(moc.position, ManaColor::Blue);
+    assert!(moc.free_rotate_available);
+    let legal_after_undo = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal_after_undo
+        .actions
+        .contains(&LegalAction::RotateMasterOfChaosFree));
+}
+
+#[test]
+fn master_of_chaos_forfeit_and_skipped_turn_do_not_open_free_rotate() {
+    const PLAYER_0: &str = "player_0";
+    const PLAYER_1: &str = "player_1";
+
+    // 1. ForfeitTurn must not open free_rotate_available when it was false.
+    {
+        let (mut state, mut undo) = setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
+        state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+            position: ManaColor::Blue,
+            free_rotate_available: false,
+        });
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        state.end_of_round_announced_by = Some(mk_types::ids::PlayerId::from(PLAYER_1));
+        state.players_with_final_turn = vec![mk_types::ids::PlayerId::from(PLAYER_0)];
+
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::ForfeitTurn));
+        assert!(
+            !state.players[0]
+                .master_of_chaos_state
+                .as_ref()
+                .unwrap()
+                .free_rotate_available,
+            "ForfeitTurn must not open free_rotate_available"
+        );
+    }
+
+    // 2. Skipped turn (ROUND_ORDER_TOKEN_FLIPPED without TOOK_TURN_IN_ADVANCE) must not open it.
+    {
+        let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_KRANG_MASTER_OF_CHAOS);
+        state.players[1].hero = Hero::Krang;
+        state.players[1].skills.push(mk_types::ids::SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS));
+        state.players[1].master_of_chaos_state = Some(MasterOfChaosState {
+            position: ManaColor::White,
+            free_rotate_available: false,
+        });
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardBasic { .. })
+        });
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+        assert!(
+            !state.players[1]
+                .master_of_chaos_state
+                .as_ref()
+                .unwrap()
+                .free_rotate_available,
+            "Flipped-token skipped turn must not open free_rotate_available"
+        );
+    }
+
+    // 3. IS_OUT_OF_TURN_LIMITED_COMBAT must never offer RotateMasterOfChaosFree.
+    {
+        let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
+        state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+            position: ManaColor::Blue,
+            free_rotate_available: true,
+        });
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&LegalAction::RotateMasterOfChaosFree),
+            "RotateMasterOfChaosFree must not be offered during IS_OUT_OF_TURN_LIMITED_COMBAT"
+        );
+    }
+}
+
 // =========================================================================
 // Batch 3: Effect detection helpers
 // =========================================================================

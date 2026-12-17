@@ -422,6 +422,7 @@ describe("narrateRustEvent", () => {
     expect(took("SubsetSelect")).toBeNull();
     expect(took("SubsetConfirm")).toBeNull();
     expect(took("AssignBanner")?.text).toBe("Krang gave a Unit a banner");
+    expect(took("RotateMasterOfChaosFree")?.text).toBe("Krang advanced Master of Chaos for free");
     expect(took("SomethingAddedLater")?.text).toBe("Krang: something added later");
   });
 

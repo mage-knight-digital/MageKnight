@@ -109,6 +109,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::DeclareRest => "DeclareRest",
         LegalAction::CompleteRest { .. } => "CompleteRest",
         LegalAction::UseSkill { .. } => "UseSkill",
+        LegalAction::RotateMasterOfChaosFree => "RotateMasterOfChaosFree",
         LegalAction::ReturnInteractiveSkill { .. } => "ReturnInteractiveSkill",
         LegalAction::ResolveSourceOpeningReroll { .. } => "ResolveSourceOpeningReroll",
         LegalAction::ResolveTraining { .. } => "ResolveTraining",
@@ -308,6 +309,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::UseSkill {
             skill_id: skill_id.clone(),
         },
+        LegalAction::RotateMasterOfChaosFree,
         LegalAction::ReturnInteractiveSkill { skill_id },
         LegalAction::ResolveSourceOpeningReroll { reroll: true },
         LegalAction::ResolveTraining { selection_index: 0 },
@@ -440,7 +442,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 82);
+    assert_eq!(unique_tags.len(), 83);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

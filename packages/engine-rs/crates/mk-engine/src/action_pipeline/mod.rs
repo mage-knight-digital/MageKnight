@@ -126,6 +126,7 @@ pub fn apply_legal_action(
 
     let undo_tx = policy.begin(state, undo_stack);
     let event_ctx = EventContext::capture(state, player_idx, action);
+    let pre_in_combat = state.combat.is_some();
 
     let mut result = match dispatch_action(state, undo_stack, player_idx, action) {
         Ok(result) => result,
@@ -144,6 +145,15 @@ pub fn apply_legal_action(
             player_idx,
             Some(undo_stack),
         );
+    }
+
+    if !pre_in_combat
+        && state.pending_cooperative_assault_end_turn.is_none()
+        && action_leaves_turn_start(action)
+    {
+        if let Some(ref mut moc) = state.players[player_idx].master_of_chaos_state {
+            moc.free_rotate_available = false;
+        }
     }
 
     if let Some(combat) = &mut state.combat {
@@ -334,6 +344,9 @@ fn dispatch_action(
         }
         LegalAction::UseSkill { skill_id } => {
             skills::apply_use_skill(state, player_idx, skill_id, undo_stack)
+        }
+        LegalAction::RotateMasterOfChaosFree => {
+            skills_interactive::apply_rotate_master_of_chaos_free(state, player_idx)
         }
         LegalAction::ReturnInteractiveSkill { skill_id } => {
             skills_interactive::apply_return_interactive_skill(state, player_idx, skill_id)
@@ -540,6 +553,95 @@ fn dispatch_action(
             unit_instance_id,
             reward_unit_id,
         ),
+    }
+}
+
+fn action_leaves_turn_start(action: &LegalAction) -> bool {
+    match action {
+        LegalAction::PlayCardBasic { .. }
+        | LegalAction::PlayCardPowered { .. }
+        | LegalAction::PlayCardSideways { .. }
+        | LegalAction::Move { .. }
+        | LegalAction::Explore { .. }
+        | LegalAction::ChallengeRampaging { .. }
+        | LegalAction::BeginInteraction
+        | LegalAction::BeginPeacefulMomentHealing
+        | LegalAction::EnterSite
+        | LegalAction::InteractSite { .. }
+        | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnUnit { .. }
+        | LegalAction::RecruitUnit { .. }
+        | LegalAction::ActivateUnit { .. }
+        | LegalAction::DeclareRest
+        | LegalAction::CompleteRest { .. }
+        | LegalAction::UseSkill { .. }
+        | LegalAction::RotateMasterOfChaosFree
+        | LegalAction::AnnounceEndOfRound
+        | LegalAction::ProposeCooperativeAssault { .. }
+        | LegalAction::BuySpell { .. }
+        | LegalAction::LearnAdvancedAction { .. }
+        | LegalAction::BurnMonastery
+        | LegalAction::AltarTribute { .. }
+        | LegalAction::BuyArtifact
+        | LegalAction::BuyCityAdvancedAction { .. }
+        | LegalAction::BuyCityAdvancedActionFromDeck
+        | LegalAction::AddEliteToOffer
+        | LegalAction::UseFactionToken { .. }
+        | LegalAction::DiscardFactionTokenForBonus { .. } => true,
+
+        LegalAction::SelectTactic { .. }
+        | LegalAction::ActivateTactic
+        | LegalAction::InitiateManaSearch
+        | LegalAction::ResolveTacticDecision { .. }
+        | LegalAction::SubsetSelect { .. }
+        | LegalAction::SubsetConfirm
+        | LegalAction::PlunderSite
+        | LegalAction::DeclinePlunder
+        | LegalAction::AssignBanner { .. }
+        | LegalAction::UseBannerCourage { .. }
+        | LegalAction::ReturnInteractiveSkill { .. }
+        | LegalAction::RespondToCooperativeProposal { .. }
+        | LegalAction::CancelCooperativeProposal
+        | LegalAction::ResolveVolkareAttack { .. }
+        | LegalAction::EndTurn
+        | LegalAction::ForfeitTurn
+        | LegalAction::Undo
+        | LegalAction::DeclareBlock { .. }
+        | LegalAction::SpendMoveOnCumbersome { .. }
+        | LegalAction::AssignDamageToHero { .. }
+        | LegalAction::AssignDamageToUnit { .. }
+        | LegalAction::UseBannerFear { .. }
+        | LegalAction::ConvertMoveToAttack { .. }
+        | LegalAction::ConvertInfluenceToBlock { .. }
+        | LegalAction::ApplyBlockBoost { .. }
+        | LegalAction::PayHeroesAssaultInfluence
+        | LegalAction::PayThugsDamageInfluence { .. }
+        | LegalAction::ResolveAttack
+        | LegalAction::EndCombatPhase
+        | LegalAction::ResolveChoice { .. }
+        | LegalAction::ResolveDiscardForBonus { .. }
+        | LegalAction::ResolveDecompose { .. }
+        | LegalAction::ChooseLevelUpSkill { .. }
+        | LegalAction::ChooseLevelUpAdvancedAction { .. }
+        | LegalAction::ResolveCardEndTurnEffect { .. }
+        | LegalAction::ResolveBannerProtection { .. }
+        | LegalAction::ResolveSourceOpeningReroll { .. }
+        | LegalAction::ResolveTraining { .. }
+        | LegalAction::ResolveBookOfWisdom { .. }
+        | LegalAction::ResolveTomeOfAllSpells { .. }
+        | LegalAction::ResolveCircletOfProficiency { .. }
+        | LegalAction::ResolveMaximalEffect { .. }
+        | LegalAction::ResolveMeditation { .. }
+        | LegalAction::MeditationDoneSelecting
+        | LegalAction::SelectReward { .. }
+        | LegalAction::ResolveUnitMaintenance { .. }
+        | LegalAction::ResolveHexCostReduction { .. }
+        | LegalAction::ResolveTerrainCostReduction { .. }
+        | LegalAction::ResolveCrystalRollColor { .. }
+        | LegalAction::SelectArtifact { .. }
+        | LegalAction::ForfeitUnitReward
+        | LegalAction::DisbandUnitForReward { .. }
+        | LegalAction::ResolveGladeWound { .. } => false,
     }
 }
 

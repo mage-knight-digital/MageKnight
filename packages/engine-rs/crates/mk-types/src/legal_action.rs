@@ -201,6 +201,9 @@ pub enum LegalAction {
     UseSkill {
         skill_id: SkillId,
     },
+    /// Advance Krang's Master of Chaos wheel 1 step clockwise for free (no bonus effect)
+    /// at the start of turn when not used on the previous turn.
+    RotateMasterOfChaosFree,
     ReturnInteractiveSkill {
         skill_id: SkillId,
     },

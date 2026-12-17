@@ -715,6 +715,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ResolveAttack => "ResolveAttack".to_string(),
         LegalAction::EndCombatPhase => "EndCombatPhase".to_string(),
         LegalAction::UseSkill { .. } => "UseSkill".to_string(),
+        LegalAction::RotateMasterOfChaosFree => "RotateMasterOfChaosFree".to_string(),
         LegalAction::ReturnInteractiveSkill { .. } => "ReturnInteractiveSkill".to_string(),
         LegalAction::SubsetSelect { .. } => "SubsetSelect".to_string(),
         LegalAction::SubsetConfirm => "SubsetConfirm".to_string(),

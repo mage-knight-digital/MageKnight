@@ -33,16 +33,17 @@ from .vocabularies import (
 )
 
 
-# v6 vocabulary / v4 encoding:
+# v7 vocabulary / v4 encoding:
 # - vocabulary v4 (#1253): removed legacy unused action-type, source, and mode rows;
 #   intentional checkpoint compatibility boundary (pre-v4 checkpoints are rejected).
 # - vocabulary v5 (#526): added Shades of Tezla faction token action types and sources;
 #   intentional checkpoint compatibility boundary (pre-v5 checkpoints are rejected).
 # - vocabulary v6 (#489): added Volkare attack decisions, sources and pending mode.
+# - vocabulary v7 (#1474): added Krang Master of Chaos free start-of-turn rotation.
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 6
+CHECKPOINT_VOCABULARY_VERSION = 7
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
