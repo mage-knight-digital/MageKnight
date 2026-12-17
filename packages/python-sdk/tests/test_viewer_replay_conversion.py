@@ -25,6 +25,7 @@ from mage_knight_sdk.sim.reporting import (
 from mage_knight_sdk.viewer.ndjson_index import (
     build_ndjson_from_message_log,
     count_entries,
+    read_slice,
 )
 from mage_knight_sdk.viewer.replay_converter import (
     convert_replay_to_artifact,
@@ -616,6 +617,18 @@ class TestViewerReplayConversion(unittest.TestCase):
                     self.assertEqual(dup.status_code, 200)
                     self.assertFalse(dup.get_json()["hasStates"])
 
+                    # Even if the entries index disappears while states_building is active,
+                    # /prepare must not launch a concurrent full build.
+                    entries_idx = root / "marker.json.ndjson.idx"
+                    saved_entries_idx = entries_idx.read_text(encoding="utf-8")
+                    try:
+                        entries_idx.unlink()
+                        full_attempt = client.post("/api/artifacts/marker.json/prepare")
+                        self.assertEqual(full_attempt.status_code, 200)
+                        self.assertEqual(full_attempt.get_json(), {"status": "building"})
+                    finally:
+                        entries_idx.write_text(saved_entries_idx, encoding="utf-8")
+
                     allow_exit.set()
                     status = _poll_status(client, "marker.json", _has_states_ready)
                     self.assertTrue(status.get("hasStates"))
@@ -847,6 +860,38 @@ class TestViewerReplayConversion(unittest.TestCase):
                     200,
                 )
 
+                # Malformed player_count metadata with a valid numeric total must also be
+                # rejected as unready (400 on /state, not 404) and rebuilt by prepare.
+                (root / "states_malformed.json.states.ndjson.idx").write_text(
+                    "total\t2\nplayer_count\tbroken\n", encoding="utf-8"
+                )
+                app_s3 = create_app(root)
+                client_s3 = app_s3.test_client()
+                self.assertFalse(
+                    client_s3.get("/api/artifacts/states_malformed.json/status").get_json()[
+                        "hasStates"
+                    ]
+                )
+                self.assertEqual(
+                    client_s3.get("/api/artifacts/states_malformed.json/state?step=0").status_code,
+                    400,
+                )
+                prep_player_count = client_s3.post("/api/artifacts/states_malformed.json/prepare")
+                self.assertEqual(prep_player_count.status_code, 200)
+                self.assertEqual(
+                    prep_player_count.get_json(),
+                    {"total": 1, "status": "ready", "hasStates": False},
+                )
+                self.assertTrue(
+                    _poll_status(client_s3, "states_malformed.json", _has_states_ready)[
+                        "hasStates"
+                    ]
+                )
+                self.assertEqual(
+                    client_s3.get("/api/artifacts/states_malformed.json/state?step=0").status_code,
+                    200,
+                )
+
     def test_state_endpoint_rejects_mid_read_index_invalidation_as_400_not_404(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -886,14 +931,36 @@ class TestViewerReplayConversion(unittest.TestCase):
                 self.assertTrue(unlinked_once)
 
             # Restore states index, then corrupt entries index so prepare starts a full build
-            # while states still exist; /state during the in-flight full build must return 400.
+            # while usable states files still exist; /state during the in-flight full build
+            # must return 400 (exercising build_status == "building" in _is_states_unready).
             self.assertEqual(
                 client.post("/api/artifacts/invalidation.json/prepare").status_code, 200
             )
             self.assertTrue(
                 _poll_status(client, "invalidation.json", _has_states_ready)["hasStates"]
             )
-            (root / "invalidation.json.ndjson.idx").write_text("total\tbroken\n", encoding="utf-8")
+
+            # 2. If entries index is unlinked after /entries passes readiness, /entries must
+            # return 400 "not prepared" rather than raising FileNotFoundError (500).
+            entries_idx_path = root / "invalidation.json.ndjson.idx"
+            entries_unlinked = False
+
+            def unlink_entries_before_read(n_path: Path, i_path: Path, offset: int, limit: int):
+                nonlocal entries_unlinked
+                if not entries_unlinked:
+                    entries_unlinked = True
+                    entries_idx_path.unlink(missing_ok=True)
+                return read_slice(n_path, i_path, offset, limit)
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.server.read_slice",
+                side_effect=unlink_entries_before_read,
+            ):
+                entries_resp = client.get("/api/artifacts/invalidation.json/entries?offset=0&limit=1")
+                self.assertEqual(entries_resp.status_code, 400)
+                self.assertTrue(entries_unlinked)
+
+            entries_idx_path.write_text("total\tbroken\n", encoding="utf-8")
 
             full_build_started = threading.Event()
             allow_full_build = threading.Event()
@@ -912,6 +979,8 @@ class TestViewerReplayConversion(unittest.TestCase):
                     self.assertEqual(prep.status_code, 200)
                     self.assertEqual(prep.get_json(), {"status": "building"})
                     self.assertTrue(full_build_started.wait(timeout=5.0))
+                    self.assertTrue((root / "invalidation.json.states.ndjson").is_file())
+                    self.assertTrue(idx_path.is_file())
                     self.assertEqual(
                         client.get("/api/artifacts/invalidation.json/state?step=0").status_code,
                         400,
@@ -920,6 +989,10 @@ class TestViewerReplayConversion(unittest.TestCase):
                     self.assertEqual(
                         _poll_status(client, "invalidation.json"),
                         {"status": "ready", "total": 1, "hasStates": True},
+                    )
+                    self.assertEqual(
+                        client.get("/api/artifacts/invalidation.json/state?step=0").status_code,
+                        200,
                     )
             finally:
                 allow_full_build.set()

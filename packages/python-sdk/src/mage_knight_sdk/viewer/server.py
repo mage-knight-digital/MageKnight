@@ -24,6 +24,7 @@ from .replay_converter import (
 from .states_index import (
     build_states_ndjson,
     read_state_at_step,
+    read_states_index_meta,
 )
 
 # Artifacts dir relative to package (python-sdk/sim-artifacts)
@@ -73,8 +74,8 @@ def _has_valid_replay_cache(root: Path, json_path: Path) -> bool:
 
 
 def _has_ready_states(states_path: Path, states_index_path: Path) -> bool:
-    """Return True when both states NDJSON and its finalized index exist."""
-    return states_path.is_file() and count_entries(states_index_path) is not None
+    """Return True when both states NDJSON and its finalized index metadata are valid."""
+    return states_path.is_file() and read_states_index_meta(states_index_path) is not None
 
 
 def create_app(artifacts_dir: Path | None = None) -> Flask:
@@ -258,6 +259,8 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
             if build_status.get(artifact_key) == "building":
                 return jsonify({"status": "building"})
             total = count_entries(index_path) if ndjson_path.is_file() else None
+            if total is None and artifact_key in states_building:
+                return jsonify({"status": "building"})
             if total is not None:
                 if _has_valid_replay_cache(root, json_path):
                     if artifact_key in states_building:
@@ -282,8 +285,8 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                             "hasStates": False,
                         })
                     return jsonify({"total": total, "status": "ready", "hasStates": True})
-            for stale in (ndjson_path, index_path, states_path, states_index_path):
-                _safe_unlink(stale)
+                for stale in (ndjson_path, index_path, states_path, states_index_path):
+                    _safe_unlink(stale)
             build_status[artifact_key] = "building"
             try:
                 threading.Thread(target=do_build, daemon=True).start()
@@ -339,7 +342,10 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
             return jsonify({"error": "invalid offset/limit"}), 400
         if offset < 0 or limit < 1:
             return jsonify({"error": "invalid offset/limit"}), 400
-        items = read_slice(ndjson_path, index_path, offset, limit)
+        try:
+            items = read_slice(ndjson_path, index_path, offset, limit)
+        except FileNotFoundError:
+            return jsonify({"error": "not prepared"}), 400
         return jsonify({"entries": items, "offset": offset})
 
     @app.route("/api/artifacts/<path:name>/state")

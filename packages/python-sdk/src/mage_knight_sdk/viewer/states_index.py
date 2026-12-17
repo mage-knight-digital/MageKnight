@@ -82,7 +82,7 @@ def build_states_ndjson(
     return count
 
 
-def _read_states_index_meta(
+def read_states_index_meta(
     index_path: Path,
 ) -> tuple[int, int, list[tuple[int, int]]] | None:
     """Parse (total, player_count, byte_offsets) from states index, or None if missing/invalid."""
@@ -118,7 +118,7 @@ def read_state_at_step(states_path: Path, index_path: Path, step: int) -> list[d
     """
     if step < 0 or not states_path.is_file():
         return None
-    meta = _read_states_index_meta(index_path)
+    meta = read_states_index_meta(index_path)
     if meta is None:
         return None
     total, player_count, index = meta
