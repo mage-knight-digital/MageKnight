@@ -35,7 +35,7 @@ import { getRowCount } from "../src/components/PiecePicker/pieceLayout";
 import { SiteActionList } from "../src/components/SiteActionList";
 import { TableQuestion } from "../src/components/TableQuestion";
 import { HotkeyHelp } from "../src/components/RoundBoard/HotkeyHelp";
-import { getFreeMoves } from "../src/components/TurnActions/FreeMoves";
+import { FreeMoves, getFreeMoves } from "../src/components/TurnActions/FreeMoves";
 import { TurnTally } from "../src/components/TurnActions/TurnTally";
 import { useIntroReveal } from "../src/hooks/useIntroReveal";
 import { extractSiteActions } from "../src/rust/legalActionUtils";
@@ -313,6 +313,42 @@ describe("questions and moves without wording of their own", () => {
     expect(getFreeMoves([assign, "EndTurn"], player)).toEqual([
       { label: "Give Banner of Glory to Peasants", action: assign },
     ]);
+  });
+
+  it("exposes a clickable Master of Chaos free-advance button only when legal", () => {
+    const freeRotate: LegalAction = "RotateMasterOfChaosFree";
+    expect(getFreeMoves(["EndTurn"], player)).toEqual([]);
+    expect(getFreeMoves([freeRotate, "EndTurn"], player)).toEqual([
+      { label: "Master of Chaos (free advance)", action: freeRotate },
+    ]);
+
+    const sendAction = mock((_action: LegalAction) => {});
+    const renderFreeMoves = (legalActions: LegalAction[]) => (
+      <GameContext.Provider
+        value={createMockGameContext(createMinimalState({ players: [player] }), legalActions, sendAction)}
+      >
+        <FreeMoves />
+      </GameContext.Provider>
+    );
+
+    const hiddenDom = mountInDom(renderFreeMoves(["EndTurn"]));
+    try {
+      expect(hiddenDom.queryAll("button")).toHaveLength(0);
+    } finally {
+      hiddenDom.unmount();
+    }
+
+    const visibleDom = mountInDom(renderFreeMoves([freeRotate, "EndTurn"]));
+    try {
+      const buttons = visibleDom.queryAll("button") as HTMLButtonElement[];
+      const rotateBtn = buttons.find((b) => b.textContent === "Master of Chaos (free advance)");
+      expect(rotateBtn).toBeDefined();
+      act(() => rotateBtn!.click());
+      expect(sendAction).toHaveBeenCalledTimes(1);
+      expect(sendAction).toHaveBeenCalledWith(freeRotate);
+    } finally {
+      visibleDom.unmount();
+    }
   });
 });
 
