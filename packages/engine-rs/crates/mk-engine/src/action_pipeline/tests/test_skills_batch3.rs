@@ -1501,7 +1501,9 @@ fn master_of_chaos_forfeit_and_skipped_turn_do_not_open_free_rotate() {
         );
     }
 
-    // 3. IS_OUT_OF_TURN_LIMITED_COMBAT must never offer RotateMasterOfChaosFree.
+    // 3. IS_OUT_OF_TURN_LIMITED_COMBAT must never offer RotateMasterOfChaosFree,
+    //    and cleanup_limited_combat_turn must not falsely open free_rotate_available
+    //    while preserving an already-open window.
     {
         let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
         state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
@@ -1517,6 +1519,33 @@ fn master_of_chaos_forfeit_and_skipped_turn_do_not_open_free_rotate() {
         assert!(
             !legal.actions.contains(&LegalAction::RotateMasterOfChaosFree),
             "RotateMasterOfChaosFree must not be offered during IS_OUT_OF_TURN_LIMITED_COMBAT"
+        );
+        crate::end_turn::cleanup_limited_combat_turn(&mut state, 0);
+        assert!(
+            state.players[0]
+                .master_of_chaos_state
+                .as_ref()
+                .unwrap()
+                .free_rotate_available,
+            "cleanup_limited_combat_turn must preserve an already-open free_rotate_available"
+        );
+
+        state.players[0]
+            .master_of_chaos_state
+            .as_mut()
+            .unwrap()
+            .free_rotate_available = false;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+        crate::end_turn::cleanup_limited_combat_turn(&mut state, 0);
+        assert!(
+            !state.players[0]
+                .master_of_chaos_state
+                .as_ref()
+                .unwrap()
+                .free_rotate_available,
+            "cleanup_limited_combat_turn must not open free_rotate_available when it was false"
         );
     }
 }

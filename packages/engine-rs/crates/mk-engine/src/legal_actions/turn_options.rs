@@ -131,7 +131,7 @@ pub(super) fn enumerate_turn_options(
     }
 }
 
-fn can_rotate_master_of_chaos_free(state: &GameState, player_idx: usize) -> bool {
+pub(crate) fn can_rotate_master_of_chaos_free(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
     state.round_phase == mk_types::enums::RoundPhase::PlayerTurns
         && state.combat.is_none()

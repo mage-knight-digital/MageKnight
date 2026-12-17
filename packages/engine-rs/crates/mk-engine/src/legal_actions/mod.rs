@@ -28,7 +28,7 @@ mod returnable_skills;
 pub(crate) mod sites;
 mod skills;
 mod tactics;
-mod turn_options;
+pub(crate) mod turn_options;
 pub(crate) mod units;
 mod utils;
 
