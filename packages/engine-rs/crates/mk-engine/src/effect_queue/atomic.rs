@@ -23,12 +23,35 @@ use super::utils::*;
 // Atomic effect handlers
 // =============================================================================
 
+fn apply_card_bonused_attack(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+    combat_type: CombatType,
+    element: Element,
+    source_card_id: Option<&CardId>,
+) {
+    let bonus = if source_card_id.is_some() {
+        crate::card_play::consume_attack_card_bonus(state, player_idx)
+    } else {
+        0
+    };
+    crate::combat::apply_attack_with_modifiers(
+        state,
+        player_idx,
+        amount + bonus,
+        combat_type,
+        element,
+    );
+}
+
 pub(super) fn apply_gain_attack(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
     combat_type: CombatType,
     element: Element,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     // Attack only applies in combat
     if state.combat.is_none() {
@@ -79,7 +102,7 @@ pub(super) fn apply_gain_attack(
         }
     }
 
-    crate::combat::apply_attack_with_modifiers(state, player_idx, amount, combat_type, element);
+    apply_card_bonused_attack(state, player_idx, amount, combat_type, element, source_card_id);
     ResolveResult::Applied
 }
 
@@ -91,12 +114,13 @@ pub(super) fn apply_gain_attack_bow_resolved(
     amount: u32,
     combat_type: CombatType,
     element: Element,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     if state.combat.is_none() {
         return ResolveResult::Skipped;
     }
 
-    crate::combat::apply_attack_with_modifiers(state, player_idx, amount, combat_type, element);
+    apply_card_bonused_attack(state, player_idx, amount, combat_type, element, source_card_id);
     ResolveResult::Applied
 }
 

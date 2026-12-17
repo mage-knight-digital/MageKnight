@@ -52,7 +52,14 @@ pub(super) fn resolve_one(
             amount,
             combat_type,
             element,
-        } => apply_gain_attack(state, player_idx, *amount, *combat_type, *element),
+        } => apply_gain_attack(
+            state,
+            player_idx,
+            *amount,
+            *combat_type,
+            *element,
+            source_card_id,
+        ),
         CardEffect::GainBlock { amount, element } => {
             apply_gain_block(state, player_idx, *amount, *element)
         }
@@ -143,12 +150,15 @@ pub(super) fn resolve_one(
         } => apply_attack_with_defeat_bonus(
             state,
             player_idx,
-            *amount,
-            *combat_type,
-            *element,
-            *reputation_per_defeat,
-            *fame_per_defeat,
-            *armor_reduction_per_defeat,
+            AttackWithDefeatBonusParams {
+                amount: *amount,
+                combat_type: *combat_type,
+                element: *element,
+                reputation_per_defeat: *reputation_per_defeat,
+                fame_per_defeat: *fame_per_defeat,
+                armor_reduction_per_defeat: *armor_reduction_per_defeat,
+            },
+            source_card_id,
         ),
 
         // === Structural effects ===
@@ -290,7 +300,14 @@ pub(super) fn resolve_one(
             amount,
             combat_type,
             element,
-        } => apply_gain_attack_bow_resolved(state, player_idx, *amount, *combat_type, *element),
+        } => apply_gain_attack_bow_resolved(
+            state,
+            player_idx,
+            *amount,
+            *combat_type,
+            *element,
+            source_card_id,
+        ),
 
         // === Terrain-based block (Braevalar One With The Land) ===
         CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {

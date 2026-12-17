@@ -1,7 +1,9 @@
 use super::*;
 use mk_data::cards::{
-    CARD_AGILITY, CARD_BANNER_OF_COMMAND, CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL, CARD_MARCH,
-    CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_SWIFTNESS, CARD_WOUND,
+    CARD_AGILITY, CARD_AMBUSH, CARD_BANNER_OF_COMMAND, CARD_BOW_OF_STARSDAWN, CARD_CHIVALRY,
+    CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL, CARD_FIRE_BOLT, CARD_ICE_BOLT, CARD_MANA_BOLT,
+    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC, CARD_RAGE,
+    CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS};
 use mk_data::skills::{
@@ -1797,22 +1799,164 @@ fn shield_mastery_turn_cooldown() {
         .any(|s| s.as_str() == SKILL_TOVAK_SHIELD_MASTERY));
 }
 
-// ---- Deadly Aim (Wolfhawk): Ranged 1 in R/S, Melee 2 in Attack ----
+// ---- Deadly Aim (Wolfhawk): next Attack card +1 in R/S, +2 in Attack ----
 
 #[test]
-fn deadly_aim_ranged_phase_ranged_1() {
+fn deadly_aim_no_flat_attack_without_card() {
+    // RangedSiege: 0 flat attack and does not trigger BowAttackTransformation
     let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
-    // Default phase is RangedSiege
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_bow"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_BOW_OF_STARSDAWN),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
-    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 0);
+
+    // Attack phase: 0 flat attack without playing an Attack card
+    let (mut state2, mut undo2) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state2.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    activate_skill(&mut state2, &mut undo2, SKILL_WOLFHAWK_DEADLY_AIM);
+    assert_eq!(state2.players[0].combat_accumulator.attack.normal, 0);
 }
 
 #[test]
-fn deadly_aim_attack_phase_melee_2() {
+fn deadly_aim_ranged_phase_boosts_ranged_attack_card_preserving_element() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_FIRE_BOLT)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIRE_BOLT),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Fire Bolt powered (Ranged 3 Fire) + Deadly Aim (+1) = Ranged 4 Fire (no Physical)
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.fire, 4);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.physical, 0);
+}
+
+#[test]
+fn deadly_aim_attack_phase_boosts_ranged_card_and_sideways_attack() {
+    // Ranged/Siege card played in Attack phase gets +2 while keeping its Ranged/Fire type
     let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_ICE_BOLT)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_ICE_BOLT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.ice, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+
+    // Sideways Attack in Attack phase gets +2 (1 + 2 = 3) and consumes the modifier
+    let (mut state2, mut undo2) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state2.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state2.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state2, &mut undo2, SKILL_WOLFHAWK_DEADLY_AIM);
+    assert!(state2.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus {
+            attack_bonus: 2,
+            block_bonus: 0,
+            ranged_siege_attack_bonus: None,
+        }
+    )));
+    let epoch2 = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch2,
+    )
+    .unwrap();
+    assert_eq!(state2.players[0].combat_accumulator.attack.normal, 3);
+    assert!(!state2.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { .. }
+    )));
+}
+
+#[test]
+fn deadly_aim_sideways_block_does_not_consume_bonus() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Block,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].combat_accumulator.block, 1);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus {
+            attack_bonus: 0,
+            block_bonus: 0,
+            ranged_siege_attack_bonus: Some(1),
+        }
+    )));
 }
 
 #[test]
@@ -1830,6 +1974,471 @@ fn deadly_aim_turn_cooldown() {
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_WOLFHAWK_DEADLY_AIM));
+}
+
+#[test]
+fn deadly_aim_ignores_skill_and_unit_abilities() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].skills.push(SkillId::from(SKILL_TOVAK_COLD_SWORDSMANSHIP));
+    state.players[0].units.push(make_unit("u_peasants", UNIT_PEASANTS, 1, false));
+    state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+
+    // Activate Cold Swordsmanship (choice 0 = Attack 2) -> neither receives nor consumes Deadly Aim
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_COLD_SWORDSMANSHIP);
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { .. }
+    )));
+
+    // Activate Peasants Attack 2 -> neither receives nor consumes Deadly Aim
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_peasants"),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { .. }
+    )));
+
+    // Finally play Rage basic (Attack 2) -> gets +2 from Deadly Aim (4 + 2 + 2 = 8) and consumes it
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { .. }
+    )));
+}
+
+#[test]
+fn deadly_aim_swiftness_coldfire_bow_maximal_chivalry_pure_magic_and_ambush() {
+    // 1. Swiftness powered (Ranged 3) in RangedSiege -> Ranged 4
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SWIFTNESS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+
+    // 2. Mana Bolt (ColdFire Melee 7 with Red mana) in Attack phase preserves ColdFire element (+2 = 9)
+    let (mut state_cf, mut undo_cf) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_cf.source.dice.clear();
+    state_cf.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_cf.players[0].hand = vec![CardId::from(CARD_MANA_BOLT)];
+    state_cf.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state_cf.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state_cf, &mut undo_cf, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_cf.action_epoch;
+    apply_legal_action(
+        &mut state_cf,
+        &mut undo_cf,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_BOLT),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state_cf.players[0].combat_accumulator.attack.normal, 9);
+    assert_eq!(state_cf.players[0].combat_accumulator.attack.normal_elements.cold_fire, 9);
+
+    // 3. Maximal Effect powered (2x Swiftness powered) applies Deadly Aim once: (3 + 1) + 3 = 7
+    let (mut state_max, mut undo_max) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_max.source.dice.clear();
+    state_max.players[0].hand = vec![CardId::from(CARD_MAXIMAL_EFFECT), CardId::from(CARD_SWIFTNESS)];
+    state_max.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state_max, &mut undo_max, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_max.action_epoch;
+    apply_legal_action(
+        &mut state_max,
+        &mut undo_max,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAXIMAL_EFFECT),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state_max.action_epoch;
+    apply_legal_action(
+        &mut state_max,
+        &mut undo_max,
+        0,
+        &LegalAction::ResolveMaximalEffect { hand_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state_max.players[0].combat_accumulator.attack.ranged, 7);
+
+    // 4. BowAttackTransformation + Deadly Aim: doubles printed Ranged 3 -> 6, then adds +1 -> 7
+    let (mut state_bow, mut undo_bow) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_bow.source.dice.clear();
+    let pid = state_bow.players[0].id.clone();
+    state_bow.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_bow_2"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_BOW_OF_STARSDAWN),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state_bow.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    state_bow.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state_bow, &mut undo_bow, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_bow.action_epoch;
+    apply_legal_action(
+        &mut state_bow,
+        &mut undo_bow,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SWIFTNESS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state_bow, &mut undo_bow, 0);
+    assert_eq!(state_bow.players[0].combat_accumulator.attack.ranged, 7);
+
+    // 5. AttackWithDefeatBonus (Chivalry basic option 1: Attack 2) + Deadly Aim (+2) = 4
+    let (mut state_chiv, mut undo_chiv) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_chiv.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_chiv.players[0].hand = vec![CardId::from(CARD_CHIVALRY)];
+    activate_skill(&mut state_chiv, &mut undo_chiv, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_chiv.action_epoch;
+    apply_legal_action(
+        &mut state_chiv,
+        &mut undo_chiv,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CHIVALRY),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state_chiv, &mut undo_chiv, 1);
+    assert_eq!(state_chiv.players[0].combat_accumulator.attack.normal, 4);
+
+    // 6. Pure Magic (Red option: Attack 4) + Deadly Aim (+2) = 6
+    let (mut state_pm, mut undo_pm) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_pm.source.dice.clear();
+    state_pm.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_pm.players[0].hand = vec![CardId::from(CARD_PURE_MAGIC)];
+    state_pm.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state_pm, &mut undo_pm, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_pm.action_epoch;
+    apply_legal_action(
+        &mut state_pm,
+        &mut undo_pm,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_PURE_MAGIC),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state_pm.players[0].combat_accumulator.attack.normal, 6);
+
+    // 7. Ambush basic also boosts a non-sideways Attack card (Rage basic: 2 + 1 = 3)
+    let (mut state_amb, mut undo_amb) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_amb.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_amb.players[0].hand = vec![CardId::from(CARD_AMBUSH), CardId::from(CARD_RAGE)];
+    let epoch = state_amb.action_epoch;
+    apply_legal_action(
+        &mut state_amb,
+        &mut undo_amb,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_AMBUSH),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state_amb.action_epoch;
+    apply_legal_action(
+        &mut state_amb,
+        &mut undo_amb,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state_amb, &mut undo_amb, 0);
+    assert_eq!(state_amb.players[0].combat_accumulator.attack.normal, 3);
+}
+
+#[test]
+fn deadly_aim_sideways_attack_in_ranged_siege_with_add_siege() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_add_siege"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::AddSiegeToAttacks,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch,
+    )
+    .unwrap();
+    // Base 1 + Deadly Aim RangedSiege bonus 1 = 2 (applied to both normal and siege via AddSiegeToAttacks)
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 2);
+}
+
+#[test]
+fn deadly_aim_unused_ranged_siege_bonus_does_not_apply_in_attack_phase() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    // Activate in RangedSiege without playing any Attack card
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+
+    // Advance to Attack phase -> unused RangedSiege bonus must NOT grant +2 or be consumed
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+
+    // Sideways Attack in Attack phase also gets 0 bonus (1 only)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+}
+
+#[test]
+fn deadly_aim_second_card_circlet_x2_and_undo() {
+    // 1. Second attack card in same phase gets no bonus
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_RAGE), CardId::from(CARD_RAGE)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+
+    // Undo ResolveChoice then PlayCardBasic -> restores Deadly Aim modifier and returns Rage to hand
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].hand.len(), 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { attack_bonus: 2, .. }
+    )));
+
+    // Replay first Rage (+2 = 4) and then second Rage (no bonus = +2 -> 6)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+
+    // 2. Circlet basic x2 borrows Deadly Aim twice, pushing two modifiers that buff two cards
+    let (mut state_c, mut undo_c) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_DARK_PATHS, &[ENEMY_PROWLERS]);
+    state_c.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_c.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_DEADLY_AIM)];
+    state_c.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_RAGE),
+    ];
+    let epoch = state_c.action_epoch;
+    apply_legal_action(
+        &mut state_c,
+        &mut undo_c,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state_c.action_epoch;
+    apply_legal_action(
+        &mut state_c,
+        &mut undo_c,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let count = state_c.active_modifiers.iter().filter(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { attack_bonus: 2, .. }
+    )).count();
+    assert_eq!(count, 2);
+
+    // First Rage -> 2 + 2 = 4; second Rage -> 2 + 2 = 4 (total 8)
+    for _ in 0..2 {
+        let epoch = state_c.action_epoch;
+        apply_legal_action(
+            &mut state_c,
+            &mut undo_c,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_RAGE),
+            },
+            epoch,
+        )
+        .unwrap();
+        resolve_choice(&mut state_c, &mut undo_c, 0);
+    }
+    assert_eq!(state_c.players[0].combat_accumulator.attack.normal, 8);
 }
 
 // ---- Taunt (Wolfhawk): Block phase, SelectCombatEnemy ----
