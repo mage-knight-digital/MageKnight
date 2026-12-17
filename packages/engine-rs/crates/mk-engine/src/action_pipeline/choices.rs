@@ -229,7 +229,8 @@ fn on_skill_acquired(
 ) {
     state.players[player_idx].skills.push(skill_id.clone());
     skills::push_passive_skill_modifiers(state, player_idx, skill_id);
-    skills_interactive::init_master_of_chaos_if_needed(state, player_idx, skill_id);
+    let mut revealed_hidden_or_rng =
+        skills_interactive::init_master_of_chaos_if_needed(state, player_idx, skill_id);
 
     if skill_id.as_str() == mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY {
         let count = 2.min(state.decks.unit_deck.len());
@@ -238,9 +239,13 @@ fn on_skill_acquired(
             state.offers.units.push(unit_id);
         }
         if count > 0 {
-            if let Some(stack) = undo_stack {
-                stack.set_checkpoint();
-            }
+            revealed_hidden_or_rng = true;
+        }
+    }
+
+    if revealed_hidden_or_rng {
+        if let Some(stack) = undo_stack {
+            stack.set_checkpoint();
         }
     }
 }

@@ -570,14 +570,21 @@ pub(crate) fn apply_return_interactive_skill(
 // =============================================================================
 
 /// Initialize Master of Chaos wheel position when the skill is acquired.
-pub(crate) fn init_master_of_chaos_if_needed(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
+/// Returns `true` when `state.rng` was consumed to roll the initial position.
+pub(crate) fn init_master_of_chaos_if_needed(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> bool {
     if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS {
         let position = roll_master_of_chaos_initial_position(&mut state.rng);
         state.players[player_idx].master_of_chaos_state = Some(MasterOfChaosState {
             position,
             free_rotate_available: false,
         });
+        return true;
     }
+    false
 }
 
 

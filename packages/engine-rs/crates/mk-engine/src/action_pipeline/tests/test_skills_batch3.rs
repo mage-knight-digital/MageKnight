@@ -1,5 +1,5 @@
 use super::*;
-use mk_data::cards::{CARD_MARCH, CARD_TRANQUILITY};
+use mk_data::cards::{CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH, CARD_TRANQUILITY};
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::skills::{
     SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS,
@@ -396,6 +396,55 @@ fn master_of_chaos_initial_position_set() {
     // Initialize MoC state (simulating skill acquisition)
     init_master_of_chaos_if_needed(&mut state, 0, &skill_id);
     assert!(state.players[0].master_of_chaos_state.is_some());
+}
+
+#[test]
+fn master_of_chaos_circlet_powered_sets_undo_checkpoint() {
+    let mut state = setup_playing_game(vec![CARD_CIRCLET_OF_PROFICIENCY]);
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS)];
+    let mut undo = UndoStack::new();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        undo.can_undo(),
+        "Playing Circlet powered should save a reversible snapshot before the skill choice"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.players[0].master_of_chaos_state.is_some(),
+        "Master of Chaos wheel state should be initialized on powered Circlet acquisition"
+    );
+    assert!(
+        !undo.can_undo(),
+        "Acquiring Master of Chaos via powered Circlet must set an undo checkpoint"
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(a, LegalAction::Undo)),
+        "LegalAction::Undo must not be offered after random Master of Chaos wheel roll"
+    );
 }
 
 #[test]
