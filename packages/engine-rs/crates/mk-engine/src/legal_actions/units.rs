@@ -7,6 +7,7 @@ use mk_data::cards::CARD_WOUND;
 use mk_data::units::{get_unit, is_combat_ability, is_noncombat_ability, UnitAbility};
 use mk_types::enums::{CombatPhase, CombatType, ManaColor, UnitState};
 use mk_types::legal_action::LegalAction;
+use mk_types::modifier::RuleOverride;
 use mk_types::pending::UnitAbilityChoiceOption;
 use mk_types::state::{CombatState, GameState, PlayerFlags};
 
@@ -60,6 +61,11 @@ pub(super) fn enumerate_unit_actions(
 
     // Guard: X-space (rep -7) blocks all inhabited site interaction including recruitment
     if player.reputation == -7 {
+        return;
+    }
+
+    // Guard: On Her Own (+3 Influence mode) blocks recruiting units for Influence this turn
+    if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::CannotRecruit) {
         return;
     }
 

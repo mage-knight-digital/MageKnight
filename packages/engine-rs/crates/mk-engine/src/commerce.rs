@@ -15,6 +15,7 @@ use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
 use mk_types::enums::{BasicManaColor, RecruitSite, SiteType};
 use mk_types::ids::{CardId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
+use mk_types::modifier::RuleOverride;
 use mk_types::state::{GameState, PlayerFlags, PlayerState, PlayerUnit, Site};
 
 use crate::mana::can_afford_basic_mana;
@@ -786,6 +787,9 @@ pub(crate) fn validate_recruit_unit(
     expected_cost: u32,
 ) -> Result<RecruitUnitPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "RecruitUnit")?;
+    if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::CannotRecruit) {
+        return Err("RecruitUnit: cannot recruit units this turn".into());
+    }
     let player = &state.players[player_idx];
 
     let recruit_site = site_type_to_recruit_site(ctx.site.site_type)
