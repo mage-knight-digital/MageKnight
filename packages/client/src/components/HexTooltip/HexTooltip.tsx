@@ -11,6 +11,7 @@
  */
 
 import type { HexCoord, TimeOfDay } from "@mage-knight/shared";
+import { SITE_VOLKARES_CAMP } from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
@@ -37,7 +38,7 @@ function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): num
     count += 3; // fight + reward + 1 special
   } else if (type === "ancient_ruins") {
     count += 3; // fight + reward + 1 special
-  } else if (type === "village") {
+  } else if (type === "village" || type === SITE_VOLKARES_CAMP) {
     count += 2; // interaction + 1 special
   } else if (type === "monastery") {
     count += 2; // interaction + 1 special

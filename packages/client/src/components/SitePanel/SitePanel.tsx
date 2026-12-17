@@ -12,11 +12,13 @@ import type { SiteOptions, TimeOfDay, EnemyAbilityType, RecruitSite } from "@mag
 import type { ClientHexEnemy, ClientHexState, ClientSite } from "../../rust";
 import {
   TIME_OF_DAY_NIGHT,
+  SITE_VOLKARES_CAMP,
   ENEMIES,
   ABILITY_DESCRIPTIONS,
   RESISTANCE_DESCRIPTIONS,
   ATTACK_ELEMENT_DESCRIPTIONS,
   getSitePanelInfo,
+  getSiteTooltipInfo,
   getUnit,
   canRecruitAt,
   RECRUIT_SITE_VILLAGE,
@@ -612,6 +614,9 @@ function formatSiteName(
   if (siteType === "mine" && site?.mineColor) {
     return `${capitalize(site.mineColor)} Mine`;
   }
+  if (siteType === SITE_VOLKARES_CAMP) {
+    return getSiteTooltipInfo({ siteType, isConquered: false })!.name;
+  }
   // Default: convert snake_case to Title Case
   return siteType
     .split("_")
@@ -627,6 +632,7 @@ function capitalize(str: string): string {
 // Cities use color-specific sprites
 function getSiteIconType(siteType: string, cityColor?: string | null): SiteIconType | null {
   switch (siteType) {
+    case SITE_VOLKARES_CAMP: return "camp";
     case "dungeon": return "dungeon";
     case "tomb": return "tomb";
     case "monster_den": return "monster_den";

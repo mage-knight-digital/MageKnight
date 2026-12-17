@@ -1056,3 +1056,21 @@ mod tests {
         );
     }
 }
+
+/// Controls inclusion of Volkare's Camp in the tile deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareCampTileMode {
+    #[default]
+    Excluded,
+    RequiredInCoreDeck,
+    CityReplacementGuaranteed,
+    CityReplacementFinalChallenge,
+    CityReplacementRandom,
+}
+
+impl VolkareCampTileMode {
+    pub fn is_excluded(&self) -> bool {
+        *self == Self::Excluded
+    }
+}

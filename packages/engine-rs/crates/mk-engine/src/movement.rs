@@ -1879,6 +1879,43 @@ pub(crate) mod tests {
     // ---- Enemy drawing on explore tests ----
 
     #[test]
+    fn explore_volkares_camp_places_sites_and_rampaging_enemies_without_city() {
+        let mut state = setup_game_with_move_points(5);
+        move_to_east_edge(&mut state);
+        state.map.tile_deck.countryside.clear();
+        state.map.tile_deck.core = vec![TileId::CoreVolkare];
+        let city_count = state.cities.len();
+
+        assert_eq!(
+            test_explore(&mut state, 0, HexDirection::E).unwrap(),
+            TileId::CoreVolkare
+        );
+        let center = &state.map.hexes["3,-2"];
+        assert_eq!(center.terrain, Terrain::Plains);
+        assert_eq!(
+            center.site.as_ref().map(|site| site.site_type),
+            Some(SiteType::VolkaresCamp)
+        );
+        let southeast = &state.map.hexes["3,-1"];
+        assert_eq!(southeast.terrain, Terrain::Desert);
+        assert_eq!(
+            southeast.site.as_ref().map(|site| site.site_type),
+            Some(SiteType::Village)
+        );
+        let east = &state.map.hexes["4,-2"];
+        assert_eq!(east.terrain, Terrain::Wasteland);
+        assert_eq!(east.enemies.len(), 1);
+        assert_eq!(east.enemies[0].color, EnemyColor::Red);
+        let northwest = &state.map.hexes["3,-3"];
+        assert_eq!(northwest.terrain, Terrain::Forest);
+        assert_eq!(northwest.enemies.len(), 1);
+        assert_eq!(northwest.enemies[0].color, EnemyColor::Green);
+        assert_eq!(state.cities.len(), city_count);
+        assert_eq!(state.map.hexes.len(), 14);
+    }
+
+
+    #[test]
     fn explore_draws_rampaging_enemy_token() {
         let mut state = setup_game_with_move_points(5);
         move_to_east_edge(&mut state);
