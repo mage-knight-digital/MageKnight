@@ -297,9 +297,9 @@ fn source_opening_creates_die_select() {
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     match &state.players[0].pending.active {
         Some(mk_types::pending::ActivePending::Choice(c)) => {
-            // Options = number of available dice + 1 skip
+            // Options = number of in-Source dice (including depleted) + 1 skip
             let available = state.source.dice.iter()
-                .filter(|d| d.taken_by_player_id.is_none() && !d.is_depleted)
+                .filter(|d| crate::mana::is_in_source(&state, d))
                 .count();
             assert!(matches!(c.resolution, mk_types::pending::ChoiceResolution::SourceOpeningDieSelect { .. }));
             assert_eq!(c.options.len(), available + 1); // +1 for skip
@@ -834,19 +834,31 @@ fn source_opening_no_crystal_when_no_extra_die_used() {
 }
 
 #[test]
-fn source_opening_no_crystal_when_gold_die_used() {
-    // If the extra die is Gold (non-basic), no crystal is granted
+fn source_opening_gold_normal_plus_basic_grants_basic_crystal_and_blocks_second_gold() {
+    // Source Opening's extra die must be a basic color; Gold can only use the normal slot.
+    // When both a basic die (die_0, Red) and a Gold die (die_1) are spent, Goldyx still
+    // receives the Red crystal for the basic die and a second Gold die cannot be spent.
+    const DIE_0: &str = "die_0";
+    const DIE_1: &str = "die_1";
+    const DIE_2: &str = "die_2";
+
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
-    // Set up source dice: one basic + one gold
+    // Set up source dice: one basic + two gold
     state.source.dice = vec![
         mk_types::state::SourceDie {
-            id: mk_types::ids::SourceDieId::from("die_0"),
+            id: mk_types::ids::SourceDieId::from(DIE_0),
             color: ManaColor::Red,
             is_depleted: false,
             taken_by_player_id: None,
         },
         mk_types::state::SourceDie {
-            id: mk_types::ids::SourceDieId::from("die_1"),
+            id: mk_types::ids::SourceDieId::from(DIE_1),
+            color: ManaColor::Gold,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        mk_types::state::SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_2),
             color: ManaColor::Gold,
             is_depleted: false,
             taken_by_player_id: None,
@@ -866,22 +878,20 @@ fn source_opening_no_crystal_when_gold_die_used() {
             skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
 
-    // Simulate player 1 using 2 dice: die_0 (normal) + die_1 (gold, extra)
-    state.players[1].used_die_ids.push(mk_types::ids::SourceDieId::from("die_0"));
-    state.players[1].used_die_ids.push(mk_types::ids::SourceDieId::from("die_1"));
-    state.source.dice[0].taken_by_player_id = Some(mk_types::ids::PlayerId::from("player_1"));
-    state.source.dice[1].taken_by_player_id = Some(mk_types::ids::PlayerId::from("player_1"));
+    // Spending Gold (die_1, normal slot) blocks a 2nd Gold die (die_2) while keeping basic (die_0) spendable.
+    assert!(crate::mana::spend_source_die(&mut state, 1, DIE_1));
+    assert!(!crate::mana::spend_source_die(&mut state, 1, DIE_2));
+    assert!(crate::mana::spend_source_die(&mut state, 1, DIE_0));
 
     let initial_crystals = state.players[0].crystals;
     let got_crystal = crate::end_turn::check_source_opening_crystal(&mut state, 1);
-    // Gold die → no crystal (non-basic color), but reroll may still be offered
-    // The gold die doesn't produce a basic-color crystal
-    if got_crystal {
-        // If it did trigger, the crystal should NOT have changed (gold → None basic)
-        assert_eq!(state.players[0].crystals, initial_crystals);
-    }
-    // Either way, no crystal gained
-    assert_eq!(state.players[0].crystals, initial_crystals);
+    assert!(got_crystal);
+    assert_eq!(state.players[0].crystals.red, initial_crystals.red + 1);
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_0
+    ));
 }
 
 #[test]

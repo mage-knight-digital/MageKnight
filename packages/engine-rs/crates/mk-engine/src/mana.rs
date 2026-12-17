@@ -60,63 +60,137 @@ fn is_round_claim(state: &GameState, die_id: &SourceDieId) -> bool {
     })
 }
 
-/// Total shared Source dice a player may spend this turn (no base die in Limited Combat, otherwise one, plus
-/// `ExtraSourceDie` modifiers, optionally including Source Opening's extra allowance).
-pub(crate) fn source_dice_allowance(
-    state: &GameState,
-    player_idx: usize,
-    include_source_opening: bool,
-) -> usize {
+/// Remaining shared Source dice budget, separating total slots from any-color normal slots.
+/// Source Opening grants a basic-color-only slot, so Gold/Black require `normal_remaining > 0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SourceDiceBudget {
+    /// Total remaining shared Source dice slots (any-color + basic-only).
+    pub total_remaining: usize,
+    /// Remaining any-color shared Source dice slots (required for Gold / Black).
+    pub normal_remaining: usize,
+}
+
+impl SourceDiceBudget {
+    pub const ZERO: Self = Self {
+        total_remaining: 0,
+        normal_remaining: 0,
+    };
+
+    pub(crate) fn can_spend(self, color: ManaColor) -> bool {
+        self.total_remaining > 0 && (color.is_basic() || self.normal_remaining > 0)
+    }
+
+    pub(crate) fn spend(self, color: ManaColor) -> Option<Self> {
+        if !self.can_spend(color) {
+            return None;
+        }
+        let total_remaining = self.total_remaining - 1;
+        let normal_remaining = if color.is_basic() {
+            self.normal_remaining.min(total_remaining)
+        } else {
+            (self.normal_remaining - 1).min(total_remaining)
+        };
+        Some(Self {
+            total_remaining,
+            normal_remaining,
+        })
+    }
+}
+
+/// Shared Source dice allowance split into `(normal_any_color, source_opening_basic_only)`.
+/// Limited Combat sets base normal allowance to 0; otherwise 1 base + `ExtraSourceDie` modifiers.
+fn source_dice_allowance_split(state: &GameState, player_idx: usize) -> (usize, usize) {
     let player = &state.players[player_idx];
-    let extra = state
-        .active_modifiers
-        .iter()
-        .filter(|modifier| {
+    let mut normal_extra = 0usize;
+    let mut source_opening_extra = 0usize;
+    for modifier in &state.active_modifiers {
+        if modifier_applies_to_player(modifier, &player.id)
+            && matches!(
+                modifier.effect,
+                ModifierEffect::RuleOverride {
+                    rule: RuleOverride::ExtraSourceDie
+                }
+            )
+        {
             let is_source_opening = matches!(
                 &modifier.source,
                 ModifierSource::Skill { skill_id, .. }
                     if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING
             );
-            modifier_applies_to_player(modifier, &player.id)
-                && matches!(
-                    modifier.effect,
-                    ModifierEffect::RuleOverride {
-                        rule: RuleOverride::ExtraSourceDie
-                    }
-                )
-                // Source Opening still uses its existing spell allowance until its dedicated rules are implemented.
-                && (include_source_opening || !is_source_opening)
-        })
-        .count();
+            if is_source_opening {
+                source_opening_extra += 1;
+            } else {
+                normal_extra += 1;
+            }
+        }
+    }
     let base = usize::from(!player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT));
-    base + extra
+    (base + normal_extra, source_opening_extra)
+}
+
+/// Normal (any-color) shared Source dice allowance excluding Source Opening's basic-only slot.
+pub(crate) fn normal_source_dice_allowance(state: &GameState, player_idx: usize) -> usize {
+    source_dice_allowance_split(state, player_idx).0
+}
+
+/// Total shared Source dice a player may spend this turn (no base die in Limited Combat, otherwise one, plus
+/// all `ExtraSourceDie` modifiers including Source Opening's basic-only allowance).
+#[cfg(test)]
+pub(crate) fn source_dice_allowance(state: &GameState, player_idx: usize) -> usize {
+    let (normal, source_opening) = source_dice_allowance_split(state, player_idx);
+    normal + source_opening
+}
+
+/// Remaining shared Source dice budget from the common pool. Mana Steal reserves its own die.
+pub(crate) fn source_dice_budget(state: &GameState, player_idx: usize) -> SourceDiceBudget {
+    if is_rule_active(state, player_idx, RuleOverride::SourceBlocked) {
+        return SourceDiceBudget::ZERO;
+    }
+
+    let (normal_allowance, source_opening_allowance) =
+        source_dice_allowance_split(state, player_idx);
+    let total_allowance = normal_allowance + source_opening_allowance;
+
+    let player = &state.players[player_idx];
+    let (used_total, used_non_basic) = if player.used_die_ids.is_empty() {
+        let flag_used = usize::from(player.flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+        (flag_used, flag_used)
+    } else {
+        let mut total = 0usize;
+        let mut non_basic = 0usize;
+        for (index, die_id) in player.used_die_ids.iter().enumerate() {
+            if !is_stored_mana_steal(player, die_id.as_str())
+                && !player.used_die_ids[..index].contains(die_id)
+            {
+                total += 1;
+                let is_basic = state
+                    .source
+                    .dice
+                    .iter()
+                    .find(|d| d.id == *die_id)
+                    .is_some_and(|d| d.color.is_basic());
+                if !is_basic {
+                    non_basic += 1;
+                }
+            }
+        }
+        (total, non_basic)
+    };
+
+    let total_remaining = total_allowance.saturating_sub(used_total);
+    let normal_remaining = normal_allowance
+        .saturating_sub(used_non_basic)
+        .min(total_remaining);
+    SourceDiceBudget {
+        total_remaining,
+        normal_remaining,
+    }
 }
 
 /// Remaining spends from the common pool. Mana Steal reserves its own die.
-pub(crate) fn source_dice_remaining(
-    state: &GameState,
-    player_idx: usize,
-    include_source_opening: bool,
-) -> usize {
-    if is_rule_active(state, player_idx, RuleOverride::SourceBlocked) {
-        return 0;
-    }
-
-    let player = &state.players[player_idx];
-    let used = if player.used_die_ids.is_empty() {
-        usize::from(player.flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE))
-    } else {
-        player
-            .used_die_ids
-            .iter()
-            .enumerate()
-            .filter(|(index, die_id)| {
-                !is_stored_mana_steal(player, die_id.as_str())
-                    && !player.used_die_ids[..*index].contains(die_id)
-            })
-            .count()
-    };
-    source_dice_allowance(state, player_idx, include_source_opening).saturating_sub(used)
+#[cfg(test)]
+pub(crate) fn source_dice_remaining(state: &GameState, player_idx: usize) -> usize {
+    source_dice_budget(state, player_idx).total_remaining
 }
 
 pub(crate) fn is_stored_mana_steal(player: &PlayerState, die_id: &str) -> bool {
@@ -152,11 +226,12 @@ pub(crate) fn can_select_mana_steal_die(
 pub(crate) fn spendable_source_dice(
     state: &GameState,
     player_idx: usize,
-    shared_remaining: usize,
+    budget: SourceDiceBudget,
 ) -> impl Iterator<Item = &SourceDie> {
     let player = &state.players[player_idx];
     state.source.dice.iter().filter(move |die| {
-        is_spendable_mana_steal(player, die) || (shared_remaining > 0 && is_in_source(state, die))
+        is_spendable_mana_steal(player, die)
+            || (budget.can_spend(die.color) && is_in_source(state, die))
     })
 }
 
@@ -168,7 +243,7 @@ pub(crate) fn exact_source_dice(
     spendable_source_dice(
         state,
         player_idx,
-        source_dice_remaining(state, player_idx, false),
+        source_dice_budget(state, player_idx),
     )
     .filter(|die| !die.is_depleted)
 }
@@ -177,10 +252,9 @@ pub(crate) fn spend_source_die(
     state: &mut GameState,
     player_idx: usize,
     die_id: &str,
-    include_source_opening: bool,
 ) -> bool {
-    let remaining = source_dice_remaining(state, player_idx, include_source_opening);
-    let Some(id) = spendable_source_dice(state, player_idx, remaining)
+    let budget = source_dice_budget(state, player_idx);
+    let Some(id) = spendable_source_dice(state, player_idx, budget)
         .find(|die| die.id.as_str() == die_id)
         .map(|die| die.id.clone())
     else {
@@ -515,11 +589,11 @@ fn find_unused_die<'a>(
     state: &'a GameState,
     player_idx: usize,
     color: ManaColor,
-    shared_remaining: usize,
+    shared_budget: SourceDiceBudget,
     in_source_only: bool,
     used_die_ids: &[SourceDieId],
 ) -> Option<&'a SourceDie> {
-    spendable_source_dice(state, player_idx, shared_remaining).find(|die| {
+    spendable_source_dice(state, player_idx, shared_budget).find(|die| {
         die.color == color
             && is_in_source(state, die) == in_source_only
             && is_die_usable_for_payment(die, state, player_idx)
@@ -531,7 +605,7 @@ struct PaymentSearchState {
     used_token_indices: Vec<usize>,
     used_die_ids: Vec<SourceDieId>,
     used_crystals: Crystals,
-    shared_dice_remaining: usize,
+    shared_dice_budget: SourceDiceBudget,
     plan: Vec<ManaPaymentSource>,
 }
 
@@ -541,7 +615,7 @@ impl PaymentSearchState {
             used_token_indices: Vec::with_capacity(capacity),
             used_die_ids: Vec::with_capacity(capacity),
             used_crystals: Crystals::default(),
-            shared_dice_remaining: source_dice_remaining(state, player_idx, false),
+            shared_dice_budget: source_dice_budget(state, player_idx),
             plan: Vec::with_capacity(capacity),
         }
     }
@@ -563,7 +637,10 @@ impl PaymentSearchState {
                         continue;
                     };
                     if !is_stored_mana_steal(player, die_id) {
-                        self.shared_dice_remaining = self.shared_dice_remaining.saturating_sub(1);
+                        self.shared_dice_budget = self
+                            .shared_dice_budget
+                            .spend(info.color)
+                            .unwrap_or(SourceDiceBudget::ZERO);
                     }
                     self.used_die_ids.push(SourceDieId::from(die_id));
                 }
@@ -640,21 +717,21 @@ fn payment_candidates<'a, 's>(
 ) -> impl Iterator<Item = (BorrowedManaPayment<'a>, bool)> + use<'a, 's> {
     let player = &state.players[player_idx];
     let allow_gold_wild = needed.is_basic() && gold_allowed;
-    let shared_remaining = search.shared_dice_remaining;
+    let shared_budget = search.shared_dice_budget;
 
     let token = move |color: ManaColor| {
         find_unused_token(&player.pure_mana, color, &search.used_token_indices)
             .map(|index| (BorrowedManaPayment::Token { index, color }, false))
     };
     let die = move |color: ManaColor, shared: bool| {
-        if shared && shared_remaining == 0 {
+        if shared && !shared_budget.can_spend(color) {
             return None;
         }
         find_unused_die(
             state,
             player_idx,
             color,
-            shared_remaining,
+            shared_budget,
             shared,
             &search.used_die_ids,
         )
@@ -705,7 +782,7 @@ pub(crate) fn usable_source_dice(
     state: &GameState,
     player_idx: usize,
 ) -> impl Iterator<Item = &SourceDie> {
-    spendable_source_dice(state, player_idx, source_dice_remaining(state, player_idx, false))
+    spendable_source_dice(state, player_idx, source_dice_budget(state, player_idx))
         .filter(move |die| is_die_usable_for_payment(die, state, player_idx))
 }
 
@@ -718,7 +795,7 @@ pub(crate) fn spend_usable_die_face(
     let die = usable_source_dice(state, player_idx)
         .find(|die| die.color == color)
         .map(|die| die.id.clone());
-    die.is_some_and(|id| spend_source_die(state, player_idx, id.as_str(), false))
+    die.is_some_and(|id| spend_source_die(state, player_idx, id.as_str()))
 }
 
 fn is_color_spendable(color: ManaColor, gold_allowed: bool, black_allowed: bool) -> bool {
@@ -750,12 +827,17 @@ fn search_mana_payment(
         .map(|(candidate, uses_shared_die)| (candidate.into_owned(), uses_shared_die))
         .collect();
     for (candidate, uses_shared_die) in candidates {
+        let prev_budget = search.shared_dice_budget;
         match &candidate {
             ManaPaymentSource::Token { index, .. } => search.used_token_indices.push(*index),
-            ManaPaymentSource::Die { die_id, .. } => {
+            ManaPaymentSource::Die { die_id, color } => {
                 search.used_die_ids.push(die_id.clone());
                 if uses_shared_die {
-                    search.shared_dice_remaining -= 1;
+                    let Some(next_budget) = search.shared_dice_budget.spend(*color) else {
+                        search.used_die_ids.pop();
+                        continue;
+                    };
+                    search.shared_dice_budget = next_budget;
                 }
             }
             ManaPaymentSource::Crystal(basic) => {
@@ -769,15 +851,13 @@ fn search_mana_payment(
         }
 
         search.plan.pop();
+        search.shared_dice_budget = prev_budget;
         match &candidate {
             ManaPaymentSource::Token { .. } => {
                 search.used_token_indices.pop();
             }
             ManaPaymentSource::Die { .. } => {
                 search.used_die_ids.pop();
-                if uses_shared_die {
-                    search.shared_dice_remaining += 1;
-                }
             }
             ManaPaymentSource::Crystal(basic) => {
                 decrement_crystal_count(&mut search.used_crystals, *basic);
@@ -937,7 +1017,7 @@ pub(crate) fn consume_mana_payment_plan(
         match src {
             ManaPaymentSource::Token { .. } => {}
             ManaPaymentSource::Die { die_id, .. } => {
-                if !spend_source_die(state, player_idx, die_id.as_str(), false) {
+                if !spend_source_die(state, player_idx, die_id.as_str()) {
                     return Err(format!(
                         "source die '{}' is no longer spendable",
                         die_id.as_str()
@@ -1006,7 +1086,7 @@ pub(crate) fn validate_mana_sources_for_costs(
     let mut used_token_indices: Vec<usize> = Vec::with_capacity(sources.len());
     let mut used_die_ids: Vec<SourceDieId> = Vec::with_capacity(sources.len());
     let mut used_crystals = Crystals::default();
-    let mut shared_remaining = source_dice_remaining(state, player_idx, false);
+    let mut shared_budget = source_dice_budget(state, player_idx);
     let mut plan = Vec::with_capacity(sources.len());
 
     let mut provided = [0usize; 6];
@@ -1051,7 +1131,7 @@ pub(crate) fn validate_mana_sources_for_costs(
                     .die_id
                     .as_deref()
                     .ok_or_else(|| "missing die_id for Source die payment".to_string())?;
-                let die = spendable_source_dice(state, player_idx, shared_remaining)
+                let die = spendable_source_dice(state, player_idx, shared_budget)
                     .find(|d| d.id.as_str() == die_id)
                     .ok_or_else(|| format!("Source die '{die_id}' is not spendable"))?;
                 if used_die_ids.contains(&die.id) {
@@ -1067,10 +1147,9 @@ pub(crate) fn validate_mana_sources_for_costs(
                     return Err(format!("Source die '{die_id}' is depleted"));
                 }
                 if is_in_source(state, die) {
-                    if shared_remaining == 0 {
-                        return Err("shared Source die budget exceeded".into());
-                    }
-                    shared_remaining -= 1;
+                    shared_budget = shared_budget
+                        .spend(die.color)
+                        .ok_or_else(|| "shared Source die budget exceeded".to_string())?;
                 }
                 used_die_ids.push(die.id.clone());
                 plan.push(ManaPaymentSource::Die {
@@ -1248,5 +1327,124 @@ mod tests {
         assert_eq!(state.players[0].crystals.blue, 3); // still 3
         assert_eq!(state.players[0].pure_mana.len(), 1);
         assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Blue);
+    }
+
+    #[test]
+    fn source_opening_budget_order_independent_for_multi_die_plans_and_limited_combat() {
+        use mk_types::ids::{ModifierId, SkillId};
+        use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope};
+
+        const MOD_SOURCE_OPENING: &str = "test_source_opening";
+        const DIE_BLUE: &str = "d_blue";
+        const DIE_GOLD_1: &str = "d_gold_1";
+        const DIE_GOLD_2: &str = "d_gold_2";
+
+        let mut state = create_solo_game(42, Hero::Goldyx);
+        state.time_of_day = TimeOfDay::Day;
+        state.players[0].pure_mana.clear();
+        state.players[0].crystals = Crystals::default();
+
+        let player_id = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_SOURCE_OPENING),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::ExtraSourceDie,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        });
+
+        // One basic Blue die + two Gold dice.
+        state.source.dice = vec![
+            SourceDie {
+                id: SourceDieId::from(DIE_BLUE),
+                color: ManaColor::Blue,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+            SourceDie {
+                id: SourceDieId::from(DIE_GOLD_1),
+                color: ManaColor::Gold,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+            SourceDie {
+                id: SourceDieId::from(DIE_GOLD_2),
+                color: ManaColor::Gold,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+        ];
+
+        assert_eq!(
+            source_dice_budget(&state, 0),
+            SourceDiceBudget {
+                total_remaining: 2,
+                normal_remaining: 1,
+            }
+        );
+
+        // plan_mana_payment succeeds regardless of [Blue, Red] vs [Red, Blue] order.
+        assert!(plan_mana_payment(&state, 0, &[ManaColor::Blue, ManaColor::Red]).is_some());
+        assert!(plan_mana_payment(&state, 0, &[ManaColor::Red, ManaColor::Blue]).is_some());
+
+        // validate_mana_sources_for_costs accepts [Blue, Gold] and [Gold, Blue], rejects [Gold, Gold].
+        let blue_info = ManaSourceInfo {
+            source_type: ManaSourceType::Die,
+            color: ManaColor::Blue,
+            die_id: Some(DIE_BLUE.into()),
+        };
+        let gold_1_info = ManaSourceInfo {
+            source_type: ManaSourceType::Die,
+            color: ManaColor::Gold,
+            die_id: Some(DIE_GOLD_1.into()),
+        };
+        let gold_2_info = ManaSourceInfo {
+            source_type: ManaSourceType::Die,
+            color: ManaColor::Gold,
+            die_id: Some(DIE_GOLD_2.into()),
+        };
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Blue, ManaColor::Red],
+            &[blue_info.clone(), gold_1_info.clone()],
+        )
+        .is_ok());
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red, ManaColor::Blue],
+            &[gold_1_info.clone(), blue_info],
+        )
+        .is_ok());
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red, ManaColor::Green],
+            &[gold_1_info, gold_2_info],
+        )
+        .is_err());
+
+        // Out-of-turn Limited Combat preserves base = 0 while keeping Source Opening basic-only slot.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+        assert_eq!(normal_source_dice_allowance(&state, 0), 0);
+        assert_eq!(
+            source_dice_budget(&state, 0),
+            SourceDiceBudget {
+                total_remaining: 1,
+                normal_remaining: 0,
+            }
+        );
+        assert!(can_afford_mana_cost(&state, 0, ManaColor::Blue));
+        assert!(!can_afford_mana_cost(&state, 0, ManaColor::Red));
     }
 }

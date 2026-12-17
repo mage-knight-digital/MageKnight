@@ -2745,6 +2745,639 @@ fn round_end_expires_unsettled_source_opening_extra_die_and_terminal_round_clear
     );
 }
 
+fn setup_source_opening_with_dice(
+    dice: Vec<(&str, ManaColor, bool)>,
+) -> (GameState, UndoStack) {
+    let (mut state, undo) =
+        setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    state.time_of_day = TimeOfDay::Day;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.source.dice = dice
+        .into_iter()
+        .map(|(id, color, is_depleted)| SourceDie {
+            id: mk_types::ids::SourceDieId::from(id),
+            color,
+            is_depleted,
+            taken_by_player_id: None,
+        })
+        .collect();
+    (state, undo)
+}
+
+fn activate_and_return_source_opening(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    returner_idx: usize,
+) {
+    apply_enumerated(state, undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(state, undo, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    if state.current_player_index as usize != returner_idx {
+        state.current_player_index = returner_idx as u32;
+    }
+    apply_enumerated_for(state, undo, returner_idx, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+}
+
+#[test]
+fn source_opening_day_all_black_depleted_dice_reroll() {
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Black, true),
+        (DIE_1, ManaColor::Black, true),
+    ]);
+    // Ensure deterministic roll to a basic color so we observe is_depleted clearing.
+    state.rng = mk_types::rng::RngState::new(100);
+    let rng_before = state.rng.counter;
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+
+    match &state.players[0].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(choice)) => {
+            assert!(
+                matches!(
+                    choice.resolution,
+                    mk_types::pending::ChoiceResolution::SourceOpeningDieSelect { ref die_ids }
+                        if die_ids.len() == 2
+                ),
+                "All depleted Black dice in Source must be offered for reroll"
+            );
+            assert_eq!(choice.options.len(), 3);
+        }
+        other => panic!("Expected SourceOpeningDieSelect, got {other:?}"),
+    }
+
+    // Reroll first Black die (index 1).
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(state.rng.counter > rng_before);
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::SourceOpening));
+    let rerolled = &state.source.dice[0];
+    assert_eq!(
+        rerolled.is_depleted,
+        crate::mana::is_depleted_for_time(rerolled.color, TimeOfDay::Day)
+    );
+    assert!(rerolled.taken_by_player_id.is_none());
+}
+
+#[test]
+fn source_opening_extra_basic_die_powers_two_actions_and_spell_then_action() {
+    // 1. Two Action cards using two basic Source dice.
+    let (mut two_actions, mut undo_a) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Blue, false),
+    ]);
+    two_actions.players[1].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(mk_data::cards::CARD_STAMINA),
+    ];
+    activate_and_return_source_opening(&mut two_actions, &mut undo_a, 1);
+
+    apply_enumerated_for(&mut two_actions, &mut undo_a, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut two_actions, &mut undo_a, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == mk_data::cards::CARD_STAMINA)
+    });
+    assert_eq!(two_actions.players[1].used_die_ids.len(), 2);
+    assert_eq!(two_actions.players[1].move_points, 8);
+
+    // 2. Spell first, then Action card second (no normal-slot starvation bug).
+    let (mut spell_then_action, mut undo_b) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Blue, false),
+        (DIE_1, ManaColor::Green, false),
+    ]);
+    spell_then_action.players[1].hand =
+        vec![CardId::from(CARD_SPACE_BENDING), CardId::from(CARD_MARCH)];
+    activate_and_return_source_opening(&mut spell_then_action, &mut undo_b, 1);
+
+    apply_enumerated_for(&mut spell_then_action, &mut undo_b, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    apply_enumerated_for(&mut spell_then_action, &mut undo_b, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    assert_eq!(spell_then_action.players[1].used_die_ids.len(), 2);
+    assert_eq!(spell_then_action.players[1].move_points, 4);
+}
+
+fn play_powered_with_die(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    card_id: &str,
+    mana_color: Option<BasicManaColor>,
+    expected_die_id: &str,
+) {
+    apply_enumerated_for(state, undo, player_idx, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id: cid, mana_color: mc, .. }
+                if cid.as_str() == card_id && (mana_color.is_none() || *mc == mana_color)
+        )
+    });
+    if let Some(mk_types::pending::ActivePending::Choice(choice)) =
+        &state.players[player_idx].pending.active
+    {
+        if let mk_types::pending::ChoiceResolution::ManaSourceSelect { payments, .. } =
+            &choice.resolution
+        {
+            let idx = payments
+                .iter()
+                .position(|p| match p.colored_source() {
+                    mk_types::pending::CardManaSource::Spend(info) => {
+                        info.die_id.as_deref() == Some(expected_die_id)
+                    }
+                    _ => false,
+                })
+                .unwrap_or_else(|| {
+                    panic!("Expected die {expected_die_id} in ManaSourceSelect options {payments:?}")
+                });
+            apply_enumerated_for(state, undo, player_idx, |a| {
+                *a == LegalAction::ResolveChoice { choice_index: idx }
+            });
+        }
+    }
+}
+
+#[test]
+fn source_opening_basic_only_order_independent_and_blocks_two_gold_or_gold_black() {
+    use mk_data::cards::{CARD_FIREBALL, CARD_STAMINA};
+    use mk_types::ids::{EnemyId, ModifierId};
+    use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride};
+    use mk_types::state::{CombatEnemy, CombatState};
+
+    const DIE_2: &str = "die_2";
+    const MOD_ALLOW_GOLD_NIGHT: &str = "allow_gold_at_night";
+    const ENEMY_INST_0: &str = "enemy_0";
+
+    // Case 1: basic (Green) first, then Gold -> allowed.
+    let (mut basic_then_gold, mut undo_1) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Gold, false),
+    ]);
+    basic_then_gold.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+    activate_and_return_source_opening(&mut basic_then_gold, &mut undo_1, 1);
+    play_powered_with_die(&mut basic_then_gold, &mut undo_1, 1, CARD_MARCH, None, DIE_0);
+    play_powered_with_die(&mut basic_then_gold, &mut undo_1, 1, CARD_STAMINA, None, DIE_1);
+    assert_eq!(basic_then_gold.players[1].used_die_ids.len(), 2);
+
+    // Case 2: Gold first, then basic (Green) -> allowed.
+    let (mut gold_then_basic, mut undo_2) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Gold, false),
+        (DIE_1, ManaColor::Green, false),
+    ]);
+    gold_then_basic.players[1].hand = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_MARCH)];
+    activate_and_return_source_opening(&mut gold_then_basic, &mut undo_2, 1);
+    play_powered_with_die(&mut gold_then_basic, &mut undo_2, 1, CARD_STAMINA, None, DIE_0);
+    play_powered_with_die(&mut gold_then_basic, &mut undo_2, 1, CARD_MARCH, None, DIE_1);
+    assert_eq!(gold_then_basic.players[1].used_die_ids.len(), 2);
+
+    // Case 3: Gold first, then 2nd Gold -> blocked!
+    let (mut gold_then_gold, mut undo_3) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Gold, false),
+        (DIE_1, ManaColor::Gold, false),
+    ]);
+    gold_then_gold.players[1].hand = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_MARCH)];
+    activate_and_return_source_opening(&mut gold_then_gold, &mut undo_3, 1);
+    play_powered_with_die(&mut gold_then_gold, &mut undo_3, 1, CARD_STAMINA, None, DIE_0);
+    let legal_after_gold = enumerate_legal_actions_with_undo(&gold_then_gold, 1, &undo_3);
+    assert!(
+        !legal_after_gold
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)),
+        "2nd Gold die must not be allowed via Source Opening basic-only slot"
+    );
+
+    // Case 4: Strong Spell with Gold + Black -> blocked (2 non-basic dice need 2 normal slots),
+    // while Red + Black -> allowed.
+    let (mut strong_gold_black, mut undo_4) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Gold, false),
+        (DIE_1, ManaColor::Black, false),
+    ]);
+    strong_gold_black.time_of_day = TimeOfDay::Night;
+    strong_gold_black.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    strong_gold_black.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ALLOW_GOLD_NIGHT),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: strong_gold_black.players[1].id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::AllowGoldAtNight,
+        },
+        created_at_round: 1,
+        created_by_player_id: strong_gold_black.players[1].id.clone(),
+    });
+    activate_and_return_source_opening(&mut strong_gold_black, &mut undo_4, 1);
+    strong_gold_black.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        enemies: vec![CombatEnemy {
+            instance_id: CombatInstanceId::from(ENEMY_INST_0),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: false,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: Default::default(),
+        }],
+        ..CombatState::default()
+    }));
+    let legal_strong_gb = enumerate_legal_actions_with_undo(&strong_gold_black, 1, &undo_4);
+    assert!(
+        !legal_strong_gb
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FIREBALL)),
+        "Strong spell paid with Gold + Black must not fit in 1 normal + 1 basic-only Source Opening slot"
+    );
+
+    // Add a basic Red die -> now Red + Black fits!
+    strong_gold_black.source.dice.push(SourceDie {
+        id: mk_types::ids::SourceDieId::from(DIE_2),
+        color: ManaColor::Red,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let legal_strong_rb = enumerate_legal_actions_with_undo(&strong_gold_black, 1, &undo_4);
+    assert!(
+        legal_strong_rb
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FIREBALL)),
+        "Strong spell paid with Red + Black must be allowed via 1 normal + 1 Source Opening slot"
+    );
+}
+
+#[test]
+fn source_opening_strong_spell_red_plus_black_grants_red_crystal_and_reroll() {
+    use mk_data::cards::CARD_FIREBALL;
+    use mk_types::ids::EnemyId;
+    use mk_types::state::{CombatEnemy, CombatState};
+
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Red, false),
+        (DIE_1, ManaColor::Black, false),
+    ]);
+    const ENEMY_INST_0: &str = "enemy_0";
+    state.time_of_day = TimeOfDay::Night;
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    activate_and_return_source_opening(&mut state, &mut undo, 1);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        enemies: vec![CombatEnemy {
+            instance_id: CombatInstanceId::from(ENEMY_INST_0),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: false,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: Default::default(),
+        }],
+        ..CombatState::default()
+    }));
+
+    // Cast Fireball powered (Red + Black) — used_die_ids ends with Black.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FIREBALL)
+    });
+    assert_eq!(state.players[1].used_die_ids.len(), 2);
+    assert_eq!(state.players[1].used_die_ids[1].as_str(), DIE_1);
+
+    // Exit combat before ending turn (Attack phase EndCombatPhase closes combat).
+    for phase in [CombatPhase::Block, CombatPhase::AssignDamage, CombatPhase::Attack] {
+        state.combat.as_mut().unwrap().phase = phase;
+        apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+            matches!(a, LegalAction::EndCombatPhase)
+        });
+    }
+
+    let red_before = state.players[0].crystals.red;
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    assert_eq!(
+        state.players[0].crystals.red,
+        red_before + 1,
+        "Strong spell (Red + Black) must still grant Goldyx a Red crystal"
+    );
+    assert!(
+        matches!(
+            state.players[1].pending.active,
+            Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+                if die_id.as_str() == DIE_0
+        ),
+        "SourceOpeningReroll must prompt for the basic Red die, not Black"
+    );
+}
+
+#[test]
+fn source_opening_forfeit_and_skipped_turn_clean_up_pending_returns() {
+    // 1. Forfeit turn removes forfeiting player's pending_source_opening_returns while preserving others'.
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Blue, false),
+    ]);
+    // Player 1 returns Source Opening out-of-turn during Player 0's turn, then Player 0 announces
+    // end of round and ends turn -> Player 1 has empty hand & deck and must forfeit.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    state.players[1].hand.clear();
+    state.players[1].deck.clear();
+    state.end_of_round_announced_by = Some(PlayerId::from(TEST_PLAYER_0));
+    state.players_with_final_turn = vec![PlayerId::from(TEST_PLAYER_1), PlayerId::from(TEST_PLAYER_0)];
+    state.current_player_index = 1;
+
+    // Add an unrelated player's entry to verify retain() is scoped to the forfeiting player.
+    state.pending_source_opening_returns.push(ReturnedSourceOpening {
+        owner_id: PlayerId::from(TEST_PLAYER_1),
+        returning_player_id: PlayerId::from(TEST_PLAYER_0),
+        used_die_count_at_return: 0,
+    });
+    assert_eq!(state.pending_source_opening_returns.len(), 2);
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ForfeitTurn)
+    });
+    assert_eq!(state.pending_source_opening_returns.len(), 1);
+    assert_eq!(
+        state.pending_source_opening_returns[0].returning_player_id.as_str(),
+        TEST_PLAYER_0
+    );
+
+    // 2. Flipped-token skipped turn removes skipped player's pending_source_opening_returns.
+    let mut skip_state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Goldyx, Hero::Tovak, Hero::Arythea],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    let mut skip_undo = UndoStack::new();
+    skip_state.round_phase = RoundPhase::PlayerTurns;
+    skip_state.phase = GamePhase::Round;
+    skip_state.time_of_day = TimeOfDay::Day;
+    skip_state.turn_order = skip_state.players.iter().map(|p| p.id.clone()).collect();
+    skip_state.current_player_index = 0;
+    skip_state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    skip_state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    skip_state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_GOLDYX_SOURCE_OPENING));
+    skip_state.source.dice = vec![SourceDie {
+        id: mk_types::ids::SourceDieId::from(DIE_0),
+        color: ManaColor::Green,
+        is_depleted: false,
+        taken_by_player_id: None,
+    }];
+
+    apply_enumerated(&mut skip_state, &mut skip_undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut skip_state, &mut skip_undo, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+    // Player 1 returns Source Opening out-of-turn during Player 0's turn, then gets skipped.
+    apply_enumerated_for(&mut skip_state, &mut skip_undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    skip_state.pending_source_opening_returns.push(ReturnedSourceOpening {
+        owner_id: skip_state.players[0].id.clone(),
+        returning_player_id: skip_state.players[2].id.clone(),
+        used_die_count_at_return: 0,
+    });
+    skip_state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+    play_march_and_end_turn(&mut skip_state, &mut skip_undo, 0);
+    assert_eq!(skip_state.current_player_index, 2);
+    assert_eq!(skip_state.pending_source_opening_returns.len(), 1);
+    assert_eq!(
+        skip_state.pending_source_opening_returns[0].returning_player_id,
+        skip_state.players[2].id
+    );
+}
+
+#[test]
+fn source_opening_extra_basic_die_unlocks_non_spell_mana_uses() {
+    use mk_data::cards::{CARD_CRYSTALLIZE, CARD_FIREBALL, CARD_MANA_BOLT, CARD_PURE_MAGIC, CARD_SONG_OF_WIND};
+    use mk_data::enemies::ENEMY_PROWLERS;
+    use mk_data::skills::{SKILL_ARYTHEA_POLARIZATION, SKILL_GOLDYX_UNIVERSAL_POWER};
+    use mk_data::units::UNIT_FIRE_MAGES;
+    use mk_types::hex::HexCoord;
+    use mk_types::ids::{EnemyId, RuinsTokenId, UnitId, UnitInstanceId};
+    use mk_types::state::{CombatEnemy, CombatState, PlayerUnit, RuinsToken, Site};
+
+    const UNIT_INST_FM: &str = "unit_fm";
+    const ENEMY_INST_0: &str = "enemy_0";
+    const ALTAR_BLUE: &str = "altar_blue";
+
+    // Helper: player 1 has Source Opening returned and spends Gold die (normal slot) first,
+    // leaving only the basic-only Source Opening slot for each non-spell use.
+    let setup_after_gold = |dice: Vec<(&str, ManaColor)>| {
+        let (mut state, mut undo) = setup_source_opening_with_dice(
+            dice.into_iter().map(|(id, c)| (id, c, false)).collect(),
+        );
+        state.players[1].pure_mana.clear();
+        state.players[1].crystals = Crystals::default();
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        activate_and_return_source_opening(&mut state, &mut undo, 1);
+        play_powered_with_die(&mut state, &mut undo, 1, CARD_MARCH, None, DIE_0);
+        assert_eq!(state.players[1].used_die_ids.len(), 1);
+        (state, undo)
+    };
+
+    // 1. Unit ability (Fire Mages powered Red ability).
+    let (mut unit_state, mut unit_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Red)]);
+    unit_state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from(UNIT_INST_FM),
+        unit_id: UnitId::from(UNIT_FIRE_MAGES),
+        level: 3,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    unit_state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        enemies: vec![CombatEnemy {
+            instance_id: mk_types::ids::CombatInstanceId::from(ENEMY_INST_0),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: false,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: Default::default(),
+        }],
+        ..CombatState::default()
+    }));
+    apply_enumerated_for(&mut unit_state, &mut unit_undo, 1, |a| {
+        matches!(a, LegalAction::ActivateUnit { ability_index: 1, .. })
+    });
+    assert_eq!(unit_state.players[1].used_die_ids.len(), 2);
+
+    // 2. BuySpell at Mage Tower.
+    let (mut buy_state, mut buy_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Red)]);
+    let pos = buy_state.players[1].position.unwrap();
+    if let Some(hex) = buy_state.map.hexes.get_mut(&pos.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::MageTower,
+            owner: Some(buy_state.players[1].id.clone()),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    buy_state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    buy_state.players[1].influence_points = 7;
+    apply_enumerated_for(&mut buy_state, &mut buy_undo, 1, |a| {
+        matches!(a, LegalAction::BeginInteraction)
+    });
+    apply_enumerated_for(&mut buy_state, &mut buy_undo, 1, |a| {
+        matches!(a, LegalAction::BuySpell { .. })
+    });
+    assert_eq!(buy_state.players[1].used_die_ids.len(), 2);
+
+    // 3. Altar tribute (altar_blue using Gold die + Blue die -> 2 Blue tokens + 1 Blue die or 1 Blue crystal + Blue token + Blue die).
+    let (mut altar_state, mut altar_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    let altar_pos = altar_state.players[1].position.unwrap();
+    if let Some(hex) = altar_state.map.hexes.get_mut(&altar_pos.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::AncientRuins,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.ruins_token = Some(RuinsToken {
+            token_id: RuinsTokenId::from(ALTAR_BLUE),
+            is_revealed: true,
+        });
+    }
+    altar_state.players[1].pure_mana.extend([
+        ManaToken { color: ManaColor::Blue, source: ManaTokenSource::Effect, cannot_power_spells: false },
+        ManaToken { color: ManaColor::Blue, source: ManaTokenSource::Effect, cannot_power_spells: false },
+    ]);
+    apply_enumerated_for(&mut altar_state, &mut altar_undo, 1, |a| {
+        matches!(a, LegalAction::AltarTribute { .. })
+    });
+    assert_eq!(altar_state.players[1].used_die_ids.len(), 2);
+
+    // 4. Lake movement (Song of Wind powered via White token + Blue Source Opening die).
+    let (mut lake_state, mut lake_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    lake_state.players[1].hand = vec![CardId::from(CARD_SONG_OF_WIND)];
+    lake_state.players[1].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    lake_state.players[1].move_points = 0;
+    let player_pos = lake_state.players[1].position.unwrap();
+    let lake_pos = HexCoord::new(player_pos.q + 1, player_pos.r);
+    if let Some(hex) = lake_state.map.hexes.get_mut(&lake_pos.key()) {
+        hex.terrain = Terrain::Lake;
+        hex.enemies.clear();
+        hex.rampaging_enemies.clear();
+    }
+    apply_enumerated_for(&mut lake_state, &mut lake_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SONG_OF_WIND)
+    });
+    apply_enumerated_for(&mut lake_state, &mut lake_undo, 1, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 1 } // Pay 1 Blue mana
+    });
+    apply_enumerated_for(&mut lake_state, &mut lake_undo, 1, |a| {
+        matches!(a, LegalAction::Move { target, .. } if *target == lake_pos)
+    });
+    assert_eq!(lake_state.players[1].position, Some(lake_pos));
+    assert_eq!(lake_state.players[1].used_die_ids.len(), 2);
+
+    // 5. Pure Magic (basic effect spends White die after Gold die).
+    let (mut pm_state, mut pm_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::White)]);
+    pm_state.players[1].hand = vec![CardId::from(CARD_PURE_MAGIC)];
+    apply_enumerated_for(&mut pm_state, &mut pm_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_PURE_MAGIC)
+    });
+    assert_eq!(pm_state.players[1].used_die_ids.len(), 2);
+    assert_eq!(pm_state.players[1].influence_points, 4);
+
+    // 6. Mana Bolt (cast with Blue token + Blue die for bolt effect).
+    let (mut mb_state, mut mb_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    mb_state.players[1].hand = vec![CardId::from(CARD_MANA_BOLT)];
+    mb_state.players[1].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    mb_state.combat = unit_state.combat.clone();
+    apply_enumerated_for(&mut mb_state, &mut mb_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_BOLT)
+    });
+    apply_enumerated_for(&mut mb_state, &mut mb_undo, 1, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(mb_state.players[1].used_die_ids.len(), 2);
+
+    // 7. Crystallize (basic effect crystallizes Blue die).
+    let (mut crys_state, mut crys_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    crys_state.players[1].hand = vec![CardId::from(CARD_CRYSTALLIZE)];
+    apply_enumerated_for(&mut crys_state, &mut crys_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CRYSTALLIZE)
+    });
+    assert_eq!(crys_state.players[1].used_die_ids.len(), 2);
+    assert_eq!(crys_state.players[1].crystals.blue, 1);
+
+    // 8. Universal Power (spends Blue die).
+    let (mut up_state, mut up_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    up_state.players[1].skills.push(SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER));
+    apply_enumerated_for(&mut up_state, &mut up_undo, 1, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_UNIVERSAL_POWER)
+    });
+    assert_eq!(up_state.players[1].used_die_ids.len(), 2);
+
+    // 9. Polarization (converts Blue die to Red token).
+    let (mut pol_state, mut pol_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    pol_state.players[1].skills.push(SkillId::from(SKILL_ARYTHEA_POLARIZATION));
+    apply_enumerated_for(&mut pol_state, &mut pol_undo, 1, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)
+    });
+    assert_eq!(pol_state.players[1].used_die_ids.len(), 2);
+    assert!(pol_state.players[1].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
 
 
 

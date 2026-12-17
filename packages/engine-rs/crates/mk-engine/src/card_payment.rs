@@ -148,7 +148,7 @@ pub(crate) fn payments(
         CardManaCost::ColorAndBlack(color) => (Some(color), true),
     };
     let is_spell = card_type == DeedCardType::Spell;
-    let budget = mana::source_dice_remaining(state, player_idx, is_spell);
+    let budget = mana::source_dice_budget(state, player_idx);
     color.into_iter().flat_map(move |color| {
         sources(
             state,
@@ -165,11 +165,10 @@ pub(crate) fn payments(
                 .into_iter()
                 .flatten()
                 .filter_map(move |black| {
-                    (shared_dice_used(&state.players[player_idx], &colored)
-                        + shared_dice_used(&state.players[player_idx], &black)
-                        <= budget
-                        && !same_die(&colored, &black))
-                    .then(|| CardManaPayment::WithBlack {
+                    let player = &state.players[player_idx];
+                    let after_colored = spend_card_source(player, budget, &colored)?;
+                    spend_card_source(player, after_colored, &black)?;
+                    (!same_die(&colored, &black)).then(|| CardManaPayment::WithBlack {
                         colored: colored.clone(),
                         black,
                     })
@@ -183,7 +182,6 @@ pub(crate) fn spend(
     state: &mut GameState,
     player_idx: usize,
     payment: &CardManaPayment,
-    is_spell: bool,
 ) {
     let strong_spell = matches!(payment, CardManaPayment::WithBlack { .. });
     let black = match payment {
@@ -192,7 +190,7 @@ pub(crate) fn spend(
     };
     for source in std::iter::once(payment.colored_source()).chain(black) {
         if let CardManaSource::Spend(source) = source {
-            consume_specific_mana_source_with(state, player_idx, source, is_spell, |token| {
+            consume_specific_mana_source_with(state, player_idx, source, |token| {
                 !strong_spell || !token.cannot_power_spells
             });
         }
@@ -230,7 +228,7 @@ fn sources(
     color: ManaColor,
     is_spell: bool,
     strong_spell: bool,
-    remaining_dice: usize,
+    budget: mana::SourceDiceBudget,
 ) -> impl Iterator<Item = CardManaSource> + '_ {
     let player = &state.players[player_idx];
     let night = state.time_of_day == TimeOfDay::Night
@@ -277,7 +275,7 @@ fn sources(
             } > 0)
             .map(|_| from_personal_supply(ManaSourceType::Crystal, color)),
     ];
-    let dice = mana::spendable_source_dice(state, player_idx, remaining_dice)
+    let dice = mana::spendable_source_dice(state, player_idx, budget)
         .filter(move |die| {
             is_matching(die.color)
                 && (is_die_available_with_overrides(die, state, player_idx)
@@ -293,11 +291,23 @@ fn sources(
     personal.into_iter().flatten().chain(dice)
 }
 
-fn shared_dice_used(player: &PlayerState, source: &CardManaSource) -> usize {
-    usize::from(matches!(source, CardManaSource::Spend(source)
-        if source.source_type == ManaSourceType::Die
-            && source.die_id.as_deref().is_some_and(|id| !mana::is_stored_mana_steal(player, id))
-    ))
+fn spend_card_source(
+    player: &PlayerState,
+    budget: mana::SourceDiceBudget,
+    source: &CardManaSource,
+) -> Option<mana::SourceDiceBudget> {
+    match source {
+        CardManaSource::Spend(source)
+            if source.source_type == ManaSourceType::Die
+                && source
+                    .die_id
+                    .as_deref()
+                    .is_some_and(|id| !mana::is_stored_mana_steal(player, id)) =>
+        {
+            budget.spend(source.color)
+        }
+        _ => Some(budget),
+    }
 }
 
 fn same_die(first: &CardManaSource, second: &CardManaSource) -> bool {

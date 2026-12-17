@@ -554,11 +554,11 @@ fn flipped_token_expires_interactive_skills() {
         &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         InteractiveSkillPayload::SourceOpening,
     );
-    // Also attach an unsettled Source Opening return owned by first_id (returned by second_id)
-    // and ensure second_id's placements expire without touching first_id's settlement tracking.
+    // Also attach an unsettled Source Opening return for an unrelated player (third_id returning first_id)
+    // and ensure second_id's placements expire without touching unrelated settlement tracking.
     let seeded_return = ReturnedSourceOpening {
         owner_id: first_id.clone(),
-        returning_player_id: second_id.clone(),
+        returning_player_id: state.players[2].id.clone(),
         used_die_count_at_return: 0,
     };
     state
@@ -800,7 +800,7 @@ fn coop_flipped_token_skip_returns_dice_and_expires_turn_modifiers() {
 
     // Player 1's Turn-duration ExtraSourceDie expired; allowance back to 1.
     assert_eq!(
-        crate::mana::source_dice_allowance(&state, 1, false),
+        crate::mana::source_dice_allowance(&state, 1),
         1,
         "skipped player's Turn ExtraSourceDie modifier must expire"
     );
@@ -813,7 +813,7 @@ fn coop_flipped_token_skip_returns_dice_and_expires_turn_modifiers() {
         .find(|d| d.id.as_str() == DIE_P2_USED)
         .unwrap();
     assert_eq!(p2_die.taken_by_player_id.as_ref(), Some(&p2_id));
-    assert_eq!(crate::mana::source_dice_allowance(&state, 2, false), 2);
+    assert_eq!(crate::mana::source_dice_allowance(&state, 2), 2);
 }
 
 #[test]
@@ -877,7 +877,7 @@ fn coop_flipped_token_skip_returns_spent_mana_steal_and_expires_source_blocked()
         created_by_player_id: p1_id,
     });
 
-    assert_eq!(crate::mana::source_dice_remaining(&state, 1, false), 0);
+    assert_eq!(crate::mana::source_dice_remaining(&state, 1), 0);
 
     // End Player 0's turn -> advance_turn skips Player 1 and wraps back to Player 0.
     state.players[0]
@@ -905,7 +905,7 @@ fn coop_flipped_token_skip_returns_spent_mana_steal_and_expires_source_blocked()
         !crate::modifiers::is_rule_active(&state, 1, RuleOverride::SourceBlocked),
         "Turn-scoped SourceBlocked must expire when player is skipped"
     );
-    assert_eq!(crate::mana::source_dice_remaining(&state, 1, false), 1);
+    assert_eq!(crate::mana::source_dice_remaining(&state, 1), 1);
     assert_eq!(
         state.players[1].meditation_hand_limit_bonus, 2,
         "skipped turn without draw must preserve meditation_hand_limit_bonus"

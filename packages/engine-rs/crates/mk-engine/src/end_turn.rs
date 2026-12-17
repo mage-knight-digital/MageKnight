@@ -243,7 +243,7 @@ fn apply_banner_protection_choice(state: &mut GameState, player_idx: usize) -> b
 /// another player's pending Source Opening settlement.
 pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: usize) -> bool {
     let player_id = state.players[player_idx].id.clone();
-    let base_allowance = crate::mana::source_dice_allowance(state, player_idx, false) as u32;
+    let base_allowance = crate::mana::normal_source_dice_allowance(state, player_idx) as u32;
 
     while let Some(idx) = state
         .pending_source_opening_returns
@@ -260,20 +260,24 @@ pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: us
             .saturating_sub(required_baseline);
 
         if extra_dice_used > 0 {
-            if let Some(extra_die_id) = state.players[player_idx].used_die_ids.last().cloned() {
-                if let Some(die) = state.source.dice.iter().find(|d| d.id == extra_die_id) {
-                    let die_color = die.color;
-                    if let Some(basic) = crate::card_play::to_basic_mana_color(die_color) {
-                        if let Some(owner_idx) =
-                            state.players.iter().position(|p| p.id == returned.owner_id)
-                        {
-                            crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
-                        }
-                    }
-                    state.players[player_idx].pending.active =
-                        Some(ActivePending::SourceOpeningReroll { die_id: extra_die_id });
-                    return true;
+            if let Some((extra_die_id, basic)) = state.players[player_idx]
+                .used_die_ids
+                .iter()
+                .rev()
+                .find_map(|die_id| {
+                    let die = state.source.dice.iter().find(|d| d.id == *die_id)?;
+                    let basic = crate::card_play::to_basic_mana_color(die.color)?;
+                    Some((die_id.clone(), basic))
+                })
+            {
+                if let Some(owner_idx) =
+                    state.players.iter().position(|p| p.id == returned.owner_id)
+                {
+                    crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
                 }
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::SourceOpeningReroll { die_id: extra_die_id });
+                return true;
             }
         }
     }
@@ -788,6 +792,9 @@ pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
 fn cleanup_turn_without_draw(state: &mut GameState, player_idx: usize) {
     return_player_dice(state, player_idx);
     let player_id = state.players[player_idx].id.clone();
+    state
+        .pending_source_opening_returns
+        .retain(|r| r.returning_player_id != player_id);
     crate::modifiers::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
