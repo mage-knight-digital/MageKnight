@@ -262,6 +262,9 @@ pub struct MagicTalentSpellEntry {
 pub enum ChoiceResolution {
     /// Standard: just enqueue the chosen effect.
     Standard,
+    /// Borrowed skill choice (via Circlet of Proficiency): behaves like Standard
+    /// without triggering flip side-effects on an owned copy of the skill.
+    BorrowedSkill,
     /// Crystallize: consume a matching mana token before gaining the crystal.
     CrystallizeConsume,
     /// Discard a card before enqueueing the then_effect.

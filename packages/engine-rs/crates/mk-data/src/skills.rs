@@ -1426,7 +1426,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         .and_then(|effect| effect.describe())?;
 
     // Engine-level skill nuances not encoded in `CardEffect`.
-    if id == SKILL_KRANG_BATTLE_FRENZY {
+    if matches!(id, SKILL_KRANG_BATTLE_FRENZY | SKILL_KRANG_ARCANE_DISGUISE) {
         desc.push_str(" (flips face-down)");
     } else if id == SKILL_NOROWAS_LEADERSHIP {
         desc.push_str(" (one unit activation this turn)");
@@ -1889,7 +1889,7 @@ mod tests {
             (SKILL_KRANG_BATTLE_FRENZY, "Attack 2 OR Attack 4 (flips face-down)"),
             (SKILL_KRANG_SHAMANIC_RITUAL, "Red Mana 1 OR Blue Mana 1 OR Green Mana 1 OR White Mana 1 OR Gold Mana 1 OR Black Mana 1"),
             (SKILL_KRANG_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)"),
-            (SKILL_KRANG_ARCANE_DISGUISE, "Influence 2 OR Ignore reputation"),
+            (SKILL_KRANG_ARCANE_DISGUISE, "Influence 2 OR Ignore reputation (flips face-down)"),
             (SKILL_KRANG_PUPPET_MASTER, "Use a defeated enemy as Attack or Block"),
             (SKILL_KRANG_MASTER_OF_CHAOS, "Rotate chaos shield clockwise for a color-based effect"),
             (SKILL_KRANG_CURSE, "Enemy Attack -1 (min 0), or Armor -1 (min 1, not Arcane Immune)"),

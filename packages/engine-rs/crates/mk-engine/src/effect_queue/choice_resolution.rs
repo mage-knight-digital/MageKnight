@@ -73,7 +73,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
 
     // Apply resolution-specific side-effects before enqueueing the chosen effect
     match &resolution {
-        ChoiceResolution::Standard => {}
+        ChoiceResolution::Standard | ChoiceResolution::BorrowedSkill => {}
         ChoiceResolution::CrystallizeConsume => {
             if let CardEffect::GainCrystal { color: Some(color) } = &chosen_effect {
                 if !super::multi_step::consume_crystallize_source(state, player_idx, *color) {
