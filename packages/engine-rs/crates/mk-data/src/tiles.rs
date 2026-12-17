@@ -813,6 +813,18 @@ mod tests {
         assert!(decks.iter().any(|d| d.contains(&TileId::CoreVolkare)));
         assert!(decks.iter().any(|d| !d.contains(&TileId::CoreVolkare)));
         assert!(decks.iter().all(|d| d.len() == 2 && d[0] != d[1]));
+        config.city_tile_count = 5;
+        let deck = create_tile_deck(&config, &mut mk_types::rng::RngState::new(42));
+        assert_eq!(deck.core.len(), 5);
+        assert_eq!(deck.core.iter().filter(|&&t| t == TileId::CoreVolkare).count(), 1);
+        config.city_tile_count = 3;
+        config.fixed_city_tiles = vec![TileId::Core8RedCity];
+        for mode in [CityReplacementGuaranteed, CityReplacementFinalChallenge] {
+            config.volkare_camp_tile = mode;
+            let deck = create_tile_deck(&config, &mut mk_types::rng::RngState::new(42));
+            assert_eq!(deck.core.len(), 3);
+            assert_eq!(deck.core.iter().filter(|&&t| is_city_tile(t)).count(), 2);
+        }
     }
 
     #[test]
