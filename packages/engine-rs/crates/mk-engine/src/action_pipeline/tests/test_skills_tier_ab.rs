@@ -3817,5 +3817,67 @@ fn issue_1479_healing_skills_remain_blocked_in_combat() {
     }
 }
 
+#[test]
+fn issue_1479_custom_handler_skills_execute_in_combat() {
+    let phases = [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack];
+
+    for phase in phases {
+        // Invocation: discards March to gain White or Green mana
+        let (mut state, mut undo) =
+            setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_INVOCATION);
+        assert!(state.players[0].pending.has_active());
+        resolve_choice(&mut state, &mut undo, 0);
+        assert!(state.players[0].hand.is_empty());
+        assert_eq!(state.players[0].pure_mana.len(), 1);
+
+        // Polarization: converts Red mana token to Blue mana token
+        let (mut state, mut undo) =
+            setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        state.source.dice.clear();
+        state.players[0].pure_mana = vec![ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+        activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POLARIZATION);
+        assert!(
+            state
+                .players[0]
+                .pure_mana
+                .iter()
+                .any(|t| t.color == ManaColor::Blue),
+            "Polarization should convert Red to Blue in {phase:?}"
+        );
+
+        // I Don't Give a Damn: pushes SidewaysValue modifiers
+        let (mut state, mut undo) = setup_combat_with_skill(
+            Hero::Tovak,
+            SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
+            &[ENEMY_PROWLERS],
+        );
+        state.combat.as_mut().unwrap().phase = phase;
+        activate_skill(&mut state, &mut undo, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::SidewaysValue { new_value: 2, .. }
+        )));
+
+        // Who Needs Magic: pushes SidewaysValue modifiers
+        let (mut state, mut undo) =
+            setup_combat_with_skill(Hero::Tovak, SKILL_TOVAK_WHO_NEEDS_MAGIC, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        activate_skill(&mut state, &mut undo, SKILL_TOVAK_WHO_NEEDS_MAGIC);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::SidewaysValue { new_value: 2, .. }
+        )));
+    }
+}
+
+
 
 
