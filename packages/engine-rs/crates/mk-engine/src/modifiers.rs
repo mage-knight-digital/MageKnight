@@ -276,19 +276,20 @@ pub(crate) fn consume_leadership_bonus(
     kind: LeadershipBonusType,
 ) -> i32 {
     let player_id = &state.players[player_idx].id;
-    let idx = state.active_modifiers.iter().position(|m| {
-        modifier_applies_to_player(m, player_id)
-            && matches!(
-                &m.effect,
-                ModifierEffect::LeadershipBonus { bonus_type, .. } if *bonus_type == kind
-            )
-    });
-    match idx {
-        Some(idx) => {
-            let bonus = match &state.active_modifiers[idx].effect {
-                ModifierEffect::LeadershipBonus { amount, .. } => *amount,
-                _ => 0,
-            };
+    let found = state
+        .active_modifiers
+        .iter()
+        .enumerate()
+        .find_map(|(idx, m)| match &m.effect {
+            ModifierEffect::LeadershipBonus { bonus_type, amount }
+                if *bonus_type == kind && modifier_applies_to_player(m, player_id) =>
+            {
+                Some((idx, *amount))
+            }
+            _ => None,
+        });
+    match found {
+        Some((idx, bonus)) => {
             state.active_modifiers.remove(idx);
             bonus
         }
