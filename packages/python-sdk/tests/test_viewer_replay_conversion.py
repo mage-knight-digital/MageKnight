@@ -6,6 +6,7 @@ import json
 import stat
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -105,6 +106,19 @@ def _poll_status_until_done(client, name: str, timeout: float = 5.0) -> dict:
         assert resp.status_code == 200
         last_data = resp.get_json()
         if last_data.get("status") not in ("building", "none"):
+            return last_data
+        time.sleep(0.02)
+    return last_data
+
+
+def _poll_states_until_ready(client, name: str, timeout: float = 5.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last_data: dict = {}
+    while time.monotonic() < deadline:
+        resp = client.get(f"/api/artifacts/{name}/status")
+        assert resp.status_code == 200
+        last_data = resp.get_json()
+        if last_data.get("hasStates"):
             return last_data
         time.sleep(0.02)
     return last_data
@@ -447,19 +461,155 @@ class TestViewerReplayConversion(unittest.TestCase):
             self.assertEqual(rebuild.status_code, 200)
             self.assertEqual(rebuild.get_json()["hasStates"], False)
 
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline:
-                st = client2.get("/api/artifacts/prefix.json/status").get_json()
-                if st.get("hasStates"):
-                    break
-                time.sleep(0.02)
-            self.assertTrue(
-                client2.get("/api/artifacts/prefix.json/status").get_json()["hasStates"]
-            )
+            status = _poll_states_until_ready(client2, "prefix.json")
+            self.assertTrue(status.get("hasStates"))
             state_resp = client2.get("/api/artifacts/prefix.json/state?step=0")
             self.assertEqual(state_resp.status_code, 200)
             updates = state_resp.get_json()["updates"]
             self.assertEqual(updates[0]["payload"]["state"]["gameEnded"], False)
+
+    def test_status_and_state_stay_consistent_while_states_rebuild_is_in_flight(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "prefix.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0]}),
+                encoding="utf-8",
+            )
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-prefix",
+                exit_code=0,
+                artifact=_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1),
+            )
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app1 = create_app(root)
+                client1 = app1.test_client()
+                self.assertEqual(
+                    client1.post("/api/artifacts/prefix.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client1, "prefix.json"),
+                    {"status": "ready", "total": 1, "hasStates": True},
+                )
+
+            write_started = threading.Event()
+            allow_finish = threading.Event()
+            real_dumps = json.dumps
+            main_thread = threading.current_thread()
+
+            def gated_dumps(*args, **kwargs):
+                if threading.current_thread() is not main_thread:
+                    write_started.set()
+                    allow_finish.wait(timeout=5.0)
+                return real_dumps(*args, **kwargs)
+
+            app2 = create_app(root)
+            client2 = app2.test_client()
+            app3 = create_app(root)
+            client3 = app3.test_client()
+
+            try:
+                with mock.patch(
+                    "mage_knight_sdk.viewer.states_index.json.dumps",
+                    side_effect=gated_dumps,
+                ):
+                    rebuild = client2.post(
+                        "/api/artifacts/prefix.json/prepare?rebuild_states=true"
+                    )
+                    self.assertEqual(rebuild.status_code, 200)
+                    self.assertEqual(rebuild.get_json()["hasStates"], False)
+                    self.assertTrue(write_started.wait(timeout=5.0))
+
+                    self.assertFalse(
+                        client2.get("/api/artifacts/prefix.json/status").get_json()["hasStates"]
+                    )
+                    self.assertFalse(
+                        client3.get("/api/artifacts/prefix.json/status").get_json()["hasStates"]
+                    )
+                    listed = client3.get("/api/artifacts").get_json()["artifacts"]
+                    self.assertFalse(listed[0]["hasStates"])
+                    self.assertEqual(
+                        client2.get("/api/artifacts/prefix.json/state?step=0").status_code,
+                        400,
+                    )
+
+                    second_prep = client2.post("/api/artifacts/prefix.json/prepare")
+                    self.assertEqual(second_prep.status_code, 200)
+                    self.assertFalse(second_prep.get_json()["hasStates"])
+
+                    allow_finish.set()
+                    status = _poll_states_until_ready(client2, "prefix.json")
+                    self.assertTrue(status.get("hasStates"))
+            finally:
+                allow_finish.set()
+                _poll_states_until_ready(client2, "prefix.json", timeout=1.0)
+
+            state_resp = client2.get("/api/artifacts/prefix.json/state?step=0")
+            self.assertEqual(state_resp.status_code, 200)
+            updates = state_resp.get_json()["updates"]
+            self.assertEqual(updates[0]["payload"]["state"]["gameEnded"], False)
+
+    def test_orphan_states_file_without_index_triggers_rebuild_instead_of_404(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "orphan.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0]}),
+                encoding="utf-8",
+            )
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-orphan",
+                exit_code=0,
+                artifact=_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1),
+            )
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app1 = create_app(root)
+                client1 = app1.test_client()
+                self.assertEqual(
+                    client1.post("/api/artifacts/orphan.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status_until_done(client1, "orphan.json"),
+                    {"status": "ready", "total": 1, "hasStates": True},
+                )
+
+            # Remove the states index file to simulate observing states.ndjson before .idx exists.
+            (root / "orphan.json.states.ndjson.idx").unlink()
+
+            app2 = create_app(root)
+            client2 = app2.test_client()
+            self.assertFalse(
+                client2.get("/api/artifacts/orphan.json/status").get_json()["hasStates"]
+            )
+            listed = client2.get("/api/artifacts").get_json()["artifacts"]
+            self.assertFalse(listed[0]["hasStates"])
+            self.assertEqual(
+                client2.get("/api/artifacts/orphan.json/state?step=0").status_code,
+                400,
+            )
+
+            prep = client2.post("/api/artifacts/orphan.json/prepare")
+            self.assertEqual(prep.status_code, 200)
+            self.assertEqual(prep.get_json(), {"total": 1, "status": "ready", "hasStates": False})
+
+            status = _poll_states_until_ready(client2, "orphan.json")
+            self.assertTrue(status.get("hasStates"))
+            state_resp = client2.get("/api/artifacts/orphan.json/state?step=0")
+            self.assertEqual(state_resp.status_code, 200)
+            self.assertEqual(
+                state_resp.get_json()["updates"][0]["payload"]["state"]["gameEnded"],
+                False,
+            )
 
     def test_preexisting_derived_files_from_failed_cache_are_not_reported_ready(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -5,6 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .ndjson_index import (
+    cleanup_temp_paths,
+    create_temp_sibling,
+    publish_data_and_index,
+)
+
 INDEX_STEP = 5_000  # record byte offset every N lines
 
 
@@ -37,8 +43,13 @@ def build_states_ndjson(
             })
 
     if not messages:
-        with open(states_index_path, "w", encoding="utf-8") as f:
-            f.write("total\t0\nplayer_count\t0\n")
+        tmp_index = create_temp_sibling(states_index_path)
+        try:
+            with open(tmp_index, "w", encoding="utf-8") as f:
+                f.write("total\t0\nplayer_count\t0\n")
+            publish_data_and_index(None, states_path, tmp_index, states_index_path)
+        finally:
+            cleanup_temp_paths(tmp_index)
         return 0
 
     # Infer player_count from distinct player_ids (one state_update per player per step).
@@ -47,18 +58,26 @@ def build_states_ndjson(
 
     count = 0
     index_entries: list[tuple[int, int]] = []
-    with open(states_path, "w", encoding="utf-8") as f_out:
-        for msg in messages:
-            if count % INDEX_STEP == 0:
-                index_entries.append((count, f_out.tell()))
-            f_out.write(json.dumps(msg, sort_keys=True) + "\n")
-            count += 1
+    tmp_states = create_temp_sibling(states_path)
+    tmp_index: Path | None = None
+    try:
+        with open(tmp_states, "w", encoding="utf-8") as f_out:
+            for msg in messages:
+                if count % INDEX_STEP == 0:
+                    index_entries.append((count, f_out.tell()))
+                f_out.write(json.dumps(msg, sort_keys=True) + "\n")
+                count += 1
 
-    with open(states_index_path, "w", encoding="utf-8") as f:
-        for line_no, offset in index_entries:
-            f.write(f"{line_no}\t{offset}\n")
-        f.write(f"total\t{count}\n")
-        f.write(f"player_count\t{player_count}\n")
+        tmp_index = create_temp_sibling(states_index_path)
+        with open(tmp_index, "w", encoding="utf-8") as f:
+            for line_no, offset in index_entries:
+                f.write(f"{line_no}\t{offset}\n")
+            f.write(f"total\t{count}\n")
+            f.write(f"player_count\t{player_count}\n")
+
+        publish_data_and_index(tmp_states, states_path, tmp_index, states_index_path)
+    finally:
+        cleanup_temp_paths(tmp_states, tmp_index)
 
     return count
 
