@@ -7,8 +7,16 @@ use mk_data::skills::{
     SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE,
     SKILL_KRANG_PUPPET_MASTER, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
 };
-use mk_types::pending::{ChoiceResolution, PendingChoice};
+use mk_types::ids::SkillId;
+use mk_types::pending::{ChoiceResolution, EnemyAttackIndexTarget, PendingChoice};
 use mk_types::state::GameState;
+
+fn choice_skill_id(choice: &PendingChoice, fallback: &str) -> SkillId {
+    choice
+        .skill_id
+        .clone()
+        .unwrap_or_else(|| SkillId::from(fallback))
+}
 
 pub(crate) fn resolve(
     state: &mut GameState,
@@ -93,39 +101,46 @@ pub(crate) fn resolve(
         }
         ChoiceResolution::CurseMode {
             ref enemy_instance_id,
-            has_arcane_immunity: _,
-            has_multi_attack,
+            ..
         } => {
-            let skill_id = choice
-                .skill_id
-                .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_CURSE));
+            let skill_id = choice_skill_id(choice, SKILL_KRANG_CURSE);
             let eid = enemy_instance_id.clone();
             super::skills_complex::execute_curse_mode(
                 state,
                 player_idx,
                 &skill_id,
                 &eid,
-                *has_multi_attack,
                 choice_index,
             );
         }
-        ChoiceResolution::CurseAttackIndex {
+        ChoiceResolution::EnemyAttackIndex {
             ref enemy_instance_id,
-            ..
+            target,
         } => {
-            let skill_id = choice
-                .skill_id
-                .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_CURSE));
             let eid = enemy_instance_id.clone();
-            super::skills_complex::execute_curse_attack_index(
-                state,
-                player_idx,
-                &skill_id,
-                &eid,
-                choice_index,
-            );
+            match target {
+                EnemyAttackIndexTarget::Curse => {
+                    let skill_id = choice_skill_id(choice, SKILL_KRANG_CURSE);
+                    super::skills_complex::execute_curse_attack_index(
+                        state,
+                        player_idx,
+                        &skill_id,
+                        &eid,
+                        choice_index,
+                    );
+                }
+                EnemyAttackIndexTarget::NaturesVengeance { is_return } => {
+                    let skill_id = choice_skill_id(choice, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+                    super::skills_interactive::execute_natures_vengeance_attack_index(
+                        state,
+                        player_idx,
+                        &skill_id,
+                        &eid,
+                        choice_index,
+                        *is_return,
+                    );
+                }
+            }
         }
         ChoiceResolution::ForkedLightningTarget {
             remaining,
@@ -256,10 +271,7 @@ pub(crate) fn resolve(
             ref eligible_enemy_ids,
             is_return,
         } => {
-            let skill_id = choice
-                .skill_id
-                .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE));
+            let skill_id = choice_skill_id(choice, SKILL_BRAEVALAR_NATURES_VENGEANCE);
             let eids = eligible_enemy_ids.clone();
             let is_ret = *is_return;
             super::skills_interactive::execute_natures_vengeance_target(
@@ -267,25 +279,6 @@ pub(crate) fn resolve(
                 player_idx,
                 &skill_id,
                 &eids,
-                choice_index,
-                is_ret,
-            );
-        }
-        ChoiceResolution::NaturesVengeanceAttackIndex {
-            ref enemy_instance_id,
-            is_return,
-        } => {
-            let skill_id = choice
-                .skill_id
-                .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE));
-            let eid = enemy_instance_id.clone();
-            let is_ret = *is_return;
-            super::skills_interactive::execute_natures_vengeance_attack_index(
-                state,
-                player_idx,
-                &skill_id,
-                &eid,
                 choice_index,
                 is_ret,
             );

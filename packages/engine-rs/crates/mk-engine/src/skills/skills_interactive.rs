@@ -339,35 +339,41 @@ fn resolve_natures_vengeance_on_enemy(
     enemy_instance_id: &str,
     is_return: bool,
 ) {
-    let num_attacks = state
-        .combat
-        .as_deref()
-        .and_then(|c| c.enemies.iter().find(|e| e.instance_id.as_str() == enemy_instance_id))
-        .and_then(combat_resolution::enemy_definition)
-        .map(mk_data::enemies::attack_count)
-        .unwrap_or(1);
-
-    if num_attacks > 1 {
-        super::set_skill_placeholder_choice(
-            state,
-            player_idx,
-            skill_id,
-            num_attacks,
-            mk_types::pending::ChoiceResolution::NaturesVengeanceAttackIndex {
-                enemy_instance_id: enemy_instance_id.to_string(),
-                is_return,
-            },
-        );
-    } else {
-        apply_natures_vengeance_effects(state, player_idx, enemy_instance_id, None);
-        if !is_return {
-            place_skill_in_center(
+    super::resolve_enemy_attack_index_or_apply(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        mk_types::pending::EnemyAttackIndexTarget::NaturesVengeance { is_return },
+        |state| {
+            apply_natures_vengeance_and_maybe_place(
                 state,
                 player_idx,
                 skill_id,
-                InteractiveSkillPayload::NaturesVengeance,
+                enemy_instance_id,
+                None,
+                is_return,
             );
-        }
+        },
+    );
+}
+
+fn apply_natures_vengeance_and_maybe_place(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    attack_index: Option<usize>,
+    is_return: bool,
+) {
+    apply_natures_vengeance_effects(state, player_idx, enemy_instance_id, attack_index);
+    if !is_return {
+        place_skill_in_center(
+            state,
+            player_idx,
+            skill_id,
+            InteractiveSkillPayload::NaturesVengeance,
+        );
     }
 }
 
@@ -435,15 +441,14 @@ pub(crate) fn execute_natures_vengeance_attack_index(
     choice_index: usize,
     is_return: bool,
 ) {
-    apply_natures_vengeance_effects(state, player_idx, enemy_instance_id, Some(choice_index));
-    if !is_return {
-        place_skill_in_center(
-            state,
-            player_idx,
-            skill_id,
-            InteractiveSkillPayload::NaturesVengeance,
-        );
-    }
+    apply_natures_vengeance_and_maybe_place(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        Some(choice_index),
+        is_return,
+    );
 }
 
 

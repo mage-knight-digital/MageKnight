@@ -1140,13 +1140,7 @@ fn enrich_choice_resolution_semantics(
                     scale(mk_data::skills::CURSE_ARMOR_REDUCTION as f32, 20.0);
             }
         }
-        Sem::CurseAttackIndex {
-            enemy_id,
-            damage,
-            element,
-            ..
-        }
-        | Sem::NaturesVengeanceAttackIndex {
+        Sem::EnemyAttackIndex {
             enemy_id,
             damage,
             element,
