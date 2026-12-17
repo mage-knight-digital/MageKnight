@@ -1286,6 +1286,7 @@ pub fn describe_choice_resolution_semantics(
             },
         }),
         ChoiceResolution::Standard
+        | ChoiceResolution::BorrowedSkill
         | ChoiceResolution::CrystallizeConsume
         | ChoiceResolution::ManaDrawTakeDie { .. }
         | ChoiceResolution::ManaOverloadColorSelect

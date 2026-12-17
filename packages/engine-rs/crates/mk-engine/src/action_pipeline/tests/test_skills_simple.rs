@@ -1,7 +1,7 @@
 use super::*;
 use mk_data::cards::{
     CARD_AGILITY, CARD_BANNER_OF_COMMAND, CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL, CARD_MARCH,
-    CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_SWIFTNESS, CARD_WOUND,
+    CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_SWIFTNESS, CARD_THREATEN, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS};
 use mk_data::skills::{
@@ -1549,6 +1549,14 @@ fn arcane_disguise_choice_influence_2() {
     let before = state.players[0].influence_points;
     resolve_choice(&mut state, &mut undo, 0); // Influence 2
     assert_eq!(state.players[0].influence_points, before + 2);
+    assert!(
+        !state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE),
+        "Option 0 (Influence 2) must not flip Arcane Disguise"
+    );
 }
 
 #[test]
@@ -1568,6 +1576,417 @@ fn arcane_disguise_turn_cooldown() {
     activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE));
+}
+
+fn setup_krang_at_site(
+    site_type: SiteType,
+    is_conquered: bool,
+    city_color: Option<BasicManaColor>,
+) -> (GameState, UndoStack) {
+    let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    let coord = mk_types::hex::HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        mk_types::state::HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(mk_types::state::Site {
+                site_type,
+                owner: None,
+                is_conquered,
+                is_burned: false,
+                city_color,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(coord);
+    (state, undo)
+}
+
+#[test]
+fn arcane_disguise_x_space_bypass_for_interaction_and_commerce() {
+    // At X-space (rep == -7) at a Village: BeginInteraction is blocked before Arcane Disguise.
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::Village, false, None);
+    state.players[0].reputation = -7;
+    state.players[0].level = 3; // 2 command slots so wounded unit + recruited Peasants both fit
+    state.players[0].influence_points = 4;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.players[0].units.push(PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+
+    let before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !before.actions.contains(&LegalAction::BeginInteraction),
+        "BeginInteraction must be blocked at X-space (-7) before Arcane Disguise"
+    );
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation
+
+    let after_skill = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        after_skill.actions.contains(&LegalAction::BeginInteraction),
+        "BeginInteraction must be allowed at -7 once IgnoreReputation is active"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    let interacting = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        interacting.actions.contains(&LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        }),
+        "HealUnitAtSite must be available at neutral cost (3) after IgnoreReputation"
+    );
+    let recruit_peasants = LegalAction::RecruitUnit {
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+    };
+    assert!(
+        interacting.actions.contains(&recruit_peasants),
+        "RecruitUnit must be available at neutral cost (4) after IgnoreReputation"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_peasants, epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.players[0].units.len(), 2);
+
+    // Also verify BuySpell at conquered MageTower at -7 succeeds at neutral cost 7.
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::MageTower, true, None);
+    state.players[0].reputation = -7;
+    state.players[0].influence_points = 7;
+    state.players[0].crystals.red = 1;
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    let buy_spell = LegalAction::BuySpell {
+        card_id: CardId::from(CARD_FIREBALL),
+        offer_index: 0,
+        mana_color: BasicManaColor::Red,
+    };
+    let tower_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(tower_actions.actions.contains(&buy_spell));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &buy_spell, epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+
+    // BurnMonastery stays unaffected by X-space (-7) even before Arcane Disguise.
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::Monastery, false, None);
+    state.players[0].reputation = -7;
+    let monastery_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        monastery_before.actions.contains(&LegalAction::BurnMonastery),
+        "BurnMonastery must remain available at -7 before Arcane Disguise"
+    );
+    assert!(
+        !monastery_before.actions.contains(&LegalAction::BeginInteraction),
+        "Monastery BeginInteraction must still be blocked at -7 before Arcane Disguise"
+    );
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+    let monastery_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(monastery_after.actions.contains(&LegalAction::BurnMonastery));
+    assert!(monastery_after.actions.contains(&LegalAction::BeginInteraction));
+}
+
+#[test]
+fn arcane_disguise_plus_5_suppresses_bonus_and_thugs_penalty() {
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::Village, false, None);
+    state.players[0].reputation = 5; // +2 normal bonus, -2 reversed penalty for Thugs, -4 doubled for Heroes
+    state.players[0].influence_points = 5;
+    state.offers.units = vec![
+        mk_types::ids::UnitId::from(mk_data::units::UNIT_THUGS),
+        mk_types::ids::UnitId::from(mk_data::units::UNIT_HERO_BLUE),
+    ];
+
+    // Without IgnoreReputation: 5 influence - 2 Thugs reversed penalty = 3 < 5 -> cannot recruit Thugs,
+    // whereas Hero Blue (base 9, -2 rep cost mod = 7, with 5+2=7 effective influence) IS recruitable.
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == mk_data::units::UNIT_THUGS
+        )),
+        "Thugs should be unaffordable at rep +5 with 5 base influence"
+    );
+    assert!(
+        before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == mk_data::units::UNIT_HERO_BLUE
+        )),
+        "Hero Blue should be affordable at rep +5 with 5 base influence (5+2 vs 9-2)"
+    );
+
+    // Activate Arcane Disguise option 2 (IgnoreReputation) before spending influence.
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+
+    let after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let recruit_thugs = LegalAction::RecruitUnit {
+        unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_THUGS),
+        offer_index: 0,
+        influence_cost: 5,
+    };
+    assert!(
+        after.actions.contains(&recruit_thugs),
+        "Thugs must cost neutral 5 and be recruitable once IgnoreReputation suppresses +5/-5"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_thugs, epoch).unwrap();
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "+2 reputation bonus must NOT be added when IgnoreReputation is active"
+    );
+
+    // Also verify Hero unit does NOT receive doubled reputation discount when IgnoreReputation is active.
+    // (Tested in a fresh interaction so Hero/Thug exclusion from recruiting Thugs doesn't apply.)
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::Village, false, None);
+    state.players[0].reputation = 5;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![mk_types::ids::UnitId::from(mk_data::units::UNIT_HERO_BLUE)];
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+
+    state.players[0].influence_points = 7; // Without IgnoreReputation, +2 blanket + -2 hero = 9 cost with 7+2=9!
+    let hero_check = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !hero_check
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == mk_data::units::UNIT_HERO_BLUE)),
+        "Hero Blue (cost 9) must stay unaffordable at 7 influence when IgnoreReputation suppresses +5 bonus"
+    );
+    state.players[0].influence_points = 9;
+    let hero_check_9 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        hero_check_9.actions.contains(&LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_HERO_BLUE),
+            offer_index: 0,
+            influence_cost: 9,
+        }),
+        "Hero Blue must cost neutral 9 when IgnoreReputation is active"
+    );
+}
+
+#[test]
+fn arcane_disguise_option_2_flips_owned_and_circlet_does_not_flip_owned() {
+    // 1) Owned Arcane Disguise option 2 (choice_index: 1) flips the token face-down
+    //    and blocks re-use until round end.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE),
+        "Option 2 (IgnoreReputation) must flip owned Arcane Disguise face-down"
+    );
+
+    // Even on a subsequent turn in the same round (used_this_turn cleared), flipped token blocks re-use.
+    state.players[0].skill_cooldowns.used_this_turn.clear();
+    let same_round_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !same_round_actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_ARCANE_DISGUISE
+        )),
+        "Flipped Arcane Disguise must remain unusable until round end"
+    );
+
+    // End of round unflips Arcane Disguise and makes it usable again.
+    crate::end_turn::end_round(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    assert!(
+        state.players[0].skill_flip_state.flipped_skills.is_empty(),
+        "end_round must unflip Arcane Disguise"
+    );
+    let next_round_actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        next_round_actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_ARCANE_DISGUISE
+        )),
+        "Unflipped Arcane Disguise must be usable again after end_round"
+    );
+
+    // 2) Borrowing Arcane Disguise via Circlet while ALSO owning it (face-up) must NOT flip owned token.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_ARCANE_DISGUISE)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation via Circlet
+
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::IgnoreReputation
+    ));
+    assert!(
+        !state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE),
+        "Circlet-borrowed Arcane Disguise must NOT flip the player's owned token"
+    );
+    let post_circlet_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        post_circlet_actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_ARCANE_DISGUISE
+        )),
+        "Owned Arcane Disguise must remain usable after borrowing via Circlet"
+    );
+}
+
+#[test]
+fn arcane_disguise_preserves_city_shield_bonus_and_reputation_mutations() {
+    // 1) City shield_bonus still applies when IgnoreReputation suppresses rep +5 (+2).
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::City, true, Some(BasicManaColor::Blue));
+    let coord = state.players[0].position.unwrap();
+    let pid = state.players[0].id.clone();
+    state
+        .map
+        .hexes
+        .get_mut(&coord.key())
+        .unwrap()
+        .shield_tokens = vec![pid.clone(), pid];
+    state.players[0].reputation = 5; // +2 rep would apply without IgnoreReputation
+    state.players[0].influence_points = 5; // +2 city shields -> 7 total, enough for BuySpell (7)
+    state.players[0].crystals.red = 1;
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    let buy_spell = LegalAction::BuySpell {
+        card_id: CardId::from(CARD_FIREBALL),
+        offer_index: 0,
+        mana_color: BasicManaColor::Red,
+    };
+    let city_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        city_actions.actions.contains(&buy_spell),
+        "City shield bonus (+2) must still apply alongside IgnoreReputation"
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &buy_spell, epoch).unwrap();
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "Only +2 shield bonus (not +2 rep bonus) should be added before paying 7"
+    );
+
+    // 2) PlunderSite still mutates player.reputation (-1) even with IgnoreReputation active.
+    state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlunderSite, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 4, "PlunderSite must still reduce reputation by 1");
+
+    // 3) Threaten powered still mutates player.reputation (-1) even with IgnoreReputation active.
+    state.players[0].hand = vec![CardId::from(CARD_THREATEN)];
+    state.players[0].crystals.red = 1;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_THREATEN),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].reputation, 3, "Threaten powered must still reduce reputation by 1");
+}
+
+#[test]
+fn arcane_disguise_option_2_undo_restores_modifier_and_flip_state() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::IgnoreReputation
+    ));
+    assert!(state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .iter()
+        .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+
+    assert!(
+        !crate::modifiers::is_rule_active(
+            &state,
+            0,
+            mk_types::modifier::RuleOverride::IgnoreReputation
+        ),
+        "Undo must remove IgnoreReputation modifier"
+    );
+    assert!(
+        state.players[0].skill_flip_state.flipped_skills.is_empty(),
+        "Undo must restore flipped_skills"
+    );
+    assert!(
+        state.players[0].pending.active.is_some(),
+        "Undo must restore pending choice"
+    );
 }
 
 // ---- Shamanic Ritual (Krang) ----
