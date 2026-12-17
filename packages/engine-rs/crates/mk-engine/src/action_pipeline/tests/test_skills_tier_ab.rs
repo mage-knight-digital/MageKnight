@@ -8,20 +8,26 @@ use mk_data::cards::{
 use mk_data::enemies::{
     ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS,
     ENEMY_FIRE_GOLEMS, ENEMY_GIBBERING_GHOULS, ENEMY_ICE_DRAGON, ENEMY_ICE_GOLEMS, ENEMY_MEDUSA,
-    ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_TRACKER, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS,
-    ENEMY_SHADOW, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS,
+    ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_TRACKER, ENEMY_ORC_WAR_BEASTS,
+    ENEMY_PROWLERS, ENEMY_SHADOW, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
-    SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_INVOCATION, SKILL_ARYTHEA_POLARIZATION,
-    SKILL_ARYTHEA_POWER_OF_PAIN, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
+    SKILL_ARYTHEA_DARK_FIRE_MAGIC, SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_INVOCATION,
+    SKILL_ARYTHEA_MOTIVATION, SKILL_ARYTHEA_POLARIZATION, SKILL_ARYTHEA_POWER_OF_PAIN,
+    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
     SKILL_BRAEVALAR_FERAL_ALLIES, SKILL_BRAEVALAR_FORKED_LIGHTNING,
     SKILL_BRAEVALAR_LIGHTNING_STORM, SKILL_BRAEVALAR_REGENERATE, SKILL_BRAEVALAR_SECRET_WAYS,
-    SKILL_BRAEVALAR_SHAPESHIFT, SKILL_BRAEVALAR_THUNDERSTORM, SKILL_GOLDYX_UNIVERSAL_POWER,
-    SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT,
-    SKILL_KRANG_CURSE, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
-    SKILL_KRANG_SPIRIT_GUIDES, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
-    SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_BRAEVALAR_SHAPESHIFT, SKILL_BRAEVALAR_THUNDERSTORM, SKILL_GOLDYX_GREEN_CRYSTAL_CRAFT,
+    SKILL_GOLDYX_MOTIVATION, SKILL_GOLDYX_POTION_MAKING, SKILL_GOLDYX_RED_CRYSTAL_CRAFT,
+    SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT, SKILL_KRANG_CURSE,
+    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
+    SKILL_KRANG_SHAMANIC_RITUAL, SKILL_KRANG_SPIRIT_GUIDES, SKILL_NOROWAS_BONDS_OF_LOYALTY,
+    SKILL_NOROWAS_FORWARD_MARCH, SKILL_NOROWAS_INSPIRATION, SKILL_NOROWAS_LEAVES_IN_THE_WIND,
+    SKILL_NOROWAS_MOTIVATION, SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS, SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
+    SKILL_TOVAK_I_FEEL_NO_PAIN, SKILL_TOVAK_MOTIVATION, SKILL_TOVAK_WHO_NEEDS_MAGIC,
+    SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_HAWK_EYES, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_WOLFHAWK_MOTIVATION, SKILL_WOLFHAWK_REFRESHING_BATH, SKILL_WOLFHAWK_REFRESHING_BREEZE,
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_data::units::{
@@ -3304,11 +3310,11 @@ fn invocation_turn_cooldown() {
 }
 
 #[test]
-fn invocation_not_in_combat() {
+fn invocation_available_in_combat() {
     let (mut state, _undo) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a| matches!(a,
+    assert!(actions.actions.iter().any(|a| matches!(a,
         LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION)));
 }
 
@@ -3326,13 +3332,13 @@ fn polarization_turn_cooldown() {
 }
 
 #[test]
-fn polarization_not_in_combat() {
+fn polarization_available_in_combat() {
     let (mut state, _undo) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION, &[ENEMY_PROWLERS]);
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false,
     }];
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a| matches!(a,
+    assert!(actions.actions.iter().any(|a| matches!(a,
         LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)));
 }
 
@@ -4080,4 +4086,307 @@ fn curse_reduces_attack_by_one_across_all_paths_and_descriptions() {
         );
     }
 }
+
+// =========================================================================
+// Issue #1479: Skill phase restrictions in combat
+// =========================================================================
+
+fn has_use_skill_action(state: &GameState, skill_id: &str) -> bool {
+    let actions = enumerate_legal_actions_with_undo(state, 0, &UndoStack::new());
+    actions.actions.iter().any(|a| {
+        matches!(a, LegalAction::UseSkill { skill_id: id } if id.as_str() == skill_id)
+    })
+}
+
+#[test]
+fn issue_1479_non_healing_skills_enumerated_in_all_combat_phases() {
+    let combat_phases = [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::Attack,
+    ];
+
+    let skills_by_hero = [
+        (Hero::Arythea, SKILL_ARYTHEA_DARK_FIRE_MAGIC),
+        (Hero::Arythea, SKILL_ARYTHEA_INVOCATION),
+        (Hero::Arythea, SKILL_ARYTHEA_POLARIZATION),
+        (Hero::Arythea, SKILL_ARYTHEA_MOTIVATION),
+        (Hero::Goldyx, SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT),
+        (Hero::Goldyx, SKILL_GOLDYX_GREEN_CRYSTAL_CRAFT),
+        (Hero::Goldyx, SKILL_GOLDYX_RED_CRYSTAL_CRAFT),
+        (Hero::Goldyx, SKILL_GOLDYX_MOTIVATION),
+        (Hero::Norowas, SKILL_NOROWAS_LEAVES_IN_THE_WIND),
+        (Hero::Norowas, SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS),
+        (Hero::Norowas, SKILL_NOROWAS_MOTIVATION),
+        (Hero::Norowas, SKILL_NOROWAS_FORWARD_MARCH),
+        (Hero::Wolfhawk, SKILL_WOLFHAWK_HAWK_EYES),
+        (Hero::Wolfhawk, SKILL_WOLFHAWK_MOTIVATION),
+        (Hero::Krang, SKILL_KRANG_SHAMANIC_RITUAL),
+        (Hero::Tovak, SKILL_TOVAK_MOTIVATION),
+        (Hero::Tovak, SKILL_TOVAK_I_DONT_GIVE_A_DAMN),
+        (Hero::Tovak, SKILL_TOVAK_WHO_NEEDS_MAGIC),
+    ];
+
+    for (hero, skill_id) in skills_by_hero {
+        let (mut state, _undo) = setup_combat_with_skill(hero, skill_id, &[ENEMY_PROWLERS]);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].pure_mana = vec![ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+        for phase in combat_phases {
+            state.combat.as_mut().unwrap().phase = phase;
+            assert!(
+                has_use_skill_action(&state, skill_id),
+                "{skill_id} should be legal in combat phase {phase:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_1479_forked_lightning_ranged_siege_or_attack_only() {
+    let (mut state, _undo) =
+        setup_combat_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FORKED_LIGHTNING, &[ENEMY_PROWLERS]);
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    assert!(
+        has_use_skill_action(&state, SKILL_BRAEVALAR_FORKED_LIGHTNING),
+        "Forked Lightning should be legal in RangedSiege phase"
+    );
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    assert!(
+        !has_use_skill_action(&state, SKILL_BRAEVALAR_FORKED_LIGHTNING),
+        "Forked Lightning must NOT be legal in Block phase"
+    );
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(
+        has_use_skill_action(&state, SKILL_BRAEVALAR_FORKED_LIGHTNING),
+        "Forked Lightning should be legal in Attack phase"
+    );
+}
+
+#[test]
+fn issue_1479_mana_enhancement_triggers_in_combat() {
+    let (mut state, mut undo) =
+        setup_combat_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT, &[ENEMY_PROWLERS]);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].crystals.red, 1);
+    assert!(
+        state
+            .interactive_skill_center
+            .iter()
+            .any(|p| p.skill_id.as_str() == SKILL_KRANG_MANA_ENHANCEMENT),
+        "Mana Enhancement should trigger during combat and move to center"
+    );
+}
+
+#[test]
+fn issue_1479_forward_march_in_combat_grants_cumbersome_move_without_hex_move_or_explore() {
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Norowas,
+        SKILL_NOROWAS_FORWARD_MARCH,
+        &[ENEMY_ORC_STONETHROWERS],
+    );
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_FORWARD_MARCH);
+    assert_eq!(state.players[0].move_points, 1);
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::SpendMoveOnCumbersome { .. })),
+        "Move points from Forward March should be spendable on Cumbersome in Block phase"
+    );
+    assert!(
+        !actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::Move { .. } | LegalAction::Explore { .. })),
+        "Hex movement and tile exploration must remain blocked in combat"
+    );
+
+    let spend = actions
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::SpendMoveOnCumbersome { .. }))
+        .unwrap()
+        .clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &spend, epoch).unwrap();
+    assert_eq!(state.players[0].move_points, 0);
+}
+
+#[test]
+fn issue_1479_hawk_eyes_in_combat_grants_cumbersome_move_without_hex_move_or_explore() {
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Wolfhawk,
+        SKILL_WOLFHAWK_HAWK_EYES,
+        &[ENEMY_ORC_STONETHROWERS],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_HAWK_EYES);
+    assert_eq!(state.players[0].move_points, 1);
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::SpendMoveOnCumbersome { .. })),
+        "Move points from Hawk Eyes should be spendable on Cumbersome in Block phase"
+    );
+    assert!(
+        !actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::Move { .. } | LegalAction::Explore { .. })),
+        "Hex movement and tile exploration must remain blocked in combat"
+    );
+
+    let spend = actions
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::SpendMoveOnCumbersome { .. }))
+        .unwrap()
+        .clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &spend, epoch).unwrap();
+    assert_eq!(state.players[0].move_points, 0);
+}
+
+#[test]
+fn issue_1479_healing_skills_remain_blocked_in_combat() {
+    let healing_skills = [
+        (Hero::Goldyx, SKILL_GOLDYX_POTION_MAKING),
+        (Hero::Wolfhawk, SKILL_WOLFHAWK_REFRESHING_BATH),
+        (Hero::Wolfhawk, SKILL_WOLFHAWK_REFRESHING_BREEZE),
+        (Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN),
+        (Hero::Norowas, SKILL_NOROWAS_INSPIRATION),
+        (Hero::Tovak, SKILL_TOVAK_I_FEEL_NO_PAIN),
+        (Hero::Krang, SKILL_KRANG_REGENERATE),
+        (Hero::Braevalar, SKILL_BRAEVALAR_REGENERATE),
+    ];
+
+    for (hero, skill_id) in healing_skills {
+        let (mut state, _undo) = setup_combat_with_skill(hero, skill_id, &[ENEMY_PROWLERS]);
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].pure_mana = vec![ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+        for phase in [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack] {
+            state.combat.as_mut().unwrap().phase = phase;
+            assert!(
+                !has_use_skill_action(&state, skill_id),
+                "Healing skill {skill_id} must remain blocked in combat phase {phase:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_1479_custom_handler_skills_execute_in_combat() {
+    let phases = [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack];
+
+    for phase in phases {
+        // Invocation: discards March to gain White or Green mana
+        let (mut state, mut undo) =
+            setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_INVOCATION);
+        assert!(state.players[0].pending.has_active());
+        resolve_choice(&mut state, &mut undo, 0);
+        assert!(state.players[0].hand.is_empty());
+        assert_eq!(state.players[0].pure_mana.len(), 1);
+
+        // Polarization: converts Red mana token to Blue mana token
+        let (mut state, mut undo) =
+            setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        state.source.dice.clear();
+        state.players[0].pure_mana = vec![ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+        activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POLARIZATION);
+        assert!(
+            state
+                .players[0]
+                .pure_mana
+                .iter()
+                .any(|t| t.color == ManaColor::Blue),
+            "Polarization should convert Red to Blue in {phase:?}"
+        );
+
+        // I Don't Give a Damn: pushes SidewaysValue modifiers
+        let (mut state, mut undo) = setup_combat_with_skill(
+            Hero::Tovak,
+            SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
+            &[ENEMY_PROWLERS],
+        );
+        state.combat.as_mut().unwrap().phase = phase;
+        activate_skill(&mut state, &mut undo, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::SidewaysValue { new_value: 2, .. }
+        )));
+
+        // Who Needs Magic: pushes SidewaysValue modifiers
+        let (mut state, mut undo) =
+            setup_combat_with_skill(Hero::Tovak, SKILL_TOVAK_WHO_NEEDS_MAGIC, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        activate_skill(&mut state, &mut undo, SKILL_TOVAK_WHO_NEEDS_MAGIC);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::SidewaysValue { new_value: 2, .. }
+        )));
+    }
+}
+
+
+
 

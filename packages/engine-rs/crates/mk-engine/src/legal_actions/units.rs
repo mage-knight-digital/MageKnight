@@ -60,7 +60,7 @@ pub(super) fn enumerate_unit_actions(
     }
 
     // Guard: X-space (rep -7) blocks all inhabited site interaction including recruitment
-    if player.reputation == -7 {
+    if commerce::is_blocked_by_x_space_reputation(state, player_idx) {
         return;
     }
 
