@@ -266,7 +266,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::PolarizationConvert { .. }
                 | ChoiceResolution::CurseTarget { .. }
                 | ChoiceResolution::CurseMode { .. }
-                | ChoiceResolution::CurseAttackIndex { .. }
+                | ChoiceResolution::EnemyAttackIndex { .. }
                 | ChoiceResolution::ForkedLightningTarget { .. }
                 | ChoiceResolution::KnowYourPreyTarget { .. }
                 | ChoiceResolution::KnowYourPreyOption { .. }

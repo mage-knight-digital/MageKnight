@@ -257,6 +257,13 @@ pub struct MagicTalentSpellEntry {
     pub mode: EffectMode,
 }
 
+/// Discriminator for multi-attack enemy index selection (`Curse` vs `Nature's Vengeance`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EnemyAttackIndexTarget {
+    Curse,
+    NaturesVengeance { is_return: bool },
+}
+
 /// How a pending choice should be resolved beyond just enqueueing the chosen effect.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ChoiceResolution {
@@ -326,10 +333,10 @@ pub enum ChoiceResolution {
         has_arcane_immunity: bool,
         has_multi_attack: bool,
     },
-    /// Curse step 3: choose which attack index to reduce (multi-attack enemies).
-    CurseAttackIndex {
+    /// Curse or Nature's Vengeance: choose which attack index to reduce on a multi-attack enemy.
+    EnemyAttackIndex {
         enemy_instance_id: String,
-        attack_count: usize,
+        target: EnemyAttackIndexTarget,
     },
     /// Forked Lightning: iterative target selection (up to 3).
     ForkedLightningTarget {

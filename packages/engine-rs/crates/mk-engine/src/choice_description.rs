@@ -155,8 +155,8 @@ pub enum ChoiceResolutionOptionSemantics {
     CurseMode {
         reduce_attack: bool,
     },
-    /// Curse multi-attack target index.
-    CurseAttackIndex {
+    /// Multi-attack enemy target index (`Curse` or `Nature's Vengeance`).
+    EnemyAttackIndex {
         enemy_id: Option<EnemyId>,
         attack_index: usize,
         damage: Option<u32>,
@@ -1163,7 +1163,7 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::CurseMode { .. } => Some(Sem::CurseMode {
             reduce_attack: choice_index == 0,
         }),
-        ChoiceResolution::CurseAttackIndex {
+        ChoiceResolution::EnemyAttackIndex {
             enemy_instance_id, ..
         } => {
             let enemy_id = lookup_visible_combat_enemy_id(enemy_instance_id, state);
@@ -1181,7 +1181,7 @@ pub fn describe_choice_resolution_semantics(
                 .and_then(|attacks| attacks.get(choice_index))
                 .map(|atk| (Some(atk.damage), Some(atk.element)))
                 .unwrap_or((None, None));
-            Some(Sem::CurseAttackIndex {
+            Some(Sem::EnemyAttackIndex {
                 enemy_id,
                 attack_index: choice_index,
                 damage,
@@ -1446,7 +1446,7 @@ pub(crate) fn describe_choice_resolution(
         } else {
             format!("Armor -{}", mk_data::skills::CURSE_ARMOR_REDUCTION)
         }),
-        Sem::CurseAttackIndex { attack_index, .. } => {
+        Sem::EnemyAttackIndex { attack_index, .. } => {
             Some(format!("Target attack {}", attack_index + 1))
         }
         Sem::PuppetMasterToken { name, .. } => Some(format!("Use {} token", name)),

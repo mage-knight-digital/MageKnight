@@ -1373,50 +1373,27 @@ pub(crate) fn execute_curse_mode(
     player_idx: usize,
     skill_id: &SkillId,
     enemy_instance_id: &str,
-    has_multi_attack: bool,
     choice_index: usize,
 ) {
-    use mk_types::pending::ChoiceResolution;
-
     if choice_index == 0 {
         // Attack -1
-        if has_multi_attack {
-            // Need to choose which attack index
-            let enemy_def = {
-                let Some(combat) = state.combat.as_deref() else {
-                    return;
-                };
-                let Some(enemy) = combat
-                    .enemies
-                    .iter()
-                    .find(|e| e.instance_id.as_str() == enemy_instance_id)
-                else {
-                    return;
-                };
-                combat_resolution::enemy_definition(enemy)
-            };
-            let num_attacks = enemy_def.map(mk_data::enemies::attack_count).unwrap_or(1);
-            super::set_skill_placeholder_choice(
-                state,
-                player_idx,
-                skill_id,
-                num_attacks,
-                ChoiceResolution::CurseAttackIndex {
-                    enemy_instance_id: enemy_instance_id.to_string(),
-                    attack_count: num_attacks,
-                },
-            );
-        } else {
-            // Single attack: apply directly
-            skills::push_enemy_attack_modifier(
-                state,
-                player_idx,
-                skill_id,
-                enemy_instance_id,
-                -(CURSE_ATTACK_REDUCTION as i32),
-                None,
-            );
-        }
+        super::resolve_enemy_attack_index_or_apply(
+            state,
+            player_idx,
+            skill_id,
+            enemy_instance_id,
+            mk_types::pending::EnemyAttackIndexTarget::Curse,
+            |state| {
+                skills::push_enemy_attack_modifier(
+                    state,
+                    player_idx,
+                    skill_id,
+                    enemy_instance_id,
+                    -(CURSE_ATTACK_REDUCTION as i32),
+                    None,
+                );
+            },
+        );
     } else {
         // Armor -1 (choice_index == 1)
         skills::push_skill_modifier(

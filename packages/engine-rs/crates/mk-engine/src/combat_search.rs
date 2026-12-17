@@ -3023,7 +3023,6 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
                 | ModifierEffect::MoveToAttackConversion { .. }
                 | ModifierEffect::AttackBlockCardBonus { .. }
                 | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
-                | ModifierEffect::NaturesVengeanceAttackBonus { .. }
                 | ModifierEffect::UnitAttackBonus { .. }
                 | ModifierEffect::UnitCombatBonus { .. }
                 | ModifierEffect::LeadershipBonus { .. }
@@ -3116,7 +3115,6 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
                 | ModifierEffect::MoveToAttackConversion { .. }
                 | ModifierEffect::AttackBlockCardBonus { .. }
                 | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
-                | ModifierEffect::NaturesVengeanceAttackBonus { .. }
                 | ModifierEffect::ShieldBashArmorReduction
                 | ModifierEffect::AddSiegeToAttacks
                 | ModifierEffect::BowAttackTransformation

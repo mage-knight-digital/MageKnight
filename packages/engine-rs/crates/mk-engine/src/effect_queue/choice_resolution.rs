@@ -195,7 +195,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::PolarizationConvert { .. }
         | ChoiceResolution::CurseTarget { .. }
         | ChoiceResolution::CurseMode { .. }
-        | ChoiceResolution::CurseAttackIndex { .. }
+        | ChoiceResolution::EnemyAttackIndex { .. }
         | ChoiceResolution::ForkedLightningTarget { .. }
         | ChoiceResolution::KnowYourPreyTarget { .. }
         | ChoiceResolution::KnowYourPreyOption { .. }

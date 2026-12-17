@@ -583,7 +583,7 @@ fn flipped_token_expires_interactive_skills() {
         "second player should be skipped so third player starts their turn"
     );
 
-    // All 6 center placements and OtherPlayers modifiers owned by second player must be expired.
+    // All 6 center placements owned by second player must be expired.
     assert!(
         !state
             .interactive_skill_center
@@ -591,19 +591,8 @@ fn flipped_token_expires_interactive_skills() {
             .any(|p| p.owner_id == second_id),
         "all interactive skill placements owned by skipped player should expire"
     );
-    let has_second_skill_mod = state.active_modifiers.iter().any(|m| {
-        matches!(
-            &m.source,
-            ModifierSource::Skill { player_id, .. }
-            if *player_id == second_id
-        ) && matches!(m.scope, ModifierScope::OtherPlayers)
-    });
-    assert!(
-        !has_second_skill_mod,
-        "Interactive skill OtherPlayers modifiers should be expired when turn is skipped"
-    );
 
-    // First player's placements and OtherPlayers modifier must survive skipping second player.
+    // First player's placements must survive skipping second player.
     let first_placements: Vec<_> = state
         .interactive_skill_center
         .iter()
@@ -621,14 +610,11 @@ fn flipped_token_expires_interactive_skills() {
         .iter()
         .any(|p| p.payload == InteractiveSkillPayload::NaturesVengeance));
     assert!(
-        state.active_modifiers.iter().any(|m| {
-            matches!(
-                &m.source,
-                ModifierSource::Skill { player_id, .. } if *player_id == first_id
-            ) && matches!(m.scope, ModifierScope::OtherPlayers)
-                && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
-        }),
-        "skipping second player must preserve first player's OtherPlayers modifier"
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "co-op interactive skills must emit zero OtherPlayers modifiers"
     );
 
     // Skipping second_id's turn does not clobber unrelated pending Source Opening returns.

@@ -1,7 +1,7 @@
 use super::*;
 use crate::legal_actions::enumerate_legal_actions;
 use mk_data::cards::{CARD_MARCH, CARD_SPACE_BENDING, CARD_WOUND};
-use mk_data::enemies::{ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW};
+use mk_data::enemies::{ENEMY_HYDRA, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
     SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
@@ -505,19 +505,271 @@ fn natures_vengeance_allows_arcane_immune() {
 }
 
 #[test]
-fn natures_vengeance_center_penalty() {
+fn natures_vengeance_multi_attack_targets_single_attack() {
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_PROWLERS],
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_HYDRA],
     );
     activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
-    // NaturesVengeanceAttackBonus marker in center
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::NaturesVengeanceAttackBonus {
-            amount
-        } if *amount == 1)
-        && matches!(&m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
-        && matches!(&m.duration, mk_types::modifier::ModifierDuration::Round)
-    ));
+    assert!(
+        state.players[0].pending.has_active(),
+        "Multi-attack enemy (Hydra) must prompt for which attack index to reduce"
+    );
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "Token must not be placed in center until attack index selection completes"
+    );
+    let client = crate::client_state::to_client_state(&state, &state.players[0].id);
+    assert_eq!(
+        client.players[0].pending.as_ref().unwrap().options,
+        vec!["Target attack 1", "Target attack 2", "Target attack 3"]
+    );
+
+    resolve_choice(&mut state, &mut undo, 1);
+    assert!(!state.players[0].pending.has_active());
+    assert!(
+        state.interactive_skill_center.iter().any(|p| {
+            p.skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+                && p.owner_id == state.players[0].id
+                && p.payload == InteractiveSkillPayload::NaturesVengeance
+        }),
+        "Token must be placed in center after attack index selection"
+    );
+
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = crate::combat_resolution::enemy_definition(enemy).unwrap();
+    let pid = &state.players[0].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 0, &state.active_modifiers, pid).damage,
+        2,
+        "Unselected attack 0 must remain at printed damage 2"
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 1, &state.active_modifiers, pid).damage,
+        1,
+        "Selected attack 1 must be reduced from 2 to 1"
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 2, &state.active_modifiers, pid).damage,
+        2,
+        "Unselected attack 2 must remain at printed damage 2"
+    );
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::GrantEnemyAbility {
+                ability: EnemyAbilityType::Cumbersome
+            }
+        )
+    }));
+
+    // Undo reverts both modifier and center placement cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(state.players[0].pending.has_active());
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.active_modifiers.is_empty());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(!state.players[0].pending.has_active());
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.active_modifiers.is_empty());
+    assert!(state.players[0].skill_flip_state.flipped_skills.is_empty());
+}
+
+#[test]
+fn natures_vengeance_multi_enemy_with_summoner_and_multi_attack_selection() {
+    // Orc Summoners (excluded) + Prowlers (1 attack) + Hydra (3 attacks) -> prompts for Prowlers vs Hydra,
+    // then selecting Hydra prompts for attack index, reduces only chosen attack, and places in center.
+    let (mut state, mut undo) = setup_two_player_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_HYDRA],
+    );
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let legal = enumerate_legal_actions(&state, 0).actions;
+    assert_eq!(legal.len(), 2, "Only Prowlers and Hydra should be eligible (Summoner excluded)");
+
+    // Select Hydra (index 1)
+    resolve_choice(&mut state, &mut undo, 1);
+    assert!(
+        state.players[0].pending.has_active(),
+        "Selecting multi-attack Hydra should prompt for attack index"
+    );
+    assert!(state.interactive_skill_center.is_empty());
+
+    // Select attack index 0
+    resolve_choice(&mut state, &mut undo, 0);
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.interactive_skill_center.len(), 1);
+
+    let combat = state.combat.as_ref().unwrap();
+    let hydra = &combat.enemies[2];
+    let def = crate::combat_resolution::enemy_definition(hydra).unwrap();
+    let pid = &state.players[0].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, hydra, def, 0, &state.active_modifiers, pid).damage,
+        1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, hydra, def, 1, &state.active_modifiers, pid).damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, hydra, def, 2, &state.active_modifiers, pid).damage,
+        2
+    );
+}
+
+#[test]
+fn natures_vengeance_return_multi_attack_other_player_and_solo_next_turn() {
+    // 1. Multiplayer return by player 1 against Hydra
+    let (mut state, mut undo) = setup_two_player_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_PROWLERS],
+    );
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    state.combat = None;
+    switch_to_player_1(&mut state);
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_HYDRA,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut state, 1, &tokens, false, None, Default::default())
+        .unwrap();
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
+    });
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.players[1].pending.has_active());
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 2 }
+    });
+    assert!(!state.players[1].pending.has_active());
+
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = crate::combat_resolution::enemy_definition(enemy).unwrap();
+    let p1_id = &state.players[1].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 0, &state.active_modifiers, p1_id).damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 1, &state.active_modifiers, p1_id).damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 2, &state.active_modifiers, p1_id).damage,
+        1
+    );
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::GrantEnemyAbility {
+                ability: EnemyAbilityType::Cumbersome
+            }
+        ) && m.created_by_player_id == *p1_id
+    }));
+
+    // 2. Solo next-turn return against Hydra
+    let (mut solo, mut solo_undo) = setup_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_PROWLERS],
+    );
+    activate_skill(&mut solo, &mut solo_undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    solo.combat = None;
+    solo.active_modifiers.clear();
+    solo.turn_number += 1;
+    let hydra_tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_HYDRA,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut solo, 0, &hydra_tokens, false, None, Default::default())
+        .unwrap();
+
+    apply_enumerated(&mut solo, &mut solo_undo, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
+    });
+    assert!(solo.players[0].pending.has_active());
+    resolve_choice(&mut solo, &mut solo_undo, 1);
+    assert!(!solo.players[0].pending.has_active());
+
+    let s_combat = solo.combat.as_ref().unwrap();
+    let s_enemy = &s_combat.enemies[0];
+    let s_def = crate::combat_resolution::enemy_definition(s_enemy).unwrap();
+    let s_pid = &solo.players[0].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(s_combat, s_enemy, s_def, 0, &solo.active_modifiers, s_pid).damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(s_combat, s_enemy, s_def, 1, &solo.active_modifiers, s_pid).damage,
+        1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(s_combat, s_enemy, s_def, 2, &solo.active_modifiers, s_pid).damage,
+        2
+    );
+}
+
+#[test]
+fn natures_vengeance_center_no_penalty_for_other_player() {
+    let (mut state, mut undo) = setup_two_player_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_PROWLERS],
+    );
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+
+    assert!(
+        state.interactive_skill_center.iter().any(|p| {
+            p.skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+                && p.owner_id == state.players[0].id
+                && p.payload == InteractiveSkillPayload::NaturesVengeance
+        }),
+        "Nature's Vengeance must sit in center"
+    );
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.scope, mk_types::modifier::ModifierScope::OtherPlayers)),
+        "Co-op Nature's Vengeance must emit zero OtherPlayers penalty modifiers"
+    );
+
+    // Another player entering combat while Nature's Vengeance is in center faces normal printed attack.
+    state.combat = None;
+    switch_to_player_1(&mut state);
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_PROWLERS,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut state, 1, &tokens, false, None, Default::default())
+        .unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = crate::combat_resolution::enemy_definition(enemy).unwrap();
+    let p1_id = &state.players[1].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            enemy,
+            def,
+            0,
+            &state.active_modifiers,
+            p1_id
+        )
+        .damage,
+        4,
+        "Other player must face Prowlers' normal printed attack 4 with zero +1 penalty"
+    );
 }
 
 // ---- Infrastructure ----
@@ -1242,8 +1494,8 @@ fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
         "Returner should receive Turn/SelfScope TerrainCost(-1)"
     );
 
-    // 2. Out-of-turn return of Nature's Vengeance removes only Round/OtherPlayers
-    //    NaturesVengeanceAttackBonus and preserves owner's Combat/OneEnemy Attack(-1) + Cumbersome.
+    // 2. Out-of-turn return of Nature's Vengeance preserves owner's Combat/OneEnemy Attack(-1) + Cumbersome
+    //    and emits zero OtherPlayers modifiers.
     let (mut combat_state, mut combat_undo) = setup_two_player_combat_with_skill(
         Hero::Braevalar,
         SKILL_BRAEVALAR_NATURES_VENGEANCE,
@@ -1252,21 +1504,24 @@ fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
     apply_enumerated(&mut combat_state, &mut combat_undo, |a| {
         matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
     });
-    assert!(combat_state.active_modifiers.iter().any(|m| {
-        matches!(m.scope, ModifierScope::OtherPlayers)
-            && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
-    }));
+    assert!(
+        !combat_state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "Placing Nature's Vengeance in center must emit zero OtherPlayers modifiers"
+    );
 
     apply_enumerated_for(&mut combat_state, &mut combat_undo, 1, |a| {
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
     });
     assert!(combat_state.interactive_skill_center.is_empty());
     assert!(
-        !combat_state.active_modifiers.iter().any(|m| {
-            matches!(m.scope, ModifierScope::OtherPlayers)
-                && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })
-        }),
-        "OtherPlayers NaturesVengeanceAttackBonus must be removed on return"
+        !combat_state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "Zero OtherPlayers modifiers after return"
     );
     assert!(
         combat_state.active_modifiers.iter().any(|m| {
@@ -1552,11 +1807,11 @@ fn source_opening_end_to_end_in_turn_and_out_of_turn_across_real_end_turn() {
 
 #[test]
 fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
-    use mk_types::modifier::{ModifierEffect, ModifierScope, ModifierSource};
+    use mk_types::modifier::ModifierScope;
 
     // Setup 2-player game where BOTH player 0 and player 1 hold center placements simultaneously
-    // (including Mana Overload, Mana Enhancement, Source Opening, and Nature's Vengeance with
-    // OtherPlayers modifiers) plus an unsettled pending Source Opening return.
+    // (including Mana Overload, Mana Enhancement, Source Opening, and Nature's Vengeance)
+    // plus an unsettled pending Source Opening return.
     let (mut state, mut undo) =
         setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     state.source.dice.clear();
@@ -1624,8 +1879,8 @@ fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
         });
 
     // 1. The Right Moment via real ActivateTactic + EndTurn:
-    //    increments turn_number, expires ALL of player 0's placements + OtherPlayers modifiers,
-    //    and leaves player 1's placements, OtherPlayers modifier, and Source Opening settlement intact.
+    //    increments turn_number, expires ALL of player 0's placements,
+    //    and leaves player 1's placements and Source Opening settlement intact.
     let turn_before = state.turn_number;
     apply_enumerated_for(&mut state, &mut undo, 0, |a| {
         matches!(a, LegalAction::ActivateTactic)
@@ -1652,12 +1907,6 @@ fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
     );
     assert!(!state.active_modifiers.iter().any(|m| {
         matches!(m.scope, ModifierScope::OtherPlayers)
-            && matches!(&m.source, ModifierSource::Skill { player_id, .. } if player_id.as_str() == TEST_PLAYER_0)
-    }));
-    assert!(state.active_modifiers.iter().any(|m| {
-        matches!(m.scope, ModifierScope::OtherPlayers)
-            && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
-            && matches!(&m.source, ModifierSource::Skill { player_id, .. } if player_id.as_str() == TEST_PLAYER_1)
     }));
     assert_eq!(state.pending_source_opening_returns.len(), 1);
 
@@ -1690,7 +1939,7 @@ fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
 
 #[test]
 fn round_cleanup_via_real_end_turn_clears_center_and_source_opening_returns() {
-    use mk_types::modifier::ModifierEffect;
+    use mk_types::modifier::ModifierScope;
 
     let (mut state, mut undo) =
         setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
@@ -1759,8 +2008,8 @@ fn round_cleanup_via_real_end_turn_clears_center_and_source_opening_returns() {
         !state
             .active_modifiers
             .iter()
-            .any(|m| matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })),
-        "end_round must expire Round-duration NaturesVengeanceAttackBonus modifiers"
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "Co-op interactive skills must have zero OtherPlayers modifiers"
     );
 }
 
@@ -2267,7 +2516,7 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
 
 #[test]
 fn round_end_expires_unsettled_source_opening_extra_die_and_terminal_round_clears_center() {
-    use mk_types::modifier::{ModifierEffect, RuleOverride};
+    use mk_types::modifier::{ModifierScope, RuleOverride};
 
     // Part 1: Normal round end expires a returned Source Opening's Turn-duration ExtraSourceDie
     // modifier so it cannot leak into the next round when the returner didn't take a turn.
@@ -2357,8 +2606,8 @@ fn round_end_expires_unsettled_source_opening_extra_die_and_terminal_round_clear
         !term
             .active_modifiers
             .iter()
-            .any(|m| matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })),
-        "terminal end_round must clear center OtherPlayers modifiers"
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "Co-op interactive skills must have zero OtherPlayers modifiers"
     );
 }
 
