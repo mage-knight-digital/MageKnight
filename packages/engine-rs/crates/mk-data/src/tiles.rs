@@ -473,7 +473,9 @@ pub fn create_tile_deck(
 
     let mode = config.volkare_camp_tile;
     let city_count = config.city_tile_count as usize;
-    let mut city_pool = if !config.fixed_city_tiles.is_empty() {
+    let mut city_pool = if !config.fixed_city_tiles.is_empty()
+        && matches!(mode, VolkareCampTileMode::Excluded | VolkareCampTileMode::RequiredInCoreDeck)
+    {
         config.fixed_city_tiles.clone()
     } else {
         all_city_core_tiles()
@@ -482,7 +484,9 @@ pub fn create_tile_deck(
         city_pool = all_city_core_tiles();
         city_pool.push(TileId::CoreVolkare);
         rng.shuffle(&mut city_pool);
-    } else if config.fixed_city_tiles.is_empty() {
+    } else if config.fixed_city_tiles.is_empty()
+        || matches!(mode, VolkareCampTileMode::CityReplacementGuaranteed | VolkareCampTileMode::CityReplacementFinalChallenge)
+    {
         rng.shuffle(&mut city_pool);
     }
     let replacement = matches!(

@@ -1068,3 +1068,9 @@ pub enum VolkareCampTileMode {
     CityReplacementFinalChallenge,
     CityReplacementRandom,
 }
+
+impl VolkareCampTileMode {
+    pub fn is_excluded(&self) -> bool {
+        *self == Self::Excluded
+    }
+}
