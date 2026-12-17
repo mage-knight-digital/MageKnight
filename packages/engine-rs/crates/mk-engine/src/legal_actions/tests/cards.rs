@@ -2193,6 +2193,7 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
         condition: None,
         mana_color: None,
         for_card_types: vec![],
+        activation_group: None,
     };
 
     let mut normal_wound_state = setup_game(vec![mk_data::cards::CARD_WOUND]);

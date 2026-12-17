@@ -1434,7 +1434,7 @@ pub(crate) fn describe_choice_resolution(
         Sem::RitualOfPainDiscard { wound_count } => Some(if wound_count == 0 {
             "Skip".to_string()
         } else {
-            format!("Discard {} wound(s)", wound_count)
+            format!("Throw away {} wound(s)", wound_count)
         }),
         Sem::BloodPoweredWoundDestination { to_discard } => Some(if to_discard {
             "Wound to discard".to_string()

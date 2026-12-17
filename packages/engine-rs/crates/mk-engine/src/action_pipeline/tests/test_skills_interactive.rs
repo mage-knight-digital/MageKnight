@@ -4,8 +4,9 @@ use mk_data::cards::{CARD_MARCH, CARD_SPACE_BENDING, CARD_WOUND};
 use mk_data::enemies::{ENEMY_HYDRA, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
-    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
-    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_MANA_OVERLOAD,
+    SKILL_ARYTHEA_POWER_OF_PAIN, SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE,
+    SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_PRAYER_OF_WEATHER,
+    SKILL_TOVAK_MANA_OVERLOAD,
 };
 use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
 
@@ -207,7 +208,7 @@ fn ritual_of_pain_discard_0_wounds() {
             LegalAction::ResolveChoice { choice_index: 1 },
         ]
     );
-    assert_eq!(client_options, vec!["Skip", "Discard 1 wound(s)"]);
+    assert_eq!(client_options, vec!["Skip", "Throw away 1 wound(s)"]);
     assert_eq!(state.wound_pile_count, Some(10));
     assert_eq!(
         state.players[0].hand,
@@ -230,7 +231,7 @@ fn ritual_of_pain_discard_1_wound() {
             LegalAction::ResolveChoice { choice_index: 1 },
         ]
     );
-    assert_eq!(client_options, vec!["Skip", "Discard 1 wound(s)"]);
+    assert_eq!(client_options, vec!["Skip", "Throw away 1 wound(s)"]);
     assert_eq!(state.wound_pile_count, Some(11));
     assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
     assert!(state.players[0].discard.is_empty());
@@ -256,7 +257,7 @@ fn ritual_of_pain_discard_2_wounds() {
     );
     assert_eq!(
         client_options,
-        vec!["Skip", "Discard 1 wound(s)", "Discard 2 wound(s)"]
+        vec!["Skip", "Throw away 1 wound(s)", "Throw away 2 wound(s)"]
     );
     assert_eq!(state.wound_pile_count, Some(12));
     assert_eq!(
@@ -1032,6 +1033,139 @@ fn ritual_of_pain_wounds_not_playable_sideways_until_returned() {
             None,
         ),
         3
+    );
+}
+
+#[test]
+fn ritual_of_pain_returner_consumed_after_one_wound() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.current_player_index, 1);
+
+    state.players[1].hand = vec![
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_MARCH),
+    ];
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+
+    // 1st Wound plays sideways for 3 and consumes the returner bonus.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_WOUND
+        )
+    });
+    assert_eq!(state.players[1].move_points, 3);
+
+    // 2nd Wound cannot be played sideways.
+    let after_first = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        !after_first.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_WOUND
+        )),
+        "2nd Wound must not be playable sideways after Ritual of Pain returner bonus is consumed"
+    );
+}
+
+#[test]
+fn ritual_of_pain_returner_and_power_of_pain_consume_winning_first() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1]
+        .skills
+        .push(SkillId::from(SKILL_ARYTHEA_POWER_OF_PAIN));
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.current_player_index, 1);
+
+    state.players[1].hand = vec![
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_MARCH),
+    ];
+
+    // Activate Power of Pain (2) AND return Ritual of Pain (3).
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POWER_OF_PAIN
+        )
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+
+    // 1st Wound plays sideways for 3 -> consumes Ritual of Pain only, leaving Power of Pain intact.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_WOUND
+        )
+    });
+    assert_eq!(state.players[1].move_points, 3);
+
+    // 2nd Wound plays sideways for 2 -> consumes Power of Pain.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_WOUND
+        )
+    });
+    assert_eq!(state.players[1].move_points, 5);
+
+    // 3rd Wound cannot be played sideways.
+    let after_second = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        !after_second.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_WOUND
+        )),
+        "3rd Wound must not be playable sideways after both Ritual of Pain and Power of Pain are consumed"
     );
 }
 
