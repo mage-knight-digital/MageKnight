@@ -2422,8 +2422,8 @@ fn deadly_aim_second_card_circlet_x2_and_undo() {
     )).count();
     assert_eq!(count, 2);
 
-    // First Rage -> 2 + 2 = 4; second Rage -> 2 + 2 = 4 (total 8)
-    for _ in 0..2 {
+    // First Rage -> 2 + 2 = 4 (1 modifier left); second Rage -> 2 + 2 = 4 (total 8, 0 left)
+    for (expected_attack, expected_remaining) in [(4, 1), (8, 0)] {
         let epoch = state_c.action_epoch;
         apply_legal_action(
             &mut state_c,
@@ -2437,8 +2437,25 @@ fn deadly_aim_second_card_circlet_x2_and_undo() {
         )
         .unwrap();
         resolve_choice(&mut state_c, &mut undo_c, 0);
+        assert_eq!(
+            state_c.players[0].combat_accumulator.attack.normal,
+            expected_attack
+        );
+        let remaining = state_c
+            .active_modifiers
+            .iter()
+            .filter(|m| {
+                matches!(
+                    &m.effect,
+                    mk_types::modifier::ModifierEffect::AttackBlockCardBonus {
+                        attack_bonus: 2,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(remaining, expected_remaining);
     }
-    assert_eq!(state_c.players[0].combat_accumulator.attack.normal, 8);
 }
 
 // ---- Taunt (Wolfhawk): Block phase, SelectCombatEnemy ----
