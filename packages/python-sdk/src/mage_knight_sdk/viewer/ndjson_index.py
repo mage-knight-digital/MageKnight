@@ -3,9 +3,49 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 
 INDEX_STEP = 10_000  # record byte offset every N lines
+
+
+def create_temp_sibling(target: Path) -> Path:
+    """Create a sibling temporary file in target's directory for atomic replacement."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=target.parent,
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+    )
+    os.close(fd)
+    return Path(tmp_name)
+
+
+def cleanup_temp_paths(*paths: Path | None) -> None:
+    """Remove any remaining temporary files without raising on missing/locked files."""
+    for path in paths:
+        if path is not None and path.exists():
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def publish_data_and_index(
+    tmp_data: Path | None,
+    data_path: Path,
+    tmp_index: Path,
+    index_path: Path,
+) -> None:
+    """Atomically replace data_path and index_path, unlinking stale index first."""
+    if index_path.exists():
+        index_path.unlink(missing_ok=True)
+    if tmp_data is not None:
+        os.replace(tmp_data, data_path)
+    elif data_path.exists():
+        data_path.unlink(missing_ok=True)
+    os.replace(tmp_index, index_path)
 
 
 def build_ndjson_and_index(json_path: Path, ndjson_path: Path, index_path: Path) -> int:
@@ -14,18 +54,26 @@ def build_ndjson_and_index(json_path: Path, ndjson_path: Path, index_path: Path)
 
     count = 0
     index_entries: list[tuple[int, int]] = []
+    tmp_ndjson = create_temp_sibling(ndjson_path)
+    tmp_index: Path | None = None
 
-    with open(json_path, "rb") as f_in, open(ndjson_path, "w", encoding="utf-8") as f_out:
-        for item in ijson.items(f_in, "actionTrace.item"):
-            if count % INDEX_STEP == 0:
-                index_entries.append((count, f_out.tell()))
-            f_out.write(json.dumps(item, sort_keys=True) + "\n")
-            count += 1
+    try:
+        with open(json_path, "rb") as f_in, open(tmp_ndjson, "w", encoding="utf-8") as f_out:
+            for item in ijson.items(f_in, "actionTrace.item"):
+                if count % INDEX_STEP == 0:
+                    index_entries.append((count, f_out.tell()))
+                f_out.write(json.dumps(item, sort_keys=True) + "\n")
+                count += 1
 
-    with open(index_path, "w", encoding="utf-8") as f:
-        for line_no, offset in index_entries:
-            f.write(f"{line_no}\t{offset}\n")
-        f.write(f"total\t{count}\n")
+        tmp_index = create_temp_sibling(index_path)
+        with open(tmp_index, "w", encoding="utf-8") as f:
+            for line_no, offset in index_entries:
+                f.write(f"{line_no}\t{offset}\n")
+            f.write(f"total\t{count}\n")
+
+        publish_data_and_index(tmp_ndjson, ndjson_path, tmp_index, index_path)
+    finally:
+        cleanup_temp_paths(tmp_ndjson, tmp_index)
 
     return count
 
@@ -114,36 +162,44 @@ def build_ndjson_from_message_log(
     count = 0
     index_entries: list[tuple[int, int]] = []
     first_skipped = False
+    tmp_ndjson = create_temp_sibling(ndjson_path)
+    tmp_index: Path | None = None
 
-    with open(json_path, "rb") as f_in, open(ndjson_path, "w", encoding="utf-8") as f_out:
-        for msg in ijson.items(f_in, "messageLog.item"):
-            if msg.get("message_type") != "state_update":
-                continue
-            # Skip the initial frame (first state_update is the starting state)
-            if not first_skipped:
-                first_skipped = True
-                continue
+    try:
+        with open(json_path, "rb") as f_in, open(tmp_ndjson, "w", encoding="utf-8") as f_out:
+            for msg in ijson.items(f_in, "messageLog.item"):
+                if msg.get("message_type") != "state_update":
+                    continue
+                # Skip the initial frame (first state_update is the starting state)
+                if not first_skipped:
+                    first_skipped = True
+                    continue
 
-            payload = msg.get("payload") or {}
-            events = payload.get("events") or []
-            summary = _summarize_events(events)
+                payload = msg.get("payload") or {}
+                events = payload.get("events") or []
+                summary = _summarize_events(events)
 
-            entry = {
-                "step": count,
-                "player_id": msg.get("player_id", "player_0"),
-                "action": summary,
-                "source": "replay",
-            }
+                entry = {
+                    "step": count,
+                    "player_id": msg.get("player_id", "player_0"),
+                    "action": summary,
+                    "source": "replay",
+                }
 
-            if count % INDEX_STEP == 0:
-                index_entries.append((count, f_out.tell()))
-            f_out.write(json.dumps(entry, sort_keys=True) + "\n")
-            count += 1
+                if count % INDEX_STEP == 0:
+                    index_entries.append((count, f_out.tell()))
+                f_out.write(json.dumps(entry, sort_keys=True) + "\n")
+                count += 1
 
-    with open(index_path, "w", encoding="utf-8") as f:
-        for line_no, offset in index_entries:
-            f.write(f"{line_no}\t{offset}\n")
-        f.write(f"total\t{count}\n")
+        tmp_index = create_temp_sibling(index_path)
+        with open(tmp_index, "w", encoding="utf-8") as f:
+            for line_no, offset in index_entries:
+                f.write(f"{line_no}\t{offset}\n")
+            f.write(f"total\t{count}\n")
+
+        publish_data_and_index(tmp_ndjson, ndjson_path, tmp_index, index_path)
+    finally:
+        cleanup_temp_paths(tmp_ndjson, tmp_index)
 
     return count
 
@@ -452,11 +508,15 @@ def _summarize_events(events: list[dict]) -> dict:
 
 def count_entries(index_path: Path) -> int | None:
     """Return total entry count from index file if available; else None (need to build)."""
-    if not index_path.exists():
+    if not index_path.is_file():
         return None
-    with open(index_path, encoding="utf-8") as f:
-        for line in reversed(list(f)):
-            line = line.strip()
-            if line.startswith("total\t"):
-                return int(line.split("\t", 1)[1])
+    try:
+        with open(index_path, encoding="utf-8") as f:
+            for line in reversed(list(f)):
+                line = line.strip()
+                if line.startswith("total\t"):
+                    total = int(line.split("\t", 1)[1])
+                    return total if total >= 0 else None
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
     return None

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 
 from mage_knight_sdk.sim.reporting import OUTCOME_ENDED, OUTCOME_IN_PROGRESS
+
+from .ndjson_index import cleanup_temp_paths, create_temp_sibling
 
 SUCCESSFUL_REPLAY_OUTCOMES = frozenset({OUTCOME_ENDED, OUTCOME_IN_PROGRESS})
 
@@ -87,14 +88,7 @@ def convert_replay_to_artifact(replay_path: Path, artifact_path: Path) -> bool:
     if mk_cli is None:
         return False
 
-    artifact_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=artifact_path.parent,
-        prefix=f".{artifact_path.name}.",
-        suffix=".tmp",
-    )
-    os.close(fd)
-    tmp_path = Path(tmp_name)
+    tmp_path = create_temp_sibling(artifact_path)
     promoted = False
 
     try:
@@ -127,4 +121,4 @@ def convert_replay_to_artifact(replay_path: Path, artifact_path: Path) -> bool:
         return False
     finally:
         if not promoted:
-            tmp_path.unlink(missing_ok=True)
+            cleanup_temp_paths(tmp_path)
