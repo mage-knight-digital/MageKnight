@@ -3192,13 +3192,12 @@ fn flight_blocks_unrevealed_hexes_and_unrevealed_gaps() {
     state.players[0].move_points = 4;
 
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
-    // Only adj_safe (1 option) should be valid — unrevealed (0,-1) and gap-isolated (0,-2) must not be reachable.
-    // Whether auto-resolved to (1,0) or presented as 1 option, position after choice cannot be (0,-2) or (0,-1).
-    if state.players[0].pending.active.is_some() {
-        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-        assert_eq!(legal.actions.len(), 1);
-        resolve_choice(&mut state, &mut undo, 0);
-    }
+    // Only adj_safe (1 option) is valid — unrevealed (0,-1) and gap-isolated (0,-2) are excluded,
+    // so single-option Flight auto-resolves to (1,0).
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
     assert_eq!(state.players[0].position, Some(adj_safe));
     assert_eq!(state.players[0].move_points, 4);
 }
@@ -3297,11 +3296,10 @@ fn flight_enforces_safe_space_and_flies_over_unsafe_intermediates() {
 
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
     // Only valid destination is `over_mountain` (2, -2) flying over the Mountain at (1, -1)!
-    if state.players[0].pending.active.is_some() {
-        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-        assert_eq!(legal.actions.len(), 1);
-        resolve_choice(&mut state, &mut undo, 0);
-    }
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
     assert_eq!(state.players[0].position, Some(over_mountain));
     assert_eq!(state.players[0].move_points, 0);
     assert!(state.combat.is_none(), "flying over Keep/rampaging must not trigger combat");
@@ -3336,9 +3334,10 @@ fn flight_allows_landing_with_other_hero_only_on_portal_or_conquered_city() {
     state.players[0].move_points = 0;
 
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
-    if state.players[0].pending.active.is_some() {
-        resolve_choice(&mut state, &mut undo, 0);
-    }
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
     assert_eq!(state.players[0].position, Some(portal_hex));
 
     // Now test conquered City with another hero on it
@@ -3366,9 +3365,10 @@ fn flight_allows_landing_with_other_hero_only_on_portal_or_conquered_city() {
     state2.players[0].move_points = 0;
 
     activate_skill(&mut state2, &mut undo2, SKILL_GOLDYX_FLIGHT);
-    if state2.players[0].pending.active.is_some() {
-        resolve_choice(&mut state2, &mut undo2, 0);
-    }
+    assert!(
+        state2.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
     assert_eq!(state2.players[0].position, Some(city_hex));
 }
 
