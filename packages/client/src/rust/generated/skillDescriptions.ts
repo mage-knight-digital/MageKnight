@@ -71,7 +71,7 @@ export const SKILL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   braevalar_shapeshift: "Once a turn, in combat: Select a Basic Action card's target type (transformation not yet implemented)",
   braevalar_secret_ways: "Once a turn, outside combat: Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)",
   braevalar_regenerate: "Once a turn, outside combat: Pay 1 mana to cure a Wound (draw 1 if Green/Gold mana or strictly lowest Fame in multiplayer)",
-  braevalar_natures_vengeance: "Once a round, in combat: Enemy Attack -1 and Cumbersome; place in center (+1 enemy Attack to others not yet implemented)",
+  braevalar_natures_vengeance: "Once a round, in combat: Enemy Attack -1 and Cumbersome; place in center",
 };
 
 /** Usage limit and engine description for a skill, or undefined if unknown. */

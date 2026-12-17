@@ -370,9 +370,14 @@ pub enum ChoiceResolution {
     RitualOfPainDiscard {
         max_wounds: usize,
     },
-    /// Nature's Vengeance: select target enemy for attack reduction + cumbersome.
+    /// Nature's Vengeance step 1: select target enemy for attack reduction + cumbersome.
     NaturesVengeanceTarget {
         eligible_enemy_ids: Vec<String>,
+        is_return: bool,
+    },
+    /// Nature's Vengeance step 2: choose which attack index to reduce (multi-attack enemies).
+    NaturesVengeanceAttackIndex {
+        enemy_instance_id: String,
         is_return: bool,
     },
     /// Mana Overload: choose which non-Gold mana color to gain.

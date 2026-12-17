@@ -4,19 +4,16 @@
 //! Unreturned center occupancy lives explicitly in `GameState::interactive_skill_center`
 //! keyed by `(skill_id, owner_id)` with per-placement `placement_turn` and typed
 //! `InteractiveSkillPayload`, while post-return Source Opening end-of-turn settlement
-//! lives in `GameState::pending_source_opening_returns`. Genuine mechanical modifiers
-//! (such as Nature's Vengeance's `NaturesVengeanceAttackBonus`) are kept separate from
-//! occupancy.
+//! lives in `GameState::pending_source_opening_returns`.
 
 use mk_data::cards::CARD_WOUND;
 use mk_data::skills::{
-    NATURES_VENGEANCE_ATTACK_REDUCTION, NATURES_VENGEANCE_CENTER_ATTACK_BONUS,
-    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
-    SKILL_KRANG_MASTER_OF_CHAOS, SKILL_TOVAK_MANA_OVERLOAD,
+    NATURES_VENGEANCE_ATTACK_REDUCTION, SKILL_ARYTHEA_RITUAL_OF_PAIN,
+    SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MASTER_OF_CHAOS,
+    SKILL_TOVAK_MANA_OVERLOAD,
 };
 use mk_types::enums::*;
 use mk_types::ids::{PlayerId, SkillId, SourceDieId};
-use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
 
@@ -31,26 +28,8 @@ use super::activation as skills;
 // Interactive skill center lifecycle helpers
 // =============================================================================
 
-/// Remove only `OtherPlayers` mechanical modifiers created by `(skill_id, owner_id)`.
-/// Never touches `SelfScope` or `OneEnemy` modifiers owned by that player.
-fn remove_center_modifiers_for_placement(
-    active_modifiers: &mut Vec<ActiveModifier>,
-    skill_id: &SkillId,
-    owner_id: &PlayerId,
-) {
-    active_modifiers.retain(|m| {
-        !(matches!(
-            &m.source,
-            ModifierSource::Skill {
-                skill_id: sid,
-                player_id: oid,
-            } if sid == skill_id && oid == owner_id
-        ) && matches!(m.scope, ModifierScope::OtherPlayers))
-    });
-}
-
-/// Place an interactive skill in the center: flip face-down, upsert explicit placement
-/// with per-placement `placement_turn`, and attach any genuine `OtherPlayers` mechanical modifier.
+/// Place an interactive skill in the center: flip face-down and upsert explicit placement
+/// with per-placement `placement_turn`.
 pub(crate) fn place_skill_in_center(
     state: &mut GameState,
     player_idx: usize,
@@ -64,11 +43,10 @@ pub(crate) fn place_skill_in_center(
         flipped.push(skill_id.clone());
     }
 
-    // Guarantee at most one placement (and mechanical center modifier) per (skill_id, owner_id).
+    // Guarantee at most one placement per (skill_id, owner_id).
     state
         .interactive_skill_center
         .retain(|p| !(p.skill_id == *skill_id && p.owner_id == owner_id));
-    remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, &owner_id);
 
     state.interactive_skill_center.push(InteractiveSkillPlacement {
         skill_id: skill_id.clone(),
@@ -76,19 +54,6 @@ pub(crate) fn place_skill_in_center(
         placement_turn: state.turn_number,
         payload,
     });
-
-    if matches!(payload, InteractiveSkillPayload::NaturesVengeance) {
-        skills::push_skill_modifier(
-            state,
-            player_idx,
-            skill_id,
-            ModifierDuration::Round,
-            ModifierScope::OtherPlayers,
-            ModifierEffect::NaturesVengeanceAttackBonus {
-                amount: NATURES_VENGEANCE_CENTER_ATTACK_BONUS as i32,
-            },
-        );
-    }
 }
 
 /// Uniform cooperative/solo eligibility shared by `ReturnInteractiveSkill` and `ManaOverload`.
@@ -149,36 +114,19 @@ pub(crate) fn consume_mana_overload_for_player(
     }) else {
         return false;
     };
-    let placement = state.interactive_skill_center.remove(idx);
-    remove_center_modifiers_for_placement(
-        &mut state.active_modifiers,
-        &placement.skill_id,
-        &placement.owner_id,
-    );
+    state.interactive_skill_center.remove(idx);
     true
 }
 
-/// Remove all center placements matching `should_expire` and strip their `OtherPlayers`
-/// mechanical modifiers.
+/// Remove all center placements matching `should_expire`.
 fn expire_interactive_skills_where(
     state: &mut GameState,
     mut should_expire: impl FnMut(&InteractiveSkillPlacement) -> bool,
 ) {
-    let mut expired = Vec::new();
-    state.interactive_skill_center.retain(|p| {
-        if should_expire(p) {
-            expired.push((p.skill_id.clone(), p.owner_id.clone()));
-            false
-        } else {
-            true
-        }
-    });
-    for (skill_id, owner_id) in &expired {
-        remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, owner_id);
-    }
+    state.interactive_skill_center.retain(|p| !should_expire(p));
 }
 
-/// Expire all center placements owned by `player_id` and their `OtherPlayers` mechanical modifiers.
+/// Expire all center placements owned by `player_id`.
 /// Used on multiplayer turn start, skipped flipped-token turns, and extended consecutive turns
 /// (`The Right Moment` and `Time Bending`).
 pub(crate) fn expire_interactive_skills_for_player(
@@ -197,7 +145,7 @@ pub(crate) fn expire_solo_interactive_skills(state: &mut GameState, player_id: &
     });
 }
 
-/// Clear all remaining center placements (and their `OtherPlayers` modifiers) and unsettled
+/// Clear all remaining center placements and unsettled
 /// Source Opening returns at round end or terminal game end, expiring any Turn-duration modifiers
 /// held by unsettled returners so allowances such as `ExtraSourceDie` cannot leak into the next round.
 pub(crate) fn clear_interactive_skill_center_for_round(state: &mut GameState) {
@@ -332,31 +280,37 @@ pub(crate) fn natures_vengeance_eligible_enemies(
     })
 }
 
-pub(crate) fn apply_natures_vengeance(
+/// Shared target and attack-index resolution for both initial Nature's Vengeance
+/// activation (`is_return = false`) and returning it from the center (`is_return = true`).
+fn resolve_natures_vengeance_combat(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
-) -> Result<ApplyResult, ApplyError> {
+    is_return: bool,
+) -> Result<(), ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
-    let combat = state.combat.as_ref()
-        .ok_or_else(|| ApplyError::InternalError("Nature's Vengeance: no combat".into()))?;
+    let combat = state.combat.as_ref().ok_or_else(|| {
+        ApplyError::InternalError(if is_return {
+            "ReturnNaturesVengeance: no combat".into()
+        } else {
+            "Nature's Vengeance: no combat".into()
+        })
+    })?;
 
     let eligible: Vec<String> = natures_vengeance_eligible_enemies(combat)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
     match eligible.len() {
-        0 => {
-            // Fizzle — don't place in center
-        }
+        0 => {} // Fizzle — don't place in center
         1 => {
-            apply_natures_vengeance_effects(state, player_idx, &eligible[0]);
-            place_skill_in_center(
+            resolve_natures_vengeance_on_enemy(
                 state,
                 player_idx,
                 skill_id,
-                InteractiveSkillPayload::NaturesVengeance,
+                &eligible[0],
+                is_return,
             );
         }
         count => {
@@ -367,18 +321,74 @@ pub(crate) fn apply_natures_vengeance(
                 count,
                 ChoiceResolution::NaturesVengeanceTarget {
                     eligible_enemy_ids: eligible,
-                    is_return: false,
+                    is_return,
                 },
             );
         }
     }
 
+    Ok(())
+}
+
+/// Resolve Nature's Vengeance on a chosen enemy: prompt for `attack_index` when the enemy
+/// has multiple attacks, or apply directly (and place in center if `!is_return`) otherwise.
+fn resolve_natures_vengeance_on_enemy(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    is_return: bool,
+) {
+    let num_attacks = state
+        .combat
+        .as_deref()
+        .and_then(|c| c.enemies.iter().find(|e| e.instance_id.as_str() == enemy_instance_id))
+        .and_then(combat_resolution::enemy_definition)
+        .map(mk_data::enemies::attack_count)
+        .unwrap_or(1);
+
+    if num_attacks > 1 {
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            num_attacks,
+            mk_types::pending::ChoiceResolution::NaturesVengeanceAttackIndex {
+                enemy_instance_id: enemy_instance_id.to_string(),
+                is_return,
+            },
+        );
+    } else {
+        apply_natures_vengeance_effects(state, player_idx, enemy_instance_id, None);
+        if !is_return {
+            place_skill_in_center(
+                state,
+                player_idx,
+                skill_id,
+                InteractiveSkillPayload::NaturesVengeance,
+            );
+        }
+    }
+}
+
+pub(crate) fn apply_natures_vengeance(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<ApplyResult, ApplyError> {
+    resolve_natures_vengeance_combat(state, player_idx, skill_id, false)?;
     Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
 }
 
 
-/// Apply Nature's Vengeance effects to a target enemy: Attack -1 + Cumbersome.
-pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx: usize, enemy_instance_id: &str) {
+/// Apply Nature's Vengeance effects to a target enemy: Attack -1 (optionally scoped to
+/// `attack_index`) + Cumbersome.
+pub(crate) fn apply_natures_vengeance_effects(
+    state: &mut GameState,
+    player_idx: usize,
+    enemy_instance_id: &str,
+    attack_index: Option<usize>,
+) {
     let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
 
     // Attack -1 modifier
@@ -388,7 +398,7 @@ pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx:
         &skill_id,
         enemy_instance_id,
         -(NATURES_VENGEANCE_ATTACK_REDUCTION as i32),
-        None,
+        attack_index.map(|idx| idx as u32),
     );
 
     // GrantEnemyAbility(Cumbersome) modifier
@@ -401,25 +411,38 @@ pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx:
 }
 
 
-/// Execute Nature's Vengeance target resolution (from choice).
+/// Execute Nature's Vengeance target resolution (from enemy choice).
 pub(crate) fn execute_natures_vengeance_target(
     state: &mut GameState,
     player_idx: usize,
+    skill_id: &SkillId,
     eligible_enemy_ids: &[String],
     choice_index: usize,
     is_return: bool,
 ) {
     if let Some(enemy_id) = eligible_enemy_ids.get(choice_index) {
-        apply_natures_vengeance_effects(state, player_idx, enemy_id);
-        if !is_return {
-            let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
-            place_skill_in_center(
-                state,
-                player_idx,
-                &skill_id,
-                InteractiveSkillPayload::NaturesVengeance,
-            );
-        }
+        resolve_natures_vengeance_on_enemy(state, player_idx, skill_id, enemy_id, is_return);
+    }
+}
+
+
+/// Execute Nature's Vengeance attack index resolution (multi-attack enemy).
+pub(crate) fn execute_natures_vengeance_attack_index(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    choice_index: usize,
+    is_return: bool,
+) {
+    apply_natures_vengeance_effects(state, player_idx, enemy_instance_id, Some(choice_index));
+    if !is_return {
+        place_skill_in_center(
+            state,
+            player_idx,
+            skill_id,
+            InteractiveSkillPayload::NaturesVengeance,
+        );
     }
 }
 
@@ -431,7 +454,6 @@ pub(crate) fn apply_return_interactive_skill(
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::modifier::*;
-    use mk_types::pending::ChoiceResolution;
 
     let returner_id = state.players[player_idx].id.clone();
 
@@ -449,11 +471,6 @@ pub(crate) fn apply_return_interactive_skill(
         })?;
 
     let placement = state.interactive_skill_center.remove(placement_idx);
-    remove_center_modifiers_for_placement(
-        &mut state.active_modifiers,
-        &placement.skill_id,
-        &placement.owner_id,
-    );
 
     match placement.payload {
         InteractiveSkillPayload::PrayerOfWeather => {
@@ -499,32 +516,7 @@ pub(crate) fn apply_return_interactive_skill(
             );
         }
         InteractiveSkillPayload::NaturesVengeance => {
-            let combat = state.combat.as_ref().ok_or_else(|| {
-                ApplyError::InternalError("ReturnNaturesVengeance: no combat".into())
-            })?;
-
-            let eligible: Vec<String> = natures_vengeance_eligible_enemies(combat)
-                .map(|e| e.instance_id.as_str().to_string())
-                .collect();
-
-            match eligible.len() {
-                0 => {} // No eligible → benefit fizzles
-                1 => {
-                    apply_natures_vengeance_effects(state, player_idx, &eligible[0]);
-                }
-                count => {
-                    super::set_skill_placeholder_choice(
-                        state,
-                        player_idx,
-                        skill_id,
-                        count,
-                        ChoiceResolution::NaturesVengeanceTarget {
-                            eligible_enemy_ids: eligible,
-                            is_return: true,
-                        },
-                    );
-                }
-            }
+            resolve_natures_vengeance_combat(state, player_idx, skill_id, true)?;
         }
         InteractiveSkillPayload::ManaEnhancement { marked_color } => {
             state.players[player_idx].pure_mana.push(ManaToken {

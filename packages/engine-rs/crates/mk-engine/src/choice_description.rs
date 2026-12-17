@@ -162,6 +162,13 @@ pub enum ChoiceResolutionOptionSemantics {
         damage: Option<u32>,
         element: Option<Element>,
     },
+    /// Nature's Vengeance multi-attack target index.
+    NaturesVengeanceAttackIndex {
+        enemy_id: Option<EnemyId>,
+        attack_index: usize,
+        damage: Option<u32>,
+        element: Option<Element>,
+    },
     /// Puppet Master kept enemy token selection.
     PuppetMasterToken {
         name: String,
@@ -720,6 +727,29 @@ fn lookup_visible_combat_enemy_id(instance_id: &str, state: &GameState) -> Optio
     })
 }
 
+fn combat_attack_index_metadata(
+    state: &GameState,
+    enemy_instance_id: &str,
+    attack_index: usize,
+) -> (Option<EnemyId>, Option<u32>, Option<Element>) {
+    let enemy_id = lookup_visible_combat_enemy_id(enemy_instance_id, state);
+    let (damage, element) = state
+        .combat
+        .as_ref()
+        .and_then(|combat| {
+            combat
+                .enemies
+                .iter()
+                .find(|e| e.instance_id.as_str() == enemy_instance_id)
+        })
+        .and_then(crate::combat_resolution::enemy_definition)
+        .and_then(|def| def.attacks)
+        .and_then(|attacks| attacks.get(attack_index))
+        .map(|atk| (Some(atk.damage), Some(atk.element)))
+        .unwrap_or((None, None));
+    (enemy_id, damage, element)
+}
+
 /// Decode typed semantics for a `LegalAction::ResolveChoice` option across all
 /// `ActivePending` variants.
 pub fn describe_pending_choice_option_semantics(
@@ -1166,22 +1196,21 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::CurseAttackIndex {
             enemy_instance_id, ..
         } => {
-            let enemy_id = lookup_visible_combat_enemy_id(enemy_instance_id, state);
-            let (damage, element) = state
-                .combat
-                .as_ref()
-                .and_then(|combat| {
-                    combat
-                        .enemies
-                        .iter()
-                        .find(|e| e.instance_id.as_str() == enemy_instance_id.as_str())
-                })
-                .and_then(crate::combat_resolution::enemy_definition)
-                .and_then(|def| def.attacks)
-                .and_then(|attacks| attacks.get(choice_index))
-                .map(|atk| (Some(atk.damage), Some(atk.element)))
-                .unwrap_or((None, None));
+            let (enemy_id, damage, element) =
+                combat_attack_index_metadata(state, enemy_instance_id, choice_index);
             Some(Sem::CurseAttackIndex {
+                enemy_id,
+                attack_index: choice_index,
+                damage,
+                element,
+            })
+        }
+        ChoiceResolution::NaturesVengeanceAttackIndex {
+            enemy_instance_id, ..
+        } => {
+            let (enemy_id, damage, element) =
+                combat_attack_index_metadata(state, enemy_instance_id, choice_index);
+            Some(Sem::NaturesVengeanceAttackIndex {
                 enemy_id,
                 attack_index: choice_index,
                 damage,
@@ -1445,7 +1474,8 @@ pub(crate) fn describe_choice_resolution(
         } else {
             format!("Armor -{}", mk_data::skills::CURSE_ARMOR_REDUCTION)
         }),
-        Sem::CurseAttackIndex { attack_index, .. } => {
+        Sem::CurseAttackIndex { attack_index, .. }
+        | Sem::NaturesVengeanceAttackIndex { attack_index, .. } => {
             Some(format!("Target attack {}", attack_index + 1))
         }
         Sem::PuppetMasterToken { name, .. } => Some(format!("Use {} token", name)),

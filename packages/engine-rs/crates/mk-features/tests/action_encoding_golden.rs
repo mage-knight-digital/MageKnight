@@ -942,6 +942,27 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     assert_eq!(encoded[1].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
     assert_eq!(encoded[1].scalars[SLOT_ELEMENT_ICE], 1.0);
 
+    // NaturesVengeanceAttackIndex on Elemental Priests (Fire 3 at idx 0, Ice 3 at idx 1)
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop, CardEffect::Noop],
+        ChoiceResolution::NaturesVengeanceAttackIndex {
+            enemy_instance_id: ENEMY_INST_0.to_string(),
+            is_return: false,
+        },
+    ));
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let encoded = encode_actions(&state, 0, &legal.actions);
+    assert_eq!(
+        encoded[0].enemy_id,
+        known_enemy(ENEMY_ELEMENTAL_PRIESTS)
+    );
+    assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
+    assert_eq!(encoded[1].scalars[SLOT_ELEMENT_ICE], 1.0);
+
     // PuppetMasterSelectToken encodes enemy_id + attack + armor
     state.players[0].kept_enemy_tokens.push(KeptEnemyToken {
         enemy_id: EnemyId::from(ENEMY_MINOTAUR),

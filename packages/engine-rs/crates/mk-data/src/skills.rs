@@ -127,9 +127,8 @@ define_hero_skills!(BRAEVALAR_SKILLS => [
 pub const CURSE_ATTACK_REDUCTION: u32 = 1;
 pub const CURSE_ARMOR_REDUCTION: u32 = 1;
 
-/// Attack modifiers applied by Braevalar's Nature's Vengeance skill (shared across engine and narration).
+/// Attack reduction applied by Braevalar's Nature's Vengeance skill (shared across engine and narration).
 pub const NATURES_VENGEANCE_ATTACK_REDUCTION: u32 = 1;
-pub const NATURES_VENGEANCE_CENTER_ATTACK_BONUS: u32 = 1;
 
 /// How often a skill can be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1343,7 +1342,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
     }
     if id == SKILL_BRAEVALAR_NATURES_VENGEANCE {
         return Some(format!(
-            "Enemy Attack -{NATURES_VENGEANCE_ATTACK_REDUCTION} and Cumbersome; place in center (+{NATURES_VENGEANCE_CENTER_ATTACK_BONUS} enemy Attack to others not yet implemented)"
+            "Enemy Attack -{NATURES_VENGEANCE_ATTACK_REDUCTION} and Cumbersome; place in center"
         ));
     }
     // Avoid redundant "OR Influence 1 (if no unit recruited this turn) or Influence 1" from nested Conditional/Choice.
@@ -1904,7 +1903,7 @@ mod tests {
             (SKILL_BRAEVALAR_SHAPESHIFT, "Select a Basic Action card's target type (transformation not yet implemented)"),
             (SKILL_BRAEVALAR_SECRET_WAYS, "Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)"),
             (SKILL_BRAEVALAR_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Green/Gold mana or strictly lowest Fame in multiplayer)"),
-            (SKILL_BRAEVALAR_NATURES_VENGEANCE, "Enemy Attack -1 and Cumbersome; place in center (+1 enemy Attack to others not yet implemented)"),
+            (SKILL_BRAEVALAR_NATURES_VENGEANCE, "Enemy Attack -1 and Cumbersome; place in center"),
         ];
 
         let all_hero_skills: Vec<&str> = crate::heroes::ALL_HEROES

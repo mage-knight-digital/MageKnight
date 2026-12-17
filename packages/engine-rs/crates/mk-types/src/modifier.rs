@@ -319,9 +319,6 @@ pub enum ModifierEffect {
     GrantEnemyAbility {
         ability: EnemyAbilityType,
     },
-    NaturesVengeanceAttackBonus {
-        amount: i32,
-    },
     BowPhaseFameTracking {
         fame_per_enemy: u32,
     },

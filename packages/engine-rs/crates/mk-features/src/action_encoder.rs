@@ -1145,6 +1145,12 @@ fn enrich_choice_resolution_semantics(
             damage,
             element,
             ..
+        }
+        | Sem::NaturesVengeanceAttackIndex {
+            enemy_id,
+            damage,
+            element,
+            ..
         } => {
             scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
             if let Some(eid) = enemy_id {
