@@ -795,6 +795,33 @@ pub(crate) fn apply_master_of_chaos(
 }
 
 
+/// Master of Chaos free turn-start clockwise advance (no bonus effect, does not consume skill cooldown).
+pub(crate) fn apply_rotate_master_of_chaos_free(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    if state.players[player_idx].pending.has_active()
+        || !crate::legal_actions::turn_options::can_rotate_master_of_chaos_free(state, player_idx)
+    {
+        return Err(ApplyError::InternalError(
+            "Master of Chaos free rotation is not available right now".into(),
+        ));
+    }
+    let moc = state.players[player_idx]
+        .master_of_chaos_state
+        .as_mut()
+        .ok_or_else(|| ApplyError::InternalError("Player has no Master of Chaos state".into()))?;
+    moc.position = rotate_clockwise(moc.position);
+    moc.free_rotate_available = false;
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+
 /// Resolve Source Opening reroll choice at end-of-turn.
 pub(crate) fn apply_resolve_source_opening_reroll(
     state: &mut GameState,

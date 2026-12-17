@@ -29,6 +29,8 @@ export function formatAction(action: LegalAction): string {
         return "Declare Rest";
       case "ForfeitTurn":
         return "Forfeit Turn";
+      case "RotateMasterOfChaosFree":
+        return "Master of Chaos (free advance)";
       case ACTION_CANCEL_COOPERATIVE_PROPOSAL:
         return "Cancel cooperative assault";
       default:

@@ -201,7 +201,7 @@ class VocabSyncWithRustTest(unittest.TestCase):
             getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None),
             CHECKPOINT_VOCABULARY_VERSION,
         )
-        self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 6)
+        self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 7)
 
         rust_vocabs = mk_python.get_vocabularies()
         for retired_action in (

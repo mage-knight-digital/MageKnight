@@ -25,8 +25,8 @@ use mk_types::state::GameState;
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB,
-    UNIT_VOCAB,
+    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
+    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -209,6 +209,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::DeclareRest => "DECLARE_REST",
         LegalAction::CompleteRest { .. } => "COMPLETE_REST",
         LegalAction::UseSkill { .. } => "USE_SKILL",
+        LegalAction::RotateMasterOfChaosFree => ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
         LegalAction::ReturnInteractiveSkill { .. } => "RETURN_INTERACTIVE_SKILL",
         LegalAction::ResolveSourceOpeningReroll { .. } => "RESOLVE_SOURCE_OPENING_REROLL",
         LegalAction::ResolveTraining { .. } => "RESOLVE_TRAINING",
@@ -490,6 +491,9 @@ fn populate_action_features(
         }
         LegalAction::UseSkill { skill_id } | LegalAction::ReturnInteractiveSkill { skill_id } => {
             entities.skill_id = SKILL_VOCAB.encode(skill_id.as_str());
+        }
+        LegalAction::RotateMasterOfChaosFree => {
+            entities.skill_id = SKILL_VOCAB.encode(mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS);
         }
         LegalAction::ChooseLevelUpAdvancedAction { advanced_action_id } => {
             entities.card_id = CARD_VOCAB.encode(advanced_action_id.as_str());
@@ -1421,6 +1425,7 @@ mod tests {
             LegalAction::DeclareRest,
             LegalAction::CompleteRest { discard_hand_index: None },
             LegalAction::UseSkill { skill_id: skill.clone() },
+            LegalAction::RotateMasterOfChaosFree,
             LegalAction::ReturnInteractiveSkill { skill_id: skill },
             LegalAction::ResolveSourceOpeningReroll { reroll: false },
             LegalAction::ResolveTraining { selection_index: 0 },

@@ -34,6 +34,7 @@ const FREE_MOVES: Readonly<Record<string, Describe>> = {
     `Give ${formatEntityName(String(data["card_id"]))} to ${nameUnit(player, data["unit_instance_id"])}`,
   UseBannerCourage: (data, player) => `Ready ${nameUnit(player, data["unit_instance_id"])} with Banner of Courage`,
   BeginPeacefulMomentHealing: () => "Turn Influence into Healing",
+  RotateMasterOfChaosFree: () => "Master of Chaos (free advance)",
 };
 
 interface FreeMove {

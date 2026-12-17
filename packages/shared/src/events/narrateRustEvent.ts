@@ -161,6 +161,8 @@ function describeAction(actionType: string): string | null {
       return "activated tactic";
     case "InitiateManaSearch":
       return "initiated mana search";
+    case "RotateMasterOfChaosFree":
+      return "advanced Master of Chaos for free";
     case "AnnounceEndOfRound":
       return "announced end of round";
     case "ForfeitTurn":

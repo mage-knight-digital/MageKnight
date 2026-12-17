@@ -991,6 +991,7 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::UseSkill { skill_id } => {
             format!("Use skill: {}", skill_id.as_str())
         }
+        LegalAction::RotateMasterOfChaosFree => "Master of Chaos: free clockwise advance".into(),
         LegalAction::ChooseLevelUpSkill {
             skill_index,
             from_common_pool,

@@ -206,7 +206,7 @@ pub(crate) fn finish_end_turn_after_level_ups(
         // Compendium Meditation S1 / Trance S1: only consume the hand-limit bonus
         // when at least one card is actually drawn; otherwise preserve it until the next draw.
         let clear_hand_limit_bonus = cards_drawn > 0;
-        reset_player_turn_inner(&mut state.players[player_idx], clear_hand_limit_bonus);
+        reset_player_turn_inner(&mut state.players[player_idx], clear_hand_limit_bonus, true);
     }
 
     if awaiting_long_night {
@@ -779,7 +779,7 @@ fn reset_player_turn_mana(player: &mut PlayerState) {
 pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
-    reset_player_turn_inner(player, true);
+    reset_player_turn_inner(player, true, true);
 }
 
 /// Clean up a turn that ends without drawing cards (forfeit or flipped-token skip).
@@ -791,7 +791,7 @@ fn cleanup_turn_without_draw(state: &mut GameState, player_idx: usize) {
     crate::modifiers::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
-    reset_player_turn_inner(player, false);
+    reset_player_turn_inner(player, false, false);
 }
 
 pub(crate) fn cleanup_limited_combat_turn(state: &mut GameState, player_idx: usize) {
@@ -802,7 +802,11 @@ pub(crate) fn cleanup_limited_combat_turn(state: &mut GameState, player_idx: usi
     cleanup_turn_without_draw(state, player_idx);
 }
 
-fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: bool) {
+fn reset_player_turn_inner(
+    player: &mut PlayerState,
+    clear_hand_limit_bonus: bool,
+    open_master_of_chaos_free_rotate: bool,
+) {
     player.move_points = 0;
     player.influence_points = 0;
     player.healing_points = 0;
@@ -866,11 +870,14 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
     player.tactic_state.mana_search_used_this_turn = false;
 
     // Master of Chaos: set free_rotate_available if skill was NOT used this turn
+    // (only after an actual turn, never on forfeit/skipped/limited-combat cleanup).
     // Must check BEFORE clearing used_this_turn cooldowns.
-    if let Some(ref mut moc) = player.master_of_chaos_state {
-        let skill_id = SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS);
-        if !player.skill_cooldowns.used_this_turn.contains(&skill_id) {
-            moc.free_rotate_available = true;
+    if open_master_of_chaos_free_rotate {
+        if let Some(ref mut moc) = player.master_of_chaos_state {
+            let skill_id = SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS);
+            if !player.skill_cooldowns.used_this_turn.contains(&skill_id) {
+                moc.free_rotate_available = true;
+            }
         }
     }
 

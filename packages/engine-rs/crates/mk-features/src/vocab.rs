@@ -12,13 +12,16 @@
 /// - v4: removed legacy unused action-type, source, and mode rows (`#1253`)
 /// - v5: Shades of Tezla faction token core actions & sources (`#526`)
 /// - v6: Volkare attack decisions, sources and pending mode (`#489`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 6;
+/// - v7: Krang Master of Chaos free start-of-turn rotation (`#1474`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 7;
 
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
+pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
 pub(crate) const MODE_PENDING_VOLKARE_ATTACK: &str = "pending_volkare_attack";
 pub(crate) const SOURCE_VOLKARE_FLEE: &str = "volkare_attack.flee";
 pub(crate) const SOURCE_VOLKARE_FULL_TURN: &str = "volkare_attack.full_turn";
 pub(crate) const SOURCE_VOLKARE_LIMITED: &str = "volkare_attack.limited";
+pub(crate) const SOURCE_ROTATE_MASTER_OF_CHAOS_FREE: &str = "normal.skills.rotate_master_of_chaos_free";
 
 /// Stable external name for the card vocabulary.
 pub const CARD_VOCAB_NAME: &str = "card";
@@ -340,7 +343,7 @@ define_vocab!(ENEMY_VOCAB, ENEMY_VOCAB_NAME,
 );
 
 // =============================================================================
-// Action Type Vocabulary (76 entries)
+// Action Type Vocabulary (77 entries)
 // =============================================================================
 
 define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
@@ -379,6 +382,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_VOLKARE_ATTACK,
         "RESPOND_TO_COOPERATIVE_PROPOSAL",
         "RETURN_INTERACTIVE_SKILL",
+        ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
         "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
         "SPEND_MOVE_ON_CUMBERSOME",
         "UNDO", "USE_BANNER_FEAR", "USE_FACTION_TOKEN", "USE_SKILL",
@@ -430,6 +434,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_VOLKARE_ATTACK,
         "RESPOND_TO_COOPERATIVE_PROPOSAL",
         "RETURN_INTERACTIVE_SKILL",
+        ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
         "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
         "SPEND_MOVE_ON_CUMBERSOME",
         "UNDO", "USE_BANNER_COURAGE", "USE_BANNER_FEAR", "USE_FACTION_TOKEN", "USE_SKILL",
@@ -482,7 +487,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME,
 );
 
 // =============================================================================
-// Source Vocabulary (135 entries)
+// Source Vocabulary (136 entries)
 // =============================================================================
 
 define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
@@ -534,6 +539,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "normal.site.buy_spell", "normal.site.enter",
         "normal.site.interact",
         "normal.skills.activate", "normal.skills.return",
+        SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
         "normal.tactic.activate",
         "normal.tactic.reroll",
         "normal.turn.announce_end_round", "normal.turn.complete_rest",
@@ -622,6 +628,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "normal.site.buy_spell", "normal.site.enter",
         "normal.site.interact",
         "normal.skills.activate", "normal.skills.return",
+        SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
         "normal.tactic.activate",
         "normal.tactic.reroll",
         "normal.turn.announce_end_round", "normal.turn.complete_rest",
@@ -815,7 +822,7 @@ mod tests {
 
     #[test]
     fn action_type_vocab_size() {
-        assert_eq!(ACTION_TYPE_VOCAB.size(), 77); // 76 entries + UNK
+        assert_eq!(ACTION_TYPE_VOCAB.size(), 78); // 77 entries + UNK
     }
 
     #[test]
@@ -825,7 +832,7 @@ mod tests {
 
     #[test]
     fn source_vocab_size() {
-        assert_eq!(SOURCE_VOCAB.size(), 136); // 135 entries + UNK
+        assert_eq!(SOURCE_VOCAB.size(), 137); // 136 entries + UNK
     }
 
     #[test]
@@ -886,7 +893,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 6);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 7);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

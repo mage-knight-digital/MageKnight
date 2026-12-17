@@ -15,6 +15,11 @@ pub(super) fn enumerate_turn_options(
     let player = &state.players[player_idx];
     let is_resting = player.flags.contains(PlayerFlags::IS_RESTING);
 
+    // RotateMasterOfChaosFree — turn-start free clockwise advance when MoC was not used previous turn.
+    if can_rotate_master_of_chaos_free(state, player_idx) {
+        actions.push(LegalAction::RotateMasterOfChaosFree);
+    }
+
     // ActivateTactic — before other options.
     if can_activate_tactic(state, player_idx) {
         actions.push(LegalAction::ActivateTactic);
@@ -124,6 +129,30 @@ pub(super) fn enumerate_turn_options(
     if undo.can_undo() {
         actions.push(LegalAction::Undo);
     }
+}
+
+pub(crate) fn can_rotate_master_of_chaos_free(state: &GameState, player_idx: usize) -> bool {
+    let player = &state.players[player_idx];
+    state.round_phase == mk_types::enums::RoundPhase::PlayerTurns
+        && state.combat.is_none()
+        && state.pending_cooperative_assault_end_turn.is_none()
+        && player
+            .master_of_chaos_state
+            .as_ref()
+            .is_some_and(|m| m.free_rotate_available)
+        && !player.flags.intersects(
+            PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT
+                | PlayerFlags::IS_INTERACTING
+                | PlayerFlags::IS_RESTING
+                | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::HAS_MOVED_THIS_TURN
+                | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
+                | PlayerFlags::HAS_COMBATTED_THIS_TURN
+                | PlayerFlags::HAS_RESTED_THIS_TURN
+                | PlayerFlags::DISCARDED_CARD_THIS_TURN
+                | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING,
+        )
+        && player.skill_cooldowns.used_this_turn.is_empty()
 }
 
 fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool {

@@ -44,6 +44,7 @@ describe("formatAction", () => {
       formatAction({ ChooseLevelUpSkill: { skill_index: 0, from_common_pool: true } })
     ).toBe("Level skill #0 (common)");
     expect(formatAction("EndTurn")).toBe("End Turn");
+    expect(formatAction("RotateMasterOfChaosFree")).toBe("Master of Chaos (free advance)");
     expect(formatAction("BurnMonastery")).toBe("Burn Monastery");
     expect(formatAction({ SelectArtifact: { card_id: "banner_of_glory" } })).toBe(
       "Select Artifact: Banner of Glory"

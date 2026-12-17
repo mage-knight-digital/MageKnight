@@ -10,7 +10,8 @@ use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    SOURCE_VOCAB, SOURCE_VOLKARE_FLEE, SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
+    SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
+    SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
 
 /// Derive the source string for a legal action and return its SOURCE_VOCAB index.
@@ -111,6 +112,7 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::UseSkill { .. } => {
             if in_combat { "combat.skills.activate" } else { "normal.skills.activate" }
         }
+        LegalAction::RotateMasterOfChaosFree => SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
         LegalAction::ReturnInteractiveSkill { .. } => "normal.skills.return",
 
         // === Pending resolutions ===
@@ -431,6 +433,7 @@ mod tests {
             LegalAction::ReturnInteractiveSkill {
                 skill_id: skill_id.clone(),
             },
+            LegalAction::RotateMasterOfChaosFree,
             LegalAction::ResolveDiscardForBonus {
                 choice_index: 0,
                 discard_count: 1,
