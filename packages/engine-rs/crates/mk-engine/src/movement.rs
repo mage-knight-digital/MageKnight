@@ -713,18 +713,28 @@ pub(crate) fn enter_assault_combat(
 
 /// Whether `coord` is a safe space for `player_idx` to end movement on.
 ///
-/// Requires the hex to be revealed, normally passable (`get_terrain_cost` is `Some`
-/// and not blocked by an active `TerrainProhibition`), free of active rampaging enemies
-/// and assault targets (`detect_assault` is `None`), unoccupied by Volkare, and
-/// unoccupied by other heroes unless the hex is a Portal or conquered City.
+/// Requires the hex to be revealed, passable (`get_terrain_cost` is `Some` or an
+/// active `TerrainSafe` modifier matches the terrain, and not blocked by an active
+/// `TerrainProhibition`), free of active rampaging enemies and assault targets
+/// (`detect_assault` is `None`), unoccupied by Volkare, and unoccupied by other
+/// heroes unless the hex is a Portal or conquered City.
 pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> bool {
     let Some(hex) = state.map.hexes.get(&coord.key()) else {
         return false;
     };
-    if get_terrain_cost(hex.terrain, state.time_of_day).is_none() {
+    let player_id = &state.players[player_idx].id;
+    let terrain_safe = state.active_modifiers.iter().any(|m| {
+        crate::modifiers::modifier_applies_to_player(m, player_id)
+            && matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::TerrainSafe { terrain }
+                    if terrain == mk_types::modifier::TerrainOrAll::All
+                        || terrain == mk_types::modifier::TerrainOrAll::Specific(hex.terrain)
+            )
+    });
+    if get_terrain_cost(hex.terrain, state.time_of_day).is_none() && !terrain_safe {
         return false;
     }
-    let player_id = &state.players[player_idx].id;
     if modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)).any(|m| {
         matches!(
             &m.effect,

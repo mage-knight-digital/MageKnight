@@ -2,7 +2,8 @@ use super::*;
 use mk_data::cards::{
     CARD_AGILITY, CARD_AMBUSH, CARD_BANNER_OF_COMMAND, CARD_BOW_OF_STARSDAWN, CARD_CHIVALRY,
     CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL, CARD_FIRE_BOLT, CARD_ICE_BOLT, CARD_MANA_BOLT,
-    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC, CARD_RAGE,
+    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MOUNTAIN_LORE, CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC,
+    CARD_RAGE,
     CARD_SWIFTNESS, CARD_THREATEN, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS};
@@ -3589,6 +3590,75 @@ fn flight_via_circlet_executes_once_and_sets_destination_choice() {
     assert_eq!(state.players[0].position, Some(dest_b));
     assert!(state.players[0].pending.active.is_none());
     assert!(state.players[0].skill_cooldowns.used_this_round.is_empty());
+}
+
+#[test]
+fn flight_with_mountain_lore_powered_allows_landing_on_mountain() {
+    use mk_types::hex::HexCoord;
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let mountain = HexCoord::new(1, 0);
+    let lake = HexCoord::new(0, -1);
+    let plains = HexCoord::new(-1, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, mountain, Terrain::Mountain, None);
+    insert_test_hex(&mut state, lake, Terrain::Lake, None);
+    insert_test_hex(&mut state, plains, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    // 1. Without Mountain Lore powered: only Plains (-1, 0) is safe (Mountain and Lake excluded).
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "without TerrainSafe, only Plains (-1,0) is safe so Flight auto-resolves there"
+    );
+    assert_eq!(state.players[0].position, Some(plains));
+
+    // Undo Flight activation back to origin
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].position, Some(origin));
+
+    // 2. Play Mountain Lore powered (Green mana) -> grants TerrainSafe(Mountain).
+    state.players[0].hand = vec![CardId::from(CARD_MOUNTAIN_LORE)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MOUNTAIN_LORE),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Now Flight must offer Plains (-1, 0) AND Mountain (1, 0), while still excluding Lake (0, -1).
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected Flight choice with Plains and Mountain options");
+    };
+    let mk_types::pending::ChoiceResolution::FlightDestination { ref options } = choice.resolution
+    else {
+        panic!("expected FlightDestination, got {:?}", choice.resolution);
+    };
+    assert_eq!(
+        options.iter().map(|o| o.coord).collect::<Vec<_>>(),
+        vec![plains, mountain]
+    );
+
+    resolve_choice(&mut state, &mut undo, 1); // fly onto Mountain (1, 0)
+    assert_eq!(state.players[0].position, Some(mountain));
 }
 
 // ---- Leadership (Norowas): 3 choices (Block+3, Attack+2, Ranged+1) ----
