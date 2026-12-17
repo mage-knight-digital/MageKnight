@@ -26,6 +26,25 @@ const X_SPACE_REPUTATION: i8 = -7;
 // Reputation & city shield influence bonus
 // =============================================================================
 
+/// Effective position on the Reputation track for `player_idx`.
+///
+/// Returns `0` when `RuleOverride::IgnoreReputation` is active (Krang's
+/// *Arcane Disguise* option 2), suppressing all reputation-track position
+/// effects without mutating `player.reputation` or suppressing city shields.
+pub(crate) fn effective_reputation(state: &GameState, player_idx: usize) -> i8 {
+    if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::IgnoreReputation) {
+        0
+    } else {
+        state.players[player_idx].reputation
+    }
+}
+
+/// Whether `player_idx` is blocked from interacting at inhabited sites by
+/// standing on the X space (`-7`) of the Reputation track.
+pub(crate) fn is_blocked_by_x_space_reputation(state: &GameState, player_idx: usize) -> bool {
+    effective_reputation(state, player_idx) == X_SPACE_REPUTATION
+}
+
 /// Reputation influence bonus table (asymmetric, per rulebook).
 ///
 /// | Rep | Bonus |
@@ -94,7 +113,7 @@ fn pending_interaction_bonus_with_rep_sign(
         return None;
     }
 
-    let rep_bonus = rep_sign * reputation_influence_bonus(player.reputation);
+    let rep_bonus = rep_sign * reputation_influence_bonus(effective_reputation(state, player_idx));
     let shield_bonus = if site.site_type == SiteType::City && site.is_conquered {
         hex_state
             .shield_tokens
@@ -210,7 +229,7 @@ fn validate_commerce_context<'a>(
             "{action_name}: cannot interact with locals while resting"
         ));
     }
-    if player.reputation == X_SPACE_REPUTATION {
+    if is_blocked_by_x_space_reputation(state, player_idx) {
         return Err(format!("{action_name}: blocked by X-space reputation"));
     }
 
@@ -734,7 +753,7 @@ pub(crate) fn compute_unit_recruit_cost(
     let rep_delta = if is_glade {
         0
     } else {
-        let base_mod = reputation_cost_modifier(player.reputation);
+        let base_mod = reputation_cost_modifier(effective_reputation(state, player_idx));
         if unit.reversed_reputation && base_mod != 0 && !rep_bonus_applied {
             // Thugs, bonus not yet applied: the blanket bonus (clamped at 0)
             // is applied before payment, so charge exactly what leaves the

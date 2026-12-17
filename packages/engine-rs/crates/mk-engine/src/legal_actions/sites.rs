@@ -163,7 +163,7 @@ pub(super) fn enumerate_site_actions(
     }
 
     // === Inhabited site interactions below — blocked by X-space (rep -7) ===
-    if player.reputation == -7 {
+    if commerce::is_blocked_by_x_space_reputation(state, player_idx) {
         return;
     }
 
