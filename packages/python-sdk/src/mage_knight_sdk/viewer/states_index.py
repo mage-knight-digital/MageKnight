@@ -7,7 +7,6 @@ from pathlib import Path
 
 from .ndjson_index import (
     cleanup_temp_paths,
-    count_entries,
     create_temp_sibling,
     publish_data_and_index,
 )
@@ -83,27 +82,33 @@ def build_states_ndjson(
     return count
 
 
-def _load_states_index(index_path: Path) -> list[tuple[int, int]]:
-    out: list[tuple[int, int]] = []
-    with open(index_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("total\t") or line.startswith("player_count\t"):
-                continue
-            a, b = line.split("\t", 1)
-            out.append((int(a), int(b)))
-    return out
-
-
-def _player_count_from_index(index_path: Path) -> int:
-    if not index_path.exists():
-        return 1
-    with open(index_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line.startswith("player_count\t"):
-                return int(line.split("\t", 1)[1])
-    return 1
+def _read_states_index_meta(
+    index_path: Path,
+) -> tuple[int, int, list[tuple[int, int]]] | None:
+    """Parse (total, player_count, byte_offsets) from states index, or None if missing/invalid."""
+    if not index_path.is_file():
+        return None
+    total: int | None = None
+    player_count = 1
+    entries: list[tuple[int, int]] = []
+    try:
+        with open(index_path, encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line:
+                    continue
+                key, value = line.split("\t", 1)
+                if key == "total":
+                    total = int(value)
+                elif key == "player_count":
+                    player_count = int(value)
+                else:
+                    entries.append((int(key), int(value)))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if total is None or total <= 0 or player_count <= 0:
+        return None
+    return total, player_count, entries
 
 
 def read_state_at_step(states_path: Path, index_path: Path, step: int) -> list[dict] | None:
@@ -111,55 +116,41 @@ def read_state_at_step(states_path: Path, index_path: Path, step: int) -> list[d
     Each view is the full message: { player_id, message_type, payload }.
     So you get one entry per player, each with that player's filtered state.
     """
-    if not states_path.exists():
+    if step < 0 or not states_path.is_file():
         return None
-    total = _states_total(index_path)
-    if total is None or total == 0:
+    meta = _read_states_index_meta(index_path)
+    if meta is None:
         return None
-    player_count = _player_count_from_index(index_path)
-    if player_count <= 0:
-        return None
+    total, player_count, index = meta
     # step N => messages at lines (N+1)*player_count .. (N+1)*player_count + player_count - 1
     start_line_idx = (step + 1) * player_count
     if start_line_idx + player_count > total:
         return None
-    if step < 0:
-        return None
-    if index_path.exists():
-        index = _load_states_index(index_path)
-        start_line = 0
-        start_byte = 0
-        for line_no, byte_offset in index:
-            if line_no <= start_line_idx:
-                start_line = line_no
-                start_byte = byte_offset
-            else:
-                break
-        to_skip = start_line_idx - start_line
-    else:
-        start_byte = 0
-        to_skip = start_line_idx
+
+    start_line = 0
+    start_byte = 0
+    for line_no, byte_offset in index:
+        if line_no <= start_line_idx:
+            start_line = line_no
+            start_byte = byte_offset
+        else:
+            break
+    to_skip = start_line_idx - start_line
 
     updates: list[dict] = []
-    with open(states_path, "r", encoding="utf-8") as f:
-        f.seek(start_byte)
-        for _ in range(to_skip):
-            f.readline()
-        for _ in range(player_count):
-            line = f.readline()
-            if not line:
-                break
-            line = line.strip()
-            if not line:
-                continue
-            updates.append(json.loads(line))
+    try:
+        with open(states_path, "r", encoding="utf-8") as f:
+            f.seek(start_byte)
+            for _ in range(to_skip):
+                f.readline()
+            for _ in range(player_count):
+                line = f.readline()
+                if not line:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                updates.append(json.loads(line))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
     return updates if len(updates) == player_count else None
-
-
-def _states_total(index_path: Path) -> int | None:
-    return count_entries(index_path)
-
-
-def states_count(index_path: Path) -> int | None:
-    """Return total number of state steps, or None if not built."""
-    return _states_total(index_path)

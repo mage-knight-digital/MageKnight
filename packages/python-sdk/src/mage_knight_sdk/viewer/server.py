@@ -24,7 +24,6 @@ from .replay_converter import (
 from .states_index import (
     build_states_ndjson,
     read_state_at_step,
-    states_count,
 )
 
 # Artifacts dir relative to package (python-sdk/sim-artifacts)
@@ -75,7 +74,7 @@ def _has_valid_replay_cache(root: Path, json_path: Path) -> bool:
 
 def _has_ready_states(states_path: Path, states_index_path: Path) -> bool:
     """Return True when both states NDJSON and its finalized index exist."""
-    return states_path.is_file() and states_count(states_index_path) is not None
+    return states_path.is_file() and count_entries(states_index_path) is not None
 
 
 def create_app(artifacts_dir: Path | None = None) -> Flask:
@@ -283,8 +282,8 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                             "hasStates": False,
                         })
                     return jsonify({"total": total, "status": "ready", "hasStates": True})
-                for stale in (ndjson_path, index_path, states_path, states_index_path):
-                    _safe_unlink(stale)
+            for stale in (ndjson_path, index_path, states_path, states_index_path):
+                _safe_unlink(stale)
             build_status[artifact_key] = "building"
             try:
                 threading.Thread(target=do_build, daemon=True).start()
@@ -329,7 +328,9 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
             return jsonify({"error": "not found"}), 404
         ndjson_path = json_path.with_suffix(json_path.suffix + ".ndjson")
         index_path = json_path.with_suffix(json_path.suffix + ".ndjson.idx")
-        if not ndjson_path.is_file() or count_entries(index_path) is None:
+        with build_lock:
+            is_building = build_status.get(json_path.name) == "building"
+        if is_building or not ndjson_path.is_file() or count_entries(index_path) is None:
             return jsonify({"error": "not prepared"}), 400
         try:
             offset = int(request.args.get("offset", 0))
@@ -346,11 +347,20 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
         json_path = _safe_artifact_path(root, name)
         if json_path is None:
             return jsonify({"error": "not found"}), 404
+        artifact_key = json_path.name
         states_path = json_path.with_suffix(json_path.suffix + ".states.ndjson")
         states_index_path = json_path.with_suffix(json_path.suffix + ".states.ndjson.idx")
-        with build_lock:
-            is_building_states = json_path.name in states_building
-        if is_building_states or not _has_ready_states(states_path, states_index_path):
+
+        def _is_states_unready() -> bool:
+            with build_lock:
+                if (
+                    build_status.get(artifact_key) == "building"
+                    or artifact_key in states_building
+                ):
+                    return True
+            return not _has_ready_states(states_path, states_index_path)
+
+        if _is_states_unready():
             return jsonify({"error": "states not prepared"}), 400
         try:
             step = int(request.args.get("step", 0))
@@ -360,7 +370,14 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
             return jsonify({"error": "invalid step"}), 400
         updates = read_state_at_step(states_path, states_index_path, step)
         if updates is None:
-            return jsonify({"error": "step out of range"}), 404
+            if _is_states_unready():
+                return jsonify({"error": "states not prepared"}), 400
+            # Retry once in case an atomic publication finished between readiness and read.
+            updates = read_state_at_step(states_path, states_index_path, step)
+            if updates is None:
+                if _is_states_unready():
+                    return jsonify({"error": "states not prepared"}), 400
+                return jsonify({"error": "step out of range"}), 404
         return jsonify({"step": step, "updates": updates})
 
     return app
