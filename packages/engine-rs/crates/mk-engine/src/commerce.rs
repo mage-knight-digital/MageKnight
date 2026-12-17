@@ -725,6 +725,20 @@ pub(crate) fn has_bonds_of_loyalty(player: &PlayerState) -> bool {
         .any(|s| s.as_str() == SKILL_NOROWAS_BONDS_OF_LOYALTY)
 }
 
+/// Bind `inst_id` to the Bonds of Loyalty slot when `player` has exceeded their
+/// normal level command slots and the Bonds slot is currently empty.
+pub(crate) fn maybe_bind_overflow_to_bonds_slot(
+    player: &mut PlayerState,
+    inst_id: mk_types::ids::UnitInstanceId,
+) {
+    if player.bonds_of_loyalty_unit_instance_id.is_none() && has_bonds_of_loyalty(player) {
+        let normal_slots = get_level_stats(player.level).command_slots as usize;
+        if player.units.len() > normal_slots {
+            player.bonds_of_loyalty_unit_instance_id = Some(inst_id);
+        }
+    }
+}
+
 /// Compute the influence cost to recruit `unit` at `site` (`recruit_site`),
 /// given the player's `effective_influence` (which already accounts for any
 /// unapplied blanket reputation + city shield bonus).

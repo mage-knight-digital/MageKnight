@@ -1265,7 +1265,12 @@ pub(super) fn apply_select_reward(
                 used_ability_indices: Vec::new(),
                 mana_token: None,
             };
+            let inst_id = new_unit.instance_id.clone();
             state.players[player_idx].units.push(new_unit);
+            crate::commerce::maybe_bind_overflow_to_bonds_slot(
+                &mut state.players[player_idx],
+                inst_id,
+            );
 
             // Replenish unit offer from deck
             if !state.decks.unit_deck.is_empty() {
@@ -1678,7 +1683,9 @@ pub(super) fn apply_disband_unit_for_reward(
         used_ability_indices: Vec::new(),
         mana_token: None,
     };
+    let inst_id = new_unit.instance_id.clone();
     state.players[player_idx].units.push(new_unit);
+    crate::commerce::maybe_bind_overflow_to_bonds_slot(&mut state.players[player_idx], inst_id);
 
     // Replenish unit offer from deck
     if !state.decks.unit_deck.is_empty() {

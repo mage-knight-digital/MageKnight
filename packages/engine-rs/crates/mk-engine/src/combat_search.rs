@@ -2910,9 +2910,8 @@ fn max_remaining_attack(state: &GameState) -> u32 {
         }
     }
 
-    // Include attack available from ready, unwounded units when combat allows units.
-    let units_allowed = state.combat.as_ref().is_some_and(|c| c.units_allowed);
-    let max_from_units = if units_allowed {
+    // Include attack available from ready, unwounded units allowed in this combat.
+    let max_from_units = if let Some(combat) = state.combat.as_ref() {
         let mut active_unit_bonus = 0u32;
         for modifier in &state.active_modifiers {
             match &modifier.effect {
@@ -2934,7 +2933,15 @@ fn max_remaining_attack(state: &GameState) -> u32 {
         let coordinated_fire_bonus: u32 = player
             .units
             .iter()
-            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter(|u| {
+                !u.wounded
+                    && u.state == UnitState::Ready
+                    && crate::combat_resolution::is_unit_allowed_in_combat(
+                        combat,
+                        player,
+                        u.instance_id.as_str(),
+                    )
+            })
             .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
             .flat_map(|def| def.abilities.iter())
             .filter_map(|slot| match slot.ability {
@@ -2948,7 +2955,15 @@ fn max_remaining_attack(state: &GameState) -> u32 {
         player
             .units
             .iter()
-            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter(|u| {
+                !u.wounded
+                    && u.state == UnitState::Ready
+                    && crate::combat_resolution::is_unit_allowed_in_combat(
+                        combat,
+                        player,
+                        u.instance_id.as_str(),
+                    )
+            })
             .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
             .map(|def| {
                 let base_max = def
@@ -3116,11 +3131,19 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     }
 
     // Ready units with armor-reduction, instant-defeat, or unit-ready abilities
-    if state.combat.as_ref().is_some_and(|c| c.units_allowed) {
+    if let Some(combat) = state.combat.as_ref() {
         let unit_special = player
             .units
             .iter()
-            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter(|u| {
+                !u.wounded
+                    && u.state == UnitState::Ready
+                    && crate::combat_resolution::is_unit_allowed_in_combat(
+                        combat,
+                        player,
+                        u.instance_id.as_str(),
+                    )
+            })
             .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
             .flat_map(|def| def.abilities.iter())
             .any(|slot| match &slot.ability {
@@ -3277,11 +3300,19 @@ fn state_can_exceed_score_bound(state: &GameState) -> bool {
     {
         return true;
     }
-    if state.combat.as_ref().is_some_and(|c| c.units_allowed)
-        && player
+    if state.combat.as_ref().is_some_and(|combat| {
+        player
             .units
             .iter()
-            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter(|u| {
+                !u.wounded
+                    && u.state == UnitState::Ready
+                    && crate::combat_resolution::is_unit_allowed_in_combat(
+                        combat,
+                        player,
+                        u.instance_id.as_str(),
+                    )
+            })
             .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
             .flat_map(|def| def.abilities.iter())
             .any(|slot| {
@@ -3293,7 +3324,7 @@ fn state_can_exceed_score_bound(state: &GameState) -> bool {
                         | mk_data::units::UnitAbility::ScoutPeek { .. }
                 )
             })
-    {
+    }) {
         return true;
     }
     player.skills.iter().any(|skill_id| {

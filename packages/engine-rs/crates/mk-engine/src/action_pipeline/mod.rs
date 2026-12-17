@@ -38,6 +38,7 @@ pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use combat_end::check_mines_liberation_scenario_end;
+pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
 pub(crate) use tactics::build_turn_start_tactic_pending;
 pub(crate) use turn_flow::end_turn_result_to_apply;

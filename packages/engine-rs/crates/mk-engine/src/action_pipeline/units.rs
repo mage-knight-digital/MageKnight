@@ -68,17 +68,12 @@ pub(super) fn apply_recruit_unit(
     state.players[player_idx].units.push(unit);
     counter!("mk_unit_recruited", "unit" => unit_id.as_str().to_string()).increment(1);
 
-    // Bonds of Loyalty: track the bonds unit if this fills the extra slot
+    // Bonds of Loyalty: bind the first recruited unit while the Bonds slot is empty
+    // (matches the -5 discount in `compute_unit_recruit_cost`).
     if state.players[player_idx].bonds_of_loyalty_unit_instance_id.is_none()
         && commerce::has_bonds_of_loyalty(&state.players[player_idx])
     {
-        let normal_slots = mk_data::levels::get_level_stats(
-            state.players[player_idx].level,
-        )
-        .command_slots as usize;
-        if state.players[player_idx].units.len() > normal_slots {
-            state.players[player_idx].bonds_of_loyalty_unit_instance_id = Some(inst_id);
-        }
+        state.players[player_idx].bonds_of_loyalty_unit_instance_id = Some(inst_id);
     }
 
     state.players[player_idx]
@@ -151,8 +146,14 @@ pub(super) fn apply_activate_unit(
     }
 
     if let Some(ref combat) = state.combat {
-        crate::legal_actions::units::unit_combat_gate(state, player_idx, combat, unit_id.as_str())
-            .map_err(|reason| ApplyError::InternalError(format!("ActivateUnit: {reason}")))?;
+        crate::legal_actions::units::unit_combat_gate(
+            state,
+            player_idx,
+            combat,
+            unit_id.as_str(),
+            Some(unit_instance_id.as_str()),
+        )
+        .map_err(|reason| ApplyError::InternalError(format!("ActivateUnit: {reason}")))?;
     }
     if !crate::legal_actions::units::unit_ability_usable_with_own_mana(state, player_idx, slot) {
         return Err(ApplyError::InternalError(format!(

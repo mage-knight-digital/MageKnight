@@ -300,17 +300,27 @@ fn ability_is_playable_in_combat_with(
 }
 
 /// Combat-wide conditions for activating any unit in `combat`, independent of
-/// Heroes assault payment: the player must be active, units must be allowed
-/// (not in a Dungeon/Tomb), and the phase must not be Assign Damage.
+/// Heroes assault payment: the player must be active, the unit must be allowed
+/// (Dungeon/Tomb/burning monastery blocks non-Bonds units), and the phase must
+/// not be Assign Damage.
 pub(crate) fn unit_combat_base_gate(
     state: &GameState,
     player_idx: usize,
     combat: &CombatState,
+    unit_instance_id: Option<&str>,
 ) -> Result<(), &'static str> {
     if !super::is_active_player(state, player_idx) {
         return Err("not active player in combat");
     }
-    if !combat.units_allowed {
+    let allowed = match unit_instance_id {
+        Some(id) => crate::combat_resolution::is_unit_allowed_in_combat(
+            combat,
+            &state.players[player_idx],
+            id,
+        ),
+        None => combat.units_allowed,
+    };
+    if !allowed {
         return Err("units are not allowed in this combat");
     }
     if combat.phase == CombatPhase::AssignDamage {
@@ -328,8 +338,9 @@ pub(crate) fn unit_combat_gate(
     player_idx: usize,
     combat: &CombatState,
     unit_id: &str,
+    unit_instance_id: Option<&str>,
 ) -> Result<(), &'static str> {
-    unit_combat_base_gate(state, player_idx, combat)?;
+    unit_combat_base_gate(state, player_idx, combat, unit_instance_id)?;
     if crate::combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id)
         && !combat.paid_heroes_assault_influence
     {
@@ -414,7 +425,15 @@ pub(super) fn enumerate_unit_activations(
         }
 
         if let Some(combat) = combat {
-            if unit_combat_gate(state, player_idx, combat, unit.unit_id.as_str()).is_err() {
+            if unit_combat_gate(
+                state,
+                player_idx,
+                combat,
+                unit.unit_id.as_str(),
+                Some(unit.instance_id.as_str()),
+            )
+            .is_err()
+            {
                 continue;
             }
         }

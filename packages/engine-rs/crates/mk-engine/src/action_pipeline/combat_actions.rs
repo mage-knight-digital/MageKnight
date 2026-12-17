@@ -1430,7 +1430,11 @@ pub(super) fn apply_assign_damage_to_unit(
             });
             let message = if options.forced_unit_id.is_some() {
                 "AssignDamageToUnit: damage is redirected to another unit"
-            } else if !combat.units_allowed {
+            } else if !combat_resolution::is_unit_allowed_in_combat(
+                combat,
+                player,
+                unit_instance_id.as_str(),
+            ) {
                 "AssignDamageToUnit: units are not allowed in this combat"
             } else if unpaid_thugs {
                 "AssignDamageToUnit: Thugs require 2 influence payment before absorbing damage"

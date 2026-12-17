@@ -2,7 +2,7 @@
 
 use arrayvec::ArrayVec;
 use mk_data::cards::{CARD_BANNER_OF_PROTECTION, CARD_WOUND};
-use mk_types::ids::CardId;
+use mk_types::ids::{CardId, SkillId};
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
 
@@ -145,10 +145,7 @@ pub(super) fn apply_resolve_circlet_of_proficiency(
             if let Some(pos) = state.offers.common_skills.iter().position(|s| s == skill_id) {
                 state.offers.common_skills.remove(pos);
             }
-            state.players[player_idx].skills.push(skill_id_clone.clone());
-
-            // Apply passive modifiers if the skill has any
-            skills::push_passive_skill_modifiers(state, player_idx, &skill_id_clone);
+            on_skill_acquired(state, player_idx, &skill_id_clone, Some(undo_stack));
         }
     }
 
@@ -232,6 +229,36 @@ pub(super) fn resolve_choice_to_apply(
     }
 }
 
+/// Shared side effects when `player_idx` permanently acquires `skill_id`.
+fn on_skill_acquired(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    undo_stack: Option<&mut UndoStack>,
+) {
+    state.players[player_idx].skills.push(skill_id.clone());
+    skills::push_passive_skill_modifiers(state, player_idx, skill_id);
+    let mut revealed_hidden_or_rng =
+        skills_interactive::init_master_of_chaos_if_needed(state, player_idx, skill_id);
+
+    if skill_id.as_str() == mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY {
+        let count = 2.min(state.decks.unit_deck.len());
+        for _ in 0..count {
+            let unit_id = state.decks.unit_deck.remove(0);
+            state.offers.units.push(unit_id);
+        }
+        if count > 0 {
+            revealed_hidden_or_rng = true;
+        }
+    }
+
+    if revealed_hidden_or_rng {
+        if let Some(stack) = undo_stack {
+            stack.set_checkpoint();
+        }
+    }
+}
+
 /// Step 1: Choose a skill from drawn pair or common pool.
 /// If from common pool, the AA is auto-resolved (forced lowest position).
 /// If from drawn pair, transitions to SelectAdvancedAction phase.
@@ -264,9 +291,7 @@ pub(super) fn apply_choose_level_up_skill(
             )));
         }
         let chosen_skill = state.offers.common_skills.remove(skill_index);
-        state.players[player_idx].skills.push(chosen_skill.clone());
-        skills::push_passive_skill_modifiers(state, player_idx, &chosen_skill);
-        skills_interactive::init_master_of_chaos_if_needed(state, player_idx, &chosen_skill);
+        on_skill_acquired(state, player_idx, &chosen_skill, None);
         for skill in reward.drawn_skills.iter() {
             state.offers.common_skills.push(skill.clone());
         }
@@ -300,9 +325,7 @@ pub(super) fn apply_choose_level_up_skill(
             )));
         }
         let chosen_skill = reward.drawn_skills[skill_index].clone();
-        state.players[player_idx].skills.push(chosen_skill.clone());
-        skills::push_passive_skill_modifiers(state, player_idx, &chosen_skill);
-        skills_interactive::init_master_of_chaos_if_needed(state, player_idx, &chosen_skill);
+        on_skill_acquired(state, player_idx, &chosen_skill, None);
         // Add unchosen drawn skills to common pool
         for (i, skill) in reward.drawn_skills.iter().enumerate() {
             if i != skill_index {
