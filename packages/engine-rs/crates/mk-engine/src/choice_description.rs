@@ -1362,12 +1362,9 @@ pub(crate) fn describe_choice_resolution(
             ChoiceCardTargetKind::ShapeshiftTransform => Some(format!("Transform {}", card_id)),
             ChoiceCardTargetKind::DiscardForCrystal => Some(format!("Discard {}", card_id)),
             ChoiceCardTargetKind::InvocationDiscard {
-                is_wound,
+                is_wound: _,
                 mana_color,
-            } => {
-                let action = if is_wound { "Throw away" } else { "Discard" };
-                Some(format!("{} {} for {:?} mana", action, card_id, mana_color))
-            }
+            } => Some(format!("Discard {} for {:?} mana", card_id, mana_color)),
             ChoiceCardTargetKind::BloodBasicAa => mk_data::cards::get_card(card_id.as_str())
                 .map(|def| format!("Gain {}", def.name)),
             ChoiceCardTargetKind::BloodPoweredAa => mk_data::cards::get_card(card_id.as_str())

@@ -206,16 +206,9 @@ pub(crate) fn public_choice_description(
                 ChoiceResolution::MagicTalentDiscardSelect { .. } => {
                     Some("Discard a card".to_string())
                 }
-                ChoiceResolution::InvocationDiscard { options } => {
-                    options.get(index).map(|option| {
-                        let action = if option.is_wound {
-                            "Throw away"
-                        } else {
-                            "Discard"
-                        };
-                        format!("{} a card for {:?} mana", action, option.mana_color)
-                    })
-                }
+                ChoiceResolution::InvocationDiscard { options } => options
+                    .get(index)
+                    .map(|option| format!("Discard a card for {:?} mana", option.mana_color)),
                 ChoiceResolution::DiscardForCrystalSelect { optional, .. } => Some(
                     if *optional && index == 0 {
                         "Skip"

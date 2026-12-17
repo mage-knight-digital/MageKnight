@@ -1058,18 +1058,13 @@ pub(crate) fn apply_invocation(
         }
     }
 
-    if options.len() == 1 {
-        // Auto-resolve single option
-        execute_invocation(state, player_idx, &options[0]);
-    } else {
-        super::set_skill_placeholder_choice(
-            state,
-            player_idx,
-            skill_id,
-            options.len(),
-            ChoiceResolution::InvocationDiscard { options },
-        );
-    }
+    super::set_skill_placeholder_choice(
+        state,
+        player_idx,
+        skill_id,
+        options.len(),
+        ChoiceResolution::InvocationDiscard { options },
+    );
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1087,21 +1082,18 @@ pub(crate) fn execute_invocation(
 ) {
     let player = &mut state.players[player_idx];
 
-    // Remove first matching card from hand
-    if let Some(pos) = player.hand.iter().position(|c| *c == opt.card_id) {
-        player.hand.remove(pos);
-        if opt.is_wound {
-            state.wound_pile_count = Some(state.wound_pile_count.unwrap_or(0) + 1);
-        } else {
-            state.players[player_idx].discard.push(opt.card_id.clone());
-        }
-        state.players[player_idx]
-            .flags
-            .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
-    }
+    // Remove first matching card from hand; bail out if missing so no mana is conjured.
+    let Some(pos) = player.hand.iter().position(|c| *c == opt.card_id) else {
+        return;
+    };
+    player.hand.remove(pos);
+    player.discard.push(opt.card_id.clone());
+    player
+        .flags
+        .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
 
     // Gain mana token
-    state.players[player_idx].pure_mana.push(ManaToken {
+    player.pure_mana.push(ManaToken {
         color: opt.mana_color,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
@@ -1113,6 +1105,23 @@ pub(crate) fn execute_invocation(
 // Polarization skill handler
 // =============================================================================
 
+fn polarization_source_dice(
+    state: &GameState,
+    player_idx: usize,
+    is_day: bool,
+) -> impl Iterator<Item = &SourceDie> {
+    crate::mana::spendable_source_dice(
+        state,
+        player_idx,
+        crate::mana::source_dice_budget(state, player_idx),
+    )
+    .filter(move |die| {
+        !die.is_depleted
+            || (die.color == ManaColor::Black && is_day)
+            || (die.color == ManaColor::Gold && !is_day)
+    })
+}
+
 pub(crate) fn apply_polarization(
     state: &mut GameState,
     player_idx: usize,
@@ -1120,7 +1129,7 @@ pub(crate) fn apply_polarization(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::{ChoiceResolution, PolarizationOption, PolarizationSourceType};
 
-    let is_day = state.time_of_day == TimeOfDay::Day;
+    let is_day = !crate::mana::is_night_mana_rules(state);
 
     fn opposite_basic(c: ManaColor) -> Option<ManaColor> {
         match c {
@@ -1133,20 +1142,25 @@ pub(crate) fn apply_polarization(
     }
 
     let mut options: Vec<PolarizationOption> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = std::collections::BTreeSet::new();
 
     // 1. Tokens
     let player = &state.players[player_idx];
     for (idx, token) in player.pure_mana.iter().enumerate() {
         // Basic color → opposite
         if let Some(target) = opposite_basic(token.color) {
-            let key = (PolarizationSourceType::Token, token.color, target);
+            let key = (
+                PolarizationSourceType::Token,
+                token.color,
+                target,
+                token.cannot_power_spells,
+            );
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Token,
                     source_color: token.color,
                     target_color: target,
-                    cannot_power_spells: false,
+                    cannot_power_spells: token.cannot_power_spells,
                     token_index: Some(idx),
                     die_id: None,
                 });
@@ -1155,7 +1169,7 @@ pub(crate) fn apply_polarization(
         // Black (day) → any basic (cannot_power_spells)
         if token.color == ManaColor::Black && is_day {
             for target in &[ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White] {
-                let key = (PolarizationSourceType::Token, ManaColor::Black, *target);
+                let key = (PolarizationSourceType::Token, ManaColor::Black, *target, true);
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Token,
@@ -1170,13 +1184,18 @@ pub(crate) fn apply_polarization(
         }
         // Gold (night) → Black
         if token.color == ManaColor::Gold && !is_day {
-            let key = (PolarizationSourceType::Token, ManaColor::Gold, ManaColor::Black);
+            let key = (
+                PolarizationSourceType::Token,
+                ManaColor::Gold,
+                ManaColor::Black,
+                token.cannot_power_spells,
+            );
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Token,
                     source_color: ManaColor::Gold,
                     target_color: ManaColor::Black,
-                    cannot_power_spells: false,
+                    cannot_power_spells: token.cannot_power_spells,
                     token_index: Some(idx),
                     die_id: None,
                 });
@@ -1194,7 +1213,7 @@ pub(crate) fn apply_polarization(
         if count > 0 {
             let src = ManaColor::from(basic);
             if let Some(target) = opposite_basic(src) {
-                let key = (PolarizationSourceType::Crystal, src, target);
+                let key = (PolarizationSourceType::Crystal, src, target, false);
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Crystal,
@@ -1210,10 +1229,10 @@ pub(crate) fn apply_polarization(
     }
 
     // 3. Source dice
-    for die in crate::mana::exact_source_dice(state, player_idx) {
+    for die in polarization_source_dice(state, player_idx, is_day) {
         // Basic → opposite
         if let Some(target) = opposite_basic(die.color) {
-            let key = (PolarizationSourceType::Die, die.color, target);
+            let key = (PolarizationSourceType::Die, die.color, target, false);
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Die,
@@ -1228,7 +1247,7 @@ pub(crate) fn apply_polarization(
         // Black (day) → any basic
         if die.color == ManaColor::Black && is_day {
             for target in &[ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White] {
-                let key = (PolarizationSourceType::Die, ManaColor::Black, *target);
+                let key = (PolarizationSourceType::Die, ManaColor::Black, *target, true);
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Die,
@@ -1243,7 +1262,7 @@ pub(crate) fn apply_polarization(
         }
         // Gold (night) → Black
         if die.color == ManaColor::Gold && !is_day {
-            let key = (PolarizationSourceType::Die, ManaColor::Gold, ManaColor::Black);
+            let key = (PolarizationSourceType::Die, ManaColor::Gold, ManaColor::Black, false);
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Die,
@@ -1293,54 +1312,57 @@ pub(crate) fn execute_polarization(
 ) -> bool {
     use mk_types::pending::PolarizationSourceType;
 
+    let is_day = !crate::mana::is_night_mana_rules(state);
+
     match opt.source_type {
         PolarizationSourceType::Token => {
-            // Remove the token at the given index (or first matching color)
+            // Remove the token at the given index (or first matching color + restriction)
             let player = &mut state.players[player_idx];
             if let Some(idx) = opt.token_index {
                 if idx < player.pure_mana.len() && player.pure_mana[idx].color == opt.source_color {
                     player.pure_mana.remove(idx);
-                } else if let Some(pos) = player.pure_mana.iter().position(|t| t.color == opt.source_color) {
+                } else if let Some(pos) = player.pure_mana.iter().position(|t| {
+                    t.color == opt.source_color
+                        && (opt.source_color == ManaColor::Black
+                            || t.cannot_power_spells == opt.cannot_power_spells)
+                }) {
                     player.pure_mana.remove(pos);
+                } else if let Some(pos) =
+                    player.pure_mana.iter().position(|t| t.color == opt.source_color)
+                {
+                    player.pure_mana.remove(pos);
+                } else {
+                    return false;
                 }
+            } else {
+                return false;
             }
         }
         PolarizationSourceType::Crystal => {
             let player = &mut state.players[player_idx];
-            if let Some(basic) = opt.source_color.to_basic() {
-                let crystal = match basic {
-                    BasicManaColor::Red => &mut player.crystals.red,
-                    BasicManaColor::Blue => &mut player.crystals.blue,
-                    BasicManaColor::Green => &mut player.crystals.green,
-                    BasicManaColor::White => &mut player.crystals.white,
-                };
-                if *crystal > 0 {
-                    *crystal -= 1;
-                    match basic {
-                        BasicManaColor::Red => player.spent_crystals_this_turn.red += 1,
-                        BasicManaColor::Blue => player.spent_crystals_this_turn.blue += 1,
-                        BasicManaColor::Green => player.spent_crystals_this_turn.green += 1,
-                        BasicManaColor::White => player.spent_crystals_this_turn.white += 1,
-                    }
-                }
+            let Some(basic) = opt.source_color.to_basic() else {
+                return false;
+            };
+            let crystal = match basic {
+                BasicManaColor::Red => &mut player.crystals.red,
+                BasicManaColor::Blue => &mut player.crystals.blue,
+                BasicManaColor::Green => &mut player.crystals.green,
+                BasicManaColor::White => &mut player.crystals.white,
+            };
+            if *crystal == 0 {
+                return false;
             }
-            // Gain target crystal (polarization crystal→crystal keeps it as crystal)
-            if let Some(target_basic) = opt.target_color.to_basic() {
-                let target_crystal = match target_basic {
-                    BasicManaColor::Red => &mut state.players[player_idx].crystals.red,
-                    BasicManaColor::Blue => &mut state.players[player_idx].crystals.blue,
-                    BasicManaColor::Green => &mut state.players[player_idx].crystals.green,
-                    BasicManaColor::White => &mut state.players[player_idx].crystals.white,
-                };
-                if *target_crystal < 3 {
-                    *target_crystal += 1;
-                }
+            *crystal -= 1;
+            match basic {
+                BasicManaColor::Red => player.spent_crystals_this_turn.red += 1,
+                BasicManaColor::Blue => player.spent_crystals_this_turn.blue += 1,
+                BasicManaColor::Green => player.spent_crystals_this_turn.green += 1,
+                BasicManaColor::White => player.spent_crystals_this_turn.white += 1,
             }
-            return true; // Crystal→Crystal, no token added
         }
         PolarizationSourceType::Die => {
             let Some(die_id) = opt.die_id.as_ref().filter(|id| {
-                crate::mana::exact_source_dice(state, player_idx)
+                polarization_source_dice(state, player_idx, is_day)
                     .any(|die| die.id == **id && die.color == opt.source_color)
             }) else {
                 return false;
@@ -1351,10 +1373,15 @@ pub(crate) fn execute_polarization(
         }
     }
 
-    // Gain target mana token (for Token and Die sources)
+    let source = match opt.source_type {
+        PolarizationSourceType::Crystal => ManaTokenSource::Crystal,
+        PolarizationSourceType::Token | PolarizationSourceType::Die => ManaTokenSource::Effect,
+    };
+
+    // Gain target mana token
     state.players[player_idx].pure_mana.push(ManaToken {
         color: opt.target_color,
-        source: ManaTokenSource::Effect,
+        source,
         cannot_power_spells: opt.cannot_power_spells,
     });
     true
@@ -1965,7 +1992,7 @@ pub(crate) fn know_your_prey_targets<'a>(
 /// Short-circuit check for polarization options (used by enumeration gate).
 pub(crate) fn has_polarization_options(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
-    let is_day = state.time_of_day == TimeOfDay::Day;
+    let is_day = !crate::mana::is_night_mana_rules(state);
 
     fn is_basic(c: ManaColor) -> bool {
         matches!(c, ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White)
@@ -1986,7 +2013,7 @@ pub(crate) fn has_polarization_options(state: &GameState, player_idx: usize) -> 
     }
 
     // Check source dice
-    for die in crate::mana::exact_source_dice(state, player_idx) {
+    for die in polarization_source_dice(state, player_idx, is_day) {
         if is_basic(die.color) { return true; }
         if die.color == ManaColor::Black && is_day { return true; }
         if die.color == ManaColor::Gold && !is_day { return true; }
