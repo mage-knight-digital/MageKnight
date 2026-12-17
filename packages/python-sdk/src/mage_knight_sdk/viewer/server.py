@@ -186,7 +186,6 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                 with build_lock:
                     if build_status.get(artifact_key) == "error":
                         build_status[artifact_key] = total_for_states
-                    states_building.discard(artifact_key)
             except (ijson.JSONError, AttributeError, TypeError, ValueError):
                 logging.exception("Failed to parse artifact while building states ndjson")
                 cache_artifact = root / VIEWER_CACHE_DIR / artifact_key
@@ -195,11 +194,10 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
                     _safe_unlink(cache_artifact)
                 for partial in (states_path, states_index_path):
                     _safe_unlink(partial)
-                with build_lock:
-                    if used_cache:
+                if used_cache:
+                    with build_lock:
                         effective_json.pop(artifact_key, None)
                         build_status[artifact_key] = "error"
-                    states_building.discard(artifact_key)
             except Exception:
                 logging.exception("Failed to build states ndjson")
                 for partial in (states_path, states_index_path):

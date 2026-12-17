@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .ndjson_index import (
     cleanup_temp_paths,
+    count_entries,
     create_temp_sibling,
     publish_data_and_index,
 )
@@ -156,14 +157,7 @@ def read_state_at_step(states_path: Path, index_path: Path, step: int) -> list[d
 
 
 def _states_total(index_path: Path) -> int | None:
-    if not index_path.exists():
-        return None
-    with open(index_path, encoding="utf-8") as f:
-        for line in reversed(list(f)):
-            line = line.strip()
-            if line.startswith("total\t"):
-                return int(line.split("\t", 1)[1])
-    return None
+    return count_entries(index_path)
 
 
 def states_count(index_path: Path) -> int | None:

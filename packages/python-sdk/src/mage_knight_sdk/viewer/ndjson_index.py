@@ -508,11 +508,15 @@ def _summarize_events(events: list[dict]) -> dict:
 
 def count_entries(index_path: Path) -> int | None:
     """Return total entry count from index file if available; else None (need to build)."""
-    if not index_path.exists():
+    if not index_path.is_file():
         return None
-    with open(index_path, encoding="utf-8") as f:
-        for line in reversed(list(f)):
-            line = line.strip()
-            if line.startswith("total\t"):
-                return int(line.split("\t", 1)[1])
+    try:
+        with open(index_path, encoding="utf-8") as f:
+            for line in reversed(list(f)):
+                line = line.strip()
+                if line.startswith("total\t"):
+                    total = int(line.split("\t", 1)[1])
+                    return total if total >= 0 else None
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
     return None

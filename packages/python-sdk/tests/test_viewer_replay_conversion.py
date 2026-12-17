@@ -611,6 +611,56 @@ class TestViewerReplayConversion(unittest.TestCase):
                 False,
             )
 
+    def test_malformed_index_totals_report_not_ready_and_rebuild_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact_path = root / "malformed.json"
+            artifact_path.write_text(
+                json.dumps(_sample_artifact(OUTCOME_ENDED, game_ended=True, steps=1)),
+                encoding="utf-8",
+            )
+            (root / "malformed.json.ndjson").write_text('{"step": 0}\n', encoding="utf-8")
+            (root / "malformed.json.ndjson.idx").write_text("total\tbroken\n", encoding="utf-8")
+            (root / "malformed.json.states.ndjson").write_text(
+                '{"payload": {}}\n', encoding="utf-8"
+            )
+            (root / "malformed.json.states.ndjson.idx").write_text(
+                "total\tbroken\n", encoding="utf-8"
+            )
+
+            app = create_app(root)
+            client = app.test_client()
+
+            listed = client.get("/api/artifacts").get_json()["artifacts"]
+            self.assertEqual(len(listed), 1)
+            self.assertFalse(listed[0]["ready"])
+            self.assertFalse(listed[0]["hasStates"])
+            self.assertIsNone(listed[0]["total"])
+
+            self.assertEqual(
+                client.get("/api/artifacts/malformed.json/status").get_json(),
+                {"status": "none"},
+            )
+            self.assertEqual(
+                client.get("/api/artifacts/malformed.json/entries").status_code,
+                400,
+            )
+            self.assertEqual(
+                client.get("/api/artifacts/malformed.json/state?step=0").status_code,
+                400,
+            )
+
+            prep = client.post("/api/artifacts/malformed.json/prepare")
+            self.assertEqual(prep.status_code, 200)
+            self.assertEqual(
+                _poll_status_until_done(client, "malformed.json"),
+                {"status": "ready", "total": 1, "hasStates": True},
+            )
+            self.assertEqual(
+                client.get("/api/artifacts/malformed.json/state?step=0").status_code,
+                200,
+            )
+
     def test_preexisting_derived_files_from_failed_cache_are_not_reported_ready(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
