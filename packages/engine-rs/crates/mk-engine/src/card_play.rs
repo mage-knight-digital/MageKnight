@@ -3,7 +3,9 @@
 //! Matches TS `playCardCommand.ts` and `playCardSidewaysCommand.ts`.
 
 use mk_data::cards::{get_card, CARD_WOUND};
-use mk_data::skills::{SKILL_ARYTHEA_POWER_OF_PAIN, SKILL_KRANG_MANA_ENHANCEMENT};
+#[cfg(test)]
+use mk_data::skills::SKILL_ARYTHEA_POWER_OF_PAIN;
+use mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT;
 use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::*;
 use mk_types::modifier::{
@@ -314,23 +316,33 @@ pub(crate) fn is_die_available_with_overrides(
 
 pub use crate::modifiers::is_rule_active;
 
-/// Compute the effective sideways value for a card, considering active modifiers.
-///
-/// Base value: 0 for wounds, `card_def.sideways_value` for others.
-/// Modifiers can increase the value via `ModifierEffect::SidewaysValue`.
-pub fn get_effective_sideways_value(
+struct SidewaysSelection {
+    value: u32,
+    winning_modifier_id: Option<mk_types::ids::ModifierId>,
+    winning_group: Option<u32>,
+    winning_source: Option<ModifierSource>,
+}
+
+fn resolve_effective_sideways_value(
     state: &GameState,
     player_idx: usize,
     is_wound: bool,
     card_type: DeedCardType,
     card_powered_by: Option<BasicManaColor>,
-) -> u32 {
+) -> SidewaysSelection {
     let base_value: u32 = if is_wound { 0 } else { 1 };
     let player_id = &state.players[player_idx].id;
     let used_mana = state.players[player_idx]
         .flags
         .contains(PlayerFlags::USED_MANA_FROM_SOURCE);
-    let mut best = base_value;
+    let mut best = SidewaysSelection {
+        value: base_value,
+        winning_modifier_id: None,
+        winning_group: None,
+        winning_source: None,
+    };
+    let mut best_group_size = usize::MAX;
+
     for m in crate::modifiers::modifiers_for(
         &state.active_modifiers,
         crate::modifiers::ModifierTarget::Player(player_id),
@@ -341,6 +353,7 @@ pub fn get_effective_sideways_value(
             condition,
             mana_color,
             ref for_card_types,
+            activation_group,
         } = m.effect
         {
             if is_wound && !for_wounds {
@@ -359,10 +372,55 @@ pub fn get_effective_sideways_value(
                 }
                 _ => {}
             }
-            best = best.max(new_value);
+            // On equal winning value (e.g. Circlet Universal Power Black [3] vs Red [3, 4(Red)]),
+            // prefer the smaller/less-specialized group so higher-potential activations remain intact.
+            let group_size = match activation_group {
+                Some(group) => crate::modifiers::modifiers_for(
+                    &state.active_modifiers,
+                    crate::modifiers::ModifierTarget::Player(player_id),
+                )
+                .filter(|other| {
+                    matches!(
+                        other.effect,
+                        ModifierEffect::SidewaysValue {
+                            activation_group: Some(g),
+                            ..
+                        } if g == group
+                    )
+                })
+                .count(),
+                None => 1,
+            };
+            if new_value > best.value
+                || (best.winning_modifier_id.is_some()
+                    && new_value == best.value
+                    && group_size < best_group_size)
+            {
+                best = SidewaysSelection {
+                    value: new_value,
+                    winning_modifier_id: Some(m.id.clone()),
+                    winning_group: activation_group,
+                    winning_source: Some(m.source.clone()),
+                };
+                best_group_size = group_size;
+            }
         }
     }
     best
+}
+
+/// Compute the effective sideways value for a card, considering active modifiers.
+///
+/// Base value: 0 for wounds, `card_def.sideways_value` for others.
+/// Modifiers can increase the value via `ModifierEffect::SidewaysValue`.
+pub fn get_effective_sideways_value(
+    state: &GameState,
+    player_idx: usize,
+    is_wound: bool,
+    card_type: DeedCardType,
+    card_powered_by: Option<BasicManaColor>,
+) -> u32 {
+    resolve_effective_sideways_value(state, player_idx, is_wound, card_type, card_powered_by).value
 }
 
 // =============================================================================
@@ -403,13 +461,14 @@ pub(crate) fn play_card_sideways_with_value(
     // Look up card definition for sideways value
     let card_def = get_card(card_id.as_str()).ok_or(CardPlayError::CardNotFound)?;
     let is_wound = card_id.as_str() == CARD_WOUND;
-    let value = get_effective_sideways_value(
+    let selection = resolve_effective_sideways_value(
         state,
         player_idx,
         is_wound,
         card_def.card_type,
         card_def.powered_by.primary_color(),
     );
+    let value = selection.value;
 
     // Move card from hand to play area
     let player = &mut state.players[player_idx];
@@ -427,39 +486,48 @@ pub(crate) fn play_card_sideways_with_value(
     // Apply sideways effect
     apply_sideways_effect(state, player_idx, sideways_as, total_value);
 
-    // Power of Pain: consume one activation (one RuleOverride + one SidewaysValue) per wound sideways play.
-    if is_wound {
-        let pid = state.players[player_idx].id.clone();
-        let mut removed_rule = false;
-        let mut removed_value = false;
-        state.active_modifiers.retain(|m| {
-            let is_power_of_pain = matches!(
-                &m.source,
-                ModifierSource::Skill { skill_id, player_id }
-                    if skill_id.as_str() == SKILL_ARYTHEA_POWER_OF_PAIN && *player_id == pid
-            );
-            if !is_power_of_pain {
-                return true;
-            }
-            match &m.effect {
-                ModifierEffect::RuleOverride {
-                    rule: RuleOverride::WoundsPlayableSideways,
-                } if !removed_rule => {
-                    removed_rule = true;
-                    false
-                }
-                ModifierEffect::SidewaysValue {
-                    for_wounds: true, ..
-                } if !removed_value => {
-                    removed_value = true;
-                    false
-                }
-                _ => true,
-            }
-        });
-    }
+    // Consume only the winning sideways-skill activation (e.g. Power of Pain, Ritual of Pain,
+    // I Don't Give a Damn, Who Needs Magic, Universal Power, Wolf's Howl), leaving any
+    // non-SidewaysValue turn rules (such as SourceBlocked) and other activations intact.
+    consume_winning_sideways_activation(state, player_idx, is_wound, selection);
 
     Ok(total_value)
+}
+
+fn consume_winning_sideways_activation(
+    state: &mut GameState,
+    player_idx: usize,
+    is_wound: bool,
+    selection: SidewaysSelection,
+) {
+    let Some(winning_id) = selection.winning_modifier_id else {
+        return;
+    };
+    let player_id = state.players[player_idx].id.clone();
+    let mut removed_wound_rule = !is_wound;
+    state.active_modifiers.retain(|m| {
+        if !crate::modifiers::modifier_applies_to_player(m, &player_id) {
+            return true;
+        }
+        match &m.effect {
+            ModifierEffect::SidewaysValue {
+                activation_group, ..
+            } => {
+                if let Some(group) = selection.winning_group {
+                    *activation_group != Some(group)
+                } else {
+                    m.id != winning_id
+                }
+            }
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::WoundsPlayableSideways,
+            } if !removed_wound_rule && selection.winning_source.as_ref() == Some(&m.source) => {
+                removed_wound_rule = true;
+                false
+            }
+            _ => true,
+        }
+    });
 }
 
 /// Consume the first modifier applying to `player_id` whose effect yields a
@@ -1413,7 +1481,7 @@ mod tests {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
             effect: ModifierEffect::SidewaysValue {
-                new_value: 2, for_wounds: false, condition: None, mana_color: None, for_card_types: vec![],
+                new_value: 2, for_wounds: false, condition: None, mana_color: None, for_card_types: vec![], activation_group: None,
             },
             created_at_round: 1,
             created_by_player_id: pid,
@@ -1434,7 +1502,7 @@ mod tests {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
             effect: ModifierEffect::SidewaysValue {
-                new_value: 2, for_wounds: true, condition: None, mana_color: None, for_card_types: vec![],
+                new_value: 2, for_wounds: true, condition: None, mana_color: None, for_card_types: vec![], activation_group: None,
             },
             created_at_round: 1,
             created_by_player_id: pid,
@@ -1458,6 +1526,7 @@ mod tests {
             effect: ModifierEffect::SidewaysValue {
                 new_value: 3, for_wounds: false, condition: None, mana_color: None,
                 for_card_types: vec![DeedCardType::AdvancedAction, DeedCardType::Spell, DeedCardType::Artifact],
+                activation_group: None,
             },
             created_at_round: 1,
             created_by_player_id: pid,
@@ -1482,7 +1551,7 @@ mod tests {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
             effect: ModifierEffect::SidewaysValue {
-                new_value: 3, for_wounds: false, condition: Some(SidewaysCondition::NoManaUsed), mana_color: None, for_card_types: vec![],
+                new_value: 3, for_wounds: false, condition: Some(SidewaysCondition::NoManaUsed), mana_color: None, for_card_types: vec![], activation_group: None,
             },
             created_at_round: 1,
             created_by_player_id: pid,

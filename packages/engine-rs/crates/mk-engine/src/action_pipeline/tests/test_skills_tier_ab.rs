@@ -1,9 +1,9 @@
 use super::*;
 use mk_data::cards::{
-    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_CALL_TO_ARMS, CARD_CIRCLET_OF_PROFICIENCY,
-    CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_MANA_DRAW,
-    CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN,
-    CARD_TRANQUILITY, CARD_WOUND,
+    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BLOOD_RAGE, CARD_CALL_TO_ARMS,
+    CARD_CIRCLET_OF_PROFICIENCY, CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION,
+    CARD_IMPROVISATION, CARD_MANA_DRAW, CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_THREATEN, CARD_TRANQUILITY, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS,
@@ -272,6 +272,530 @@ fn wound_enumerated_sideways_with_power_of_pain() {
             if card_id.as_str() == CARD_WOUND)),
         "Wound should be sideways after Power of Pain"
     );
+}
+
+#[test]
+fn i_dont_give_a_damn_consumed_after_one_sideways_play() {
+    // Playing a Basic Action sideways (value 2) must remove BOTH the 2 and 3 modifiers.
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_BLOOD_RAGE)];
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 2);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::SidewaysValue { .. }
+        )),
+        "Basic Action sideways play must consume both I Don't Give a Damn modifiers"
+    );
+
+    // Subsequent Advanced Action sideways falls back to base 1 (not 3).
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_BLOOD_RAGE
+        )
+    });
+    assert_eq!(state.players[0].move_points, 3);
+}
+
+#[test]
+fn who_needs_magic_consumed_preserves_source_blocked_and_allows_second_skill() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_WHO_NEEDS_MAGIC);
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_TOVAK_I_DONT_GIVE_A_DAMN));
+    state.players[0].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_RAGE),
+    ];
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_WHO_NEEDS_MAGIC);
+
+    // First sideways play gets 3 (NoManaUsed) and consumes Who Needs Magic's SidewaysValue modifiers.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 3);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::SidewaysValue { .. }
+        )),
+        "Who Needs Magic SidewaysValue modifiers must be consumed"
+    );
+    assert!(
+        crate::card_play::is_rule_active(
+            &state,
+            0,
+            mk_types::modifier::RuleOverride::SourceBlocked
+        ),
+        "SourceBlocked must remain active for the rest of the turn"
+    );
+
+    // Without activating another skill, second card sideways gets base 1.
+    assert_eq!(
+        crate::card_play::get_effective_sideways_value(
+            &state,
+            0,
+            false,
+            DeedCardType::BasicAction,
+            Some(BasicManaColor::Blue),
+        ),
+        1
+    );
+
+    // Because SourceBlocked is not a SidewaysValue modifier, a second sideways skill IS allowed now.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_I_DONT_GIVE_A_DAMN
+        )),
+        "Second sideways skill should be usable once Who Needs Magic's SidewaysValue is consumed"
+    );
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_STAMINA
+        )
+    });
+    assert_eq!(state.players[0].move_points, 5); // 3 + 2
+    assert_eq!(
+        crate::card_play::get_effective_sideways_value(
+            &state,
+            0,
+            false,
+            DeedCardType::BasicAction,
+            Some(BasicManaColor::Red),
+        ),
+        1
+    );
+}
+
+#[test]
+fn universal_power_consumed_after_one_sideways_play() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER);
+    state.source.dice.clear();
+    state.players[0].crystals = Crystals::default();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_UNIVERSAL_POWER);
+
+    // Green March gets +4 and consumes both Universal Power modifiers.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 4);
+
+    // Second card sideways falls back to 1.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_SWIFTNESS
+        )
+    });
+    assert_eq!(state.players[0].move_points, 5);
+}
+
+#[test]
+fn wolfs_howl_consumed_after_one_sideways_play() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+
+    // Level 1, 0 units -> 4 + 1 = 5.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 5);
+
+    // Second card sideways falls back to 1.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_SWIFTNESS
+        )
+    });
+    assert_eq!(state.players[0].move_points, 6);
+}
+
+#[test]
+fn circlet_universal_power_black_then_red_preserves_red_group() {
+    let mut state = crate::setup::create_solo_game(42, Hero::Goldyx);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].crystals = Crystals::default();
+    state.offers.common_skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::Black,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+    state.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_MARCH), // Green
+        CardId::from(CARD_RAGE),  // Red
+        CardId::from(CARD_SWIFTNESS),
+    ];
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ResolveCircletOfProficiency { selection_index: 0 })
+    });
+    // First execution: pick Black (last in [Red, Black]).
+    let black_idx = match &state.players[0].pending.active {
+        Some(ActivePending::Choice(c)) => match &c.resolution {
+            mk_types::pending::ChoiceResolution::UniversalPowerMana { available_colors } => {
+                available_colors
+                    .iter()
+                    .position(|&col| col == ManaColor::Black)
+                    .expect("Black option should be present")
+            }
+            other => panic!("unexpected choice: {other:?}"),
+        },
+        other => panic!("unexpected pending: {other:?}"),
+    };
+    resolve_choice(&mut state, &mut undo, black_idx);
+    // Second execution auto-consumes Red.
+    assert!(state.players[0].pending.active.is_none());
+
+    // 1. Play Green card (March) sideways -> consumes Black's lone 3, leaving Red's [3, 4(Red)] intact.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 3);
+
+    // 2. Play Red card (Rage) sideways -> gets 4 from Red's intact group, consuming both [3, 4(Red)].
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_RAGE
+        )
+    });
+    assert_eq!(state.players[0].move_points, 7);
+
+    // 3. Play 3rd card sideways -> falls back to base 1.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_SWIFTNESS
+        )
+    });
+    assert_eq!(state.players[0].move_points, 8);
+}
+
+#[test]
+fn sideways_skill_consumption_undo_restores_activation() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_BLOOD_RAGE)];
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+
+    // Play March sideways (consumes both modifiers).
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 2);
+    assert!(state.active_modifiers.is_empty());
+
+    // Undo restores March and both I Don't Give a Damn modifiers.
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::Undo));
+    assert_eq!(state.players[0].move_points, 0);
+    assert_eq!(
+        crate::card_play::get_effective_sideways_value(
+            &state,
+            0,
+            false,
+            DeedCardType::AdvancedAction,
+            Some(BasicManaColor::Red),
+        ),
+        3
+    );
+
+    // Now play Blood Rage sideways -> gets 3 and consumes both modifiers.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_BLOOD_RAGE
+        )
+    });
+    assert_eq!(state.players[0].move_points, 3);
+    assert!(state.active_modifiers.is_empty());
+}
+
+#[test]
+fn i_dont_give_a_damn_aa_play_consumes_both_modifiers() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+    state.players[0].hand = vec![CardId::from(CARD_BLOOD_RAGE), CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_BLOOD_RAGE
+        )
+    });
+    assert_eq!(state.players[0].move_points, 3);
+    assert!(state.active_modifiers.is_empty());
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 4);
+}
+
+#[test]
+fn who_needs_magic_after_mana_consumed_after_one_play() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_WHO_NEEDS_MAGIC);
+    state.players[0].flags.insert(PlayerFlags::USED_MANA_FROM_SOURCE);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_WHO_NEEDS_MAGIC);
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 2);
+    assert!(state.active_modifiers.is_empty());
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_SWIFTNESS
+        )
+    });
+    assert_eq!(state.players[0].move_points, 3);
+}
+
+#[test]
+fn circlet_universal_power_red_then_black_preserves_red_group() {
+    let mut state = crate::setup::create_solo_game(42, Hero::Goldyx);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].crystals = Crystals::default();
+    state.offers.common_skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            color: ManaColor::Black,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+    state.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_MARCH), // Green
+        CardId::from(CARD_RAGE),  // Red
+        CardId::from(CARD_SWIFTNESS),
+    ];
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ResolveCircletOfProficiency { selection_index: 0 })
+    });
+    // First execution: pick Red (index 0).
+    resolve_choice(&mut state, &mut undo, 0);
+    // Second execution auto-consumes Black.
+    assert!(state.players[0].pending.active.is_none());
+
+    // Playing Green card prefers Black's lone 3 over Red's [3, 4(Red)], leaving Red intact.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 3);
+
+    // Playing Red card gets 4 from Red's intact group.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_RAGE
+        )
+    });
+    assert_eq!(state.players[0].move_points, 7);
+
+    // Third card falls back to base 1.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_SWIFTNESS
+        )
+    });
+    assert_eq!(state.players[0].move_points, 8);
+}
+
+#[test]
+fn non_wound_sideways_play_does_not_consume_power_of_pain() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POWER_OF_PAIN);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POWER_OF_PAIN);
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].move_points, 1);
+
+    // Power of Pain must still be active for the Wound.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_WOUND
+        )
+    });
+    assert_eq!(state.players[0].move_points, 3);
+    assert!(state.active_modifiers.is_empty());
 }
 
 // =========================================================================

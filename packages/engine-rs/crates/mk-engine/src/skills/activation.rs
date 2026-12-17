@@ -179,10 +179,12 @@ pub(crate) fn is_skill_usable_in_context(
     }
 
     // Sideways skills mutual exclusivity: can't activate if another sideways skill
-    // already has active modifiers for this player.
+    // already has an active SidewaysValue modifier for this player (ignoring
+    // non-sideways leftovers such as Who Needs Magic's SourceBlocked).
     if SIDEWAYS_SKILLS.contains(&skill_id.as_str()) {
         let has_conflict = state.active_modifiers.iter().any(|m| {
             crate::modifiers::modifier_applies_to_player(m, &player.id)
+                && matches!(m.effect, mk_types::modifier::ModifierEffect::SidewaysValue { .. })
                 && matches!(&m.source, ModifierSource::Skill { skill_id: sid, .. }
                     if SIDEWAYS_SKILLS.contains(&sid.as_str()) && *sid != *skill_id)
         });
@@ -729,14 +731,33 @@ pub(crate) fn push_enemy_attack_modifier(
 }
 
 
-pub(crate) fn apply_power_of_pain(
+/// Allocate the next deterministic per-activation group ID for sideways skill modifiers.
+pub(crate) fn next_sideways_activation_group(state: &GameState) -> u32 {
+    state
+        .active_modifiers
+        .iter()
+        .filter_map(|m| match &m.effect {
+            mk_types::modifier::ModifierEffect::SidewaysValue {
+                activation_group, ..
+            } => *activation_group,
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+/// Push paired Turn/SelfScope wound sideways modifiers (`WoundsPlayableSideways` +
+/// `SidewaysValue`) sharing a deterministic activation group.
+pub(crate) fn push_wound_sideways_modifiers(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
-) -> Result<ApplyResult, ApplyError> {
+    new_value: u32,
+) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, RuleOverride};
 
-    // Push RuleOverride: WoundsPlayableSideways
+    let group = next_sideways_activation_group(state);
     push_skill_modifier(
         state,
         player_idx,
@@ -747,7 +768,6 @@ pub(crate) fn apply_power_of_pain(
             rule: RuleOverride::WoundsPlayableSideways,
         },
     );
-    // Push SidewaysValue: wounds get value 2
     push_skill_modifier(
         state,
         player_idx,
@@ -755,13 +775,22 @@ pub(crate) fn apply_power_of_pain(
         ModifierDuration::Turn,
         ModifierScope::SelfScope,
         ModifierEffect::SidewaysValue {
-            new_value: 2,
+            new_value,
             for_wounds: true,
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
+}
+
+pub(crate) fn apply_power_of_pain(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<ApplyResult, ApplyError> {
+    push_wound_sideways_modifiers(state, player_idx, skill_id, 2);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -778,6 +807,7 @@ pub(crate) fn apply_i_dont_give_a_damn(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope};
 
+    let group = next_sideways_activation_group(state);
     // Base: all non-wound cards sideways value +2
     push_skill_modifier(
         state,
@@ -791,6 +821,7 @@ pub(crate) fn apply_i_dont_give_a_damn(
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
     // Bonus: AA, Spell, Artifact get +3
@@ -810,6 +841,7 @@ pub(crate) fn apply_i_dont_give_a_damn(
                 DeedCardType::Spell,
                 DeedCardType::Artifact,
             ],
+            activation_group: Some(group),
         },
     );
 
@@ -828,6 +860,7 @@ pub(crate) fn apply_who_needs_magic(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, RuleOverride, SidewaysCondition};
 
+    let group = next_sideways_activation_group(state);
     // Base: all non-wound cards sideways value +2
     push_skill_modifier(
         state,
@@ -841,6 +874,7 @@ pub(crate) fn apply_who_needs_magic(
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
     // Bonus: +3 if no mana source die used
@@ -856,9 +890,10 @@ pub(crate) fn apply_who_needs_magic(
             condition: Some(SidewaysCondition::NoManaUsed),
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
-    // If no mana used yet, block Source for the rest of turn
+    // If no mana used yet, block Source for the rest of turn (persists after sideways consumption)
     if !state.players[player_idx]
         .flags
         .contains(PlayerFlags::USED_MANA_FROM_SOURCE)
@@ -950,6 +985,7 @@ pub(crate) fn push_universal_power_modifiers(
 ) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, SidewaysCondition};
 
+    let group = next_sideways_activation_group(state);
     // Base: all non-wound cards sideways value +3
     push_skill_modifier(
         state,
@@ -963,6 +999,7 @@ pub(crate) fn push_universal_power_modifiers(
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
     let Some(color) = color.to_basic() else {
@@ -985,6 +1022,7 @@ pub(crate) fn push_universal_power_modifiers(
                 DeedCardType::AdvancedAction,
                 DeedCardType::Spell,
             ],
+            activation_group: Some(group),
         },
     );
 }
@@ -1002,6 +1040,7 @@ pub(crate) fn apply_wolfs_howl(
     let units_count = player.units.len() as u32;
     let empty_slots = level_stats.command_slots.saturating_sub(units_count);
     let value = 4 + empty_slots;
+    let group = next_sideways_activation_group(state);
 
     push_skill_modifier(
         state,
@@ -1015,6 +1054,7 @@ pub(crate) fn apply_wolfs_howl(
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
 

@@ -495,30 +495,7 @@ pub(crate) fn apply_return_interactive_skill(
             );
         }
         InteractiveSkillPayload::RitualOfPain => {
-            skills::push_skill_modifier(
-                state,
-                player_idx,
-                skill_id,
-                ModifierDuration::Turn,
-                ModifierScope::SelfScope,
-                ModifierEffect::RuleOverride {
-                    rule: RuleOverride::WoundsPlayableSideways,
-                },
-            );
-            skills::push_skill_modifier(
-                state,
-                player_idx,
-                skill_id,
-                ModifierDuration::Turn,
-                ModifierScope::SelfScope,
-                ModifierEffect::SidewaysValue {
-                    new_value: 3,
-                    for_wounds: true,
-                    condition: None,
-                    mana_color: None,
-                    for_card_types: vec![],
-                },
-            );
+            super::activation::push_wound_sideways_modifiers(state, player_idx, skill_id, 3);
         }
         InteractiveSkillPayload::NaturesVengeance => {
             resolve_natures_vengeance_combat(state, player_idx, skill_id, true)?;

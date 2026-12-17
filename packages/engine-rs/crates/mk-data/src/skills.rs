@@ -1358,7 +1358,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
 
     // Manual descriptions strictly for custom-handler (`Noop`) and passive/stub skills.
     let manual: Option<&str> = match id {
-        SKILL_ARYTHEA_POWER_OF_PAIN => Some("Wounds playable sideways as 2"),
+        SKILL_ARYTHEA_POWER_OF_PAIN => Some("Play 1 Wound sideways as 2"),
         SKILL_ARYTHEA_INVOCATION => {
             Some("Discard a card for White/Green mana, or throw away a Wound for Red/Black mana")
         }
@@ -1366,19 +1366,19 @@ pub fn get_skill_description(id: &str) -> Option<String> {
             Some("Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)")
         }
         SKILL_ARYTHEA_RITUAL_OF_PAIN => {
-            Some("Throw away up to 2 Wounds; place in center (returner plays Wounds sideways as 3)")
+            Some("Throw away up to 2 Wounds; place in center (returner plays 1 Wound sideways as 3)")
         }
         SKILL_TOVAK_I_DONT_GIVE_A_DAMN => {
-            Some("Play cards sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)")
+            Some("Play 1 card sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)")
         }
         SKILL_TOVAK_WHO_NEEDS_MAGIC => {
-            Some("Play cards sideways as 2 (or 3 without using Source dice)")
+            Some("Play 1 card sideways as 2 (or 3 without using Source dice)")
         }
         SKILL_TOVAK_MANA_OVERLOAD => {
             Some("Gain 1 non-Gold mana; place in center (+4 to next matching powered card)")
         }
         SKILL_GOLDYX_UNIVERSAL_POWER => {
-            Some("Spend 1 mana: play cards sideways as 3 (4 if card matches color)")
+            Some("Spend 1 mana: play 1 card sideways as 3 (4 if card matches color)")
         }
         SKILL_GOLDYX_SOURCE_OPENING => {
             Some("Optionally reroll a Source die; place in center (returner gets +1 Source die)")
@@ -1395,7 +1395,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         SKILL_WOLFHAWK_DUELING => {
             Some("Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)")
         }
-        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Play cards sideways as 4 + empty command slots"),
+        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Play 1 card sideways as 4 + empty command slots"),
         SKILL_KRANG_REGENERATE => {
             Some("Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)")
         }
@@ -1840,11 +1840,11 @@ mod tests {
             (SKILL_ARYTHEA_HOT_SWORDSMANSHIP, "Attack 2 OR Attack 2 Fire"),
             (SKILL_ARYTHEA_DARK_NEGOTIATION, "Influence 2 (Day) or Influence 3 (Night/Underground)"),
             (SKILL_ARYTHEA_DARK_FIRE_MAGIC, "Red Crystal, (Red Mana 1 OR Black Mana 1)"),
-            (SKILL_ARYTHEA_POWER_OF_PAIN, "Wounds playable sideways as 2"),
+            (SKILL_ARYTHEA_POWER_OF_PAIN, "Play 1 Wound sideways as 2"),
             (SKILL_ARYTHEA_INVOCATION, "Discard a card for White/Green mana, or throw away a Wound for Red/Black mana"),
             (SKILL_ARYTHEA_POLARIZATION, "Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)"),
             (SKILL_ARYTHEA_MOTIVATION, "Draw 2, Red Mana 1 if lowest Fame"),
-            (SKILL_ARYTHEA_RITUAL_OF_PAIN, "Throw away up to 2 Wounds; place in center (returner plays Wounds sideways as 3)"),
+            (SKILL_ARYTHEA_RITUAL_OF_PAIN, "Throw away up to 2 Wounds; place in center (returner plays 1 Wound sideways as 3)"),
             // Tovak (10)
             (SKILL_TOVAK_DOUBLE_TIME, "Move 2 (Day) or Move 1 (Night/Underground)"),
             (SKILL_TOVAK_NIGHT_SHARPSHOOTING, "Ranged Attack 1 (Day) or Ranged Attack 2 (Night/Underground)"),
@@ -1852,8 +1852,8 @@ mod tests {
             (SKILL_TOVAK_SHIELD_MASTERY, "Block 3 OR Block 2 Fire OR Block 2 Ice"),
             (SKILL_TOVAK_RESISTANCE_BREAK, "Enemy Armor -1 per resistance (min 1, not Arcane Immune)"),
             (SKILL_TOVAK_I_FEEL_NO_PAIN, "Discard Wound → Draw 1"),
-            (SKILL_TOVAK_I_DONT_GIVE_A_DAMN, "Play cards sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)"),
-            (SKILL_TOVAK_WHO_NEEDS_MAGIC, "Play cards sideways as 2 (or 3 without using Source dice)"),
+            (SKILL_TOVAK_I_DONT_GIVE_A_DAMN, "Play 1 card sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)"),
+            (SKILL_TOVAK_WHO_NEEDS_MAGIC, "Play 1 card sideways as 2 (or 3 without using Source dice)"),
             (SKILL_TOVAK_MOTIVATION, "Draw 2, Blue Mana 1 if lowest Fame"),
             (SKILL_TOVAK_MANA_OVERLOAD, "Gain 1 non-Gold mana; place in center (+4 to next matching powered card)"),
             // Goldyx (10)
@@ -1864,7 +1864,7 @@ mod tests {
             (SKILL_GOLDYX_RED_CRYSTAL_CRAFT, "Blue Crystal, Red Mana 1"),
             (SKILL_GOLDYX_GLITTERING_FORTUNE, "Influence 1 per crystal color"),
             (SKILL_GOLDYX_FLIGHT, "All terrain cost 0, Ignore provocation, Move 1 OR All terrain cost 1, Ignore provocation, Move 2"),
-            (SKILL_GOLDYX_UNIVERSAL_POWER, "Spend 1 mana: play cards sideways as 3 (4 if card matches color)"),
+            (SKILL_GOLDYX_UNIVERSAL_POWER, "Spend 1 mana: play 1 card sideways as 3 (4 if card matches color)"),
             (SKILL_GOLDYX_MOTIVATION, "Draw 2, Green Mana 1 if lowest Fame"),
             (SKILL_GOLDYX_SOURCE_OPENING, "Optionally reroll a Source die; place in center (returner gets +1 Source die)"),
             // Norowas (10)
@@ -1888,7 +1888,7 @@ mod tests {
             (SKILL_WOLFHAWK_TAUNT, "Enemy Attack -1 OR Enemy Attack +2, Enemy Armor -2 (min 1)"),
             (SKILL_WOLFHAWK_DUELING, "Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)"),
             (SKILL_WOLFHAWK_MOTIVATION, "Draw 2, Fame 1 if lowest Fame"),
-            (SKILL_WOLFHAWK_WOLFS_HOWL, "Play cards sideways as 4 + empty command slots"),
+            (SKILL_WOLFHAWK_WOLFS_HOWL, "Play 1 card sideways as 4 + empty command slots"),
             // Krang (10)
             (SKILL_KRANG_SPIRIT_GUIDES, "Move 1, Block +1"),
             (SKILL_KRANG_BATTLE_HARDENED, "Reduce next matching Physical hit assigned to hero by 2 OR Reduce next matching Fire/Ice/ColdFire hit assigned to hero by 1"),

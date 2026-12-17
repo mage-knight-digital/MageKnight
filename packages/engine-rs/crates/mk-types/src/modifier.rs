@@ -27,7 +27,7 @@ pub enum ModifierDuration {
 // =============================================================================
 
 /// What a modifier applies to.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ModifierScope {
     #[serde(rename = "self")]
@@ -49,7 +49,7 @@ pub enum ModifierScope {
 // =============================================================================
 
 /// What created a modifier.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ModifierSource {
     Skill {
@@ -151,7 +151,7 @@ pub enum SidewaysCondition {
 }
 
 /// Union of all modifier effects.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ModifierEffect {
     TerrainCost {
@@ -174,6 +174,10 @@ pub enum ModifierEffect {
         /// Empty = all card types match. Non-empty = only listed types match.
         #[serde(default)]
         for_card_types: Vec<DeedCardType>,
+        /// Internal per-activation group ID so paired modifiers from one skill
+        /// activation are consumed together without touching other activations.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activation_group: Option<u32>,
     },
     MovementCardBonus {
         amount: i32,
@@ -562,7 +566,7 @@ impl ModifierEffect {
 // =============================================================================
 
 /// A modifier that is currently active in the game.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveModifier {
     pub id: ModifierId,
     pub source: ModifierSource,
