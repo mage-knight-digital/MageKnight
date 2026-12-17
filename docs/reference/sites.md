@@ -320,7 +320,7 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Site Type:** Fortified (Lost Legion expansion)
 
-**Special Rules:** See Lost Legion scenario rules for Volkare's Camp mechanics.
+**Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration can exclude it, require it in the non-city core section, or replace a city tile using guaranteed, final challenge, or random placement. Camp assault mechanics are pending (#490 and #499).
 
 ---
 

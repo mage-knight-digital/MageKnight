@@ -1231,6 +1231,9 @@ pub struct ScenarioConfig {
     /// Fixed city tiles placed in deck order instead of shuffling all city core tiles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixed_city_tiles: Vec<TileId>,
+    /// Controls how Volkare's Camp enters the tile deck.
+    #[serde(default)]
+    pub volkare_camp_tile: VolkareCampTileMode,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

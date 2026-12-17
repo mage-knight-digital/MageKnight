@@ -70,7 +70,18 @@ function getFortifiedRevealBody(context: SiteInfoContext): string[] | null {
   ];
 }
 
+export const SITE_VOLKARES_CAMP = "volkares_camp" as const;
+
 const SITE_UI: Record<string, SiteUiDefinition> = {
+  [SITE_VOLKARES_CAMP]: {
+    name: "Volkare's Camp",
+    tooltip: (context) => context.isConquered
+      ? { interaction: "Recruit Keep/Village units (camp & adjacent)", special: ["Camp benefits apply at camp and adjacent spaces"] }
+      : { special: ["Volkare's base camp (Plains)", "Scenario rules govern camp & assault mechanics"] },
+    panel: (context) => context.isConquered
+      ? { isFortified: false, services: ["Recruit Keep/Village units (camp & adjacent)"], special: ["Camp benefits apply at camp and adjacent spaces"] }
+      : { isFortified: false, special: ["Volkare's base camp (Plains)", "Scenario rules govern camp & assault mechanics"] },
+  },
   keep: {
     name: "Keep",
     tooltip: (context) => {
