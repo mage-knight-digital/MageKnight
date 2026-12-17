@@ -1310,7 +1310,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
     let manual: Option<&str> = match id {
         SKILL_ARYTHEA_POWER_OF_PAIN => Some("Play 1 Wound sideways as 2"),
         SKILL_ARYTHEA_INVOCATION => {
-            Some("Discard a card for White/Green mana, or throw away a Wound for Red/Black mana")
+            Some("Discard a card for White/Green mana, or discard a Wound for Red/Black mana")
         }
         SKILL_ARYTHEA_POLARIZATION => {
             Some("Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)")
@@ -1794,7 +1794,7 @@ mod tests {
             (SKILL_ARYTHEA_DARK_NEGOTIATION, "Influence 2 (Day) or Influence 3 (Night/Underground)"),
             (SKILL_ARYTHEA_DARK_FIRE_MAGIC, "Red Crystal, (Red Mana 1 OR Black Mana 1)"),
             (SKILL_ARYTHEA_POWER_OF_PAIN, "Play 1 Wound sideways as 2"),
-            (SKILL_ARYTHEA_INVOCATION, "Discard a card for White/Green mana, or throw away a Wound for Red/Black mana"),
+            (SKILL_ARYTHEA_INVOCATION, "Discard a card for White/Green mana, or discard a Wound for Red/Black mana"),
             (SKILL_ARYTHEA_POLARIZATION, "Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)"),
             (SKILL_ARYTHEA_MOTIVATION, "Draw 2, Red Mana 1 if lowest Fame"),
             (SKILL_ARYTHEA_RITUAL_OF_PAIN, "Throw away up to 2 Wounds; place in center (returner plays 1 Wound sideways as 3)"),

@@ -22,9 +22,9 @@ use mk_data::cards::{
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
-    SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS, SKILL_GOLDYX_FLIGHT,
-    SKILL_GOLDYX_RED_CRYSTAL_CRAFT, SKILL_GOLDYX_SOURCE_OPENING, SKILL_NOROWAS_BONDS_OF_LOYALTY,
-    SKILL_TOVAK_SHIELD_MASTERY,
+    SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_POLARIZATION,
+    SKILL_GOLDYX_FLIGHT, SKILL_GOLDYX_RED_CRYSTAL_CRAFT, SKILL_GOLDYX_SOURCE_OPENING,
+    SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY,
 };
 use mk_data::units::UNIT_MAGIC_FAMILIARS;
 
@@ -933,4 +933,39 @@ fn flight_destination_choice_describes_hex_and_cost_publicly() {
 
     assert_choice_agrees(&state, 0, "Fly to (1,0) (free)");
     assert_choice_agrees(&state, 1, "Fly to (2,0) (Move 2)");
+}
+
+#[test]
+fn polarization_restricted_and_unrestricted_labels_agree_and_are_distinct() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.players[0].skills.push(SkillId::from(SKILL_ARYTHEA_POLARIZATION));
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: true,
+        },
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_POLARIZATION),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+
+    assert_choice_agrees(&state, 0, "Token Red → Blue (cannot power Spells)");
+    assert_choice_agrees(&state, 1, "Token Red → Blue");
 }

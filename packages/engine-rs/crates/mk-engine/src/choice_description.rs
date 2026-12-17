@@ -96,6 +96,7 @@ pub enum ChoiceManaColorKind {
     Polarization {
         source_type: PolarizationSourceType,
         target_color: ManaColor,
+        cannot_power_spells: bool,
     },
     /// The exact source paid for an Advanced Action of the option's color.
     BloodBasicMana(mk_types::legal_action::ManaSourceInfo),
@@ -1146,6 +1147,7 @@ pub fn describe_choice_resolution_semantics(
                 kind: ChoiceManaColorKind::Polarization {
                     source_type: opt.source_type,
                     target_color: opt.target_color,
+                    cannot_power_spells: opt.cannot_power_spells,
                 },
             })
         }
@@ -1362,12 +1364,9 @@ pub(crate) fn describe_choice_resolution(
             ChoiceCardTargetKind::ShapeshiftTransform => Some(format!("Transform {}", card_id)),
             ChoiceCardTargetKind::DiscardForCrystal => Some(format!("Discard {}", card_id)),
             ChoiceCardTargetKind::InvocationDiscard {
-                is_wound,
+                is_wound: _,
                 mana_color,
-            } => {
-                let action = if is_wound { "Throw away" } else { "Discard" };
-                Some(format!("{} {} for {:?} mana", action, card_id, mana_color))
-            }
+            } => Some(format!("Discard {} for {:?} mana", card_id, mana_color)),
             ChoiceCardTargetKind::BloodBasicAa => mk_data::cards::get_card(card_id.as_str())
                 .map(|def| format!("Gain {}", def.name)),
             ChoiceCardTargetKind::BloodPoweredAa => mk_data::cards::get_card(card_id.as_str())
@@ -1444,7 +1443,17 @@ pub(crate) fn describe_choice_resolution(
             ChoiceManaColorKind::Polarization {
                 source_type,
                 target_color,
-            } => format!("{:?} {:?} → {:?}", source_type, color, target_color),
+                cannot_power_spells,
+            } => {
+                if cannot_power_spells {
+                    format!(
+                        "{:?} {:?} → {:?} (cannot power Spells)",
+                        source_type, color, target_color
+                    )
+                } else {
+                    format!("{:?} {:?} → {:?}", source_type, color, target_color)
+                }
+            }
             ChoiceManaColorKind::PayBlueForLake => "Pay Blue mana for lake movement".to_string(),
             ChoiceManaColorKind::RerollSourceDie => format!("Reroll {:?} die", color),
         }),

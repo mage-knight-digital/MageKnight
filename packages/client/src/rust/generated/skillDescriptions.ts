@@ -8,7 +8,7 @@ export const SKILL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   arythea_dark_negotiation: "Once a turn, outside combat: Influence 2 (Day) or Influence 3 (Night/Underground)",
   arythea_dark_fire_magic: "Once a round: Red Crystal, (Red Mana 1 OR Black Mana 1)",
   arythea_power_of_pain: "Once a turn: Play 1 Wound sideways as 2",
-  arythea_invocation: "Once a turn: Discard a card for White/Green mana, or throw away a Wound for Red/Black mana",
+  arythea_invocation: "Once a turn: Discard a card for White/Green mana, or discard a Wound for Red/Black mana",
   arythea_polarization: "Once a turn: Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)",
   arythea_motivation: "Once a round: Draw 2, Red Mana 1 if lowest Fame",
   arythea_ritual_of_pain: "Once a round, outside combat: Throw away up to 2 Wounds; place in center (returner plays 1 Wound sideways as 3)",

@@ -235,19 +235,6 @@ pub(crate) fn spendable_source_dice(
     })
 }
 
-/// Source spends that require an exact, undepleted die face.
-pub(crate) fn exact_source_dice(
-    state: &GameState,
-    player_idx: usize,
-) -> impl Iterator<Item = &SourceDie> {
-    spendable_source_dice(
-        state,
-        player_idx,
-        source_dice_budget(state, player_idx),
-    )
-    .filter(|die| !die.is_depleted)
-}
-
 pub(crate) fn spend_source_die(
     state: &mut GameState,
     player_idx: usize,

@@ -2201,8 +2201,10 @@ fn invocation_wound_creates_pending() {
     // Should have gained a Red mana token
     assert_eq!(state.players[0].pure_mana.len(), 1);
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
-    // Wound goes to wound pile, not discard
-    assert!(state.players[0].discard.is_empty());
+    // Wound goes to player.discard (not wound_pile_count) and sets DISCARDED_CARD_THIS_TURN
+    assert_eq!(state.players[0].discard, vec![CardId::from(CARD_WOUND)]);
+    assert_eq!(state.wound_pile_count, None);
+    assert!(state.players[0].flags.contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
 }
 
 #[test]
@@ -2271,6 +2273,28 @@ fn invocation_skipped_when_hand_empty() {
         LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION
     ));
     assert!(!has_invocation, "Invocation should not be available with empty hand");
+}
+
+#[test]
+fn invocation_missing_card_does_not_grant_mana() {
+    let (mut state, _undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+    crate::skills::skills_complex::execute_invocation(
+        &mut state,
+        0,
+        &mk_types::pending::InvocationOption {
+            card_id: CardId::from(CARD_WOUND),
+            is_wound: true,
+            mana_color: ManaColor::Red,
+        },
+    );
+
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+    assert!(state.players[0].discard.is_empty());
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.wound_pile_count, None);
+    assert!(!state.players[0].flags.contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
 }
 
 // =============================================================================
@@ -2342,11 +2366,243 @@ fn polarization_crystal_swap() {
         ).unwrap();
     }
 
-    // Crystal should swap: Green 0, White 1
+    // Crystal should convert to temporary mana token: Green 0, White 0, White token gained
     assert_eq!(state.players[0].crystals.green, 0);
-    assert_eq!(state.players[0].crystals.white, 1);
-    // Crystal→Crystal produces no token
-    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[0].crystals.white, 0);
+    assert_eq!(state.players[0].spent_crystals_this_turn.green, 1);
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::White);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Crystal);
+    assert!(!state.players[0].pure_mana[0].cannot_power_spells);
+}
+
+#[test]
+fn polarization_crystal_into_capped_color_produces_token() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
+    state.source.dice.clear();
+    state.players[0].crystals.blue = 3;
+    state.players[0].crystals.red = 1;
+
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POLARIZATION);
+
+    // Pick Red crystal -> Blue token
+    let idx = match &state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            mk_types::pending::ChoiceResolution::PolarizationConvert { options } => options
+                .iter()
+                .position(|o| {
+                    o.source_type == mk_types::pending::PolarizationSourceType::Crystal
+                        && o.source_color == ManaColor::Red
+                        && o.target_color == ManaColor::Blue
+                })
+                .expect("Red crystal -> Blue token option"),
+            other => panic!("expected PolarizationConvert, got {other:?}"),
+        },
+        other => panic!("expected Choice pending, got {other:?}"),
+    };
+    resolve_choice(&mut state, &mut undo, idx);
+
+    assert_eq!(state.players[0].crystals.blue, 3, "Blue crystals stay at cap 3");
+    assert_eq!(state.players[0].crystals.red, 0, "Red crystal was spent");
+    assert_eq!(state.players[0].spent_crystals_this_turn.red, 1);
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Blue);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Crystal);
+    assert!(!state.players[0].pure_mana[0].cannot_power_spells);
+}
+
+#[test]
+fn polarization_day_converts_depleted_black_source_die() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice = vec![mk_types::state::SourceDie {
+        id: mk_types::ids::SourceDieId::from("die_black"),
+        color: ManaColor::Black,
+        is_depleted: true,
+        taken_by_player_id: None,
+    }];
+
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POLARIZATION);
+
+    assert!(state.players[0].pending.has_active());
+    let idx = match &state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            mk_types::pending::ChoiceResolution::PolarizationConvert { options } => {
+                assert_eq!(options.len(), 4, "Depleted Black die at Day offers 4 basic colors");
+                assert!(options.iter().all(|o| o.cannot_power_spells));
+                options
+                    .iter()
+                    .position(|o| o.target_color == ManaColor::Blue)
+                    .unwrap()
+            }
+            other => panic!("expected PolarizationConvert, got {other:?}"),
+        },
+        other => panic!("expected Choice pending, got {other:?}"),
+    };
+    resolve_choice(&mut state, &mut undo, idx);
+
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Blue);
+    assert!(state.players[0].pure_mana[0].cannot_power_spells);
+    assert_eq!(
+        state.source.dice[0].taken_by_player_id.as_ref(),
+        Some(&state.players[0].id)
+    );
+    assert!(state.players[0]
+        .used_die_ids
+        .iter()
+        .any(|id| id.as_str() == "die_black"));
+}
+
+#[test]
+fn polarization_night_and_dungeon_convert_depleted_gold_source_die() {
+    // Case A: Night with depleted Gold die
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice = vec![mk_types::state::SourceDie {
+        id: mk_types::ids::SourceDieId::from("die_gold"),
+        color: ManaColor::Gold,
+        is_depleted: true,
+        taken_by_player_id: None,
+    }];
+
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POLARIZATION);
+    assert!(state.players[0].pending.active.is_none(), "Single Gold->Black option should auto-resolve");
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Black);
+    assert!(!state.players[0].pure_mana[0].cannot_power_spells);
+    assert_eq!(
+        state.source.dice[0].taken_by_player_id.as_ref(),
+        Some(&state.players[0].id)
+    );
+
+    // Case B: Day inside Dungeon (night_mana_rules = true) -> depleted Gold converts to Black, depleted Black is NOT offered
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION, &[ENEMY_PROWLERS]);
+    state.time_of_day = TimeOfDay::Day;
+    state.combat.as_mut().unwrap().night_mana_rules = true;
+    state.source.dice = vec![
+        mk_types::state::SourceDie {
+            id: mk_types::ids::SourceDieId::from("die_gold"),
+            color: ManaColor::Gold,
+            is_depleted: true,
+            taken_by_player_id: None,
+        },
+        mk_types::state::SourceDie {
+            id: mk_types::ids::SourceDieId::from("die_black"),
+            color: ManaColor::Black,
+            is_depleted: true,
+            taken_by_player_id: None,
+        },
+    ];
+
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POLARIZATION);
+    assert!(state.players[0].pending.active.is_none(), "Only Gold->Black should be offered in Dungeon");
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Black);
+    assert_eq!(
+        state.source.dice[0].taken_by_player_id.as_ref(),
+        Some(&state.players[0].id)
+    );
+    assert!(state.source.dice[1].taken_by_player_id.is_none());
+}
+
+#[test]
+fn polarization_preserves_cannot_power_spells_across_circlet_and_distinct_tokens() {
+    // Part A: Circlet x2 polarizing a cannot_power_spells: true token preserves the restriction
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice.clear();
+    state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_POLARIZATION)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.players[0].pure_mana = vec![ManaToken {
+        color: ManaColor::Black,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    // First Polarization: Black -> Red (cannot_power_spells: true); Circlet's second activation
+    // immediately auto-resolves Red -> Blue, which must also preserve cannot_power_spells: true.
+    let red_idx = match &state.players[0].pending.active {
+        Some(ActivePending::Choice(c)) => match &c.resolution {
+            mk_types::pending::ChoiceResolution::PolarizationConvert { options } => options
+                .iter()
+                .position(|o| o.target_color == ManaColor::Red)
+                .unwrap(),
+            other => panic!("expected PolarizationConvert, got {other:?}"),
+        },
+        other => panic!("expected Choice pending, got {other:?}"),
+    };
+    resolve_choice(&mut state, &mut undo, red_idx);
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Blue);
+    assert!(
+        state.players[0].pure_mana[0].cannot_power_spells,
+        "Circlet x2 must not launder cannot_power_spells: true"
+    );
+
+    // Part B: Two Red tokens differing only in cannot_power_spells produce 2 distinct options
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
+    state.source.dice.clear();
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: true,
+        },
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POLARIZATION);
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(c)) => match &c.resolution {
+            mk_types::pending::ChoiceResolution::PolarizationConvert { options } => {
+                assert_eq!(options.len(), 2, "Tokens differing in cannot_power_spells must not collide");
+                assert!(options.iter().any(|o| o.cannot_power_spells));
+                assert!(options.iter().any(|o| !o.cannot_power_spells));
+            }
+            other => panic!("expected PolarizationConvert, got {other:?}"),
+        },
+        other => panic!("expected Choice pending, got {other:?}"),
+    }
+
+    let client = crate::client_state::to_client_state(&state, &state.players[0].id);
+    let labels = &client.players[0].pending.as_ref().unwrap().options;
+    assert_eq!(
+        labels,
+        &vec![
+            "Token Red → Blue (cannot power Spells)".to_string(),
+            "Token Red → Blue".to_string(),
+        ]
+    );
+    assert_ne!(labels[0], labels[1]);
 }
 
 #[test]

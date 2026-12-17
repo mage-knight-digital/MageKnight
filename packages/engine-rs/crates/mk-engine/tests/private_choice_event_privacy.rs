@@ -167,7 +167,7 @@ fn discard_for_crystal_optional_skip_does_not_discard() {
 }
 
 #[test]
-fn invocation_wound_choice_does_not_claim_it_was_discarded() {
+fn invocation_wound_choice_keeps_card_identity_private_and_discards_wound() {
     let mut state = state_with_choice(
         ChoiceResolution::InvocationDiscard {
             options: vec![InvocationOption {
@@ -182,7 +182,7 @@ fn invocation_wound_choice_does_not_claim_it_was_discarded() {
     let owner = to_client_state(&state, &state.players[0].id);
     assert_eq!(
         owner.players[0].pending.as_ref().unwrap().options[0],
-        "Throw away wound for Black mana"
+        "Discard wound for Black mana"
     );
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -190,9 +190,10 @@ fn invocation_wound_choice_does_not_claim_it_was_discarded() {
     assert!(legal.actions.contains(&action));
     let result = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
     assert!(result.events.iter().any(|event| matches!(event,
-        GameEvent::ChoiceResolved { chosen_description: Some(description), .. } if description == "Throw away a card for Black mana")));
+        GameEvent::ChoiceResolved { chosen_description: Some(description), .. } if description == "Discard a card for Black mana")));
     assert!(state.players[0].hand.is_empty());
-    assert!(state.players[0].discard.is_empty());
+    assert_eq!(state.players[0].discard, vec![CardId::from(CARD_WOUND)]);
+    assert_eq!(state.wound_pile_count, None);
     assert!(state.players[0]
         .pure_mana
         .iter()
