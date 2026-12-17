@@ -721,5 +721,13 @@ mod tests {
             .as_deref(),
             Some("Moving reveals newly in-range garrisons at distance 2")
         );
+        assert_eq!(
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::CannotRecruit,
+            }
+            .describe()
+            .as_deref(),
+            Some("Cannot recruit units for Influence")
+        );
     }
 }

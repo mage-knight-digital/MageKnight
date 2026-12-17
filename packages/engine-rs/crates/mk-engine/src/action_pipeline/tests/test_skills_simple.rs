@@ -1120,9 +1120,10 @@ fn on_her_own_plus_3_blocks_recruit_unit() {
 #[test]
 fn on_her_own_cannot_recruit_does_not_block_other_commerce_free_recruit_or_unit_reward() {
     // 1. HealUnitAtSite at Village
+    const WOUNDED_UNIT_INSTANCE_ID: &str = "u_wounded";
     let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
     state.players[0].units.push(mk_types::state::PlayerUnit {
-        instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+        instance_id: mk_types::ids::UnitInstanceId::from(WOUNDED_UNIT_INSTANCE_ID),
         unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
@@ -1146,7 +1147,7 @@ fn on_her_own_cannot_recruit_does_not_block_other_commerce_free_recruit_or_unit_
         &mut undo,
         0,
         &LegalAction::HealUnitAtSite {
-            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(WOUNDED_UNIT_INSTANCE_ID),
         },
         epoch,
     )
@@ -1216,8 +1217,13 @@ fn on_her_own_cannot_recruit_does_not_block_other_commerce_free_recruit_or_unit_
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
     resolve_choice(&mut state, &mut undo, 0); // +3 Influence & CannotRecruit
 
+    let offer_len_before = state.offers.units.len();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(actions.actions.contains(&LegalAction::AddEliteToOffer));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AddEliteToOffer, epoch)
+        .expect("AddEliteToOffer must succeed under CannotRecruit");
+    assert_eq!(state.offers.units.len(), offer_len_before + 1);
 
     // 5. FreeRecruit (Banner of Command powered)
     let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
