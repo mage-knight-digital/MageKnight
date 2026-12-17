@@ -5,10 +5,10 @@ use mk_engine::{
 };
 use mk_types::{
     effect::CardEffect,
-    enums::{BasicManaColor, Hero, ManaColor, RoundPhase, TimeOfDay},
-    ids::{CardId, UnitId},
+    enums::{BasicManaColor, Hero, ManaColor, RoundPhase, TimeOfDay, UnitState},
+    ids::{CardId, UnitId, UnitInstanceId},
     legal_action::LegalAction,
-    state::{GameState, ManaToken, ManaTokenSource},
+    state::{GameState, ManaToken, ManaTokenSource, PlayerUnit},
 };
 use serde_json::{json, Value};
 use mk_data::cards::{CARD_CALL_TO_ARMS, CARD_MARCH};
@@ -21,7 +21,19 @@ fn setup(units: &[&str], powered: bool, room: bool) -> GameState {
     state.players[0].hand = [CARD_CALL_TO_ARMS, CARD_MARCH].into_iter().map(CardId::from).collect();
     state.offers.units = units.iter().map(|id| UnitId::from(*id)).collect();
     state.decks.unit_deck = vec![UnitId::from(UNIT_RED_CAPE_MONKS)];
-    state.players[0].command_tokens = u32::from(room);
+    if !room {
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from("unit_0"),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+    }
     state.source.dice.clear();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::White,

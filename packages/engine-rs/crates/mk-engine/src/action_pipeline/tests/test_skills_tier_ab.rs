@@ -1,13 +1,13 @@
 use super::*;
 use mk_data::cards::{
-    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_CIRCLET_OF_PROFICIENCY,
+    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_CALL_TO_ARMS, CARD_CIRCLET_OF_PROFICIENCY,
     CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_MANA_DRAW,
     CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN,
     CARD_TRANQUILITY, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS,
-    ENEMY_FIRE_GOLEMS, ENEMY_GIBBERING_GHOULS, ENEMY_ICE_DRAGON, ENEMY_ICE_GOLEMS,
+    ENEMY_FIRE_GOLEMS, ENEMY_GIBBERING_GHOULS, ENEMY_ICE_DRAGON, ENEMY_ICE_GOLEMS, ENEMY_MEDUSA,
     ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_TRACKER, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS,
     ENEMY_SHADOW, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS,
 };
@@ -24,7 +24,10 @@ use mk_data::skills::{
     SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
-use mk_data::units::{UNIT_GUARDIAN_GOLEMS, UNIT_ICE_MAGES, UNIT_PEASANTS, UNIT_SHOCKTROOPS};
+use mk_data::units::{
+    UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST, UNIT_ICE_MAGES, UNIT_MAGIC_FAMILIARS,
+    UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS,
+};
 
 // =============================================================================
 // Sideways value skill tests
@@ -1085,40 +1088,546 @@ fn dueling_multiple_enemies_creates_pending() {
 // Bonds of Loyalty tests
 // =============================================================================
 
-#[test]
-fn bonds_adds_command_slot() {
-    let (state, _) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
-    let level_slots = mk_data::levels::get_level_stats(state.players[0].level).command_slots as usize;
-    // Bonds should add +1 to the base command slots
-    // We verify via legal_actions enumeration: with bonds, a player at level 1
-    // can hold more units than normal
-    assert_eq!(level_slots, 1, "Level 1 should have 1 command slot");
-    // With bonds_of_loyalty, effective slots = 2
-    // Player has 1 unit already → should still be able to recruit
-    // Player has 2 units → should be blocked
+fn setup_village_for_bonds(level: u32, influence: u32) -> (GameState, UndoStack) {
+    let (mut state, undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
+    state.players[0].level = level;
+    state.players[0].command_tokens = mk_data::levels::get_level_stats(level).command_slots;
+    state.players[0].influence_points = influence;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let hex = state.map.hexes.get_mut("0,0").unwrap();
+    hex.site = Some(Site {
+        site_type: SiteType::Village,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    state.offers.units = vec![
+        UnitId::from(UNIT_FORESTERS),
+        UnitId::from(UNIT_PEASANTS),
+        UnitId::from(UNIT_THUGS),
+    ];
+    (state, undo)
 }
 
 #[test]
-fn bonds_discount_when_slot_empty() {
-    let (state, _) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
-    assert!(
-        state.players[0].bonds_of_loyalty_unit_instance_id.is_none(),
-        "Bonds slot should be empty initially"
+fn bonds_acquire_adds_two_regular_units_to_offer() {
+    use mk_types::pending::{LevelUpRewardPhase, PendingLevelUpReward};
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].hero = Hero::Norowas;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    state.decks.unit_deck = vec![
+        UnitId::from(UNIT_FORESTERS),
+        UnitId::from(UNIT_HERBALIST),
+        UnitId::from(UNIT_THUGS),
+    ];
+    let elite_before = state.decks.elite_unit_deck.clone();
+    let mut drawn_skills = arrayvec::ArrayVec::new();
+    drawn_skills.push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    drawn_skills.push(SkillId::from(SKILL_ARYTHEA_DARK_PATHS));
+    state.players[0].pending.active = Some(ActivePending::LevelUpReward(PendingLevelUpReward {
+        level: 2,
+        drawn_skills,
+        phase: LevelUpRewardPhase::SelectSkill,
+    }));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: 0,
+            from_common_pool: false,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(
+        state.offers.units,
+        vec![
+            UnitId::from(UNIT_PEASANTS),
+            UnitId::from(UNIT_FORESTERS),
+            UnitId::from(UNIT_HERBALIST),
+        ],
+        "Acquiring Bonds of Loyalty from drawn skills must add 2 regular units from unit_deck"
     );
-    // The -5 discount is applied in enumerate_recruitables (units.rs)
-    // We verify it's active when bonds_of_loyalty_unit_instance_id is None
+    assert_eq!(state.decks.unit_deck, vec![UnitId::from(UNIT_THUGS)]);
+    assert_eq!(state.decks.elite_unit_deck, elite_before);
+
+    // Common pool acquisition also draws min(2, unit_deck.len()) regular units (1 when len == 1, 0 when empty)
+    let mut state_one = setup_playing_game(vec![CARD_MARCH]);
+    state_one.offers.common_skills = vec![SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY)];
+    state_one.offers.units.clear();
+    state_one.decks.unit_deck = vec![UnitId::from(UNIT_HERBALIST)];
+    state_one.offers.advanced_actions = vec![CardId::from(CARD_MARCH)];
+    state_one.players[0].pending.active = Some(ActivePending::LevelUpReward(PendingLevelUpReward {
+        level: 2,
+        drawn_skills: arrayvec::ArrayVec::new(),
+        phase: LevelUpRewardPhase::SelectSkill,
+    }));
+    let mut undo_one = UndoStack::new();
+    let epoch_one = state_one.action_epoch;
+    apply_legal_action(
+        &mut state_one,
+        &mut undo_one,
+        0,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: 0,
+            from_common_pool: true,
+        },
+        epoch_one,
+    )
+    .unwrap();
+    assert_eq!(state_one.offers.units, vec![UnitId::from(UNIT_HERBALIST)]);
+    assert!(state_one.decks.unit_deck.is_empty());
+
+    // Empty unit_deck draws 0 units without touching elite_unit_deck
+    let mut state_empty = setup_playing_game(vec![CARD_MARCH]);
+    state_empty.offers.common_skills = vec![SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY)];
+    state_empty.offers.units.clear();
+    state_empty.decks.unit_deck.clear();
+    state_empty.offers.advanced_actions = vec![CardId::from(CARD_MARCH)];
+    state_empty.players[0].pending.active = Some(ActivePending::LevelUpReward(PendingLevelUpReward {
+        level: 2,
+        drawn_skills: arrayvec::ArrayVec::new(),
+        phase: LevelUpRewardPhase::SelectSkill,
+    }));
+    let elite_empty_before = state_empty.decks.elite_unit_deck.clone();
+    let mut undo_empty = UndoStack::new();
+    let epoch_empty = state_empty.action_epoch;
+    apply_legal_action(
+        &mut state_empty,
+        &mut undo_empty,
+        0,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: 0,
+            from_common_pool: true,
+        },
+        epoch_empty,
+    )
+    .unwrap();
+    assert!(state_empty.offers.units.is_empty());
+    assert_eq!(state_empty.decks.elite_unit_deck, elite_empty_before);
 }
 
 #[test]
-fn bonds_no_discount_after_slot_filled() {
-    let (mut state, _) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
-    state.players[0].bonds_of_loyalty_unit_instance_id =
-        Some(mk_types::ids::UnitInstanceId::from("unit_0"));
-    // With slot filled, no discount should apply
-    assert!(
-        state.players[0].bonds_of_loyalty_unit_instance_id.is_some(),
-        "Bonds slot should be filled"
+fn bonds_single_discount_slot_auto_binds_and_refreshes_on_destruction() {
+    let (mut state, mut undo) = setup_village_for_bonds(3, 20);
+    // Level 3: 2 normal slots + 1 Bonds = 3 total slots.
+    assert_eq!(state.players[0].command_tokens, 2);
+
+    // 1st RecruitUnit (Foresters, cost 5) gets -5 -> 0 cost and binds Bonds slot.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let first_recruit = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_FORESTERS))
+        .expect("Foresters should be recruitable")
+        .clone();
+    assert!(matches!(
+        first_recruit,
+        LegalAction::RecruitUnit {
+            influence_cost: 0,
+            ..
+        }
+    ));
+    apply_legal_action(&mut state, &mut undo, 0, &first_recruit, legal.epoch).unwrap();
+
+    let first_inst = state.players[0].units[0].instance_id.clone();
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+        Some(&first_inst),
+        "1st recruited unit must bind the Bonds slot so -5 cannot repeat"
     );
+    assert_eq!(state.players[0].influence_points, 20);
+
+    // 2nd RecruitUnit (Peasants, cost 4) must pay full cost (no -5 repeat).
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let second_recruit = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS))
+        .expect("Peasants should be recruitable")
+        .clone();
+    assert_eq!(
+        second_recruit,
+        LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+        },
+        "2nd recruited unit must not receive -5 discount"
+    );
+    apply_legal_action(&mut state, &mut undo, 0, &second_recruit, legal.epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 16);
+
+    // Destroy the Bonds unit via Medusa (Paralyze, attack 6 > Foresters armor 4)
+    state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
+    let medusa = EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1));
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[medusa],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: first_inst,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id, None,
+        "Destroying the Bonds unit clears the Bonds slot"
+    );
+
+    // Next RecruitUnit (Thugs, cost 5) receives -5 again and rebinds the Bonds slot.
+    state.combat = None;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let third_recruit = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_THUGS))
+        .expect("Thugs should be recruitable")
+        .clone();
+    assert!(matches!(
+        third_recruit,
+        LegalAction::RecruitUnit {
+            influence_cost: 0,
+            ..
+        }
+    ));
+    apply_legal_action(&mut state, &mut undo, 0, &third_recruit, legal.epoch).unwrap();
+    let thugs_inst = state.players[0]
+        .units
+        .iter()
+        .find(|u| u.unit_id.as_str() == UNIT_THUGS)
+        .unwrap()
+        .instance_id
+        .clone();
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+        Some(&thugs_inst)
+    );
+}
+
+#[test]
+fn bonds_unit_exempt_from_dungeon_restriction_and_combat_search_uses_it() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_CALL_TO_ARMS)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    let bonds_iid = mk_types::ids::UnitInstanceId::from("unit_bonds");
+    let normal_iid = mk_types::ids::UnitInstanceId::from("unit_normal");
+    state.players[0]
+        .units
+        .push(make_unit("unit_bonds", UNIT_PEASANTS, 1, false));
+    state.players[0]
+        .units
+        .push(make_unit("unit_normal", UNIT_FORESTERS, 1, false));
+    state.players[0].bonds_of_loyalty_unit_instance_id = Some(bonds_iid.clone());
+
+    let prowlers = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[prowlers],
+        false,
+        None,
+        crate::combat::EnterCombatOptions {
+            units_allowed: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Attack phase: Bonds unit activates, normal unit and Call to Arms stay blocked.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id == &bonds_iid
+        )),
+        "Bonds unit must be activatable in Dungeon (units_allowed == false)"
+    );
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id == &normal_iid
+        )),
+        "Normal unit must stay blocked in Dungeon"
+    );
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CALL_TO_ARMS
+        )),
+        "Call to Arms must stay blocked when units_allowed == false"
+    );
+
+    // combat_search (with seed_rollouts: 0 so upper-bound pruning runs) finds lethal using Bonds unit (2 + March 1 = 3 vs Prowlers armor 3).
+    let mut search_state = state.clone();
+    search_state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    let search_res = crate::combat_search::search_combat(
+        &search_state,
+        &crate::combat_search::CombatSearchConfig {
+            seed_rollouts: 0,
+            ..Default::default()
+        },
+    );
+    assert!(
+        search_res.fame_gained > 0,
+        "combat_search must find lethal in Dungeon using the Bonds unit"
+    );
+    assert!(
+        search_res.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id == &bonds_iid
+        )),
+        "combat_search solution must activate the Bonds unit"
+    );
+
+    // AssignDamage phase: Bonds unit can absorb damage; normal unit cannot.
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. } if unit_instance_id == &bonds_iid
+    )));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. } if unit_instance_id == &normal_iid
+    )));
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: normal_iid,
+        },
+        legal.epoch,
+    );
+    assert!(err.is_err(), "Normal unit damage assignment in Dungeon must be rejected");
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: bonds_iid,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].units[0].wounded);
+
+    // Thugs in Bonds slot inside a Dungeon: PayThugsDamageInfluence is offered and lets Thugs absorb damage.
+    let (mut thugs_state, mut thugs_undo) =
+        setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
+    thugs_state.players[0].influence_points = 2;
+    let thugs_iid = mk_types::ids::UnitInstanceId::from("unit_thugs_bonds");
+    thugs_state.players[0]
+        .units
+        .push(make_unit("unit_thugs_bonds", UNIT_THUGS, 1, false));
+    thugs_state.players[0].bonds_of_loyalty_unit_instance_id = Some(thugs_iid.clone());
+    let prowlers = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    crate::combat::execute_enter_combat(
+        &mut thugs_state,
+        0,
+        &[prowlers],
+        false,
+        None,
+        crate::combat::EnterCombatOptions {
+            units_allowed: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    thugs_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let legal = enumerate_legal_actions_with_undo(&thugs_state, 0, &thugs_undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PayThugsDamageInfluence { unit_instance_id } if unit_instance_id == &thugs_iid
+    )));
+    apply_enumerated(&mut thugs_state, &mut thugs_undo, |a| {
+        matches!(a, LegalAction::PayThugsDamageInfluence { .. })
+    });
+    apply_enumerated(&mut thugs_state, &mut thugs_undo, |a| {
+        matches!(a, LegalAction::AssignDamageToUnit { unit_instance_id, .. } if unit_instance_id == &thugs_iid)
+    });
+}
+
+#[test]
+fn bonds_slot_counted_in_site_reward_free_recruit_and_scaling() {
+    use mk_types::effect::{CardEffect, ScalingFactor};
+    use mk_types::pending::SiteReward;
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
+    state.players[0].level = 3;
+    state.players[0].command_tokens = 2; // +1 Bonds = 3 total slots
+    state.players[0]
+        .units
+        .push(make_unit("unit_0", UNIT_PEASANTS, 1, false));
+    state.players[0]
+        .units
+        .push(make_unit("unit_1", UNIT_FORESTERS, 1, false));
+    state.offers.units = vec![UnitId::from(UNIT_HERBALIST)];
+
+    // ScalingFactor::PerEmptyCommandToken must see the 1 empty Bonds slot.
+    {
+        let mut scale_state = state.clone();
+        scale_state.players[0].influence_points = 0;
+        let mut q = crate::effect_queue::EffectQueue::new();
+        q.push(
+            CardEffect::Scaling {
+                factor: ScalingFactor::PerEmptyCommandToken,
+                base_effect: Box::new(CardEffect::GainInfluence { amount: 0 }),
+                bonus_per_count: Some(2),
+                maximum: None,
+            },
+            None,
+        );
+        assert!(matches!(
+            q.drain(&mut scale_state, 0),
+            crate::effect_queue::DrainResult::Complete
+        ));
+        assert_eq!(scale_state.players[0].influence_points, 2);
+    }
+
+    // SiteReward::Unit must offer SelectReward (not forced disband) and bind 3rd unit to Bonds.
+    let mut reward_state = state.clone();
+    reward_state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: SiteReward::Unit,
+        reward_index: 0,
+    });
+    let legal = enumerate_legal_actions_with_undo(&reward_state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::SelectReward { unit_id: Some(uid), .. } if uid.as_str() == UNIT_HERBALIST
+    )));
+    apply_enumerated(&mut reward_state, &mut undo, |a| {
+        matches!(a, LegalAction::SelectReward { unit_id: Some(_), .. })
+    });
+    assert_eq!(reward_state.players[0].units.len(), 3);
+    assert_eq!(
+        reward_state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+        Some(&reward_state.players[0].units[2].instance_id)
+    );
+
+    // CardEffect::FreeRecruit must be resolvable and bind 3rd unit to Bonds.
+    assert!(crate::effect_queue::is_resolvable(
+        &state,
+        0,
+        &CardEffect::FreeRecruit
+    ));
+    let mut queue = crate::effect_queue::EffectQueue::new();
+    queue.push(CardEffect::FreeRecruit, None);
+    assert!(matches!(
+        queue.drain(&mut state, 0),
+        crate::effect_queue::DrainResult::Complete
+    ));
+    assert_eq!(state.players[0].units.len(), 3);
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+        Some(&state.players[0].units[2].instance_id)
+    );
+    let mut q = crate::effect_queue::EffectQueue::new();
+    state.players[0].influence_points = 0;
+    q.push(
+        CardEffect::Scaling {
+            factor: ScalingFactor::PerEmptyCommandToken,
+            base_effect: Box::new(CardEffect::GainInfluence { amount: 0 }),
+            bonus_per_count: Some(2),
+            maximum: None,
+        },
+        None,
+    );
+    assert!(matches!(
+        q.drain(&mut state, 0),
+        crate::effect_queue::DrainResult::Complete
+    ));
+    assert_eq!(state.players[0].influence_points, 0);
+}
+
+#[test]
+fn bonds_magic_familiars_cannot_voluntarily_disband_with_crystal() {
+    use mk_types::pending::{UnitMaintenanceEntry, MAX_UNIT_MAINTENANCE};
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
+    let mf_iid = mk_types::ids::UnitInstanceId::from("unit_mf");
+    state.players[0]
+        .units
+        .push(make_unit("unit_mf", UNIT_MAGIC_FAMILIARS, 2, false));
+    state.players[0].bonds_of_loyalty_unit_instance_id = Some(mf_iid.clone());
+    state.players[0].crystals.red = 1;
+
+    let mut entries = arrayvec::ArrayVec::<UnitMaintenanceEntry, MAX_UNIT_MAINTENANCE>::new();
+    entries.push(UnitMaintenanceEntry {
+        unit_instance_id: mf_iid.clone(),
+        unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+    });
+    state.players[0].pending.active = Some(ActivePending::UnitMaintenance(entries));
+
+    // With >= 1 crystal, keep_unit: false must neither be offered nor accepted.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::ResolveUnitMaintenance { keep_unit: false, .. }
+    )));
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveUnitMaintenance {
+            unit_instance_id: mf_iid.clone(),
+            keep_unit: false,
+            crystal_color: None,
+            new_mana_token_color: None,
+        },
+        legal.epoch,
+    );
+    assert!(err.is_err(), "Bonds Magic Familiars cannot disband while holding a crystal");
+    assert_eq!(state.players[0].units.len(), 1);
+
+    // At 0 crystals, forced disband (keep_unit: false) IS offered and clears the Bonds slot.
+    state.players[0].crystals.red = 0;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::ResolveUnitMaintenance { keep_unit: false, .. }
+    )));
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ResolveUnitMaintenance { keep_unit: false, .. })
+    });
+    assert!(state.players[0].units.is_empty());
+    assert_eq!(state.players[0].bonds_of_loyalty_unit_instance_id, None);
 }
 
 // =============================================================================

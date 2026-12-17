@@ -7840,10 +7840,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.offers.units = vec![UnitId::from(TEST_FREE_RECRUIT_UNIT_ID)];
         assert!(is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
-        state.players[0].command_tokens = 0;
+        // Fill the 1 available level-1 command slot
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 1, false));
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
-        state.players[0].command_tokens = 1;
+        state.players[0].units.clear();
         state.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
     }

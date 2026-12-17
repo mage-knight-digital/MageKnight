@@ -199,13 +199,18 @@ pub(super) fn enumerate_pending(
         ActivePending::UnitMaintenance(ref entries) => {
             let player = &state.players[player_idx];
             for entry in entries.iter() {
-                // Disband option: always available
-                actions.push(LegalAction::ResolveUnitMaintenance {
-                    unit_instance_id: entry.unit_instance_id.clone(),
-                    keep_unit: false,
-                    crystal_color: None,
-                    new_mana_token_color: None,
-                });
+                // Disband option: blocked for Bonds of Loyalty unit while player holds any crystal
+                if crate::action_pipeline::can_disband_in_unit_maintenance(
+                    player,
+                    &entry.unit_instance_id,
+                ) {
+                    actions.push(LegalAction::ResolveUnitMaintenance {
+                        unit_instance_id: entry.unit_instance_id.clone(),
+                        keep_unit: false,
+                        crystal_color: None,
+                        new_mana_token_color: None,
+                    });
+                }
 
                 // Keep options: one per affordable crystal color × 4 mana token colors
                 let crystal_colors = [
@@ -403,7 +408,8 @@ fn enumerate_site_reward_choice(
         }
         SiteReward::Unit => {
             let player = &state.players[player_idx];
-            let available_slots = (player.command_tokens as usize).saturating_sub(player.units.len());
+            let available_slots =
+                crate::commerce::player_command_slots(player).saturating_sub(player.units.len());
 
             if available_slots > 0 {
                 // Has room: offer each unit from the offer

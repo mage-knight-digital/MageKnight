@@ -559,9 +559,8 @@ pub(super) fn apply_free_recruit(
 ) -> ResolveResult {
     // Find eligible units (exclude restricted_from_free_recruit, check command limit)
     let player = &state.players[player_idx];
-    let command_slots = player.command_tokens;
-    let used_slots = player.units.len() as u32;
-    let has_room = used_slots < command_slots;
+    let command_slots = crate::commerce::player_command_slots(player);
+    let has_room = player.units.len() < command_slots;
     let eligible_indices = free_recruit_unit_indices(&state.offers.units, has_room);
     resolve_eligible_noop_choice(
         eligible_indices,
@@ -586,6 +585,7 @@ pub(super) fn execute_free_recruit(
         format!("unit_{}", state.next_instance_counter).as_str(),
     );
     state.next_instance_counter += 1;
+    let inst_id = instance_id.clone();
     state.players[player_idx].units.push(mk_types::state::PlayerUnit {
         unit_id: unit_id.clone(),
         instance_id,
@@ -597,6 +597,7 @@ pub(super) fn execute_free_recruit(
         used_ability_indices: Vec::new(),
         mana_token: None,
     });
+    crate::commerce::maybe_bind_overflow_to_bonds_slot(&mut state.players[player_idx], inst_id);
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);

@@ -224,10 +224,6 @@ pub fn get_passive_modifiers(skill_id: &str) -> Vec<ModifierEffect> {
             // Explore cost reduced by 1
             ModifierEffect::ExploreCostReduction { amount: 1 },
         ],
-        SKILL_NOROWAS_BONDS_OF_LOYALTY => vec![
-            // -5 influence discount on next recruited unit
-            ModifierEffect::RecruitDiscount { discount: 5, reputation_change: 0 },
-        ],
         _ => vec![],
     }
 }
@@ -1697,9 +1693,12 @@ mod tests {
         let passives = get_passive_modifiers(SKILL_BRAEVALAR_FERAL_ALLIES);
         assert_eq!(passives.len(), 1, "Feral Allies should have 1 passive modifier");
 
-        // Bonds of Loyalty has 1 passive modifier
+        // Bonds of Loyalty has no passive modifier (handled via command slot & recruit discount logic)
         let passives = get_passive_modifiers(SKILL_NOROWAS_BONDS_OF_LOYALTY);
-        assert_eq!(passives.len(), 1, "Bonds of Loyalty should have 1 passive modifier");
+        assert!(
+            passives.is_empty(),
+            "Bonds of Loyalty should not push a dead RecruitDiscount passive modifier"
+        );
 
         // Non-passive skill has 0
         let passives = get_passive_modifiers(SKILL_ARYTHEA_DARK_PATHS);

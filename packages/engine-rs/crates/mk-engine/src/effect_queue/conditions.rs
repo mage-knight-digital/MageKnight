@@ -229,7 +229,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         }
         CardEffect::CallToArms => super::call_to_arms::is_resolvable(state, player_idx),
         CardEffect::FreeRecruit => {
-            let has_command_slot = player.units.len() < player.command_tokens as usize;
+            let has_command_slot = player.units.len() < crate::commerce::player_command_slots(player);
             !free_recruit_unit_indices(&state.offers.units, has_command_slot).is_empty()
         }
         CardEffect::WingsOfNight => !super::spells::wings_of_night_eligible_enemies(state).is_empty(),
@@ -570,8 +570,7 @@ pub(super) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
         }
 
         ScalingFactor::PerEmptyCommandToken => {
-            let used = player.units.len() as u32;
-            player.command_tokens.saturating_sub(used)
+            crate::commerce::player_command_slots(player).saturating_sub(player.units.len()) as u32
         }
 
         ScalingFactor::PerWoundTotal => {
