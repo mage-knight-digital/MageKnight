@@ -308,6 +308,13 @@ pub(crate) fn resolve(
                 crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed);
             }
         }
+        ChoiceResolution::FlightDestination { ref options } => {
+            let option = options
+                .get(choice_index)
+                .cloned()
+                .ok_or_else(|| "Flight: invalid destination index".to_string())?;
+            super::skills_complex::execute_flight_destination(state, player_idx, &option, undo)?;
+        }
         ChoiceResolution::MasterOfChaosGoldChoice => {}
         _ => unreachable!("non-skill choice passed to skill resolution"),
     }

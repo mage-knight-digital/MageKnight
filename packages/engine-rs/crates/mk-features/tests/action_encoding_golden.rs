@@ -1775,3 +1775,50 @@ fn golden_call_to_arms_ability_select_pins_all_31_units() {
         }
     }
 }
+
+#[test]
+fn golden_flight_destination_choice_encodes_relative_coords_and_cost() {
+    let mut state = setup_base_state();
+    state.players[0].position = Some(mk_types::hex::HexCoord::new(1, -1));
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop, CardEffect::Noop],
+        ChoiceResolution::FlightDestination {
+            options: vec![
+                mk_types::pending::FlightOption {
+                    coord: mk_types::hex::HexCoord::new(2, -1),
+                    move_cost: 0,
+                },
+                mk_types::pending::FlightOption {
+                    coord: mk_types::hex::HexCoord::new(3, -1),
+                    move_cost: 2,
+                },
+            ],
+        },
+    ));
+    let encoded = encode_actions(
+        &state,
+        0,
+        &[
+            LegalAction::ResolveChoice { choice_index: 0 },
+            LegalAction::ResolveChoice { choice_index: 1 },
+        ],
+    );
+    assert_eq!(
+        encoded[0].scalars,
+        golden_scalars(&[
+            (SLOT_CHOICE_INDEX, 0.0),
+            (SLOT_TARGET_DQ, scale(1.0, 10.0)),
+            (SLOT_TARGET_DR, 0.0),
+            (SLOT_COST, 0.0),
+        ])
+    );
+    assert_eq!(
+        encoded[1].scalars,
+        golden_scalars(&[
+            (SLOT_CHOICE_INDEX, scale(1.0, 5.0)),
+            (SLOT_TARGET_DQ, scale(2.0, 10.0)),
+            (SLOT_TARGET_DR, 0.0),
+            (SLOT_COST, scale(2.0, 10.0)),
+        ])
+    );
+}

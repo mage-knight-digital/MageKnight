@@ -1,6 +1,7 @@
 //! Shared, index-preserving descriptions of pending choices.
 
 use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
+use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, EnemyId, SkillId, UnitId};
 use mk_types::legal_action::VolkareAttackDecision;
 use mk_types::modifier::ShapeshiftTarget;
@@ -187,6 +188,13 @@ pub enum ChoiceResolutionOptionSemantics {
     CallToArmsAbility {
         unit_id: UnitId,
         ability_index: usize,
+    },
+    /// Goldyx Flight destination hex selection.
+    FlightDestination {
+        coord: HexCoord,
+        dq: i32,
+        dr: i32,
+        move_cost: u32,
     },
     /// Choice whose semantics live solely in `PendingChoice::options[choice_index]`
     /// with no resolution-side target, offset, or color metadata.
@@ -1157,6 +1165,15 @@ pub fn describe_choice_resolution_semantics(
                 })
             }
         }
+        ChoiceResolution::FlightDestination { options } => {
+            let pos = player.position.unwrap_or(HexCoord::new(0, 0));
+            options.get(choice_index).map(|opt| Sem::FlightDestination {
+                coord: opt.coord,
+                dq: opt.coord.q - pos.q,
+                dr: opt.coord.r - pos.r,
+                move_cost: opt.move_cost,
+            })
+        }
         ChoiceResolution::RitualOfPainDiscard { .. } => Some(Sem::RitualOfPainDiscard {
             wound_count: choice_index,
         }),
@@ -1465,6 +1482,13 @@ pub(crate) fn describe_choice_resolution(
             unit_id,
             ability_index,
         } => crate::effect_queue::describe_call_to_arms_ability(&unit_id, ability_index),
+        Sem::FlightDestination {
+            coord, move_cost, ..
+        } => Some(if move_cost == 0 {
+            format!("Fly to {} (free)", coord)
+        } else {
+            format!("Fly to {} (Move {})", coord, move_cost)
+        }),
         Sem::EffectDriven => None,
     }
 }

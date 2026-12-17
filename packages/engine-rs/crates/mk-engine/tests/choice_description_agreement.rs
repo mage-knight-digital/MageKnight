@@ -22,8 +22,9 @@ use mk_data::cards::{
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
-    SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS, SKILL_GOLDYX_RED_CRYSTAL_CRAFT,
-    SKILL_GOLDYX_SOURCE_OPENING, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY,
+    SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS, SKILL_GOLDYX_FLIGHT,
+    SKILL_GOLDYX_RED_CRYSTAL_CRAFT, SKILL_GOLDYX_SOURCE_OPENING, SKILL_NOROWAS_BONDS_OF_LOYALTY,
+    SKILL_TOVAK_SHIELD_MASTERY,
 };
 use mk_data::units::UNIT_MAGIC_FAMILIARS;
 
@@ -882,4 +883,54 @@ fn terrain_cost_reduction_client_phase_is_owner_only_and_effects_describe_cleanl
     let opp_pending = opponent.players[0].pending.as_ref().unwrap();
     assert_eq!(opp_pending.kind, KIND_TCR);
     assert!(opp_pending.phase.is_none());
+}
+
+#[test]
+fn flight_destination_choice_describes_hex_and_cost_publicly() {
+    use mk_types::{
+        enums::{Terrain, TileId},
+        hex::HexCoord,
+        state::HexState,
+    };
+
+    let mut state = create_two_player_game(42, Hero::Goldyx, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].skills.push(SkillId::from(SKILL_GOLDYX_FLIGHT));
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let adj = HexCoord::new(1, 0);
+    let dist2 = HexCoord::new(2, 0);
+    for coord in [origin, adj, dist2] {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 2;
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_GOLDYX_FLIGHT),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+
+    assert_choice_agrees(&state, 0, "Fly to (1,0) (free)");
+    assert_choice_agrees(&state, 1, "Fly to (2,0) (Move 2)");
 }

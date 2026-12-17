@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::effect::{CardEndTurnEffect, CardEffect};
 use crate::enums::*;
+use crate::hex::HexCoord;
 use crate::ids::*;
 use crate::legal_action::ManaSourceInfo;
 use crate::modifier::ShapeshiftTarget;
@@ -264,6 +265,13 @@ pub enum EnemyAttackIndexTarget {
     NaturesVengeance { is_return: bool },
 }
 
+/// A legal destination hex and movement cost for Goldyx's Flight skill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlightOption {
+    pub coord: HexCoord,
+    pub move_cost: u32,
+}
+
 /// How a pending choice should be resolved beyond just enqueueing the chosen effect.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ChoiceResolution {
@@ -306,6 +314,8 @@ pub enum ChoiceResolution {
     UniversalPowerMana { available_colors: Vec<ManaColor> },
     /// Secret Ways: choosing option 1 consumes 1 Blue mana and applies lake modifiers.
     SecretWaysLake,
+    /// Goldyx Flight: select a 1-hex (cost 0) or 2-hex (cost 2) safe destination.
+    FlightDestination { options: Vec<FlightOption> },
     /// Regenerate: consume 1 mana from the chosen source, remove wound, conditionally draw.
     RegenerateMana {
         sources: Vec<RegenerateManaSource>,

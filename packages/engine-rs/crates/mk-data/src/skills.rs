@@ -596,63 +596,13 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 maximum: None,
             }),
         }),
-        // Flight: Choice A = free adjacent move (all terrain 0), Choice B = 2 move (all terrain 1).
-        // Both options ignore rampaging provocation.
+        // Flight: custom handler — fly 1 hex (cost 0) or 2 hexes (cost 2) to a safe space.
         SKILL_GOLDYX_FLIGHT => Some(SkillDefinition {
             id: SKILL_GOLDYX_FLIGHT,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
-            effect: Some(CardEffect::Choice {
-                options: vec![
-                    CardEffect::Compound {
-                        effects: vec![
-                            CardEffect::ApplyModifier {
-                                effect: ModifierEffect::TerrainCost {
-                                    terrain: TerrainOrAll::All,
-                                    amount: 0,
-                                    minimum: 0,
-                                    replace_cost: Some(0),
-                                    coordinate: None,
-                                },
-                                duration: ModifierDuration::Turn,
-                                scope: ModifierScope::SelfScope,
-                            },
-                            CardEffect::ApplyModifier {
-                                effect: ModifierEffect::RuleOverride {
-                                    rule: RuleOverride::IgnoreRampagingProvoke,
-                                },
-                                duration: ModifierDuration::Turn,
-                                scope: ModifierScope::SelfScope,
-                            },
-                            CardEffect::GainMove { amount: 1 },
-                        ],
-                    },
-                    CardEffect::Compound {
-                        effects: vec![
-                            CardEffect::ApplyModifier {
-                                effect: ModifierEffect::TerrainCost {
-                                    terrain: TerrainOrAll::All,
-                                    amount: 0,
-                                    minimum: 0,
-                                    replace_cost: Some(1),
-                                    coordinate: None,
-                                },
-                                duration: ModifierDuration::Turn,
-                                scope: ModifierScope::SelfScope,
-                            },
-                            CardEffect::ApplyModifier {
-                                effect: ModifierEffect::RuleOverride {
-                                    rule: RuleOverride::IgnoreRampagingProvoke,
-                                },
-                                duration: ModifierDuration::Turn,
-                                scope: ModifierScope::SelfScope,
-                            },
-                            CardEffect::GainMove { amount: 2 },
-                        ],
-                    },
-                ],
-            }),
+            effect: Some(CardEffect::Noop),
         }),
         SKILL_GOLDYX_UNIVERSAL_POWER => Some(SkillDefinition {
             id: SKILL_GOLDYX_UNIVERSAL_POWER,
@@ -1377,6 +1327,9 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         SKILL_TOVAK_MANA_OVERLOAD => {
             Some("Gain 1 non-Gold mana; place in center (+4 to next matching powered card)")
         }
+        SKILL_GOLDYX_FLIGHT => {
+            Some("Fly 1 hex (cost 0) or 2 hexes (cost 2) to a safe space, ignoring terrain, walls, and enemies")
+        }
         SKILL_GOLDYX_UNIVERSAL_POWER => {
             Some("Spend 1 mana: play 1 card sideways as 3 (4 if card matches color)")
         }
@@ -1863,7 +1816,7 @@ mod tests {
             (SKILL_GOLDYX_GREEN_CRYSTAL_CRAFT, "Blue Crystal, Green Mana 1"),
             (SKILL_GOLDYX_RED_CRYSTAL_CRAFT, "Blue Crystal, Red Mana 1"),
             (SKILL_GOLDYX_GLITTERING_FORTUNE, "Influence 1 per crystal color"),
-            (SKILL_GOLDYX_FLIGHT, "All terrain cost 0, Ignore provocation, Move 1 OR All terrain cost 1, Ignore provocation, Move 2"),
+            (SKILL_GOLDYX_FLIGHT, "Fly 1 hex (cost 0) or 2 hexes (cost 2) to a safe space, ignoring terrain, walls, and enemies"),
             (SKILL_GOLDYX_UNIVERSAL_POWER, "Spend 1 mana: play 1 card sideways as 3 (4 if card matches color)"),
             (SKILL_GOLDYX_MOTIVATION, "Draw 2, Green Mana 1 if lowest Fame"),
             (SKILL_GOLDYX_SOURCE_OPENING, "Optionally reroll a Source die; place in center (returner gets +1 Source die)"),

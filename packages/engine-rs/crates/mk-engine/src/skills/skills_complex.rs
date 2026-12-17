@@ -360,8 +360,139 @@ pub(crate) fn has_shapeshift_eligible_cards_excluding(
 
 
 // =============================================================================
-// Secret Ways, Regenerate, Dueling skill handlers
+// Goldyx Flight, Secret Ways, Regenerate, Dueling skill handlers
 // =============================================================================
+
+/// Compute all legal destination options for Goldyx's Flight, sorted deterministically
+/// by `(move_cost, coord.q, coord.r)`.
+///
+/// - Distance 1 (`neighbors`): `move_cost: 0` if `is_safe_space`.
+/// - Distance 2 (`hexes_within_distance_2` minus distance <= 1): `move_cost: 2` only when
+///   `player.move_points >= 2`, destination is `is_safe_space`, and at least one common
+///   neighbor exists in `state.map.hexes` (revealed intermediate hex).
+pub(crate) fn flight_destinations(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<mk_types::pending::FlightOption> {
+    use mk_types::pending::FlightOption;
+
+    let player = &state.players[player_idx];
+    let Some(pos) = player.position else {
+        return Vec::new();
+    };
+
+    let mut options = Vec::new();
+    let pos_neighbors = pos.neighbors();
+
+    for coord in pos_neighbors {
+        if crate::movement::is_safe_space(state, player_idx, coord) {
+            options.push(FlightOption {
+                coord,
+                move_cost: 0,
+            });
+        }
+    }
+
+    if player.move_points >= 2 {
+        for coord in pos.hexes_within_distance_2() {
+            if pos.distance(coord) != 2 {
+                continue;
+            }
+            if !crate::movement::is_safe_space(state, player_idx, coord) {
+                continue;
+            }
+            let has_revealed_bridge = coord
+                .neighbors()
+                .iter()
+                .any(|mid| pos_neighbors.contains(mid) && state.map.hexes.contains_key(&mid.key()));
+            if has_revealed_bridge {
+                options.push(FlightOption {
+                    coord,
+                    move_cost: 2,
+                });
+            }
+        }
+    }
+
+    options.sort_by_key(|opt| (opt.move_cost, opt.coord.q, opt.coord.r));
+    options
+}
+
+pub(crate) fn apply_flight(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    undo: Option<&mut UndoStack>,
+) -> Result<ApplyResult, ApplyError> {
+    use mk_types::pending::ChoiceResolution;
+
+    let options = flight_destinations(state, player_idx);
+    if options.is_empty() {
+        return Err(ApplyError::InternalError(
+            "Flight: no safe destinations available".into(),
+        ));
+    }
+
+    if options.len() == 1 {
+        execute_flight_destination(state, player_idx, &options[0], undo)
+            .map_err(ApplyError::InternalError)?;
+    } else {
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            options.len(),
+            ChoiceResolution::FlightDestination { options },
+        );
+    }
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(crate) fn execute_flight_destination(
+    state: &mut GameState,
+    player_idx: usize,
+    option: &mk_types::pending::FlightOption,
+    undo: Option<&mut UndoStack>,
+) -> Result<(), String> {
+    let from = state.players[player_idx]
+        .position
+        .ok_or_else(|| "Flight: player has no position".to_string())?;
+    if state.players[player_idx].move_points < option.move_cost {
+        return Err("Flight: insufficient move points".to_string());
+    }
+    if !crate::movement::is_safe_space(state, player_idx, option.coord) {
+        return Err("Flight: destination is not a safe space".to_string());
+    }
+
+    let player = &mut state.players[player_idx];
+    player.move_points -= option.move_cost;
+    player.position = Some(option.coord);
+    player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+    player.units_recruited_this_interaction.clear();
+
+    let mut revealed =
+        crate::movement::reveal_garrison_at_adjacent_sites(state, player_idx, from, option.coord);
+    if let Some(hex) = state.map.hexes.get_mut(&option.coord.key()) {
+        if let Some(ref mut ruins_token) = hex.ruins_token {
+            if !ruins_token.is_revealed {
+                ruins_token.is_revealed = true;
+                revealed = true;
+            }
+        }
+    }
+    if revealed {
+        if let Some(u) = undo {
+            u.set_checkpoint();
+        }
+    }
+
+    Ok(())
+}
 
 pub(crate) fn apply_secret_ways(
     state: &mut GameState,

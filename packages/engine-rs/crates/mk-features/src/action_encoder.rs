@@ -1227,6 +1227,16 @@ fn enrich_choice_resolution_semantics(
                 }
             }
         }
+        Sem::FlightDestination {
+            dq,
+            dr,
+            move_cost,
+            ..
+        } => {
+            scalars[SLOT_TARGET_DQ] = scale(dq as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale(dr as f32, 10.0);
+            scalars[SLOT_COST] = scale(move_cost as f32, 10.0);
+        }
         Sem::EffectDriven => {
             // Explicit omission: Standard, CrystallizeConsume, ManaDrawTakeDie,
             // ManaOverloadColorSelect, and MasterOfChaosGoldChoice carry their

@@ -524,7 +524,7 @@ pub fn find_provoked_rampaging_enemies(
 // =============================================================================
 
 /// Info about a detected assault on a fortified site.
-struct AssaultInfo {
+pub(crate) struct AssaultInfo {
     /// Whether city defenders need to be drawn (cities don't get enemies at tile reveal).
     needs_city_draw: bool,
     /// City color for garrison lookup (only set for cities).
@@ -539,7 +539,7 @@ struct AssaultInfo {
 ///
 /// Returns `Some(AssaultInfo)` if the target hex has an unconquered fortified site,
 /// or if it's a conquered Keep owned by another player.
-fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Option<AssaultInfo> {
+pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Option<AssaultInfo> {
     let hex = state.map.hexes.get(&target.key())?;
     let site = hex.site.as_ref()?;
 
@@ -711,13 +711,65 @@ pub(crate) fn enter_assault_combat(
     )
 }
 
+/// Whether `coord` is a safe space for `player_idx` to end movement on.
+///
+/// Requires the hex to be revealed, normally passable (`get_terrain_cost` is `Some`
+/// and not blocked by an active `TerrainProhibition`), free of active rampaging enemies
+/// and assault targets (`detect_assault` is `None`), unoccupied by Volkare, and
+/// unoccupied by other heroes unless the hex is a Portal or conquered City.
+pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> bool {
+    let Some(hex) = state.map.hexes.get(&coord.key()) else {
+        return false;
+    };
+    if get_terrain_cost(hex.terrain, state.time_of_day).is_none() {
+        return false;
+    }
+    let player_id = &state.players[player_idx].id;
+    if modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)).any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::TerrainProhibition {
+                prohibited_terrains
+            } if prohibited_terrains.contains(&hex.terrain)
+        )
+    }) {
+        return false;
+    }
+    if !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty() {
+        return false;
+    }
+    if detect_assault(state, player_idx, coord).is_some() {
+        return false;
+    }
+    let allows_hero_stacking = hex.site.as_ref().is_some_and(|s| {
+        s.site_type == SiteType::Portal || (s.site_type == SiteType::City && s.is_conquered)
+    });
+    if !allows_hero_stacking
+        && state
+            .players
+            .iter()
+            .enumerate()
+            .any(|(idx, p)| idx != player_idx && p.position == Some(coord))
+    {
+        return false;
+    }
+    if state
+        .volkare
+        .as_ref()
+        .is_some_and(|v| !v.is_defeated && v.position == Some(coord))
+    {
+        return false;
+    }
+    true
+}
+
 /// Reveal face-down garrison enemies at fortified sites newly adjacent to the player.
 ///
 /// During daytime: reveals garrison at all fortified sites (Keeps, Mage Towers, Cities).
 /// At night: only Cities reveal their garrison (Cities are always visible).
 /// Checks hexes within reveal distance of `to` that were NOT within reveal distance
 /// of `from`. Default distance is 1; GarrisonRevealDistance2 extends it to 2.
-fn reveal_garrison_at_adjacent_sites(
+pub(crate) fn reveal_garrison_at_adjacent_sites(
     state: &mut GameState,
     player_idx: usize,
     from: HexCoord,
