@@ -41,7 +41,7 @@ Tovak focuses on physical combat, night-time abilities, and anti-magic.
 
 | Skill | Type | Effect |
 |-------|------|--------|
-| **Double Time** | Once/Turn | Move 2 (Day) or Move 1 (Night) |
+| **Double Time** | Once/Turn | Move 2 (Day) or Move 1 (Night or daytime underground combat) |
 | **Night Sharpshooting** | Once/Turn | Ranged Attack 1 (Day) or Ranged Attack 2 (Night) |
 | **Cold Swordsmanship** | Once/Turn | Attack 2 or Ice Attack 2 |
 | **Shield Mastery** | Once/Turn | Block 3, or Fire Block 2, or Ice Block 2 |
@@ -152,7 +152,7 @@ Braevalar focuses on nature, elemental magic, and terrain mastery.
 ## Notes
 
 - Each hero has 10 unique skills (70 total)
-- **Motivation** appears on 5 of 7 heroes (Arythea, Tovak, Goldyx, Norowas, and Wolfhawk — all except Krang and Braevalar) and grants a hero-specific bonus (colored mana token, or +1 Fame for Wolfhawk). In multiplayer, the bonus requires strictly the lowest Fame (ties do not qualify); in solo play, you are considered to have the lowest Fame and gain the bonus.
+- **Motivation** appears on 5 of 7 heroes (Arythea, Tovak, Goldyx, Norowas, and Wolfhawk — all except Krang and Braevalar) and grants a hero-specific bonus (colored mana token, or +1 Fame for Wolfhawk). In multiplayer, the bonus requires strictly the lowest Fame (ties do not qualify); while the official board-game FAQ treats a solo player as lowest Fame, this engine returns `false` in solo (consistent with **Regenerate**, #1478).
 - **Regenerate** appears on both Krang and Braevalar (Krang draws on Red mana, Braevalar on Green mana)
 - Interactive skills may be used once per Round and are placed in the center of the table; in cooperative play (and this engine), they use the cooperative versions where another player returns the token face down before the start of your next turn (or the end of the Round) for a benefit. In solo play, base-game rules remove interactive skills from the skill deck, whereas *The Lost Legion* allows cooperative skills so the owner can use the return effect on their next turn.
 - Skills cannot be used more than once per turn (even "once per turn" skills)
