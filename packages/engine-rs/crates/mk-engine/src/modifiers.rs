@@ -461,4 +461,35 @@ mod tests {
         assert!(!modifier_applies_to_enemy(&one_enemy, "enemy_1", Some(&p0)));
         assert!(!modifier_applies_to_enemy(&one_enemy, "enemy_0", Some(&p1)));
     }
+
+    #[test]
+    fn consume_leadership_bonus_is_player_and_kind_scoped() {
+        let mut state = create_two_player_game(42, Hero::Norowas, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        push_modifier(
+            &mut state,
+            0,
+            "mod",
+            ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_NOROWAS_LEADERSHIP),
+                player_id: p0,
+            },
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::LeadershipBonus {
+                bonus_type: LeadershipBonusType::Block,
+                amount: 3,
+            },
+        );
+
+        // Wrong player and wrong kind leave the modifier queued.
+        assert_eq!(consume_leadership_bonus(&mut state, 1, LeadershipBonusType::Block), 0);
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Attack), 0);
+        assert_eq!(state.active_modifiers.len(), 1);
+
+        // Matching player and kind consumes once and returns the amount.
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Block), 3);
+        assert!(state.active_modifiers.is_empty());
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Block), 0);
+    }
 }
