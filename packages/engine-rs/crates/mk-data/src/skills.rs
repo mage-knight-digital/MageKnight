@@ -1348,6 +1348,12 @@ pub fn get_skill_description(id: &str) -> Option<String> {
             "Enemy Attack -{NATURES_VENGEANCE_ATTACK_REDUCTION} and Cumbersome; place in center (+{NATURES_VENGEANCE_CENTER_ATTACK_BONUS} enemy Attack to others not yet implemented)"
         ));
     }
+    // Avoid redundant "OR Influence 1 (if no unit recruited this turn) or Influence 1" from nested Conditional/Choice.
+    if id == SKILL_WOLFHAWK_ON_HER_OWN {
+        return Some(
+            "Influence 3 (cannot recruit units for Influence this turn) or Influence 1".to_string(),
+        );
+    }
 
     // Manual descriptions strictly for custom-handler (`Noop`) and passive/stub skills.
     let manual: Option<&str> = match id {
@@ -1872,7 +1878,7 @@ mod tests {
             (SKILL_WOLFHAWK_REFRESHING_BATH, "Healing 1, Blue Crystal"),
             (SKILL_WOLFHAWK_REFRESHING_BREEZE, "Healing 1, White Crystal"),
             (SKILL_WOLFHAWK_HAWK_EYES, "Move 1, Moving reveals newly in-range garrisons at distance 2 (Day) or Explore cost -1 (Night/Underground)"),
-            (SKILL_WOLFHAWK_ON_HER_OWN, "Influence 3, Cannot recruit units for Influence OR Influence 1 (if no unit recruited this turn) or Influence 1"),
+            (SKILL_WOLFHAWK_ON_HER_OWN, "Influence 3 (cannot recruit units for Influence this turn) or Influence 1"),
             (SKILL_WOLFHAWK_DEADLY_AIM, "Ranged Attack 1 (Ranged/Siege phase) or Attack 2 (Attack phase)"),
             (SKILL_WOLFHAWK_KNOW_YOUR_PREY, "Remove an enemy ability, resistance, or elemental attack property"),
             (SKILL_WOLFHAWK_TAUNT, "Enemy Attack -1 OR Enemy Attack +2, Enemy Armor -2 (min 1)"),
