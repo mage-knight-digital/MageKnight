@@ -11,7 +11,7 @@ use mk_types::modifier::{
     SidewaysCondition,
 };
 use mk_types::effect::CardEffect;
-use mk_types::ids::CardId;
+use mk_types::ids::{CardId, PlayerId};
 use mk_types::pending::{
     ActivePending, CardManaPayment, ChoiceResolution, ContinuationEntry, EffectMode, PendingChoice,
 };
@@ -462,6 +462,60 @@ pub(crate) fn play_card_sideways_with_value(
     Ok(total_value)
 }
 
+/// Consume the first modifier applying to `player_id` whose effect yields a
+/// positive bonus via `extract`, removing that modifier and returning the bonus.
+fn consume_first_player_bonus<F>(
+    state: &mut GameState,
+    player_id: &PlayerId,
+    extract: F,
+) -> u32
+where
+    F: Fn(&ModifierEffect) -> Option<u32>,
+{
+    let mut found = None;
+    for (idx, modifier) in state.active_modifiers.iter().enumerate() {
+        if crate::modifiers::modifier_applies_to_player(modifier, player_id) {
+            if let Some(bonus) = extract(&modifier.effect) {
+                found = Some((idx, bonus));
+                break;
+            }
+        }
+    }
+    let Some((idx, bonus)) = found else {
+        return 0;
+    };
+    state.active_modifiers.remove(idx);
+    bonus
+}
+
+/// Consume one matching `AttackBlockCardBonus` modifier for an Attack card
+/// (normal, powered, or sideways) according to the current combat phase.
+///
+/// Uses `ranged_siege_attack_bonus` in `RangedSiege` (falling back to
+/// `attack_bonus` when `None`, e.g., Ambush) and `attack_bonus` in `Attack`.
+/// Modifiers whose phase-applicable bonus is `<= 0` are skipped without being
+/// consumed.
+pub(crate) fn consume_attack_card_bonus(state: &mut GameState, player_idx: usize) -> u32 {
+    let pid = state.players[player_idx].id.clone();
+    let combat_phase = state.combat.as_ref().map(|c| c.phase);
+    consume_first_player_bonus(state, &pid, |effect| {
+        let ModifierEffect::AttackBlockCardBonus {
+            attack_bonus,
+            ranged_siege_attack_bonus,
+            ..
+        } = effect
+        else {
+            return None;
+        };
+        let bonus = match combat_phase {
+            Some(CombatPhase::RangedSiege) => ranged_siege_attack_bonus.unwrap_or(*attack_bonus),
+            Some(CombatPhase::Attack) => *attack_bonus,
+            _ => 0,
+        };
+        (bonus > 0).then_some(bonus as u32)
+    })
+}
+
 /// Consume one-shot bonus modifiers for sideways plays.
 ///
 /// - `AttackBlockCardBonus` (from Ambush, Deadly Aim): consumed on sideways Attack or Block
@@ -476,59 +530,19 @@ fn consume_sideways_bonus(
     let pid = state.players[player_idx].id.clone();
 
     match sideways_as {
-        SidewaysAs::Attack | SidewaysAs::Block => {
-            let idx = state.active_modifiers.iter().position(|m| {
-                crate::modifiers::modifier_applies_to_player(m, &pid)
-                    && matches!(&m.effect, ModifierEffect::AttackBlockCardBonus { .. })
-            });
-            if let Some(idx) = idx {
-                let bonus = match &state.active_modifiers[idx].effect {
-                    ModifierEffect::AttackBlockCardBonus {
-                        attack_bonus,
-                        block_bonus,
-                        ranged_siege_attack_bonus,
-                    } => match sideways_as {
-                        SidewaysAs::Attack => {
-                            // Use ranged_siege_attack_bonus if in ranged/siege phase
-                            if let Some(rsb) = ranged_siege_attack_bonus {
-                                if state.combat.as_ref().is_some_and(|c| {
-                                    matches!(c.phase, CombatPhase::RangedSiege)
-                                }) {
-                                    (*rsb).max(0) as u32
-                                } else {
-                                    (*attack_bonus).max(0) as u32
-                                }
-                            } else {
-                                (*attack_bonus).max(0) as u32
-                            }
-                        }
-                        SidewaysAs::Block => (*block_bonus).max(0) as u32,
-                        _ => 0,
-                    },
-                    _ => 0,
-                };
-                state.active_modifiers.remove(idx); // one-shot consumption
-                bonus
-            } else {
-                0
-            }
-        }
-        SidewaysAs::Move => {
-            let idx = state.active_modifiers.iter().position(|m| {
-                crate::modifiers::modifier_applies_to_player(m, &pid)
-                    && matches!(&m.effect, ModifierEffect::MovementCardBonus { .. })
-            });
-            if let Some(idx) = idx {
-                let bonus = match &state.active_modifiers[idx].effect {
-                    ModifierEffect::MovementCardBonus { amount, .. } => (*amount).max(0) as u32,
-                    _ => 0,
-                };
-                state.active_modifiers.remove(idx); // one-shot consumption
-                bonus
-            } else {
-                0
-            }
-        }
+        SidewaysAs::Attack => consume_attack_card_bonus(state, player_idx),
+        SidewaysAs::Block => consume_first_player_bonus(state, &pid, |effect| {
+            let ModifierEffect::AttackBlockCardBonus { block_bonus, .. } = effect else {
+                return None;
+            };
+            (*block_bonus > 0).then_some(*block_bonus as u32)
+        }),
+        SidewaysAs::Move => consume_first_player_bonus(state, &pid, |effect| {
+            let ModifierEffect::MovementCardBonus { amount, .. } = effect else {
+                return None;
+            };
+            Some((*amount).max(0) as u32)
+        }),
         SidewaysAs::Influence => 0, // no bonus modifiers for influence
     }
 }

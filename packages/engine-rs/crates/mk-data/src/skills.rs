@@ -940,7 +940,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 else_effect: Some(Box::new(CardEffect::GainInfluence { amount: 1 })),
             }),
         }),
-        // Deadly Aim: Ranged/Siege phase → Ranged Attack 1, Attack phase → Attack 2
+        // Deadly Aim: Next Attack card +1 (Ranged/Siege phase) or +2 (Attack phase)
         SKILL_WOLFHAWK_DEADLY_AIM => Some(SkillDefinition {
             id: SKILL_WOLFHAWK_DEADLY_AIM,
             usage_type: SkillUsageType::OncePerTurn,
@@ -950,15 +950,23 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 condition: EffectCondition::InPhase {
                     phases: vec![CombatPhase::Attack],
                 },
-                then_effect: Box::new(CardEffect::GainAttack {
-                    amount: 2,
-                    combat_type: CombatType::Melee,
-                    element: Element::Physical,
+                then_effect: Box::new(CardEffect::ApplyModifier {
+                    effect: ModifierEffect::AttackBlockCardBonus {
+                        attack_bonus: 2,
+                        block_bonus: 0,
+                        ranged_siege_attack_bonus: None,
+                    },
+                    duration: ModifierDuration::Combat,
+                    scope: ModifierScope::SelfScope,
                 }),
-                else_effect: Some(Box::new(CardEffect::GainAttack {
-                    amount: 1,
-                    combat_type: CombatType::Ranged,
-                    element: Element::Physical,
+                else_effect: Some(Box::new(CardEffect::ApplyModifier {
+                    effect: ModifierEffect::AttackBlockCardBonus {
+                        attack_bonus: 0,
+                        block_bonus: 0,
+                        ranged_siege_attack_bonus: Some(1),
+                    },
+                    duration: ModifierDuration::Combat,
+                    scope: ModifierScope::SelfScope,
                 })),
             }),
         }),
@@ -1875,7 +1883,7 @@ mod tests {
             (SKILL_WOLFHAWK_REFRESHING_BREEZE, "Healing 1, White Crystal"),
             (SKILL_WOLFHAWK_HAWK_EYES, "Move 1, Moving reveals newly in-range garrisons at distance 2 (Day) or Explore cost -1 (Night/Underground)"),
             (SKILL_WOLFHAWK_ON_HER_OWN, "Influence 3 (cannot recruit units for Influence this turn) or Influence 1"),
-            (SKILL_WOLFHAWK_DEADLY_AIM, "Ranged Attack 1 (Ranged/Siege phase) or Attack 2 (Attack phase)"),
+            (SKILL_WOLFHAWK_DEADLY_AIM, "Next Attack card +1 (Ranged/Siege phase) or Next Attack card +2 (Attack phase)"),
             (SKILL_WOLFHAWK_KNOW_YOUR_PREY, "Remove an enemy ability, resistance, or elemental attack property"),
             (SKILL_WOLFHAWK_TAUNT, "Enemy Attack -1 OR Enemy Attack +2, Enemy Armor -2 (min 1)"),
             (SKILL_WOLFHAWK_DUELING, "Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)"),

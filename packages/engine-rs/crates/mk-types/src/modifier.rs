@@ -532,6 +532,23 @@ impl ModifierEffect {
                     Some(format!("Prohibit {}", names.join("/")))
                 }
             }
+            ModifierEffect::AttackBlockCardBonus {
+                attack_bonus,
+                block_bonus,
+                ranged_siege_attack_bonus,
+            } => {
+                let mut parts = Vec::new();
+                if let Some(rs) = ranged_siege_attack_bonus.filter(|&v| v != 0) {
+                    parts.push(format!("Next Attack card {rs:+}"));
+                }
+                if *attack_bonus != 0 {
+                    parts.push(format!("Next Attack card {attack_bonus:+}"));
+                }
+                if *block_bonus != 0 {
+                    parts.push(format!("Block card {block_bonus:+}"));
+                }
+                (!parts.is_empty()).then(|| parts.join(" / "))
+            }
             ModifierEffect::ExploreCostReduction { amount } => {
                 Some(format!("Explore cost -{amount}"))
             }
@@ -726,5 +743,42 @@ mod tests {
             .as_deref(),
             Some("Cannot recruit units for Influence")
         );
+        assert_eq!(
+            ModifierEffect::AttackBlockCardBonus {
+                attack_bonus: 0,
+                block_bonus: 0,
+                ranged_siege_attack_bonus: Some(1),
+            }
+            .describe()
+            .as_deref(),
+            Some("Next Attack card +1")
+        );
+        assert_eq!(
+            ModifierEffect::AttackBlockCardBonus {
+                attack_bonus: 2,
+                block_bonus: 0,
+                ranged_siege_attack_bonus: None,
+            }
+            .describe()
+            .as_deref(),
+            Some("Next Attack card +2")
+        );
+        assert_eq!(
+            ModifierEffect::AttackBlockCardBonus {
+                attack_bonus: 1,
+                block_bonus: 2,
+                ranged_siege_attack_bonus: None,
+            }
+            .describe()
+            .as_deref(),
+            Some("Next Attack card +1 / Block card +2")
+        );
+        assert!(ModifierEffect::AttackBlockCardBonus {
+            attack_bonus: 0,
+            block_bonus: 0,
+            ranged_siege_attack_bonus: None,
+        }
+        .describe()
+        .is_none());
     }
 }

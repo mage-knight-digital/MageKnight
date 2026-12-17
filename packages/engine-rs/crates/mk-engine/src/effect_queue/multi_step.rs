@@ -432,19 +432,38 @@ pub(super) fn apply_discard_cost(
     }
 }
 
-#[allow(clippy::too_many_arguments)] // attack + per-defeat bonus params are cohesive
+pub(super) struct AttackWithDefeatBonusParams {
+    pub amount: u32,
+    pub combat_type: CombatType,
+    pub element: Element,
+    pub reputation_per_defeat: i32,
+    pub fame_per_defeat: u32,
+    pub armor_reduction_per_defeat: u32,
+}
+
 pub(super) fn apply_attack_with_defeat_bonus(
     state: &mut GameState,
     player_idx: usize,
-    amount: u32,
-    combat_type: CombatType,
-    element: Element,
-    reputation_per_defeat: i32,
-    fame_per_defeat: u32,
-    armor_reduction_per_defeat: u32,
+    params: AttackWithDefeatBonusParams,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
+    let AttackWithDefeatBonusParams {
+        amount,
+        combat_type,
+        element,
+        reputation_per_defeat,
+        fame_per_defeat,
+        armor_reduction_per_defeat,
+    } = params;
     // Step 1: Apply the attack via normal GainAttack logic
-    let attack_result = apply_gain_attack(state, player_idx, amount, combat_type, element);
+    let attack_result = apply_gain_attack(
+        state,
+        player_idx,
+        amount,
+        combat_type,
+        element,
+        source_card_id,
+    );
     if matches!(attack_result, ResolveResult::Skipped) {
         return ResolveResult::Skipped;
     }

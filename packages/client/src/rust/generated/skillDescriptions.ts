@@ -46,7 +46,7 @@ export const SKILL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   wolfhawk_refreshing_breeze: "Once a round, outside combat: Healing 1, White Crystal",
   wolfhawk_hawk_eyes: "Once a turn: Move 1, Moving reveals newly in-range garrisons at distance 2 (Day) or Explore cost -1 (Night/Underground)",
   wolfhawk_on_her_own: "Once a turn, outside combat: Influence 3 (cannot recruit units for Influence this turn) or Influence 1",
-  wolfhawk_deadly_aim: "Once a turn, Ranged/Siege or Attack phase: Ranged Attack 1 (Ranged/Siege phase) or Attack 2 (Attack phase)",
+  wolfhawk_deadly_aim: "Once a turn, Ranged/Siege or Attack phase: Next Attack card +1 (Ranged/Siege phase) or Next Attack card +2 (Attack phase)",
   wolfhawk_know_your_prey: "Once a round, in combat: Remove an enemy ability, resistance, or elemental attack property",
   wolfhawk_taunt: "Once a turn, Block phase: Enemy Attack -1 OR Enemy Attack +2, Enemy Armor -2 (min 1)",
   wolfhawk_dueling: "Once a turn, Block phase: Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)",
