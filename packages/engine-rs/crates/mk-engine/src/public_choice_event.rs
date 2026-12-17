@@ -236,6 +236,7 @@ pub(crate) fn public_choice_description(
                     crate::effect_queue::describe_call_to_arms_ability(unit_id, ability_index)
                 }),
                 ChoiceResolution::Standard
+                | ChoiceResolution::BorrowedSkill
                 | ChoiceResolution::CrystallizeConsume
                 | ChoiceResolution::ManaDrawTakeDie { .. }
                 | ChoiceResolution::ManaOverloadColorSelect

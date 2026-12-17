@@ -557,7 +557,8 @@ pub(crate) fn apply_borrowed_skill(
                     source_card_id: None,
                 },
                 Vec::new(),
-                effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone()),
+                effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone())
+                    .with_resolution(ChoiceResolution::BorrowedSkill),
                 Some(undo_stack),
             );
             return Ok(ApplyResult {

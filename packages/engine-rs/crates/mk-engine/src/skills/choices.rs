@@ -4,8 +4,8 @@
 use crate::undo::UndoStack;
 use mk_data::skills::{
     SKILL_BRAEVALAR_FORKED_LIGHTNING, SKILL_BRAEVALAR_SHAPESHIFT, SKILL_GOLDYX_UNIVERSAL_POWER,
-    SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE, SKILL_KRANG_PUPPET_MASTER,
-    SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE,
+    SKILL_KRANG_PUPPET_MASTER, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
 };
 use mk_types::pending::{ChoiceResolution, PendingChoice};
 use mk_types::state::GameState;
@@ -300,10 +300,19 @@ pub(crate) fn after_resolution(
     state: &mut GameState,
     player_idx: usize,
     skill_id: Option<&mk_types::ids::SkillId>,
+    is_borrowed: bool,
     choice_index: usize,
 ) {
+    if is_borrowed {
+        return;
+    }
     if let Some(sid) = skill_id {
-        if sid.as_str() == SKILL_KRANG_BATTLE_FRENZY && choice_index == 1 {
+        if choice_index == 1
+            && matches!(
+                sid.as_str(),
+                SKILL_KRANG_BATTLE_FRENZY | SKILL_KRANG_ARCANE_DISGUISE
+            )
+        {
             let flipped = &mut state.players[player_idx].skill_flip_state.flipped_skills;
             if !flipped.contains(sid) {
                 flipped.push(sid.clone());

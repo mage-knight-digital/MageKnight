@@ -74,20 +74,29 @@ pub(super) fn apply_resolve_choice(
         );
     }
 
-    // Capture skill_id before resolving (pending is consumed)
-    let skill_id_for_flip = if let Some(ActivePending::Choice(ref pc)) =
+    // Capture skill_id and borrowed flag before resolving (pending is consumed)
+    let (skill_id_for_flip, is_borrowed_skill) = if let Some(ActivePending::Choice(ref pc)) =
         state.players[player_idx].pending.active
     {
-        pc.skill_id.clone()
+        (
+            pc.skill_id.clone(),
+            matches!(pc.resolution, mk_types::pending::ChoiceResolution::BorrowedSkill),
+        )
     } else {
-        None
+        (None, false)
     };
 
     effect_queue::resolve_pending_choice_with_undo(state, player_idx, choice_index, Some(undo_stack)).map_err(|e| {
         ApplyError::InternalError(format!("resolve_pending_choice failed: {:?}", e))
     })?;
 
-    crate::skills::choices::after_resolution(state, player_idx, skill_id_for_flip.as_ref(), choice_index);
+    crate::skills::choices::after_resolution(
+        state,
+        player_idx,
+        skill_id_for_flip.as_ref(),
+        is_borrowed_skill,
+        choice_index,
+    );
 
     Ok(ApplyResult {
         needs_reenumeration: true,
