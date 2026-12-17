@@ -5,7 +5,8 @@ use mk_data::skills::{
     SKILL_ARYTHEA_INVOCATION, SKILL_ARYTHEA_POLARIZATION, SKILL_ARYTHEA_POWER_OF_PAIN,
     SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_FORKED_LIGHTNING,
     SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_BRAEVALAR_REGENERATE, SKILL_BRAEVALAR_SECRET_WAYS,
-    SKILL_BRAEVALAR_SHAPESHIFT, SKILL_GOLDYX_SOURCE_OPENING, SKILL_GOLDYX_UNIVERSAL_POWER,
+    SKILL_BRAEVALAR_SHAPESHIFT, SKILL_GOLDYX_FLIGHT, SKILL_GOLDYX_SOURCE_OPENING,
+    SKILL_GOLDYX_UNIVERSAL_POWER,
     SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE,
     SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
     SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_I_DONT_GIVE_A_DAMN, SKILL_TOVAK_MANA_OVERLOAD,
@@ -77,6 +78,13 @@ fn is_custom_skill_precondition_met(
 ) -> bool {
     let player = &state.players[player_idx];
     match skill_id.as_str() {
+        SKILL_GOLDYX_FLIGHT => {
+            !player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+                && !player.flags.contains(PlayerFlags::IS_INTERACTING)
+                && !player.flags.contains(PlayerFlags::IS_RESTING)
+                && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+                && !skills_complex::flight_destinations(state, player_idx).is_empty()
+        }
         SKILL_GOLDYX_UNIVERSAL_POWER => universal_power_colors(state, player_idx)
             .next()
             .is_some(),
@@ -278,6 +286,12 @@ fn dispatch_non_interactive_custom_skill(
             Some(apply_i_dont_give_a_damn(state, player_idx, skill_id))
         }
         SKILL_TOVAK_WHO_NEEDS_MAGIC => Some(apply_who_needs_magic(state, player_idx, skill_id)),
+        SKILL_GOLDYX_FLIGHT => Some(skills_complex::apply_flight(
+            state,
+            player_idx,
+            skill_id,
+            undo,
+        )),
         SKILL_GOLDYX_UNIVERSAL_POWER => {
             Some(apply_universal_power(state, player_idx, skill_id))
         }
@@ -350,12 +364,19 @@ pub(crate) fn apply_use_skill(
         ApplyError::InternalError(format!("Skill {} has no effect", skill_id.as_str()))
     })?;
 
-    // Reject an unavailable conversion before consuming the once-per-turn use.
+    // Reject unavailable custom skills before consuming the cooldown.
     if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION
         && !skills_complex::has_polarization_options(state, player_idx)
     {
         return Err(ApplyError::InternalError(
             "Polarization: no conversion options available".into(),
+        ));
+    }
+    if skill_id.as_str() == SKILL_GOLDYX_FLIGHT
+        && !is_custom_skill_precondition_met(state, player_idx, skill_id, None)
+    {
+        return Err(ApplyError::InternalError(
+            "Flight: preconditions not met or no safe destinations".into(),
         ));
     }
 

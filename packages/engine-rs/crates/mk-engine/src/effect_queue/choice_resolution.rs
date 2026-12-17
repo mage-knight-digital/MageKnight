@@ -208,6 +208,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::ManaOverloadColorSelect
         | ChoiceResolution::SourceOpeningDieSelect { .. }
         | ChoiceResolution::SecretWaysLake
+        | ChoiceResolution::FlightDestination { .. }
         | ChoiceResolution::MasterOfChaosGoldChoice => {
             if let Err(message) = crate::skills::choices::resolve(state, player_idx, choice_index, &choice, &resolution, undo.as_deref_mut()) {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));

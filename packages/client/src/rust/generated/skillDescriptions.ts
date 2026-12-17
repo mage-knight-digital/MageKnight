@@ -28,7 +28,7 @@ export const SKILL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   goldyx_green_crystal_craft: "Once a round: Blue Crystal, Green Mana 1",
   goldyx_red_crystal_craft: "Once a round: Blue Crystal, Red Mana 1",
   goldyx_glittering_fortune: "Once a turn, outside combat: Influence 1 per crystal color",
-  goldyx_flight: "Once a round, outside combat: All terrain cost 0, Ignore provocation, Move 1 OR All terrain cost 1, Ignore provocation, Move 2",
+  goldyx_flight: "Once a round, outside combat: Fly 1 hex (cost 0) or 2 hexes (cost 2) to a safe space, ignoring terrain, walls, and enemies",
   goldyx_universal_power: "Once a turn, outside combat: Spend 1 mana: play 1 card sideways as 3 (4 if card matches color)",
   goldyx_motivation: "Once a round: Draw 2, Green Mana 1 if lowest Fame",
   goldyx_source_opening: "Once a round, outside combat: Optionally reroll a Source die; place in center (returner gets +1 Source die)",

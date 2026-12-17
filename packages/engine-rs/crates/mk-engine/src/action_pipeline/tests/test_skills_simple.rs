@@ -2,7 +2,8 @@ use super::*;
 use mk_data::cards::{
     CARD_AGILITY, CARD_AMBUSH, CARD_BANNER_OF_COMMAND, CARD_BOW_OF_STARSDAWN, CARD_CHIVALRY,
     CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL, CARD_FIRE_BOLT, CARD_ICE_BOLT, CARD_MANA_BOLT,
-    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC, CARD_RAGE,
+    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MOUNTAIN_LORE, CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC,
+    CARD_RAGE,
     CARD_SWIFTNESS, CARD_THREATEN, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS};
@@ -3093,54 +3094,571 @@ fn beguile_turn_cooldown() {
         .any(|s| s.as_str() == SKILL_BRAEVALAR_BEGUILE));
 }
 
-// ---- Flight (Goldyx): Choice A (all cost=0, Move 1) vs B (all cost=1, Move 2) ----
+// ---- Flight (Goldyx): bounded 1-hex free / 2-hex (2 Move) safe-space flight ----
+
+fn insert_test_hex(
+    state: &mut GameState,
+    coord: mk_types::hex::HexCoord,
+    terrain: Terrain,
+    site: Option<mk_types::state::Site>,
+) {
+    state.map.hexes.insert(
+        coord.key(),
+        mk_types::state::HexState {
+            coord,
+            terrain,
+            tile_id: TileId::StartingA,
+            site,
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+}
 
 #[test]
-fn flight_choice_a_move_1_terrain_cost_zero() {
+fn flight_distance_1_is_free_and_distance_2_costs_2_move() {
+    use mk_types::hex::HexCoord;
+
     let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    let adj_plains = HexCoord::new(1, 0);
+    insert_test_hex(&mut state, adj_plains, Terrain::Plains, None);
+    let adj_forest = HexCoord::new(0, -1);
+    insert_test_hex(&mut state, adj_forest, Terrain::Forest, None);
+    let dist2_plains = HexCoord::new(2, 0);
+    insert_test_hex(&mut state, dist2_plains, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+
+    // With move_points == 1 (< 2), only distance-1 safe spaces are offered (cost 0).
+    state.players[0].move_points = 1;
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    assert!(
+        state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .iter()
+            .any(|s| s.as_str() == SKILL_GOLDYX_FLIGHT),
+        "Flight must use OncePerRound cooldown"
+    );
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected Flight choice, got {:?}", state.players[0].pending.active);
+    };
+    // Sorted by (move_cost, q, r): (0, -1) then (1, 0); (2, 0) omitted because move_points < 2
+    assert_eq!(choice.options.len(), 2);
+    resolve_choice(&mut state, &mut undo, 1); // fly to (1, 0)
+    assert_eq!(state.players[0].position, Some(adj_plains));
+    assert_eq!(state.players[0].move_points, 1, "distance-1 flight must cost 0 move");
+    assert!(state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+    assert!(state.active_modifiers.is_empty(), "Flight must not push turn-long modifiers");
+
+    // Undo back before activation and test distance 2 with move_points == 2
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].position, Some(origin));
+
+    state.players[0].move_points = 2;
+    state.players[0].units_recruited_this_interaction.push(mk_types::ids::UnitId::from(UNIT_PEASANTS));
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected Flight choice with distance-2 option");
+    };
+    // (0, -1) [cost 0], (1, 0) [cost 0], (2, 0) [cost 2]
+    assert_eq!(choice.options.len(), 3);
+    resolve_choice(&mut state, &mut undo, 2);
+    assert_eq!(state.players[0].position, Some(dist2_plains));
+    assert_eq!(state.players[0].move_points, 0, "distance-2 flight must deduct 2 move");
+    assert!(state.players[0].units_recruited_this_interaction.is_empty());
+}
+
+#[test]
+fn flight_blocks_unrevealed_hexes_and_unrevealed_gaps() {
+    use mk_types::hex::HexCoord;
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    let adj_safe = HexCoord::new(1, 0);
+    insert_test_hex(&mut state, adj_safe, Terrain::Plains, None);
+    // Distance-2 hex (0, -2) is revealed, but its ONLY common neighbor with (0,0) is (0,-1) which is unrevealed.
+    let isolated_dist2 = HexCoord::new(0, -2);
+    insert_test_hex(&mut state, isolated_dist2, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 4;
+
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    // Only adj_safe (1 option) is valid — unrevealed (0,-1) and gap-isolated (0,-2) are excluded,
+    // so single-option Flight auto-resolves to (1,0).
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
+    assert_eq!(state.players[0].position, Some(adj_safe));
+    assert_eq!(state.players[0].move_points, 4);
+}
+
+#[test]
+fn flight_enforces_safe_space_and_flies_over_unsafe_intermediates() {
+    use mk_types::hex::HexCoord;
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope};
+
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+
+    // Surroundings at distance 1 — all unsafe except portal/conquered city with other hero:
+    // (1, -1): Mountain
+    insert_test_hex(&mut state, HexCoord::new(1, -1), Terrain::Mountain, None);
+    // (1, 0): Lake
+    insert_test_hex(&mut state, HexCoord::new(1, 0), Terrain::Lake, None);
+    // (0, 1): Ocean
+    insert_test_hex(&mut state, HexCoord::new(0, 1), Terrain::Ocean, None);
+    // (-1, 1): Rampaging enemies
+    let rampaging_coord = HexCoord::new(-1, 1);
+    insert_test_hex(&mut state, rampaging_coord, Terrain::Forest, None);
+    {
+        let h = state.map.hexes.get_mut(&rampaging_coord.key()).unwrap();
+        h.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        h.enemies.push(mk_types::state::HexEnemy {
+            token_id: mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+    // (-1, 0): Unconquered Keep
+    insert_test_hex(
+        &mut state,
+        HexCoord::new(-1, 0),
+        Terrain::Hills,
+        Some(mk_types::state::Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    // (0, -1): Hills blocked by TerrainProhibition (Mist Form) AND has another hero on a non-Portal/City
+    let prohibited_and_hero = HexCoord::new(0, -1);
+    insert_test_hex(&mut state, prohibited_and_hero, Terrain::Hills, None);
+    state.players[1].position = Some(prohibited_and_hero);
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("mist_form_test"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_SWIFTNESS),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::TerrainProhibition {
+            prohibited_terrains: vec![Terrain::Hills],
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    // Distance-2 hexes:
+    // (2, -2): behind Mountain (1,-1) -> safe Plains!
+    let over_mountain = HexCoord::new(2, -2);
+    insert_test_hex(&mut state, over_mountain, Terrain::Plains, None);
+    // (2, 0): behind Lake (1,0) -> Volkare's hex (unsafe!)
+    let volkare_hex = HexCoord::new(2, 0);
+    insert_test_hex(&mut state, volkare_hex, Terrain::Plains, None);
+    crate::volkare::spawn_volkare(&mut state, Some(volkare_hex), VolkareMovementMode::Static);
+    // (-2, 0): behind unconquered Keep (-1,0) -> opponent-owned conquered Keep (unsafe!)
+    let opp_keep = HexCoord::new(-2, 0);
+    let p1_id = state.players[1].id.clone();
+    insert_test_hex(
+        &mut state,
+        opp_keep,
+        Terrain::Plains,
+        Some(mk_types::state::Site {
+            site_type: SiteType::Keep,
+            owner: Some(p1_id),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 2;
+
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    // Only valid destination is `over_mountain` (2, -2) flying over the Mountain at (1, -1)!
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
+    assert_eq!(state.players[0].position, Some(over_mountain));
+    assert_eq!(state.players[0].move_points, 0);
+    assert!(state.combat.is_none(), "flying over Keep/rampaging must not trigger combat");
+}
+
+#[test]
+fn flight_allows_landing_with_other_hero_only_on_portal_or_conquered_city() {
+    use mk_types::hex::HexCoord;
+
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+
+    let portal_hex = HexCoord::new(1, 0);
+    insert_test_hex(
+        &mut state,
+        portal_hex,
+        Terrain::Plains,
+        Some(mk_types::state::Site {
+            site_type: SiteType::Portal,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    state.players[1].position = Some(portal_hex);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
+    assert_eq!(state.players[0].position, Some(portal_hex));
+
+    // Now test conquered City with another hero on it
+    let (mut state2, mut undo2) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state2.map.hexes.clear();
+    insert_test_hex(&mut state2, origin, Terrain::Plains, None);
+    let city_hex = HexCoord::new(1, 0);
+    let p1_id = state2.players[1].id.clone();
+    insert_test_hex(
+        &mut state2,
+        city_hex,
+        Terrain::Plains,
+        Some(mk_types::state::Site {
+            site_type: SiteType::City,
+            owner: Some(p1_id),
+            is_conquered: true,
+            is_burned: false,
+            city_color: Some(BasicManaColor::Blue),
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    state2.players[1].position = Some(city_hex);
+    state2.players[0].position = Some(origin);
+    state2.players[0].move_points = 0;
+
+    activate_skill(&mut state2, &mut undo2, SKILL_GOLDYX_FLIGHT);
+    assert!(
+        state2.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
+    assert_eq!(state2.players[0].position, Some(city_hex));
+}
+
+#[test]
+fn flight_ignores_walls_and_provocation_and_keeps_normal_subsequent_move_costs() {
+    use mk_types::hex::{HexCoord, HexEdge};
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let adj_plains = HexCoord::new(1, 0);
+    let rampaging_adj = HexCoord::new(0, 1); // common neighbor of (0,0) and (1,0)
+    let after_forest = HexCoord::new(2, 0);
+
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, adj_plains, Terrain::Plains, None);
+    insert_test_hex(&mut state, after_forest, Terrain::Forest, None);
+    insert_test_hex(&mut state, rampaging_adj, Terrain::Plains, None);
+    {
+        let h = state.map.hexes.get_mut(&rampaging_adj.key()).unwrap();
+        h.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        h.enemies.push(mk_types::state::HexEnemy {
+            token_id: mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+    // Wall between (0,0) and (1,0)
+    state.map.walls.insert(HexEdge::new(origin, adj_plains));
+
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 3; // 3 Move, enough for Forest (cost 3) afterward
+
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    // (1,0) [cost 0], (2,0) [cost 2]
+    let Some(ActivePending::Choice(_)) = state.players[0].pending.active else {
+        panic!("expected Flight choice");
+    };
+    resolve_choice(&mut state, &mut undo, 0); // Fly to (1,0) across the wall, skirting rampaging (0,1)
+
+    assert_eq!(state.players[0].position, Some(adj_plains));
+    assert_eq!(state.players[0].move_points, 3, "wall must add 0 extra cost during Flight");
+    assert!(state.combat.is_none(), "Flight must not provoke adjacent rampaging enemies");
+
+    // Subsequent normal move into Forest (2,0) must pay normal Forest cost (3)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move {
+            target: after_forest,
+            cost: 3,
+        },
+        epoch,
+    )
+    .expect("subsequent move into Forest should cost normal 3 move points");
+    assert_eq!(state.players[0].position, Some(after_forest));
+    assert_eq!(state.players[0].move_points, 0);
+}
+
+#[test]
+fn flight_preconditions_block_activation() {
+    use mk_types::hex::HexCoord;
+
+    let has_flight = |state: &GameState| {
+        crate::legal_actions::enumerate_legal_actions(state, 0)
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_FLIGHT))
+    };
+
+    for flag in [
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+        PlayerFlags::IS_INTERACTING,
+        PlayerFlags::IS_RESTING,
+        PlayerFlags::HAS_RESTED_THIS_TURN,
+    ] {
+        let (mut state, _) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+        state.players[0].flags.insert(flag);
+        assert!(!has_flight(&state), "Flight must be suppressed when {flag:?} is set");
+    }
+
+    // Surrounded by unsafe hexes with move_points < 2 -> 0 destinations -> suppressed
+    let (mut state, _) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    for n in origin.neighbors() {
+        insert_test_hex(&mut state, n, Terrain::Mountain, None);
+    }
+    insert_test_hex(&mut state, HexCoord::new(2, 0), Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 1;
+    assert!(!has_flight(&state), "Flight must be suppressed when 0 destinations exist");
+}
+
+#[test]
+fn flight_garrison_reveal_sets_undo_checkpoint_while_no_reveal_stays_undoable() {
+    use mk_types::hex::HexCoord;
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    state.time_of_day = TimeOfDay::Day;
+    let origin = HexCoord::new(0, 0);
+    let safe_far = HexCoord::new(1, 0);
+    let keep_coord = HexCoord::new(2, 0);
+    let safe_other = HexCoord::new(-1, 0);
+
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, safe_far, Terrain::Plains, None);
+    insert_test_hex(&mut state, safe_other, Terrain::Plains, None);
+    insert_test_hex(
+        &mut state,
+        keep_coord,
+        Terrain::Hills,
+        Some(mk_types::state::Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    state.map.hexes.get_mut(&keep_coord.key()).unwrap().enemies.push(mk_types::state::HexEnemy {
+        token_id: mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+        color: EnemyColor::Gray,
+        is_revealed: false,
+    });
+
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    // 1. Fly to (-1, 0): no garrison revealed -> Undo works
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    resolve_choice(&mut state, &mut undo, 0); // (-1, 0) comes before (1, 0)
+    assert_eq!(state.players[0].position, Some(safe_other));
+    assert!(!state.map.hexes[&keep_coord.key()].enemies[0].is_revealed);
+    assert!(undo.can_undo(), "Flight with no hidden info reveal must remain undoable");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
     assert!(state.players[0].pending.active.is_some());
-    let before = state.players[0].move_points;
-    resolve_choice(&mut state, &mut undo, 0); // Option A: cost 0, move 1
-    assert_eq!(state.players[0].move_points, before + 1);
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::TerrainCost {
-            replace_cost: Some(0), ..
-        })
-    ));
+
+    // 2. Fly to (1, 0) adjacent to Keep -> reveals garrison & sets undo checkpoint
+    resolve_choice(&mut state, &mut undo, 1); // (1, 0)
+    assert_eq!(state.players[0].position, Some(safe_far));
+    assert!(state.map.hexes[&keep_coord.key()].enemies[0].is_revealed);
+    assert!(!undo.can_undo(), "Revealing adjacent garrison on Flight arrival must set undo checkpoint");
 }
 
 #[test]
-fn flight_choice_b_move_2_terrain_cost_one() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
-    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
-    let before = state.players[0].move_points;
-    resolve_choice(&mut state, &mut undo, 1); // Option B: cost 1, move 2
-    assert_eq!(state.players[0].move_points, before + 2);
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::TerrainCost {
-            replace_cost: Some(1), ..
-        })
-    ));
+fn flight_via_circlet_executes_once_and_sets_destination_choice() {
+    use mk_types::hex::HexCoord;
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.offers.common_skills.push(SkillId::from(SKILL_GOLDYX_FLIGHT));
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let dest_a = HexCoord::new(-1, 0);
+    let dest_b = HexCoord::new(1, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, dest_a, Terrain::Plains, None);
+    insert_test_hex(&mut state, dest_b, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let flight_idx = match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(c)) => c
+            .available_skills
+            .iter()
+            .position(|s| s.as_str() == SKILL_GOLDYX_FLIGHT)
+            .expect("Flight should be borrowable via Circlet"),
+        other => panic!("expected CircletOfProficiency, got {other:?}"),
+    };
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency {
+            selection_index: flight_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::Choice(c))
+                if matches!(c.resolution, mk_types::pending::ChoiceResolution::FlightDestination { ref options } if options.len() == 2)
+        ),
+        "Circlet borrowing Flight should present FlightDestination choice"
+    );
+
+    resolve_choice(&mut state, &mut undo, 1); // (1, 0)
+    assert_eq!(state.players[0].position, Some(dest_b));
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].skill_cooldowns.used_this_round.is_empty());
 }
 
 #[test]
-fn flight_grants_ignore_rampaging_provoke() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
-    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
-    resolve_choice(&mut state, &mut undo, 0);
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::RuleOverride { rule }
-            if *rule == mk_types::modifier::RuleOverride::IgnoreRampagingProvoke)
-    ));
-}
+fn flight_with_mountain_lore_powered_allows_landing_on_mountain() {
+    use mk_types::hex::HexCoord;
 
-#[test]
-fn flight_round_cooldown() {
     let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let mountain = HexCoord::new(1, 0);
+    let lake = HexCoord::new(0, -1);
+    let plains = HexCoord::new(-1, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, mountain, Terrain::Mountain, None);
+    insert_test_hex(&mut state, lake, Terrain::Lake, None);
+    insert_test_hex(&mut state, plains, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    // 1. Without Mountain Lore powered: only Plains (-1, 0) is safe (Mountain and Lake excluded).
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
-    assert!(state.players[0].skill_cooldowns.used_this_round.iter()
-        .any(|s| s.as_str() == SKILL_GOLDYX_FLIGHT));
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "without TerrainSafe, only Plains (-1,0) is safe so Flight auto-resolves there"
+    );
+    assert_eq!(state.players[0].position, Some(plains));
+
+    // Undo Flight activation back to origin
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].position, Some(origin));
+
+    // 2. Play Mountain Lore powered (Green mana) -> grants TerrainSafe(Mountain).
+    state.players[0].hand = vec![CardId::from(CARD_MOUNTAIN_LORE)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MOUNTAIN_LORE),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Now Flight must offer Plains (-1, 0) AND Mountain (1, 0), while still excluding Lake (0, -1).
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected Flight choice with Plains and Mountain options");
+    };
+    let mk_types::pending::ChoiceResolution::FlightDestination { ref options } = choice.resolution
+    else {
+        panic!("expected FlightDestination, got {:?}", choice.resolution);
+    };
+    assert_eq!(
+        options.iter().map(|o| o.coord).collect::<Vec<_>>(),
+        vec![plains, mountain]
+    );
+
+    resolve_choice(&mut state, &mut undo, 1); // fly onto Mountain (1, 0)
+    assert_eq!(state.players[0].position, Some(mountain));
 }
 
 // ---- Leadership (Norowas): 3 choices (Block+3, Attack+2, Ranged+1) ----

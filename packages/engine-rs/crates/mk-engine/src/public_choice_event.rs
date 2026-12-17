@@ -261,6 +261,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::HealUnitTarget { .. }
                 | ChoiceResolution::UniversalPowerMana { .. }
                 | ChoiceResolution::SecretWaysLake
+                | ChoiceResolution::FlightDestination { .. }
                 | ChoiceResolution::RegenerateMana { .. }
                 | ChoiceResolution::DuelingTarget { .. }
                 | ChoiceResolution::PolarizationConvert { .. }
