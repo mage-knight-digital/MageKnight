@@ -2476,7 +2476,7 @@ fn polarization_night_and_dungeon_convert_depleted_gold_source_die() {
         Some(&state.players[0].id)
     );
 
-    // Case B: Day inside Dungeon (night_mana_rules = true) -> Gold converts to Black, depleted Black is NOT offered
+    // Case B: Day inside Dungeon (night_mana_rules = true) -> depleted Gold converts to Black, depleted Black is NOT offered
     let (mut state, mut undo) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION, &[ENEMY_PROWLERS]);
     state.time_of_day = TimeOfDay::Day;
     state.combat.as_mut().unwrap().night_mana_rules = true;
@@ -2484,7 +2484,7 @@ fn polarization_night_and_dungeon_convert_depleted_gold_source_die() {
         mk_types::state::SourceDie {
             id: mk_types::ids::SourceDieId::from("die_gold"),
             color: ManaColor::Gold,
-            is_depleted: false,
+            is_depleted: true,
             taken_by_player_id: None,
         },
         mk_types::state::SourceDie {
@@ -2592,6 +2592,17 @@ fn polarization_preserves_cannot_power_spells_across_circlet_and_distinct_tokens
         },
         other => panic!("expected Choice pending, got {other:?}"),
     }
+
+    let client = crate::client_state::to_client_state(&state, &state.players[0].id);
+    let labels = &client.players[0].pending.as_ref().unwrap().options;
+    assert_eq!(
+        labels,
+        &vec![
+            "Token Red → Blue (cannot power Spells)".to_string(),
+            "Token Red → Blue".to_string(),
+        ]
+    );
+    assert_ne!(labels[0], labels[1]);
 }
 
 #[test]
