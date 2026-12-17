@@ -25,7 +25,7 @@ use mk_types::ids::{
     TacticId, UnitId, UnitInstanceId,
 };
 use mk_types::legal_action::{
-    CardEndTurnDecision, LegalAction, ManaSourceInfo, TacticDecisionData,
+    CardEndTurnDecision, LegalAction, ManaSourceInfo, TacticDecisionData, VolkareAttackDecision,
 };
 use mk_types::modifier::CombatValueType;
 use mk_types::state::{HexEnemy, HexState, PlayerFlags, Site};
@@ -93,6 +93,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit",
         LegalAction::PlunderSite => "PlunderSite",
         LegalAction::DeclinePlunder => "DeclinePlunder",
+        LegalAction::ResolveVolkareAttack { .. } => "ResolveVolkareAttack",
         LegalAction::ResolveGladeWound { .. } => "ResolveGladeWound",
         LegalAction::RecruitUnit { .. } => "RecruitUnit",
         LegalAction::ActivateUnit { .. } => "ActivateUnit",
@@ -240,6 +241,15 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::PlunderSite,
         LegalAction::DeclinePlunder,
+        LegalAction::ResolveVolkareAttack {
+            decision: VolkareAttackDecision::FaceVolkareLimited,
+        },
+        LegalAction::ResolveVolkareAttack {
+            decision: VolkareAttackDecision::FaceVolkareFullTurn,
+        },
+        LegalAction::ResolveVolkareAttack {
+            decision: VolkareAttackDecision::Flee,
+        },
         LegalAction::ResolveGladeWound {
             choice: GladeWoundChoice::Hand,
         },
@@ -430,7 +440,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 81);
+    assert_eq!(unique_tags.len(), 82);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

@@ -1,4 +1,4 @@
-//! Mode derivation — maps game state to one of 25 mode strings.
+//! Mode derivation — maps game state to one of 26 mode strings.
 //!
 //! The mode tells the network what "phase" the game is in, which determines
 //! what kinds of actions are available.
@@ -7,7 +7,7 @@ use mk_types::enums::RoundPhase;
 use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
-use crate::vocab::MODE_VOCAB;
+use crate::vocab::{MODE_PENDING_VOLKARE_ATTACK, MODE_VOCAB};
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
 pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
@@ -40,6 +40,7 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::BannerProtectionChoice => "pending_banner_protection",
             ActivePending::SourceOpeningReroll { .. } => "pending_source_opening_reroll",
             ActivePending::Meditation(_) => "pending_meditation",
+            ActivePending::VolkareAttack(_) => MODE_PENDING_VOLKARE_ATTACK,
             ActivePending::PlunderDecision => "pending_plunder_decision",
             ActivePending::UnitMaintenance(_) => "pending_unit_maintenance",
             ActivePending::TerrainCostReduction(ref tcr) => {
@@ -96,8 +97,9 @@ mod tests {
         LevelUpRewardPhase, MeditationPhase, PendingArtifactSelection, PendingBookOfWisdom,
         PendingCardEndTurnEffect, PendingChoice, PendingDecompose, PendingDiscardForBonus,
         PendingLevelUpReward, PendingMaximalEffect, PendingMeditation, PendingTacticDecision,
-        PendingTerrainCostReduction, PendingTraining, SelectEnemyTemplate, SiteReward,
-        SubsetSelectionKind, SubsetSelectionState, TerrainCostReductionMode,
+        PendingTerrainCostReduction, PendingTraining, PendingVolkareAttackChoice,
+        SelectEnemyTemplate, SiteReward, SubsetSelectionKind, SubsetSelectionState,
+        TerrainCostReductionMode,
     };
     use mk_types::state::CombatState;
 
@@ -227,6 +229,13 @@ mod tests {
                     selected_discard_indices: vec![],
                 }),
                 "pending_meditation",
+            ),
+            (
+                ActivePending::VolkareAttack(PendingVolkareAttackChoice {
+                    can_flee: false,
+                    token_already_flipped: true,
+                }),
+                MODE_PENDING_VOLKARE_ATTACK,
             ),
             (ActivePending::PlunderDecision, "pending_plunder_decision"),
             (

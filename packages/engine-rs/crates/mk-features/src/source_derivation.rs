@@ -5,11 +5,13 @@
 
 use mk_types::effect::CardEffect;
 use mk_types::enums::{FactionTokenDiscardBonus, SidewaysAs};
-use mk_types::legal_action::LegalAction;
+use mk_types::legal_action::{LegalAction, VolkareAttackDecision};
 use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
-use crate::vocab::SOURCE_VOCAB;
+use crate::vocab::{
+    SOURCE_VOCAB, SOURCE_VOLKARE_FLEE, SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
+};
 
 /// Derive the source string for a legal action and return its SOURCE_VOCAB index.
 pub fn derive_source(action: &LegalAction, state: &GameState, player_idx: usize) -> u16 {
@@ -112,6 +114,11 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::ReturnInteractiveSkill { .. } => "normal.skills.return",
 
         // === Pending resolutions ===
+        LegalAction::ResolveVolkareAttack { decision } => match decision {
+            VolkareAttackDecision::Flee => SOURCE_VOLKARE_FLEE,
+            VolkareAttackDecision::FaceVolkareFullTurn => SOURCE_VOLKARE_FULL_TURN,
+            VolkareAttackDecision::FaceVolkareLimited => SOURCE_VOLKARE_LIMITED,
+        },
         LegalAction::ResolveChoice { choice_index } => {
             derive_resolve_choice_source(state, player_idx, *choice_index)
         }
@@ -404,6 +411,9 @@ mod tests {
             LegalAction::InteractSite { healing: 1 },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
+            LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
+            LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::FaceVolkareFullTurn },
+            LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::FaceVolkareLimited },
             LegalAction::ResolveGladeWound {
                 choice: GladeWoundChoice::Hand,
             },

@@ -113,5 +113,6 @@ export type { TimeOfDay } from "./TimeOfDay";
 export type { UnitId } from "./UnitId";
 export type { UnitInstanceId } from "./UnitInstanceId";
 export type { UnitState } from "./UnitState";
+export type { VolkareAttackDecision } from "./VolkareAttackDecision";
 export type { VolkareModuleConfig } from "./VolkareModuleConfig";
 export type { VolkareMovementMode } from "./VolkareMovementMode";

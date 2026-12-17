@@ -47,6 +47,8 @@ pub struct DarknessCheckOutcome {
 /// Result of ending a turn.
 #[derive(Debug)]
 pub enum EndTurnResult {
+    /// Volkare's turn is paused for an out-of-turn response.
+    VolkareInteraction,
     /// Turn ended, next player's turn.
     NextPlayer { next_player_idx: usize },
     /// Turn ended, round ended, new round starting (tactics selection).
@@ -279,12 +281,9 @@ pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: us
     false
 }
 
-/// Mysterious Box cleanup: return revealed artifact to deck, handle card fate.
-fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
-    let box_state = match state.players[player_idx].mysterious_box_state.take() {
-        Some(bs) => bs,
-        None => return,
-    };
+/// Release the borrowed artifact even when the Box gets no end-turn effect.
+fn return_box_artifact(state: &mut GameState, player_idx: usize) -> Option<MysteriousBoxUsage> {
+    let box_state = state.players[player_idx].mysterious_box_state.take()?;
 
     // Return revealed artifact to bottom of artifact deck
     state
@@ -297,8 +296,15 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
         .attached_banners
         .retain(|b| b.banner_id.as_str() != CARD_MYSTERIOUS_BOX);
 
+    Some(box_state.used_as)
+}
+
+fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
+    let Some(usage) = return_box_artifact(state, player_idx) else {
+        return;
+    };
     let player = &mut state.players[player_idx];
-    match box_state.used_as {
+    match usage {
         MysteriousBoxUsage::Unused => {
             // Return mysterious_box from play_area to hand
             if let Some(idx) = player
@@ -788,6 +794,14 @@ fn cleanup_turn_without_draw(state: &mut GameState, player_idx: usize) {
     reset_player_turn_inner(player, false);
 }
 
+pub(crate) fn cleanup_limited_combat_turn(state: &mut GameState, player_idx: usize) {
+    return_box_artifact(state, player_idx);
+    let player = &mut state.players[player_idx];
+    player.discard.append(&mut player.play_area);
+    player.flags.remove(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+    cleanup_turn_without_draw(state, player_idx);
+}
+
 fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: bool) {
     player.move_points = 0;
     player.influence_points = 0;
@@ -909,6 +923,17 @@ fn complete_player_end_turn(
     is_time_bending: bool,
 ) -> EndTurnResult {
     let finishing_id = state.players[player_idx].id.clone();
+    if state.pending_volkare_attack.as_ref().is_some_and(|attack| {
+        attack.phase == VolkareAttackPhase::InFullTurn && attack.target_player_idx == player_idx
+    }) {
+        // The skipped regular slot consumes the defender's final turn exactly once.
+        if check_round_end_for_participants(state, player_idx, &[finishing_id]) {
+            let outcome = take_volkare_attack_outcome(state);
+            crate::volkare::on_volkare_attack_finished(state, outcome);
+            return finish_round(state);
+        }
+        return finish_volkare_turn_and_advance(state);
+    }
     let is_current_step8_participant = state
         .pending_cooperative_assault_end_turn
         .as_ref()
@@ -1002,7 +1027,12 @@ fn complete_player_end_turn(
 
 /// Auto-execute any consecutive non-player turns (dummy player or moving Volkare)
 /// starting at `*next_turn_idx`.
-pub(crate) fn advance_past_non_player_turns(state: &mut GameState, next_turn_idx: &mut usize) {
+/// A resumed attack completes the current Volkare slot without repeating its Deed.
+pub(crate) fn advance_past_non_player_turns(
+    state: &mut GameState,
+    next_turn_idx: &mut usize,
+    mut finished_attack: Option<VolkareAttackOutcome>,
+) {
     let turn_order_len = state.turn_order.len();
     if turn_order_len == 0 {
         return;
@@ -1031,8 +1061,15 @@ pub(crate) fn advance_past_non_player_turns(state: &mut GameState, next_turn_idx
         } else if crate::volkare::is_volkare_actor(actor_id) {
             // Volkare neither announces End of Round nor takes turns after a player
             // announces End of Round or scenario end triggers (#506).
-            if !state.scenario_end_triggered && state.end_of_round_announced_by.is_none() {
-                crate::volkare::execute_volkare_turn(state);
+            let outcome = if let Some(attack) = finished_attack.take() {
+                crate::volkare::on_volkare_attack_finished(state, attack)
+            } else if state.scenario_end_triggered || state.end_of_round_announced_by.is_some() {
+                crate::volkare::VolkareTurnOutcome::Completed
+            } else {
+                crate::volkare::execute_volkare_turn(state)
+            };
+            if outcome == crate::volkare::VolkareTurnOutcome::PausedForInteraction {
+                return;
             }
             *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
             safety += 1;
@@ -1140,12 +1177,44 @@ fn advance_turn_with_round_end_candidates(
         return EndTurnResult::GameEnded;
     }
 
-    // Advance through turn_order, auto-executing dummy player turns
-    let turn_order_len = state.turn_order.len();
-    let mut next_turn_idx = (state.current_player_index as usize + 1) % turn_order_len;
+    advance_from_turn_slot(state, None)
+}
 
-    // Auto-execute non-player turns (dummy / moving Volkare) before checking real players (FAQ S17)
-    advance_past_non_player_turns(state, &mut next_turn_idx);
+/// Resume after Volkare without charging a player for an additional turn.
+pub(crate) fn finish_volkare_turn_and_advance(state: &mut GameState) -> EndTurnResult {
+    let outcome = take_volkare_attack_outcome(state);
+    advance_from_turn_slot(state, Some(outcome))
+}
+
+fn take_volkare_attack_outcome(state: &mut GameState) -> VolkareAttackOutcome {
+    let attack = state
+        .pending_volkare_attack
+        .take()
+        .expect("finishing a pending Volkare attack");
+    let pending = &mut state.players[attack.target_player_idx].pending.active;
+    if pending.is_none() {
+        *pending = attack.stashed_turn_start_pending;
+    }
+    VolkareAttackOutcome {
+        target_player_idx: attack.target_player_idx,
+        fled: attack.phase == VolkareAttackPhase::AwaitingResponse,
+        took_full_turn: attack.phase == VolkareAttackPhase::InFullTurn,
+        combat_outcome: attack.combat_outcome,
+    }
+}
+
+fn advance_from_turn_slot(
+    state: &mut GameState,
+    finished_attack: Option<VolkareAttackOutcome>,
+) -> EndTurnResult {
+    let turn_order_len = state.turn_order.len();
+    let current = state.current_player_index as usize;
+    let mut next_turn_idx = if finished_attack.is_some() {
+        current
+    } else {
+        (current + 1) % turn_order_len
+    };
+    advance_past_non_player_turns(state, &mut next_turn_idx, finished_attack);
 
     // Auto-skip players with flipped round-order tokens (from cooperative assaults)
     {
@@ -1162,26 +1231,27 @@ fn advance_turn_with_round_end_candidates(
                     .flags
                     .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
                 {
-                    // 1. Clear the flipped flag (flip back)
-                    state.players[pidx]
-                        .flags
-                        .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
-
-                    // 2. Expire UntilNextTurn modifiers and interactive skill center placements owned by this player
+                    let flags = &mut state.players[pidx].flags;
+                    let already_played = flags.contains(PlayerFlags::TOOK_TURN_IN_ADVANCE);
+                    flags.remove(
+                        PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::TOOK_TURN_IN_ADVANCE,
+                    );
                     let skipped_id = state.players[pidx].id.clone();
-                    crate::modifiers::expire_modifiers_turn_start(
-                        &mut state.active_modifiers,
-                        &skipped_id,
-                    );
-                    crate::skills::skills_interactive::expire_interactive_skills_for_player(
-                        state,
-                        &skipped_id,
-                    );
+                    // A Full Turn defense already ran turn-start expiry and EndTurn.
+                    // Its new placements must survive until the next actual turn.
+                    if !already_played {
+                        crate::modifiers::expire_modifiers_turn_start(
+                            &mut state.active_modifiers,
+                            &skipped_id,
+                        );
+                        crate::skills::skills_interactive::expire_interactive_skills_for_player(
+                            state,
+                            &skipped_id,
+                        );
+                        cleanup_turn_without_draw(state, pidx);
+                    }
 
-                    // 3. Return held Source dice, expire Turn modifiers, and reset turn state (no draw occurred)
-                    cleanup_turn_without_draw(state, pidx);
-
-                    // 4. Remove from players_with_final_turn if present, consume one
+                    // Remove from players_with_final_turn if present, consume one
                     //    scenario final turn when scenario_end_triggered (FAQ S17: a flipped
                     //    Round Order token forfeits the player's next turn, even their final turn),
                     //    and end the announced round if skipping emptied players_with_final_turn.
@@ -1196,9 +1266,9 @@ fn advance_turn_with_round_end_candidates(
                         return finish_round(state);
                     }
 
-                    // 5. Advance past this player, skip any non-player actors
+                    // Advance past this player, skip any non-player actors
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-                    advance_past_non_player_turns(state, &mut next_turn_idx);
+                    advance_past_non_player_turns(state, &mut next_turn_idx, None);
 
                     safety += 1;
                     continue;
@@ -1209,7 +1279,9 @@ fn advance_turn_with_round_end_candidates(
     }
 
     state.current_player_index = next_turn_idx as u32;
-    state.turn_number += 1;
+    if crate::volkare::is_volkare_actor(state.turn_order[next_turn_idx].as_str()) {
+        return EndTurnResult::VolkareInteraction;
+    }
 
     // Find the player index in state.players for this turn_order entry
     let next_player_id = &state.turn_order[next_turn_idx];
@@ -1219,33 +1291,7 @@ fn advance_turn_with_round_end_candidates(
         .position(|p| &p.id == next_player_id)
         .expect("Turn order entry not found in players");
 
-    // Expire UntilNextTurn modifiers for the next player (at their turn start)
-    {
-        let player_id = state.players[next_player_idx].id.clone();
-        crate::modifiers::expire_modifiers_turn_start(
-            &mut state.active_modifiers,
-            &player_id,
-        );
-    }
-
-    // Expire interactive skill center placements owned by the next player
-    {
-        let next_pid = state.players[next_player_idx].id.clone();
-        if state.players.len() == 1 {
-            crate::skills::skills_interactive::expire_solo_interactive_skills(state, &next_pid);
-        } else {
-            crate::skills::skills_interactive::expire_interactive_skills_for_player(
-                state,
-                &next_pid,
-            );
-        }
-    }
-
-    // Grant Mana Claim sustained tokens for the next player
-    grant_mana_claim_sustained_tokens(state, next_player_idx);
-
-    // Setup next player: Magical Glade mana
-    apply_magical_glade_mana(state, next_player_idx);
+    start_player_turn(state, next_player_idx);
 
     // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
     // against the player's current hand, deck, and Mana Source BEFORE plunder setup so a
@@ -1588,6 +1634,7 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
     state.end_of_round_announced_by = None;
     state.players_with_final_turn.clear();
     state.pending_cooperative_assault = None;
+    state.pending_volkare_attack = None;
     state.pending_cooperative_assault_end_turn = None;
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 
@@ -1694,6 +1741,8 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     player.selected_tactic = None;
     player.flags.remove(PlayerFlags::TACTIC_FLIPPED);
     player.flags.remove(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
+    player.flags.remove(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+    player.flags.remove(PlayerFlags::TOOK_TURN_IN_ADVANCE);
     player.flags.remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
     player.tactic_state = TacticState::default();
@@ -1841,6 +1890,21 @@ fn apply_deep_mine_choice(state: &mut GameState, player_idx: usize) -> bool {
         // 0 gainable — all maxed, skip
     }
     false
+}
+
+/// Start the player's turn without installing regular-slot tactic or site prompts.
+pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
+    state.turn_number += 1;
+    let player_id = state.players[player_idx].id.clone();
+    crate::modifiers::expire_modifiers_turn_start(&mut state.active_modifiers, &player_id);
+    if state.players.len() == 1 {
+        crate::skills::skills_interactive::expire_solo_interactive_skills(state, &player_id);
+    } else {
+        crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &player_id);
+    }
+
+    grant_mana_claim_sustained_tokens(state, player_idx);
+    apply_magical_glade_mana(state, player_idx);
 }
 
 /// Grant Mana Claim sustained tokens: for each ManaClaimSustained modifier owned by the player,

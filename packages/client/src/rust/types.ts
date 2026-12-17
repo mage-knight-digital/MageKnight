@@ -71,6 +71,7 @@ export type {
   TacticId,
   TileId,
   UnitId,
+  VolkareAttackDecision,
 } from "./generated";
 
 // =============================================================================
@@ -99,6 +100,10 @@ export const ACTION_CANCEL_COOPERATIVE_PROPOSAL = "CancelCooperativeProposal" as
 export const ACTION_UNDO = "Undo" as const;
 export const ACTION_SUBSET_CONFIRM = "SubsetConfirm" as const;
 export const ACTION_RESOLVE_ATTACK = "ResolveAttack" as const;
+export const ACTION_RESOLVE_VOLKARE_ATTACK = "ResolveVolkareAttack" as const;
+export const VOLKARE_ATTACK_LIMITED = "face_volkare_limited" as const;
+export const VOLKARE_ATTACK_FULL_TURN = "face_volkare_full_turn" as const;
+export const VOLKARE_ATTACK_FLEE = "flee" as const;
 export const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect" as const;
 export const ACTION_RESOLVE_HEX_COST_REDUCTION = "ResolveHexCostReduction" as const;
 export const ACTION_RESOLVE_TERRAIN_COST_REDUCTION = "ResolveTerrainCostReduction" as const;

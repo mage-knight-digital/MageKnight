@@ -81,6 +81,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             winning_player_id: None,
             pending_cooperative_assault: None,
             pending_cooperative_assault_end_turn: None,
+            pending_volkare_attack: None,
+            last_volkare_attack_outcome: None,
             final_score_result: None,
             interactive_skill_center: Vec::new(),
             pending_source_opening_returns: Vec::new(),

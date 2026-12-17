@@ -260,6 +260,9 @@ fn dispatch_action(
             sites::apply_spend_healing_on_unit(state, player_idx, unit_instance_id)
         }
         LegalAction::PlunderSite => sites::apply_plunder_site(state, player_idx),
+        LegalAction::ResolveVolkareAttack { decision } => {
+            crate::volkare::apply_resolve_volkare_attack(state, player_idx, *decision)
+        }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)

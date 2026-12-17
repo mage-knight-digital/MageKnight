@@ -2,7 +2,11 @@ import { formatEntityName } from "@mage-knight/shared";
 import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  VOLKARE_ATTACK_FLEE,
+  VOLKARE_ATTACK_FULL_TURN,
+  VOLKARE_ATTACK_LIMITED,
   type LegalAction,
   actionData,
   actionType,
@@ -32,6 +36,16 @@ export function formatAction(action: LegalAction): string {
     }
   }
 
+  if (ACTION_RESOLVE_VOLKARE_ATTACK in action) {
+    switch (action.ResolveVolkareAttack.decision) {
+      case VOLKARE_ATTACK_LIMITED:
+        return "Face Volkare (Limited)";
+      case VOLKARE_ATTACK_FULL_TURN:
+        return "Face Volkare (Full Turn)";
+      case VOLKARE_ATTACK_FLEE:
+        return "Flee";
+    }
+  }
   if (ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
     const coord = action.ProposeCooperativeAssault.hex_coord;
     return `Propose cooperative assault (${coord.q},${coord.r})`;

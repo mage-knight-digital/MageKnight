@@ -57,6 +57,15 @@ pub enum CardEndTurnDecision {
     SelectDiscard { discard_index: Option<usize> },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareAttackDecision {
+    Flee,
+    FaceVolkareFullTurn,
+    FaceVolkareLimited,
+}
+
 /// A fully parameterized, executable action.
 ///
 /// Every variant carries all data needed for execution — no further
@@ -364,6 +373,9 @@ pub enum LegalAction {
     DiscardFactionTokenForBonus {
         token_id: FactionTokenId,
         bonus: FactionTokenDiscardBonus,
+    },
+    ResolveVolkareAttack {
+        decision: VolkareAttackDecision,
     },
     Undo,
 }

@@ -12,7 +12,7 @@ use crate::unit_eligibility::{heal_unit_target_indices, ready_unit_target_indice
 
 use mk_types::pending::ChoiceResolution;
 
-use super::ResolveResult;
+use super::{ResolveResult, MAX_REPUTATION, MIN_REPUTATION};
 use super::utils::*;
 
 // =============================================================================
@@ -285,6 +285,19 @@ pub(super) fn apply_gain_crystal(
 }
 
 
+pub(crate) fn change_reputation(player: &mut PlayerState, amount: i32) {
+    player.reputation = i32::from(player.reputation)
+        .saturating_add(amount)
+        .clamp(i32::from(MIN_REPUTATION), i32::from(MAX_REPUTATION)) as i8;
+}
+
+/// Place wounds after the caller resolves any applicable prevention.
+pub(crate) fn add_wounds_to_hand(player: &mut PlayerState, count: u32) {
+    player.hand.extend(
+        std::iter::repeat_with(|| CardId::from(CARD_WOUND)).take(count as usize),
+    );
+}
+
 pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> ResolveResult {
     let player = &mut state.players[player_idx];
     // Check for wound immunity (Mist Form powered)
@@ -292,7 +305,7 @@ pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> Reso
         player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
         return ResolveResult::Applied; // Wound blocked
     }
-    player.hand.push(CardId::from(CARD_WOUND));
+    add_wounds_to_hand(player, 1);
     ResolveResult::Applied
 }
 

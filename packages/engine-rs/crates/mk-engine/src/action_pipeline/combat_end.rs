@@ -74,33 +74,33 @@ struct CombatEndOutcomes {
 /// Outcome reported by `CombatEnded`, taken from the combat as it finishes.
 fn completed_combat(
     combat: &CombatState,
+    player: &PlayerState,
     all_troops_in_combat_defeated: bool,
     fame_gained: u32,
     troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
     volkare_army_defeated: bool,
 ) -> CompletedCombat {
-    if combat.is_volkare_combat() {
-        CompletedCombat {
-            victory: all_troops_in_combat_defeated,
-            enemies_defeated: combat
-                .enemies
-                .iter()
-                .filter(|e| !e.is_volkare() && e.is_defeated)
-                .count() as u32,
-            fame_gained,
-            volkare_outcome: Some(VolkareCombatOutcome {
-                troops_defeated,
-                all_troops_in_combat_defeated,
-                volkare_army_defeated,
-            }),
-        }
-    } else {
-        CompletedCombat {
-            victory: combat.enemies.iter().all(|e| e.is_defeated),
-            enemies_defeated: combat.enemies.iter().filter(|e| e.is_defeated).count() as u32,
-            fame_gained,
-            volkare_outcome: None,
-        }
+    let volkare = combat.is_volkare_combat();
+    let wounds = player.wounds_received_this_turn;
+    CompletedCombat {
+        victory: if volkare {
+            all_troops_in_combat_defeated
+        } else {
+            combat.enemies.iter().all(|e| e.is_defeated)
+        },
+        enemies_defeated: combat
+            .enemies
+            .iter()
+            .filter(|e| e.is_defeated && !e.is_volkare())
+            .count() as u32,
+        fame_gained,
+        wounds_taken: wounds.hand + wounds.discard,
+        knocked_out: player.flags.contains(PlayerFlags::KNOCKED_OUT),
+        volkare_outcome: volkare.then_some(VolkareCombatOutcome {
+            troops_defeated,
+            all_troops_in_combat_defeated,
+            volkare_army_defeated,
+        }),
     }
 }
 
@@ -528,7 +528,10 @@ fn resolve_site_conquest(
 }
 
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
-pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
+pub(super) fn end_combat(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Option<crate::end_turn::EndTurnResult> {
     let fame_before_end_combat = state.players[player_idx].fame;
     let summary = state.combat.as_deref().map(summarize_combat_end);
 
@@ -576,6 +579,7 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
             .is_some_and(|s| s.all_volkare_troops_defeated);
         completed_combat(
             combat,
+            &state.players[player_idx],
             all_volkare_troops_defeated,
             total_fame,
             eliminated_volkare_tokens,
@@ -615,5 +619,15 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
             &participant_player_ids,
         );
     }
+
+    if combat_context == Some(CombatContext::Volkare) {
+        let attack = state.pending_volkare_attack.as_mut()?;
+        attack.combat_outcome = state.completed_combat.as_ref()?.volkare_outcome.clone();
+        if attack.phase == VolkareAttackPhase::InLimitedCombat {
+            crate::end_turn::cleanup_limited_combat_turn(state, player_idx);
+            return Some(crate::end_turn::finish_volkare_turn_and_advance(state));
+        }
+    }
+    None
 }
 

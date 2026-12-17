@@ -7,7 +7,7 @@ use mk_types::modifier::RuleOverride;
 use mk_types::pending::EffectMode;
 use mk_types::state::*;
 
-use super::{MAX_REPUTATION, MIN_REPUTATION, ResolveResult};
+use super::ResolveResult;
 use super::advanced_actions::*;
 use super::mana_storm::{apply_mana_storm_basic, apply_mana_storm_powered};
 use super::artifacts::*;
@@ -67,10 +67,7 @@ pub(super) fn resolve_one(
             ResolveResult::Applied
         }
         CardEffect::ChangeReputation { amount } => {
-            let player = &mut state.players[player_idx];
-            let new_rep = (player.reputation as i32 + *amount)
-                .clamp(MIN_REPUTATION as i32, MAX_REPUTATION as i32);
-            player.reputation = new_rep as i8;
+            change_reputation(&mut state.players[player_idx], *amount);
             ResolveResult::Applied
         }
         CardEffect::GainCrystal { color } => apply_gain_crystal(state, player_idx, *color),

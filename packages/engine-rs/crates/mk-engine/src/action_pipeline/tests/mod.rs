@@ -196,3 +196,4 @@ mod test_artifacts;
 mod test_faction_tokens;
 mod test_roster_events;
 mod test_pipeline_contracts;
+mod volkare_attack;

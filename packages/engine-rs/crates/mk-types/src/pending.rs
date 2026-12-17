@@ -876,6 +876,21 @@ pub enum SiteReward {
 // ActivePending — the single blocking resolution
 // =============================================================================
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingVolkareAttackChoice {
+    pub can_flee: bool,
+    pub token_already_flipped: bool,
+}
+
+impl PendingVolkareAttackChoice {
+    pub fn decisions(&self) -> impl Iterator<Item = crate::legal_action::VolkareAttackDecision> {
+        use crate::legal_action::VolkareAttackDecision::*;
+        std::iter::once(FaceVolkareLimited)
+            .chain((!self.token_already_flipped).then_some(FaceVolkareFullTurn))
+            .chain(self.can_flee.then_some(Flee))
+    }
+}
+
 /// The single blocking resolution the player must address right now.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -897,6 +912,7 @@ pub enum ActivePending {
         die_id: SourceDieId,
     },
     Meditation(PendingMeditation),
+    VolkareAttack(PendingVolkareAttackChoice),
     PlunderDecision,
     UnitMaintenance(ArrayVec<UnitMaintenanceEntry, MAX_UNIT_MAINTENANCE>),
     TerrainCostReduction(PendingTerrainCostReduction),

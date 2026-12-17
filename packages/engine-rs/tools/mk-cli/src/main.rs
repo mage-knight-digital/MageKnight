@@ -967,6 +967,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             format!("Spend healing points on unit: {}", unit_label)
         }
         LegalAction::PlunderSite => "Plunder site".into(),
+        LegalAction::ResolveVolkareAttack { decision } => {
+            mk_engine::choice_description::volkare_attack_label(*decision).into()
+        }
         LegalAction::DeclinePlunder => "Decline plunder".into(),
         LegalAction::ResolveGladeWound { choice } => {
             format!("Remove wound from {:?}", choice)
@@ -1523,6 +1526,28 @@ mod choice_label_tests {
         let client = to_client_state(state, &state.players[0].id);
         assert_eq!(client.players[0].pending.as_ref().unwrap().options[index], expected);
         assert_eq!(format_action(&action, state, 0), expected);
+    }
+
+    #[test]
+    fn volkare_response_labels_match_the_client() {
+        use mk_types::legal_action::VolkareAttackDecision::*;
+        use mk_types::pending::PendingVolkareAttackChoice;
+
+        let mut state = create_solo_game(42, Hero::Goldyx);
+        state.players[0].pending.active = Some(ActivePending::VolkareAttack(
+            PendingVolkareAttackChoice { can_flee: true, token_already_flipped: false },
+        ));
+        let client = to_client_state(&state, &state.players[0].id);
+        let options = &client.players[0].pending.as_ref().unwrap().options;
+        for (index, (decision, label)) in [
+            (FaceVolkareLimited, "Face Volkare (Limited)"),
+            (FaceVolkareFullTurn, "Face Volkare (Full Turn)"),
+            (Flee, "Flee"),
+        ].into_iter().enumerate() {
+            let action = LegalAction::ResolveVolkareAttack { decision };
+            assert_eq!(format_action(&action, &state, 0), label);
+            assert_eq!(options[index], label);
+        }
     }
 
     #[test]

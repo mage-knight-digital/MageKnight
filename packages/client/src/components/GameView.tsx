@@ -30,6 +30,7 @@ import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
 import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
 import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOverlay";
 import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
+import { VolkareAttackOverlay } from "./Overlays/VolkareAttackOverlay";
 import { HandCardQuestion } from "./Overlays/HandCardQuestion";
 import { SpokenQuestionOverlay } from "./Overlays/SpokenQuestionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
@@ -140,6 +141,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <HexCostReductionOverlay />
       <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />
+      <VolkareAttackOverlay />
       <HandCardQuestion />
       <SpokenQuestionOverlay />
       <HealingAllocationOverlay
