@@ -11,16 +11,18 @@ cargo test     # Run all tests (~2300 tests)
 cargo clippy   # Lint
 ```
 
-## Architecture: 6-Crate Workspace + 3 Tool Binaries
+## Architecture: 8-Crate Workspace + 3 Tool Binaries
 
 ```
 packages/engine-rs/
   Cargo.toml              # Workspace root
   crates/
+    rl-core/              # Generic vectorized RL framework for turn-based games
     mk-types/             # Core types, zero deps beyond serde
     mk-data/              # Static card/enemy/unit/skill data
     mk-engine/            # Game logic (validate, execute, effects, legal actions)
     mk-features/          # RL feature extraction (state/action encoding)
+    mk-adapter/           # Mage Knight adapter implementing rl-core traits
     mk-env/               # Vectorized environment (Rayon parallelism)
     mk-python/            # PyO3 bindings (#[pymodule])
   tools/
@@ -33,6 +35,7 @@ packages/engine-rs/
 
 ```
 mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
+                                        └─→ mk-adapter ←─ rl-core
 ```
 
 ## Current Status
@@ -43,7 +46,7 @@ All core game systems are implemented:
 - 120+ card definitions (basic actions, advanced actions, artifacts, spells)
 - 31 unit definitions with 16 ability variants
 - 72 enemy definitions
-- 70/70 skills implemented
+- 70 skill definitions (remaining unwired/partial skills tracked in Epic #1429: `braevalar_shapeshift`, `krang_puppet_master` keeping, `krang_arcane_disguise` `IgnoreReputation`, and `braevalar_natures_vengeance` co-op alignment)
 - 25/25 artifact cards
 - 4-phase combat system with city defender bonuses
 - Site interactions (commerce, monastery, ruins, cities)
@@ -92,7 +95,7 @@ All core game systems are implemented:
 | `tiles.rs` | Tile hex layouts (starting, countryside, core), portals, rampaging enemies |
 | `enemies.rs` | 72 enemy definitions with abilities, resistances, attacks |
 | `units.rs` | 31 unit definitions with recruitment costs, abilities, activation effects |
-| `skills/` | 70 skill definitions with passive modifiers, effects, interactive behavior |
+| `skills.rs` | 70 skill definitions with passive modifiers, effects, interactive behavior |
 | `site_properties.rs` | Site types, combat contexts, reward mappings |
 | `ruins_tokens.rs` | 15 ruins token definitions (altars + enemy encounters) |
 | `levels.rs` | Fame thresholds, level stats (armor, hand limit, command slots) |

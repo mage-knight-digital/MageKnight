@@ -12,7 +12,7 @@ Skills are represented by Skill tokens unique to each hero. Players gain skills 
 |------|------|-------|
 | **Once per Turn** | (none) | Can be used once each turn |
 | **Once per Round** | Flip arrow | Flip token when used; cannot use again until next Round |
-| **Interactive** | Special icon | Place in center; affects other players until your next turn |
+| **Interactive** | Special icon | Once per Round; place in center. In cooperative play, another player returns it face down before the start of your next turn (or end of Round) for a benefit; in *Lost Legion* solo play, the owner uses that return effect on their next turn. |
 
 ---
 
@@ -31,7 +31,7 @@ Norowas focuses on leadership, unit support, and day-time abilities.
 | **Leadership** | Once/Turn | When activating a Unit: +3 Block, +2 Attack, or +1 Ranged Attack |
 | **Bonds of Loyalty** | Special | Acts as Command token. Unit costs -5 Influence (min 0). Unit works even when Units normally can't. Cannot be disbanded. Adds 2 Regular Units to offer when acquired. |
 | **Motivation (Norowas)** | Once/Round | On any player's turn: flip to draw 2 cards. If lowest Fame (not tied): +1 white mana. Can't use another Motivation until end of your next turn. |
-| **Prayer of Weather** | Interactive | Place in center. Until your next turn: your terrain costs -2 (min 1), other players' terrain costs +1 (max 5). |
+| **Calming the Weather** (*Prayer of Weather* in engine) | Interactive | Terrain costs -2 (min 1) this turn. Place in center: in co-op, until the start of your next turn, another player may return it face down for terrain costs -1 (min 1) for their turn. |
 
 ---
 
@@ -41,7 +41,7 @@ Tovak focuses on physical combat, night-time abilities, and anti-magic.
 
 | Skill | Type | Effect |
 |-------|------|--------|
-| **Double Time** | Once/Turn | Move 2 (Day) or Move 1 (Night) |
+| **Double Time** | Once/Turn | Move 2 (Day) or Move 1 (Night or daytime underground combat) |
 | **Night Sharpshooting** | Once/Turn | Ranged Attack 1 (Day) or Ranged Attack 2 (Night) |
 | **Cold Swordsmanship** | Once/Turn | Attack 2 or Ice Attack 2 |
 | **Shield Mastery** | Once/Turn | Block 3, or Fire Block 2, or Ice Block 2 |
@@ -50,7 +50,7 @@ Tovak focuses on physical combat, night-time abilities, and anti-magic.
 | **I Don't Give a Damn** | Once/Turn | One sideways card gives +2 instead of +1. Advanced Action/Spell/Artifact gives +3. |
 | **Who Needs Magic?** | Once/Turn | One sideways card gives +2 instead of +1. If you use no die from Source this turn: +3 instead. |
 | **Motivation (Tovak)** | Once/Round | On any player's turn: flip to draw 2 cards. If lowest Fame (not tied): +1 blue mana. Can't use another Motivation until end of your next turn. |
-| **Mana Exploit** | Interactive | Choose non-gold mana color, gain that token. Place in center. Until your next turn: other players take Wounds when using mana of colors other than the marked color (1 Wound per color per player). |
+| **Mana Overload** | Interactive | Choose a non-gold mana color and gain 1 mana token of that color. Place in center: in co-op, until the start of your next turn, when another player plays a card powered with that color (Move, Influence, Attack, or Block), it returns face down and grants +4 to that effect. |
 
 ---
 
@@ -69,7 +69,7 @@ Goldyx focuses on crystals, mana manipulation, and siege attacks.
 | **Flight** | Once/Round | Flip to move to adjacent space free, or move 2 spaces for 2 Move. Must end in safe space. Does not provoke. |
 | **Universal Power** | Once/Turn | Add 1 mana to a sideways card: it gives +3 instead of +1. If Action/Spell of same color: +4. |
 | **Motivation (Goldyx)** | Once/Round | On any player's turn: flip to draw 2 cards. If lowest Fame (not tied): +1 green mana. Can't use another Motivation until end of your next turn. |
-| **Source Freeze** | Interactive | Place in Source. Other players cannot use their standard die. On your next turn: gain 1 crystal of any basic color in Source without rerolling. |
+| **Source Opening** | Interactive | Optionally reroll 1 available Source die. Place in center: in co-op, until the start of your next turn, another player may return it face down to use 1 extra Source die of a basic color this turn (owner gains a crystal of that die's basic color, and returner may choose whether to reroll it). |
 
 ---
 
@@ -88,7 +88,7 @@ Arythea focuses on dark magic, fire, wounds, and night-time abilities.
 | **Invocation** | Once/Turn | Discard Wound: gain red or black mana. Discard non-Wound: gain white or green mana. Must spend gained mana immediately. |
 | **Polarization** | Once/Turn | Use 1 mana as opposite color. Day: black → any other. Night: gold → black. |
 | **Motivation (Arythea)** | Once/Round | On any player's turn: flip to draw 2 cards. If lowest Fame (not tied): +1 red mana. Can't use another Motivation until end of your next turn. |
-| **Healing Ritual** | Interactive | Flip (except combat): Discard up to 2 Wounds from hand. One goes to closest hero's hand instead of Wound pile. |
+| **Ritual of Pain** | Interactive | Outside combat: throw away up to 2 Wounds from hand. Place in center: in co-op, until the start of your next turn, another player may return it face down to play 1 Wound card sideways as +3 this turn. |
 
 ---
 
@@ -105,9 +105,9 @@ Wolfhawk focuses on ranged combat, hunting, and solo play.
 | **Deadly Aim** | Once/Turn | Ranged/Siege phase: +1 to any Attack card. Attack phase: +2 to any Attack card (including sideways). |
 | **Know Your Prey** | Once/Round | During combat: flip to ignore one enemy ability, or remove one element from enemy attack. Cannot use vs magic immune. |
 | **Taunt** | Once/Turn | Block phase: Reduce enemy attack by 1, OR increase enemy attack by 2 and reduce its Armor by 2 (min 1). |
-| **Dueling** | Once/Turn | Block phase: Block 1 and Attack 1 vs same enemy in Attack phase. +1 Fame if you defeat it without using any Unit abilities. |
+| **Dueling** | Once/Turn | Block phase: Block 1 and Attack 1 vs same enemy in Attack phase. +1 Fame if you defeat it and neither use any Unit abilities nor assign any damage from the enemy to a Unit. |
 | **Motivation (Wolfhawk)** | Once/Round | On any player's turn: flip to draw 2 cards. If lowest Fame (not tied): +1 Fame. Can't use another Motivation until end of your next turn. |
-| **Wolf's Howl** | Interactive | Once/Round (except interaction): One sideways card gives +4. +1 more per Command token with no Unit. Place in center: until your next turn, other players' Units get -1 to all Attacks and Blocks. |
+| **Howl of the Pack** (*Wolf's Howl* in engine) | Interactive | Once/Round (except interaction): One sideways card gives +4 (+1 per Command token with no Unit). Place in center: in co-op, until the start of your next turn (or end of Round), the first other player to enter combat returns it face down to give an enemy Armor -1 (min 1) and an enemy Attack -1 (min 0) this turn. |
 
 ---
 
@@ -145,16 +145,16 @@ Braevalar focuses on nature, elemental magic, and terrain mastery.
 | **Shapeshift** | Once/Turn | One Basic Action with fixed Move/Attack/Block instead gives same amount of one of the other two. Elements preserved. |
 | **Secret Ways** | Once/Turn | Move 1. May enter mountains for 5 Move (safe space). Pay blue mana: may enter lakes for 2 Move (safe at end of turn). |
 | **Regenerate** | Once/Turn | Pay mana of any color, discard Wound. If green mana or lowest Fame: also draw a card. |
-| **Nature's Vengeance** | Interactive | Once/Round: reduce enemy attack by 1, that enemy gains Cumbersome. Place in center: until your next turn, all other enemies get +1 attack in Block phase. |
+| **Nature's Vengeance** | Interactive | Reduce 1 attack of an enemy by 1, that enemy gains Cumbersome this turn. Put this skill token in the centre. Until the start of your next turn, any player may return it to you, face down, to reduce 1 attack of an enemy by 1 and give that enemy token Cumbersome that turn. |
 
 ---
 
 ## Notes
 
 - Each hero has 10 unique skills (70 total)
-- **Motivation** appears on all heroes but grants different colored mana based on the hero
+- **Motivation** appears on 5 of 7 heroes (Arythea, Tovak, Goldyx, Norowas, and Wolfhawk — all except Krang and Braevalar) and grants a hero-specific bonus (colored mana token, or +1 Fame for Wolfhawk). In multiplayer, the bonus requires strictly the lowest Fame (ties do not qualify); while the official board-game FAQ treats a solo player as lowest Fame, this engine returns `false` in solo (consistent with **Regenerate**, #1478).
 - **Regenerate** appears on both Krang and Braevalar (Krang draws on Red mana, Braevalar on Green mana)
-- Interactive skills affect all players and are placed in the center of the table
+- Interactive skills may be used once per Round and are placed in the center of the table; in cooperative play (and this engine), they use the cooperative versions where another player returns the token face down before the start of your next turn (or the end of the Round) for a benefit. In solo play, base-game rules remove interactive skills from the skill deck, whereas *The Lost Legion* allows cooperative skills so the owner can use the return effect on their next turn.
 - Skills cannot be used more than once per turn (even "once per turn" skills)
 - Flip-based skills remain face-down until the start of the next Round
 
