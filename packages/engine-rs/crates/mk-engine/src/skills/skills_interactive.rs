@@ -86,26 +86,19 @@ fn can_player_return_interactive_skills(state: &GameState, player_id: &PlayerId)
     is_active || state.players_with_final_turn.contains(player_id)
 }
 
-/// Combat-ownership and phase gate for returning *Howl of the Pack* (`WolfsHowl`):
-/// - Requires active combat outside `AssignDamage` (modifiers only affect Ranged/Siege, Block, Attack).
+/// Combat-ownership gate for returning *Howl of the Pack* (`WolfsHowl`):
 /// - In cooperative assault (`enemy_assignments.is_some()`), only assigned assault participants may return it.
-/// - Otherwise, only the active combatant (`is_active_player`, covering solo next-turn,
+/// - Otherwise, only the turn/combat owner (`turn_owner_player_id`, covering solo next-turn,
 ///   multiplayer active-turn combat, and Volkare defenders) may return it.
 fn can_return_wolfs_howl_in_combat(state: &GameState, player_id: &PlayerId) -> bool {
     let Some(combat) = state.combat.as_ref() else {
         return false;
     };
-    if combat.phase == mk_types::enums::CombatPhase::AssignDamage {
-        return false;
-    }
     if let Some(assignments) = &combat.enemy_assignments {
-        return assignments.contains_key(player_id.as_str());
+        assignments.contains_key(player_id.as_str())
+    } else {
+        crate::legal_actions::turn_owner_player_id(state) == Some(player_id)
     }
-    state
-        .players
-        .iter()
-        .position(|p| p.id == *player_id)
-        .is_some_and(|idx| crate::legal_actions::is_active_player(state, idx))
 }
 
 /// Full manual-return eligibility predicate for a center placement: combines the end-of-round
@@ -297,30 +290,15 @@ fn is_targetable_active_enemy(enemy: &CombatEnemy) -> bool {
         && combat_resolution::is_targetable_by_player_effects(enemy)
 }
 
-/// Enemy is a summoner if it carries top-level `Summon`/`SummonGreen` OR
-/// all of its multi-attack entries carry `Summon`/`SummonGreen` (e.g., `Dragon Summoner`).
-fn is_summoner_enemy(def: &mk_data::enemies::EnemyDefinition) -> bool {
-    combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-        || combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
-        || def.attacks.is_some_and(|attacks| {
-            !attacks.is_empty()
-                && attacks.iter().all(|a| {
-                    matches!(
-                        a.ability,
-                        Some(EnemyAbilityType::Summon | EnemyAbilityType::SummonGreen)
-                    )
-                })
-        })
-}
-
 /// Nature's Vengeance / Howl of the Pack Attack -1 eligible enemies: undefeated,
-/// non-hidden, player-targetable enemies excluding Summon/SummonGreen.
+/// non-hidden, player-targetable enemies excluding summoners.
 pub(crate) fn natures_vengeance_eligible_enemies(
     combat: &CombatState,
 ) -> impl Iterator<Item = &CombatEnemy> {
     combat.enemies.iter().filter(|e| {
         is_targetable_active_enemy(e)
-            && combat_resolution::enemy_definition(e).is_some_and(|def| !is_summoner_enemy(def))
+            && combat_resolution::enemy_definition(e)
+                .is_some_and(|def| !combat_resolution::is_summoner(def))
     })
 }
 

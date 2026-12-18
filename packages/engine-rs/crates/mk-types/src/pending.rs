@@ -982,6 +982,21 @@ pub enum ActivePending {
     },
 }
 
+impl ActivePending {
+    /// Whether this pending belongs to a deferred turn-start tactic choice
+    /// (`Rethink`, `Mana Steal`, or `Preparation`) that waits until the owner's turn begins.
+    pub fn is_turn_start_tactic(&self) -> bool {
+        matches!(
+            self,
+            Self::TacticDecision(_)
+                | Self::SubsetSelection(SubsetSelectionState {
+                    kind: SubsetSelectionKind::Rethink,
+                    ..
+                })
+        )
+    }
+}
+
 // =============================================================================
 // DeferredPending — entries that accumulate alongside active resolution
 // =============================================================================
@@ -1037,6 +1052,19 @@ impl PendingQueue {
         self.active.is_none()
             && self.deferred.is_empty()
             && self.stashed_turn_start_pending.is_none()
+    }
+
+    /// Move any deferred turn-start tactic pending from `active` into `stashed_turn_start_pending`
+    /// while an interrupting encounter or choice uses `active`.
+    pub fn stash_turn_start_pending(&mut self) {
+        if self.stashed_turn_start_pending.is_none()
+            && self
+                .active
+                .as_ref()
+                .is_some_and(ActivePending::is_turn_start_tactic)
+        {
+            self.stashed_turn_start_pending = self.active.take().map(Box::new);
+        }
     }
 
     /// Restore any stashed turn-start tactic pending once `active` is empty.

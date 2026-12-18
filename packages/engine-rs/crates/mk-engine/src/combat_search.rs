@@ -4940,10 +4940,13 @@ mod tests {
         );
         assert_eq!(overload_res.fame_gained, 3);
 
-        // 3. Solo Turn 1 Attack phase: WolfsHowl in center (placed Turn 0) + Rage (Attack 2)
-        //    vs Prowlers (armor 3, fame 2). Returning WolfsHowl reduces Prowlers armor 3 -> 2.
-        let mut howl_state =
-            setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_RAGE]);
+        // 3. Solo Turn 1 Attack phase: WolfsHowl in center (placed Turn 0) + 2 sideways Attack-1
+        //    cards (max_attack = 2 < 3) vs Prowlers (armor 3, fame 2).
+        //    Returning WolfsHowl reduces Prowlers armor 3 -> 2 so the 2 sideways plays defeat it.
+        let mut howl_state = setup_combat_state(
+            &[&format_enemy_token_id(ENEMY_PROWLERS, 1)],
+            vec![CARD_MARCH, CARD_MARCH],
+        );
         howl_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
         howl_state.turn_number = 1;
         howl_state.source.dice.clear();
@@ -4974,6 +4977,24 @@ mod tests {
             howl_res.score
         );
         assert_eq!(howl_res.fame_gained, 2);
+
+        // 4. Solo Turn 1 AssignDamage phase with a blocked enemy and 2 sideways Attack-1 cards (max_attack=2 < 3):
+        //    EndCombatPhase advances to Attack, where WolfsHowl becomes returnable and reduces Prowlers armor 3 -> 2.
+        let mut howl_assign_state = howl_state.clone();
+        {
+            let combat = howl_assign_state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+            combat.enemies[0].is_blocked = true;
+        }
+        let howl_assign_pre = PreCombatSnapshot::from_state(&howl_assign_state);
+        let howl_assign_ub = upper_bound(&howl_assign_state, &howl_assign_pre, 2, &weights);
+        let howl_assign_res = search_combat(&howl_assign_state, &config);
+        assert!(
+            howl_assign_ub >= howl_assign_res.score,
+            "upper_bound ({howl_assign_ub}) in AssignDamage must be >= achievable Attack-phase score ({}) with WolfsHowl in center",
+            howl_assign_res.score
+        );
+        assert_eq!(howl_assign_res.fame_gained, 2);
     }
 
     #[test]

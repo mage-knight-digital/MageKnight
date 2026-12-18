@@ -617,7 +617,6 @@ pub fn begin_post_assault_end_turn(
         participant_order,
         completed_participants: Vec::new(),
         proposer_time_bending: false,
-        stashed_turn_start_pending: None,
     });
 }
 

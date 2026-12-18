@@ -729,7 +729,6 @@ pub(crate) fn push_skill_modifier(
     );
 }
 
-/// Push a Combat-duration `OneEnemy` `EnemyStat::Attack` modifier sourced from a skill
 /// Push a combat-duration `EnemyStat(Armor)` modifier scoped to `enemy_instance_id`
 /// (shared by Curse and Howl of the Pack).
 pub(crate) fn push_enemy_armor_modifier(

@@ -201,6 +201,22 @@ pub fn has_ability(def: &EnemyDefinition, ability: EnemyAbilityType) -> bool {
     def.abilities.contains(&ability)
 }
 
+/// Check if an enemy is a summoner (top-level `Summon`/`SummonGreen` or
+/// multi-attack whose attacks are all `Summon`/`SummonGreen`, e.g., `Dragon Summoner`).
+pub fn is_summoner(def: &EnemyDefinition) -> bool {
+    has_ability(def, EnemyAbilityType::Summon)
+        || has_ability(def, EnemyAbilityType::SummonGreen)
+        || def.attacks.is_some_and(|attacks| {
+            !attacks.is_empty()
+                && attacks.iter().all(|a| {
+                    matches!(
+                        a.ability,
+                        Some(EnemyAbilityType::Summon | EnemyAbilityType::SummonGreen)
+                    )
+                })
+        })
+}
+
 /// Get total effective armor including phase, vampiric, and defend bonuses.
 pub fn get_effective_armor(
     def: &EnemyDefinition,
