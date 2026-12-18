@@ -233,6 +233,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::CrystallizeConsume
                 | ChoiceResolution::ManaDrawTakeDie { .. }
                 | ChoiceResolution::ManaOverloadColorSelect
+                | ChoiceResolution::ManaOverloadBonusSelect { .. }
                 | ChoiceResolution::MasterOfChaosGoldChoice => {
                     Some(safe_effect().unwrap_or_else(|| "Choose an option".to_string()))
                 }

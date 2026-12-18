@@ -10,7 +10,7 @@ use mk_types::state::*;
 use crate::undo::UndoStack;
 use crate::unit_eligibility::{heal_unit_target_indices, ready_unit_target_indices};
 
-use mk_types::pending::ChoiceResolution;
+use mk_types::pending::{ChoiceResolution, ManaOverloadTarget};
 
 use super::{ResolveResult, MAX_REPUTATION, MIN_REPUTATION};
 use super::utils::*;
@@ -22,6 +22,18 @@ use super::utils::*;
 // =============================================================================
 // Atomic effect handlers
 // =============================================================================
+
+fn record_mana_overload_target(
+    state: &mut GameState,
+    player_idx: usize,
+    target: ManaOverloadTarget,
+) {
+    if let Some(mo) = state.players[player_idx].pending.mana_overload.as_mut() {
+        if !mo.targets.contains(&target) {
+            mo.targets.push(target);
+        }
+    }
+}
 
 fn apply_card_bonused_attack(
     state: &mut GameState,
@@ -36,13 +48,96 @@ fn apply_card_bonused_attack(
     } else {
         0
     };
-    crate::combat::apply_attack_with_modifiers(
+    let total_amount = amount + bonus;
+    let effective_element = crate::combat::apply_attack_with_modifiers(
         state,
         player_idx,
-        amount + bonus,
+        total_amount,
         combat_type,
         element,
     );
+    if total_amount > 0 {
+        record_mana_overload_target(
+            state,
+            player_idx,
+            ManaOverloadTarget::Attack {
+                combat_type,
+                element: effective_element,
+            },
+        );
+    }
+}
+
+fn add_block_to_accumulator(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+    element: Element,
+) {
+    let acc = &mut state.players[player_idx].combat_accumulator;
+    acc.block += amount;
+    crate::combat::add_to_elemental(&mut acc.block_elements, element, amount);
+}
+
+/// Apply Mana Overload's +4 bonus to a single resolved target without re-recording
+/// or re-entering `BowAttackTransformation`.
+pub(super) fn apply_mana_overload_target(
+    state: &mut GameState,
+    player_idx: usize,
+    target: ManaOverloadTarget,
+) {
+    let bonus = crate::skills::skills_interactive::MANA_OVERLOAD_BONUS;
+    match target {
+        ManaOverloadTarget::Move => {
+            state.players[player_idx].move_points += bonus;
+        }
+        ManaOverloadTarget::Influence => {
+            state.players[player_idx].influence_points += bonus;
+        }
+        ManaOverloadTarget::Attack {
+            combat_type,
+            element,
+        } => {
+            if state.combat.is_some() {
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    player_idx,
+                    bonus,
+                    combat_type,
+                    element,
+                );
+            }
+        }
+        ManaOverloadTarget::Block { element } => {
+            if state.combat.is_some() {
+                add_block_to_accumulator(state, player_idx, bonus, element);
+            }
+        }
+    }
+}
+
+pub(super) fn apply_gain_move(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+) -> ResolveResult {
+    state.players[player_idx].move_points += amount;
+    if amount > 0 {
+        record_mana_overload_target(state, player_idx, ManaOverloadTarget::Move);
+    }
+    ResolveResult::Applied
+}
+
+pub(super) fn apply_gain_influence(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+) -> ResolveResult {
+    state.players[player_idx].influence_points += amount;
+    if amount > 0 {
+        record_mana_overload_target(state, player_idx, ManaOverloadTarget::Influence);
+    }
+    ResolveResult::Applied
 }
 
 pub(super) fn apply_gain_attack(
@@ -135,9 +230,10 @@ pub(super) fn apply_gain_block(
         return ResolveResult::Skipped;
     }
 
-    let acc = &mut state.players[player_idx].combat_accumulator;
-    acc.block += amount;
-    crate::combat::add_to_elemental(&mut acc.block_elements, element, amount);
+    add_block_to_accumulator(state, player_idx, amount, element);
+    if amount > 0 {
+        record_mana_overload_target(state, player_idx, ManaOverloadTarget::Block { element });
+    }
     ResolveResult::Applied
 }
 

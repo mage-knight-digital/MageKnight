@@ -207,7 +207,27 @@ pub(crate) fn resolve_paid_card_with_continuation(
         card_id.as_str(),
         effect,
     );
-    let trigger_effect = (payment.is_some() && mode == EffectMode::Powered).then(|| effect.clone());
+    let overload_color = payment.and_then(|p| {
+        crate::skills::skills_interactive::find_matching_mana_overload_color(
+            state, player_idx, p,
+        )
+    });
+    let inner_continuation = if let Some(marked_color) = overload_color {
+        if state.players[player_idx].pending.mana_overload.is_none() {
+            state.players[player_idx].pending.mana_overload =
+                Some(mk_types::pending::PendingManaOverload {
+                    marked_color,
+                    source_card_id: Some(card_id.clone()),
+                    targets: Vec::new(),
+                    outer_continuation: continuation,
+                });
+            Vec::new()
+        } else {
+            continuation
+        }
+    } else {
+        continuation
+    };
     let (outcome, nested_mana_spent) = continuation::run_effect_deferring_mana_enhancement(
         state,
         player_idx,
@@ -215,7 +235,7 @@ pub(crate) fn resolve_paid_card_with_continuation(
             effect,
             source_card_id: Some(card_id.clone()),
         },
-        continuation,
+        inner_continuation,
         continuation::PendingChoiceAttribution::card(card_id.clone()),
         undo,
     );
@@ -232,9 +252,6 @@ pub(crate) fn resolve_paid_card_with_continuation(
 
     if let Some(payment) = payment {
         let colored = payment.colored_source().color();
-        if let Some(effect) = &trigger_effect {
-            check_mana_overload_trigger(state, player_idx, colored, effect);
-        }
         check_mana_enhancement_trigger(state, player_idx, colored);
     }
     for nested_color in nested_mana_spent {
@@ -669,127 +686,6 @@ pub(crate) fn to_basic_mana_color(color: ManaColor) -> Option<BasicManaColor> {
         ManaColor::Green => Some(BasicManaColor::Green),
         ManaColor::White => Some(BasicManaColor::White),
         _ => None,
-    }
-}
-
-/// Detect which bonus type (Move/Influence/Attack/Block) the effect provides first.
-#[derive(Debug, Clone, Copy)]
-enum BonusType {
-    Move,
-    Influence,
-    Attack,
-    Block,
-}
-
-pub(crate) fn effect_has_move(effect: &mk_types::effect::CardEffect) -> bool {
-    use mk_types::effect::CardEffect;
-    match effect {
-        CardEffect::GainMove { .. } => true,
-        CardEffect::Compound { effects } => effects.iter().any(effect_has_move),
-        CardEffect::Choice { options } => options.iter().any(effect_has_move),
-        CardEffect::Conditional { then_effect, else_effect, .. } => {
-            effect_has_move(then_effect)
-                || else_effect.as_ref().is_some_and(|e| effect_has_move(e))
-        }
-        CardEffect::Scaling { base_effect, .. } => effect_has_move(base_effect),
-        CardEffect::DiscardCost { then_effect, .. } => effect_has_move(then_effect),
-        _ => false,
-    }
-}
-
-pub(crate) fn effect_has_influence(effect: &mk_types::effect::CardEffect) -> bool {
-    use mk_types::effect::CardEffect;
-    match effect {
-        CardEffect::GainInfluence { .. } => true,
-        CardEffect::Compound { effects } => effects.iter().any(effect_has_influence),
-        CardEffect::Choice { options } => options.iter().any(effect_has_influence),
-        CardEffect::Conditional { then_effect, else_effect, .. } => {
-            effect_has_influence(then_effect)
-                || else_effect.as_ref().is_some_and(|e| effect_has_influence(e))
-        }
-        CardEffect::Scaling { base_effect, .. } => effect_has_influence(base_effect),
-        CardEffect::DiscardCost { then_effect, .. } => effect_has_influence(then_effect),
-        _ => false,
-    }
-}
-
-pub(crate) fn effect_has_attack(effect: &mk_types::effect::CardEffect) -> bool {
-    use mk_types::effect::CardEffect;
-    match effect {
-        CardEffect::GainAttack { .. }
-        | CardEffect::AttackWithDefeatBonus { .. }
-        | CardEffect::PureMagic { .. } => true,
-        CardEffect::Compound { effects } => effects.iter().any(effect_has_attack),
-        CardEffect::Choice { options } => options.iter().any(effect_has_attack),
-        CardEffect::Conditional { then_effect, else_effect, .. } => {
-            effect_has_attack(then_effect)
-                || else_effect.as_ref().is_some_and(|e| effect_has_attack(e))
-        }
-        CardEffect::Scaling { base_effect, .. } => effect_has_attack(base_effect),
-        CardEffect::DiscardCost { then_effect, .. } => effect_has_attack(then_effect),
-        _ => false,
-    }
-}
-
-pub(crate) fn effect_has_block(effect: &mk_types::effect::CardEffect) -> bool {
-    use mk_types::effect::CardEffect;
-    match effect {
-        CardEffect::GainBlock { .. } | CardEffect::GainBlockElement { .. } => true,
-        CardEffect::Compound { effects } => effects.iter().any(effect_has_block),
-        CardEffect::Choice { options } => options.iter().any(effect_has_block),
-        CardEffect::Conditional { then_effect, else_effect, .. } => {
-            effect_has_block(then_effect)
-                || else_effect.as_ref().is_some_and(|e| effect_has_block(e))
-        }
-        CardEffect::Scaling { base_effect, .. } => effect_has_block(base_effect),
-        CardEffect::DiscardCost { then_effect, .. } => effect_has_block(then_effect),
-        _ => false,
-    }
-}
-
-fn detect_first_bonus_type(effect: &mk_types::effect::CardEffect) -> Option<BonusType> {
-    if effect_has_move(effect) { return Some(BonusType::Move); }
-    if effect_has_influence(effect) { return Some(BonusType::Influence); }
-    if effect_has_attack(effect) { return Some(BonusType::Attack); }
-    if effect_has_block(effect) { return Some(BonusType::Block); }
-    None
-}
-
-/// Apply the +4 bonus from Mana Overload trigger.
-fn apply_mana_overload_bonus(state: &mut GameState, player_idx: usize, bonus_type: BonusType) {
-    let player = &mut state.players[player_idx];
-    match bonus_type {
-        BonusType::Move => player.move_points += 4,
-        BonusType::Influence => player.influence_points += 4,
-        BonusType::Attack => {
-            player.combat_accumulator.attack.normal += 4;
-            player.combat_accumulator.attack.normal_elements.physical += 4;
-        }
-        BonusType::Block => {
-            player.combat_accumulator.block += 4;
-            player.combat_accumulator.block_elements.physical += 4;
-        }
-    }
-}
-
-/// Check and trigger Mana Overload after a powered card play.
-/// If an eligible Mana Overload placement matches the consumed color and the
-/// powered effect provides Move/Influence/Attack/Block, apply +4 and consume it.
-pub(crate) fn check_mana_overload_trigger(
-    state: &mut GameState,
-    player_idx: usize,
-    consumed_color: ManaColor,
-    powered_effect: &mk_types::effect::CardEffect,
-) {
-    let Some(bonus_type) = detect_first_bonus_type(powered_effect) else {
-        return;
-    };
-    if crate::skills::skills_interactive::consume_mana_overload_for_player(
-        state,
-        player_idx,
-        consumed_color,
-    ) {
-        apply_mana_overload_bonus(state, player_idx, bonus_type);
     }
 }
 

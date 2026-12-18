@@ -184,11 +184,7 @@ pub(crate) fn spend(
     payment: &CardManaPayment,
 ) {
     let strong_spell = matches!(payment, CardManaPayment::WithBlack { .. });
-    let black = match payment {
-        CardManaPayment::Single(_) => None,
-        CardManaPayment::WithBlack { black, .. } => Some(black),
-    };
-    for source in std::iter::once(payment.colored_source()).chain(black) {
+    for source in payment.sources() {
         if let CardManaSource::Spend(source) = source {
             consume_specific_mana_source_with(state, player_idx, source, |token| {
                 !strong_spell || !token.cannot_power_spells

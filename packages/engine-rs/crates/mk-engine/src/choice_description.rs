@@ -1356,6 +1356,7 @@ pub fn describe_choice_resolution_semantics(
         | ChoiceResolution::CrystallizeConsume
         | ChoiceResolution::ManaDrawTakeDie { .. }
         | ChoiceResolution::ManaOverloadColorSelect
+        | ChoiceResolution::ManaOverloadBonusSelect { .. }
         | ChoiceResolution::MasterOfChaosGoldChoice => Some(Sem::EffectDriven),
     }
 }

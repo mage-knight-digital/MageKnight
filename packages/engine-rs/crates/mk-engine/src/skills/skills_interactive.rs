@@ -116,19 +116,52 @@ pub(crate) fn is_center_placement_returnable_by(
         && is_center_placement_usable_by(state, placement, player_id)
 }
 
+/// Bonus added by Mana Overload to one resolved numerical Move/Influence/Attack/Block effect.
+pub(crate) const MANA_OVERLOAD_BONUS: u32 = 4;
+
+fn find_usable_mana_overload_idx(
+    state: &GameState,
+    player_idx: usize,
+    consumed_color: ManaColor,
+) -> Option<usize> {
+    let player_id = &state.players[player_idx].id;
+    state.interactive_skill_center.iter().position(|p| {
+        matches!(
+            p.payload,
+            InteractiveSkillPayload::ManaOverload { marked_color } if marked_color == consumed_color
+        ) && is_center_placement_usable_by(state, p, player_id)
+    })
+}
+
+/// Return whether an eligible `ManaOverload` placement in the center matches `consumed_color`.
+pub(crate) fn has_usable_mana_overload_for_player(
+    state: &GameState,
+    player_idx: usize,
+    consumed_color: ManaColor,
+) -> bool {
+    find_usable_mana_overload_idx(state, player_idx, consumed_color).is_some()
+}
+
+/// Return the first mana color paid for a card that matches an eligible `ManaOverload` placement.
+/// Stops at the first match so at most one Overload triggers per card play (duplicate-hero safety).
+pub(crate) fn find_matching_mana_overload_color(
+    state: &GameState,
+    player_idx: usize,
+    payment: &mk_types::pending::CardManaPayment,
+) -> Option<ManaColor> {
+    payment
+        .sources()
+        .map(mk_types::pending::CardManaSource::color)
+        .find(|&color| has_usable_mana_overload_for_player(state, player_idx, color))
+}
+
 /// Auto-trigger and consume an eligible `ManaOverload` center placement matching `consumed_color`.
 pub(crate) fn consume_mana_overload_for_player(
     state: &mut GameState,
     player_idx: usize,
     consumed_color: ManaColor,
 ) -> bool {
-    let player_id = &state.players[player_idx].id;
-    let Some(idx) = state.interactive_skill_center.iter().position(|p| {
-        matches!(
-            p.payload,
-            InteractiveSkillPayload::ManaOverload { marked_color } if marked_color == consumed_color
-        ) && is_center_placement_usable_by(state, p, player_id)
-    }) else {
+    let Some(idx) = find_usable_mana_overload_idx(state, player_idx, consumed_color) else {
         return false;
     };
     state.interactive_skill_center.remove(idx);

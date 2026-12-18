@@ -839,14 +839,14 @@ pub(crate) fn has_transform_attacks_cold_fire(state: &GameState, player_id: &Pla
 }
 
 /// Apply attack to accumulator, respecting `TransformAttacksColdFire` and
-/// `AddSiegeToAttacks` modifiers.
+/// `AddSiegeToAttacks` modifiers. Returns the effective element applied.
 pub(crate) fn apply_attack_with_modifiers(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
     combat_type: CombatType,
     element: Element,
-) {
+) -> Element {
     let player_id = &state.players[player_idx].id;
 
     let has_coldfire_transform = has_transform_attacks_cold_fire(state, player_id);
@@ -880,6 +880,8 @@ pub(crate) fn apply_attack_with_modifiers(
         acc.siege += amount;
         add_to_elemental(&mut acc.siege_elements, effective_element, amount);
     }
+
+    effective_element
 }
 
 /// Add `amount` to the appropriate element field of `ElementalValues`.

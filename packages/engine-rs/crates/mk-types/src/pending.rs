@@ -409,6 +409,11 @@ pub enum ChoiceResolution {
     },
     /// Mana Overload: choose which non-Gold mana color to gain.
     ManaOverloadColorSelect,
+    /// Mana Overload: choose which resolved numerical effect receives +4.
+    ManaOverloadBonusSelect {
+        marked_color: ManaColor,
+        targets: Vec<ManaOverloadTarget>,
+    },
     /// Source Opening: choose which source die to reroll (or skip).
     SourceOpeningDieSelect {
         die_ids: Vec<SourceDieId>,
@@ -657,6 +662,15 @@ impl CardManaPayment {
         match self {
             Self::Single(colored) | Self::WithBlack { colored, .. } => colored,
         }
+    }
+
+    /// Iterate all mana sources paid for this card play (`colored`, then optional `black`).
+    pub fn sources(&self) -> impl Iterator<Item = &CardManaSource> {
+        let black = match self {
+            Self::Single(_) => None,
+            Self::WithBlack { black, .. } => Some(black),
+        };
+        std::iter::once(self.colored_source()).chain(black)
     }
 
     pub fn describe(&self) -> String {
@@ -1018,6 +1032,34 @@ pub enum DeferredPending {
 // PendingQueue — owns both active and deferred state
 // =============================================================================
 
+/// A resolved numerical card effect eligible for Mana Overload's +4 bonus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ManaOverloadTarget {
+    Move,
+    Influence,
+    Attack {
+        combat_type: CombatType,
+        element: Element,
+    },
+    Block {
+        element: Element,
+    },
+}
+
+/// Active Mana Overload bonus tracking scoped to a single paid card resolution.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingManaOverload {
+    pub marked_color: ManaColor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_card_id: Option<CardId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<ManaOverloadTarget>,
+    /// Outer continuation entries delayed until the overloaded card finishes resolving.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outer_continuation: Vec<ContinuationEntry>,
+}
+
 /// Consolidated pending state replacing 20+ separate Option fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingQueue {
@@ -1031,6 +1073,9 @@ pub struct PendingQueue {
     /// `active` clears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stashed_turn_start_pending: Option<Box<ActivePending>>,
+    /// In-flight Mana Overload trigger waiting for the current card's resolved leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_overload: Option<PendingManaOverload>,
 }
 
 impl PendingQueue {
@@ -1040,6 +1085,7 @@ impl PendingQueue {
             deferred: ArrayVec::new(),
             continuation: Vec::new(),
             stashed_turn_start_pending: None,
+            mana_overload: None,
         }
     }
 

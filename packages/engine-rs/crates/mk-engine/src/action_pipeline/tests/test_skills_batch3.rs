@@ -1,11 +1,16 @@
 use super::*;
-use mk_data::cards::{CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH, CARD_TRANQUILITY};
+use mk_data::cards::{
+    CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CIRCLET_OF_PROFICIENCY, CARD_DODGE_AND_WEAVE,
+    CARD_FIREBALL, CARD_FLAME_WALL, CARD_MANA_BOLT, CARD_MARCH, CARD_OFFERING,
+    CARD_PEACEFUL_MOMENT, CARD_PURE_MAGIC, CARD_RITUAL_ATTACK, CARD_SONG_OF_WIND,
+    CARD_STOUT_RESOLVE, CARD_TRANQUILITY, CARD_WOUND,
+};
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::skills::{
     SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS,
     SKILL_TOVAK_MANA_OVERLOAD,
 };
-use mk_data::units::UNIT_HERBALIST;
+use mk_data::units::{UNIT_ALTEM_GUARDIANS, UNIT_HERBALIST};
 
 // =========================================================================
 // Batch 3: Mana Overload
@@ -638,6 +643,1073 @@ fn mana_overload_no_trigger_on_gold_mana() {
         .interactive_skill_center
         .iter()
         .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
+}
+
+fn place_overload_in_center(state: &mut GameState, owner_idx: usize, color: ManaColor) {
+    crate::skills::skills_interactive::place_skill_in_center(
+        state,
+        owner_idx,
+        &SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: color,
+        },
+    );
+}
+
+fn push_mana_token(state: &mut GameState, player_idx: usize, color: ManaColor) {
+    state.players[player_idx].pure_mana.push(mk_types::state::ManaToken {
+        color,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+}
+
+fn enter_prowlers_combat(state: &mut GameState, player_idx: usize) {
+    let tokens = [mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1"))];
+    crate::combat::execute_enter_combat(
+        state,
+        player_idx,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn mana_overload_basic_fireball_triggers_and_preserves_fire_ranged_attack() {
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
+    // Choose Red (index 0)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIREBALL),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let atk = &state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.ranged, 9, "basic Fireball (5) + Red Overload (4) = 9 Ranged");
+    assert_eq!(atk.ranged_elements.fire, 9, "bonus must preserve Fire element");
+    assert_eq!(atk.normal, 0, "bonus must not be added as Physical Melee");
+    assert_eq!(atk.normal_elements.physical, 0);
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "Red Overload must be consumed"
+    );
+}
+
+#[test]
+fn mana_overload_basic_fireball_outside_combat_does_not_consume() {
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Red);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    push_mana_token(&mut state, 1, ManaColor::Red);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIREBALL),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[1].combat_accumulator.attack.ranged, 0);
+    assert_eq!(state.players[1].combat_accumulator.attack.normal, 0);
+    assert_eq!(
+        state.interactive_skill_center.len(),
+        1,
+        "skipped out-of-combat Attack must not consume Mana Overload"
+    );
+}
+
+#[test]
+fn mana_overload_strong_spell_triggers_black_and_gold_still_ignored() {
+    // 1. Red + Black strong Fireball triggers Black Overload -> 12 Siege Fire.
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Black);
+    switch_to_player_1(&mut state);
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    push_mana_token(&mut state, 1, ManaColor::Black);
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIREBALL),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let atk = &state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.siege, 12, "powered Fireball (8) + Black Overload (4) = 12 Siege");
+    assert_eq!(atk.siege_elements.fire, 12);
+    assert_eq!(atk.normal, 0);
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 2. Duplicate-hero safety: both Red and Black Overload eligible -> consumes first (Red) only.
+    let (mut dup, mut dup_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut dup, 0, ManaColor::Red);
+    // Add a synthetic third player owner so both placements are eligible for player 1.
+    let mut p2 = dup.players[0].clone();
+    p2.id = PlayerId::from("player_2");
+    dup.players.push(p2);
+    place_overload_in_center(&mut dup, 2, ManaColor::Black);
+    switch_to_player_1(&mut dup);
+    dup.time_of_day = TimeOfDay::Night;
+    dup.source.dice.clear();
+    dup.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    push_mana_token(&mut dup, 1, ManaColor::Red);
+    push_mana_token(&mut dup, 1, ManaColor::Black);
+    enter_prowlers_combat(&mut dup, 1);
+
+    let epoch = dup.action_epoch;
+    apply_legal_action(
+        &mut dup,
+        &mut dup_undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIREBALL),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(dup.players[1].combat_accumulator.attack.siege, 12);
+    assert_eq!(dup.interactive_skill_center.len(), 1);
+    assert_eq!(
+        dup.interactive_skill_center[0].payload,
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Black
+        }
+    );
+
+    // 3. Gold + Black strong Fireball with only Red Overload does NOT trigger (Gold never matches).
+    let (mut gold_state, mut gold_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut gold_state, 0, ManaColor::Red);
+    switch_to_player_1(&mut gold_state);
+    gold_state.time_of_day = TimeOfDay::Night;
+    gold_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: "allow_gold".into(),
+        source: mk_types::modifier::ModifierSource::Site {
+            site_type: "test".into(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::RuleOverride {
+            rule: mk_types::modifier::RuleOverride::AllowGoldAtNight,
+        },
+        created_at_round: 1,
+        created_by_player_id: gold_state.players[1].id.clone(),
+    });
+    gold_state.source.dice.clear();
+    gold_state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    push_mana_token(&mut gold_state, 1, ManaColor::Gold);
+    push_mana_token(&mut gold_state, 1, ManaColor::Black);
+    enter_prowlers_combat(&mut gold_state, 1);
+
+    let epoch = gold_state.action_epoch;
+    apply_legal_action(
+        &mut gold_state,
+        &mut gold_undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIREBALL),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(gold_state.players[1].combat_accumulator.attack.siege, 8);
+    assert_eq!(gold_state.interactive_skill_center.len(), 1);
+}
+
+#[test]
+fn mana_overload_choice_applies_only_to_chosen_branch_and_skips_heal() {
+    // 1. Flame Wall (Fire Attack 5 vs Fire Block 7): choosing Fire Block gives 11 Fire Block,
+    //    and Overload stays in center until the choice resolves.
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Red);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_FLAME_WALL)];
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FLAME_WALL),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.players[1].pending.has_active(),
+        "Flame Wall should pause on Choice"
+    );
+    assert_eq!(
+        state.interactive_skill_center.len(),
+        1,
+        "Overload must not be consumed before Choice resolves"
+    );
+    assert_eq!(state.players[1].combat_accumulator.attack.normal, 0);
+    assert_eq!(state.players[1].combat_accumulator.block, 0);
+
+    // Choose Fire Block 7 (index 1)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[1].combat_accumulator.block, 11);
+    assert_eq!(state.players[1].combat_accumulator.block_elements.fire, 11);
+    assert_eq!(state.players[1].combat_accumulator.attack.normal, 0);
+    assert!(state.interactive_skill_center.is_empty());
+
+    // Undo restores Flame Wall choice and Overload placement.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[1].combat_accumulator.block, 0);
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert!(state.players[1].pending.mana_overload.is_some());
+
+    // 2. One With The Land powered (Move 4 | Heal 2 | TerrainBasedBlock): choosing Heal
+    //    must NOT consume Green Overload.
+    let (mut heal_state, mut heal_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut heal_state, 0, ManaColor::Green);
+    switch_to_player_1(&mut heal_state);
+    heal_state.source.dice.clear();
+    heal_state.players[1].hand = vec![
+        CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+        CardId::from(CARD_WOUND),
+    ];
+    push_mana_token(&mut heal_state, 1, ManaColor::Green);
+
+    let epoch = heal_state.action_epoch;
+    apply_legal_action(
+        &mut heal_state,
+        &mut heal_undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Outside combat with a wound in hand, TerrainBasedBlock is filtered out -> [Move 4, Heal 2].
+    let epoch = heal_state.action_epoch;
+    apply_legal_action(
+        &mut heal_state,
+        &mut heal_undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(heal_state.players[1].healing_points, 1, "1 wound healed + 1 overflow healing point");
+    assert!(!heal_state.players[1].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert_eq!(heal_state.players[1].move_points, 0);
+    assert_eq!(
+        heal_state.interactive_skill_center.len(),
+        1,
+        "choosing Heal on a Choice card must not consume Mana Overload"
+    );
+}
+
+#[test]
+fn mana_overload_pure_magic_applies_to_chosen_type_and_ignores_secondary_mana() {
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Blue);
+    let mut p2 = state.players[0].clone();
+    p2.id = PlayerId::from("player_2");
+    state.players.push(p2);
+    place_overload_in_center(&mut state, 2, ManaColor::Red);
+
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_PURE_MAGIC)];
+    // One Blue token pays Pure Magic powered; second Blue + Red pay the secondary choice.
+    push_mana_token(&mut state, 1, ManaColor::Blue);
+    push_mana_token(&mut state, 1, ManaColor::Blue);
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_PURE_MAGIC),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Branch A: pick Blue (Block 7) -> 11 Physical Block, 0 Attack, Blue Overload consumed.
+    let mut block_state = state.clone();
+    let mut block_undo = undo.clone();
+    let block_idx = match &block_state.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(c)) => c
+            .options
+            .iter()
+            .position(|o| matches!(o, mk_types::effect::CardEffect::GainBlock { .. }))
+            .expect("Blue Block option"),
+        other => panic!("expected PureMagicConsume choice, got {other:?}"),
+    };
+    let epoch = block_state.action_epoch;
+    apply_legal_action(
+        &mut block_state,
+        &mut block_undo,
+        1,
+        &LegalAction::ResolveChoice {
+            choice_index: block_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(block_state.players[1].combat_accumulator.block, 11);
+    assert_eq!(block_state.players[1].combat_accumulator.block_elements.physical, 11);
+    assert_eq!(block_state.players[1].combat_accumulator.attack.normal, 0);
+    assert_eq!(block_state.interactive_skill_center.len(), 1);
+    assert_eq!(
+        block_state.interactive_skill_center[0].payload,
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red
+        },
+        "Red Overload must remain untouched"
+    );
+
+    // Branch B: pick Red (Attack 7) -> 11 Melee Physical, outer Blue Overload consumed,
+    // secondary Red mana must NOT consume Red Overload.
+    let red_idx = match &state.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(c)) => c
+            .options
+            .iter()
+            .position(|o| matches!(o, mk_types::effect::CardEffect::GainAttack { .. }))
+            .expect("Red Attack option"),
+        other => panic!("expected PureMagicConsume choice, got {other:?}"),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice {
+            choice_index: red_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[1].combat_accumulator.attack.normal, 11);
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert_eq!(
+        state.interactive_skill_center[0].payload,
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red
+        },
+        "secondary Red mana spend inside Pure Magic must not trigger Red Overload"
+    );
+}
+
+#[test]
+fn mana_overload_covers_all_special_effect_variants() {
+    // 1. ManaBolt basic (Blue) + secondary White (Ranged Ice 6) with White Overload also present.
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Blue);
+    let mut p2 = state.players[0].clone();
+    p2.id = PlayerId::from("player_2");
+    state.players.push(p2);
+    place_overload_in_center(&mut state, 2, ManaColor::White);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_MANA_BOLT)];
+    push_mana_token(&mut state, 1, ManaColor::Blue);
+    push_mana_token(&mut state, 1, ManaColor::White);
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_BOLT),
+        },
+        epoch,
+    )
+    .unwrap();
+    let atk = &state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.ranged, 10, "ManaBolt White (6) + Blue Overload (4) = 10 Ranged Ice");
+    assert_eq!(atk.ranged_elements.ice, 10);
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert_eq!(
+        state.interactive_skill_center[0].payload,
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::White
+        },
+        "secondary White mana inside Mana Bolt must not trigger White Overload"
+    );
+
+    // 2. DiscardForBonus (Stout Resolve powered, Green).
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Green);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_STOUT_RESOLVE)];
+    push_mana_token(&mut state, 1, ManaColor::Green);
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_STOUT_RESOLVE),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    let block_choice_idx = match &state.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::DiscardForBonus(dfb)) => dfb
+            .choice_options
+            .iter()
+            .position(|o| matches!(o, mk_types::effect::CardEffect::GainBlock { .. }))
+            .expect("Block option in Stout Resolve"),
+        other => panic!("expected DiscardForBonus, got {other:?}"),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveDiscardForBonus {
+            choice_index: block_choice_idx,
+            discard_count: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[1].combat_accumulator.block, 7, "Stout Resolve (3) + Overload (4) = 7");
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 3. DiscardForAttack (Ritual Attack powered, Red; discards White card -> Ranged Fire 4).
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Red);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_RITUAL_ATTACK), CardId::from(CARD_SONG_OF_WIND)];
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RITUAL_ATTACK),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    let atk = &state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.ranged, 8, "Ritual Attack powered White (4) + Overload (4) = 8 Ranged Fire");
+    assert_eq!(atk.ranged_elements.fire, 8);
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 4. Sacrifice (Offering powered, Red + Black with Black Overload, Green+Red crystal pair -> Siege Fire 4).
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Black);
+    switch_to_player_1(&mut state);
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_OFFERING)];
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    push_mana_token(&mut state, 1, ManaColor::Black);
+    state.players[1].crystals.green = 1;
+    state.players[1].crystals.red = 1;
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_OFFERING),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    let atk = &state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.siege, 8, "Offering Green+Red (4) + Black Overload (4) = 8 Siege Fire");
+    assert_eq!(atk.siege_elements.fire, 8);
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 5. SongOfWindPowered (White, with Blue mana pausing on SongOfWindLake).
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::White);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_SONG_OF_WIND)];
+    push_mana_token(&mut state, 1, ManaColor::White);
+    push_mana_token(&mut state, 1, ManaColor::Blue);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SONG_OF_WIND),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert_eq!(state.players[1].move_points, 2);
+    // Decline lake payment (choice 0)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[1].move_points, 6, "Song of Wind powered (2) + Overload (4) = 6");
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 6. PeacefulMomentAction (White, level-4 spent unit needs 8 influence -> 6 + 4 = 10 opens window).
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::White);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_PEACEFUL_MOMENT)];
+    push_mana_token(&mut state, 1, ManaColor::White);
+    let mut unit = make_unit("u_altem", UNIT_ALTEM_GUARDIANS, 4, false);
+    unit.state = UnitState::Spent;
+    state.players[1].units.push(unit);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_PEACEFUL_MOMENT),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[1].influence_points, 10);
+    assert!(
+        state.players[1]
+            .flags
+            .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING),
+        "Peaceful Moment window must open when Overload pushes influence from 6 to 10 for level-4 unit"
+    );
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 7. ChooseBonusWithRisk (Stop branch grants GainAttack -> +4 Ranged Fire).
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Red);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    enter_prowlers_combat(&mut state, 1);
+    let payment = mk_types::pending::CardManaPayment::Single(mk_types::pending::CardManaSource::Spend(
+        mk_types::legal_action::ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Red,
+            die_id: None,
+        },
+    ));
+    crate::card_play::resolve_paid_card_with_continuation(
+        &mut state,
+        1,
+        crate::card_play::PaidCardCast {
+            card_id: CardId::from(CARD_FIREBALL),
+            mode: mk_types::pending::EffectMode::Basic,
+            effect: mk_types::effect::CardEffect::ChooseBonusWithRisk {
+                bonus_per_roll: 2,
+                combat_type: CombatType::Ranged,
+                element: Element::Fire,
+                accumulated: 4,
+                rolled: false,
+            },
+            payment: Some(&payment),
+        },
+        Vec::new(),
+        Some(&mut undo),
+    );
+    // Option 1 = Stop (take accumulated 4 Ranged Fire)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    let atk = &state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.ranged, 8);
+    assert_eq!(atk.ranged_elements.fire, 8);
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 8. TerrainBasedBlock (One With The Land powered, Green, Day = Fire Block on Plains cost 2).
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Green);
+    switch_to_player_1(&mut state);
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)];
+    push_mana_token(&mut state, 1, ManaColor::Green);
+    let pos = state.players[1].position.unwrap();
+    state.map.hexes.get_mut(&pos.key()).unwrap().terrain = Terrain::Plains;
+    enter_prowlers_combat(&mut state, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    // In combat without wounds, Move and Heal are filtered out -> TerrainBasedBlock auto-resolves.
+    assert!(state.players[1].pending.active.is_none());
+    assert_eq!(state.players[1].combat_accumulator.block, 6, "Plains cost (2) + Overload (4) = 6 Fire Block");
+    assert_eq!(state.players[1].combat_accumulator.block_elements.fire, 6);
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 9. GainAttackBowResolved (BowAttackTransformation active during RangedSiege).
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Red);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    enter_prowlers_combat(&mut state, 1);
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: "bow_transform".into(),
+        source: mk_types::modifier::ModifierSource::Site {
+            site_type: "test".into(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: state.players[1].id.clone(),
+    });
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIREBALL),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Choose Siege (index 1: 5 Siege Fire)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    let atk = &state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.siege, 9, "bow-resolved Siege Fire (5) + Overload (4) = 9");
+    assert_eq!(atk.siege_elements.fire, 9);
+    assert_eq!(atk.ranged, 0);
+    assert!(state.interactive_skill_center.is_empty());
+}
+
+#[test]
+fn mana_overload_respects_attack_modifiers_and_compound_target_choice() {
+    // 1. TransformAttacksColdFire + AddSiegeToAttacks both apply to the +4 bonus.
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut state, 0, ManaColor::Red);
+    switch_to_player_1(&mut state);
+    state.source.dice.clear();
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    push_mana_token(&mut state, 1, ManaColor::Red);
+    enter_prowlers_combat(&mut state, 1);
+    for (id, effect) in [
+        ("coldfire", mk_types::modifier::ModifierEffect::TransformAttacksColdFire),
+        ("add_siege", mk_types::modifier::ModifierEffect::AddSiegeToAttacks),
+    ] {
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: id.into(),
+            source: mk_types::modifier::ModifierSource::Site {
+                site_type: "test".into(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect,
+            created_at_round: 1,
+            created_by_player_id: state.players[1].id.clone(),
+        });
+    }
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIREBALL),
+        },
+        epoch,
+    )
+    .unwrap();
+    let atk = &state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.ranged, 9);
+    assert_eq!(atk.ranged_elements.cold_fire, 9);
+    assert_eq!(atk.ranged_elements.fire, 0);
+    assert_eq!(atk.siege, 9);
+    assert_eq!(atk.siege_elements.cold_fire, 9);
+    assert!(state.interactive_skill_center.is_empty());
+
+    // 2. Dodge and Weave powered OUTSIDE combat: Block is skipped, auto-applies +4 Move (8 total).
+    let (mut outside, mut outside_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut outside, 0, ManaColor::White);
+    switch_to_player_1(&mut outside);
+    outside.source.dice.clear();
+    outside.players[1].hand = vec![CardId::from(CARD_DODGE_AND_WEAVE)];
+    push_mana_token(&mut outside, 1, ManaColor::White);
+
+    let epoch = outside.action_epoch;
+    apply_legal_action(
+        &mut outside,
+        &mut outside_undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_DODGE_AND_WEAVE),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(outside.players[1].pending.active.is_none());
+    assert_eq!(outside.players[1].move_points, 8);
+    assert_eq!(outside.players[1].combat_accumulator.block, 0);
+    assert!(outside.interactive_skill_center.is_empty());
+
+    // 3. Dodge and Weave powered INSIDE combat: presents ManaOverloadBonusSelect (Move vs Block).
+    let (mut inside, mut inside_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut inside, 0, ManaColor::White);
+    switch_to_player_1(&mut inside);
+    inside.source.dice.clear();
+    inside.players[1].hand = vec![CardId::from(CARD_DODGE_AND_WEAVE)];
+    push_mana_token(&mut inside, 1, ManaColor::White);
+    enter_prowlers_combat(&mut inside, 1);
+
+    let epoch = inside.action_epoch;
+    apply_legal_action(
+        &mut inside,
+        &mut inside_undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_DODGE_AND_WEAVE),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(inside.players[1].move_points, 4);
+    assert_eq!(inside.players[1].combat_accumulator.block, 4);
+    assert_eq!(inside.interactive_skill_center.len(), 1);
+    match &inside.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(c)) => {
+            assert!(matches!(
+                c.resolution,
+                mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect {
+                    marked_color: ManaColor::White,
+                    ..
+                }
+            ));
+            assert_eq!(c.options.len(), 2);
+        }
+        other => panic!("expected ManaOverloadBonusSelect, got {other:?}"),
+    }
+    let client = crate::client_state::to_client_state(&inside, &inside.players[1].id);
+    assert_eq!(client.players[1].pending.as_ref().unwrap().options.len(), 2);
+
+    // Pick Block (index 1) -> 4 Move, 8 Physical Block, Overload consumed.
+    let epoch = inside.action_epoch;
+    apply_legal_action(
+        &mut inside,
+        &mut inside_undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(inside.players[1].move_points, 4);
+    assert_eq!(inside.players[1].combat_accumulator.block, 8);
+    assert_eq!(inside.players[1].combat_accumulator.block_elements.physical, 8);
+    assert!(inside.interactive_skill_center.is_empty());
+
+    // Serde round-trip check when ManaOverloadBonusSelect was active.
+    let epoch = inside.action_epoch;
+    apply_legal_action(&mut inside, &mut inside_undo, 1, &LegalAction::Undo, epoch).unwrap();
+    let json = serde_json::to_string(&inside).unwrap();
+    let restored: GameState = serde_json::from_str(&json).unwrap();
+    assert!(matches!(
+        &restored.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::Choice(c))
+            if matches!(c.resolution, mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. })
+    ));
+}
+
+#[test]
+fn mana_overload_solo_next_turn_undo_and_outer_continuation_isolation() {
+    // 1. Solo next-turn window triggers on basic Fireball and Undo restores center placement.
+    let (mut solo, mut solo_undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    solo.source.dice.clear();
+    solo.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_FIREBALL)];
+    solo.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    activate_skill(&mut solo, &mut solo_undo, SKILL_TOVAK_MANA_OVERLOAD);
+    // Choose Red (index 0) — also grants Red token.
+    let epoch = solo.action_epoch;
+    apply_legal_action(
+        &mut solo,
+        &mut solo_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let epoch = solo.action_epoch;
+    apply_legal_action(
+        &mut solo,
+        &mut solo_undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = solo.action_epoch;
+    apply_legal_action(&mut solo, &mut solo_undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(solo.turn_number, 1);
+    push_mana_token(&mut solo, 0, ManaColor::Red);
+    let fb_idx = solo.players[0]
+        .hand
+        .iter()
+        .position(|c| c.as_str() == CARD_FIREBALL)
+        .expect("Fireball in hand");
+    enter_prowlers_combat(&mut solo, 0);
+
+    let epoch = solo.action_epoch;
+    apply_legal_action(
+        &mut solo,
+        &mut solo_undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: fb_idx,
+            card_id: CardId::from(CARD_FIREBALL),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(solo.players[0].combat_accumulator.attack.ranged, 9);
+    assert_eq!(solo.players[0].combat_accumulator.attack.ranged_elements.fire, 9);
+    assert!(solo.interactive_skill_center.is_empty());
+
+    let epoch = solo.action_epoch;
+    apply_legal_action(&mut solo, &mut solo_undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(solo.players[0].combat_accumulator.attack.ranged, 0);
+    assert_eq!(solo.interactive_skill_center.len(), 1);
+    assert_eq!(
+        solo.interactive_skill_center[0].payload,
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red
+        }
+    );
+
+    // 2. Outer continuation behind Tranquility powered (Green, Heal) must NOT consume Green Overload.
+    let (mut cont_state, mut cont_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut cont_state, 0, ManaColor::Green);
+    switch_to_player_1(&mut cont_state);
+    cont_state.source.dice.clear();
+    cont_state.players[1].hand = vec![CardId::from(CARD_WOUND)];
+    cont_state.players[1].deck = vec![CardId::from(CARD_MARCH); 2];
+    push_mana_token(&mut cont_state, 1, ManaColor::Green);
+    let payment = mk_types::pending::CardManaPayment::Single(mk_types::pending::CardManaSource::Spend(
+        mk_types::legal_action::ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Green,
+            die_id: None,
+        },
+    ));
+    let tranq = mk_data::cards::get_card(CARD_TRANQUILITY).unwrap();
+    crate::card_play::resolve_paid_card_with_continuation(
+        &mut cont_state,
+        1,
+        crate::card_play::PaidCardCast {
+            card_id: CardId::from(CARD_TRANQUILITY),
+            mode: mk_types::pending::EffectMode::Powered,
+            effect: tranq.powered_effect.clone(),
+            payment: Some(&payment),
+        },
+        vec![mk_types::pending::ContinuationEntry {
+            effect: mk_types::effect::CardEffect::GainMove { amount: 2 },
+            source_card_id: Some(CardId::from(CARD_MARCH)),
+        }],
+        Some(&mut cont_undo),
+    );
+    assert!(cont_state.players[1].pending.has_active(), "Tranquility pauses on Heal vs Draw choice");
+    let epoch = cont_state.action_epoch;
+    apply_legal_action(
+        &mut cont_state,
+        &mut cont_undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(cont_state.players[1].healing_points, 1, "1 wound healed + 1 overflow healing point");
+    assert_eq!(cont_state.players[1].move_points, 2, "outer continuation must still run without +4");
+    assert_eq!(cont_state.interactive_skill_center.len(), 1);
+    assert!(cont_state.players[1].pending.mana_overload.is_none());
+
+    // 3. Outer continuation behind Fireball basic (Red) must NOT enter ManaOverloadBonusSelect.
+    let (mut fb_cont, mut fb_cont_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut fb_cont, 0, ManaColor::Red);
+    switch_to_player_1(&mut fb_cont);
+    fb_cont.source.dice.clear();
+    push_mana_token(&mut fb_cont, 1, ManaColor::Red);
+    enter_prowlers_combat(&mut fb_cont, 1);
+    let red_payment = mk_types::pending::CardManaPayment::Single(
+        mk_types::pending::CardManaSource::Spend(mk_types::legal_action::ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Red,
+            die_id: None,
+        }),
+    );
+    let fireball = mk_data::cards::get_card(CARD_FIREBALL).unwrap();
+    crate::card_play::resolve_paid_card_with_continuation(
+        &mut fb_cont,
+        1,
+        crate::card_play::PaidCardCast {
+            card_id: CardId::from(CARD_FIREBALL),
+            mode: mk_types::pending::EffectMode::Basic,
+            effect: fireball.basic_effect.clone(),
+            payment: Some(&red_payment),
+        },
+        vec![mk_types::pending::ContinuationEntry {
+            effect: mk_types::effect::CardEffect::GainMove { amount: 2 },
+            source_card_id: Some(CardId::from(CARD_MARCH)),
+        }],
+        Some(&mut fb_cont_undo),
+    );
+    assert!(fb_cont.players[1].pending.active.is_none());
+    assert_eq!(fb_cont.players[1].combat_accumulator.attack.ranged, 9);
+    assert_eq!(fb_cont.players[1].combat_accumulator.attack.ranged_elements.fire, 9);
+    assert_eq!(fb_cont.players[1].move_points, 2, "outer GainMove must not receive Overload bonus");
+    assert!(fb_cont.interactive_skill_center.is_empty());
+    assert!(fb_cont.players[1].pending.mana_overload.is_none());
 }
 
 #[test]
