@@ -251,12 +251,6 @@ pub(crate) fn can_borrow_skill(
 ) -> bool {
     use mk_data::skills::{get_skill, SkillUsageType};
 
-    // Shapeshift currently only writes ModifierEffect::ShapeshiftActive, which card
-    // enumeration and execution do not consume yet; exclude it from Circlet until wired up.
-    if skill_id.as_str() == SKILL_BRAEVALAR_SHAPESHIFT {
-        return false;
-    }
-
     let Some(def) = get_skill(skill_id.as_str()) else {
         return false;
     };

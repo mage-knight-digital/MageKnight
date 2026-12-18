@@ -98,14 +98,24 @@ impl NormalPlayabilityContext {
         }
     }
 
-    fn is_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+    fn is_effect_dominated(
+        &self,
+        effect: &CardEffect,
+        categories: &[CardCategory],
+        transformed: bool,
+    ) -> bool {
+        let combat_only = if transformed {
+            is_effect_combat_only(effect)
+        } else {
+            is_combat_only(categories)
+        };
         (!self.is_interacting && is_influence_only(effect))
             || ((self.is_interacting
                 || self.is_resting
                 || self.has_rested
                 || self.has_taken_action)
                 && is_move_only(effect))
-            || is_combat_only(categories)
+            || combat_only
     }
 
     /// Normal sideways rules:
@@ -222,9 +232,14 @@ impl CardEnumerationMode {
         }
     }
 
-    fn is_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+    fn is_effect_dominated(
+        &self,
+        effect: &CardEffect,
+        categories: &[CardCategory],
+        transformed: bool,
+    ) -> bool {
         match self {
-            Self::Normal(ctx) => ctx.is_effect_dominated(effect, categories),
+            Self::Normal(ctx) => ctx.is_effect_dominated(effect, categories, transformed),
             Self::Combat(ctx) => ctx.is_card_effect_dominated(effect),
         }
     }
@@ -266,6 +281,26 @@ struct HandCardEntry<'a> {
     card_def: &'a CardDefinition,
 }
 
+fn shapeshift_effect<'a>(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &str,
+    effect: &'a CardEffect,
+) -> (std::borrow::Cow<'a, CardEffect>, bool) {
+    match crate::skills::skills_complex::active_shapeshift_target(state, player_idx, card_id) {
+        Some(target_type) => {
+            let (transformed, changed) =
+                crate::skills::skills_complex::transform_effect_for_shapeshift(effect, target_type);
+            if changed {
+                (std::borrow::Cow::Owned(transformed), true)
+            } else {
+                (std::borrow::Cow::Borrowed(effect), false)
+            }
+        }
+        None => (std::borrow::Cow::Borrowed(effect), false),
+    }
+}
+
 fn enumerate_hand_cards(
     state: &GameState,
     player_idx: usize,
@@ -295,24 +330,28 @@ fn enumerate_hand_cards(
                 card_def: &card_def,
             };
 
+            let (basic_effect, basic_transformed) =
+                shapeshift_effect(state, player_idx, card_id.as_str(), &card_def.basic_effect);
+
             // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
-            if !mode.is_effect_dominated(&card_def.basic_effect, card_def.basic_categories)
-                && can_pay_from_hand(
-                    state,
-                    player_idx,
-                    &card_def,
-                    EffectMode::Basic,
-                    None,
-                    Some(hand_index),
-                )
-                && is_effect_playable_with_ctx(
-                    state,
-                    player_idx,
-                    hand_index,
-                    &card_def.basic_effect,
-                    mode.combat_ctx(),
-                )
-            {
+            if !mode.is_effect_dominated(
+                &basic_effect,
+                card_def.basic_categories,
+                basic_transformed,
+            ) && can_pay_from_hand(
+                state,
+                player_idx,
+                &card_def,
+                EffectMode::Basic,
+                None,
+                Some(hand_index),
+            ) && is_effect_playable_with_ctx(
+                state,
+                player_idx,
+                hand_index,
+                &basic_effect,
+                mode.combat_ctx(),
+            ) {
                 basic_actions.push(LegalAction::PlayCardBasic {
                     hand_index,
                     card_id: card_id.clone(),
@@ -355,16 +394,23 @@ fn enumerate_powered_card(
     // during a time-bent turn or when extra turns are forbidden (flipped token / Step 8 invitee).
     let time_bending_blocked = entry.card_id.as_str() == CARD_SPACE_BENDING
         && crate::cooperative_assault::is_time_bending_blocked(state, player_idx);
+    let (powered_effect, powered_transformed) = shapeshift_effect(
+        state,
+        player_idx,
+        entry.card_id.as_str(),
+        &entry.card_def.powered_effect,
+    );
     if time_bending_blocked
         || mode.is_effect_dominated(
-            &entry.card_def.powered_effect,
+            &powered_effect,
             entry.card_def.powered_categories,
+            powered_transformed,
         )
         || !is_effect_playable_with_ctx(
             state,
             player_idx,
             entry.hand_index,
-            &entry.card_def.powered_effect,
+            &powered_effect,
             mode.combat_ctx(),
         )
     {
@@ -738,6 +784,22 @@ impl EffectLeafClass {
         )
     }
 
+    fn is_combat_leaf(self) -> bool {
+        matches!(
+            self,
+            Self::Attack(_)
+                | Self::RangedOrMeleeSpellAttack
+                | Self::Block
+                | Self::SkipEnemyAttack
+                | Self::SelectCombatEnemy { .. }
+                | Self::StripFortificationOrResistance
+        )
+    }
+
+    fn allows_combat_only(self) -> bool {
+        self.is_combat_leaf() || matches!(self, Self::Disease | Self::Neutral)
+    }
+
     /// Whether a single leaf provides tactical value in the given combat phase and state.
     fn is_useful_in_combat_phase(self, ctx: &CombatPlayabilityContext) -> bool {
         match ctx.phase {
@@ -1061,6 +1123,15 @@ pub(super) fn is_move_only(effect: &CardEffect) -> bool {
         effect,
         EffectLeafClass::is_move_leaf,
         EffectLeafClass::allows_move_only,
+    )
+    .is_pure()
+}
+
+fn is_effect_combat_only(effect: &CardEffect) -> bool {
+    analyze_pure_utility(
+        effect,
+        EffectLeafClass::is_combat_leaf,
+        EffectLeafClass::allows_combat_only,
     )
     .is_pure()
 }

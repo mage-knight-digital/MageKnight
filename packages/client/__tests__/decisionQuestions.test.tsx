@@ -493,7 +493,9 @@ describe("generated skill descriptions", () => {
     expect(getSkillDescription("norowas_bonds_of_loyalty")).toMatch(/^Always: /);
     expect(getSkillDescription("norowas_bonds_of_loyalty")).toContain("cannot be disbanded");
     expect(getSkillDescription("krang_regenerate")).toContain("Red/Gold");
-    expect(getSkillDescription("braevalar_shapeshift")).toContain("not yet implemented");
+    expect(getSkillDescription("braevalar_shapeshift")).toBe(
+      "Once a turn: Transform a Basic Action card's fixed Move, Attack, or Block into another of those types (elements preserved; Ranged/Siege excluded)",
+    );
     expect(getSkillDescription("somebody_elses_trick")).toBeUndefined();
     expect(getSkillDescription("toString")).toBeUndefined();
   });

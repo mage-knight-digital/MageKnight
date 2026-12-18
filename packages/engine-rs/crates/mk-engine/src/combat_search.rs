@@ -1861,6 +1861,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
     let mut dueling_count = 0usize;
     let mut attack_conversion_count = 0usize;
     let mut hero_damage_reduction_count = 0usize;
+    let mut shapeshift_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
     for modifier in modifiers {
@@ -1884,6 +1885,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
             ModifierEffect::DuelingTarget { .. } => dueling_count += 1,
             ModifierEffect::ConvertAttackElement { .. } => attack_conversion_count += 1,
             ModifierEffect::HeroDamageReduction { .. } => hero_damage_reduction_count += 1,
+            ModifierEffect::ShapeshiftActive { .. } => shapeshift_count += 1,
             _ => {}
         }
 
@@ -1910,6 +1912,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
         && dueling_count <= 1
         && attack_conversion_count <= 1
         && hero_damage_reduction_count <= 1
+        && shapeshift_count <= 1
     {
         encoded.sort_unstable();
     }
@@ -3133,6 +3136,7 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
                 | ModifierEffect::TransformAttacksColdFire
                 | ModifierEffect::ConvertAttackElement { .. }
                 | ModifierEffect::SidewaysValue { .. }
+                | ModifierEffect::ShapeshiftActive { .. }
                 | ModifierEffect::RuleOverride { .. }
         )
     }) {
@@ -3681,7 +3685,7 @@ mod tests {
     use mk_data::enemy_piles::format_enemy_token_id;
     use mk_data::skills::{
         SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
-        SKILL_KRANG_BATTLE_HARDENED,
+        SKILL_BRAEVALAR_SHAPESHIFT, SKILL_KRANG_BATTLE_HARDENED,
     };
     use mk_data::units::{UNIT_PEASANTS, UNIT_RED_CAPE_MONKS};
     use crate::setup::create_solo_game;
@@ -5368,6 +5372,71 @@ mod tests {
             upper_bound(&elusive_state, &pre_elusive, griffon_fame, &weights)
                 >= griffon_fame as f64 * weights.fame,
             "upper_bound must consider reachable Attack-phase armor for Elusive enemies"
+        );
+    }
+
+    #[test]
+    fn shapeshift_combat_search_soundness_and_fifo_order() {
+        let make_mod = |id: &str, player_id: &mk_types::ids::PlayerId, target_type: mk_types::modifier::ShapeshiftTarget| {
+            let (combat_type, element) = match target_type {
+                mk_types::modifier::ShapeshiftTarget::Move => (None, None),
+                mk_types::modifier::ShapeshiftTarget::Attack => (Some(CombatType::Melee), Some(Element::Physical)),
+                mk_types::modifier::ShapeshiftTarget::Block => (None, Some(Element::Physical)),
+            };
+            mk_types::modifier::ActiveModifier {
+                id: mk_types::ids::ModifierId::from(id),
+                source: mk_types::modifier::ModifierSource::Skill {
+                    skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT),
+                    player_id: player_id.clone(),
+                },
+                duration: mk_types::modifier::ModifierDuration::Turn,
+                scope: mk_types::modifier::ModifierScope::SelfScope,
+                effect: mk_types::modifier::ModifierEffect::ShapeshiftActive {
+                    target_card_id: CardId::from(CARD_MARCH),
+                    target_type,
+                    choice_index: None,
+                    combat_type,
+                    element,
+                },
+                created_at_round: 1,
+                created_by_player_id: player_id.clone(),
+            }
+        };
+
+        // ShapeshiftActive can convert non-attack cards into Attack, so upper_bound stays
+        // conservative and search finds lethal via March powered -> Attack 4 vs Diggers (armor 3).
+        let mut ss_state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_MARCH]);
+        ss_state.source.dice.clear();
+        ss_state.players[0].crystals.green = 1;
+        ss_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let ss_pid = ss_state.players[0].id.clone();
+        ss_state.active_modifiers.push(make_mod(
+            TEST_MOD_ONE,
+            &ss_pid,
+            mk_types::modifier::ShapeshiftTarget::Attack,
+        ));
+        assert!(state_has_special_defeat_or_armor_reduction(&ss_state));
+        let diggers_fame = mk_data::enemies::get_enemy(ENEMY_DIGGERS).unwrap().fame;
+        let result = search_combat(&ss_state, &CombatSearchConfig::default());
+        assert_eq!(
+            result.fame_gained, diggers_fame,
+            "expected combat_search to defeat Diggers via Shapeshift March -> Attack"
+        );
+
+        // Multiple ShapeshiftActive modifiers are order-sensitive for FIFO consumption.
+        let mut ss_order_a = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_MARCH]);
+        let mut ss_order_b = ss_order_a.clone();
+        let pid = ss_order_a.players[0].id.clone();
+        let mod_attack = make_mod(TEST_MOD_ONE, &pid, mk_types::modifier::ShapeshiftTarget::Attack);
+        let mod_block = make_mod(TEST_MOD_TWO, &pid, mk_types::modifier::ShapeshiftTarget::Block);
+        ss_order_a.active_modifiers.push(mod_attack.clone());
+        ss_order_a.active_modifiers.push(mod_block.clone());
+        ss_order_b.active_modifiers.push(mod_block);
+        ss_order_b.active_modifiers.push(mod_attack);
+        assert_ne!(
+            combat_transposition_key(&ss_order_a),
+            combat_transposition_key(&ss_order_b),
+            "multiple ShapeshiftActive modifiers depend on FIFO order"
         );
     }
 

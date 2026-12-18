@@ -1257,7 +1257,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_BRAEVALAR_SHAPESHIFT => Some(SkillDefinition {
             id: SKILL_BRAEVALAR_SHAPESHIFT,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::CombatOnly,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
@@ -1373,7 +1373,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
             Some("Ranged ColdFire Attack 1 against up to 3 different enemies")
         }
         SKILL_BRAEVALAR_SHAPESHIFT => {
-            Some("Select a Basic Action card's target type (transformation not yet implemented)")
+            Some("Transform a Basic Action card's fixed Move, Attack, or Block into another of those types (elements preserved; Ranged/Siege excluded)")
         }
         SKILL_BRAEVALAR_SECRET_WAYS => {
             Some("Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)")
@@ -1874,7 +1874,7 @@ mod tests {
             (SKILL_BRAEVALAR_LIGHTNING_STORM, "(Blue Mana 1 OR Green Mana 1), (Blue Mana 1 OR Red Mana 1)"),
             (SKILL_BRAEVALAR_BEGUILE, "Influence 4 (Magical Glade) or Influence 2 (fortified site) or Influence 3"),
             (SKILL_BRAEVALAR_FORKED_LIGHTNING, "Ranged ColdFire Attack 1 against up to 3 different enemies"),
-            (SKILL_BRAEVALAR_SHAPESHIFT, "Select a Basic Action card's target type (transformation not yet implemented)"),
+            (SKILL_BRAEVALAR_SHAPESHIFT, "Transform a Basic Action card's fixed Move, Attack, or Block into another of those types (elements preserved; Ranged/Siege excluded)"),
             (SKILL_BRAEVALAR_SECRET_WAYS, "Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)"),
             (SKILL_BRAEVALAR_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Green/Gold mana or strictly lowest Fame in multiplayer)"),
             (SKILL_BRAEVALAR_NATURES_VENGEANCE, "Enemy Attack -1 and Cumbersome; place in center"),

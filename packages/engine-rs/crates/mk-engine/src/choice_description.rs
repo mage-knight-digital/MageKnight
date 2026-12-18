@@ -1252,20 +1252,13 @@ pub fn describe_choice_resolution_semantics(
             }
         }),
         ChoiceResolution::ShapeshiftTypeSelect {
-            original_type,
+            card_id,
             amount,
             element,
             ..
         } => {
-            let all = [
-                ShapeshiftTarget::Move,
-                ShapeshiftTarget::Attack,
-                ShapeshiftTarget::Block,
-            ];
-            let target = all
-                .into_iter()
-                .filter(|&t| t != *original_type)
-                .nth(choice_index)?;
+            let target = *crate::skills::skills_complex::shapeshift_target_types(card_id.as_str())
+                .get(choice_index)?;
             Some(Sem::ShapeshiftType {
                 target,
                 amount: *amount,

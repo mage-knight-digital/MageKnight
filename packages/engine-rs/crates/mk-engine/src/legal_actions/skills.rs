@@ -244,14 +244,22 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_skill_skipped() {
-        let state = test_state_with_skill(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT);
-        // braevalar_shapeshift has effect: None (still a stub)
+    fn shapeshift_enumerated_outside_combat_only_with_eligible_card() {
+        let mut state = test_state_with_skill(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT);
+        state.players[0].hand = vec![mk_types::ids::CardId::from(mk_data::cards::CARD_PROMISE)];
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
             !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT)),
-            "Unimplemented skills should be skipped"
+            "Shapeshift requires an eligible Basic Action card in hand"
+        );
+
+        state.players[0].hand = vec![mk_types::ids::CardId::from(mk_data::cards::CARD_RAGE)];
+        actions.clear();
+        enumerate_skill_activations(&state, 0, &mut actions);
+        assert!(
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT)),
+            "Shapeshift should be usable outside combat when holding Rage"
         );
     }
 
