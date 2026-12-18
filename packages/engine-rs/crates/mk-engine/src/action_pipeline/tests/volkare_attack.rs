@@ -560,3 +560,78 @@ fn volkare_attack_skipped_slot_does_not_expire_new_full_turn_placements() {
         &LegalAction::ReturnInteractiveSkill { skill_id }
     ));
 }
+
+#[test]
+fn volkare_attack_stashes_and_preserves_deferred_tactic_pending_across_choices() {
+    use mk_types::pending::{ActivePending, PendingTacticDecision};
+
+    // 1. Flee restores the stashed turn-start tactic pending on exit.
+    let (mut flee_state, mut flee_undo) = attack_game();
+    flee_state.players[0].pending.active =
+        build_turn_start_tactic_pending(&flee_state, 0, TACTIC_MANA_STEAL);
+    assert!(matches!(
+        flee_state.players[0].pending.active,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+    ));
+    let flee_options = VolkareAttackOptions::standard(
+        &flee_state,
+        0,
+        VolkareFleeConsequence::None,
+    )
+    .unwrap();
+    initiate_volkare_attack(&mut flee_state, flee_options).unwrap();
+    assert!(flee_state.players[0].pending.stashed_turn_start_pending.is_some());
+    apply_enumerated(&mut flee_state, &mut flee_undo, |a| {
+        matches!(a, LegalAction::ResolveVolkareAttack { decision: Flee })
+    });
+    assert!(flee_state.players[0].pending.stashed_turn_start_pending.is_none());
+    assert!(
+        matches!(
+            flee_state.players[0].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+        ),
+        "Volkare Flee must restore stashed ManaSteal pending"
+    );
+
+    // 2. Limited combat: resolving an in-combat PendingChoice must NOT prematurely restore
+    //    ManaSteal mid-encounter; it restores only when the Volkare encounter exits.
+    use mk_data::skills::SKILL_ARYTHEA_DARK_FIRE_MAGIC;
+    let (mut state, mut undo) = attack_game();
+    let dark_fire = SkillId::from(SKILL_ARYTHEA_DARK_FIRE_MAGIC);
+    state.players[0].skills.push(dark_fire.clone());
+    state.players[0].pending.active = build_turn_start_tactic_pending(&state, 0, TACTIC_MANA_STEAL);
+
+    respond(&mut state, &mut undo, FaceVolkareLimited);
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].pending.stashed_turn_start_pending.is_some());
+
+    // Use Dark Fire Magic -> opens a PendingChoice inside Volkare combat without touching dice.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if *skill_id == dark_fire)
+    });
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(_))
+    ));
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ResolveChoice { choice_index: 0 })
+    });
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "In-combat ResolveChoice must NOT prematurely restore Volkare-stashed ManaSteal"
+    );
+    assert!(state.players[0].pending.stashed_turn_start_pending.is_some());
+
+    // Grant 1 white crystal so powered Swiftness can be paid under FaceVolkareLimited's
+    // 0 Source-die allowance without altering the Source dice for ManaSteal.
+    state.players[0].crystals.white = 1;
+    ranged_victory(&mut state, &mut undo);
+    assert!(state.players[0].pending.stashed_turn_start_pending.is_none());
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+        ),
+        "Exiting Volkare combat must restore stashed ManaSteal pending"
+    );
+}

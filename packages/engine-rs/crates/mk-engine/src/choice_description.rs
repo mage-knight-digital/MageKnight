@@ -27,6 +27,8 @@ pub enum ChoiceEnemyAction {
     Target,
     Curse,
     Possess,
+    ReduceArmor,
+    ReduceAttack,
 }
 
 /// Mode chosen for a Mysterious Box revealed artifact.
@@ -981,6 +983,20 @@ pub fn describe_choice_resolution_semantics(
                 enemy_id: lookup_visible_combat_enemy_id(id, state),
                 action: ChoiceEnemyAction::Possess,
             }),
+        ChoiceResolution::WolfsHowlArmorTarget { eligible_enemy_ids } => eligible_enemy_ids
+            .get(choice_index)
+            .map(|id| Sem::EnemyTarget {
+                instance_id: id.clone(),
+                enemy_id: lookup_visible_combat_enemy_id(id, state),
+                action: ChoiceEnemyAction::ReduceArmor,
+            }),
+        ChoiceResolution::WolfsHowlAttackTarget { eligible_enemy_ids } => eligible_enemy_ids
+            .get(choice_index)
+            .map(|id| Sem::EnemyTarget {
+                instance_id: id.clone(),
+                enemy_id: lookup_visible_combat_enemy_id(id, state),
+                action: ChoiceEnemyAction::ReduceAttack,
+            }),
         ChoiceResolution::ForkedLightningTarget {
             remaining,
             already_targeted,
@@ -1354,6 +1370,16 @@ pub(crate) fn describe_choice_resolution(
                 ChoiceEnemyAction::Target => format!("Target {}", name),
                 ChoiceEnemyAction::Curse => format!("Curse {}", name),
                 ChoiceEnemyAction::Possess => format!("Possess {}", name),
+                ChoiceEnemyAction::ReduceArmor => format!(
+                    "Armor -{}: {}",
+                    mk_data::skills::WOLFS_HOWL_ARMOR_REDUCTION,
+                    name
+                ),
+                ChoiceEnemyAction::ReduceAttack => format!(
+                    "Attack -{}: {}",
+                    mk_data::skills::WOLFS_HOWL_ATTACK_REDUCTION,
+                    name
+                ),
             })
         }
         Sem::CardTarget { card_id, kind } => match kind {

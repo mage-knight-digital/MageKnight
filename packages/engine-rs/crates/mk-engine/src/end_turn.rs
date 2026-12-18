@@ -960,15 +960,9 @@ fn complete_player_end_turn(
         // until the player's own turn actually begins (`advance_turn_with_round_end_candidates`)
         // so a temporarily depleted Source during Step 8 doesn't prematurely drop ManaSteal
         // before earlier players reroll Source dice.
-        if let Some(stashed) = state
-            .pending_cooperative_assault_end_turn
-            .as_mut()
-            .and_then(|step8| step8.stashed_turn_start_pending.take())
-        {
-            if state.players[player_idx].pending.active.is_none() {
-                state.players[player_idx].pending.active = Some(stashed);
-            }
-        }
+        state.players[player_idx]
+            .pending
+            .restore_stashed_turn_start_pending();
 
         let has_more = state
             .pending_cooperative_assault_end_turn
@@ -997,19 +991,9 @@ fn complete_player_end_turn(
 
             // Stash any deferred turn-start tactic pending (e.g., Rethink/ManaSteal/Preparation)
             // on the incoming invitee so Step 8 runs cleanly without trapping or clobbering it.
-            let stashed_pending = if state.players[next_player_idx]
+            state.players[next_player_idx]
                 .pending
-                .active
-                .as_ref()
-                .is_some_and(crate::legal_actions::is_turn_start_tactic_pending)
-            {
-                state.players[next_player_idx].pending.active.take()
-            } else {
-                None
-            };
-            if let Some(ref mut step8) = state.pending_cooperative_assault_end_turn {
-                step8.stashed_turn_start_pending = stashed_pending;
-            }
+                .stash_turn_start_pending();
 
             state.players[next_player_idx].flags.insert(
                 PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN,
@@ -1205,10 +1189,9 @@ fn take_volkare_attack_outcome(state: &mut GameState) -> VolkareAttackOutcome {
         .pending_volkare_attack
         .take()
         .expect("finishing a pending Volkare attack");
-    let pending = &mut state.players[attack.target_player_idx].pending.active;
-    if pending.is_none() {
-        *pending = attack.stashed_turn_start_pending;
-    }
+    state.players[attack.target_player_idx]
+        .pending
+        .restore_stashed_turn_start_pending();
     VolkareAttackOutcome {
         target_player_idx: attack.target_player_idx,
         fled: attack.phase == VolkareAttackPhase::AwaitingResponse,
@@ -1768,6 +1751,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     {
         player.pending.active = None;
     }
+    player.pending.stashed_turn_start_pending = None;
 
     // Reset skill cooldowns
     player.skill_cooldowns.used_this_round.clear();

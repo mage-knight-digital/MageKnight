@@ -27,6 +27,7 @@ use mk_data::skills::{
     SKILL_WOLFHAWK_DEADLY_AIM, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_HAWK_EYES,
     SKILL_WOLFHAWK_KNOW_YOUR_PREY, SKILL_WOLFHAWK_MOTIVATION, SKILL_WOLFHAWK_ON_HER_OWN,
     SKILL_WOLFHAWK_REFRESHING_BATH, SKILL_WOLFHAWK_REFRESHING_BREEZE, SKILL_WOLFHAWK_TAUNT,
+    SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_data::units::UNIT_PEASANTS;
 
@@ -5919,6 +5920,7 @@ fn circlet_basic_excludes_unborrowable_skills_from_available_skills() {
         SkillId::from(SKILL_KRANG_PUPPET_MASTER),     // CombatOnly + kept enemy tokens
         SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),// Passive
         SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),// Interactive
+        SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),      // Interactive
         SkillId::from(SKILL_ARYTHEA_DARK_NEGOTIATION),              // Influence-only outside interaction
     ];
     state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];

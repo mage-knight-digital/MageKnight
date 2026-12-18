@@ -925,6 +925,7 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     for target in [
         mk_types::pending::EnemyAttackIndexTarget::Curse,
         mk_types::pending::EnemyAttackIndexTarget::NaturesVengeance { is_return: false },
+        mk_types::pending::EnemyAttackIndexTarget::WolfsHowl,
     ] {
         state.players[0].pending.active = Some(make_choice(
             vec![CardEffect::Noop, CardEffect::Noop],
@@ -945,6 +946,21 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
         assert_eq!(encoded[1].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
         assert_eq!(encoded[1].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
         assert_eq!(encoded[1].scalars[SLOT_ELEMENT_ICE], 1.0);
+    }
+
+    for resolution in [
+        ChoiceResolution::WolfsHowlArmorTarget {
+            eligible_enemy_ids: vec![ENEMY_INST_0.to_string()],
+        },
+        ChoiceResolution::WolfsHowlAttackTarget {
+            eligible_enemy_ids: vec![ENEMY_INST_0.to_string()],
+        },
+    ] {
+        state.players[0].pending.active = Some(make_choice(vec![CardEffect::Noop], resolution));
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let encoded = encode_actions(&state, 0, &legal.actions);
+        assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_ELEMENTAL_PRIESTS));
+        assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
     }
 
     // PuppetMasterSelectToken encodes enemy_id + attack + armor

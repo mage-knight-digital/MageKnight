@@ -88,10 +88,7 @@ impl NormalPlayabilityContext {
         let player = &state.players[player_idx];
         let is_resting = player.flags.contains(PlayerFlags::IS_RESTING);
         let has_rested = player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN);
-        let is_interacting = (player.flags.contains(PlayerFlags::IS_INTERACTING)
-            && !is_resting
-            && !has_rested)
-            || player.flags.contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+        let is_interacting = crate::card_play::is_player_interacting(player);
         Self {
             is_resting,
             has_rested,

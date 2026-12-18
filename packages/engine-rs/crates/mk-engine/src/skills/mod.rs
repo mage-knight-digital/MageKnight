@@ -19,7 +19,9 @@ pub(crate) fn set_skill_placeholder_choice(
     option_count: usize,
     resolution: ChoiceResolution,
 ) {
-    state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+    let pending = &mut state.players[player_idx].pending;
+    pending.stash_turn_start_pending();
+    pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: None,
         skill_id: Some(skill_id.clone()),
         unit_instance_id: None,

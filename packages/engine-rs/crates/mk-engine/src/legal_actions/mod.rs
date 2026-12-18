@@ -147,9 +147,14 @@ pub fn enumerate_legal_actions_with_undo(
         return LegalActionSet { epoch, player_idx, actions };
     }
 
-    // Out-of-turn interactive skill returns: non-active players can return skills.
+    // Out-of-turn interactive skill returns: non-active players can return skills (outside AssignDamage).
     if !is_active_player(state, player_idx) {
-        if state.round_phase == RoundPhase::PlayerTurns {
+        if state.round_phase == RoundPhase::PlayerTurns
+            && state
+                .combat
+                .as_ref()
+                .is_none_or(|c| c.phase != CombatPhase::AssignDamage)
+        {
             returnable_skills::enumerate_returnable_skills(state, player_idx, &mut actions);
             if !actions.is_empty() {
                 return LegalActionSet {
@@ -314,16 +319,7 @@ fn can_activate_tactic_in_combat(state: &GameState, player_idx: usize) -> bool {
 }
 
 pub fn is_turn_start_tactic_pending(active: &mk_types::pending::ActivePending) -> bool {
-    matches!(
-        active,
-        mk_types::pending::ActivePending::TacticDecision(_)
-            | mk_types::pending::ActivePending::SubsetSelection(
-                mk_types::pending::SubsetSelectionState {
-                    kind: mk_types::pending::SubsetSelectionKind::Rethink,
-                    ..
-                }
-            )
-    )
+    active.is_turn_start_tactic()
 }
 
 fn has_immediate_blocking_pending(player: &PlayerState) -> bool {
@@ -390,6 +386,33 @@ pub fn interactive_player_id(state: &GameState) -> Option<&mk_types::ids::Player
         return state.players.get(responder_idx).map(|player| &player.id);
     }
     active_player_id(state)
+}
+
+/// Turn, phase, and pending gates matching [`enumerate_legal_actions_with_undo`] for
+/// executing [`LegalAction::ReturnInteractiveSkill`].
+pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx: usize) -> bool {
+    if state.phase != GamePhase::Round
+        || state.game_ended
+        || state.round_phase != RoundPhase::PlayerTurns
+        || player_idx >= state.players.len()
+        || immediate_blocking_pending_player_idx(state).is_some()
+        || state.pending_cooperative_assault.is_some()
+        || crate::cooperative_assault::cooperative_damage_assignee(state).is_some()
+        || state
+            .combat
+            .as_ref()
+            .is_some_and(|c| c.phase == CombatPhase::AssignDamage)
+    {
+        return false;
+    }
+    if !is_active_player(state, player_idx) {
+        return true;
+    }
+    let player = &state.players[player_idx];
+    player.pending.active.is_none()
+        && (state.combat.is_some()
+            || (!utils::must_forfeit_or_announce(state, player)
+                && !utils::all_wounds_blocks_turn(state, player)))
 }
 
 pub(crate) fn is_active_player(state: &GameState, player_idx: usize) -> bool {

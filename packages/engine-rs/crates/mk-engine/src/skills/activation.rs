@@ -51,6 +51,7 @@ fn phase_allows_skill(
     restriction: mk_data::skills::SkillPhaseRestriction,
     in_combat: bool,
     combat_phase: Option<CombatPhase>,
+    is_interacting: bool,
 ) -> bool {
     use mk_data::skills::SkillPhaseRestriction;
     match restriction {
@@ -63,6 +64,7 @@ fn phase_allows_skill(
             Some(CombatPhase::RangedSiege) | Some(CombatPhase::Attack)
         ),
         SkillPhaseRestriction::BlockOnly => combat_phase == Some(CombatPhase::Block),
+        SkillPhaseRestriction::NotDuringInteraction => !is_interacting,
     }
 }
 
@@ -160,6 +162,7 @@ pub(crate) fn is_skill_usable_in_context(
     let player = &state.players[player_idx];
     let in_combat = state.combat.is_some();
     let combat_phase = state.combat.as_ref().map(|c| c.phase);
+    let is_interacting = crate::card_play::is_player_interacting(player);
 
     // This restriction also applies when borrowing a skill through Circlet.
     if matches!(def.usage_type, mk_data::skills::SkillUsageType::OncePerTurn)
@@ -182,7 +185,7 @@ pub(crate) fn is_skill_usable_in_context(
     }
 
     // Phase restriction check
-    if !phase_allows_skill(def.phase_restriction, in_combat, combat_phase) {
+    if !phase_allows_skill(def.phase_restriction, in_combat, combat_phase, is_interacting) {
         return false;
     }
 
@@ -228,10 +231,6 @@ pub(crate) fn is_skill_usable_in_context(
     // Suppress influence-only skills when player is not interacting (same as cards).
     // Arcane Disguise is exempt because its IgnoreReputation option is usable outside
     // interaction (pending-choice enumeration hides its Influence option when not interacting).
-    let is_interacting = (player.flags.contains(PlayerFlags::IS_INTERACTING)
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
-        && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN))
-        || player.flags.contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
     if !is_interacting && skill_id.as_str() != SKILL_KRANG_ARCANE_DISGUISE {
         if let Some(ref effect) = def.effect {
             if crate::legal_actions::cards::is_influence_only(effect) {
@@ -332,7 +331,6 @@ fn dispatch_non_interactive_custom_skill(
             player_idx,
             skill_id,
         )),
-        SKILL_WOLFHAWK_WOLFS_HOWL => Some(apply_wolfs_howl(state, player_idx, skill_id)),
         SKILL_KRANG_PUPPET_MASTER => {
             Some(skills_complex::apply_puppet_master(state, player_idx, skill_id))
         }
@@ -377,6 +375,13 @@ pub(crate) fn apply_use_skill(
     {
         return Err(ApplyError::InternalError(
             "Flight: preconditions not met or no safe destinations".into(),
+        ));
+    }
+    if def.phase_restriction == mk_data::skills::SkillPhaseRestriction::NotDuringInteraction
+        && crate::card_play::is_player_interacting(&state.players[player_idx])
+    {
+        return Err(ApplyError::InternalError(
+            "Skill cannot be used during interaction".into(),
         ));
     }
 
@@ -443,6 +448,9 @@ pub(crate) fn apply_use_skill(
         }
         SKILL_GOLDYX_SOURCE_OPENING => {
             return skills_interactive::apply_source_opening(state, player_idx, skill_id);
+        }
+        SKILL_WOLFHAWK_WOLFS_HOWL => {
+            return skills_interactive::apply_wolfs_howl(state, player_idx, skill_id);
         }
         SKILL_KRANG_MASTER_OF_CHAOS => {
             return skills_interactive::apply_master_of_chaos(
@@ -843,8 +851,38 @@ pub(crate) fn push_skill_modifier(
     );
 }
 
-/// Push a Combat-duration `OneEnemy` `EnemyStat::Attack` modifier sourced from a skill
-/// (shared by Curse and Nature's Vengeance).
+/// Push a combat-duration `EnemyStat(Armor)` modifier scoped to `enemy_instance_id`
+/// (shared by Curse and Howl of the Pack).
+pub(crate) fn push_enemy_armor_modifier(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    amount: i32,
+    minimum: u32,
+) {
+    push_skill_modifier(
+        state,
+        player_idx,
+        skill_id,
+        mk_types::modifier::ModifierDuration::Combat,
+        mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: enemy_instance_id.to_string(),
+        },
+        mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Armor,
+            amount,
+            minimum,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+    );
+}
+
+/// Push a combat-duration `EnemyStat(Attack)` modifier scoped to `enemy_instance_id`
+/// (shared by Curse, Nature's Vengeance, and Howl of the Pack).
 pub(crate) fn push_enemy_attack_modifier(
     state: &mut GameState,
     player_idx: usize,
@@ -1169,45 +1207,6 @@ pub(crate) fn push_universal_power_modifiers(
         },
     );
 }
-
-
-pub(crate) fn apply_wolfs_howl(
-    state: &mut GameState,
-    player_idx: usize,
-    skill_id: &SkillId,
-) -> Result<ApplyResult, ApplyError> {
-    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope};
-
-    let player = &state.players[player_idx];
-    let level_stats = mk_data::levels::get_level_stats(player.level);
-    let units_count = player.units.len() as u32;
-    let empty_slots = level_stats.command_slots.saturating_sub(units_count);
-    let value = 4 + empty_slots;
-    let group = next_sideways_activation_group(state);
-
-    push_skill_modifier(
-        state,
-        player_idx,
-        skill_id,
-        ModifierDuration::Turn,
-        ModifierScope::SelfScope,
-        ModifierEffect::SidewaysValue {
-            new_value: value,
-            for_wounds: false,
-            condition: None,
-            mana_color: None,
-            for_card_types: vec![],
-            activation_group: Some(group),
-        },
-    );
-
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended: false,
-        events: Vec::new(),
-    })
-}
-
 
 // =============================================================================
 // Pub wrappers for testing

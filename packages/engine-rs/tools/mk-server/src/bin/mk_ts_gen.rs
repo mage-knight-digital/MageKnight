@@ -101,6 +101,7 @@ fn usage_prefix(usage_type: SkillUsageType, phase: SkillPhaseRestriction) -> Str
         SkillPhaseRestriction::BlockOnly => ", Block phase",
         SkillPhaseRestriction::MeleeAttackOnly => ", Attack phase",
         SkillPhaseRestriction::RangedSiegeOrAttack => ", Ranged/Siege or Attack phase",
+        SkillPhaseRestriction::NotDuringInteraction => ", except during interaction",
     };
     format!("{freq}{restriction}")
 }

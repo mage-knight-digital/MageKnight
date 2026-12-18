@@ -51,7 +51,7 @@ export const SKILL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   wolfhawk_taunt: "Once a turn, Block phase: Enemy Attack -1 OR Enemy Attack +2, Enemy Armor -2 (min 1)",
   wolfhawk_dueling: "Once a turn, Block phase: Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)",
   wolfhawk_motivation: "Once a round: Draw 2, Fame 1 if lowest Fame",
-  wolfhawk_wolfs_howl: "Once a round, outside combat: Play 1 card sideways as 4 + empty command slots",
+  wolfhawk_wolfs_howl: "Once a round, except during interaction: Play 1 card sideways as 4 + empty command slots; place in center (returner: Enemy Armor -1, Enemy Attack -1 in combat)",
   krang_spirit_guides: "Once a turn: Move 1, Block +1",
   krang_battle_hardened: "Once a turn, in combat: Reduce next matching Physical hit assigned to hero by 2 OR Reduce next matching Fire/Ice/ColdFire hit assigned to hero by 1",
   krang_battle_frenzy: "Once a turn, in combat: Attack 2 OR Attack 4 (flips face-down; flips back on rest)",

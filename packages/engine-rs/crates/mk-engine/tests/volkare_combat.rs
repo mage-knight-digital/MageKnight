@@ -11,7 +11,7 @@ use mk_data::enemies::{
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
     SKILL_BRAEVALAR_FORKED_LIGHTNING, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_KRANG_CURSE,
-    SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY, SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_data::units::{UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS, UNIT_UTEM_CROSSBOWMEN};
 use mk_data::volkare_attack::{get_volkare_attack_def, ENEMY_VOLKARE};
@@ -1252,6 +1252,24 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
         assert!(
             s.active_modifiers.is_empty(),
             "Returning Nature's Vengeance with only Volkare must fizzle without applying modifiers"
+        );
+
+        s.interactive_skill_center.push(InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+            owner_id: s.players[0].id.clone(),
+            placement_turn: 1,
+            payload: InteractiveSkillPayload::WolfsHowl,
+        });
+        apply(
+            &mut s,
+            &mut u,
+            LegalAction::ReturnInteractiveSkill {
+                skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+            },
+        );
+        assert!(
+            s.active_modifiers.is_empty(),
+            "Returning Wolf's Howl with only Volkare must fizzle without applying modifiers"
         );
     }
 

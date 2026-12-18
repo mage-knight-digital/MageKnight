@@ -435,6 +435,8 @@ pub fn initiate_volkare_attack(
             .flags
             .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
     };
+    player.pending.stash_turn_start_pending();
+    player.pending.active = Some(ActivePending::VolkareAttack(choice));
     state.pending_volkare_attack = Some(PendingVolkareAttack {
         target_player_idx: options.target_player_idx,
         troop_token_ids: options.troop_token_ids,
@@ -443,10 +445,6 @@ pub fn initiate_volkare_attack(
         flee_consequence: options.flee_consequence,
         pre_rolled_die: options.pre_rolled_die,
         combat_outcome: None,
-        stashed_turn_start_pending: player
-            .pending
-            .active
-            .replace(ActivePending::VolkareAttack(choice)),
     });
     Ok(())
 }

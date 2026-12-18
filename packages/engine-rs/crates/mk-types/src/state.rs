@@ -1051,10 +1051,6 @@ pub struct CooperativeAssaultEndTurn {
     /// Whether the proposer finished Step 8 with Time Bending (`Space Bending` powered) active.
     #[serde(default)]
     pub proposer_time_bending: bool,
-    /// Unresolved turn-start tactic pending (`Rethink`, `ManaSteal`, `Preparation`, `SparingPower`)
-    /// stashed while the current invitee takes their Step 8 window and restored afterward.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stashed_turn_start_pending: Option<crate::pending::ActivePending>,
 }
 
 /// Skill-specific payload for an unreturned interactive skill placed in the center.
@@ -1066,6 +1062,7 @@ pub enum InteractiveSkillPayload {
     ManaOverload { marked_color: ManaColor },
     ManaEnhancement { marked_color: BasicManaColor },
     SourceOpening,
+    WolfsHowl,
 }
 
 impl InteractiveSkillPayload {
@@ -1077,7 +1074,7 @@ impl InteractiveSkillPayload {
 
     /// Whether returning this placement requires active combat.
     pub fn requires_combat_to_return(&self) -> bool {
-        matches!(self, Self::NaturesVengeance)
+        matches!(self, Self::NaturesVengeance | Self::WolfsHowl)
     }
 }
 
@@ -1385,8 +1382,6 @@ pub struct PendingVolkareAttack {
     pub pre_rolled_die: Option<ManaColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub combat_outcome: Option<VolkareCombatOutcome>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stashed_turn_start_pending: Option<crate::pending::ActivePending>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

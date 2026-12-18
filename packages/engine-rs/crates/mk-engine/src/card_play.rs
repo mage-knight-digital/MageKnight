@@ -321,6 +321,15 @@ struct SidewaysSelection {
     winning_source: Option<ModifierSource>,
 }
 
+/// Whether `player` is currently in an interaction (site interaction or Peaceful Moment
+/// influence accumulation window) and not resting/rested.
+pub(crate) fn is_player_interacting(player: &PlayerState) -> bool {
+    (player.flags.contains(PlayerFlags::IS_INTERACTING)
+        && !player.flags.contains(PlayerFlags::IS_RESTING)
+        && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN))
+        || player.flags.contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING)
+}
+
 fn resolve_effective_sideways_value(
     state: &GameState,
     player_idx: usize,
@@ -329,10 +338,10 @@ fn resolve_effective_sideways_value(
     card_powered_by: Option<BasicManaColor>,
 ) -> SidewaysSelection {
     let base_value: u32 = if is_wound { 0 } else { 1 };
-    let player_id = &state.players[player_idx].id;
-    let used_mana = state.players[player_idx]
-        .flags
-        .contains(PlayerFlags::USED_MANA_FROM_SOURCE);
+    let player = &state.players[player_idx];
+    let player_id = &player.id;
+    let used_mana = player.flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE);
+    let is_interacting = is_player_interacting(player);
     let mut best = SidewaysSelection {
         value: base_value,
         winning_modifier_id: None,
@@ -368,6 +377,7 @@ fn resolve_effective_sideways_value(
                 Some(SidewaysCondition::WithManaMatchingColor) if card_powered_by != mana_color => {
                     continue;
                 }
+                Some(SidewaysCondition::NotInteracting) if is_interacting => continue,
                 _ => {}
             }
             // On equal winning value (e.g. Circlet Universal Power Black [3] vs Red [3, 4(Red)]),

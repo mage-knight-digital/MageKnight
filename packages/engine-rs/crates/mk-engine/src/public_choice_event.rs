@@ -269,6 +269,8 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::ShapeshiftTypeSelect { .. }
                 | ChoiceResolution::RitualOfPainDiscard { .. }
                 | ChoiceResolution::NaturesVengeanceTarget { .. }
+                | ChoiceResolution::WolfsHowlArmorTarget { .. }
+                | ChoiceResolution::WolfsHowlAttackTarget { .. }
                 | ChoiceResolution::SourceOpeningDieSelect { .. }
                 | ChoiceResolution::EnergyFlowTarget { .. }
                 | ChoiceResolution::ManaBoltTokenSelect { .. }

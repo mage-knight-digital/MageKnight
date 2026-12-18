@@ -258,11 +258,12 @@ pub struct MagicTalentSpellEntry {
     pub mode: EffectMode,
 }
 
-/// Discriminator for multi-attack enemy index selection (`Curse` vs `Nature's Vengeance`).
+/// Discriminator for multi-attack enemy index selection (`Curse`, `Nature's Vengeance`, `Wolf's Howl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EnemyAttackIndexTarget {
     Curse,
     NaturesVengeance { is_return: bool },
+    WolfsHowl,
 }
 
 /// A legal destination hex and movement cost for Goldyx's Flight skill.
@@ -343,7 +344,7 @@ pub enum ChoiceResolution {
         has_arcane_immunity: bool,
         has_multi_attack: bool,
     },
-    /// Curse or Nature's Vengeance: choose which attack index to reduce on a multi-attack enemy.
+    /// Curse, Nature's Vengeance, or Wolf's Howl: choose which attack index to reduce on a multi-attack enemy.
     EnemyAttackIndex {
         enemy_instance_id: String,
         target: EnemyAttackIndexTarget,
@@ -394,6 +395,14 @@ pub enum ChoiceResolution {
     NaturesVengeanceTarget {
         eligible_enemy_ids: Vec<String>,
         is_return: bool,
+    },
+    /// Howl of the Pack (Wolf's Howl) return step 1: select enemy for Armor -1 (min 1).
+    WolfsHowlArmorTarget {
+        eligible_enemy_ids: Vec<String>,
+    },
+    /// Howl of the Pack (Wolf's Howl) return step 2: select enemy for Attack -1 (min 0).
+    WolfsHowlAttackTarget {
+        eligible_enemy_ids: Vec<String>,
     },
     /// Mana Overload: choose which non-Gold mana color to gain.
     ManaOverloadColorSelect,
@@ -973,6 +982,21 @@ pub enum ActivePending {
     },
 }
 
+impl ActivePending {
+    /// Whether this pending belongs to a deferred turn-start tactic choice
+    /// (`Rethink`, `Mana Steal`, or `Preparation`) that waits until the owner's turn begins.
+    pub fn is_turn_start_tactic(&self) -> bool {
+        matches!(
+            self,
+            Self::TacticDecision(_)
+                | Self::SubsetSelection(SubsetSelectionState {
+                    kind: SubsetSelectionKind::Rethink,
+                    ..
+                })
+        )
+    }
+}
+
 // =============================================================================
 // DeferredPending — entries that accumulate alongside active resolution
 // =============================================================================
@@ -999,6 +1023,11 @@ pub struct PendingQueue {
     /// Effects waiting for the current custom pending to finish.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continuation: Vec<ContinuationEntry>,
+    /// Deferred turn-start tactic pending (`Rethink`, `ManaSteal`, `Preparation`)
+    /// temporarily stashed while an out-of-turn choice resolves and restored once
+    /// `active` clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stashed_turn_start_pending: Option<Box<ActivePending>>,
 }
 
 impl PendingQueue {
@@ -1007,6 +1036,7 @@ impl PendingQueue {
             active: None,
             deferred: ArrayVec::new(),
             continuation: Vec::new(),
+            stashed_turn_start_pending: None,
         }
     }
 
@@ -1019,7 +1049,31 @@ impl PendingQueue {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.active.is_none() && self.deferred.is_empty()
+        self.active.is_none()
+            && self.deferred.is_empty()
+            && self.stashed_turn_start_pending.is_none()
+    }
+
+    /// Move any deferred turn-start tactic pending from `active` into `stashed_turn_start_pending`
+    /// while an interrupting encounter or choice uses `active`.
+    pub fn stash_turn_start_pending(&mut self) {
+        if self.stashed_turn_start_pending.is_none()
+            && self
+                .active
+                .as_ref()
+                .is_some_and(ActivePending::is_turn_start_tactic)
+        {
+            self.stashed_turn_start_pending = self.active.take().map(Box::new);
+        }
+    }
+
+    /// Restore any stashed turn-start tactic pending once `active` is empty.
+    pub fn restore_stashed_turn_start_pending(&mut self) {
+        if self.active.is_none() {
+            if let Some(stashed) = self.stashed_turn_start_pending.take() {
+                self.active = Some(*stashed);
+            }
+        }
     }
 }
 

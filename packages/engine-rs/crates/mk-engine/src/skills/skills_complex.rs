@@ -1554,23 +1554,13 @@ pub(crate) fn execute_curse_mode(
         );
     } else {
         // Armor -1 (choice_index == 1)
-        skills::push_skill_modifier(
+        skills::push_enemy_armor_modifier(
             state,
             player_idx,
             skill_id,
-            mk_types::modifier::ModifierDuration::Combat,
-            mk_types::modifier::ModifierScope::OneEnemy {
-                enemy_id: enemy_instance_id.to_string(),
-            },
-            mk_types::modifier::ModifierEffect::EnemyStat {
-                stat: mk_types::modifier::EnemyStat::Armor,
-                amount: -(CURSE_ARMOR_REDUCTION as i32),
-                minimum: 1,
-                attack_index: None,
-                per_resistance: false,
-                fortified_amount: None,
-                exclude_resistance: None,
-            },
+            enemy_instance_id,
+            -(CURSE_ARMOR_REDUCTION as i32),
+            1,
         );
     }
 }

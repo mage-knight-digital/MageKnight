@@ -477,6 +477,7 @@ fn flipped_token_expires_interactive_skills() {
     use mk_data::skills::{
         SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE,
         SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_TOVAK_MANA_OVERLOAD,
+        SKILL_WOLFHAWK_WOLFS_HOWL,
     };
     use mk_types::modifier::*;
 
@@ -553,6 +554,12 @@ fn flipped_token_expires_interactive_skills() {
         second_idx,
         &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         InteractiveSkillPayload::SourceOpening,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+        InteractiveSkillPayload::WolfsHowl,
     );
     // Also attach an unsettled Source Opening return for an unrelated player (third_id returning first_id)
     // and ensure second_id's placements expire without touching unrelated settlement tracking.

@@ -26,6 +26,21 @@ pub enum ResolveChoiceError {
     InternalError(String),
 }
 
+fn restore_choice_interrupted_turn_start_pending(state: &mut GameState, player_idx: usize) {
+    // Encounter-wide stashes (Volkare attack and coop Step 8) keep their own stash across
+    // multiple actions and restore only when the encounter hands control back.
+    if state
+        .pending_volkare_attack
+        .as_ref()
+        .is_none_or(|a| a.target_player_idx != player_idx)
+        && crate::cooperative_assault::cooperative_end_turn_participant(state) != Some(player_idx)
+    {
+        state.players[player_idx]
+            .pending
+            .restore_stashed_turn_start_pending();
+    }
+}
+
 /// Resolve a pending choice by picking one of the available options.
 ///
 /// The chosen option is pushed into a new effect queue along with any
@@ -205,6 +220,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::ShapeshiftTypeSelect { .. }
         | ChoiceResolution::RitualOfPainDiscard { .. }
         | ChoiceResolution::NaturesVengeanceTarget { .. }
+        | ChoiceResolution::WolfsHowlArmorTarget { .. }
+        | ChoiceResolution::WolfsHowlAttackTarget { .. }
         | ChoiceResolution::ManaOverloadColorSelect
         | ChoiceResolution::SourceOpeningDieSelect { .. }
         | ChoiceResolution::SecretWaysLake
@@ -595,5 +612,6 @@ pub(crate) fn resolve_pending_choice_with_undo(
         attribution,
         undo,
     );
+    restore_choice_interrupted_turn_start_pending(state, player_idx);
     Ok(())
 }

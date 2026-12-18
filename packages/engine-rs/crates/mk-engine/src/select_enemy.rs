@@ -69,10 +69,7 @@ fn select_enemy_targets<'a>(
             {
                 return None;
             }
-            if template.exclude_summoners
-                && (combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                    || combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen))
-            {
+            if template.exclude_summoners && combat_resolution::is_summoner(def) {
                 return None;
             }
             template

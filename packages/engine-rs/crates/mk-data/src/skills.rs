@@ -130,6 +130,10 @@ pub const CURSE_ARMOR_REDUCTION: u32 = 1;
 /// Attack reduction applied by Braevalar's Nature's Vengeance skill (shared across engine and narration).
 pub const NATURES_VENGEANCE_ATTACK_REDUCTION: u32 = 1;
 
+/// Stat reductions applied when returning Wolfhawk's Howl of the Pack (Wolf's Howl) skill.
+pub const WOLFS_HOWL_ARMOR_REDUCTION: u32 = 1;
+pub const WOLFS_HOWL_ATTACK_REDUCTION: u32 = 1;
+
 /// How often a skill can be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillUsageType {
@@ -158,6 +162,8 @@ pub enum SkillPhaseRestriction {
     BlockOnly,
     /// Only outside combat.
     NoCombat,
+    /// Anywhere except during interaction.
+    NotDuringInteraction,
 }
 
 /// Full skill definition.
@@ -981,8 +987,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         SKILL_WOLFHAWK_WOLFS_HOWL => Some(SkillDefinition {
             id: SKILL_WOLFHAWK_WOLFS_HOWL,
-            usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            usage_type: SkillUsageType::Interactive,
+            phase_restriction: SkillPhaseRestriction::NotDuringInteraction,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
@@ -1305,6 +1311,11 @@ pub fn get_skill_description(id: &str) -> Option<String> {
             "Influence 3 (cannot recruit units for Influence this turn) or Influence 1".to_string(),
         );
     }
+    if id == SKILL_WOLFHAWK_WOLFS_HOWL {
+        return Some(format!(
+            "Play 1 card sideways as 4 + empty command slots; place in center (returner: Enemy Armor -{WOLFS_HOWL_ARMOR_REDUCTION}, Enemy Attack -{WOLFS_HOWL_ATTACK_REDUCTION} in combat)"
+        ));
+    }
 
     // Manual descriptions strictly for custom-handler (`Noop`) and passive/stub skills.
     let manual: Option<&str> = match id {
@@ -1348,7 +1359,6 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         SKILL_WOLFHAWK_DUELING => {
             Some("Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)")
         }
-        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Play 1 card sideways as 4 + empty command slots"),
         SKILL_KRANG_REGENERATE => {
             Some("Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)")
         }
@@ -1426,13 +1436,13 @@ mod tests {
 
     #[test]
     fn interactive_skill_counts_per_hero() {
-        // Every hero except Wolfhawk (a loner with no interactive skill) has 1 interactive skill.
+        // Every hero has 1 interactive skill.
         for (hero, expected) in [
             (Hero::Arythea, 1),
             (Hero::Tovak, 1),
             (Hero::Goldyx, 1),
             (Hero::Norowas, 1),
-            (Hero::Wolfhawk, 0),
+            (Hero::Wolfhawk, 1),
             (Hero::Krang, 1),
             (Hero::Braevalar, 1),
         ] {
@@ -1845,7 +1855,7 @@ mod tests {
             (SKILL_WOLFHAWK_TAUNT, "Enemy Attack -1 OR Enemy Attack +2, Enemy Armor -2 (min 1)"),
             (SKILL_WOLFHAWK_DUELING, "Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)"),
             (SKILL_WOLFHAWK_MOTIVATION, "Draw 2, Fame 1 if lowest Fame"),
-            (SKILL_WOLFHAWK_WOLFS_HOWL, "Play 1 card sideways as 4 + empty command slots"),
+            (SKILL_WOLFHAWK_WOLFS_HOWL, "Play 1 card sideways as 4 + empty command slots; place in center (returner: Enemy Armor -1, Enemy Attack -1 in combat)"),
             // Krang (10)
             (SKILL_KRANG_SPIRIT_GUIDES, "Move 1, Block +1"),
             (SKILL_KRANG_BATTLE_HARDENED, "Reduce next matching Physical hit assigned to hero by 2 OR Reduce next matching Fire/Ice/ColdFire hit assigned to hero by 1"),
