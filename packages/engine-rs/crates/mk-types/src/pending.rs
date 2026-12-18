@@ -12,7 +12,6 @@ use crate::enums::*;
 use crate::hex::HexCoord;
 use crate::ids::*;
 use crate::legal_action::ManaSourceInfo;
-use crate::modifier::ShapeshiftTarget;
 
 // =============================================================================
 // Max capacities (derived from replay data + safety margin)
@@ -231,9 +230,6 @@ impl std::fmt::Display for KnowYourPreyApplyOption {
 pub struct ShapeshiftCardOption {
     pub hand_index: usize,
     pub card_id: CardId,
-    pub original_type: ShapeshiftTarget,
-    pub amount: u32,
-    pub element: Option<Element>,
 }
 
 /// Which action a Peaceful Moment conversion option maps to.
@@ -379,13 +375,11 @@ pub enum ChoiceResolution {
     ShapeshiftCardSelect {
         options: Vec<ShapeshiftCardOption>,
     },
-    /// Shapeshift step 2: choose the target type (the two types other than original).
+    /// Shapeshift step 2: choose a target type that changes `basic_effect` or `powered_effect`
+    /// via `shapeshift_target_types(card_id)` (1–3 options depending on the card).
     ShapeshiftTypeSelect {
         card_id: CardId,
         hand_index: usize,
-        original_type: ShapeshiftTarget,
-        amount: u32,
-        element: Option<Element>,
     },
     /// Ritual of Pain: discard 0, 1, or 2 wounds from hand.
     RitualOfPainDiscard {

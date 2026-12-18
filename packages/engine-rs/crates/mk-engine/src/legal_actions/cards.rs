@@ -98,14 +98,24 @@ impl NormalPlayabilityContext {
         }
     }
 
-    fn is_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+    fn is_effect_dominated(
+        &self,
+        effect: &CardEffect,
+        categories: &[CardCategory],
+        transformed: bool,
+    ) -> bool {
+        let combat_only = if transformed {
+            is_effect_combat_only(effect)
+        } else {
+            is_combat_only(categories)
+        };
         (!self.is_interacting && is_influence_only(effect))
             || ((self.is_interacting
                 || self.is_resting
                 || self.has_rested
                 || self.has_taken_action)
                 && is_move_only(effect))
-            || is_combat_only(categories)
+            || combat_only
     }
 
     /// Normal sideways rules:
@@ -222,9 +232,14 @@ impl CardEnumerationMode {
         }
     }
 
-    fn is_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+    fn is_effect_dominated(
+        &self,
+        effect: &CardEffect,
+        categories: &[CardCategory],
+        transformed: bool,
+    ) -> bool {
         match self {
-            Self::Normal(ctx) => ctx.is_effect_dominated(effect, categories),
+            Self::Normal(ctx) => ctx.is_effect_dominated(effect, categories, transformed),
             Self::Combat(ctx) => ctx.is_card_effect_dominated(effect),
         }
     }
@@ -295,24 +310,33 @@ fn enumerate_hand_cards(
                 card_def: &card_def,
             };
 
+            let basic_effect = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                player_idx,
+                card_id.as_str(),
+                &card_def.basic_effect,
+            );
+
             // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
-            if !mode.is_effect_dominated(&card_def.basic_effect, card_def.basic_categories)
+            if !mode.is_effect_dominated(
+                &basic_effect,
+                card_def.basic_categories,
+                matches!(basic_effect, std::borrow::Cow::Owned(_)),
+            )
                 && can_pay_from_hand(
-                    state,
-                    player_idx,
-                    &card_def,
-                    EffectMode::Basic,
-                    None,
-                    Some(hand_index),
-                )
-                && is_effect_playable_with_ctx(
-                    state,
-                    player_idx,
-                    hand_index,
-                    &card_def.basic_effect,
-                    mode.combat_ctx(),
-                )
-            {
+                state,
+                player_idx,
+                &card_def,
+                EffectMode::Basic,
+                None,
+                Some(hand_index),
+            ) && is_effect_playable_with_ctx(
+                state,
+                player_idx,
+                hand_index,
+                &basic_effect,
+                mode.combat_ctx(),
+            ) {
                 basic_actions.push(LegalAction::PlayCardBasic {
                     hand_index,
                     card_id: card_id.clone(),
@@ -355,16 +379,23 @@ fn enumerate_powered_card(
     // during a time-bent turn or when extra turns are forbidden (flipped token / Step 8 invitee).
     let time_bending_blocked = entry.card_id.as_str() == CARD_SPACE_BENDING
         && crate::cooperative_assault::is_time_bending_blocked(state, player_idx);
+    let powered_effect = crate::skills::skills_complex::apply_shapeshift_for_card(
+        state,
+        player_idx,
+        entry.card_id.as_str(),
+        &entry.card_def.powered_effect,
+    );
     if time_bending_blocked
         || mode.is_effect_dominated(
-            &entry.card_def.powered_effect,
+            &powered_effect,
             entry.card_def.powered_categories,
+            matches!(powered_effect, std::borrow::Cow::Owned(_)),
         )
         || !is_effect_playable_with_ctx(
             state,
             player_idx,
             entry.hand_index,
-            &entry.card_def.powered_effect,
+            &powered_effect,
             mode.combat_ctx(),
         )
     {
@@ -568,18 +599,25 @@ fn has_playable_card_boost_target(
                 return false;
             }
 
+            let target_powered = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                player_idx,
+                target_card_id.as_str(),
+                &target_def.powered_effect,
+            );
+
             // Powered target effect itself must be resolvable in current context
             // and remain resource-payable after spending the booster's payment.
             if !is_resolvable_excluding_hand_index(
                 state,
                 player_idx,
-                &target_def.powered_effect,
+                &target_powered,
                 source_hand_index,
             ) || booster_payment.is_some_and(|payment| {
                 !payment_preserves_effect_resources(
                     state,
                     player_idx,
-                    &target_def.powered_effect,
+                    &target_powered,
                     payment,
                 )
             }) {
@@ -588,7 +626,7 @@ fn has_playable_card_boost_target(
 
             // In combat, the target's powered effect must not be dominated in the current phase.
             if let Some(ctx) = combat_ctx {
-                if is_dominated_in_combat(ctx, &target_def.powered_effect) {
+                if is_dominated_in_combat(ctx, &target_powered) {
                     return false;
                 }
             }
@@ -605,7 +643,7 @@ fn has_playable_card_boost_target(
                 })
                 .collect();
 
-            discard_costs_payable_with_hand(&target_def.powered_effect, &remaining_hand)
+            discard_costs_payable_with_hand(&target_powered, &remaining_hand)
         })
 }
 
@@ -736,6 +774,22 @@ impl EffectLeafClass {
             self,
             Self::Move | Self::Disease | Self::NeutralCombatUseful | Self::Neutral
         )
+    }
+
+    fn is_combat_leaf(self) -> bool {
+        matches!(
+            self,
+            Self::Attack(_)
+                | Self::RangedOrMeleeSpellAttack
+                | Self::Block
+                | Self::SkipEnemyAttack
+                | Self::SelectCombatEnemy { .. }
+                | Self::StripFortificationOrResistance
+        )
+    }
+
+    fn allows_combat_only(self) -> bool {
+        self.is_combat_leaf() || matches!(self, Self::Disease | Self::Neutral)
     }
 
     /// Whether a single leaf provides tactical value in the given combat phase and state.
@@ -1065,6 +1119,15 @@ pub(super) fn is_move_only(effect: &CardEffect) -> bool {
     .is_pure()
 }
 
+fn is_effect_combat_only(effect: &CardEffect) -> bool {
+    analyze_pure_utility(
+        effect,
+        EffectLeafClass::is_combat_leaf,
+        EffectLeafClass::allows_combat_only,
+    )
+    .is_pure()
+}
+
 /// Returns true if the effect tree contains `GainHealing` as a primary component.
 /// Cards with healing effects cannot be played face-up in combat (MK rules: healing icon).
 /// Checks top-level effects and direct Choice/Compound children only — does not flag cards
@@ -1185,5 +1248,34 @@ pub(crate) fn is_pending_option_dominated(
         is_dominated_in_combat(ctx, option)
     } else {
         (!is_interacting && is_influence_only(option)) || (is_interacting && is_move_only(option))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_combat_only_agrees_with_basic_action_categories() {
+        for &id in mk_data::cards::BASIC_ACTION_IDS
+            .iter()
+            .chain(mk_data::cards::HERO_CARD_IDS.iter())
+        {
+            let def = get_card(id).expect("basic/hero card ID must resolve");
+            assert_eq!(
+                is_effect_combat_only(&def.basic_effect),
+                is_combat_only(def.basic_categories),
+                "basic combat-only mismatch for {id}"
+            );
+            // Pre-existing catalog quirk: wolfhawk_swift_reflexes powered_categories includes
+            // Movement even though powered_effect is strictly Choice([Ranged 3, Block 3]).
+            if id != mk_data::cards::CARD_WOLFHAWK_SWIFT_REFLEXES {
+                assert_eq!(
+                    is_effect_combat_only(&def.powered_effect),
+                    is_combat_only(def.powered_categories),
+                    "powered combat-only mismatch for {id}"
+                );
+            }
+        }
     }
 }

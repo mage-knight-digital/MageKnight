@@ -182,7 +182,10 @@ pub enum ChoiceResolutionOptionSemantics {
     /// Shapeshift target type selection.
     ShapeshiftType {
         target: ShapeshiftTarget,
-        amount: u32,
+        /// Unique transformed amount when all qualifying modes agree; `None` for type-only labels.
+        amount: Option<u32>,
+        /// Max qualifying transformed amount for RL scalar encoding.
+        max_amount: u32,
         element: Option<Element>,
     },
     /// Know Your Prey attribute-stripping option.
@@ -1251,25 +1254,16 @@ pub fn describe_choice_resolution_semantics(
                 element: *block_element,
             }
         }),
-        ChoiceResolution::ShapeshiftTypeSelect {
-            original_type,
-            amount,
-            element,
-            ..
-        } => {
-            let all = [
-                ShapeshiftTarget::Move,
-                ShapeshiftTarget::Attack,
-                ShapeshiftTarget::Block,
-            ];
-            let target = all
-                .into_iter()
-                .filter(|&t| t != *original_type)
-                .nth(choice_index)?;
+        ChoiceResolution::ShapeshiftTypeSelect { card_id, .. } => {
+            let target = *crate::skills::skills_complex::shapeshift_target_types(card_id.as_str())
+                .get(choice_index)?;
+            let (amount, max_amount, element) =
+                crate::skills::skills_complex::shapeshift_target_summary(card_id.as_str(), target);
             Some(Sem::ShapeshiftType {
                 target,
-                amount: *amount,
-                element: *element,
+                amount,
+                max_amount,
+                element,
             })
         }
         ChoiceResolution::KnowYourPreyOption { options, .. } => {
@@ -1511,7 +1505,10 @@ pub(crate) fn describe_choice_resolution(
         } else {
             format!("{} {:?} Block", value, element)
         }),
-        Sem::ShapeshiftType { target, amount, .. } => Some(format!("{} {:?}", amount, target)),
+        Sem::ShapeshiftType { target, amount, .. } => Some(match amount {
+            Some(amount) => format!("{} {:?}", amount, target),
+            None => format!("{:?}", target),
+        }),
         Sem::KnowYourPrey(opt) => Some(opt.to_string()),
         Sem::CallToArmsAbility {
             unit_id,

@@ -6730,7 +6730,7 @@ mod tests {
         assert_eq!(total, 122);
 
         // Hero-specific basic actions must not leak into standard basic action lookup
-        // (Shapeshift relies on get_basic_action_card excluding hero-only cards).
+        // (Shapeshift uses get_card() + DeedCardType::BasicAction so hero-specific Basic Actions are eligible).
         for &(constant, _) in hero_cases {
             assert!(
                 get_basic_action_card(constant).is_none(),

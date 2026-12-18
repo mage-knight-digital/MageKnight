@@ -245,27 +245,18 @@ pub(crate) fn resolve(
         }
         ChoiceResolution::ShapeshiftTypeSelect {
             ref card_id,
-            hand_index,
-            ref original_type,
-            amount,
-            ref element,
+            ..
         } => {
             let skill_id = choice
                 .skill_id
                 .clone()
                 .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT));
             let cid = card_id.clone();
-            let ot = *original_type;
-            let el = *element;
             super::skills_complex::execute_shapeshift_type_select(
                 state,
                 player_idx,
                 &skill_id,
                 &cid,
-                *hand_index,
-                ot,
-                *amount,
-                el,
                 choice_index,
             );
         }

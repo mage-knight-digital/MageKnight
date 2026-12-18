@@ -6416,8 +6416,7 @@ fn circlet_basic_arcane_disguise_available_outside_and_during_interaction() {
 }
 
 #[test]
-fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
-
+fn circlet_basic_borrows_shapeshift_and_applies_two_charges() {
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
@@ -6429,7 +6428,11 @@ fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
         SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT),
         SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
     ];
-    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY), CardId::from(CARD_MARCH)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+    ];
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -6448,10 +6451,82 @@ fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
     match &state.players[0].pending.active {
         Some(ActivePending::CircletOfProficiency(c)) => {
             let ids: Vec<&str> = c.available_skills.iter().map(SkillId::as_str).collect();
-            assert_eq!(ids, vec![SKILL_ARYTHEA_DARK_PATHS]);
+            assert_eq!(
+                ids,
+                vec![SKILL_BRAEVALAR_SHAPESHIFT, SKILL_ARYTHEA_DARK_PATHS]
+            );
         }
         other => panic!("expected CircletOfProficiency pending, got {other:?}"),
     }
+
+    // Borrow Shapeshift (runs twice for a OncePerTurn skill): select March -> Attack both times.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        // Card select (March at index 0) -> Type select (Attack at index 0)
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(
+        state
+            .active_modifiers
+            .iter()
+            .filter(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::ShapeshiftActive {
+                    target_card_id,
+                    target_type: mk_types::modifier::ShapeshiftTarget::Attack,
+                    ..
+                } if target_card_id.as_str() == CARD_MARCH
+            ))
+            .count(),
+        2
+    );
+
+    // Playing both March cards deals 2 + 2 = 4 Melee Attack and consumes both charges.
+    for _ in 0..2 {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
 }
 
 #[test]

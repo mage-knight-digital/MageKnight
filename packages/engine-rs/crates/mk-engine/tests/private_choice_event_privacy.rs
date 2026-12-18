@@ -122,15 +122,12 @@ fn discard_for_crystal_keeps_card_identity_private() {
 
 #[test]
 fn shapeshift_selection_keeps_card_identity_private() {
-    use mk_types::{modifier::ShapeshiftTarget, pending::ShapeshiftCardOption};
+    use mk_types::pending::ShapeshiftCardOption;
     let state = state_with_choice(
         ChoiceResolution::ShapeshiftCardSelect {
             options: vec![ShapeshiftCardOption {
                 hand_index: 0,
                 card_id: CardId::from(PRIVATE_CARD),
-                original_type: ShapeshiftTarget::Move,
-                amount: 2,
-                element: None,
             }],
         },
         1,

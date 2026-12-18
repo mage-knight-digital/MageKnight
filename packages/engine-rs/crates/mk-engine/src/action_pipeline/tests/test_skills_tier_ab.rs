@@ -1,9 +1,14 @@
 use super::*;
 use mk_data::cards::{
-    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BLOOD_RAGE, CARD_CALL_TO_ARMS,
-    CARD_CIRCLET_OF_PROFICIENCY, CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION,
-    CARD_IMPROVISATION, CARD_MANA_DRAW, CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_STAMINA,
-    CARD_SWIFTNESS, CARD_THREATEN, CARD_TRANQUILITY, CARD_WOUND,
+    CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_ARYTHEA_MANA_PULL, CARD_AXE_THROW,
+    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BLOOD_RAGE, CARD_BRAEVALAR_DRUIDIC_PATHS,
+    CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CALL_TO_ARMS, CARD_CIRCLET_OF_PROFICIENCY,
+    CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_GOLDYX_CRYSTAL_JOY,
+    CARD_GOLDYX_WILL_FOCUS, CARD_IMPROVISATION, CARD_KRANG_BATTLE_RAGE,
+    CARD_KRANG_RUTHLESS_COERCION, CARD_KRANG_SAVAGE_HARVESTING, CARD_MANA_DRAW, CARD_MARCH,
+    CARD_NOROWAS_NOBLE_MANNERS, CARD_NOROWAS_REJUVENATE, CARD_PROMISE, CARD_RAGE, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_THREATEN, CARD_TOVAK_COLD_TOUGHNESS, CARD_TOVAK_INSTINCT,
+    CARD_TRANQUILITY, CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS,
@@ -3851,7 +3856,10 @@ fn puppet_master_not_available_without_tokens() {
 
 fn setup_shapeshift_state() -> (GameState, UndoStack) {
     let (mut state, undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
-    state.combat = Some(Box::new(CombatState::default()));
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
     state.players[0].hand = vec![
         CardId::from(CARD_MARCH),
         CardId::from(CARD_RAGE),
@@ -3859,58 +3867,128 @@ fn setup_shapeshift_state() -> (GameState, UndoStack) {
     (state, undo)
 }
 
+fn push_shapeshift_modifier(
+    state: &mut GameState,
+    card_id: &str,
+    target_type: mk_types::modifier::ShapeshiftTarget,
+) {
+    let skill_id = SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT);
+    let (combat_type, element) = match target_type {
+        mk_types::modifier::ShapeshiftTarget::Move => (None, None),
+        mk_types::modifier::ShapeshiftTarget::Attack => (Some(CombatType::Melee), Some(Element::Physical)),
+        mk_types::modifier::ShapeshiftTarget::Block => (None, Some(Element::Physical)),
+    };
+    skills::push_skill_modifier(
+        state,
+        0,
+        &skill_id,
+        mk_types::modifier::ModifierDuration::Turn,
+        mk_types::modifier::ModifierScope::SelfScope,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive {
+            target_card_id: CardId::from(card_id),
+            target_type,
+            choice_index: None,
+            combat_type,
+            element,
+        },
+    );
+}
+
 #[test]
 fn shapeshift_move_to_attack() {
     let (mut state, mut undo) = setup_shapeshift_state();
+    state.source.dice.clear();
+    state.players[0].crystals.green = 1;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
+        &LegalAction::UseSkill { skill_id: SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
         epoch,
     ).unwrap();
     // Multiple cards → ShapeshiftCardSelect pending
     assert!(state.players[0].pending.has_active());
-    // Pick march (index 0 in options which maps to march)
+    // Pick March (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 },
         epoch,
     ).unwrap();
-    // Now ShapeshiftTypeSelect pending. March = Move, so options are Attack(0), Block(1)
+    // Now ShapeshiftTypeSelect pending. March = Move, so options are [Attack(0), Block(1)]
     assert!(state.players[0].pending.has_active());
-    // Pick Attack (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 },
         epoch,
     ).unwrap();
-    // Should have ShapeshiftActive modifier
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::ShapeshiftActive {
             target_card_id, target_type, ..
         } if target_card_id.as_str() == CARD_MARCH && *target_type == mk_types::modifier::ShapeshiftTarget::Attack)
     ));
+
+    // March is now enumerated as both PlayCardBasic and PlayCardPowered in Attack phase.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MARCH
+    )));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: Some(BasicManaColor::Green) }
+            if card_id.as_str() == CARD_MARCH
+    )));
+
+    // Play March basic -> deals 2 Melee Physical Attack and consumes ShapeshiftActive.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 2);
+    assert_eq!(state.players[0].move_points, 0);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
 }
 
 #[test]
 fn shapeshift_attack_to_block() {
     let (mut state, mut undo) = setup_shapeshift_state();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.source.dice.clear();
+    state.players[0].crystals.red = 1;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
+        &LegalAction::UseSkill { skill_id: SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
         epoch,
     ).unwrap();
-    // Pick rage (index 1 in options → rage is Attack type)
+    // Pick Rage (index 1)
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 1 },
         epoch,
     ).unwrap();
-    // Rage = Attack, so options are Move(0), Block(1)
+    // Rage offers [Move(0), Block(1)] (Attack cannot change either basic or powered Rage).
+    let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_count = choice_legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+        .count();
+    assert_eq!(choice_count, 2);
     // Pick Block (index 1)
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -3923,17 +4001,49 @@ fn shapeshift_attack_to_block() {
             target_card_id, target_type, ..
         } if target_card_id.as_str() == CARD_RAGE && *target_type == mk_types::modifier::ShapeshiftTarget::Block)
     ));
+
+    // Playing Rage powered in Block phase converts Attack 4 -> Block 4 and consumes ShapeshiftActive.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 1,
+            card_id: CardId::from(CARD_RAGE),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].combat_accumulator.block, 4);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 4);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
 }
 
 #[test]
 fn shapeshift_only_basic_actions() {
-    // Move cards
+    // Standard Move cards
     assert!(classify_basic_action_for_shapeshift(CARD_MARCH).is_some());
     assert!(classify_basic_action_for_shapeshift(CARD_STAMINA).is_some());
     assert!(classify_basic_action_for_shapeshift(CARD_SWIFTNESS).is_some());
-    // Choice cards (Attack/Block first option → classified as Attack)
+    // Standard Choice cards (Attack/Block)
     assert!(classify_basic_action_for_shapeshift(CARD_RAGE).is_some());
     assert!(classify_basic_action_for_shapeshift(CARD_DETERMINATION).is_some());
+    // Eligible hero-specific Basic Actions
+    assert!(classify_basic_action_for_shapeshift(CARD_ARYTHEA_BATTLE_VERSATILITY).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_TOVAK_COLD_TOUGHNESS).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_WOLFHAWK_SWIFT_REFLEXES).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_WOLFHAWK_TIRELESSNESS).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_KRANG_SAVAGE_HARVESTING).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_KRANG_BATTLE_RAGE).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_BRAEVALAR_ONE_WITH_THE_LAND).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_BRAEVALAR_DRUIDIC_PATHS).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_AXE_THROW).is_some());
 }
 
 #[test]
@@ -3946,23 +4056,35 @@ fn shapeshift_excludes_non_combat_cards() {
     assert!(classify_basic_action_for_shapeshift(CARD_TRANQUILITY).is_none());
     assert!(classify_basic_action_for_shapeshift(CARD_PROMISE).is_none());
     assert!(classify_basic_action_for_shapeshift(CARD_THREATEN).is_none());
+    // Instinct already offers Move, Attack, and Block in both modes.
+    assert!(classify_basic_action_for_shapeshift(CARD_TOVAK_INSTINCT).is_none());
+    // Hero-specific Basic Actions without eligible fixed M/A/B leaves
+    assert!(classify_basic_action_for_shapeshift(CARD_GOLDYX_WILL_FOCUS).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_NOROWAS_NOBLE_MANNERS).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_KRANG_RUTHLESS_COERCION).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_GOLDYX_CRYSTAL_JOY).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_NOROWAS_REJUVENATE).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_ARYTHEA_MANA_PULL).is_none());
 }
 
 #[test]
 fn shapeshift_modifier_applied() {
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
-    state.combat = Some(Box::new(CombatState::default()));
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        ..CombatState::default()
+    }));
     // Single eligible card → auto-select card, then type select
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
+        &LegalAction::UseSkill { skill_id: SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
         epoch,
     ).unwrap();
     // Single card → auto-selected → ShapeshiftTypeSelect pending
     assert!(state.players[0].pending.has_active());
-    // Pick Block (index 1: Move excluded → options are Attack(0), Block(1))
+    // Pick Block (index 1: Move excluded → options are [Attack(0), Block(1)])
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
@@ -3974,6 +4096,1035 @@ fn shapeshift_modifier_applied() {
             target_type, ..
         } if *target_type == mk_types::modifier::ShapeshiftTarget::Block)
     ));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 2);
+}
+
+#[test]
+fn shapeshift_determination_powered_block_to_attack() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.blue = 1;
+    state.players[0].hand = vec![CardId::from(CARD_DETERMINATION)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Determination offers [Move(0), Attack(1)] because Block cannot change either mode.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_count = legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+        .count();
+    assert_eq!(choice_count, 2);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_DETERMINATION),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
+}
+
+#[test]
+fn shapeshift_march_powered_mana_source_select_pause_resume() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].crystals.green = 1;
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.source.dice.clear();
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_MARCH,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c))
+            if matches!(c.resolution, mk_types::pending::ChoiceResolution::ManaSourceSelect { .. })
+    ));
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 4);
+    assert_eq!(state.players[0].move_points, 0);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
+}
+
+#[test]
+fn shapeshift_downstream_attack_bonus_and_mana_overload_observe_transformed_effect() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_MARCH,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    const TEST_ATTACK_BONUS_MOD: &str = "test_attack_bonus";
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from(TEST_ATTACK_BONUS_MOD),
+        source: mk_types::modifier::ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::AttackBlockCardBonus {
+            attack_bonus: 2,
+            block_bonus: 0,
+            ranged_siege_attack_bonus: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+    // In solo mode, ManaOverload is usable by its owner on the turn after placement.
+    let placement_turn = state.turn_number;
+    state.turn_number = placement_turn + 1;
+    state.interactive_skill_center.push(InteractiveSkillPlacement {
+        skill_id: SkillId::from(mk_data::skills::SKILL_TOVAK_MANA_OVERLOAD),
+        owner_id: state.players[0].id.clone(),
+        placement_turn,
+        payload: InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Green,
+        },
+    });
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    // 4 (March powered -> Attack) + 2 (AttackBlockCardBonus) + 4 (ManaOverload Attack) = 10.
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 10);
+    assert_eq!(state.players[0].move_points, 0);
+    assert!(state.interactive_skill_center.is_empty());
+}
+
+#[test]
+fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
+    // 1. Druidic Paths basic -> Block keeps SelectHexForCostReduction.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        ..CombatState::default()
+    }));
+    state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_BRAEVALAR_DRUIDIC_PATHS,
+        mk_types::modifier::ShapeshiftTarget::Block,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 2);
+    assert_eq!(state.players[0].move_points, 0);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::TerrainCostReduction(ref p))
+            if matches!(p.mode, mk_types::pending::TerrainCostReductionMode::Hex)
+    ));
+
+    // 2. Cold Toughness powered -> Attack converts base Block 5 only, NOT bonus +3 Ice.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.blue = 1;
+    state.players[0].hand = vec![CardId::from(CARD_TOVAK_COLD_TOUGHNESS)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_TOVAK_COLD_TOUGHNESS,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 0);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.ice, 3);
+
+    // 3a. Direct element preservation check: Melee Fire Attack 3 -> Fire Block 3, and -> Move 3 (drops element).
+    let fire_attack = CardEffect::GainAttack {
+        amount: 3,
+        combat_type: CombatType::Melee,
+        element: Element::Fire,
+    };
+    let (fire_block, changed_block) = super::skills_complex::transform_effect_for_shapeshift(
+        &fire_attack,
+        mk_types::modifier::ShapeshiftTarget::Block,
+    );
+    assert!(changed_block);
+    assert!(matches!(
+        fire_block,
+        CardEffect::GainBlock { amount: 3, element: Element::Fire }
+    ));
+    let (moved, changed_move) = super::skills_complex::transform_effect_for_shapeshift(
+        &fire_attack,
+        mk_types::modifier::ShapeshiftTarget::Move,
+    );
+    assert!(changed_move);
+    assert!(matches!(moved, CardEffect::GainMove { amount: 3 }));
+
+    // 3b. Battle Versatility powered -> Move converts Melee/Block branches to Move 4 / Move 3
+    //     while leaving Ranged 3 and Siege 2 untouched.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.source.dice.clear();
+    state.players[0].crystals.red = 1;
+    state.players[0].hand = vec![CardId::from(CARD_ARYTHEA_BATTLE_VERSATILITY)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_ARYTHEA_BATTLE_VERSATILITY,
+        mk_types::modifier::ShapeshiftTarget::Move,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_ARYTHEA_BATTLE_VERSATILITY),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_count = legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+        .count();
+    assert_eq!(choice_count, 2);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+
+    // 4. Tirelessness powered -> Attack preserves DrawCards(1).
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.blue = 1;
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_WOLFHAWK_TIRELESSNESS)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_WOLFHAWK_TIRELESSNESS,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+
+    // 5. Savage Harvesting powered -> Attack preserves Rep -1.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.green = 1;
+    state.players[0].reputation = 0;
+    state.players[0].hand = vec![CardId::from(CARD_KRANG_SAVAGE_HARVESTING)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_KRANG_SAVAGE_HARVESTING,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_KRANG_SAVAGE_HARVESTING),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].reputation, -1);
+
+    // 6. Battle Rage powered -> Block preserves TakeWound.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.red = 1;
+    state.players[0].hand = vec![CardId::from(CARD_KRANG_BATTLE_RAGE)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_KRANG_BATTLE_RAGE,
+        mk_types::modifier::ShapeshiftTarget::Block,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_KRANG_BATTLE_RAGE),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 5);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+}
+
+#[test]
+fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
+    // 1. Swiftness powered Ranged 3 is NOT converted when Swiftness -> Block is active.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.white = 1;
+    state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_SWIFTNESS,
+        mk_types::modifier::ShapeshiftTarget::Block,
+    );
+    let rs_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(rs_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: Some(BasicManaColor::White) }
+            if card_id.as_str() == CARD_SWIFTNESS
+    )));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SWIFTNESS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
+
+    // 2. Sideways play of March does NOT consume ShapeshiftActive; duplicate March consumes 1 charge.
+    // Also verify non-goal leaves remain untouched: TerrainBasedBlock and Axe Throw Ranged.
+    let owtl = mk_data::cards::get_card(CARD_BRAEVALAR_ONE_WITH_THE_LAND).unwrap();
+    let (owtl_transformed, owtl_changed) = super::skills_complex::transform_effect_for_shapeshift(
+        &owtl.powered_effect,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    assert!(owtl_changed);
+    assert!(matches!(
+        owtl_transformed,
+        CardEffect::Choice { ref options }
+            if options.iter().any(|o| matches!(
+                o,
+                CardEffect::Other { effect_type: mk_types::effect::EffectType::TerrainBasedBlock }
+            ))
+    ));
+    let axe = mk_data::cards::get_card(CARD_AXE_THROW).unwrap();
+    let (_, axe_powered_changed) = super::skills_complex::transform_effect_for_shapeshift(
+        &axe.powered_effect,
+        mk_types::modifier::ShapeshiftTarget::Block,
+    );
+    assert!(!axe_powered_changed);
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.players[0].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+    ];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_MARCH,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 1);
+    assert_eq!(
+        state.active_modifiers.iter().filter(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )).count(),
+        1
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
+    let after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!after.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH
+    )));
+
+    // 3. Rage basic under Rage -> Attack introduces no new leaf, so charge is NOT consumed.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_RAGE,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Rage stays its untransformed 2-option Choice([Attack 2, Block 2]), so pick Attack (0).
+    assert!(state.players[0].pending.has_active());
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert_eq!(
+        state.active_modifiers.iter().filter(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )).count(),
+        1
+    );
+
+    // 4. Swift Reflexes powered under -> Move in RangedSiege discards Move, so charge is NOT consumed.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.white = 1;
+    state.players[0].hand = vec![CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_WOLFHAWK_SWIFT_REFLEXES,
+        mk_types::modifier::ShapeshiftTarget::Move,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Swift Reflexes stays its untransformed Choice([Ranged 3, Block 3]); legal_actions keeps Ranged (0) in RangedSiege.
+    let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_count = choice_legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+        .count();
+    assert_eq!(choice_count, 1);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    assert_eq!(state.players[0].move_points, 0);
+    assert_eq!(
+        state.active_modifiers.iter().filter(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )).count(),
+        1
+    );
+
+    // 5. Swift Reflexes powered under -> Attack in RangedSiege drops the new Melee 3 option, so charge is NOT consumed.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.white = 1;
+    state.players[0].hand = vec![CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_WOLFHAWK_SWIFT_REFLEXES,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_count = choice_legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+        .count();
+    assert_eq!(choice_count, 1);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(
+        state.active_modifiers.iter().filter(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )).count(),
+        1
+    );
+}
+
+#[test]
+fn shapeshift_card_boost_maximal_effect_and_non_shadowed_second_charge() {
+    // 1. CardBoost single target: Concentration powered transforms March powered (4 -> Attack 4 + 2 = 6).
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.green = 1;
+    state.players[0].hand = vec![CardId::from(CARD_CONCENTRATION), CardId::from(CARD_MARCH)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_MARCH,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: Some(BasicManaColor::Green) }
+            if card_id.as_str() == CARD_CONCENTRATION
+    )));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
+
+    // 2. CardBoost multi-target: picking Rage leaves March's ShapeshiftActive intact.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.green = 1;
+    state.players[0].hand = vec![
+        CardId::from(CARD_CONCENTRATION),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+    ];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_MARCH,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Pick Rage (index 1 among [March, Rage]).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+    assert_eq!(
+        state.active_modifiers.iter().filter(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )).count(),
+        1
+    );
+
+    // 3. MaximalEffect on March basic (x3) transforms all 3 copies and consumes 1 charge.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].pending.active = Some(ActivePending::MaximalEffect(
+        mk_types::pending::PendingMaximalEffect {
+            source_card_id: CardId::from(mk_data::cards::CARD_MAXIMAL_EFFECT),
+            multiplier: 3,
+            effect_kind: EffectMode::Basic,
+        },
+    ));
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_MARCH,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveMaximalEffect { hand_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
+
+    // 4. Stacked charges on Determination: charge 1 (Block, no-op on powered Block 5) does not shadow charge 2 (Attack).
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.blue = 1;
+    state.players[0].hand = vec![CardId::from(CARD_DETERMINATION)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_DETERMINATION,
+        mk_types::modifier::ShapeshiftTarget::Block,
+    );
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_DETERMINATION,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: Some(BasicManaColor::Blue) }
+            if card_id.as_str() == CARD_DETERMINATION
+    )));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_DETERMINATION),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    assert_eq!(state.active_modifiers.len(), 1);
+    assert!(matches!(
+        &state.active_modifiers[0].effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive {
+            target_type: mk_types::modifier::ShapeshiftTarget::Block,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn shapeshift_undo_restores_modifier_and_hand_card() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_MARCH,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert!(state.players[0].hand.is_empty());
+    assert!(state.active_modifiers.is_empty());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive {
+            target_card_id,
+            target_type: mk_types::modifier::ShapeshiftTarget::Attack,
+            ..
+        } if target_card_id.as_str() == CARD_MARCH
+    )));
+}
+
+#[test]
+fn shapeshift_type_select_labels_reflect_qualifying_modes() {
+    let (state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    let label_for = |card_id: &str, idx: usize| {
+        crate::choice_description::describe_choice_resolution(
+            &mk_types::pending::ChoiceResolution::ShapeshiftTypeSelect {
+                card_id: CardId::from(card_id),
+                hand_index: 0,
+            },
+            idx,
+            &state,
+            0,
+        )
+    };
+    // Swift Reflexes offers [Move(0), Attack(1), Block(2)]; Move qualifies via powered Block 3 -> Move 3.
+    assert_eq!(label_for(CARD_WOLFHAWK_SWIFT_REFLEXES, 0).as_deref(), Some("3 Move"));
+    // March offers [Attack(0), Block(1)] across Move 2 (basic) and Move 4 (powered) -> type-only label.
+    assert_eq!(label_for(CARD_MARCH, 0).as_deref(), Some("Attack"));
+    // Determination offers [Move(0), Attack(1)]; Attack qualifies via powered Block 5 -> Attack 5.
+    assert_eq!(label_for(CARD_DETERMINATION, 1).as_deref(), Some("5 Attack"));
+}
+
+#[test]
+fn shapeshift_rage_and_determination_to_move_outside_combat() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.source.dice.clear();
+    state.players[0].crystals.blue = 1;
+    state.players[0].hand = vec![CardId::from(CARD_RAGE), CardId::from(CARD_DETERMINATION)];
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_SHAPESHIFT
+    )));
+
+    // Shapeshift Rage -> Move (index 0) and play basic -> Move 2.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 2);
+
+    // Shapeshift Determination -> Move and play powered -> Move +5 (= 7 total).
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_DETERMINATION,
+        mk_types::modifier::ShapeshiftTarget::Move,
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: Some(BasicManaColor::Blue) }
+            if card_id.as_str() == CARD_DETERMINATION
+    )));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_DETERMINATION),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 7);
 }
 
 // =========================================================================
@@ -4010,15 +5161,6 @@ fn shapeshift_turn_cooldown() {
     activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_SHAPESHIFT);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_BRAEVALAR_SHAPESHIFT));
-}
-
-#[test]
-fn shapeshift_not_outside_combat() {
-    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
-    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
-    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_SHAPESHIFT)));
 }
 
 // ---- Puppet Master: additional tests ----

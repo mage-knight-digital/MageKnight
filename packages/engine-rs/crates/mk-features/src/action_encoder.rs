@@ -1189,15 +1189,17 @@ fn enrich_choice_resolution_semantics(
         }
         Sem::ShapeshiftType {
             target,
-            amount,
+            max_amount,
             element,
+            ..
         } => {
+            let scaled = scale(max_amount as f32, 10.0);
             match target {
-                ShapeshiftTarget::Move => scalars[SLOT_MOVE_VALUE] = scale(amount as f32, 10.0),
-                ShapeshiftTarget::Attack => scalars[SLOT_ATTACK_VALUE] = scale(amount as f32, 10.0),
-                ShapeshiftTarget::Block => scalars[SLOT_AMOUNT] = scale(amount as f32, 10.0),
+                ShapeshiftTarget::Move => scalars[SLOT_MOVE_VALUE] = scaled,
+                ShapeshiftTarget::Attack => scalars[SLOT_ATTACK_VALUE] = scaled,
+                ShapeshiftTarget::Block => scalars[SLOT_AMOUNT] = scaled,
             }
-            scalars[SLOT_AMOUNT] = scalars[SLOT_AMOUNT].max(scale(amount as f32, 10.0));
+            scalars[SLOT_AMOUNT] = scalars[SLOT_AMOUNT].max(scaled);
             if let Some(elem) = element {
                 set_element_one_hot(scalars, elem);
             }

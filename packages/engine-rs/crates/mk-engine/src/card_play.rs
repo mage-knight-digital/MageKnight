@@ -201,6 +201,12 @@ pub(crate) fn resolve_paid_card_with_continuation(
         card_payment::spend(state, player_idx, payment);
     }
 
+    let effect = crate::skills::skills_complex::consume_shapeshift_for_card(
+        state,
+        player_idx,
+        card_id.as_str(),
+        effect,
+    );
     let trigger_effect = (payment.is_some() && mode == EffectMode::Powered).then(|| effect.clone());
     let (outcome, nested_mana_spent) = continuation::run_effect_deferring_mana_enhancement(
         state,
