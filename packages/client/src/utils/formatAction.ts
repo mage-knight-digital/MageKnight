@@ -88,6 +88,9 @@ export function formatAction(action: LegalAction): string {
   if ("UseSkill" in action) {
     return `Skill: ${formatEntityName(action.UseSkill.skill_id)}`;
   }
+  if ("FlipSkillBack" in action) {
+    return `Flip back: ${formatEntityName(action.FlipSkillBack.skill_id)}`;
+  }
   if ("RecruitUnit" in action) {
     return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}`;
   }

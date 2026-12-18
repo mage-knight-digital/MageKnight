@@ -10,6 +10,7 @@ use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
 use crate::vocab::{
+    SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_NORMAL_FLIP_SKILL_BACK,
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
     SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
@@ -114,6 +115,13 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         }
         LegalAction::RotateMasterOfChaosFree => SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
         LegalAction::ReturnInteractiveSkill { .. } => "normal.skills.return",
+        LegalAction::FlipSkillBack { .. } => {
+            if in_combat {
+                SOURCE_COMBAT_FLIP_SKILL_BACK
+            } else {
+                SOURCE_NORMAL_FLIP_SKILL_BACK
+            }
+        }
 
         // === Pending resolutions ===
         LegalAction::ResolveVolkareAttack { decision } => match decision {
@@ -624,6 +632,12 @@ mod tests {
             );
             add(
                 base_state(in_combat),
+                LegalAction::FlipSkillBack {
+                    skill_id: skill_id.clone(),
+                },
+            );
+            add(
+                base_state(in_combat),
                 LegalAction::UseFactionToken {
                     token_id: mk_types::ids::FactionTokenId::from(
                         mk_data::faction_tokens::FIRE_GEM,
@@ -856,5 +870,18 @@ mod tests {
 
         let vocab_entries: BTreeSet<&str> = SOURCE_VOCAB.values().iter().copied().collect();
         assert_eq!(derived, vocab_entries);
+
+        // Verify FlipSkillBack maps to distinct normal vs combat source IDs (not swapped).
+        let flip_action = LegalAction::FlipSkillBack {
+            skill_id: SkillId::from(mk_data::skills::SKILL_KRANG_ARCANE_DISGUISE),
+        };
+        assert_eq!(
+            derive_source(&flip_action, &base_state(false), 0),
+            SOURCE_VOCAB.encode(SOURCE_NORMAL_FLIP_SKILL_BACK)
+        );
+        assert_eq!(
+            derive_source(&flip_action, &base_state(true), 0),
+            SOURCE_VOCAB.encode(SOURCE_COMBAT_FLIP_SKILL_BACK)
+        );
     }
 }

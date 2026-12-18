@@ -207,6 +207,11 @@ pub enum LegalAction {
     ReturnInteractiveSkill {
         skill_id: SkillId,
     },
+    /// Flip a special skill token back face-up (Shamanic Ritual as the turn action,
+    /// or Arcane Disguise by paying 1 green mana).
+    FlipSkillBack {
+        skill_id: SkillId,
+    },
     ResolveSourceOpeningReroll {
         reroll: bool,
     },

@@ -3,24 +3,29 @@ import { actionData, actionType, type LegalAction } from "../../rust/types";
 
 const USE_SKILL = "UseSkill" as const;
 const RETURN_INTERACTIVE_SKILL = "ReturnInteractiveSkill" as const;
+const FLIP_SKILL_BACK = "FlipSkillBack" as const;
 
 export interface SkillActions {
   /** Skills that can be used now, by id. */
   readonly usable: ReadonlyMap<string, LegalAction>;
   /** Skills lying in the middle of the table that can be turned down for their effect. */
   readonly returnable: ReadonlyMap<string, LegalAction>;
+  /** Flipped skills whose special flip-back trigger can be activated now, by id. */
+  readonly flippable: ReadonlyMap<string, LegalAction>;
 }
 
 export function extractSkillActions(actions: readonly LegalAction[]): SkillActions {
   const usable = new Map<string, LegalAction>();
   const returnable = new Map<string, LegalAction>();
+  const flippable = new Map<string, LegalAction>();
   for (const action of actions) {
     const type = actionType(action);
-    if (type !== USE_SKILL && type !== RETURN_INTERACTIVE_SKILL) continue;
+    if (type !== USE_SKILL && type !== RETURN_INTERACTIVE_SKILL && type !== FLIP_SKILL_BACK) continue;
     const skillId = actionData(action)?.["skill_id"] as string;
-    (type === USE_SKILL ? usable : returnable).set(skillId, action);
+    const target = type === USE_SKILL ? usable : type === RETURN_INTERACTIVE_SKILL ? returnable : flippable;
+    target.set(skillId, action);
   }
-  return { usable, returnable };
+  return { usable, returnable, flippable };
 }
 
 /**

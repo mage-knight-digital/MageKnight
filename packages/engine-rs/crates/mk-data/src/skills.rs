@@ -1392,8 +1392,12 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         .and_then(|effect| effect.describe())?;
 
     // Engine-level skill nuances not encoded in `CardEffect`.
-    if matches!(id, SKILL_KRANG_BATTLE_FRENZY | SKILL_KRANG_ARCANE_DISGUISE) {
-        desc.push_str(" (flips face-down)");
+    if id == SKILL_KRANG_BATTLE_FRENZY {
+        desc.push_str(" (flips face-down; flips back on rest)");
+    } else if id == SKILL_KRANG_SHAMANIC_RITUAL {
+        desc.push_str(" (flips face-down; flip back as turn action)");
+    } else if id == SKILL_KRANG_ARCANE_DISGUISE {
+        desc.push_str(" (flips face-down; flip back for Green mana)");
     } else if id == SKILL_NOROWAS_LEADERSHIP {
         desc.push_str(" (one unit activation this turn)");
     }
@@ -1855,10 +1859,10 @@ mod tests {
             // Krang (10)
             (SKILL_KRANG_SPIRIT_GUIDES, "Move 1, Block +1"),
             (SKILL_KRANG_BATTLE_HARDENED, "Reduce next matching Physical hit assigned to hero by 2 OR Reduce next matching Fire/Ice/ColdFire hit assigned to hero by 1"),
-            (SKILL_KRANG_BATTLE_FRENZY, "Attack 2 OR Attack 4 (flips face-down)"),
-            (SKILL_KRANG_SHAMANIC_RITUAL, "Red Mana 1 OR Blue Mana 1 OR Green Mana 1 OR White Mana 1 OR Gold Mana 1 OR Black Mana 1"),
+            (SKILL_KRANG_BATTLE_FRENZY, "Attack 2 OR Attack 4 (flips face-down; flips back on rest)"),
+            (SKILL_KRANG_SHAMANIC_RITUAL, "Red Mana 1 OR Blue Mana 1 OR Green Mana 1 OR White Mana 1 OR Gold Mana 1 OR Black Mana 1 (flips face-down; flip back as turn action)"),
             (SKILL_KRANG_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)"),
-            (SKILL_KRANG_ARCANE_DISGUISE, "Influence 2 OR Ignore reputation (flips face-down)"),
+            (SKILL_KRANG_ARCANE_DISGUISE, "Influence 2 OR Ignore reputation (flips face-down; flip back for Green mana)"),
             (SKILL_KRANG_PUPPET_MASTER, "Use a defeated enemy as Attack or Block"),
             (SKILL_KRANG_MASTER_OF_CHAOS, "Rotate chaos shield clockwise for a color-based effect"),
             (SKILL_KRANG_CURSE, "Enemy Attack -1 (min 0), or Armor -1 (min 1, not Arcane Immune)"),

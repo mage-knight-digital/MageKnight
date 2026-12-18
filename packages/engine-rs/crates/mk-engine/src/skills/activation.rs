@@ -9,7 +9,7 @@ use mk_data::skills::{
     SKILL_GOLDYX_UNIVERSAL_POWER,
     SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE,
     SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
-    SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_I_DONT_GIVE_A_DAMN, SKILL_TOVAK_MANA_OVERLOAD,
+    SKILL_KRANG_SHAMANIC_RITUAL, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_I_DONT_GIVE_A_DAMN, SKILL_TOVAK_MANA_OVERLOAD,
     SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
@@ -399,6 +399,12 @@ pub(crate) fn apply_use_skill(
                 .used_this_turn
                 .push(skill_id.clone());
         }
+        SkillUsageType::OncePerRound if skill_id.as_str() == SKILL_KRANG_SHAMANIC_RITUAL => {
+            let flipped = &mut player.skill_flip_state.flipped_skills;
+            if !flipped.contains(skill_id) {
+                flipped.push(skill_id.clone());
+            }
+        }
         SkillUsageType::OncePerRound | SkillUsageType::Interactive => {
             player
                 .skill_cooldowns
@@ -471,6 +477,113 @@ pub(crate) fn apply_use_skill(
     );
 
     // Note: skills do NOT set HAS_TAKEN_ACTION_THIS_TURN or PLAYED_CARD_FROM_HAND_THIS_TURN
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+/// Whether `skill_id` can currently be flipped back face-up via `FlipSkillBack`.
+pub(crate) fn can_flip_skill_back(
+    state: &GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> bool {
+    if state.phase != GamePhase::Round
+        || state.game_ended
+        || state.round_phase != RoundPhase::PlayerTurns
+        || !crate::legal_actions::is_active_player(state, player_idx)
+        || crate::legal_actions::immediate_blocking_pending_player_idx(state).is_some()
+        || state.pending_cooperative_assault.is_some()
+    {
+        return false;
+    }
+    let Some(player) = state.players.get(player_idx) else {
+        return false;
+    };
+    if player.pending.has_active()
+        || player
+            .flags
+            .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+        || !player.skills.contains(skill_id)
+        || !player.skill_flip_state.flipped_skills.contains(skill_id)
+    {
+        return false;
+    }
+    if crate::legal_actions::utils::must_forfeit_or_announce(state, player)
+        || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
+    {
+        return false;
+    }
+
+    match skill_id.as_str() {
+        SKILL_KRANG_SHAMANIC_RITUAL => {
+            state.combat.is_none()
+                && state.pending_cooperative_assault_end_turn.is_none()
+                && !player.flags.intersects(
+                    PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                        | PlayerFlags::IS_RESTING
+                        | PlayerFlags::HAS_RESTED_THIS_TURN
+                        | PlayerFlags::IS_INTERACTING
+                        | PlayerFlags::HAS_COMBATTED_THIS_TURN
+                        | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING,
+                )
+        }
+        SKILL_KRANG_ARCANE_DISGUISE => {
+            state
+                .combat
+                .as_ref()
+                .is_none_or(|c| c.phase != CombatPhase::AssignDamage)
+                && crate::mana::can_afford_mana_cost(state, player_idx, ManaColor::Green)
+        }
+        _ => false,
+    }
+}
+
+/// Flip a flipped skill back face-up via its printed trigger (Shamanic Ritual
+/// as the turn action, or Arcane Disguise by paying 1 green mana).
+pub(crate) fn apply_flip_skill_back(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<ApplyResult, ApplyError> {
+    if !can_flip_skill_back(state, player_idx, skill_id) {
+        return Err(ApplyError::InternalError(format!(
+            "Skill '{}' cannot be flipped back in the current state",
+            skill_id.as_str()
+        )));
+    }
+
+    match skill_id.as_str() {
+        SKILL_KRANG_SHAMANIC_RITUAL => {
+            let player = &mut state.players[player_idx];
+            player
+                .skill_flip_state
+                .flipped_skills
+                .retain(|s| s != skill_id);
+            player
+                .flags
+                .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        }
+        SKILL_KRANG_ARCANE_DISGUISE => {
+            let consumed_color =
+                crate::mana::consume_mana_cost(state, player_idx, ManaColor::Green).ok_or_else(
+                    || {
+                        ApplyError::InternalError(
+                            "Arcane Disguise flip-back: Green mana is no longer available".into(),
+                        )
+                    },
+                )?;
+            crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
+            state.players[player_idx]
+                .skill_flip_state
+                .flipped_skills
+                .retain(|s| s != skill_id);
+        }
+        _ => unreachable!("validated by can_flip_skill_back"),
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -601,6 +714,8 @@ pub(crate) fn apply_borrowed_skill(
         _ => {}
     }
 
+    // Shamanic Ritual is OncePerRound (1 repetition) and flips face-down instead of
+    // tracking used_this_round; use BorrowedSkill so borrowing never flips an owned copy.
     let repetitions = match def.usage_type {
         SkillUsageType::OncePerTurn => 2,
         SkillUsageType::OncePerRound => 1,
@@ -616,11 +731,18 @@ pub(crate) fn apply_borrowed_skill(
         })
         .collect();
 
+    let attribution = if skill_id.as_str() == SKILL_KRANG_SHAMANIC_RITUAL {
+        effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone())
+            .with_resolution(ChoiceResolution::BorrowedSkill)
+    } else {
+        effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone())
+    };
+
     effect_queue::continuation::run_effects(
         state,
         player_idx,
         effects,
-        effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone()),
+        attribution,
         Some(undo_stack),
     );
 

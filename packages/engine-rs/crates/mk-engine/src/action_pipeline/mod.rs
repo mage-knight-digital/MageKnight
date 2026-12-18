@@ -351,6 +351,9 @@ fn dispatch_action(
         LegalAction::ReturnInteractiveSkill { skill_id } => {
             skills_interactive::apply_return_interactive_skill(state, player_idx, skill_id)
         }
+        LegalAction::FlipSkillBack { skill_id } => {
+            skills::apply_flip_skill_back(state, player_idx, skill_id)
+        }
         LegalAction::SubsetSelect { index } => {
             tactics::apply_subset_select(state, player_idx, *index, undo_stack)
         }
@@ -575,6 +578,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::DeclareRest
         | LegalAction::CompleteRest { .. }
         | LegalAction::UseSkill { .. }
+        | LegalAction::FlipSkillBack { .. }
         | LegalAction::RotateMasterOfChaosFree
         | LegalAction::AnnounceEndOfRound
         | LegalAction::ProposeCooperativeAssault { .. }

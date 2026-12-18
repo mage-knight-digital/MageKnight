@@ -199,12 +199,14 @@ describe("the hero's mat", () => {
     expect(getNextLevelFame(10, 120)).toBeNull();
   });
 
-  it("tells skills you can use from skills you can turn down", () => {
+  it("tells skills you can use from skills you can turn down or flip back", () => {
     const use: LegalAction = { UseSkill: { skill_id: "arythea_burning_power" } };
     const turnDown: LegalAction = { ReturnInteractiveSkill: { skill_id: "arythea_ritual_of_pain" } };
-    const { usable, returnable } = extractSkillActions([use, turnDown, "EndTurn"]);
+    const flipBack: LegalAction = { FlipSkillBack: { skill_id: "krang_shamanic_ritual" } };
+    const { usable, returnable, flippable } = extractSkillActions([use, turnDown, flipBack, "EndTurn"]);
     expect([...usable]).toEqual([["arythea_burning_power", use]]);
     expect([...returnable]).toEqual([["arythea_ritual_of_pain", turnDown]]);
+    expect([...flippable]).toEqual([["krang_shamanic_ritual", flipBack]]);
   });
 });
 

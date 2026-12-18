@@ -1075,6 +1075,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ReturnInteractiveSkill { skill_id } => {
             format!("Return interactive skill: {}", skill_id.as_str())
         }
+        LegalAction::FlipSkillBack { skill_id } => {
+            format!("Flip skill back: {}", skill_id.as_str())
+        }
         LegalAction::AnnounceEndOfRound => "Announce end of round".into(),
         LegalAction::ForfeitTurn => "Forfeit turn (no cards)".into(),
         LegalAction::Undo => "Undo".into(),
