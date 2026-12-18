@@ -94,6 +94,24 @@ const CARD_DRAWING_SKILLS: &[&str] = &[
     SKILL_BRAEVALAR_REGENERATE,
 ];
 
+/// Enumerate available skill activations matching `predicate`.
+pub(super) fn enumerate_skills_matching(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+    predicate: impl Fn(&str) -> bool,
+) {
+    let mut all_skills = Vec::new();
+    enumerate_skill_activations(state, player_idx, &mut all_skills);
+    for action in all_skills {
+        if let LegalAction::UseSkill { ref skill_id } = action {
+            if predicate(skill_id.as_str()) {
+                actions.push(action);
+            }
+        }
+    }
+}
+
 /// Enumerate only card-drawing skills available to the player.
 /// Used when must_slow_recover is true — these are the only skills that
 /// can provide a playable card to satisfy the minimum turn requirement.
@@ -102,16 +120,9 @@ pub(super) fn enumerate_card_drawing_skills(
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    // Reuse full skill enumeration, then filter to card-drawing skills only.
-    let mut all_skills = Vec::new();
-    enumerate_skill_activations(state, player_idx, &mut all_skills);
-    for action in all_skills {
-        if let LegalAction::UseSkill { ref skill_id } = action {
-            if CARD_DRAWING_SKILLS.contains(&skill_id.as_str()) {
-                actions.push(action);
-            }
-        }
-    }
+    enumerate_skills_matching(state, player_idx, actions, |id| {
+        CARD_DRAWING_SKILLS.contains(&id)
+    });
 }
 
 /// Enumerate `FlipSkillBack` actions for flipped skills whose flip-back trigger

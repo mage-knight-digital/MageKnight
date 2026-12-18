@@ -50,13 +50,28 @@ pub(crate) fn puppet_master_expend_modes(state: &GameState, player_idx: usize) -
     (allow_attack, allow_block)
 }
 
+/// Indices into `player.kept_enemy_tokens` usable in the current combat phase.
+/// Excludes zero-attack tokens (e.g. summoners deferred to `#1482`) during Attack
+/// so they cannot be discarded for zero effect; Block remains available in Block phase.
+fn puppet_master_usable_token_indices(state: &GameState, player_idx: usize) -> Vec<usize> {
+    let (phase_attack, phase_block) = puppet_master_expend_modes(state, player_idx);
+    if !phase_attack && !phase_block {
+        return Vec::new();
+    }
+    state.players[player_idx]
+        .kept_enemy_tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, token)| {
+            let can_attack = phase_attack && compute_puppet_master_attacks(token).total() > 0;
+            (can_attack || phase_block).then_some(idx)
+        })
+        .collect()
+}
+
 /// Whether `player_idx` can currently expend a kept enemy token via Puppet Master.
 pub(crate) fn puppet_master_can_expend(state: &GameState, player_idx: usize) -> bool {
-    if state.players[player_idx].kept_enemy_tokens.is_empty() {
-        return false;
-    }
-    let (allow_attack, allow_block) = puppet_master_expend_modes(state, player_idx);
-    allow_attack || allow_block
+    !puppet_master_usable_token_indices(state, player_idx).is_empty()
 }
 
 /// Map a `PuppetMasterUseMode` option index to `Some(true)` (Attack) or `Some(false)` (Block).
@@ -132,22 +147,23 @@ fn start_puppet_master_expend(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<(), ApplyError> {
-    let kept_len = state.players[player_idx].kept_enemy_tokens.len();
-    if kept_len == 0 {
+    let usable_indices = puppet_master_usable_token_indices(state, player_idx);
+    if usable_indices.is_empty() {
         return Err(ApplyError::InternalError(
-            "Puppet Master: no kept enemy tokens".into(),
+            "Puppet Master: no usable kept enemy tokens".into(),
         ));
     }
-    if kept_len == 1 {
-        setup_puppet_master_use_mode(state, player_idx, skill_id, 0);
+    if usable_indices.len() == 1 {
+        setup_puppet_master_use_mode(state, player_idx, skill_id, usable_indices[0]);
     } else {
-        let token_indices: Vec<usize> = (0..kept_len).collect();
         super::set_skill_placeholder_choice(
             state,
             player_idx,
             skill_id,
-            token_indices.len(),
-            mk_types::pending::ChoiceResolution::PuppetMasterSelectToken { token_indices },
+            usable_indices.len(),
+            mk_types::pending::ChoiceResolution::PuppetMasterSelectToken {
+                token_indices: usable_indices,
+            },
         );
     }
     Ok(())
@@ -197,14 +213,15 @@ fn setup_puppet_master_use_mode(
     skill_id: &SkillId,
     token_index: usize,
 ) {
-    let (allow_attack, allow_block) = puppet_master_expend_modes(state, player_idx);
+    let (phase_attack, allow_block) = puppet_master_expend_modes(state, player_idx);
+    let token = &state.players[player_idx].kept_enemy_tokens[token_index];
+    let attack_elements = compute_puppet_master_attacks(token);
+    let allow_attack = phase_attack && attack_elements.total() > 0;
     let option_count = usize::from(allow_attack) + usize::from(allow_block);
     if option_count == 0 {
         return;
     }
 
-    let token = &state.players[player_idx].kept_enemy_tokens[token_index];
-    let attack_elements = compute_puppet_master_attacks(token);
     let block_value = token.armor.div_ceil(2);
     let block_element = derive_block_element_from_enemy(token.enemy_id.as_str());
 

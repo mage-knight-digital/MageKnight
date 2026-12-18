@@ -4255,7 +4255,7 @@ fn puppet_master_multi_attack_elusive_arcane_immunity_and_summoner() {
         // Ice resistance -> Fire Block.
         (
             ENEMY_HYDRA,
-            mk_types::state::ElementalValues { physical: 3, ..Default::default() },
+            Some(mk_types::state::ElementalValues { physical: 3, ..Default::default() }),
             3,
             Element::Fire,
             "3 Physical Attack",
@@ -4263,7 +4263,7 @@ fn puppet_master_multi_attack_elusive_arcane_immunity_and_summoner() {
         // Elemental Priests: 3 Fire + 3 Ice -> 2 Fire + 2 Ice.
         (
             ENEMY_ELEMENTAL_PRIESTS,
-            mk_types::state::ElementalValues { fire: 2, ice: 2, ..Default::default() },
+            Some(mk_types::state::ElementalValues { fire: 2, ice: 2, ..Default::default() }),
             2,
             Element::ColdFire,
             "2 Fire + 2 Ice Attack",
@@ -4271,7 +4271,7 @@ fn puppet_master_multi_attack_elusive_arcane_immunity_and_summoner() {
         // Heroes: 5 Phys + 3 Phys -> 3 + 2 = 5 Phys (def.attack was 5).
         (
             ENEMY_HEROES,
-            mk_types::state::ElementalValues { physical: 5, ..Default::default() },
+            Some(mk_types::state::ElementalValues { physical: 5, ..Default::default() }),
             2,
             Element::Physical,
             "5 Physical Attack",
@@ -4279,26 +4279,26 @@ fn puppet_master_multi_attack_elusive_arcane_immunity_and_summoner() {
         // Crystal Sprites (Elusive): base armor 1 (not armor_elusive 2) -> 1 Fire Block.
         (
             ENEMY_CRYSTAL_SPRITES,
-            mk_types::state::ElementalValues { ice: 2, ..Default::default() },
+            Some(mk_types::state::ElementalValues { ice: 2, ..Default::default() }),
             1,
             Element::Fire,
             "2 Ice Attack",
         ),
-        // Dragon Summoner (ArcaneImmunity + Summon): 0 Attack (deferred #1482), 4 Physical Block.
+        // Dragon Summoner (ArcaneImmunity + Summon): Attack disabled until #1482, 4 Physical Block.
         (
             ENEMY_DRAGON_SUMMONER,
-            mk_types::state::ElementalValues::default(),
+            None,
             4,
             Element::Physical,
-            "0 Physical Attack",
+            "",
         ),
-        // Orc Summoners (Summon): 0 Attack (deferred #1482), 2 Physical Block.
+        // Orc Summoners (Summon): Attack disabled until #1482, 2 Physical Block.
         (
             ENEMY_ORC_SUMMONERS,
-            mk_types::state::ElementalValues::default(),
+            None,
             2,
             Element::Physical,
-            "0 Physical Attack",
+            "",
         ),
     ];
 
@@ -4310,15 +4310,26 @@ fn puppet_master_multi_attack_elusive_arcane_immunity_and_summoner() {
         assert_eq!(state.players[0].kept_enemy_tokens.len(), 1, "{enemy_id} must be keepable");
         state.players[0].skill_cooldowns.used_this_turn.clear();
         state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-        activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
-        let desc = describe_active_pending(&state, 0);
-        assert_eq!(desc.options[0].label, expected_label, "{enemy_id} attack label");
-        resolve_choice(&mut state, &mut undo, 0);
-        assert_eq!(
-            state.players[0].combat_accumulator.attack.normal_elements,
-            expected_atk,
-            "{enemy_id} attack elements"
-        );
+        if let Some(expected_attack) = expected_atk {
+            activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+            let desc = describe_active_pending(&state, 0);
+            assert_eq!(desc.options[0].label, expected_label, "{enemy_id} attack label");
+            resolve_choice(&mut state, &mut undo, 0);
+            assert_eq!(
+                state.players[0].combat_accumulator.attack.normal_elements,
+                expected_attack,
+                "{enemy_id} attack elements"
+            );
+        } else {
+            let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            assert!(
+                !las.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+                )),
+                "{enemy_id} must not offer zero-value Attack expend before #1482"
+            );
+        }
 
         // Block expend
         let (mut state, mut undo) = setup_combat_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER, &[enemy_id]);
@@ -4337,6 +4348,26 @@ fn puppet_master_multi_attack_elusive_arcane_immunity_and_summoner() {
             "{enemy_id} block elements"
         );
     }
+
+    // With [Orc Summoners, Prowlers] in Attack phase, token selection filters out the summoner
+    // and auto-selects Prowlers directly.
+    let (mut state, mut undo) = setup_puppet_master_state(CombatPhase::Attack);
+    state.players[0].kept_enemy_tokens.insert(
+        0,
+        mk_types::state::KeptEnemyToken {
+            enemy_id: mk_types::ids::EnemyId::from(ENEMY_ORC_SUMMONERS),
+            token_id: None,
+            name: "Orc Summoners".to_string(),
+            attack: 0,
+            attack_element: Element::Physical,
+            armor: 4,
+        },
+    );
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    assert_eq!(describe_active_pending(&state, 0).options[0].label, "2 Physical Attack");
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
+    assert_eq!(state.players[0].kept_enemy_tokens[0].enemy_id.as_str(), ENEMY_ORC_SUMMONERS);
 }
 
 #[test]
@@ -4639,6 +4670,83 @@ fn puppet_master_cooldown_and_mysterious_box_keepable_gating() {
     ).unwrap();
     crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
     assert!(state.players[0].keepable_enemy_tokens.is_empty());
+}
+
+#[test]
+fn puppet_master_post_combat_keep_with_empty_hand_and_deck() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
+    let hex_coord = mk_types::hex::HexCoord::new(0, 0);
+    let token_id = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[token_id.clone()],
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    state.players[0].hand.clear();
+    state.players[0].deck.clear();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    crate::action_pipeline::combat_end::end_combat(&mut state, 0);
+    undo.set_checkpoint();
+
+    let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        las.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+        )),
+        "Puppet Master must remain legal post-combat before forced ForfeitTurn"
+    );
+    assert!(las.actions.contains(&LegalAction::ForfeitTurn));
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
+    assert_eq!(state.players[0].kept_enemy_tokens[0].token_id, Some(token_id.clone()));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
+    assert!(!state.enemy_tokens.green_discard.contains(&token_id));
+
+    // Multiplayer: available alongside AnnounceEndOfRound and again alongside ForfeitTurn.
+    let (mut mp_state, mut mp_undo) =
+        setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
+    let mp_token = setup_hex_enemy_combat(&mut mp_state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
+    crate::combat::execute_enter_combat(
+        &mut mp_state,
+        0,
+        &[mp_token.clone()],
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    mp_state.players[0].hand.clear();
+    mp_state.players[0].deck.clear();
+    crate::combat::settle_defeated_enemies(&mut mp_state, 0, &[0]).unwrap();
+    crate::action_pipeline::combat_end::end_combat(&mut mp_state, 0);
+    mp_undo.set_checkpoint();
+
+    let las = enumerate_legal_actions_with_undo(&mp_state, 0, &mp_undo);
+    assert!(las.actions.contains(&LegalAction::AnnounceEndOfRound));
+    assert!(las.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+    )));
+    let epoch = mp_state.action_epoch;
+    apply_legal_action(&mut mp_state, &mut mp_undo, 0, &LegalAction::AnnounceEndOfRound, epoch).unwrap();
+    let las = enumerate_legal_actions_with_undo(&mp_state, 0, &mp_undo);
+    assert!(las.actions.contains(&LegalAction::ForfeitTurn));
+    assert!(las.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+    )));
+    activate_skill(&mut mp_state, &mut mp_undo, SKILL_KRANG_PUPPET_MASTER);
+    assert_eq!(mp_state.players[0].kept_enemy_tokens.len(), 1);
+    assert_eq!(mp_state.players[0].kept_enemy_tokens[0].token_id, Some(mp_token));
 }
 
 #[test]

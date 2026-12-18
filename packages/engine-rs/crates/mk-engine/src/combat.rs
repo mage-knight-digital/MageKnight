@@ -168,7 +168,8 @@ fn player_has_circlet_access(state: &GameState, player_idx: usize) -> bool {
 /// Whether `player_idx` could legitimately keep a defeated enemy via Puppet Master
 /// this turn (owns it off turn-cooldown, or has Circlet / unrevealed Mysterious Box
 /// access while Puppet Master is owned or in the common offer).
-/// Keeps enemy token piles untouched when Puppet Master cannot be activated this turn.
+/// Keeps enemy token piles untouched when Puppet Master cannot be activated this turn;
+/// intentionally does not peek at hidden `decks.artifact_deck` for late Circlet draws.
 fn player_can_keep_enemies(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
     let owns_pm = player
