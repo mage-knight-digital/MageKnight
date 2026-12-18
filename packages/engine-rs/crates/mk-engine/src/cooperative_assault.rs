@@ -5029,4 +5029,97 @@ mod tests {
             "Deferred Mana Steal turn-start tactic pending must be restored after out-of-turn Wolf's Howl choices resolve"
         );
     }
+
+    #[test]
+    fn step8_preserves_stashed_turn_start_tactic_across_step8_choice() {
+        use crate::action_pipeline::{apply_legal_action, build_turn_start_tactic_pending};
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_ARYTHEA_DARK_FIRE_MAGIC;
+        use mk_data::tactics::TACTIC_MANA_STEAL;
+        use mk_types::ids::SkillId;
+        use mk_types::pending::{ActivePending, PendingTacticDecision};
+
+        const DIE_0: &str = "step8_mana_steal_die_0";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+        state.source.dice = make_source_dice(&[(DIE_0, ManaColor::Green, false)]);
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+
+        let dark_fire = SkillId::from(SKILL_ARYTHEA_DARK_FIRE_MAGIC);
+        state.players[1].skills.push(dark_fire.clone());
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+        state.players[1].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        state.players[1].pending.active =
+            build_turn_start_tactic_pending(&state, 1, TACTIC_MANA_STEAL);
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+        ));
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        let p0_end = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_end.epoch)
+            .unwrap();
+
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
+        assert!(state.players[1].pending.active.is_none());
+        assert!(state.players[1].pending.stashed_turn_start_pending.is_some());
+
+        // Resolve a skill PendingChoice while in Step 8 -> must keep ManaSteal stashed until Step 8 EndTurn.
+        let p1_step8_use = enumerate_legal_actions(&state, 1);
+        assert!(p1_step8_use
+            .actions
+            .contains(&LegalAction::UseSkill { skill_id: dark_fire.clone() }));
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::UseSkill { skill_id: dark_fire },
+            p1_step8_use.epoch,
+        )
+        .unwrap();
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::Choice(_))
+        ));
+
+        let p1_choice = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            p1_choice.epoch,
+        )
+        .unwrap();
+
+        assert!(
+            state.players[1].pending.active.is_none(),
+            "Step 8 ResolveChoice must NOT prematurely restore Step-8-stashed ManaSteal"
+        );
+        assert!(state.players[1].pending.stashed_turn_start_pending.is_some());
+
+        // Ending p1's Step 8 restores ManaSteal cleanly back into pending.active.
+        let p1_end = enumerate_legal_actions(&state, 1);
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_end.epoch)
+            .unwrap();
+        assert!(state.players[1].pending.stashed_turn_start_pending.is_none());
+        assert!(
+            matches!(
+                state.players[1].pending.active,
+                Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+            ),
+            "Finishing Step 8 must restore stashed ManaSteal pending"
+        );
+    }
 }

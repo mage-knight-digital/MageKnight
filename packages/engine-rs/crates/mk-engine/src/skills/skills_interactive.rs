@@ -318,7 +318,7 @@ fn wolfs_howl_armor_eligible_enemies<'a>(
 }
 
 /// Howl of the Pack Attack -1 eligible enemies for `player_id`: undefeated,
-/// non-hidden, player-targetable enemies faced by `player_id` excluding Summon/SummonGreen.
+/// non-hidden, player-targetable enemies faced by `player_id` excluding summoners.
 fn wolfs_howl_attack_eligible_enemies<'a>(
     combat: &'a CombatState,
     player_id: &'a str,

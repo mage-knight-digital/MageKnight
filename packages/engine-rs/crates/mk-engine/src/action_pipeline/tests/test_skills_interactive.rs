@@ -484,15 +484,25 @@ fn natures_vengeance_cumbersome_spend_move() {
 
 #[test]
 fn natures_vengeance_excludes_summoners() {
-    let (state, _undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_ORC_SUMMONERS],
-    );
-    // orc_summoners has Summon ability → should NOT show UseSkill
-    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a|
-        matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
-    ));
+    use mk_data::enemies::ENEMY_DRAGON_SUMMONER;
+
+    for summoner in [ENEMY_ORC_SUMMONERS, ENEMY_DRAGON_SUMMONER] {
+        let (state, _undo) = setup_two_player_combat_with_skill(
+            Hero::Braevalar,
+            SKILL_BRAEVALAR_NATURES_VENGEANCE,
+            &[summoner],
+        );
+        // Summoners (top-level or per-attack like Dragon Summoner) → should NOT show UseSkill
+        let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+        assert!(
+            !actions.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::UseSkill { skill_id }
+                    if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+            )),
+            "Nature's Vengeance must exclude summoner {summoner}"
+        );
+    }
 }
 
 #[test]

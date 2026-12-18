@@ -4801,19 +4801,13 @@ mod tests {
             "root-relative key must canonicalize interactive_skill_center order"
         );
 
-        let mut with_wolfs_howl = state.clone();
-        with_wolfs_howl.interactive_skill_center.push(
-            mk_types::state::InteractiveSkillPlacement {
-                skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_WOLFHAWK_WOLFS_HOWL),
-                owner_id: state.players[0].id.clone(),
-                placement_turn: 0,
-                payload: mk_types::state::InteractiveSkillPayload::WolfsHowl,
-            },
-        );
+        let mut with_wolfs_howl = with_prayer_t0.clone();
+        with_wolfs_howl.interactive_skill_center[0].payload =
+            mk_types::state::InteractiveSkillPayload::WolfsHowl;
         assert_ne!(
             combat_transposition_key(&with_prayer_t0),
             combat_transposition_key(&with_wolfs_howl),
-            "key must distinguish WolfsHowl from other interactive payloads"
+            "key must distinguish WolfsHowl payload tag independently of skill_id"
         );
 
         let mut with_source_return_0 = state.clone();
