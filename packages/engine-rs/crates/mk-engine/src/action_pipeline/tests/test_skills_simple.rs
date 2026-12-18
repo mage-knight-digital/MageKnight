@@ -2299,6 +2299,99 @@ fn arcane_disguise_flip_back_source_die_undo_and_checked_rejection() {
     assert_eq!(state.players[0].crystals.green, 0);
 }
 
+#[test]
+fn arcane_disguise_flips_back_while_resting() {
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+    };
+
+    // 1. Standard rest: DeclareRest sets IS_RESTING; Arcane Disguise can still flip back.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].crystals.green = 1;
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::DeclareRest));
+    assert!(state.players[0].flags.contains(PlayerFlags::IS_RESTING));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&flip_back),
+        "Arcane Disguise flip-back should be offered while IS_RESTING"
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+    assert_eq!(state.players[0].crystals.green, 0);
+    assert!(state.players[0].skill_flip_state.flipped_skills.is_empty());
+    assert!(state.players[0].flags.contains(PlayerFlags::IS_RESTING));
+
+    // 2. Slow recovery: all wounds in hand + DeclareRest (IS_RESTING) -> still allows Arcane Disguise flip-back.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
+    state.players[0].crystals.green = 1;
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::DeclareRest));
+    assert!(state.players[0].flags.contains(PlayerFlags::IS_RESTING));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&flip_back),
+        "Arcane Disguise flip-back should be offered during slow recovery IS_RESTING"
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+    assert!(state.players[0].skill_flip_state.flipped_skills.is_empty());
+}
+
+#[test]
+fn flip_skill_back_blocked_by_other_players_immediate_blocking_pending() {
+    use mk_types::effect::CardEffect;
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+    };
+
+    let mut state = crate::setup::create_two_player_game(42, Hero::Krang, Hero::Braevalar);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.current_player_index = 0;
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+    state.players[0].crystals.green = 1;
+    state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop, CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&flip_back));
+
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).is_err(),
+        "Direct apply_legal_action for FlipSkillBack must reject while another player holds an immediate blocking pending"
+    );
+}
+
 // ---- Shamanic Ritual (Krang) ----
 
 #[test]
@@ -2343,6 +2436,39 @@ fn shamanic_ritual_round_cooldown() {
             .iter()
             .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
         "Shamanic Ritual must not block itself via used_this_round"
+    );
+}
+
+#[test]
+fn shamanic_ritual_resets_across_real_round_transition_when_left_flipped() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_SHAMANIC_RITUAL);
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_SHAMANIC_RITUAL);
+    resolve_choice(&mut state, &mut undo, 0);
+
+    let use_skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL),
+    };
+    let same_round = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!same_round.actions.contains(&use_skill));
+
+    // Real round transition without using FlipSkillBack: tactics -> SelectTactic -> Round 2 Turn 1.
+    crate::end_turn::end_round(&mut state);
+    assert_eq!(state.round, 2);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert!(
+        state.players[0].skill_flip_state.flipped_skills.is_empty(),
+        "end_round must unflip Shamanic Ritual even if left face-down"
+    );
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::SelectTactic { tactic_id } if tactic_id.as_str() == mk_data::tactics::TACTIC_FROM_THE_DUSK)
+    });
+    assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+
+    let round2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        round2.actions.contains(&use_skill),
+        "Shamanic Ritual must be usable on Round 2 Turn 1 after real TacticsSelection transition"
     );
 }
 

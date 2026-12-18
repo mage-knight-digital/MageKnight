@@ -487,6 +487,7 @@ pub(crate) fn can_flip_skill_back(
         || state.game_ended
         || state.round_phase != RoundPhase::PlayerTurns
         || !crate::legal_actions::is_active_player(state, player_idx)
+        || crate::legal_actions::immediate_blocking_pending_player_idx(state).is_some()
         || state.pending_cooperative_assault.is_some()
     {
         return false;
@@ -495,9 +496,9 @@ pub(crate) fn can_flip_skill_back(
         return false;
     };
     if player.pending.has_active()
-        || player.flags.intersects(
-            PlayerFlags::IS_RESTING | PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT,
-        )
+        || player
+            .flags
+            .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
         || !player.skills.contains(skill_id)
         || !player.skill_flip_state.flipped_skills.contains(skill_id)
     {
@@ -506,12 +507,14 @@ pub(crate) fn can_flip_skill_back(
     // Mirror the early-return gates in `legal_actions::enumerate_legal_actions_with_undo`.
     let must_forfeit_or_announce = player.hand.is_empty()
         && player.deck.is_empty()
+        && !player.flags.contains(PlayerFlags::IS_RESTING)
         && state.combat.is_none()
         && state.pending_volkare_attack.is_none()
         && state.pending_cooperative_assault_end_turn.is_none();
     let must_slow_recover = crate::legal_actions::utils::hand_is_all_wounds(player)
         && !player.flags.intersects(
-            PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
+            PlayerFlags::IS_RESTING
+                | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
                 | PlayerFlags::HAS_RESTED_THIS_TURN
                 | PlayerFlags::HAS_COMBATTED_THIS_TURN
                 | PlayerFlags::DISCARDED_CARD_THIS_TURN,
@@ -527,6 +530,7 @@ pub(crate) fn can_flip_skill_back(
                 && state.pending_cooperative_assault_end_turn.is_none()
                 && !player.flags.intersects(
                     PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                        | PlayerFlags::IS_RESTING
                         | PlayerFlags::HAS_RESTED_THIS_TURN
                         | PlayerFlags::IS_INTERACTING
                         | PlayerFlags::HAS_COMBATTED_THIS_TURN
