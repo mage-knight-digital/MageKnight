@@ -341,21 +341,28 @@ pub(crate) fn transform_effect_for_shapeshift(
 
     match effect {
         CardEffect::Choice { options } => {
-            let mut changed = false;
+            let orig_leaves: Vec<_> = options
+                .iter()
+                .filter_map(classify_shapeshift_leaf)
+                .collect();
+            let mut introduced_change = false;
             let mut seen_leaves = Vec::new();
             let mut new_options = Vec::with_capacity(options.len());
             for opt in options {
                 let (transformed, opt_changed) = transform_effect_for_shapeshift(opt, target_type);
-                changed |= opt_changed;
-                if let Some(leaf) = classify_shapeshift_leaf(&transformed) {
+                let leaf = classify_shapeshift_leaf(&transformed);
+                if let Some(leaf) = leaf {
                     if seen_leaves.contains(&leaf) {
                         continue;
                     }
                     seen_leaves.push(leaf);
                 }
+                if opt_changed && leaf.is_none_or(|l| !orig_leaves.contains(&l)) {
+                    introduced_change = true;
+                }
                 new_options.push(transformed);
             }
-            if !changed {
+            if !introduced_change {
                 (effect.clone(), false)
             } else {
                 (CardEffect::Choice { options: new_options }, true)
@@ -379,37 +386,19 @@ pub(crate) fn transform_effect_for_shapeshift(
     }
 }
 
-/// Return the first active `ShapeshiftActive` target type matching `card_id` for `player_idx`.
-pub(crate) fn active_shapeshift_target(
+/// Find the first `ShapeshiftActive` modifier matching `card_id` for `player_idx`
+/// that introduces a genuinely new, phase-useful transformation for `effect`,
+/// returning `(modifier_index, transformed_effect)`.
+fn find_transforming_shapeshift(
     state: &GameState,
     player_idx: usize,
     card_id: &str,
-) -> Option<mk_types::modifier::ShapeshiftTarget> {
-    let player_id = &state.players[player_idx].id;
-    crate::modifiers::modifiers_for(
-        &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    )
-    .find_map(|m| match &m.effect {
-        mk_types::modifier::ModifierEffect::ShapeshiftActive {
-            target_card_id,
-            target_type,
-            ..
-        } if target_card_id.as_str() == card_id => Some(*target_type),
-        _ => None,
-    })
-}
+    effect: &mk_types::effect::CardEffect,
+) -> Option<(usize, mk_types::effect::CardEffect)> {
+    use mk_types::effect::CardEffect;
 
-/// Apply the first matching `ShapeshiftActive` modifier for `card_id` and consume
-/// that single modifier if at least one leaf was transformed.
-pub(crate) fn consume_shapeshift_for_card(
-    state: &mut GameState,
-    player_idx: usize,
-    card_id: &str,
-    effect: mk_types::effect::CardEffect,
-) -> mk_types::effect::CardEffect {
     let player_id = &state.players[player_idx].id;
-    let found = state.active_modifiers.iter().enumerate().find_map(|(idx, m)| {
+    state.active_modifiers.iter().enumerate().find_map(|(idx, m)| {
         if !crate::modifiers::modifier_applies_to_player(m, player_id) {
             return None;
         }
@@ -418,17 +407,64 @@ pub(crate) fn consume_shapeshift_for_card(
                 target_card_id,
                 target_type,
                 ..
-            } if target_card_id.as_str() == card_id => Some((idx, *target_type)),
+            } if target_card_id.as_str() == card_id => {
+                let (transformed, changed) =
+                    transform_effect_for_shapeshift(effect, *target_type);
+                if !changed {
+                    return None;
+                }
+                if let (
+                    CardEffect::Choice { options: orig_opts },
+                    CardEffect::Choice { options: new_opts },
+                ) = (effect, &transformed)
+                {
+                    let orig_leaves: Vec<_> = orig_opts
+                        .iter()
+                        .filter_map(classify_shapeshift_leaf)
+                        .collect();
+                    let has_useful_new_option = new_opts.iter().any(|opt| {
+                        crate::effect_queue::is_useful_in_current_combat_phase(
+                            state, player_idx, opt,
+                        ) && classify_shapeshift_leaf(opt)
+                            .is_some_and(|leaf| !orig_leaves.contains(&leaf))
+                    });
+                    if !has_useful_new_option {
+                        return None;
+                    }
+                }
+                Some((idx, transformed))
+            }
             _ => None,
         }
-    });
-    let Some((idx, target_type)) = found else {
+    })
+}
+
+/// Apply the first transforming `ShapeshiftActive` modifier for `card_id` without
+/// consuming it, returning `(effect, was_transformed)`.
+pub(crate) fn apply_shapeshift_for_card<'a>(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &str,
+    effect: &'a mk_types::effect::CardEffect,
+) -> (std::borrow::Cow<'a, mk_types::effect::CardEffect>, bool) {
+    match find_transforming_shapeshift(state, player_idx, card_id, effect) {
+        Some((_, transformed)) => (std::borrow::Cow::Owned(transformed), true),
+        None => (std::borrow::Cow::Borrowed(effect), false),
+    }
+}
+
+/// Apply and consume the first transforming `ShapeshiftActive` modifier for `card_id`.
+pub(crate) fn consume_shapeshift_for_card(
+    state: &mut GameState,
+    player_idx: usize,
+    card_id: &str,
+    effect: mk_types::effect::CardEffect,
+) -> mk_types::effect::CardEffect {
+    let Some((idx, transformed)) = find_transforming_shapeshift(state, player_idx, card_id, &effect)
+    else {
         return effect;
     };
-    let (transformed, changed) = transform_effect_for_shapeshift(&effect, target_type);
-    if changed {
-        state.active_modifiers.remove(idx);
-    }
+    state.active_modifiers.remove(idx);
     transformed
 }
 

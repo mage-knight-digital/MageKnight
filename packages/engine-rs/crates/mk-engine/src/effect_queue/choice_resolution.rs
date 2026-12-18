@@ -155,13 +155,29 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::BoostTarget {
             eligible_hand_indices,
         } => {
-            // Move the selected card from hand to play_area
+            // Move the selected card from hand to play_area and consume ShapeshiftActive
+            // only for the chosen target (never for unchosen options).
             if choice_index < eligible_hand_indices.len() {
                 let hand_idx = eligible_hand_indices[choice_index];
-                let player = &mut state.players[player_idx];
-                if hand_idx < player.hand.len() {
-                    let card = player.hand.remove(hand_idx);
-                    player.play_area.push(card);
+                let card = {
+                    let player = &mut state.players[player_idx];
+                    if hand_idx < player.hand.len() {
+                        let card = player.hand.remove(hand_idx);
+                        player.play_area.push(card.clone());
+                        Some(card)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(card) = card {
+                    if let Some(def) = mk_data::cards::get_card(card.as_str()) {
+                        let _ = crate::skills::skills_complex::consume_shapeshift_for_card(
+                            state,
+                            player_idx,
+                            card.as_str(),
+                            def.powered_effect,
+                        );
+                    }
                 }
             }
         }

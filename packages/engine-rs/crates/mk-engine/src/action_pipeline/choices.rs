@@ -188,7 +188,13 @@ pub(super) fn apply_resolve_maximal_effect(
         .ok_or_else(|| ApplyError::InternalError(format!(
             "ResolveMaximalEffect: card {} not found", card_id.as_str()
         )))?;
-    let effect = crate::card_payment::card_mode_effect(&card_def, pending.effect_kind).clone();
+    let raw_effect = crate::card_payment::card_mode_effect(&card_def, pending.effect_kind).clone();
+    let effect = crate::skills::skills_complex::consume_shapeshift_for_card(
+        state,
+        player_idx,
+        card_id.as_str(),
+        raw_effect,
+    );
 
     // Resolve the effect multiplied times
     let effects: Vec<effect_queue::QueuedEffect> = (0..pending.multiplier)

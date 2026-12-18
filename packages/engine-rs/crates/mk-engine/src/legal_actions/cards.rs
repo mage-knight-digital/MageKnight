@@ -281,26 +281,6 @@ struct HandCardEntry<'a> {
     card_def: &'a CardDefinition,
 }
 
-fn shapeshift_effect<'a>(
-    state: &GameState,
-    player_idx: usize,
-    card_id: &str,
-    effect: &'a CardEffect,
-) -> (std::borrow::Cow<'a, CardEffect>, bool) {
-    match crate::skills::skills_complex::active_shapeshift_target(state, player_idx, card_id) {
-        Some(target_type) => {
-            let (transformed, changed) =
-                crate::skills::skills_complex::transform_effect_for_shapeshift(effect, target_type);
-            if changed {
-                (std::borrow::Cow::Owned(transformed), true)
-            } else {
-                (std::borrow::Cow::Borrowed(effect), false)
-            }
-        }
-        None => (std::borrow::Cow::Borrowed(effect), false),
-    }
-}
-
 fn enumerate_hand_cards(
     state: &GameState,
     player_idx: usize,
@@ -331,7 +311,12 @@ fn enumerate_hand_cards(
             };
 
             let (basic_effect, basic_transformed) =
-                shapeshift_effect(state, player_idx, card_id.as_str(), &card_def.basic_effect);
+                crate::skills::skills_complex::apply_shapeshift_for_card(
+                    state,
+                    player_idx,
+                    card_id.as_str(),
+                    &card_def.basic_effect,
+                );
 
             // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
             if !mode.is_effect_dominated(
@@ -394,12 +379,13 @@ fn enumerate_powered_card(
     // during a time-bent turn or when extra turns are forbidden (flipped token / Step 8 invitee).
     let time_bending_blocked = entry.card_id.as_str() == CARD_SPACE_BENDING
         && crate::cooperative_assault::is_time_bending_blocked(state, player_idx);
-    let (powered_effect, powered_transformed) = shapeshift_effect(
-        state,
-        player_idx,
-        entry.card_id.as_str(),
-        &entry.card_def.powered_effect,
-    );
+    let (powered_effect, powered_transformed) =
+        crate::skills::skills_complex::apply_shapeshift_for_card(
+            state,
+            player_idx,
+            entry.card_id.as_str(),
+            &entry.card_def.powered_effect,
+        );
     if time_bending_blocked
         || mode.is_effect_dominated(
             &powered_effect,
@@ -614,18 +600,25 @@ fn has_playable_card_boost_target(
                 return false;
             }
 
+            let (target_powered, _) = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                player_idx,
+                target_card_id.as_str(),
+                &target_def.powered_effect,
+            );
+
             // Powered target effect itself must be resolvable in current context
             // and remain resource-payable after spending the booster's payment.
             if !is_resolvable_excluding_hand_index(
                 state,
                 player_idx,
-                &target_def.powered_effect,
+                &target_powered,
                 source_hand_index,
             ) || booster_payment.is_some_and(|payment| {
                 !payment_preserves_effect_resources(
                     state,
                     player_idx,
-                    &target_def.powered_effect,
+                    &target_powered,
                     payment,
                 )
             }) {
@@ -634,7 +627,7 @@ fn has_playable_card_boost_target(
 
             // In combat, the target's powered effect must not be dominated in the current phase.
             if let Some(ctx) = combat_ctx {
-                if is_dominated_in_combat(ctx, &target_def.powered_effect) {
+                if is_dominated_in_combat(ctx, &target_powered) {
                     return false;
                 }
             }
@@ -651,7 +644,7 @@ fn has_playable_card_boost_target(
                 })
                 .collect();
 
-            discard_costs_payable_with_hand(&target_def.powered_effect, &remaining_hand)
+            discard_costs_payable_with_hand(&target_powered, &remaining_hand)
         })
 }
 

@@ -984,7 +984,7 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(5.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(5.0, 20.0));
 
-    // ShapeshiftTypeSelect filters out original_type (Move -> [Attack, Block])
+    // ShapeshiftTypeSelect uses shapeshift_target_types(card_id) (single-leaf March -> [Attack, Block])
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop, CardEffect::Noop],
         ChoiceResolution::ShapeshiftTypeSelect {

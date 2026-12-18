@@ -262,7 +262,15 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
         },
         |card_id| {
             mk_data::cards::get_card(card_id.as_str())
-                .map(|def| scale_effect(&def.powered_effect, bonus))
+                .map(|def| {
+                    let (effect, _) = crate::skills::skills_complex::apply_shapeshift_for_card(
+                        state,
+                        player_idx,
+                        card_id.as_str(),
+                        &def.powered_effect,
+                    );
+                    scale_effect(&effect, bonus)
+                })
                 .unwrap_or(CardEffect::Noop)
         },
     );
@@ -271,10 +279,22 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
         eligible_indices,
         options,
         |hand_idx, boosted_effect| {
-            // Auto-select: move card to play_area, resolve boosted powered_effect
-            let player = &mut state.players[player_idx];
-            let card = player.hand.remove(hand_idx);
-            player.play_area.push(card);
+            // Auto-select: move card to play_area, consume ShapeshiftActive if transformed,
+            // and resolve boosted powered_effect.
+            let card = {
+                let player = &mut state.players[player_idx];
+                let card = player.hand.remove(hand_idx);
+                player.play_area.push(card.clone());
+                card
+            };
+            if let Some(def) = mk_data::cards::get_card(card.as_str()) {
+                let _ = crate::skills::skills_complex::consume_shapeshift_for_card(
+                    state,
+                    player_idx,
+                    card.as_str(),
+                    def.powered_effect,
+                );
+            }
 
             ResolveResult::Decomposed(vec![boosted_effect])
         },

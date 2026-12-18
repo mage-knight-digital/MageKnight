@@ -812,9 +812,13 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
         return false;
     }
 
-    // Scaling can depend on state changed by future actions. Do not rule out
-    // hands with scaled attacks usable in this phase until they are estimated.
-    if state.players[0]
+    // Scaling and ShapeshiftActive can change reachable attack values dynamically.
+    if state.active_modifiers.iter().any(|m| {
+        matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )
+    }) || state.players[0]
         .hand
         .iter()
         .filter_map(|id| mk_data::cards::get_card(id.as_str()))
@@ -1272,11 +1276,22 @@ fn pending_card_projection(
     let Some(definition) = mk_data::cards::get_card(card_id) else {
         return Ok(0.0);
     };
-    let effect = crate::card_payment::card_mode_effect(&definition, mode);
+    let raw_effect = crate::card_payment::card_mode_effect(&definition, mode);
+    let (effect, _) = match &child.players[0].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(choice))
+            if matches!(
+                choice.resolution,
+                mk_types::pending::ChoiceResolution::ManaSourceSelect { .. }
+            ) =>
+        {
+            crate::skills::skills_complex::apply_shapeshift_for_card(child, 0, card_id, raw_effect)
+        }
+        _ => (std::borrow::Cow::Borrowed(raw_effect), false),
+    };
     let current_value = greedy_state_value(pre, child, weights)?;
     let mut best_value = current_value;
 
-    if let Some(attack) = extract_max_attack(effect) {
+    if let Some(attack) = extract_max_attack(&effect) {
         let mut projected = child.clone();
         projected.players[0]
             .combat_accumulator
@@ -1285,7 +1300,7 @@ fn pending_card_projection(
             .physical += attack;
         best_value = best_value.max(greedy_state_value(pre, &projected, weights)?);
     }
-    if let Some(block) = extract_max_block(effect) {
+    if let Some(block) = extract_max_block(&effect) {
         let mut projected = child.clone();
         projected.players[0]
             .combat_accumulator
@@ -5437,6 +5452,14 @@ mod tests {
             combat_transposition_key(&ss_order_a),
             combat_transposition_key(&ss_order_b),
             "multiple ShapeshiftActive modifiers depend on FIFO order"
+        );
+
+        // Greedy search must not prune valid attack declarations while ShapeshiftActive is present.
+        ss_state.combat.as_mut().unwrap().declared_attack_targets = Some(vec![TEST_ENEMY_ZERO.into()]);
+        ss_state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+        assert!(
+            !selects_infeasible_attack_targets(&LegalAction::SubsetConfirm, &ss_state),
+            "ShapeshiftActive must disable premature infeasible-attack pruning"
         );
     }
 
