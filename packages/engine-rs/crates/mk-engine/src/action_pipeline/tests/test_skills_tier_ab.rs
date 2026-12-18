@@ -3981,19 +3981,19 @@ fn shapeshift_attack_to_block() {
         &LegalAction::ResolveChoice { choice_index: 1 },
         epoch,
     ).unwrap();
-    // Rage has eligible Attack and Block leaves -> options are [Move(0), Attack(1), Block(2)].
+    // Rage offers [Move(0), Block(1)] (Attack cannot change either basic or powered Rage).
     let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let choice_count = choice_legal
         .actions
         .iter()
         .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
         .count();
-    assert_eq!(choice_count, 3);
-    // Pick Block (index 2)
+    assert_eq!(choice_count, 2);
+    // Pick Block (index 1)
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::ResolveChoice { choice_index: 2 },
+        &LegalAction::ResolveChoice { choice_index: 1 },
         epoch,
     ).unwrap();
     assert!(state.active_modifiers.iter().any(|m|
@@ -4043,7 +4043,6 @@ fn shapeshift_only_basic_actions() {
     assert!(classify_basic_action_for_shapeshift(CARD_KRANG_BATTLE_RAGE).is_some());
     assert!(classify_basic_action_for_shapeshift(CARD_BRAEVALAR_ONE_WITH_THE_LAND).is_some());
     assert!(classify_basic_action_for_shapeshift(CARD_BRAEVALAR_DRUIDIC_PATHS).is_some());
-    assert!(classify_basic_action_for_shapeshift(CARD_TOVAK_INSTINCT).is_some());
     assert!(classify_basic_action_for_shapeshift(CARD_AXE_THROW).is_some());
 }
 
@@ -4057,6 +4056,8 @@ fn shapeshift_excludes_non_combat_cards() {
     assert!(classify_basic_action_for_shapeshift(CARD_TRANQUILITY).is_none());
     assert!(classify_basic_action_for_shapeshift(CARD_PROMISE).is_none());
     assert!(classify_basic_action_for_shapeshift(CARD_THREATEN).is_none());
+    // Instinct already offers Move, Attack, and Block in both modes.
+    assert!(classify_basic_action_for_shapeshift(CARD_TOVAK_INSTINCT).is_none());
     // Hero-specific Basic Actions without eligible fixed M/A/B leaves
     assert!(classify_basic_action_for_shapeshift(CARD_GOLDYX_WILL_FOCUS).is_none());
     assert!(classify_basic_action_for_shapeshift(CARD_NOROWAS_NOBLE_MANNERS).is_none());
@@ -4132,14 +4133,14 @@ fn shapeshift_determination_powered_block_to_attack() {
         epoch,
     )
     .unwrap();
-    // Determination offers [Move(0), Attack(1), Block(2)] because its powered Block 5 can convert to Attack 5.
+    // Determination offers [Move(0), Attack(1)] because Block cannot change either mode.
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let choice_count = legal
         .actions
         .iter()
         .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
         .count();
-    assert_eq!(choice_count, 3);
+    assert_eq!(choice_count, 2);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -4739,6 +4740,59 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
     assert_eq!(state.players[0].move_points, 0);
+    assert_eq!(
+        state.active_modifiers.iter().filter(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )).count(),
+        1
+    );
+
+    // 5. Swift Reflexes powered under -> Attack in RangedSiege drops the new Melee 3 option, so charge is NOT consumed.
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        ..CombatState::default()
+    }));
+    state.source.dice.clear();
+    state.players[0].crystals.white = 1;
+    state.players[0].hand = vec![CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES)];
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_WOLFHAWK_SWIFT_REFLEXES,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_count = choice_legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+        .count();
+    assert_eq!(choice_count, 1);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
     assert_eq!(
         state.active_modifiers.iter().filter(|m| matches!(
             &m.effect,

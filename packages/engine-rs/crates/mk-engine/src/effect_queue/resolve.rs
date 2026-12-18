@@ -360,7 +360,7 @@ fn resolve_choice(state: &GameState, player_idx: usize, options: &[CardEffect]) 
 /// Filters out Move and Influence from choices during combat (they have no effect),
 /// with exceptions for rule overrides (MoveCardsInCombat, InfluenceCardsInCombat)
 /// and Cumbersome enemies in Block phase (move can be spent as block).
-pub(crate) fn is_useful_in_current_combat_phase(
+fn is_useful_in_current_combat_phase(
     state: &GameState,
     player_idx: usize,
     effect: &CardEffect,

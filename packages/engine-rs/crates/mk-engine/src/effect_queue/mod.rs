@@ -51,7 +51,6 @@ mod meditation;
 mod multi_step;
 mod peaceful_moment;
 mod resolve;
-pub(crate) use resolve::is_useful_in_current_combat_phase;
 mod spells;
 mod spell_forge;
 mod training;

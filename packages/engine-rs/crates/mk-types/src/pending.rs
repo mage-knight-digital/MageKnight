@@ -379,8 +379,8 @@ pub enum ChoiceResolution {
     ShapeshiftCardSelect {
         options: Vec<ShapeshiftCardOption>,
     },
-    /// Shapeshift step 2: choose a target type reachable from eligible basic/powered
-    /// leaves via `shapeshift_target_types(card_id)` (2 for single-type, 3 for multi-type cards).
+    /// Shapeshift step 2: choose a target type that changes `basic_effect` or `powered_effect`
+    /// via `shapeshift_target_types(card_id)` (1–3 options depending on the card).
     ShapeshiftTypeSelect {
         card_id: CardId,
         hand_index: usize,

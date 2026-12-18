@@ -269,7 +269,7 @@ pub(crate) fn classify_basic_action_for_shapeshift(
         return None;
     }
     let def = mk_data::cards::get_card(card_id)?;
-    if def.card_type != DeedCardType::BasicAction {
+    if def.card_type != DeedCardType::BasicAction || shapeshift_target_types(card_id).is_empty() {
         return None;
     }
 
@@ -286,7 +286,8 @@ pub(crate) fn classify_effect_for_shapeshift(
 }
 
 /// Compute reachable Shapeshift target types for `card_id` in deterministic
-/// `[Move, Attack, Block]` order across both `basic_effect` and `powered_effect`.
+/// `[Move, Attack, Block]` order, keeping only targets that change either
+/// `basic_effect` or `powered_effect`.
 pub(crate) fn shapeshift_target_types(
     card_id: &str,
 ) -> Vec<mk_types::modifier::ShapeshiftTarget> {
@@ -300,13 +301,12 @@ pub(crate) fn shapeshift_target_types(
         return Vec::new();
     }
 
-    let mut leaves = Vec::new();
-    collect_shapeshift_leaves(&def.basic_effect, &mut leaves);
-    collect_shapeshift_leaves(&def.powered_effect, &mut leaves);
-
     ALL_SHAPESHIFT_TARGETS
         .into_iter()
-        .filter(|target| leaves.iter().any(|(orig, _, _)| orig != target))
+        .filter(|&target| {
+            transform_effect_for_shapeshift(&def.basic_effect, target).1
+                || transform_effect_for_shapeshift(&def.powered_effect, target).1
+        })
         .collect()
 }
 
@@ -423,10 +423,17 @@ fn find_transforming_shapeshift(
                         .filter_map(classify_shapeshift_leaf)
                         .collect();
                     let has_useful_new_option = new_opts.iter().any(|opt| {
-                        crate::effect_queue::is_useful_in_current_combat_phase(
-                            state, player_idx, opt,
-                        ) && classify_shapeshift_leaf(opt)
-                            .is_some_and(|leaf| !orig_leaves.contains(&leaf))
+                        let phase_useful = state.combat.as_ref().is_none_or(|combat| {
+                            !crate::legal_actions::cards::is_combat_effect_dominated(
+                                state,
+                                player_idx,
+                                combat.phase,
+                                opt,
+                            )
+                        });
+                        phase_useful
+                            && classify_shapeshift_leaf(opt)
+                                .is_some_and(|leaf| !orig_leaves.contains(&leaf))
                     });
                     if !has_useful_new_option {
                         return None;
