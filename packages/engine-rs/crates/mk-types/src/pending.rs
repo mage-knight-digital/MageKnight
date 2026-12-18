@@ -12,6 +12,7 @@ use crate::enums::*;
 use crate::hex::HexCoord;
 use crate::ids::*;
 use crate::legal_action::ManaSourceInfo;
+use crate::state::ElementalValues;
 
 // =============================================================================
 // Max capacities (derived from replay data + safety margin)
@@ -359,15 +360,25 @@ pub enum ChoiceResolution {
         enemy_instance_id: String,
         options: Vec<KnowYourPreyApplyOption>,
     },
-    /// Puppet Master step 1: select which kept token to expend.
+    /// Puppet Master mode selection when both keeping a defeated enemy and expending a kept token are legal.
+    /// Option 0 = keep a defeated enemy, Option 1 = expend a kept token.
+    PuppetMasterMode,
+    /// Puppet Master keep step: select which non-summoned defeated enemy from this turn to keep.
+    PuppetMasterKeepSelect {
+        token_indices: Vec<usize>,
+    },
+    /// Puppet Master expend step 1: select which kept token to expend.
     PuppetMasterSelectToken {
         token_indices: Vec<usize>,
     },
-    /// Puppet Master step 2: choose Attack or Block with the selected token.
+    /// Puppet Master expend step 2: choose a phase-legal mode (Attack or Block) with the selected token.
     PuppetMasterUseMode {
         token_index: usize,
-        attack_value: u32,
-        attack_element: Element,
+        #[serde(default)]
+        allow_attack: bool,
+        #[serde(default)]
+        allow_block: bool,
+        attack_elements: ElementalValues,
         block_value: u32,
         block_element: Element,
     },

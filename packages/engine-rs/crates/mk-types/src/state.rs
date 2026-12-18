@@ -46,8 +46,6 @@ pub const MAX_HEX_ENEMIES: usize = 8;
 pub const MAX_RAMPAGING_PER_HEX: usize = 4;
 /// Max attached banners (matches MAX_UNITS; covers all 6 banners plus temporary Mysterious Box).
 pub const MAX_BANNERS: usize = 8;
-/// Max kept enemy tokens (Puppet Master).
-pub const MAX_KEPT_ENEMIES: usize = 4;
 /// Max removed cards per player.
 pub const MAX_REMOVED_CARDS: usize = 8;
 /// Max time-bending set-aside cards.
@@ -218,6 +216,9 @@ pub struct BannerAttachment {
 #[serde(rename_all = "camelCase")]
 pub struct KeptEnemyToken {
     pub enemy_id: EnemyId,
+    /// Underlying pile token ID for `MapToken` / `VolkareTroop` enemies (`None` for `EncounterOnly`).
+    #[serde(default)]
+    pub token_id: Option<EnemyTokenId>,
     pub name: String,
     pub attack: u32,
     pub attack_element: Element,
@@ -429,7 +430,10 @@ pub struct PlayerState {
     pub master_of_chaos_state: Option<MasterOfChaosState>,
 
     // Puppet Master
-    pub kept_enemy_tokens: ArrayVec<KeptEnemyToken, MAX_KEPT_ENEMIES>,
+    pub kept_enemy_tokens: Vec<KeptEnemyToken>,
+    /// Non-summoned enemies defeated by this player this turn, eligible to be kept via Puppet Master.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keepable_enemy_tokens: Vec<KeptEnemyToken>,
 
     // Faction Tokens (Shades of Tezla)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

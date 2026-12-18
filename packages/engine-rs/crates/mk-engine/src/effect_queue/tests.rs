@@ -123,6 +123,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             remaining_hero_skills: vec![],
             master_of_chaos_state: None,
             kept_enemy_tokens: Default::default(),
+            keepable_enemy_tokens: Default::default(),
             faction_tokens: vec![],
             used_faction_tokens_this_turn: vec![],
             crystals: Crystals::default(),

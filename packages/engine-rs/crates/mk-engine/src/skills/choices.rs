@@ -200,22 +200,35 @@ pub(crate) fn resolve(
                 );
             }
         }
+        ChoiceResolution::PuppetMasterMode => {
+            let skill_id = choice_skill_id(choice, SKILL_KRANG_PUPPET_MASTER);
+            super::skills_complex::execute_puppet_master_mode(
+                state,
+                player_idx,
+                &skill_id,
+                choice_index,
+            )?;
+        }
+        ChoiceResolution::PuppetMasterKeepSelect { ref token_indices } => {
+            let Some(&token_idx) = token_indices.get(choice_index) else {
+                return Err("Puppet Master: invalid keep choice index".into());
+            };
+            super::skills_complex::execute_puppet_master_keep_select(state, player_idx, token_idx)?;
+        }
         ChoiceResolution::PuppetMasterSelectToken { ref token_indices } => {
-            if choice_index < token_indices.len() {
-                let token_idx = token_indices[choice_index];
-                let skill_id = choice
-                    .skill_id
-                    .clone()
-                    .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_PUPPET_MASTER));
-                super::skills_complex::execute_puppet_master_select_token(
-                    state, player_idx, &skill_id, token_idx,
-                );
-            }
+            let Some(&token_idx) = token_indices.get(choice_index) else {
+                return Err("Puppet Master: invalid token choice index".into());
+            };
+            let skill_id = choice_skill_id(choice, SKILL_KRANG_PUPPET_MASTER);
+            super::skills_complex::execute_puppet_master_select_token(
+                state, player_idx, &skill_id, token_idx,
+            );
         }
         ChoiceResolution::PuppetMasterUseMode {
             token_index,
-            attack_value,
-            attack_element,
+            allow_attack,
+            allow_block,
+            attack_elements,
             block_value,
             block_element,
         } => {
@@ -223,12 +236,13 @@ pub(crate) fn resolve(
                 state,
                 player_idx,
                 *token_index,
+                *allow_attack,
+                *allow_block,
                 choice_index,
-                *attack_value,
-                *attack_element,
+                *attack_elements,
                 *block_value,
                 *block_element,
-            );
+            )?;
         }
         ChoiceResolution::ShapeshiftCardSelect { ref options } => {
             let skill_id = choice

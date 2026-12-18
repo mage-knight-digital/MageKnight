@@ -130,7 +130,10 @@ fn is_custom_skill_precondition_met(
                 .next()
                 .is_some()
         }),
-        SKILL_KRANG_PUPPET_MASTER => !player.kept_enemy_tokens.is_empty(),
+        SKILL_KRANG_PUPPET_MASTER => {
+            !player.keepable_enemy_tokens.is_empty()
+                || skills_complex::puppet_master_can_expend(state, player_idx)
+        }
         SKILL_BRAEVALAR_SHAPESHIFT => {
             skills_complex::has_shapeshift_eligible_cards_excluding(
                 state,
@@ -211,21 +214,10 @@ pub(crate) fn is_skill_usable_in_context(
 
     // Battle Frenzy only produces melee attack (usable in Attack phase, or in Ranged/Siege
     // when AddSiegeToAttacks mirrors melee attacks to siege).
-    if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY {
-        let usable_phase = match combat_phase {
-            Some(CombatPhase::Attack) => true,
-            Some(CombatPhase::RangedSiege) => state.active_modifiers.iter().any(|m| {
-                crate::modifiers::modifier_applies_to_player(m, &player.id)
-                    && matches!(
-                        m.effect,
-                        mk_types::modifier::ModifierEffect::AddSiegeToAttacks
-                    )
-            }),
-            _ => false,
-        };
-        if !usable_phase {
-            return false;
-        }
+    if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY
+        && !crate::combat::phase_allows_melee_attack(state, player_idx)
+    {
+        return false;
     }
 
     // Suppress influence-only skills when player is not interacting (same as cards).
@@ -369,6 +361,13 @@ pub(crate) fn apply_use_skill(
     {
         return Err(ApplyError::InternalError(
             "Flight: preconditions not met or no safe destinations".into(),
+        ));
+    }
+    if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+        && !is_custom_skill_precondition_met(state, player_idx, skill_id, None)
+    {
+        return Err(ApplyError::InternalError(
+            "Puppet Master: no keepable defeated enemies or usable kept tokens".into(),
         ));
     }
     if def.phase_restriction == mk_data::skills::SkillPhaseRestriction::NotDuringInteraction

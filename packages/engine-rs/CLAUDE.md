@@ -46,7 +46,7 @@ All core game systems are implemented:
 - 120+ card definitions (basic actions, advanced actions, artifacts, spells)
 - 31 unit definitions with 16 ability variants
 - 72 enemy definitions
-- 70 skill definitions (remaining unwired/partial skills tracked in Epic #1429: `krang_puppet_master` keeping and `krang_arcane_disguise` `IgnoreReputation`)
+- 70 skill definitions (see Epic #1429 for remaining skill audit items)
 - 25/25 artifact cards
 - 4-phase combat system with city defender bonuses
 - Site interactions (commerce, monastery, ruins, cities)

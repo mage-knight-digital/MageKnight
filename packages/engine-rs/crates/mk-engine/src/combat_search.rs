@@ -2115,6 +2115,7 @@ fn build_combat_transposition_key(
         remaining_hero_skills,
         master_of_chaos_state,
         kept_enemy_tokens,
+        keepable_enemy_tokens,
         faction_tokens,
         used_faction_tokens_this_turn,
         crystals,
@@ -2292,24 +2293,29 @@ fn build_combat_transposition_key(
             });
         },
     );
+    let write_kept_token = |e: &mut KeyEncoder, k: &mk_types::state::KeptEnemyToken| {
+        let mk_types::state::KeptEnemyToken {
+            enemy_id,
+            token_id,
+            name,
+            attack,
+            attack_element,
+            armor,
+        } = k;
+        e.write_str(enemy_id.as_str());
+        e.write_option(token_id, |e, tid| e.write_str(tid.as_str()));
+        e.write_str(name);
+        e.write_u32(*attack);
+        e.write_element(*attack_element);
+        e.write_u32(*armor);
+    };
     enc.write_if_changed(
         root_player.is_some_and(|rp| *kept_enemy_tokens == rp.kept_enemy_tokens),
-        |e| {
-            e.write_slice(kept_enemy_tokens, |e, k| {
-                let mk_types::state::KeptEnemyToken {
-                    enemy_id,
-                    name,
-                    attack,
-                    attack_element,
-                    armor,
-                } = k;
-                e.write_str(enemy_id.as_str());
-                e.write_str(name);
-                e.write_u32(*attack);
-                e.write_element(*attack_element);
-                e.write_u32(*armor);
-            });
-        },
+        |e| e.write_slice(kept_enemy_tokens, write_kept_token),
+    );
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *keepable_enemy_tokens == rp.keepable_enemy_tokens),
+        |e| e.write_slice(keepable_enemy_tokens, write_kept_token),
     );
 
     enc.write_crystals(*crystals);

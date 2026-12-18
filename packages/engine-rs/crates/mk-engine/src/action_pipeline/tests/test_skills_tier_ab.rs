@@ -11,10 +11,11 @@ use mk_data::cards::{
     CARD_TRANQUILITY, CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
 };
 use mk_data::enemies::{
-    ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS,
-    ENEMY_FIRE_GOLEMS, ENEMY_GIBBERING_GHOULS, ENEMY_ICE_DRAGON, ENEMY_ICE_GOLEMS, ENEMY_MEDUSA,
-    ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_TRACKER, ENEMY_ORC_WAR_BEASTS,
-    ENEMY_PROWLERS, ENEMY_SHADOW, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS,
+    ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_DRAGON_SUMMONER,
+    ENEMY_ELEMENTAL_PRIESTS, ENEMY_ELVEN_PROTECTORS, ENEMY_FIRE_GOLEMS, ENEMY_GIBBERING_GHOULS,
+    ENEMY_HEROES, ENEMY_HYDRA, ENEMY_ICE_DRAGON, ENEMY_ICE_GOLEMS, ENEMY_MEDUSA,
+    ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_ORC_TRACKER,
+    ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS, ENEMY_SHADOW, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
@@ -3746,12 +3747,16 @@ fn wolfs_howl_mutual_exclusivity() {
 // Puppet Master tests
 // =================================================================
 
-fn setup_puppet_master_state() -> (GameState, UndoStack) {
+fn setup_puppet_master_state(phase: CombatPhase) -> (GameState, UndoStack) {
     let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
-    state.combat = Some(Box::new(CombatState::default()));
+    state.combat = Some(Box::new(CombatState {
+        phase,
+        ..CombatState::default()
+    }));
     // Add a kept enemy token (prowlers: attack 4 Physical, armor 3, no resistances)
     state.players[0].kept_enemy_tokens.push(mk_types::state::KeptEnemyToken {
         enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+        token_id: None,
         name: "Prowlers".to_string(),
         attack: 4,
         attack_element: Element::Physical,
@@ -3760,17 +3765,25 @@ fn setup_puppet_master_state() -> (GameState, UndoStack) {
     (state, undo)
 }
 
+fn describe_active_pending(state: &GameState, player_idx: usize) -> crate::choice_description::PendingDescription {
+    let player = &state.players[player_idx];
+    let active = player.pending.active.as_ref().expect("expected active pending");
+    crate::choice_description::describe_pending(active, player, state)
+}
+
 #[test]
 fn puppet_master_expend_attack() {
-    let (mut state, mut undo) = setup_puppet_master_state();
+    let (mut state, mut undo) = setup_puppet_master_state(CombatPhase::Attack);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_PUPPET_MASTER) },
         epoch,
     ).unwrap();
-    // Single token → auto-select → PuppetMasterUseMode pending
-    assert!(state.players[0].pending.has_active());
+    // Single token in Attack phase -> only Attack mode offered (1 option)
+    let desc = describe_active_pending(&state, 0);
+    assert_eq!(desc.options.len(), 1);
+    assert_eq!(desc.options[0].label, "2 Physical Attack");
     // Choose attack (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -3781,27 +3794,33 @@ fn puppet_master_expend_attack() {
     // ceil(4/2) = 2 melee attack
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
     assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 2);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
 }
 
 #[test]
 fn puppet_master_expend_block() {
-    let (mut state, mut undo) = setup_puppet_master_state();
+    let (mut state, mut undo) = setup_puppet_master_state(CombatPhase::Block);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_PUPPET_MASTER) },
         epoch,
     ).unwrap();
-    // Choose block (index 1)
+    // Single token in Block phase -> only Block mode offered (1 option)
+    let desc = describe_active_pending(&state, 0);
+    assert_eq!(desc.options.len(), 1);
+    assert_eq!(desc.options[0].label, "2 Physical Block");
+    // Choose block (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::ResolveChoice { choice_index: 1 },
+        &LegalAction::ResolveChoice { choice_index: 0 },
         epoch,
     ).unwrap();
     // ceil(3/2) = 2 block (armor = 3, Physical since prowlers have no resistances)
     assert_eq!(state.players[0].combat_accumulator.block, 2);
     assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
 }
 
 #[test]
@@ -3818,7 +3837,7 @@ fn puppet_master_block_element_from_resistance() {
 
 #[test]
 fn puppet_master_token_removed_after_use() {
-    let (mut state, mut undo) = setup_puppet_master_state();
+    let (mut state, mut undo) = setup_puppet_master_state(CombatPhase::Attack);
     assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -3839,7 +3858,10 @@ fn puppet_master_token_removed_after_use() {
 #[test]
 fn puppet_master_not_available_without_tokens() {
     let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
-    state.combat = Some(Box::new(CombatState::default()));
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
     // No tokens → should not enumerate
     let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
@@ -3847,6 +3869,577 @@ fn puppet_master_not_available_without_tokens() {
             matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER)
         ),
         "Puppet Master should not be available without kept tokens"
+    );
+}
+
+fn setup_hex_enemy_combat(
+    state: &mut GameState,
+    enemy_id: &str,
+    copy: u8,
+    color: EnemyColor,
+    hex_coord: mk_types::hex::HexCoord,
+) -> mk_types::ids::EnemyTokenId {
+    let token_id = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(enemy_id, u32::from(copy)));
+    let (draw, discard) = match color {
+        EnemyColor::Green => (
+            &mut state.enemy_tokens.green_draw,
+            &mut state.enemy_tokens.green_discard,
+        ),
+        EnemyColor::Gray => (
+            &mut state.enemy_tokens.gray_draw,
+            &mut state.enemy_tokens.gray_discard,
+        ),
+        EnemyColor::Brown => (
+            &mut state.enemy_tokens.brown_draw,
+            &mut state.enemy_tokens.brown_discard,
+        ),
+        EnemyColor::Violet => (
+            &mut state.enemy_tokens.violet_draw,
+            &mut state.enemy_tokens.violet_discard,
+        ),
+        EnemyColor::White => (
+            &mut state.enemy_tokens.white_draw,
+            &mut state.enemy_tokens.white_discard,
+        ),
+        EnemyColor::Red => (
+            &mut state.enemy_tokens.red_draw,
+            &mut state.enemy_tokens.red_discard,
+        ),
+    };
+    draw.retain(|t| t != &token_id);
+    discard.retain(|t| t != &token_id);
+    state
+        .map
+        .hexes
+        .get_mut(&hex_coord.key())
+        .unwrap()
+        .enemies
+        .push(HexEnemy {
+            token_id: token_id.clone(),
+            color,
+            is_revealed: true,
+        });
+    token_id
+}
+
+#[test]
+fn puppet_master_keep_defeated_map_token_in_combat() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
+    let hex_coord = mk_types::hex::HexCoord::new(0, 0);
+    let token_id = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[token_id.clone()],
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+
+    let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        las.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+        )),
+        "Puppet Master must be usable to keep a defeated non-summoned enemy"
+    );
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
+    assert_eq!(state.players[0].kept_enemy_tokens[0].enemy_id.as_str(), ENEMY_PROWLERS);
+    assert_eq!(state.players[0].kept_enemy_tokens[0].token_id, Some(token_id.clone()));
+    assert!(state.players[0].keepable_enemy_tokens.is_empty());
+
+    // Undo restores keepable token and clears kept token.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(state.players[0].kept_enemy_tokens.is_empty());
+    assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
+    assert_eq!(state.players[0].keepable_enemy_tokens[0].token_id, Some(token_id));
+}
+
+#[test]
+fn puppet_master_pile_conservation_post_combat_keep_expend_and_flush() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
+    let hex_coord = mk_types::hex::HexCoord::new(0, 0);
+    let token_id = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[token_id.clone()],
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    crate::action_pipeline::combat_end::end_combat(&mut state, 0);
+
+    // Removed from hex, held as keepable, NOT yet discarded.
+    assert!(state.map.hexes.get(&hex_coord.key()).unwrap().enemies.is_empty());
+    assert!(!state.enemy_tokens.green_discard.contains(&token_id));
+    assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
+
+    // Post-combat keep works on the same turn.
+    let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(las.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+    )));
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
+    assert!(state.players[0].keepable_enemy_tokens.is_empty());
+    assert!(!state.enemy_tokens.green_discard.contains(&token_id));
+
+    // Expending the kept token in a later combat discards it exactly once.
+    state.players[0].skill_cooldowns.used_this_turn.clear();
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    resolve_choice(&mut state, &mut undo, 0);
+    assert!(state.players[0].kept_enemy_tokens.is_empty());
+    assert_eq!(
+        state.enemy_tokens.green_discard.iter().filter(|t| *t == &token_id).count(),
+        1
+    );
+
+    // Undo expend removes it back from discard and restores kept token.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
+    assert!(!state.enemy_tokens.green_discard.contains(&token_id));
+
+    // Unkept defeated enemy flushes back to discard on turn end.
+    let token_2 = setup_hex_enemy_combat(&mut state, ENEMY_DIGGERS, 1, EnemyColor::Green, hex_coord);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[token_2.clone()],
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    crate::action_pipeline::combat_end::end_combat(&mut state, 0);
+    assert!(!state.enemy_tokens.green_discard.contains(&token_2));
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    assert!(state.players[0].keepable_enemy_tokens.is_empty());
+    assert_eq!(
+        state.enemy_tokens.green_discard.iter().filter(|t| *t == &token_2).count(),
+        1
+    );
+    // Kept token survives turn end and stays out of discard.
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
+    assert!(!state.enemy_tokens.green_discard.contains(&token_id));
+}
+
+#[test]
+fn puppet_master_unkept_token_flushes_at_round_end_and_non_owner_discards_immediately() {
+    let (mut state, _undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
+    let hex_coord = mk_types::hex::HexCoord::new(0, 0);
+    let token_id = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[token_id.clone()],
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    crate::action_pipeline::combat_end::end_combat(&mut state, 0);
+    assert!(!state.enemy_tokens.green_discard.contains(&token_id));
+    crate::end_turn::end_round(&mut state);
+    assert!(state.players[0].keepable_enemy_tokens.is_empty());
+    assert_eq!(
+        state.enemy_tokens.green_discard.iter().filter(|t| *t == &token_id).count(),
+        1
+    );
+
+    // Without Puppet Master (and without Circlet), combat_end discards immediately.
+    let mut no_pm = crate::setup::create_solo_game(42, Hero::Tovak);
+    no_pm.round_phase = RoundPhase::PlayerTurns;
+    no_pm.offers.common_skills.clear();
+    let t2 = setup_hex_enemy_combat(&mut no_pm, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
+    crate::combat::execute_enter_combat(
+        &mut no_pm,
+        0,
+        &[t2.clone()],
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut no_pm, 0, &[0]).unwrap();
+    assert!(no_pm.players[0].keepable_enemy_tokens.is_empty());
+    crate::action_pipeline::combat_end::end_combat(&mut no_pm, 0);
+    assert_eq!(
+        no_pm.enemy_tokens.green_discard.iter().filter(|t| *t == &t2).count(),
+        1
+    );
+}
+
+#[test]
+fn puppet_master_skips_summoned_and_enforces_coop_defeated_by() {
+    let (mut state, _undo) = setup_two_player_combat_with_skill(
+        Hero::Krang,
+        SKILL_KRANG_PUPPET_MASTER,
+        &[ENEMY_PROWLERS, ENEMY_DIGGERS],
+    );
+    state.players[1].skills.push(SkillId::from(SKILL_KRANG_PUPPET_MASTER));
+    // Mark enemy 1 as summoned.
+    state.combat.as_mut().unwrap().enemies[1].summoned_by_instance_id =
+        Some(CombatInstanceId::from("enemy_summoner"));
+
+    // Summoned enemy is never keepable.
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[1]).unwrap();
+    assert!(state.players[0].keepable_enemy_tokens.is_empty());
+    assert!(state.players[1].keepable_enemy_tokens.is_empty());
+
+    // Co-op: only the player recorded as defeated_by can keep enemy 0.
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[0]).unwrap();
+    assert!(state.players[0].keepable_enemy_tokens.is_empty());
+    assert_eq!(state.players[1].keepable_enemy_tokens.len(), 1);
+    assert_eq!(state.players[1].keepable_enemy_tokens[0].enemy_id.as_str(), ENEMY_PROWLERS);
+    // EncounterOnly enemies must not carry a pile token_id.
+    assert_eq!(state.players[1].keepable_enemy_tokens[0].token_id, None);
+}
+
+#[test]
+fn puppet_master_mode_and_multi_keep_select_and_no_four_token_cap() {
+    let (mut state, mut undo) = setup_combat_with_skill(
+        Hero::Krang,
+        SKILL_KRANG_PUPPET_MASTER,
+        &[ENEMY_PROWLERS, ENEMY_DIGGERS],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    // Seed 5 already-kept tokens (exceeding old MAX_KEPT_ENEMIES = 4).
+    for _ in 0..5 {
+        state.players[0].kept_enemy_tokens.push(mk_types::state::KeptEnemyToken {
+            enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+            token_id: None,
+            name: "Prowlers".to_string(),
+            attack: 4,
+            attack_element: Element::Physical,
+            armor: 3,
+        });
+    }
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0, 1]).unwrap();
+    assert_eq!(state.players[0].keepable_enemy_tokens.len(), 2);
+
+    // Both keep and expend are legal -> PuppetMasterMode.
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    let desc = describe_active_pending(&state, 0);
+    assert_eq!(desc.options.len(), 2);
+    assert_eq!(desc.options[0].label, "Keep a defeated enemy token");
+    assert_eq!(desc.options[1].label, "Expend a kept enemy token");
+
+    // Pick Keep (0) -> PuppetMasterKeepSelect with 2 enemies.
+    resolve_choice(&mut state, &mut undo, 0);
+    let keep_desc = describe_active_pending(&state, 0);
+    assert_eq!(keep_desc.options.len(), 2);
+    assert_eq!(keep_desc.options[1].label, "Keep Diggers token");
+    resolve_choice(&mut state, &mut undo, 1);
+
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 6);
+    assert_eq!(state.players[0].kept_enemy_tokens[5].enemy_id.as_str(), ENEMY_DIGGERS);
+    assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
+}
+
+#[test]
+fn puppet_master_multi_attack_elusive_arcane_immunity_and_summoner() {
+    let cases = [
+        // Hydra is 2/2/2 Physical in mk-data and packages/shared -> ceil(2/2)*3 = 3 Physical.
+        // Ice resistance -> Fire Block.
+        (
+            ENEMY_HYDRA,
+            mk_types::state::ElementalValues { physical: 3, ..Default::default() },
+            3,
+            Element::Fire,
+            "3 Physical Attack",
+        ),
+        // Elemental Priests: 3 Fire + 3 Ice -> 2 Fire + 2 Ice.
+        (
+            ENEMY_ELEMENTAL_PRIESTS,
+            mk_types::state::ElementalValues { fire: 2, ice: 2, ..Default::default() },
+            2,
+            Element::ColdFire,
+            "2 Fire + 2 Ice Attack",
+        ),
+        // Heroes: 5 Phys + 3 Phys -> 3 + 2 = 5 Phys (def.attack was 5).
+        (
+            ENEMY_HEROES,
+            mk_types::state::ElementalValues { physical: 5, ..Default::default() },
+            2,
+            Element::Physical,
+            "5 Physical Attack",
+        ),
+        // Crystal Sprites (Elusive): base armor 1 (not armor_elusive 2) -> 1 Fire Block.
+        (
+            ENEMY_CRYSTAL_SPRITES,
+            mk_types::state::ElementalValues { ice: 2, ..Default::default() },
+            1,
+            Element::Fire,
+            "2 Ice Attack",
+        ),
+        // Dragon Summoner (ArcaneImmunity + Summon): 0 Attack (deferred #1482), 4 Physical Block.
+        (
+            ENEMY_DRAGON_SUMMONER,
+            mk_types::state::ElementalValues::default(),
+            4,
+            Element::Physical,
+            "0 Physical Attack",
+        ),
+        // Orc Summoners (Summon): 0 Attack (deferred #1482), 2 Physical Block.
+        (
+            ENEMY_ORC_SUMMONERS,
+            mk_types::state::ElementalValues::default(),
+            2,
+            Element::Physical,
+            "0 Physical Attack",
+        ),
+    ];
+
+    for (enemy_id, expected_atk, expected_blk, expected_blk_elem, expected_label) in cases {
+        // Attack expend
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER, &[enemy_id]);
+        crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+        activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+        assert_eq!(state.players[0].kept_enemy_tokens.len(), 1, "{enemy_id} must be keepable");
+        state.players[0].skill_cooldowns.used_this_turn.clear();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+        let desc = describe_active_pending(&state, 0);
+        assert_eq!(desc.options[0].label, expected_label, "{enemy_id} attack label");
+        resolve_choice(&mut state, &mut undo, 0);
+        assert_eq!(
+            state.players[0].combat_accumulator.attack.normal_elements,
+            expected_atk,
+            "{enemy_id} attack elements"
+        );
+
+        // Block expend
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER, &[enemy_id]);
+        crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+        activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+        state.players[0].skill_cooldowns.used_this_turn.clear();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+        resolve_choice(&mut state, &mut undo, 0);
+        assert_eq!(state.players[0].combat_accumulator.block, expected_blk, "{enemy_id} block");
+        let mut expected_blk_ev = mk_types::state::ElementalValues::default();
+        crate::combat::add_to_elemental(&mut expected_blk_ev, expected_blk_elem, expected_blk);
+        assert_eq!(
+            state.players[0].combat_accumulator.block_elements,
+            expected_blk_ev,
+            "{enemy_id} block elements"
+        );
+    }
+}
+
+#[test]
+fn puppet_master_attack_respects_modifiers_and_phase_gating() {
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+
+    // In RangedSiege without AddSiegeToAttacks (and AssignDamage), expend is illegal.
+    let (mut state, undo) = setup_puppet_master_state(CombatPhase::RangedSiege);
+    let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!las.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+    )));
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!las.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+    )));
+    // Direct apply_use_skill rejects without consuming cooldown.
+    let err = crate::skills::activation::apply_use_skill(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_KRANG_PUPPET_MASTER),
+        &mut UndoStack::new(),
+    );
+    assert!(err.is_err());
+    assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+
+    // RangedSiege WITH AddSiegeToAttacks + TransformAttacksColdFire: mirrors to siege as ColdFire.
+    let (mut state, mut undo) = setup_puppet_master_state(CombatPhase::RangedSiege);
+    let pid = state.players[0].id.clone();
+    for (id, effect) in [
+        ("pm_siege", ModifierEffect::AddSiegeToAttacks),
+        ("pm_coldfire", ModifierEffect::TransformAttacksColdFire),
+    ] {
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from(id),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(SKILL_KRANG_PUPPET_MASTER),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect,
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+    }
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.siege_elements.cold_fire, 2);
+
+    // DoublePhysicalAttacks doubles physical attack from Puppet Master during resolution.
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].kept_enemy_tokens.push(mk_types::state::KeptEnemyToken {
+        enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+        token_id: None,
+        name: "Prowlers".to_string(),
+        attack: 4,
+        attack_element: Element::Physical,
+        armor: 3,
+    });
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: mk_types::ids::ModifierId::from("pm_double_phys"),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_KRANG_PUPPET_MASTER),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::DoublePhysicalAttacks,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    resolve_choice(&mut state, &mut undo, 0);
+    // Prowlers has armor 3; 2 Physical doubled to 4 defeats it.
+    let eval = crate::combat_resolution::evaluate_attack(
+        &state,
+        &state.players[0],
+        &[CombatInstanceId::from("enemy_0")],
+        CombatType::Melee,
+    )
+    .unwrap();
+    assert!(eval.result.success);
+    assert_eq!(eval.result.effective_attack, 4);
+}
+
+#[test]
+fn puppet_master_circlet_keeps_then_expends() {
+    // Circlet of Proficiency with Puppet Master in common skills offer keeps then expends.
+    let mut state = crate::setup::create_solo_game(42, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_PUPPET_MASTER)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    let hex_coord = mk_types::hex::HexCoord::new(0, 0);
+    let token_id = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[token_id.clone()],
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    // 1st execution kept Prowlers; 2nd execution prompts PuppetMasterUseMode in Attack phase.
+    assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
+    assert!(state.players[0].keepable_enemy_tokens.is_empty());
+    resolve_choice(&mut state, &mut undo, 0);
+    assert!(state.players[0].kept_enemy_tokens.is_empty());
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert_eq!(state.enemy_tokens.green_discard.iter().filter(|t| *t == &token_id).count(), 1);
+}
+
+#[test]
+fn puppet_master_volkare_troop_conservation() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
+    let troop_id = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    state.enemy_tokens.green_draw.retain(|t| t != &troop_id);
+    state.enemy_tokens.green_discard.retain(|t| t != &troop_id);
+    crate::volkare::spawn_volkare(
+        &mut state,
+        Some(mk_types::hex::HexCoord::new(0, 0)),
+        mk_types::state::VolkareMovementMode::Static,
+    );
+    state.volkare.as_mut().unwrap().army = Some(mk_types::state::VolkareArmyState {
+        level: 4,
+        tokens: vec![HexEnemy {
+            token_id: troop_id.clone(),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        }],
+    });
+    crate::combat::execute_enter_volkare_combat(
+        &mut state,
+        0,
+        crate::combat::VolkareCombatOptions {
+            troop_token_ids: vec![troop_id.clone()],
+            pre_rolled_die: Some(ManaColor::Red),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    crate::action_pipeline::combat_end::end_combat(&mut state, 0);
+
+    // Removed from Volkare's army, held as keepable, NOT yet discarded.
+    assert!(state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens.is_empty());
+    assert!(!state.enemy_tokens.green_discard.contains(&troop_id));
+    assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
+    assert_eq!(state.players[0].keepable_enemy_tokens[0].token_id, Some(troop_id.clone()));
+
+    // Keep then expend returns troop token to green_discard exactly once.
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    assert!(!state.enemy_tokens.green_discard.contains(&troop_id));
+    state.players[0].skill_cooldowns.used_this_turn.clear();
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(
+        state.enemy_tokens.green_discard.iter().filter(|t| *t == &troop_id).count(),
+        1
     );
 }
 
@@ -5168,8 +5761,10 @@ fn shapeshift_turn_cooldown() {
 #[test]
 fn puppet_master_turn_cooldown() {
     let (mut state, mut undo) = setup_combat_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].kept_enemy_tokens.push(mk_types::state::KeptEnemyToken {
         enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+        token_id: None,
         name: "Prowlers".to_string(),
         attack: 4, attack_element: Element::Physical, armor: 3,
     });
@@ -5183,6 +5778,7 @@ fn puppet_master_not_available_outside_combat() {
     let (mut state, _undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
     state.players[0].kept_enemy_tokens.push(mk_types::state::KeptEnemyToken {
         enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+        token_id: None,
         name: "Prowlers".to_string(),
         attack: 4, attack_element: Element::Physical, armor: 3,
     });
@@ -5480,10 +6076,9 @@ fn elemental_resistance_not_outside_combat() {
 
 fn add_remove_resistance_modifier(state: &mut GameState, player_idx: usize, effect: mk_types::modifier::ModifierEffect) {
     use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
     let pid = state.players[player_idx].id.clone();
     state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("resist_remove"),
+        id: mk_types::ids::ModifierId::from("resist_remove"),
         source: ModifierSource::Skill {
             skill_id: SkillId::from("know_your_prey"),
             player_id: pid.clone(),

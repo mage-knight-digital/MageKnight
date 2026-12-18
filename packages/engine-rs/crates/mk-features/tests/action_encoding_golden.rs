@@ -962,9 +962,48 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
         assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
     }
 
+    // PuppetMasterMode: Keep sets SLOT_HAS_ENEMY_TARGET, Expend leaves it 0.
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop, CardEffect::Noop],
+        ChoiceResolution::PuppetMasterMode,
+    ));
+    let encoded = encode_actions(
+        &state,
+        0,
+        &[
+            LegalAction::ResolveChoice { choice_index: 0 },
+            LegalAction::ResolveChoice { choice_index: 1 },
+        ],
+    );
+    assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_HAS_ENEMY_TARGET], 0.0);
+
+    // PuppetMasterKeepSelect encodes enemy_id + attack + armor from keepable_enemy_tokens.
+    state.players[0].keepable_enemy_tokens.push(KeptEnemyToken {
+        enemy_id: EnemyId::from(ENEMY_MINOTAUR),
+        token_id: None,
+        name: "Minotaur".to_string(),
+        attack: 5,
+        attack_element: Element::Physical,
+        armor: 5,
+    });
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop],
+        ChoiceResolution::PuppetMasterKeepSelect {
+            token_indices: vec![0],
+        },
+    ));
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let encoded = encode_actions(&state, 0, &legal.actions);
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_MINOTAUR));
+    assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(5.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(5.0, 20.0));
+
     // PuppetMasterSelectToken encodes enemy_id + attack + armor
     state.players[0].kept_enemy_tokens.push(KeptEnemyToken {
         enemy_id: EnemyId::from(ENEMY_MINOTAUR),
+        token_id: None,
         name: "Minotaur".to_string(),
         attack: 5,
         attack_element: Element::Physical,
@@ -1200,8 +1239,12 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
         vec![CardEffect::Noop, CardEffect::Noop],
         ChoiceResolution::PuppetMasterUseMode {
             token_index: 0,
-            attack_value: 4,
-            attack_element: Element::Fire,
+            allow_attack: true,
+            allow_block: true,
+            attack_elements: mk_types::state::ElementalValues {
+                fire: 4,
+                ..Default::default()
+            },
             block_value: 5,
             block_element: Element::Ice,
         },
@@ -1218,6 +1261,28 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
     assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_AMOUNT], scale(5.0, 10.0));
     assert_eq!(encoded[1].scalars[SLOT_ELEMENT_ICE], 1.0);
+
+    // Multi-element PuppetMasterUseMode (e.g., Elemental Priests: 2 Fire + 2 Ice) sets both bits.
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop],
+        ChoiceResolution::PuppetMasterUseMode {
+            token_index: 0,
+            allow_attack: true,
+            allow_block: false,
+            attack_elements: mk_types::state::ElementalValues {
+                fire: 2,
+                ice: 2,
+                ..Default::default()
+            },
+            block_value: 2,
+            block_element: Element::ColdFire,
+        },
+    ));
+    let encoded = encode_actions(&state, 0, &[LegalAction::ResolveChoice { choice_index: 0 }]);
+    assert_eq!(encoded[0].scalars[SLOT_ATTACK_VALUE], scale(4.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_ICE], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_COLD_FIRE], 0.0);
 
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop],

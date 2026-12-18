@@ -9,7 +9,7 @@ use mk_types::pending::{
     ActivePending, CardManaPayment, ChoiceResolution, EffectMode, KnowYourPreyApplyOption,
     PeacefulMomentOption, PolarizationSourceType, RegenerateManaSource, UnitAbilityChoiceOption,
 };
-use mk_types::state::{GameState, PlayerState};
+use mk_types::state::{ElementalValues, GameState, PlayerState};
 
 /// Typed unit-targeting action for a choice option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,18 +166,22 @@ pub enum ChoiceResolutionOptionSemantics {
         damage: Option<u32>,
         element: Option<Element>,
     },
-    /// Puppet Master kept enemy token selection.
+    /// Puppet Master mode selection (Keep vs Expend).
+    PuppetMasterMode {
+        is_keep: bool,
+    },
+    /// Puppet Master defeated/kept enemy token selection.
     PuppetMasterToken {
         name: String,
         enemy_id: EnemyId,
         attack: u32,
         armor: u32,
+        is_keep: bool,
     },
     /// Puppet Master attack/block use mode.
     PuppetMasterUseMode {
         is_attack: bool,
-        value: u32,
-        element: Element,
+        elements: ElementalValues,
     },
     /// Shapeshift target type selection.
     ShapeshiftType {
@@ -1226,6 +1230,21 @@ pub fn describe_choice_resolution_semantics(
                 element,
             })
         }
+        ChoiceResolution::PuppetMasterMode => match choice_index {
+            0 => Some(Sem::PuppetMasterMode { is_keep: true }),
+            1 => Some(Sem::PuppetMasterMode { is_keep: false }),
+            _ => None,
+        },
+        ChoiceResolution::PuppetMasterKeepSelect { token_indices } => token_indices
+            .get(choice_index)
+            .and_then(|&idx| player.keepable_enemy_tokens.get(idx))
+            .map(|token| Sem::PuppetMasterToken {
+                name: token.name.clone(),
+                enemy_id: token.enemy_id.clone(),
+                attack: token.attack,
+                armor: token.armor,
+                is_keep: true,
+            }),
         ChoiceResolution::PuppetMasterSelectToken { token_indices } => token_indices
             .get(choice_index)
             .and_then(|&idx| player.kept_enemy_tokens.get(idx))
@@ -1234,26 +1253,35 @@ pub fn describe_choice_resolution_semantics(
                 enemy_id: token.enemy_id.clone(),
                 attack: token.attack,
                 armor: token.armor,
+                is_keep: false,
             }),
         ChoiceResolution::PuppetMasterUseMode {
-            attack_value,
-            attack_element,
+            allow_attack,
+            allow_block,
+            attack_elements,
             block_value,
             block_element,
             ..
-        } => Some(if choice_index == 0 {
-            Sem::PuppetMasterUseMode {
-                is_attack: true,
-                value: *attack_value,
-                element: *attack_element,
+        } => {
+            let is_attack = crate::skills::skills_complex::puppet_master_use_mode_is_attack(
+                *allow_attack,
+                *allow_block,
+                choice_index,
+            )?;
+            if is_attack {
+                Some(Sem::PuppetMasterUseMode {
+                    is_attack: true,
+                    elements: *attack_elements,
+                })
+            } else {
+                let mut elements = ElementalValues::default();
+                crate::combat::add_to_elemental(&mut elements, *block_element, *block_value);
+                Some(Sem::PuppetMasterUseMode {
+                    is_attack: false,
+                    elements,
+                })
             }
-        } else {
-            Sem::PuppetMasterUseMode {
-                is_attack: false,
-                value: *block_value,
-                element: *block_element,
-            }
-        }),
+        }
         ChoiceResolution::ShapeshiftTypeSelect { card_id, .. } => {
             let target = *crate::skills::skills_complex::shapeshift_target_types(card_id.as_str())
                 .get(choice_index)?;
@@ -1495,16 +1523,42 @@ pub(crate) fn describe_choice_resolution(
         Sem::EnemyAttackIndex { attack_index, .. } => {
             Some(format!("Target attack {}", attack_index + 1))
         }
-        Sem::PuppetMasterToken { name, .. } => Some(format!("Use {} token", name)),
+        Sem::PuppetMasterMode { is_keep } => Some(if is_keep {
+            "Keep a defeated enemy token".to_string()
+        } else {
+            "Expend a kept enemy token".to_string()
+        }),
+        Sem::PuppetMasterToken { name, is_keep, .. } => Some(if is_keep {
+            format!("Keep {} token", name)
+        } else {
+            format!("Use {} token", name)
+        }),
         Sem::PuppetMasterUseMode {
             is_attack,
-            value,
-            element,
-        } => Some(if is_attack {
-            format!("{} {:?} Attack", value, element)
-        } else {
-            format!("{} {:?} Block", value, element)
-        }),
+            elements,
+        } => {
+            let mut parts = Vec::new();
+            for (element, amount) in [
+                (Element::Physical, elements.physical),
+                (Element::Fire, elements.fire),
+                (Element::Ice, elements.ice),
+                (Element::ColdFire, elements.cold_fire),
+            ] {
+                if amount > 0 {
+                    parts.push(format!("{} {:?}", amount, element));
+                }
+            }
+            let summary = if parts.is_empty() {
+                format!("0 {:?}", Element::Physical)
+            } else {
+                parts.join(" + ")
+            };
+            Some(if is_attack {
+                format!("{} Attack", summary)
+            } else {
+                format!("{} Block", summary)
+            })
+        }
         Sem::ShapeshiftType { target, amount, .. } => Some(match amount {
             Some(amount) => format!("{} {:?}", amount, target),
             None => format!("{:?}", target),

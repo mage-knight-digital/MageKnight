@@ -83,11 +83,10 @@ impl<const N: usize> HexEnemyList for arrayvec::ArrayVec<HexEnemy, N> {
     }
 }
 
-/// Remove `tokens_to_remove` one-for-one by exact `EnemyTokenId` and discard each
-/// removed token to its color discard pile, preserving removal order.
-pub(crate) fn remove_and_discard_enemy_tokens<L: HexEnemyList>(
+/// Remove `tokens_to_remove` one-for-one by exact `EnemyTokenId` and return each
+/// removed `(EnemyTokenId, EnemyColor)` in removal order.
+pub(crate) fn remove_enemy_tokens<L: HexEnemyList>(
     enemies: &mut L,
-    enemy_tokens: &mut EnemyTokenPiles,
     tokens_to_remove: &[EnemyTokenId],
 ) -> Vec<(EnemyTokenId, EnemyColor)> {
     let mut removed_tokens = Vec::new();
@@ -98,11 +97,77 @@ pub(crate) fn remove_and_discard_enemy_tokens<L: HexEnemyList>(
             .position(|he| he.token_id == *token_id)
         {
             let removed = enemies.remove_at(pos);
-            enemy_tokens.discard_token(removed.color, &removed.token_id);
             removed_tokens.push((removed.token_id, removed.color));
         }
     }
     removed_tokens
+}
+
+/// Remove `tokens_to_remove` one-for-one by exact `EnemyTokenId` and discard each
+/// removed token to its color discard pile, preserving removal order.
+pub(crate) fn remove_and_discard_enemy_tokens<L: HexEnemyList>(
+    enemies: &mut L,
+    enemy_tokens: &mut EnemyTokenPiles,
+    tokens_to_remove: &[EnemyTokenId],
+) -> Vec<(EnemyTokenId, EnemyColor)> {
+    let removed_tokens = remove_enemy_tokens(enemies, tokens_to_remove);
+    for (token_id, color) in &removed_tokens {
+        enemy_tokens.discard_token(*color, token_id);
+    }
+    removed_tokens
+}
+
+/// Return `token`'s underlying physical enemy token (if any) to its discard pile.
+pub(crate) fn discard_kept_enemy_token(
+    token: &KeptEnemyToken,
+    enemy_tokens: &mut EnemyTokenPiles,
+) {
+    if let Some(ref token_id) = token.token_id {
+        if let Some(def) = get_enemy(token.enemy_id.as_str()) {
+            enemy_tokens.discard_token(def.color, token_id);
+        }
+    }
+}
+
+/// Flush any unkept defeated enemy tokens held from this turn back to `enemy_tokens`.
+pub(crate) fn flush_keepable_enemy_tokens(
+    player: &mut PlayerState,
+    enemy_tokens: &mut EnemyTokenPiles,
+) {
+    for token in player.keepable_enemy_tokens.drain(..) {
+        discard_kept_enemy_token(&token, enemy_tokens);
+    }
+}
+
+fn player_has_circlet(player: &PlayerState) -> bool {
+    let is_circlet = |c: &CardId| c.as_str() == mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY;
+    player.hand.iter().any(is_circlet)
+        || player.deck.iter().any(is_circlet)
+        || player.discard.iter().any(is_circlet)
+        || player.play_area.iter().any(is_circlet)
+        || player.mysterious_box_state.as_ref().is_some_and(|b| {
+            b.revealed_artifact_id.as_str() == mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY
+        })
+}
+
+/// Whether `player_idx` could legitimately keep a defeated enemy via Puppet Master
+/// this turn (owns the skill, or has Circlet while Puppet Master is in the common offer).
+/// Keeps enemy token piles untouched in games where Puppet Master is unavailable.
+fn player_can_keep_enemies(state: &GameState, player_idx: usize) -> bool {
+    let player = &state.players[player_idx];
+    if player
+        .skills
+        .iter()
+        .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER)
+    {
+        return true;
+    }
+    state
+        .offers
+        .common_skills
+        .iter()
+        .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER)
+        && player_has_circlet(player)
 }
 
 /// Construct a [`CombatEnemy`] with initialized multi-attack tracking vectors.
@@ -512,6 +577,7 @@ pub(crate) fn settle_defeated_enemies(
         })?
         .id
         .clone();
+    let record_keepable = player_can_keep_enemies(state, player_idx);
     let combat = state
         .combat
         .as_deref_mut()
@@ -532,6 +598,7 @@ pub(crate) fn settle_defeated_enemies(
     let mut defeated_summoned_flags = Vec::with_capacity(enemy_indices.len());
     let mut defeated_token_ids = Vec::with_capacity(enemy_indices.len());
     let mut defeated_factions = Vec::with_capacity(enemy_indices.len());
+    let mut keepable_tokens = Vec::new();
 
     for &idx in enemy_indices {
         let enemy = &mut combat.enemies[idx];
@@ -552,6 +619,29 @@ pub(crate) fn settle_defeated_enemies(
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
                 if let Some(faction) = def.faction {
                     defeated_factions.push(faction);
+                }
+                if record_keepable {
+                    let pile_token_id = match &enemy.origin {
+                        CombatEnemyOrigin::MapToken { token_id, .. }
+                        | CombatEnemyOrigin::VolkareTroop { token_id } => Some(token_id.clone()),
+                        CombatEnemyOrigin::EncounterOnly { .. }
+                        | CombatEnemyOrigin::Summoned { .. }
+                        | CombatEnemyOrigin::SummonedReturned
+                        | CombatEnemyOrigin::VolkarePersonal { .. } => None,
+                    };
+                    let total_attack = def
+                        .attacks
+                        .filter(|attacks| !attacks.is_empty())
+                        .map(|attacks| attacks.iter().map(|a| a.damage).sum())
+                        .unwrap_or(def.attack);
+                    keepable_tokens.push(KeptEnemyToken {
+                        enemy_id: enemy.enemy_id.clone(),
+                        token_id: pile_token_id,
+                        name: def.name.to_string(),
+                        attack: total_attack,
+                        attack_element: def.attack_element,
+                        armor: def.armor,
+                    });
                 }
             }
         }
@@ -584,6 +674,9 @@ pub(crate) fn settle_defeated_enemies(
     }
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
+    }
+    if !keepable_tokens.is_empty() {
+        player.keepable_enemy_tokens.extend(keepable_tokens);
     }
     if rep_delta != 0 {
         player.reputation = (player.reputation as i32 + rep_delta).clamp(-7, 7) as i8;
@@ -697,6 +790,26 @@ fn consume_scout_fame_bonus(
 // Combat accumulator helpers
 // =============================================================================
 
+/// Whether `player_idx` has an active `AddSiegeToAttacks` modifier.
+pub(crate) fn has_add_siege_to_attacks(state: &GameState, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks))
+}
+
+/// Whether the current combat phase allows melee attack additions (Attack, or
+/// Ranged/Siege when `AddSiegeToAttacks` mirrors melee attacks to Siege).
+pub(crate) fn phase_allows_melee_attack(state: &GameState, player_idx: usize) -> bool {
+    match state.combat.as_ref().map(|c| c.phase) {
+        Some(CombatPhase::Attack) => true,
+        Some(CombatPhase::RangedSiege) => has_add_siege_to_attacks(state, player_idx),
+        _ => false,
+    }
+}
+
 /// Apply attack to accumulator, respecting `TransformAttacksColdFire` and
 /// `AddSiegeToAttacks` modifiers.
 pub(crate) fn apply_attack_with_modifiers(
@@ -714,11 +827,7 @@ pub(crate) fn apply_attack_with_modifiers(
         crate::modifiers::ModifierTarget::Player(player_id),
     )
     .any(|m| matches!(&m.effect, ModifierEffect::TransformAttacksColdFire));
-    let has_siege_add = crate::modifiers::modifiers_for(
-        &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    )
-    .any(|m| matches!(&m.effect, ModifierEffect::AddSiegeToAttacks));
+    let has_siege_add = has_add_siege_to_attacks(state, player_idx);
 
     let effective_element = if has_coldfire_transform {
         Element::ColdFire

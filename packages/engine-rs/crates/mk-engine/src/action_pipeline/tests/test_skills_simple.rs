@@ -5917,7 +5917,7 @@ fn circlet_basic_excludes_unborrowable_skills_from_available_skills() {
         SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
         SkillId::from(SKILL_KRANG_CURSE),             // CombatOnly
         SkillId::from(SKILL_ARYTHEA_POLARIZATION),    // Needs convertible mana
-        SkillId::from(SKILL_KRANG_PUPPET_MASTER),     // CombatOnly + kept enemy tokens
+        SkillId::from(SKILL_KRANG_PUPPET_MASTER),     // Needs keepable defeated enemy or (in combat) kept enemy tokens
         SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),// Passive
         SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),// Interactive
         SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),      // Interactive
