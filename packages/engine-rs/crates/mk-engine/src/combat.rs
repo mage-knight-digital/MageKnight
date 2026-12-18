@@ -139,35 +139,58 @@ pub(crate) fn flush_keepable_enemy_tokens(
     }
 }
 
-fn player_has_circlet(player: &PlayerState) -> bool {
-    let is_circlet = |c: &CardId| c.as_str() == mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY;
-    player.hand.iter().any(is_circlet)
-        || player.deck.iter().any(is_circlet)
-        || player.discard.iter().any(is_circlet)
-        || player.play_area.iter().any(is_circlet)
-        || player.mysterious_box_state.as_ref().is_some_and(|b| {
-            b.revealed_artifact_id.as_str() == mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY
-        })
+fn player_has_card(player: &PlayerState, card_id: &str) -> bool {
+    let matches = |c: &CardId| c.as_str() == card_id;
+    player.hand.iter().any(matches)
+        || player.deck.iter().any(matches)
+        || player.discard.iter().any(matches)
+        || player.play_area.iter().any(matches)
+}
+
+fn player_has_circlet_access(state: &GameState, player_idx: usize) -> bool {
+    let player = &state.players[player_idx];
+    if player_has_card(player, mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY) {
+        return true;
+    }
+    match player.mysterious_box_state.as_ref() {
+        Some(box_state) => {
+            box_state.used_as == MysteriousBoxUsage::Unused
+                && box_state.revealed_artifact_id.as_str()
+                    == mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY
+        }
+        None => {
+            !state.offers.artifacts.is_empty()
+                && player_has_card(player, mk_data::cards::CARD_MYSTERIOUS_BOX)
+        }
+    }
 }
 
 /// Whether `player_idx` could legitimately keep a defeated enemy via Puppet Master
-/// this turn (owns the skill, or has Circlet while Puppet Master is in the common offer).
-/// Keeps enemy token piles untouched in games where Puppet Master is unavailable.
+/// this turn (owns it off turn-cooldown, or has Circlet / unrevealed Mysterious Box
+/// access while Puppet Master is owned or in the common offer).
+/// Keeps enemy token piles untouched when Puppet Master cannot be activated this turn.
 fn player_can_keep_enemies(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
-    if player
+    let owns_pm = player
         .skills
         .iter()
-        .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER)
+        .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER);
+    if owns_pm
+        && !player
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER)
     {
         return true;
     }
-    state
-        .offers
-        .common_skills
-        .iter()
-        .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER)
-        && player_has_circlet(player)
+    let pm_borrowable = owns_pm
+        || state
+            .offers
+            .common_skills
+            .iter()
+            .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER);
+    pm_borrowable && player_has_circlet_access(state, player_idx)
 }
 
 /// Construct a [`CombatEnemy`] with initialized multi-attack tracking vectors.
@@ -629,17 +652,25 @@ pub(crate) fn settle_defeated_enemies(
                         | CombatEnemyOrigin::SummonedReturned
                         | CombatEnemyOrigin::VolkarePersonal { .. } => None,
                     };
-                    let total_attack = def
-                        .attacks
-                        .filter(|attacks| !attacks.is_empty())
-                        .map(|attacks| attacks.iter().map(|a| a.damage).sum())
-                        .unwrap_or(def.attack);
+                    let (total_attack, attack_element) = match def.attacks.filter(|a| !a.is_empty()) {
+                        Some(attacks) => {
+                            let sum = attacks.iter().map(|a| a.damage).sum();
+                            let first_elem = attacks[0].element;
+                            let elem = if attacks.iter().all(|a| a.element == first_elem) {
+                                first_elem
+                            } else {
+                                def.attack_element
+                            };
+                            (sum, elem)
+                        }
+                        None => (def.attack, def.attack_element),
+                    };
                     keepable_tokens.push(KeptEnemyToken {
                         enemy_id: enemy.enemy_id.clone(),
                         token_id: pile_token_id,
                         name: def.name.to_string(),
                         attack: total_attack,
-                        attack_element: def.attack_element,
+                        attack_element,
                         armor: def.armor,
                     });
                 }

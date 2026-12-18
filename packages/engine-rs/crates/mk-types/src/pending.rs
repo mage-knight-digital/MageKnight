@@ -374,9 +374,7 @@ pub enum ChoiceResolution {
     /// Puppet Master expend step 2: choose a phase-legal mode (Attack or Block) with the selected token.
     PuppetMasterUseMode {
         token_index: usize,
-        #[serde(default)]
         allow_attack: bool,
-        #[serde(default)]
         allow_block: bool,
         attack_elements: ElementalValues,
         block_value: u32,

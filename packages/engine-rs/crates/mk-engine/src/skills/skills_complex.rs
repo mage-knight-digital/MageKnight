@@ -271,7 +271,24 @@ pub(crate) fn execute_puppet_master_use_mode(
     }
 
     let token = state.players[player_idx].kept_enemy_tokens.remove(token_index);
-    crate::combat::discard_kept_enemy_token(&token, &mut state.enemy_tokens);
+    // If this physical token is still a defeated MapToken/VolkareTroop in the active
+    // combat, let `reconcile_combat_tokens` discard it once at `end_combat` instead of
+    // discarding it twice.
+    let deferred_to_combat_end = token.token_id.as_ref().is_some_and(|tid| {
+        state.combat.as_deref().is_some_and(|combat| {
+            combat.enemies.iter().any(|enemy| {
+                enemy.is_defeated
+                    && matches!(
+                        enemy.origin,
+                        CombatEnemyOrigin::MapToken { .. } | CombatEnemyOrigin::VolkareTroop { .. }
+                    )
+                    && enemy.token_id() == Some(tid)
+            })
+        })
+    });
+    if !deferred_to_combat_end {
+        crate::combat::discard_kept_enemy_token(&token, &mut state.enemy_tokens);
+    }
 
     if is_attack {
         for (element, amount) in [
