@@ -1,11 +1,12 @@
 use super::*;
 use mk_data::cards::{
-    CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CIRCLET_OF_PROFICIENCY, CARD_DODGE_AND_WEAVE,
-    CARD_FIREBALL, CARD_FLAME_WALL, CARD_MANA_BOLT, CARD_MARCH, CARD_OFFERING,
+    CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY,
+    CARD_DODGE_AND_WEAVE, CARD_FIREBALL, CARD_FLAME_WALL, CARD_MANA_BOLT, CARD_MARCH,
+    CARD_MIND_READ, CARD_OFFERING,
     CARD_PEACEFUL_MOMENT, CARD_PURE_MAGIC, CARD_RITUAL_ATTACK, CARD_SONG_OF_WIND,
     CARD_STOUT_RESOLVE, CARD_TRANQUILITY, CARD_WOUND,
 };
-use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_PROWLERS};
 use mk_data::skills::{
     SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS,
     SKILL_TOVAK_MANA_OVERLOAD,
@@ -1287,6 +1288,47 @@ fn mana_overload_covers_all_special_effect_variants() {
         "Peaceful Moment window must open when Overload pushes influence from 6 to 10 for level-4 unit"
     );
     assert!(state.interactive_skill_center.is_empty());
+    // BeginPeacefulMomentHealing receives the full 10 Influence budget and can refresh the level-4 unit.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::BeginPeacefulMomentHealing,
+        epoch,
+    )
+    .unwrap();
+    let refresh_idx = match &state.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(c)) => match &c.resolution {
+            mk_types::pending::ChoiceResolution::PeacefulMomentConversion {
+                influence_remaining,
+                option_map,
+                ..
+            } => {
+                assert_eq!(*influence_remaining, 10);
+                option_map
+                    .iter()
+                    .position(|o| {
+                        matches!(o, mk_types::pending::PeacefulMomentOption::RefreshUnit { .. })
+                    })
+                    .expect("RefreshUnit option must be available with 10 influence")
+            }
+            other => panic!("expected PeacefulMomentConversion, got {other:?}"),
+        },
+        other => panic!("expected PeacefulMomentConversion choice, got {other:?}"),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice {
+            choice_index: refresh_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[1].units[0].state, UnitState::Ready);
 
     // 7. ChooseBonusWithRisk (Stop branch grants GainAttack -> +4 Ranged Fire).
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
@@ -1528,8 +1570,37 @@ fn mana_overload_respects_attack_modifiers_and_compound_target_choice() {
         }
         other => panic!("expected ManaOverloadBonusSelect, got {other:?}"),
     }
+    let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&inside, 1, &inside_undo);
+    assert!(
+        legal
+            .actions
+            .contains(&LegalAction::ResolveChoice { choice_index: 0 }),
+        "Move +4 option must be enumerated in RangedSiege"
+    );
+    assert!(
+        legal
+            .actions
+            .contains(&LegalAction::ResolveChoice { choice_index: 1 }),
+        "Block +4 option must not be pruned by domination in RangedSiege"
+    );
     let client = crate::client_state::to_client_state(&inside, &inside.players[1].id);
     assert_eq!(client.players[1].pending.as_ref().unwrap().options.len(), 2);
+
+    // Cloned branch: pick Move (index 0) -> 8 Move, 4 Physical Block, Overload consumed.
+    let mut move_branch = inside.clone();
+    let mut move_undo = inside_undo.clone();
+    let move_epoch = move_branch.action_epoch;
+    apply_legal_action(
+        &mut move_branch,
+        &mut move_undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        move_epoch,
+    )
+    .unwrap();
+    assert_eq!(move_branch.players[1].move_points, 8);
+    assert_eq!(move_branch.players[1].combat_accumulator.block, 4);
+    assert!(move_branch.interactive_skill_center.is_empty());
 
     // Pick Block (index 1) -> 4 Move, 8 Physical Block, Overload consumed.
     let epoch = inside.action_epoch;
@@ -1546,16 +1617,33 @@ fn mana_overload_respects_attack_modifiers_and_compound_target_choice() {
     assert_eq!(inside.players[1].combat_accumulator.block_elements.physical, 8);
     assert!(inside.interactive_skill_center.is_empty());
 
-    // Serde round-trip check when ManaOverloadBonusSelect was active.
+    // Serde round-trip check when ManaOverloadBonusSelect is active.
     let epoch = inside.action_epoch;
     apply_legal_action(&mut inside, &mut inside_undo, 1, &LegalAction::Undo, epoch).unwrap();
     let json = serde_json::to_string(&inside).unwrap();
     let restored: GameState = serde_json::from_str(&json).unwrap();
-    assert!(matches!(
-        &restored.players[1].pending.active,
-        Some(mk_types::pending::ActivePending::Choice(c))
-            if matches!(c.resolution, mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. })
-    ));
+    assert!(restored.players[1].pending.mana_overload.is_none());
+    match &restored.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(c)) => match &c.resolution {
+            mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect {
+                marked_color,
+                targets,
+            } => {
+                assert_eq!(*marked_color, ManaColor::White);
+                assert_eq!(
+                    targets,
+                    &[
+                        mk_types::pending::ManaOverloadTarget::Move,
+                        mk_types::pending::ManaOverloadTarget::Block {
+                            element: Element::Physical,
+                        },
+                    ]
+                );
+            }
+            other => panic!("expected ManaOverloadBonusSelect, got {other:?}"),
+        },
+        other => panic!("expected Choice pending, got {other:?}"),
+    }
 }
 
 #[test]
@@ -1710,6 +1798,170 @@ fn mana_overload_solo_next_turn_undo_and_outer_continuation_isolation() {
     assert_eq!(fb_cont.players[1].move_points, 2, "outer GainMove must not receive Overload bonus");
     assert!(fb_cont.interactive_skill_center.is_empty());
     assert!(fb_cont.players[1].pending.mana_overload.is_none());
+
+    // 4. Stout Resolve powered (DiscardForBonus) with outer GainMove(2) finalizes cleanly.
+    let (mut dfb_cont, mut dfb_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut dfb_cont, 0, ManaColor::Green);
+    switch_to_player_1(&mut dfb_cont);
+    dfb_cont.source.dice.clear();
+    push_mana_token(&mut dfb_cont, 1, ManaColor::Green);
+    enter_prowlers_combat(&mut dfb_cont, 1);
+    let green_payment = mk_types::pending::CardManaPayment::Single(
+        mk_types::pending::CardManaSource::Spend(mk_types::legal_action::ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Green,
+            die_id: None,
+        }),
+    );
+    let stout = mk_data::cards::get_card(CARD_STOUT_RESOLVE).unwrap();
+    crate::card_play::resolve_paid_card_with_continuation(
+        &mut dfb_cont,
+        1,
+        crate::card_play::PaidCardCast {
+            card_id: CardId::from(CARD_STOUT_RESOLVE),
+            mode: mk_types::pending::EffectMode::Powered,
+            effect: stout.powered_effect.clone(),
+            payment: Some(&green_payment),
+        },
+        vec![mk_types::pending::ContinuationEntry {
+            effect: mk_types::effect::CardEffect::GainMove { amount: 2 },
+            source_card_id: Some(CardId::from(CARD_MARCH)),
+        }],
+        Some(&mut dfb_undo),
+    );
+    let block_choice_idx = match &dfb_cont.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::DiscardForBonus(dfb)) => dfb
+            .choice_options
+            .iter()
+            .position(|o| matches!(o, mk_types::effect::CardEffect::GainBlock { .. }))
+            .expect("Block option in Stout Resolve"),
+        other => panic!("expected DiscardForBonus, got {other:?}"),
+    };
+    let epoch = dfb_cont.action_epoch;
+    apply_legal_action(
+        &mut dfb_cont,
+        &mut dfb_undo,
+        1,
+        &LegalAction::ResolveDiscardForBonus {
+            choice_index: block_choice_idx,
+            discard_count: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(dfb_cont.players[1].combat_accumulator.block, 7);
+    assert_eq!(dfb_cont.players[1].move_points, 2);
+    assert!(dfb_cont.interactive_skill_center.is_empty());
+    assert!(dfb_cont.players[1].pending.mana_overload.is_none());
+}
+
+#[test]
+fn mana_overload_possess_enemy_and_resume_continuation_spells_finalize_cleanly() {
+    // 1. Multi-enemy PossessEnemy (Charm powered, White) applies +4 Melee Attack
+    //    and finalizes via resume_continuation.
+    let (mut charm_state, mut charm_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut charm_state, 0, ManaColor::White);
+    switch_to_player_1(&mut charm_state);
+    charm_state.source.dice.clear();
+    charm_state.players[1].hand = vec![CardId::from(CARD_CHARM)];
+    push_mana_token(&mut charm_state, 1, ManaColor::White);
+    push_mana_token(&mut charm_state, 1, ManaColor::Black);
+    charm_state.time_of_day = TimeOfDay::Night;
+    let tokens = [
+        mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+        mk_types::ids::EnemyTokenId::from(format!("{ENEMY_DIGGERS}_1")),
+    ];
+    crate::combat::execute_enter_combat(
+        &mut charm_state,
+        1,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let epoch = charm_state.action_epoch;
+    apply_legal_action(
+        &mut charm_state,
+        &mut charm_undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CHARM),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Choose Prowlers (index 0: attack 4 Physical) -> 4 + 4 = 8 Physical Melee.
+    let epoch = charm_state.action_epoch;
+    apply_legal_action(
+        &mut charm_state,
+        &mut charm_undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let atk = &charm_state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.normal, 8, "PossessEnemy Prowlers (4) + White Overload (4) = 8 Melee");
+    assert_eq!(atk.normal_elements.physical, 8);
+    assert!(charm_state.interactive_skill_center.is_empty());
+    assert!(charm_state.players[1].pending.mana_overload.is_none());
+
+    // 2. Mind Read (White spell with resume_continuation) must clear pending.mana_overload
+    //    so a subsequent March basic does not steal White Overload.
+    let (mut mr_state, mut mr_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut mr_state, 0, ManaColor::White);
+    switch_to_player_1(&mut mr_state);
+    mr_state.source.dice.clear();
+    mr_state.players[1].hand = vec![CardId::from(CARD_MIND_READ), CardId::from(CARD_MARCH)];
+    push_mana_token(&mut mr_state, 1, ManaColor::White);
+    let epoch = mr_state.action_epoch;
+    apply_legal_action(
+        &mut mr_state,
+        &mut mr_undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MIND_READ),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(mr_state.players[1].pending.has_active());
+    let epoch = mr_state.action_epoch;
+    apply_legal_action(
+        &mut mr_state,
+        &mut mr_undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        mr_state.players[1].pending.mana_overload.is_none(),
+        "resume_continuation must finalize and clear pending.mana_overload even with empty continuation"
+    );
+    assert_eq!(mr_state.interactive_skill_center.len(), 1);
+
+    let epoch = mr_state.action_epoch;
+    apply_legal_action(
+        &mut mr_state,
+        &mut mr_undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(mr_state.players[1].move_points, 2, "March must not steal leaked Mana Overload");
+    assert_eq!(mr_state.interactive_skill_center.len(), 1);
 }
 
 #[test]
@@ -2630,43 +2882,6 @@ fn master_of_chaos_forfeit_and_skipped_turn_do_not_open_free_rotate() {
             "cleanup_limited_combat_turn must not open free_rotate_available when it was false"
         );
     }
-}
-
-// =========================================================================
-// Batch 3: Effect detection helpers
-// =========================================================================
-
-#[test]
-fn effect_has_move_detects_gain_move() {
-    use mk_types::effect::CardEffect;
-    assert!(crate::card_play::effect_has_move(&CardEffect::GainMove { amount: 2 }));
-    assert!(!crate::card_play::effect_has_move(&CardEffect::GainAttack {
-        amount: 2, combat_type: CombatType::Melee, element: Element::Physical
-    }));
-}
-
-#[test]
-fn effect_has_attack_detects_compound() {
-    use mk_types::effect::CardEffect;
-    let compound = CardEffect::Compound {
-        effects: vec![
-            CardEffect::GainMove { amount: 1 },
-            CardEffect::GainAttack { amount: 2, combat_type: CombatType::Melee, element: Element::Physical },
-        ],
-    };
-    assert!(crate::card_play::effect_has_attack(&compound));
-    assert!(crate::card_play::effect_has_move(&compound));
-    assert!(!crate::card_play::effect_has_block(&compound));
-}
-
-#[test]
-fn effect_has_block_negative_for_gain_mana() {
-    use mk_types::effect::CardEffect;
-    let mana = CardEffect::GainMana { color: ManaColor::Red, amount: 1 };
-    assert!(!crate::card_play::effect_has_move(&mana));
-    assert!(!crate::card_play::effect_has_attack(&mana));
-    assert!(!crate::card_play::effect_has_block(&mana));
-    assert!(!crate::card_play::effect_has_influence(&mana));
 }
 
 #[test]

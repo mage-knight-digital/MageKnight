@@ -31,13 +31,14 @@ pub(super) fn apply_peaceful_moment_action(
         .mana_overload
         .as_ref()
         .filter(|mo| {
-            mo.targets
-                .contains(&mk_types::pending::ManaOverloadTarget::Influence)
-                && crate::skills::skills_interactive::has_usable_mana_overload_for_player(
-                    state,
-                    player_idx,
-                    mo.marked_color,
-                )
+            matches!(
+                mo.targets.as_slice(),
+                [mk_types::pending::ManaOverloadTarget::Influence]
+            ) && crate::skills::skills_interactive::has_usable_mana_overload_for_player(
+                state,
+                player_idx,
+                mo.marked_color,
+            )
         })
         .map_or(0, |_| crate::skills::skills_interactive::MANA_OVERLOAD_BONUS);
     let effective_influence = influence + overload_bonus;

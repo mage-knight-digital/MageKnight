@@ -848,10 +848,15 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
         },
     );
 
-    // Add the actual melee attack to player's combat accumulator
-    let acc = &mut state.players[player_idx].combat_accumulator.attack;
-    acc.normal += attack_amount;
-    crate::combat::add_to_elemental(&mut acc.normal_elements, attack_element, attack_amount);
+    // Route through apply_gain_attack so attack modifiers and Mana Overload tracking apply.
+    super::atomic::apply_gain_attack(
+        state,
+        player_idx,
+        attack_amount,
+        CombatType::Melee,
+        attack_element,
+        None,
+    );
 }
 
 /// Ready Units Budget: iteratively ready spent units up to total_levels.
