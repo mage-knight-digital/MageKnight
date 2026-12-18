@@ -6,7 +6,7 @@ use mk_data::skills::{
     SKILL_BRAEVALAR_FORKED_LIGHTNING, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_BRAEVALAR_SHAPESHIFT,
     SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY,
     SKILL_KRANG_CURSE, SKILL_KRANG_PUPPET_MASTER, SKILL_WOLFHAWK_DUELING,
-    SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_WOLFHAWK_KNOW_YOUR_PREY, SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_types::ids::SkillId;
 use mk_types::pending::{ChoiceResolution, EnemyAttackIndexTarget, PendingChoice};
@@ -139,6 +139,16 @@ pub(crate) fn resolve(
                         &eid,
                         choice_index,
                         *is_return,
+                    );
+                }
+                EnemyAttackIndexTarget::WolfsHowl => {
+                    let skill_id = choice_skill_id(choice, SKILL_WOLFHAWK_WOLFS_HOWL);
+                    super::skills_interactive::execute_wolfs_howl_attack_index(
+                        state,
+                        player_idx,
+                        &skill_id,
+                        &eid,
+                        choice_index,
                     );
                 }
             }
@@ -282,6 +292,32 @@ pub(crate) fn resolve(
                 &eids,
                 choice_index,
                 is_ret,
+            );
+        }
+        ChoiceResolution::WolfsHowlArmorTarget {
+            ref eligible_enemy_ids,
+        } => {
+            let skill_id = choice_skill_id(choice, SKILL_WOLFHAWK_WOLFS_HOWL);
+            let eids = eligible_enemy_ids.clone();
+            super::skills_interactive::execute_wolfs_howl_armor_target(
+                state,
+                player_idx,
+                &skill_id,
+                &eids,
+                choice_index,
+            );
+        }
+        ChoiceResolution::WolfsHowlAttackTarget {
+            ref eligible_enemy_ids,
+        } => {
+            let skill_id = choice_skill_id(choice, SKILL_WOLFHAWK_WOLFS_HOWL);
+            let eids = eligible_enemy_ids.clone();
+            super::skills_interactive::execute_wolfs_howl_attack_target(
+                state,
+                player_idx,
+                &skill_id,
+                &eids,
+                choice_index,
             );
         }
 

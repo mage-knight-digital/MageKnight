@@ -148,6 +148,7 @@ pub enum LeadershipBonusType {
 pub enum SidewaysCondition {
     NoManaUsed,
     WithManaMatchingColor,
+    NotInteracting,
 }
 
 /// Union of all modifier effects.

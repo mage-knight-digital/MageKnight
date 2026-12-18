@@ -205,6 +205,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::ShapeshiftTypeSelect { .. }
         | ChoiceResolution::RitualOfPainDiscard { .. }
         | ChoiceResolution::NaturesVengeanceTarget { .. }
+        | ChoiceResolution::WolfsHowlArmorTarget { .. }
+        | ChoiceResolution::WolfsHowlAttackTarget { .. }
         | ChoiceResolution::ManaOverloadColorSelect
         | ChoiceResolution::SourceOpeningDieSelect { .. }
         | ChoiceResolution::SecretWaysLake

@@ -2566,6 +2566,7 @@ fn build_combat_transposition_key(
                 e.write_basic_mana_color(*marked_color);
             }
             mk_types::state::InteractiveSkillPayload::SourceOpening => e.write_u8(5),
+            mk_types::state::InteractiveSkillPayload::WolfsHowl => e.write_u8(6),
         }
     });
     let sorted_source_opening_returns = sorted_clone(pending_source_opening_returns);
@@ -3176,7 +3177,8 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     // (RitualOfPain sideways wounds, ManaOverload +4 powered attack) without active_modifiers.
     state.interactive_skill_center.iter().any(|placement| {
         match placement.payload {
-            mk_types::state::InteractiveSkillPayload::RitualOfPain => {
+            mk_types::state::InteractiveSkillPayload::RitualOfPain
+            | mk_types::state::InteractiveSkillPayload::WolfsHowl => {
                 crate::skills::skills_interactive::is_center_placement_returnable_by(
                     state,
                     placement,
@@ -4789,6 +4791,21 @@ mod tests {
             "root-relative key must canonicalize interactive_skill_center order"
         );
 
+        let mut with_wolfs_howl = state.clone();
+        with_wolfs_howl.interactive_skill_center.push(
+            mk_types::state::InteractiveSkillPlacement {
+                skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_WOLFHAWK_WOLFS_HOWL),
+                owner_id: state.players[0].id.clone(),
+                placement_turn: 0,
+                payload: mk_types::state::InteractiveSkillPayload::WolfsHowl,
+            },
+        );
+        assert_ne!(
+            combat_transposition_key(&with_prayer_t0),
+            combat_transposition_key(&with_wolfs_howl),
+            "key must distinguish WolfsHowl from other interactive payloads"
+        );
+
         let mut with_source_return_0 = state.clone();
         with_source_return_0
             .pending_source_opening_returns
@@ -4912,6 +4929,41 @@ mod tests {
             overload_res.score
         );
         assert_eq!(overload_res.fame_gained, 3);
+
+        // 3. Solo Turn 1 Attack phase: WolfsHowl in center (placed Turn 0) + Rage (Attack 2)
+        //    vs Prowlers (armor 3, fame 2). Returning WolfsHowl reduces Prowlers armor 3 -> 2.
+        let mut howl_state =
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_RAGE]);
+        howl_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        howl_state.turn_number = 1;
+        howl_state.source.dice.clear();
+        let howl_id = SkillId::from(mk_data::skills::SKILL_WOLFHAWK_WOLFS_HOWL);
+        howl_state.players[0].skills = vec![howl_id.clone()];
+        howl_state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .push(howl_id.clone());
+        howl_state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .push(howl_id.clone());
+        howl_state
+            .interactive_skill_center
+            .push(InteractiveSkillPlacement {
+                skill_id: howl_id,
+                owner_id: howl_state.players[0].id.clone(),
+                placement_turn: 0,
+                payload: InteractiveSkillPayload::WolfsHowl,
+            });
+        let howl_pre = PreCombatSnapshot::from_state(&howl_state);
+        let howl_ub = upper_bound(&howl_state, &howl_pre, 2, &weights);
+        let howl_res = search_combat(&howl_state, &config);
+        assert!(
+            howl_ub >= howl_res.score,
+            "upper_bound ({howl_ub}) must be >= achievable score ({}) with WolfsHowl in center",
+            howl_res.score
+        );
+        assert_eq!(howl_res.fame_gained, 2);
     }
 
     #[test]

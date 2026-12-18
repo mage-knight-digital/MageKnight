@@ -1066,6 +1066,7 @@ pub enum InteractiveSkillPayload {
     ManaOverload { marked_color: ManaColor },
     ManaEnhancement { marked_color: BasicManaColor },
     SourceOpening,
+    WolfsHowl,
 }
 
 impl InteractiveSkillPayload {
@@ -1077,7 +1078,7 @@ impl InteractiveSkillPayload {
 
     /// Whether returning this placement requires active combat.
     pub fn requires_combat_to_return(&self) -> bool {
-        matches!(self, Self::NaturesVengeance)
+        matches!(self, Self::NaturesVengeance | Self::WolfsHowl)
     }
 }
 

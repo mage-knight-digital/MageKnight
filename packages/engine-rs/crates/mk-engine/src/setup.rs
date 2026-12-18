@@ -1470,7 +1470,15 @@ mod tests {
 
     #[test]
     fn solo_conquest_removes_interactive_skill() {
-        for hero in [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas, Hero::Krang] {
+        for hero in [
+            Hero::Arythea,
+            Hero::Tovak,
+            Hero::Goldyx,
+            Hero::Norowas,
+            Hero::Wolfhawk,
+            Hero::Krang,
+            Hero::Braevalar,
+        ] {
             let state = solo_conquest_game(42, hero);
             let skills = &state.players[0].remaining_hero_skills;
             assert_eq!(skills.len(), 9, "{hero:?}: 10 skills minus the interactive one");

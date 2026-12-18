@@ -10,7 +10,7 @@ use mk_data::cards::CARD_WOUND;
 use mk_data::skills::{
     NATURES_VENGEANCE_ATTACK_REDUCTION, SKILL_ARYTHEA_RITUAL_OF_PAIN,
     SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MASTER_OF_CHAOS,
-    SKILL_TOVAK_MANA_OVERLOAD,
+    SKILL_TOVAK_MANA_OVERLOAD, WOLFS_HOWL_ARMOR_REDUCTION, WOLFS_HOWL_ATTACK_REDUCTION,
 };
 use mk_types::enums::*;
 use mk_types::ids::{PlayerId, SkillId, SourceDieId};
@@ -265,17 +265,37 @@ pub(crate) fn execute_ritual_of_pain_discard(
 }
 
 
-/// Nature's Vengeance: target an enemy for attack -1 + cumbersome.
+/// Undefeated, non-hidden, player-targetable combat enemy predicate shared by
+/// Nature's Vengeance and Howl of the Pack.
+fn is_targetable_active_enemy(enemy: &CombatEnemy) -> bool {
+    !enemy.is_defeated
+        && !enemy.is_summoner_hidden
+        && combat_resolution::is_targetable_by_player_effects(enemy)
+}
+
+/// Nature's Vengeance / Howl of the Pack Attack -1 eligible enemies: undefeated,
+/// non-hidden, player-targetable enemies excluding Summon/SummonGreen.
 pub(crate) fn natures_vengeance_eligible_enemies(
     combat: &CombatState,
 ) -> impl Iterator<Item = &CombatEnemy> {
     combat.enemies.iter().filter(|e| {
-        !e.is_defeated
-            && !e.is_summoner_hidden
-            && combat_resolution::is_targetable_by_player_effects(e)
+        is_targetable_active_enemy(e)
             && combat_resolution::enemy_definition(e).is_some_and(|def| {
                 !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
                     && !combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
+            })
+    })
+}
+
+/// Howl of the Pack Armor -1 eligible enemies: undefeated, non-hidden,
+/// player-targetable enemies excluding ArcaneImmunity.
+fn wolfs_howl_armor_eligible_enemies(
+    combat: &CombatState,
+) -> impl Iterator<Item = &CombatEnemy> {
+    combat.enemies.iter().filter(|e| {
+        is_targetable_active_enemy(e)
+            && combat_resolution::enemy_definition(e).is_some_and(|def| {
+                !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
             })
     })
 }
@@ -499,6 +519,9 @@ pub(crate) fn apply_return_interactive_skill(
         }
         InteractiveSkillPayload::NaturesVengeance => {
             resolve_natures_vengeance_combat(state, player_idx, skill_id, true)?;
+        }
+        InteractiveSkillPayload::WolfsHowl => {
+            resolve_wolfs_howl_return(state, player_idx, skill_id)?;
         }
         InteractiveSkillPayload::ManaEnhancement { marked_color } => {
             state.players[player_idx].pure_mana.push(ManaToken {
@@ -828,5 +851,206 @@ pub(crate) fn apply_resolve_source_opening_reroll(
         crate::end_turn::end_turn(state, player_idx),
         state,
     )
+}
+
+// =============================================================================
+// Howl of the Pack (Wolf's Howl) — Lost Legion co-op interactive skill
+// =============================================================================
+
+/// Howl of the Pack: play 1 card sideways as 4 + empty command slots (outside
+/// interaction), then place in center.
+pub(crate) fn apply_wolfs_howl(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<ApplyResult, ApplyError> {
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, SidewaysCondition};
+
+    let player = &state.players[player_idx];
+    let empty_slots =
+        crate::commerce::player_command_slots(player).saturating_sub(player.units.len()) as u32;
+    let value = 4 + empty_slots;
+    let group = skills::next_sideways_activation_group(state);
+
+    skills::push_skill_modifier(
+        state,
+        player_idx,
+        skill_id,
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::SidewaysValue {
+            new_value: value,
+            for_wounds: false,
+            condition: Some(SidewaysCondition::NotInteracting),
+            mana_color: None,
+            for_card_types: vec![],
+            activation_group: Some(group),
+        },
+    );
+
+    place_skill_in_center(
+        state,
+        player_idx,
+        skill_id,
+        InteractiveSkillPayload::WolfsHowl,
+    );
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+fn apply_wolfs_howl_armor_reduction(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+) {
+    skills::push_enemy_armor_modifier(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        -(WOLFS_HOWL_ARMOR_REDUCTION as i32),
+        1,
+    );
+}
+
+fn resolve_wolfs_howl_return(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<(), ApplyError> {
+    use mk_types::pending::ChoiceResolution;
+
+    let combat = state
+        .combat
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("ReturnWolfsHowl: no combat".into()))?;
+
+    let armor_eligible: Vec<String> = wolfs_howl_armor_eligible_enemies(combat)
+        .map(|e| e.instance_id.as_str().to_string())
+        .collect();
+
+    match armor_eligible.len() {
+        0 => resolve_wolfs_howl_attack_step(state, player_idx, skill_id),
+        1 => {
+            apply_wolfs_howl_armor_reduction(state, player_idx, skill_id, &armor_eligible[0]);
+            resolve_wolfs_howl_attack_step(state, player_idx, skill_id);
+        }
+        count => {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                count,
+                ChoiceResolution::WolfsHowlArmorTarget {
+                    eligible_enemy_ids: armor_eligible,
+                },
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn resolve_wolfs_howl_attack_step(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) {
+    use mk_types::pending::ChoiceResolution;
+
+    let Some(combat) = state.combat.as_ref() else {
+        return;
+    };
+    let attack_eligible: Vec<String> = natures_vengeance_eligible_enemies(combat)
+        .map(|e| e.instance_id.as_str().to_string())
+        .collect();
+
+    match attack_eligible.len() {
+        0 => {}
+        1 => resolve_wolfs_howl_attack_on_enemy(state, player_idx, skill_id, &attack_eligible[0]),
+        count => {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                count,
+                ChoiceResolution::WolfsHowlAttackTarget {
+                    eligible_enemy_ids: attack_eligible,
+                },
+            );
+        }
+    }
+}
+
+fn resolve_wolfs_howl_attack_on_enemy(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+) {
+    super::resolve_enemy_attack_index_or_apply(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        mk_types::pending::EnemyAttackIndexTarget::WolfsHowl,
+        |state| {
+            skills::push_enemy_attack_modifier(
+                state,
+                player_idx,
+                skill_id,
+                enemy_instance_id,
+                -(WOLFS_HOWL_ATTACK_REDUCTION as i32),
+                None,
+            );
+        },
+    );
+}
+
+pub(crate) fn execute_wolfs_howl_armor_target(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    eligible_enemy_ids: &[String],
+    choice_index: usize,
+) {
+    if let Some(enemy_id) = eligible_enemy_ids.get(choice_index) {
+        apply_wolfs_howl_armor_reduction(state, player_idx, skill_id, enemy_id);
+        resolve_wolfs_howl_attack_step(state, player_idx, skill_id);
+    }
+}
+
+pub(crate) fn execute_wolfs_howl_attack_target(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    eligible_enemy_ids: &[String],
+    choice_index: usize,
+) {
+    if let Some(enemy_id) = eligible_enemy_ids.get(choice_index) {
+        resolve_wolfs_howl_attack_on_enemy(state, player_idx, skill_id, enemy_id);
+    }
+}
+
+pub(crate) fn execute_wolfs_howl_attack_index(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    choice_index: usize,
+) {
+    skills::push_enemy_attack_modifier(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        -(WOLFS_HOWL_ATTACK_REDUCTION as i32),
+        Some(choice_index as u32),
+    );
 }
 

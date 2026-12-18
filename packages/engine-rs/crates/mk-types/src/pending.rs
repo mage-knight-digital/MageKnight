@@ -258,11 +258,12 @@ pub struct MagicTalentSpellEntry {
     pub mode: EffectMode,
 }
 
-/// Discriminator for multi-attack enemy index selection (`Curse` vs `Nature's Vengeance`).
+/// Discriminator for multi-attack enemy index selection (`Curse`, `Nature's Vengeance`, `Wolf's Howl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EnemyAttackIndexTarget {
     Curse,
     NaturesVengeance { is_return: bool },
+    WolfsHowl,
 }
 
 /// A legal destination hex and movement cost for Goldyx's Flight skill.
@@ -343,7 +344,7 @@ pub enum ChoiceResolution {
         has_arcane_immunity: bool,
         has_multi_attack: bool,
     },
-    /// Curse or Nature's Vengeance: choose which attack index to reduce on a multi-attack enemy.
+    /// Curse, Nature's Vengeance, or Wolf's Howl: choose which attack index to reduce on a multi-attack enemy.
     EnemyAttackIndex {
         enemy_instance_id: String,
         target: EnemyAttackIndexTarget,
@@ -394,6 +395,14 @@ pub enum ChoiceResolution {
     NaturesVengeanceTarget {
         eligible_enemy_ids: Vec<String>,
         is_return: bool,
+    },
+    /// Howl of the Pack (Wolf's Howl) return step 1: select enemy for Armor -1 (min 1).
+    WolfsHowlArmorTarget {
+        eligible_enemy_ids: Vec<String>,
+    },
+    /// Howl of the Pack (Wolf's Howl) return step 2: select enemy for Attack -1 (min 0).
+    WolfsHowlAttackTarget {
+        eligible_enemy_ids: Vec<String>,
     },
     /// Mana Overload: choose which non-Gold mana color to gain.
     ManaOverloadColorSelect,
