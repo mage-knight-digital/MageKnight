@@ -45,6 +45,9 @@ describe("formatAction", () => {
     ).toBe("Level skill #0 (common)");
     expect(formatAction("EndTurn")).toBe("End Turn");
     expect(formatAction("RotateMasterOfChaosFree")).toBe("Master of Chaos (free advance)");
+    expect(formatAction({ FlipSkillBack: { skill_id: "krang_arcane_disguise" } })).toBe(
+      "Flip back: Arcane Disguise",
+    );
     expect(formatAction("BurnMonastery")).toBe("Burn Monastery");
     expect(formatAction({ SelectArtifact: { card_id: "banner_of_glory" } })).toBe(
       "Select Artifact: Banner of Glory"

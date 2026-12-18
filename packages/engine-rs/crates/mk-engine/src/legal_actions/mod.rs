@@ -30,7 +30,7 @@ mod skills;
 mod tactics;
 pub(crate) mod turn_options;
 pub(crate) mod units;
-mod utils;
+pub(crate) mod utils;
 
 #[cfg(test)]
 mod tests;
@@ -57,7 +57,7 @@ use self::sites::enumerate_site_actions;
 use self::tactics::enumerate_tactics;
 use self::turn_options::enumerate_turn_options;
 use self::returnable_skills::enumerate_returnable_skills;
-use self::skills::enumerate_skill_activations;
+use self::skills::{enumerate_skill_activations, enumerate_skill_flip_backs};
 use self::units::{enumerate_healing_pool_actions, enumerate_unit_actions, enumerate_unit_activations};
 
 /// Enumerate all legal actions for the given player.
@@ -209,6 +209,7 @@ pub fn enumerate_legal_actions_with_undo(
             enumerate_unit_activations(state, player_idx, &mut actions);
             enumerate_skill_activations(state, player_idx, &mut actions);
             enumerate_returnable_skills(state, player_idx, &mut actions);
+            enumerate_skill_flip_backs(state, player_idx, &mut actions);
             faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
             // Block/Attack declarations (categories 5-6).
             enumerate_block_declarations(state, player_idx, &mut actions);
@@ -242,13 +243,7 @@ pub fn enumerate_legal_actions_with_undo(
     //   - Solo: forfeit immediately (advance_turn → check_round_end auto-announces → round ends)
     //   - Multiplayer, no announcement yet: must announce end of round
     //   - Multiplayer, announced by someone else: must forfeit turn
-    if player.hand.is_empty()
-        && player.deck.is_empty()
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
-        && state.combat.is_none()
-        && state.pending_volkare_attack.is_none()
-        && state.pending_cooperative_assault_end_turn.is_none()
-    {
+    if utils::must_forfeit_or_announce(state, player) {
         if state.players.len() == 1 {
             // Solo: forfeit turn (which triggers round end via check_round_end)
             actions.push(LegalAction::ForfeitTurn);
@@ -272,18 +267,7 @@ pub fn enumerate_legal_actions_with_undo(
     // Hand is all wounds and minimum turn requirement not yet met: the player
     // cannot play any card, so restrict to DeclareRest (slow/normal recovery)
     // and card-drawing skills that could provide a playable card.
-    if utils::hand_is_all_wounds(player)
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
-        && !player
-            .flags
-            .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN)
-        && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
-        && !player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
-        && !player
-            .flags
-            .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN)
-        && state.combat.is_none()
-    {
+    if utils::all_wounds_blocks_turn(state, player) {
         skills::enumerate_card_drawing_skills(state, player_idx, &mut actions);
         faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
         enumerate_turn_options(state, player_idx, undo, &mut actions);
@@ -300,6 +284,7 @@ pub fn enumerate_legal_actions_with_undo(
     enumerate_healing_pool_actions(state, player_idx, &mut actions);
     enumerate_skill_activations(state, player_idx, &mut actions);
     enumerate_returnable_skills(state, player_idx, &mut actions);
+    enumerate_skill_flip_backs(state, player_idx, &mut actions);
     faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
     enumerate_moves(state, player_idx, &mut actions);
     enumerate_explores(state, player_idx, &mut actions);

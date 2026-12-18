@@ -1,6 +1,7 @@
 //! Thin delegators for card play, movement, explore, rest, end turn, and undo.
 
 use mk_data::cards::CARD_WOUND;
+use mk_data::skills::SKILL_KRANG_BATTLE_FRENZY;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::pending::{ActivePending, SubsetSelectionKind, SubsetSelectionState};
@@ -337,7 +338,8 @@ pub(super) fn apply_complete_rest(
     })
 }
 
-/// Finalize rest: clear IS_RESTING, set HAS_RESTED + PLAYED_CARD flags.
+/// Finalize rest: clear IS_RESTING, set HAS_RESTED + PLAYED_CARD flags,
+/// and flip Krang's Battle Frenzy back face-up.
 pub(super) fn finish_rest(state: &mut GameState, player_idx: usize) {
     let player = &mut state.players[player_idx];
     player.flags.remove(PlayerFlags::IS_INTERACTING);
@@ -346,6 +348,10 @@ pub(super) fn finish_rest(state: &mut GameState, player_idx: usize) {
     player
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    player
+        .skill_flip_state
+        .flipped_skills
+        .retain(|s| s.as_str() != SKILL_KRANG_BATTLE_FRENZY);
 }
 
 /// Forfeit turn: minimal reset without site benefits, then advance turn.

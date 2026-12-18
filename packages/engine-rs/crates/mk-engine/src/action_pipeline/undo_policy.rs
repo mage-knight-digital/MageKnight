@@ -118,6 +118,7 @@ impl UndoPolicy {
             | LegalAction::CompleteRest { .. }
             | LegalAction::ResolveAttack
             | LegalAction::UseSkill { .. }
+            | LegalAction::FlipSkillBack { .. }
             | LegalAction::RotateMasterOfChaosFree
             | LegalAction::ResolveTraining { .. }
             | LegalAction::ResolveBookOfWisdom { .. }

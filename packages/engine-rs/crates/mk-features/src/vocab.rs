@@ -13,15 +13,19 @@
 /// - v5: Shades of Tezla faction token core actions & sources (`#526`)
 /// - v6: Volkare attack decisions, sources and pending mode (`#489`)
 /// - v7: Krang Master of Chaos free start-of-turn rotation (`#1474`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 7;
+/// - v8: Krang skill flip-back action & sources (`#1473`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 8;
 
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
 pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
+pub(crate) const ACTION_FLIP_SKILL_BACK: &str = "FLIP_SKILL_BACK";
 pub(crate) const MODE_PENDING_VOLKARE_ATTACK: &str = "pending_volkare_attack";
 pub(crate) const SOURCE_VOLKARE_FLEE: &str = "volkare_attack.flee";
 pub(crate) const SOURCE_VOLKARE_FULL_TURN: &str = "volkare_attack.full_turn";
 pub(crate) const SOURCE_VOLKARE_LIMITED: &str = "volkare_attack.limited";
 pub(crate) const SOURCE_ROTATE_MASTER_OF_CHAOS_FREE: &str = "normal.skills.rotate_master_of_chaos_free";
+pub(crate) const SOURCE_COMBAT_FLIP_SKILL_BACK: &str = "combat.skills.flip_back";
+pub(crate) const SOURCE_NORMAL_FLIP_SKILL_BACK: &str = "normal.skills.flip_back";
 
 /// Stable external name for the card vocabulary.
 pub const CARD_VOCAB_NAME: &str = "card";
@@ -343,7 +347,7 @@ define_vocab!(ENEMY_VOCAB, ENEMY_VOCAB_NAME,
 );
 
 // =============================================================================
-// Action Type Vocabulary (77 entries)
+// Action Type Vocabulary (78 entries)
 // =============================================================================
 
 define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
@@ -360,6 +364,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
         "END_COMBAT_PHASE", "END_TURN",
         "ENTER_SITE", "EXPLORE",
+        ACTION_FLIP_SKILL_BACK,
         "FORFEIT_TURN", "FORFEIT_UNIT_REWARD",
         "INTERACT",
         "LEARN_ADVANCED_ACTION", "MOVE",
@@ -407,6 +412,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "DECLINE_PLUNDER", "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
         "END_COMBAT_PHASE", "END_TURN",
         "ENTER_SITE", "EXPLORE",
+        ACTION_FLIP_SKILL_BACK,
         "FORFEIT_TURN", "FORFEIT_UNIT_REWARD",
         "INTERACT",
         "LEARN_ADVANCED_ACTION",
@@ -487,7 +493,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME,
 );
 
 // =============================================================================
-// Source Vocabulary (136 entries)
+// Source Vocabulary (138 entries)
 // =============================================================================
 
 define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
@@ -508,7 +514,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "combat.play_card.sideways.move", "combat.play_card.sideways.influence",
         "combat.play_card.sideways.attack", "combat.play_card.sideways.block",
         "combat.resolve_attack",
-        "combat.skills.activate", "combat.units.activate",
+        "combat.skills.activate", SOURCE_COMBAT_FLIP_SKILL_BACK, "combat.units.activate",
         "combat.thugs_payment",
         "combat.use_banner_courage",
         "cooperative.cancel", "cooperative.propose", "cooperative.respond",
@@ -538,7 +544,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "normal.site.buy_city_aa_deck",
         "normal.site.buy_spell", "normal.site.enter",
         "normal.site.interact",
-        "normal.skills.activate", "normal.skills.return",
+        "normal.skills.activate", SOURCE_NORMAL_FLIP_SKILL_BACK, "normal.skills.return",
         SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
         "normal.tactic.activate",
         "normal.tactic.reroll",
@@ -597,6 +603,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "combat.play_card.sideways.influence", "combat.play_card.sideways.move",
         "combat.resolve_attack",
         "combat.skills.activate",
+        SOURCE_COMBAT_FLIP_SKILL_BACK,
         "combat.thugs_payment",
         "combat.units.activate",
         "combat.use_banner_courage",
@@ -627,7 +634,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "normal.site.buy_city_aa_deck",
         "normal.site.buy_spell", "normal.site.enter",
         "normal.site.interact",
-        "normal.skills.activate", "normal.skills.return",
+        "normal.skills.activate", SOURCE_NORMAL_FLIP_SKILL_BACK, "normal.skills.return",
         SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
         "normal.tactic.activate",
         "normal.tactic.reroll",
@@ -822,7 +829,7 @@ mod tests {
 
     #[test]
     fn action_type_vocab_size() {
-        assert_eq!(ACTION_TYPE_VOCAB.size(), 78); // 77 entries + UNK
+        assert_eq!(ACTION_TYPE_VOCAB.size(), 79); // 78 entries + UNK
     }
 
     #[test]
@@ -832,7 +839,7 @@ mod tests {
 
     #[test]
     fn source_vocab_size() {
-        assert_eq!(SOURCE_VOCAB.size(), 137); // 136 entries + UNK
+        assert_eq!(SOURCE_VOCAB.size(), 139); // 138 entries + UNK
     }
 
     #[test]
@@ -893,7 +900,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 7);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 8);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

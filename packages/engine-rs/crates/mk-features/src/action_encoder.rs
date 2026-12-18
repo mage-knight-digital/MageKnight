@@ -25,8 +25,8 @@ use mk_types::state::GameState;
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
-    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+    ACTION_FLIP_SKILL_BACK, ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
+    ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -211,6 +211,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::UseSkill { .. } => "USE_SKILL",
         LegalAction::RotateMasterOfChaosFree => ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
         LegalAction::ReturnInteractiveSkill { .. } => "RETURN_INTERACTIVE_SKILL",
+        LegalAction::FlipSkillBack { .. } => ACTION_FLIP_SKILL_BACK,
         LegalAction::ResolveSourceOpeningReroll { .. } => "RESOLVE_SOURCE_OPENING_REROLL",
         LegalAction::ResolveTraining { .. } => "RESOLVE_TRAINING",
         LegalAction::ResolveMaximalEffect { .. } => "RESOLVE_MAXIMAL_EFFECT",
@@ -489,7 +490,9 @@ fn populate_action_features(
             }
             scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
         }
-        LegalAction::UseSkill { skill_id } | LegalAction::ReturnInteractiveSkill { skill_id } => {
+        LegalAction::UseSkill { skill_id }
+        | LegalAction::ReturnInteractiveSkill { skill_id }
+        | LegalAction::FlipSkillBack { skill_id } => {
             entities.skill_id = SKILL_VOCAB.encode(skill_id.as_str());
         }
         LegalAction::RotateMasterOfChaosFree => {
@@ -1436,7 +1439,8 @@ mod tests {
             LegalAction::CompleteRest { discard_hand_index: None },
             LegalAction::UseSkill { skill_id: skill.clone() },
             LegalAction::RotateMasterOfChaosFree,
-            LegalAction::ReturnInteractiveSkill { skill_id: skill },
+            LegalAction::ReturnInteractiveSkill { skill_id: skill.clone() },
+            LegalAction::FlipSkillBack { skill_id: skill },
             LegalAction::ResolveSourceOpeningReroll { reroll: false },
             LegalAction::ResolveTraining { selection_index: 0 },
             LegalAction::ResolveMaximalEffect { hand_index: 0 },
@@ -1855,5 +1859,32 @@ mod tests {
         assert_eq!(feat.scalars[SLOT_ENEMY_SWIFT], 1.0);
         assert_eq!(feat.scalars[SLOT_ENEMY_BRUTAL], 1.0);
         assert_eq!(feat.scalars[SLOT_ENEMY_ARMOR], 0.0);
+    }
+
+    #[test]
+    fn action_encoder_encodes_flip_skill_back_skill_ids() {
+        use mk_data::skills::{SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_SHAMANIC_RITUAL};
+        use mk_engine::setup::create_solo_game;
+        use mk_types::enums::Hero;
+        use mk_types::ids::SkillId;
+
+        let state = create_solo_game(42, Hero::Krang);
+        for skill_name in [SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_SHAMANIC_RITUAL] {
+            let encoded = encode_actions(
+                &state,
+                0,
+                &[LegalAction::FlipSkillBack {
+                    skill_id: SkillId::from(skill_name),
+                }],
+            );
+            let feat = &encoded[0];
+            assert_eq!(
+                ACTION_TYPE_VOCAB.decode(feat.action_type_id),
+                Some(ACTION_FLIP_SKILL_BACK)
+            );
+            let expected_skill_id = SKILL_VOCAB.encode(skill_name);
+            assert_ne!(expected_skill_id, 0);
+            assert_eq!(feat.skill_id, expected_skill_id);
+        }
     }
 }

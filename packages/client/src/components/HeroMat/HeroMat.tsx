@@ -134,15 +134,18 @@ export function HeroMat({ tabs }: HeroMatProps) {
 
       {hasSkills && (
         <div className="hero-mat__skills">
-          {player.skills.map((skillId) => (
-            <SkillToken
-              key={skillId}
-              skillId={skillId}
-              action={skillActions.usable.get(skillId)}
-              label={formatEntityName(skillId)}
-              onUse={handleUse}
-            />
-          ))}
+          {player.skills.map((skillId) => {
+            const flipAction = skillActions.flippable.get(skillId);
+            return (
+              <SkillToken
+                key={skillId}
+                skillId={skillId}
+                action={skillActions.usable.get(skillId) ?? flipAction}
+                label={flipAction ? `Flip ${formatEntityName(skillId)} back` : formatEntityName(skillId)}
+                onUse={handleUse}
+              />
+            );
+          })}
           {[...skillActions.returnable].map(([skillId, action]) => (
             <SkillToken
               key={`return-${skillId}`}
