@@ -19,7 +19,16 @@ pub(crate) fn set_skill_placeholder_choice(
     option_count: usize,
     resolution: ChoiceResolution,
 ) {
-    state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+    let pending = &mut state.players[player_idx].pending;
+    if pending.stashed_turn_start_pending.is_none()
+        && pending
+            .active
+            .as_ref()
+            .is_some_and(crate::legal_actions::is_turn_start_tactic_pending)
+    {
+        pending.stashed_turn_start_pending = pending.active.take().map(Box::new);
+    }
+    pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: None,
         skill_id: Some(skill_id.clone()),
         unit_instance_id: None,

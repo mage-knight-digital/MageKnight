@@ -297,6 +297,22 @@ fn is_targetable_active_enemy(enemy: &CombatEnemy) -> bool {
         && combat_resolution::is_targetable_by_player_effects(enemy)
 }
 
+/// Enemy is a summoner if it carries top-level `Summon`/`SummonGreen` OR
+/// all of its multi-attack entries carry `Summon`/`SummonGreen` (e.g., `Dragon Summoner`).
+fn is_summoner_enemy(def: &mk_data::enemies::EnemyDefinition) -> bool {
+    combat_resolution::has_ability(def, EnemyAbilityType::Summon)
+        || combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
+        || def.attacks.is_some_and(|attacks| {
+            !attacks.is_empty()
+                && attacks.iter().all(|a| {
+                    matches!(
+                        a.ability,
+                        Some(EnemyAbilityType::Summon | EnemyAbilityType::SummonGreen)
+                    )
+                })
+        })
+}
+
 /// Nature's Vengeance / Howl of the Pack Attack -1 eligible enemies: undefeated,
 /// non-hidden, player-targetable enemies excluding Summon/SummonGreen.
 pub(crate) fn natures_vengeance_eligible_enemies(
@@ -304,10 +320,7 @@ pub(crate) fn natures_vengeance_eligible_enemies(
 ) -> impl Iterator<Item = &CombatEnemy> {
     combat.enemies.iter().filter(|e| {
         is_targetable_active_enemy(e)
-            && combat_resolution::enemy_definition(e).is_some_and(|def| {
-                !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                    && !combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
-            })
+            && combat_resolution::enemy_definition(e).is_some_and(|def| !is_summoner_enemy(def))
     })
 }
 
@@ -515,6 +528,12 @@ pub(crate) fn apply_return_interactive_skill(
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::modifier::*;
+
+    if !crate::legal_actions::can_execute_return_interactive_skill(state, player_idx) {
+        return Err(ApplyError::InternalError(format!(
+            "ReturnInteractiveSkill: not legal for player {player_idx} in current turn/pending state"
+        )));
+    }
 
     let returner_id = state.players[player_idx].id.clone();
 

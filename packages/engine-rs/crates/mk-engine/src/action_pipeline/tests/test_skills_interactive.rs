@@ -4169,6 +4169,109 @@ fn wolfs_howl_not_returnable_out_of_turn_or_in_assign_damage() {
         .contains(&return_action));
 }
 
+#[test]
+fn wolfs_howl_parity_guards_and_dragon_summoner_filtering() {
+    use mk_data::enemies::ENEMY_DRAGON_SUMMONER;
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    // 1. Execution parity: direct apply_legal_action(ReturnInteractiveSkill) must fail cleanly
+    //    when a blocking PendingChoice or pending_cooperative_assault is active.
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    switch_to_player_1(&mut state);
+    let prowlers = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
+    crate::combat::execute_enter_combat(&mut state, 1, &prowlers, false, None, Default::default())
+        .unwrap();
+
+    state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(CARD_MARCH)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![mk_types::effect::CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+    };
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 1, &return_action, epoch).is_err(),
+        "Direct ReturnInteractiveSkill must reject while an immediate PendingChoice is active"
+    );
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert!(state.players[1].pending.active.is_some());
+
+    // 2. Dragon Summoner in RangedSiege has ArcaneImmunity (excluded from Armor -1) AND
+    //    only Summon per-attack entries (must be excluded from Attack -1 as well).
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    switch_to_player_1(&mut state);
+    let mixed = vec![
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DRAGON_SUMMONER, 1)),
+    ];
+    crate::combat::execute_enter_combat(&mut state, 1, &mixed, false, None, Default::default())
+        .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::RangedSiege);
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+
+    assert!(
+        state.players[1].pending.active.is_none(),
+        "Dragon Summoner must not trigger Attack target or EnemyAttackIndex prompts"
+    );
+    let combat = state.combat.as_ref().unwrap();
+    let pid1 = &state.players[1].id;
+    let prowlers_def = crate::combat_resolution::enemy_definition(&combat.enemies[0]).unwrap();
+    let dragon_summoner_def =
+        crate::combat_resolution::enemy_definition(&combat.enemies[1]).unwrap();
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            &combat.enemies[0],
+            prowlers_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        prowlers_def.armor - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[0],
+            prowlers_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        prowlers_def.attack - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[1],
+            dragon_summoner_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        0
+    );
+}
+
 
 
 

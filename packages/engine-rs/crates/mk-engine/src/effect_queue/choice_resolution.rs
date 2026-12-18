@@ -541,6 +541,9 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 let enemy_id = eligible_enemy_ids[choice_index].clone();
                 execute_possess_enemy(state, player_idx, &enemy_id);
                 resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                state.players[player_idx]
+                    .pending
+                    .restore_stashed_turn_start_pending();
                 return Ok(());
             }
         }
@@ -597,5 +600,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
         attribution,
         undo,
     );
+    state.players[player_idx]
+        .pending
+        .restore_stashed_turn_start_pending();
     Ok(())
 }

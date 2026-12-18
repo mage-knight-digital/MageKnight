@@ -4932,4 +4932,102 @@ mod tests {
             "Player 1's Shadow in Blue City must receive Attack -1"
         );
     }
+
+    #[test]
+    fn coop_assault_wolfs_howl_preserves_deferred_tactic_pending() {
+        use crate::action_pipeline::{apply_legal_action, build_turn_start_tactic_pending};
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_WOLFHAWK_WOLFS_HOWL;
+        use mk_data::tactics::TACTIC_MANA_STEAL;
+        use mk_types::ids::SkillId;
+        use mk_types::pending::{ActivePending, ChoiceResolution, PendingTacticDecision};
+
+        const DIE_0: &str = "mana_steal_die_0";
+
+        let city_pos = HexCoord::new(2, 0);
+        // 3 garrison enemies: 1 assigned to proposer (p0), 2 assigned to invitee (p1).
+        let mut state = setup_coop_game_with_heroes(city_pos, 3, &[Hero::Wolfhawk, Hero::Tovak]);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+        state.source.dice = make_source_dice(&[(DIE_0, ManaColor::Green, false)]);
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id, p1_id];
+        state.current_player_index = 0;
+
+        let skill_id = SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL);
+        state.players[0].skills = vec![skill_id.clone()];
+
+        // p1 holds a deferred Mana Steal turn-start tactic pending waiting for p1's turn.
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+        state.players[1].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        state.players[1].pending.active =
+            build_turn_start_tactic_pending(&state, 1, TACTIC_MANA_STEAL);
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+        ));
+
+        let mut undo = UndoStack::new();
+        let use_legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseSkill {
+                skill_id: skill_id.clone(),
+            },
+            use_legal.epoch,
+        )
+        .unwrap();
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 2)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // p1 faces 2 enemies, so returning Wolf's Howl opens Armor target -> Attack target choices.
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        let return_action = LegalAction::ReturnInteractiveSkill { skill_id };
+        assert!(p1_legal.actions.contains(&return_action));
+        apply_legal_action(&mut state, &mut undo, 1, &return_action, p1_legal.epoch).unwrap();
+
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::Choice(ref c))
+                if matches!(c.resolution, ChoiceResolution::WolfsHowlArmorTarget { ref eligible_enemy_ids } if eligible_enemy_ids.len() == 2)
+        ));
+        let armor_legal = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            armor_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::Choice(ref c))
+                if matches!(c.resolution, ChoiceResolution::WolfsHowlAttackTarget { ref eligible_enemy_ids } if eligible_enemy_ids.len() == 2)
+        ));
+        let attack_legal = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            attack_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(
+            matches!(
+                state.players[1].pending.active,
+                Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+            ),
+            "Deferred Mana Steal turn-start tactic pending must be restored after out-of-turn Wolf's Howl choices resolve"
+        );
+    }
 }

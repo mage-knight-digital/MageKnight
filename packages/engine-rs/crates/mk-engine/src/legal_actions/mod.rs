@@ -242,13 +242,7 @@ pub fn enumerate_legal_actions_with_undo(
     //   - Solo: forfeit immediately (advance_turn → check_round_end auto-announces → round ends)
     //   - Multiplayer, no announcement yet: must announce end of round
     //   - Multiplayer, announced by someone else: must forfeit turn
-    if player.hand.is_empty()
-        && player.deck.is_empty()
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
-        && state.combat.is_none()
-        && state.pending_volkare_attack.is_none()
-        && state.pending_cooperative_assault_end_turn.is_none()
-    {
+    if must_forfeit_or_announce(state, player) {
         if state.players.len() == 1 {
             // Solo: forfeit turn (which triggers round end via check_round_end)
             actions.push(LegalAction::ForfeitTurn);
@@ -272,18 +266,7 @@ pub fn enumerate_legal_actions_with_undo(
     // Hand is all wounds and minimum turn requirement not yet met: the player
     // cannot play any card, so restrict to DeclareRest (slow/normal recovery)
     // and card-drawing skills that could provide a playable card.
-    if utils::hand_is_all_wounds(player)
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
-        && !player
-            .flags
-            .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN)
-        && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
-        && !player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
-        && !player
-            .flags
-            .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN)
-        && state.combat.is_none()
-    {
+    if must_declare_rest_all_wounds(player, state) {
         skills::enumerate_card_drawing_skills(state, player_idx, &mut actions);
         faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
         enumerate_turn_options(state, player_idx, undo, &mut actions);
@@ -405,6 +388,56 @@ pub fn interactive_player_id(state: &GameState) -> Option<&mk_types::ids::Player
         return state.players.get(responder_idx).map(|player| &player.id);
     }
     active_player_id(state)
+}
+
+fn must_forfeit_or_announce(state: &GameState, player: &PlayerState) -> bool {
+    player.hand.is_empty()
+        && player.deck.is_empty()
+        && !player.flags.contains(PlayerFlags::IS_RESTING)
+        && state.combat.is_none()
+        && state.pending_volkare_attack.is_none()
+        && state.pending_cooperative_assault_end_turn.is_none()
+}
+
+fn must_declare_rest_all_wounds(player: &PlayerState, state: &GameState) -> bool {
+    utils::hand_is_all_wounds(player)
+        && !player.flags.contains(PlayerFlags::IS_RESTING)
+        && !player
+            .flags
+            .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN)
+        && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+        && !player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
+        && !player
+            .flags
+            .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN)
+        && state.combat.is_none()
+}
+
+/// Turn, phase, and pending gates matching [`enumerate_legal_actions_with_undo`] for
+/// executing [`LegalAction::ReturnInteractiveSkill`].
+pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx: usize) -> bool {
+    if state.phase != GamePhase::Round
+        || state.game_ended
+        || state.round_phase != RoundPhase::PlayerTurns
+        || player_idx >= state.players.len()
+        || immediate_blocking_pending_player_idx(state).is_some()
+        || state.pending_cooperative_assault.is_some()
+        || crate::cooperative_assault::cooperative_damage_assignee(state).is_some()
+    {
+        return false;
+    }
+    if !is_active_player(state, player_idx) {
+        return true;
+    }
+    let player = &state.players[player_idx];
+    if player.pending.active.is_some() {
+        return false;
+    }
+    if let Some(combat) = state.combat.as_ref() {
+        combat.phase != CombatPhase::AssignDamage
+    } else {
+        !must_forfeit_or_announce(state, player) && !must_declare_rest_all_wounds(player, state)
+    }
 }
 
 pub(crate) fn is_active_player(state: &GameState, player_idx: usize) -> bool {
