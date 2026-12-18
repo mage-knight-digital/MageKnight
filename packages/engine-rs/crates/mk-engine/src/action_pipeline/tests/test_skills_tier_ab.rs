@@ -5021,6 +5021,28 @@ fn shapeshift_undo_restores_modifier_and_hand_card() {
 }
 
 #[test]
+fn shapeshift_type_select_labels_reflect_qualifying_modes() {
+    let (state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    let label_for = |card_id: &str, idx: usize| {
+        crate::choice_description::describe_choice_resolution(
+            &mk_types::pending::ChoiceResolution::ShapeshiftTypeSelect {
+                card_id: CardId::from(card_id),
+                hand_index: 0,
+            },
+            idx,
+            &state,
+            0,
+        )
+    };
+    // Swift Reflexes offers [Move(0), Attack(1), Block(2)]; Move qualifies via powered Block 3 -> Move 3.
+    assert_eq!(label_for(CARD_WOLFHAWK_SWIFT_REFLEXES, 0).as_deref(), Some("3 Move"));
+    // March offers [Attack(0), Block(1)] across Move 2 (basic) and Move 4 (powered) -> type-only label.
+    assert_eq!(label_for(CARD_MARCH, 0).as_deref(), Some("Attack"));
+    // Determination offers [Move(0), Attack(1)]; Attack qualifies via powered Block 5 -> Attack 5.
+    assert_eq!(label_for(CARD_DETERMINATION, 1).as_deref(), Some("5 Attack"));
+}
+
+#[test]
 fn shapeshift_rage_and_determination_to_move_outside_combat() {
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.source.dice.clear();

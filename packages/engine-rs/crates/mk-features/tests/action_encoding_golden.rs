@@ -31,7 +31,6 @@ use mk_types::ids::{
     CardId, CombatInstanceId, EnemyId, EnemyTokenId, SkillId, SourceDieId, UnitId, UnitInstanceId,
 };
 use mk_types::legal_action::{LegalAction, ManaSourceInfo};
-use mk_types::modifier::ShapeshiftTarget;
 use mk_types::pending::{
     ActivePending, AltemMagesManaScaling, CardManaPayment, CardManaSource, ChoiceResolution,
     InvocationOption, KnowYourPreyApplyOption, PeacefulMomentOption, PendingChoice,
@@ -984,25 +983,23 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(5.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(5.0, 20.0));
 
-    // ShapeshiftTypeSelect uses shapeshift_target_types(card_id) (single-leaf March -> [Attack, Block])
+    // ShapeshiftTypeSelect derives target types and summary metadata from card_id
+    // (single-leaf March -> [Attack, Block], max_amount 4, element Physical).
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop, CardEffect::Noop],
         ChoiceResolution::ShapeshiftTypeSelect {
             card_id: CardId::from(CARD_MARCH),
             hand_index: 0,
-            original_type: ShapeshiftTarget::Move,
-            amount: 4,
-            element: Some(Element::Fire),
         },
     ));
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(encoded[0].scalars[SLOT_ATTACK_VALUE], scale(4.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_AMOUNT], scale(4.0, 10.0));
-    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_ATTACK_VALUE], 0.0);
     assert_eq!(encoded[1].scalars[SLOT_AMOUNT], scale(4.0, 10.0));
-    assert_eq!(encoded[1].scalars[SLOT_ELEMENT_FIRE], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
 
     // KnowYourPreyOption: NullifyAbility, RemoveResistance, ConvertElement
     state.players[0].pending.active = Some(make_choice(
@@ -1241,9 +1238,6 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
             options: vec![ShapeshiftCardOption {
                 hand_index: 0,
                 card_id: CardId::from(CARD_RAGE),
-                original_type: ShapeshiftTarget::Attack,
-                amount: 2,
-                element: Some(Element::Physical),
             }],
         },
     ));

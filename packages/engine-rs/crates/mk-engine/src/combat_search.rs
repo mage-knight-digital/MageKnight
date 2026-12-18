@@ -812,20 +812,18 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
         return false;
     }
 
-    // Scaling and ShapeshiftActive can change reachable attack values dynamically.
-    if state.active_modifiers.iter().any(|m| {
-        matches!(
-            m.effect,
-            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
-        )
-    }) || state.players[0]
-        .hand
-        .iter()
-        .filter_map(|id| mk_data::cards::get_card(id.as_str()))
-        .any(|card| {
-            contains_scaled_attack(&card.basic_effect, combat.phase, false)
-                || contains_scaled_attack(&card.powered_effect, combat.phase, false)
-        })
+    // Scaling, or a ShapeshiftActive charge that actually adds phase-relevant attack from hand,
+    // can change reachable attack values dynamically. Unrelated leftover modifiers (e.g.,
+    // March -> Block with empty hand) must keep feasibility pruning active.
+    if hand_has_transforming_attack_for_phase(state, combat.phase)
+        || state.players[0]
+            .hand
+            .iter()
+            .filter_map(|id| mk_data::cards::get_card(id.as_str()))
+            .any(|card| {
+                contains_scaled_attack(&card.basic_effect, combat.phase, false)
+                    || contains_scaled_attack(&card.powered_effect, combat.phase, false)
+            })
     {
         return false;
     }
@@ -867,6 +865,81 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
         &target_ids,
         attack_type,
     )
+}
+
+fn phase_attack_total(
+    effect: &mk_types::effect::CardEffect,
+    phase: CombatPhase,
+    melee_counts_in_rs: bool,
+) -> u32 {
+    let elems = extract_max_attack_elements(effect);
+    match phase {
+        CombatPhase::Attack => elems.melee.total(),
+        CombatPhase::RangedSiege => {
+            elems.ranged.total()
+                + elems.siege.total()
+                + if melee_counts_in_rs {
+                    elems.melee.total()
+                } else {
+                    0
+                }
+        }
+        _ => 0,
+    }
+}
+
+fn hand_has_transforming_attack_for_phase(state: &GameState, phase: CombatPhase) -> bool {
+    let player_id = &state.players[0].id;
+    let has_any_shapeshift = state.active_modifiers.iter().any(|m| {
+        crate::modifiers::modifier_applies_to_player(m, player_id)
+            && matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+            )
+    });
+    if !has_any_shapeshift {
+        return false;
+    }
+    let melee_counts_in_rs = phase == CombatPhase::RangedSiege
+        && state.active_modifiers.iter().any(|m| {
+            crate::modifiers::modifier_applies_to_player(m, player_id)
+                && matches!(
+                    m.effect,
+                    mk_types::modifier::ModifierEffect::TransformAttacksColdFire
+                        | mk_types::modifier::ModifierEffect::AddSiegeToAttacks
+                )
+        });
+    state.players[0]
+        .hand
+        .iter()
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
+        .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
+        .any(|def| {
+            let basic = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                0,
+                def.id,
+                &def.basic_effect,
+            );
+            if matches!(basic, std::borrow::Cow::Owned(_))
+                && phase_attack_total(&basic, phase, melee_counts_in_rs)
+                    > phase_attack_total(&def.basic_effect, phase, melee_counts_in_rs)
+            {
+                return true;
+            }
+            if !can_afford_card_powered(state, &def) {
+                return false;
+            }
+            let powered = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                0,
+                def.id,
+                &def.powered_effect,
+            );
+            matches!(powered, std::borrow::Cow::Owned(_))
+                && phase_attack_total(&powered, phase, melee_counts_in_rs)
+                    > phase_attack_total(&def.powered_effect, phase, melee_counts_in_rs)
+        })
 }
 
 fn contains_scaled_attack(
@@ -1277,7 +1350,7 @@ fn pending_card_projection(
         return Ok(0.0);
     };
     let raw_effect = crate::card_payment::card_mode_effect(&definition, mode);
-    let (effect, _) = match &child.players[0].pending.active {
+    let effect = match &child.players[0].pending.active {
         Some(mk_types::pending::ActivePending::Choice(choice))
             if matches!(
                 choice.resolution,
@@ -1286,7 +1359,7 @@ fn pending_card_projection(
         {
             crate::skills::skills_complex::apply_shapeshift_for_card(child, 0, card_id, raw_effect)
         }
-        _ => (std::borrow::Cow::Borrowed(raw_effect), false),
+        _ => std::borrow::Cow::Borrowed(raw_effect),
     };
     let current_value = greedy_state_value(pre, child, weights)?;
     let mut best_value = current_value;
@@ -5454,12 +5527,36 @@ mod tests {
             "multiple ShapeshiftActive modifiers depend on FIFO order"
         );
 
-        // Greedy search must not prune valid attack declarations while ShapeshiftActive is present.
+        // Greedy search must not prune valid attack declarations while ShapeshiftActive adds
+        // phase-relevant attack from hand, yet must keep pruning when only an unrelated leftover
+        // modifier (e.g. March -> Block with empty hand) remains.
         ss_state.combat.as_mut().unwrap().declared_attack_targets = Some(vec![TEST_ENEMY_ZERO.into()]);
         ss_state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
         assert!(
             !selects_infeasible_attack_targets(&LegalAction::SubsetConfirm, &ss_state),
-            "ShapeshiftActive must disable premature infeasible-attack pruning"
+            "applicable ShapeshiftActive must disable premature infeasible-attack pruning"
+        );
+
+        let mut leftover = setup_combat_state(
+            &[
+                &format_enemy_token_id(ENEMY_DIGGERS, 1),
+                &format_enemy_token_id(ENEMY_DIGGERS, 2),
+            ],
+            vec![],
+        );
+        leftover.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        leftover.players[0].combat_accumulator.attack.normal = 4;
+        leftover.players[0].combat_accumulator.attack.normal_elements.physical = 4;
+        let leftover_pid = leftover.players[0].id.clone();
+        leftover
+            .active_modifiers
+            .push(make_mod(TEST_MOD_ONE, &leftover_pid, mk_types::modifier::ShapeshiftTarget::Block));
+        leftover.combat.as_mut().unwrap().declared_attack_targets =
+            Some(vec![TEST_ENEMY_ZERO.into(), TEST_ENEMY_ONE.into()]);
+        leftover.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+        assert!(
+            selects_infeasible_attack_targets(&LegalAction::SubsetConfirm, &leftover),
+            "unrelated leftover March->Block modifier must keep infeasible combined-attack pruning active"
         );
     }
 

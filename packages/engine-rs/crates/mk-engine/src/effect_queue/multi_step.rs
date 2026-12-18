@@ -239,6 +239,32 @@ pub(super) fn apply_convert_mana_to_crystal(state: &mut GameState, player_idx: u
     )
 }
 
+/// Move the chosen `CardBoost` target from hand to `play_area` and consume one
+/// matching `ShapeshiftActive` charge if it transforms the card's powered effect.
+pub(super) fn move_boost_target_to_play_area(
+    state: &mut GameState,
+    player_idx: usize,
+    hand_idx: usize,
+) {
+    let card = {
+        let player = &mut state.players[player_idx];
+        if hand_idx >= player.hand.len() {
+            return;
+        }
+        let card = player.hand.remove(hand_idx);
+        player.play_area.push(card.clone());
+        card
+    };
+    if let Some(def) = mk_data::cards::get_card(card.as_str()) {
+        crate::skills::skills_complex::consume_shapeshift_charge(
+            state,
+            player_idx,
+            card.as_str(),
+            &def.powered_effect,
+        );
+    }
+}
+
 /// Apply CardBoost — find eligible hand cards, present boosted powered effects.
 ///
 /// Eligible cards: BasicAction or AdvancedAction (not wounds, spells, artifacts).
@@ -263,7 +289,7 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
         |card_id| {
             mk_data::cards::get_card(card_id.as_str())
                 .map(|def| {
-                    let (effect, _) = crate::skills::skills_complex::apply_shapeshift_for_card(
+                    let effect = crate::skills::skills_complex::apply_shapeshift_for_card(
                         state,
                         player_idx,
                         card_id.as_str(),
@@ -279,23 +305,7 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
         eligible_indices,
         options,
         |hand_idx, boosted_effect| {
-            // Auto-select: move card to play_area, consume ShapeshiftActive if transformed,
-            // and resolve boosted powered_effect.
-            let card = {
-                let player = &mut state.players[player_idx];
-                let card = player.hand.remove(hand_idx);
-                player.play_area.push(card.clone());
-                card
-            };
-            if let Some(def) = mk_data::cards::get_card(card.as_str()) {
-                let _ = crate::skills::skills_complex::consume_shapeshift_for_card(
-                    state,
-                    player_idx,
-                    card.as_str(),
-                    def.powered_effect,
-                );
-            }
-
+            move_boost_target_to_play_area(state, player_idx, hand_idx);
             ResolveResult::Decomposed(vec![boosted_effect])
         },
         |eligible_hand_indices| ChoiceResolution::BoostTarget {

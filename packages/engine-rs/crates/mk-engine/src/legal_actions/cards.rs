@@ -310,20 +310,20 @@ fn enumerate_hand_cards(
                 card_def: &card_def,
             };
 
-            let (basic_effect, basic_transformed) =
-                crate::skills::skills_complex::apply_shapeshift_for_card(
-                    state,
-                    player_idx,
-                    card_id.as_str(),
-                    &card_def.basic_effect,
-                );
+            let basic_effect = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                player_idx,
+                card_id.as_str(),
+                &card_def.basic_effect,
+            );
 
             // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
             if !mode.is_effect_dominated(
                 &basic_effect,
                 card_def.basic_categories,
-                basic_transformed,
-            ) && can_pay_from_hand(
+                matches!(basic_effect, std::borrow::Cow::Owned(_)),
+            )
+                && can_pay_from_hand(
                 state,
                 player_idx,
                 &card_def,
@@ -379,18 +379,17 @@ fn enumerate_powered_card(
     // during a time-bent turn or when extra turns are forbidden (flipped token / Step 8 invitee).
     let time_bending_blocked = entry.card_id.as_str() == CARD_SPACE_BENDING
         && crate::cooperative_assault::is_time_bending_blocked(state, player_idx);
-    let (powered_effect, powered_transformed) =
-        crate::skills::skills_complex::apply_shapeshift_for_card(
-            state,
-            player_idx,
-            entry.card_id.as_str(),
-            &entry.card_def.powered_effect,
-        );
+    let powered_effect = crate::skills::skills_complex::apply_shapeshift_for_card(
+        state,
+        player_idx,
+        entry.card_id.as_str(),
+        &entry.card_def.powered_effect,
+    );
     if time_bending_blocked
         || mode.is_effect_dominated(
             &powered_effect,
             entry.card_def.powered_categories,
-            powered_transformed,
+            matches!(powered_effect, std::borrow::Cow::Owned(_)),
         )
         || !is_effect_playable_with_ctx(
             state,
@@ -600,7 +599,7 @@ fn has_playable_card_boost_target(
                 return false;
             }
 
-            let (target_powered, _) = crate::skills::skills_complex::apply_shapeshift_for_card(
+            let target_powered = crate::skills::skills_complex::apply_shapeshift_for_card(
                 state,
                 player_idx,
                 target_card_id.as_str(),
@@ -1249,5 +1248,34 @@ pub(crate) fn is_pending_option_dominated(
         is_dominated_in_combat(ctx, option)
     } else {
         (!is_interacting && is_influence_only(option)) || (is_interacting && is_move_only(option))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_combat_only_agrees_with_basic_action_categories() {
+        for &id in mk_data::cards::BASIC_ACTION_IDS
+            .iter()
+            .chain(mk_data::cards::HERO_CARD_IDS.iter())
+        {
+            let def = get_card(id).expect("basic/hero card ID must resolve");
+            assert_eq!(
+                is_effect_combat_only(&def.basic_effect),
+                is_combat_only(def.basic_categories),
+                "basic combat-only mismatch for {id}"
+            );
+            // Pre-existing catalog quirk: wolfhawk_swift_reflexes powered_categories includes
+            // Movement even though powered_effect is strictly Choice([Ranged 3, Block 3]).
+            if id != mk_data::cards::CARD_WOLFHAWK_SWIFT_REFLEXES {
+                assert_eq!(
+                    is_effect_combat_only(&def.powered_effect),
+                    is_combat_only(def.powered_categories),
+                    "powered combat-only mismatch for {id}"
+                );
+            }
+        }
     }
 }
