@@ -46,7 +46,7 @@ All core game systems are implemented:
 - 120+ card definitions (basic actions, advanced actions, artifacts, spells)
 - 31 unit definitions with 16 ability variants
 - 72 enemy definitions
-- 70 skill definitions (remaining unwired/partial skills tracked in Epic #1429: `krang_puppet_master` keeping and `krang_arcane_disguise` `IgnoreReputation`)
+- 70 skill definitions (see Epic #1429 for remaining skill audit items)
 - 25/25 artifact cards
 - 4-phase combat system with city defender bonuses
 - Site interactions (commerce, monastery, ruins, cities)
@@ -84,7 +84,7 @@ All core game systems are implemented:
 | `combat/` | Combat resolution, city bonuses, elemental calculations, enemy abilities |
 | `undo.rs` | `UndoStack` (snapshot-based): `save`, monotonic-epoch `restore_preserving_epoch` / `restore_next_epoch`, `peek_snapshot`, `set_checkpoint`, `clear` |
 | `volkare.rs` | Volkare lifecycle (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`), mana die (`roll_volkare_mana_die`), `execute_volkare_move()`, Deed Deck & turn prelude (`VolkareDeckConfig`, `compose_volkare_deed_deck`, `init_volkare_deed_deck`, `classify_volkare_card`, `flip_volkare_card`, `reroll_volkare_matching_source_die`, `resolve_volkare_card_prelude`, `VolkareTurnDirective`), `execute_volkare_turn()`, `initiate_volkare_attack()`, `PendingVolkareAttack`, `on_volkare_attack_finished()` |
-| `volkare_army.rs` | Volkare army creation (`create_volkare_army`), reinforcement (`add_volkare_army_token`), reveal (`reveal_all_volkare_tokens`, `reveal_volkare_token`), elimination (`eliminate_volkare_tokens`), and client projection (`to_client_volkare_army`) |
+| `volkare_army.rs` | Volkare army creation (`create_volkare_army`), reinforcement (`add_volkare_army_token`), reveal (`reveal_all_volkare_tokens`, `reveal_volkare_token`), and client projection (`to_client_volkare_army`) |
 
 ### mk-data Module Guide
 
@@ -121,7 +121,7 @@ The TS `Player` had 20+ separate `pending*` Option fields. In Rust these are con
 `GameState.combat` is `Option<Box<CombatState>>` — boxed because CombatState is large and combat is the uncommon path.
 
 ### 5. ArrayVec for Bounded Collections
-Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid heap allocation for small, bounded collections.
+Units (max 8) and banners (max 8) use `ArrayVec` to avoid heap allocation for small, bounded collections. `PlayerState::kept_enemy_tokens` uses an unbounded `Vec`.
 
 ### 6. Queue-Based Effect System
 ```

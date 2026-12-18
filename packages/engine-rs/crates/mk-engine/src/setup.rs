@@ -148,7 +148,8 @@ fn create_player(
             .collect(),
         master_of_chaos_state: None,
 
-        kept_enemy_tokens: ArrayVec::new(),
+        kept_enemy_tokens: Vec::new(),
+        keepable_enemy_tokens: Vec::new(),
         faction_tokens: Vec::new(),
         used_faction_tokens_this_turn: Vec::new(),
 

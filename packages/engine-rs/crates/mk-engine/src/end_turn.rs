@@ -206,7 +206,12 @@ pub(crate) fn finish_end_turn_after_level_ups(
         // Compendium Meditation S1 / Trance S1: only consume the hand-limit bonus
         // when at least one card is actually drawn; otherwise preserve it until the next draw.
         let clear_hand_limit_bonus = cards_drawn > 0;
-        reset_player_turn_inner(&mut state.players[player_idx], clear_hand_limit_bonus, true);
+        reset_player_turn_inner(
+            &mut state.players[player_idx],
+            &mut state.enemy_tokens,
+            clear_hand_limit_bonus,
+            true,
+        );
     }
 
     if awaiting_long_night {
@@ -783,7 +788,7 @@ fn reset_player_turn_mana(player: &mut PlayerState) {
 pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
-    reset_player_turn_inner(player, true, true);
+    reset_player_turn_inner(player, &mut state.enemy_tokens, true, true);
 }
 
 /// Clean up a turn that ends without drawing cards (forfeit or flipped-token skip).
@@ -798,7 +803,7 @@ fn cleanup_turn_without_draw(state: &mut GameState, player_idx: usize) {
     crate::modifiers::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
-    reset_player_turn_inner(player, false, false);
+    reset_player_turn_inner(player, &mut state.enemy_tokens, false, false);
 }
 
 pub(crate) fn cleanup_limited_combat_turn(state: &mut GameState, player_idx: usize) {
@@ -811,6 +816,7 @@ pub(crate) fn cleanup_limited_combat_turn(state: &mut GameState, player_idx: usi
 
 fn reset_player_turn_inner(
     player: &mut PlayerState,
+    enemy_tokens: &mut EnemyTokenPiles,
     clear_hand_limit_bonus: bool,
     open_master_of_chaos_free_rotate: bool,
 ) {
@@ -859,6 +865,7 @@ fn reset_player_turn_inner(
 
     // Clear turn tracking
     player.enemies_defeated_this_turn = 0;
+    crate::combat::flush_keepable_enemy_tokens(player, enemy_tokens);
     player.cards_played_this_turn = 0;
     player.wounds_healed_from_hand_this_turn = 0;
     player.units_healed_this_turn.clear();
@@ -1754,6 +1761,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     player.pending.stashed_turn_start_pending = None;
 
     // Reset skill cooldowns
+    crate::combat::flush_keepable_enemy_tokens(player, &mut state.enemy_tokens);
     player.skill_cooldowns.used_this_round.clear();
     player.skill_cooldowns.used_this_turn.clear();
     player.skill_cooldowns.used_this_combat.clear();

@@ -259,6 +259,13 @@ pub fn enumerate_legal_actions_with_undo(
             // Multiplayer: end already announced (by self or another player), must forfeit
             actions.push(LegalAction::ForfeitTurn);
         }
+        // Ending combat on the last card(s) sets an undo checkpoint, so keep post-combat
+        // Puppet Master accessible before forced ForfeitTurn / AnnounceEndOfRound.
+        if !player.keepable_enemy_tokens.is_empty() {
+            skills::enumerate_skills_matching(state, player_idx, &mut actions, |id| {
+                id == mk_data::skills::SKILL_KRANG_PUPPET_MASTER
+            });
+        }
         if undo.can_undo() {
             actions.push(LegalAction::Undo);
         }

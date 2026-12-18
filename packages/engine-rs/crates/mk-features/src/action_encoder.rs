@@ -1164,6 +1164,11 @@ fn enrich_choice_resolution_semantics(
                 set_element_one_hot(scalars, elem);
             }
         }
+        Sem::PuppetMasterMode { is_keep } => {
+            if is_keep {
+                scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            }
+        }
         Sem::PuppetMasterToken {
             enemy_id,
             attack,
@@ -1177,15 +1182,26 @@ fn enrich_choice_resolution_semantics(
         }
         Sem::PuppetMasterUseMode {
             is_attack,
-            value,
-            element,
+            elements,
         } => {
+            let total = elements.total();
             if is_attack {
-                scalars[SLOT_ATTACK_VALUE] = scale(value as f32, 10.0);
+                scalars[SLOT_ATTACK_VALUE] = scale(total as f32, 10.0);
             } else {
-                scalars[SLOT_AMOUNT] = scale(value as f32, 10.0);
+                scalars[SLOT_AMOUNT] = scale(total as f32, 10.0);
             }
-            set_element_one_hot(scalars, element);
+            if elements.physical > 0 {
+                scalars[SLOT_ELEMENT_PHYSICAL] = 1.0;
+            }
+            if elements.fire > 0 {
+                scalars[SLOT_ELEMENT_FIRE] = 1.0;
+            }
+            if elements.ice > 0 {
+                scalars[SLOT_ELEMENT_ICE] = 1.0;
+            }
+            if elements.cold_fire > 0 {
+                scalars[SLOT_ELEMENT_COLD_FIRE] = 1.0;
+            }
         }
         Sem::ShapeshiftType {
             target,

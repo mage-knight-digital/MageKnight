@@ -208,6 +208,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::ForkedLightningTarget { .. }
         | ChoiceResolution::KnowYourPreyTarget { .. }
         | ChoiceResolution::KnowYourPreyOption { .. }
+        | ChoiceResolution::PuppetMasterMode
+        | ChoiceResolution::PuppetMasterKeepSelect { .. }
         | ChoiceResolution::PuppetMasterSelectToken { .. }
         | ChoiceResolution::PuppetMasterUseMode { .. }
         | ChoiceResolution::ShapeshiftCardSelect { .. }

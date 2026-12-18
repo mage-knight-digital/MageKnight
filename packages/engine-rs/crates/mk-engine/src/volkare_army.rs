@@ -97,22 +97,6 @@ pub fn reveal_volkare_token(army: &mut VolkareArmyState, index: usize) -> bool {
     true
 }
 
-/// Remove defeated tokens from Volkare's army one-for-one by exact `EnemyTokenId`
-/// and discard each removed token to its color discard pile.
-///
-/// Returns the removed `(EnemyTokenId, EnemyColor)` pairs in removal order.
-pub fn eliminate_volkare_tokens(
-    army: &mut VolkareArmyState,
-    defeated_token_ids: &[EnemyTokenId],
-    enemy_tokens: &mut EnemyTokenPiles,
-) -> Vec<(EnemyTokenId, EnemyColor)> {
-    crate::combat::remove_and_discard_enemy_tokens(
-        &mut army.tokens,
-        enemy_tokens,
-        defeated_token_ids,
-    )
-}
-
 /// Project `VolkareArmyState` to its client-visible view, redacting `token_id` to
 /// `None` for any unrevealed token.
 pub fn to_client_volkare_army(army: &VolkareArmyState) -> ClientVolkareArmy {
@@ -423,10 +407,10 @@ mod tests {
         };
 
         // Removing prowler_1 (plus an unknown ID) removes only prowler_1 and keeps prowler_2 alive.
-        let removed = eliminate_volkare_tokens(
-            &mut army,
-            &[prowler_1.clone(), missing.clone()],
+        let removed = crate::combat::remove_and_discard_enemy_tokens(
+            &mut army.tokens,
             &mut piles,
+            &[prowler_1.clone(), missing.clone()],
         );
         assert_eq!(removed, vec![(prowler_1.clone(), EnemyColor::Green)]);
         assert_eq!(piles.green_discard, vec![prowler_1.clone()]);
@@ -435,10 +419,10 @@ mod tests {
         assert!(!army.is_defeated());
 
         // Passing duplicate IDs for the single remaining token removes it once.
-        let removed_final = eliminate_volkare_tokens(
-            &mut army,
-            &[prowler_2.clone(), prowler_2.clone()],
+        let removed_final = crate::combat::remove_and_discard_enemy_tokens(
+            &mut army.tokens,
             &mut piles,
+            &[prowler_2.clone(), prowler_2.clone()],
         );
         assert_eq!(removed_final, vec![(prowler_2.clone(), EnemyColor::Green)]);
         assert_eq!(piles.green_discard, vec![prowler_1, prowler_2]);
@@ -479,10 +463,10 @@ mod tests {
             .all(|t| !t.is_revealed && t.token_id.is_none()));
 
         // Eliminate every token -> initialized level 4 army still projects with is_defeated = true.
-        eliminate_volkare_tokens(
-            state.volkare.as_mut().unwrap().army.as_mut().unwrap(),
-            &token_ids,
+        crate::combat::remove_and_discard_enemy_tokens(
+            &mut state.volkare.as_mut().unwrap().army.as_mut().unwrap().tokens,
             &mut state.enemy_tokens,
+            &token_ids,
         );
         let client_defeated = crate::client_state::to_client_state(&state, &state.players[0].id);
         let defeated_army = client_defeated.volkare.unwrap().army.unwrap();

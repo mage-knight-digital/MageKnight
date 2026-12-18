@@ -1,5 +1,7 @@
 //! End-of-combat processing and modifier expiration.
 
+use std::collections::BTreeMap;
+
 use mk_data::enemy_piles::{
     enemy_id_from_token, rampaging_enemy_color, rampaging_reputation_bonus,
 };
@@ -217,16 +219,35 @@ fn reconcile_combat_tokens(
     player_idx: usize,
     summary: &CombatEndSummary,
 ) -> Vec<(EnemyTokenId, EnemyColor)> {
-    // 1. Remove defeated map-linked tokens from their exact source hexes, discard them,
-    //    handle Spawning Grounds partial-defeat replacements, and update rampaging slots.
+    let mut held_counts: BTreeMap<EnemyTokenId, usize> = BTreeMap::new();
+    for token_id in state
+        .players
+        .iter()
+        .flat_map(|p| p.kept_enemy_tokens.iter().chain(&p.keepable_enemy_tokens))
+        .filter_map(|t| t.token_id.as_ref())
+    {
+        *held_counts.entry(token_id.clone()).or_insert(0) += 1;
+    }
+    let mut discard_unless_held = |enemy_tokens: &mut EnemyTokenPiles,
+                                   removed: &[(EnemyTokenId, EnemyColor)]| {
+        for (token_id, color) in removed {
+            if let Some(count) = held_counts.get_mut(token_id).filter(|c| **c > 0) {
+                *count -= 1;
+            } else {
+                enemy_tokens.discard_token(*color, token_id);
+            }
+        }
+    };
+
+    // 1. Remove defeated map-linked tokens from their exact source hexes, discard them
+    //    unless kept/keepable for Puppet Master, handle Spawning Grounds partial-defeat
+    //    replacements, and update rampaging slots.
     for (hex_coord, defeated_tokens) in &summary.defeated_map_tokens_by_hex {
         let hex_key = hex_coord.key();
         if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
-            let to_remove = crate::combat::remove_and_discard_enemy_tokens(
-                &mut hex.enemies,
-                &mut state.enemy_tokens,
-                defeated_tokens,
-            );
+            let to_remove =
+                crate::combat::remove_enemy_tokens(&mut hex.enemies, defeated_tokens);
+            discard_unless_held(&mut state.enemy_tokens, &to_remove);
 
             // Spawning Grounds failed combat: undefeated enemies remain on the site and
             // each defeated enemy is replaced by a newly drawn enemy token (face up).
@@ -304,15 +325,17 @@ fn reconcile_combat_tokens(
         state.enemy_tokens.discard_token(*color, token_id);
     }
 
-    // 4. Permanently remove defeated Volkare troops from Volkare's army and discard them.
+    // 4. Permanently remove defeated Volkare troops from Volkare's army and discard them
+    //    unless kept/keepable for Puppet Master.
     if summary.defeated_volkare_tokens.is_empty() {
         Vec::new()
     } else if let Some(army) = state.volkare.as_mut().and_then(|v| v.army.as_mut()) {
-        crate::volkare_army::eliminate_volkare_tokens(
-            army,
+        let removed = crate::combat::remove_enemy_tokens(
+            &mut army.tokens,
             &summary.defeated_volkare_tokens,
-            &mut state.enemy_tokens,
-        )
+        );
+        discard_unless_held(&mut state.enemy_tokens, &removed);
+        removed
     } else {
         Vec::new()
     }

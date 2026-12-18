@@ -264,6 +264,8 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::ForkedLightningTarget { .. }
                 | ChoiceResolution::KnowYourPreyTarget { .. }
                 | ChoiceResolution::KnowYourPreyOption { .. }
+                | ChoiceResolution::PuppetMasterMode
+                | ChoiceResolution::PuppetMasterKeepSelect { .. }
                 | ChoiceResolution::PuppetMasterSelectToken { .. }
                 | ChoiceResolution::PuppetMasterUseMode { .. }
                 | ChoiceResolution::ShapeshiftTypeSelect { .. }

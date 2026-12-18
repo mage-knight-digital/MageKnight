@@ -2115,6 +2115,7 @@ fn build_combat_transposition_key(
         remaining_hero_skills,
         master_of_chaos_state,
         kept_enemy_tokens,
+        keepable_enemy_tokens,
         faction_tokens,
         used_faction_tokens_this_turn,
         crystals,
@@ -2292,24 +2293,29 @@ fn build_combat_transposition_key(
             });
         },
     );
+    let write_kept_token = |e: &mut KeyEncoder, k: &mk_types::state::KeptEnemyToken| {
+        let mk_types::state::KeptEnemyToken {
+            enemy_id,
+            token_id,
+            name,
+            attack,
+            attack_element,
+            armor,
+        } = k;
+        e.write_str(enemy_id.as_str());
+        e.write_option(token_id, |e, tid| e.write_str(tid.as_str()));
+        e.write_str(name);
+        e.write_u32(*attack);
+        e.write_element(*attack_element);
+        e.write_u32(*armor);
+    };
     enc.write_if_changed(
         root_player.is_some_and(|rp| *kept_enemy_tokens == rp.kept_enemy_tokens),
-        |e| {
-            e.write_slice(kept_enemy_tokens, |e, k| {
-                let mk_types::state::KeptEnemyToken {
-                    enemy_id,
-                    name,
-                    attack,
-                    attack_element,
-                    armor,
-                } = k;
-                e.write_str(enemy_id.as_str());
-                e.write_str(name);
-                e.write_u32(*attack);
-                e.write_element(*attack_element);
-                e.write_u32(*armor);
-            });
-        },
+        |e| e.write_slice(kept_enemy_tokens, write_kept_token),
+    );
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *keepable_enemy_tokens == rp.keepable_enemy_tokens),
+        |e| e.write_slice(keepable_enemy_tokens, write_kept_token),
     );
 
     enc.write_crystals(*crystals);
@@ -5813,6 +5819,52 @@ mod tests {
             combat_transposition_key(&token_1_state),
             combat_transposition_key(&untagged_state),
             "EncounterOnly enemy with a token ID must differ from an untagged EncounterOnly enemy"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_kept_token_id_and_keepable_tokens() {
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::ids::{EnemyId, EnemyTokenId};
+        use mk_types::state::KeptEnemyToken;
+
+        let make_token = |token_id: Option<EnemyTokenId>| KeptEnemyToken {
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            token_id,
+            name: "Prowlers".to_string(),
+            attack: 4,
+            attack_element: Element::Physical,
+            armor: 3,
+        };
+        let t1 = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        let t2 = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2));
+
+        let mut kept_none = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        kept_none.players[0].kept_enemy_tokens.push(make_token(None));
+
+        let mut kept_t1 = kept_none.clone();
+        kept_t1.players[0].kept_enemy_tokens[0].token_id = Some(t1.clone());
+
+        let mut kept_t2 = kept_none.clone();
+        kept_t2.players[0].kept_enemy_tokens[0].token_id = Some(t2);
+
+        assert_ne!(
+            combat_transposition_key(&kept_none),
+            combat_transposition_key(&kept_t1)
+        );
+        assert_ne!(
+            combat_transposition_key(&kept_t1),
+            combat_transposition_key(&kept_t2)
+        );
+
+        let mut with_keepable = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        let empty_keepable = with_keepable.clone();
+        with_keepable.players[0]
+            .keepable_enemy_tokens
+            .push(make_token(Some(t1)));
+        assert_ne!(
+            combat_transposition_key(&empty_keepable),
+            combat_transposition_key(&with_keepable)
         );
     }
 

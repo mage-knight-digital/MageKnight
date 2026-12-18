@@ -32,7 +32,7 @@ For cooperative or higher-difficulty scenarios requiring a level above `15`, `mk
 
 - **Draw order**: `mk_engine::volkare_army::create_volkare_army` draws tokens deterministically in canonical order `White → Gray → Red → Green` via `TokenPileStore::draw_token`. If a color's draw and discard piles are both empty, remaining draws for that color are skipped without panicking so subsequent colors still draw normally.
 - **Visibility**: Tokens start face down (`is_revealed: false`) unless scenario rules specify `face_up: true`. `ClientVolkareArmy` redacts `token_id` to `None` while face down via `client_state::to_client_hex_enemy`.
-- **Reinforcements & elimination**: `add_volkare_army_token` appends a drawn token; `eliminate_volkare_tokens` removes defeated tokens one-for-one by exact `EnemyTokenId` and discards them to their color discard pile.
+- **Reinforcements & elimination**: `add_volkare_army_token` appends a drawn token; combat cleanup removes defeated tokens one-for-one by exact `EnemyTokenId` via `combat::remove_enemy_tokens` and discards them to their color discard pile unless held by Puppet Master.
 - **Defeat condition**: `VolkareArmyState::is_defeated()` is `true` once `tokens` is empty (all troops protecting Volkare have been eliminated).
 
 ## Personal Attack Table (Mana Die Roll)

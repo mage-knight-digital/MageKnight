@@ -58,7 +58,7 @@ export const SKILL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   krang_shamanic_ritual: "Once a round: Red Mana 1 OR Blue Mana 1 OR Green Mana 1 OR White Mana 1 OR Gold Mana 1 OR Black Mana 1 (flips face-down; flip back as turn action)",
   krang_regenerate: "Once a turn, outside combat: Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)",
   krang_arcane_disguise: "Once a turn, outside combat: Influence 2 OR Ignore reputation (flips face-down; flip back for Green mana)",
-  krang_puppet_master: "Once a turn, in combat: Use a defeated enemy as Attack or Block",
+  krang_puppet_master: "Once a turn: Keep a defeated enemy token, or discard one for half Attack or Block (rounded up)",
   krang_master_of_chaos: "Once a turn: Rotate chaos shield clockwise for a color-based effect",
   krang_curse: "Once a turn, in combat: Enemy Attack -1 (min 0), or Armor -1 (min 1, not Arcane Immune)",
   krang_mana_enhancement: "Once a round: On powered card play or mana-powered unit/effect payment, gain that basic crystal; place in center (returner gains 1 mana)",

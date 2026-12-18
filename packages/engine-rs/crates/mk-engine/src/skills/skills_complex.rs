@@ -19,31 +19,99 @@ use super::activation as skills;
 // Puppet Master + Shapeshift skill handlers
 // =============================================================================
 
+/// Compute halved (rounded up) attack values grouped by element for a kept enemy token.
+/// Multi-attack enemies (`def.attacks` non-empty) sum `damage.div_ceil(2)` per attack element
+/// because `def.attack` is 0 for most multi-attack definitions.
+pub(crate) fn compute_puppet_master_attacks(token: &KeptEnemyToken) -> ElementalValues {
+    let mut ev = ElementalValues::default();
+    if let Some(attacks) = mk_data::enemies::get_enemy(token.enemy_id.as_str())
+        .and_then(|d| d.attacks)
+        .filter(|a| !a.is_empty())
+    {
+        for atk in attacks {
+            let dmg = atk.damage.div_ceil(2);
+            if dmg > 0 {
+                crate::combat::add_to_elemental(&mut ev, atk.element, dmg);
+            }
+        }
+    } else {
+        let dmg = token.attack.div_ceil(2);
+        if dmg > 0 {
+            crate::combat::add_to_elemental(&mut ev, token.attack_element, dmg);
+        }
+    }
+    ev
+}
+
+/// Phase-legal `(allow_attack, allow_block)` flags for expending a kept token with Puppet Master.
+pub(crate) fn puppet_master_expend_modes(state: &GameState, player_idx: usize) -> (bool, bool) {
+    let allow_attack = crate::combat::phase_allows_melee_attack(state, player_idx);
+    let allow_block = state.combat.as_ref().map(|c| c.phase) == Some(CombatPhase::Block);
+    (allow_attack, allow_block)
+}
+
+/// Indices into `player.kept_enemy_tokens` usable in the current combat phase.
+/// Excludes zero-attack tokens (e.g. summoners deferred to `#1482`) during Attack
+/// so they cannot be discarded for zero effect; Block remains available in Block phase.
+fn puppet_master_usable_token_indices(state: &GameState, player_idx: usize) -> Vec<usize> {
+    let (phase_attack, phase_block) = puppet_master_expend_modes(state, player_idx);
+    if !phase_attack && !phase_block {
+        return Vec::new();
+    }
+    state.players[player_idx]
+        .kept_enemy_tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, token)| {
+            let can_attack = phase_attack && compute_puppet_master_attacks(token).total() > 0;
+            (can_attack || phase_block).then_some(idx)
+        })
+        .collect()
+}
+
+/// Whether `player_idx` can currently expend a kept enemy token via Puppet Master.
+pub(crate) fn puppet_master_can_expend(state: &GameState, player_idx: usize) -> bool {
+    !puppet_master_usable_token_indices(state, player_idx).is_empty()
+}
+
+/// Map a `PuppetMasterUseMode` option index to `Some(true)` (Attack) or `Some(false)` (Block).
+pub(crate) fn puppet_master_use_mode_is_attack(
+    allow_attack: bool,
+    allow_block: bool,
+    choice_index: usize,
+) -> Option<bool> {
+    match (allow_attack, allow_block, choice_index) {
+        (true, _, 0) => Some(true),
+        (true, true, 1) | (false, true, 0) => Some(false),
+        _ => None,
+    }
+}
+
 pub(crate) fn apply_puppet_master(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    let player = &state.players[player_idx];
-    if player.kept_enemy_tokens.is_empty() {
-        return Err(ApplyError::InternalError(
-            "Puppet Master: no kept enemy tokens".into(),
-        ));
-    }
+    let can_keep = !state.players[player_idx].keepable_enemy_tokens.is_empty();
+    let can_expend = puppet_master_can_expend(state, player_idx);
 
-    if player.kept_enemy_tokens.len() == 1 {
-        // Auto-select the only token, go straight to use mode
-        setup_puppet_master_use_mode(state, player_idx, skill_id, 0);
-    } else {
-        // Multiple tokens: present selection
-        let token_indices: Vec<usize> = (0..player.kept_enemy_tokens.len()).collect();
-        super::set_skill_placeholder_choice(
-            state,
-            player_idx,
-            skill_id,
-            token_indices.len(),
-            mk_types::pending::ChoiceResolution::PuppetMasterSelectToken { token_indices },
-        );
+    match (can_keep, can_expend) {
+        (true, true) => {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                2,
+                mk_types::pending::ChoiceResolution::PuppetMasterMode,
+            );
+        }
+        (true, false) => start_puppet_master_keep(state, player_idx, skill_id),
+        (false, true) => start_puppet_master_expend(state, player_idx, skill_id)?,
+        (false, false) => {
+            return Err(ApplyError::InternalError(
+                "Puppet Master: no keepable defeated enemies or usable kept tokens".into(),
+            ));
+        }
     }
 
     Ok(ApplyResult {
@@ -53,6 +121,91 @@ pub(crate) fn apply_puppet_master(
     })
 }
 
+fn start_puppet_master_keep(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) {
+    let keepable_len = state.players[player_idx].keepable_enemy_tokens.len();
+    if keepable_len == 1 {
+        let token = state.players[player_idx].keepable_enemy_tokens.remove(0);
+        state.players[player_idx].kept_enemy_tokens.push(token);
+    } else if keepable_len > 1 {
+        let token_indices: Vec<usize> = (0..keepable_len).collect();
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            token_indices.len(),
+            mk_types::pending::ChoiceResolution::PuppetMasterKeepSelect { token_indices },
+        );
+    }
+}
+
+fn start_puppet_master_expend(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<(), ApplyError> {
+    let usable_indices = puppet_master_usable_token_indices(state, player_idx);
+    if usable_indices.is_empty() {
+        return Err(ApplyError::InternalError(
+            "Puppet Master: no usable kept enemy tokens".into(),
+        ));
+    }
+    if usable_indices.len() == 1 {
+        setup_puppet_master_use_mode(state, player_idx, skill_id, usable_indices[0]);
+    } else {
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            usable_indices.len(),
+            mk_types::pending::ChoiceResolution::PuppetMasterSelectToken {
+                token_indices: usable_indices,
+            },
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn execute_puppet_master_mode(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    choice_index: usize,
+) -> Result<(), String> {
+    match choice_index {
+        0 => {
+            if state.players[player_idx].keepable_enemy_tokens.is_empty() {
+                return Err("Puppet Master: no keepable defeated enemies".into());
+            }
+            start_puppet_master_keep(state, player_idx, skill_id);
+            Ok(())
+        }
+        1 => {
+            if !puppet_master_can_expend(state, player_idx) {
+                return Err("Puppet Master: cannot expend a kept token in this phase".into());
+            }
+            start_puppet_master_expend(state, player_idx, skill_id).map_err(|e| format!("{e:?}"))
+        }
+        _ => Err("Puppet Master: invalid mode choice index".into()),
+    }
+}
+
+pub(crate) fn execute_puppet_master_keep_select(
+    state: &mut GameState,
+    player_idx: usize,
+    token_index: usize,
+) -> Result<(), String> {
+    let player = &mut state.players[player_idx];
+    if token_index >= player.keepable_enemy_tokens.len() {
+        return Err("Puppet Master: keepable enemy token index out of range".into());
+    }
+    let token = player.keepable_enemy_tokens.remove(token_index);
+    player.kept_enemy_tokens.push(token);
+    Ok(())
+}
 
 fn setup_puppet_master_use_mode(
     state: &mut GameState,
@@ -60,25 +213,28 @@ fn setup_puppet_master_use_mode(
     skill_id: &SkillId,
     token_index: usize,
 ) {
-    let player = &state.players[player_idx];
-    let token = &player.kept_enemy_tokens[token_index];
+    let (phase_attack, allow_block) = puppet_master_expend_modes(state, player_idx);
+    let token = &state.players[player_idx].kept_enemy_tokens[token_index];
+    let attack_elements = compute_puppet_master_attacks(token);
+    let allow_attack = phase_attack && attack_elements.total() > 0;
+    let option_count = usize::from(allow_attack) + usize::from(allow_block);
+    if option_count == 0 {
+        return;
+    }
 
-    let attack_value = token.attack.div_ceil(2);
-    let attack_element = token.attack_element;
     let block_value = token.armor.div_ceil(2);
-
-    // Derive block element from enemy resistances
     let block_element = derive_block_element_from_enemy(token.enemy_id.as_str());
 
     super::set_skill_placeholder_choice(
         state,
         player_idx,
         skill_id,
-        2, // Attack or Block
+        option_count,
         mk_types::pending::ChoiceResolution::PuppetMasterUseMode {
             token_index,
-            attack_value,
-            attack_element,
+            allow_attack,
+            allow_block,
+            attack_elements,
             block_value,
             block_element,
         },
@@ -118,39 +274,62 @@ pub(crate) fn execute_puppet_master_use_mode(
     state: &mut GameState,
     player_idx: usize,
     token_index: usize,
+    allow_attack: bool,
+    allow_block: bool,
     choice_index: usize,
-    attack_value: u32,
-    attack_element: Element,
+    attack_elements: ElementalValues,
     block_value: u32,
     block_element: Element,
-) {
-    // Remove the token from kept_enemy_tokens
-    let player = &mut state.players[player_idx];
-    if token_index < player.kept_enemy_tokens.len() {
-        player.kept_enemy_tokens.remove(token_index);
+) -> Result<(), String> {
+    let is_attack = puppet_master_use_mode_is_attack(allow_attack, allow_block, choice_index)
+        .ok_or_else(|| "Puppet Master: invalid use mode index".to_string())?;
+    if token_index >= state.players[player_idx].kept_enemy_tokens.len() {
+        return Err("Puppet Master: kept enemy token index out of range".into());
     }
 
-    if choice_index == 0 {
-        // Attack: add melee attack to combat accumulator
-        let acc = &mut state.players[player_idx].combat_accumulator.attack;
-        acc.normal += attack_value;
-        match attack_element {
-            Element::Physical => acc.normal_elements.physical += attack_value,
-            Element::Fire => acc.normal_elements.fire += attack_value,
-            Element::Ice => acc.normal_elements.ice += attack_value,
-            Element::ColdFire => acc.normal_elements.cold_fire += attack_value,
+    let token = state.players[player_idx].kept_enemy_tokens.remove(token_index);
+    // If this physical token is still a defeated MapToken/VolkareTroop in the active
+    // combat, let `reconcile_combat_tokens` discard it once at `end_combat` instead of
+    // discarding it twice.
+    let deferred_to_combat_end = token.token_id.as_ref().is_some_and(|tid| {
+        state.combat.as_deref().is_some_and(|combat| {
+            combat.enemies.iter().any(|enemy| {
+                enemy.is_defeated
+                    && matches!(
+                        enemy.origin,
+                        CombatEnemyOrigin::MapToken { .. } | CombatEnemyOrigin::VolkareTroop { .. }
+                    )
+                    && enemy.token_id() == Some(tid)
+            })
+        })
+    });
+    if !deferred_to_combat_end {
+        crate::combat::discard_kept_enemy_token(&token, &mut state.enemy_tokens);
+    }
+
+    if is_attack {
+        for (element, amount) in [
+            (Element::Physical, attack_elements.physical),
+            (Element::Fire, attack_elements.fire),
+            (Element::Ice, attack_elements.ice),
+            (Element::ColdFire, attack_elements.cold_fire),
+        ] {
+            if amount > 0 {
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    player_idx,
+                    amount,
+                    CombatType::Melee,
+                    element,
+                );
+            }
         }
     } else {
-        // Block: add block value to combat accumulator
         let acc = &mut state.players[player_idx].combat_accumulator;
         acc.block += block_value;
-        match block_element {
-            Element::Physical => acc.block_elements.physical += block_value,
-            Element::Fire => acc.block_elements.fire += block_value,
-            Element::Ice => acc.block_elements.ice += block_value,
-            Element::ColdFire => acc.block_elements.cold_fire += block_value,
-        }
+        crate::combat::add_to_elemental(&mut acc.block_elements, block_element, block_value);
     }
+    Ok(())
 }
 
 
