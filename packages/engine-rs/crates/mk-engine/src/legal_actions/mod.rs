@@ -30,7 +30,7 @@ mod skills;
 mod tactics;
 pub(crate) mod turn_options;
 pub(crate) mod units;
-mod utils;
+pub(crate) mod utils;
 
 #[cfg(test)]
 mod tests;
@@ -57,7 +57,7 @@ use self::sites::enumerate_site_actions;
 use self::tactics::enumerate_tactics;
 use self::turn_options::enumerate_turn_options;
 use self::returnable_skills::enumerate_returnable_skills;
-use self::skills::enumerate_skill_activations;
+use self::skills::{enumerate_skill_activations, enumerate_skill_flip_backs};
 use self::units::{enumerate_healing_pool_actions, enumerate_unit_actions, enumerate_unit_activations};
 
 /// Enumerate all legal actions for the given player.
@@ -209,6 +209,7 @@ pub fn enumerate_legal_actions_with_undo(
             enumerate_unit_activations(state, player_idx, &mut actions);
             enumerate_skill_activations(state, player_idx, &mut actions);
             enumerate_returnable_skills(state, player_idx, &mut actions);
+            enumerate_skill_flip_backs(state, player_idx, &mut actions);
             faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
             // Block/Attack declarations (categories 5-6).
             enumerate_block_declarations(state, player_idx, &mut actions);
@@ -300,6 +301,7 @@ pub fn enumerate_legal_actions_with_undo(
     enumerate_healing_pool_actions(state, player_idx, &mut actions);
     enumerate_skill_activations(state, player_idx, &mut actions);
     enumerate_returnable_skills(state, player_idx, &mut actions);
+    enumerate_skill_flip_backs(state, player_idx, &mut actions);
     faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
     enumerate_moves(state, player_idx, &mut actions);
     enumerate_explores(state, player_idx, &mut actions);

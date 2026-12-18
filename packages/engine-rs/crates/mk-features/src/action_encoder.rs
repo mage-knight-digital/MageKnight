@@ -25,8 +25,8 @@ use mk_types::state::GameState;
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
-    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+    ACTION_FLIP_SKILL_BACK, ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
+    ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -211,6 +211,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::UseSkill { .. } => "USE_SKILL",
         LegalAction::RotateMasterOfChaosFree => ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
         LegalAction::ReturnInteractiveSkill { .. } => "RETURN_INTERACTIVE_SKILL",
+        LegalAction::FlipSkillBack { .. } => ACTION_FLIP_SKILL_BACK,
         LegalAction::ResolveSourceOpeningReroll { .. } => "RESOLVE_SOURCE_OPENING_REROLL",
         LegalAction::ResolveTraining { .. } => "RESOLVE_TRAINING",
         LegalAction::ResolveMaximalEffect { .. } => "RESOLVE_MAXIMAL_EFFECT",
@@ -489,7 +490,9 @@ fn populate_action_features(
             }
             scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
         }
-        LegalAction::UseSkill { skill_id } | LegalAction::ReturnInteractiveSkill { skill_id } => {
+        LegalAction::UseSkill { skill_id }
+        | LegalAction::ReturnInteractiveSkill { skill_id }
+        | LegalAction::FlipSkillBack { skill_id } => {
             entities.skill_id = SKILL_VOCAB.encode(skill_id.as_str());
         }
         LegalAction::RotateMasterOfChaosFree => {
@@ -1436,7 +1439,8 @@ mod tests {
             LegalAction::CompleteRest { discard_hand_index: None },
             LegalAction::UseSkill { skill_id: skill.clone() },
             LegalAction::RotateMasterOfChaosFree,
-            LegalAction::ReturnInteractiveSkill { skill_id: skill },
+            LegalAction::ReturnInteractiveSkill { skill_id: skill.clone() },
+            LegalAction::FlipSkillBack { skill_id: skill },
             LegalAction::ResolveSourceOpeningReroll { reroll: false },
             LegalAction::ResolveTraining { selection_index: 0 },
             LegalAction::ResolveMaximalEffect { hand_index: 0 },

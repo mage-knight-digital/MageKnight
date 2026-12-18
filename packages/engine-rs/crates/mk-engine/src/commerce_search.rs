@@ -508,6 +508,16 @@ fn commerce_state_hash(state: &GameState) -> u64 {
         .map(|m| (m.position as u8, m.free_rotate_available))
         .hash(&mut h);
 
+    // Flipped skills (e.g. Arcane Disguise flip-back before re-use)
+    let mut flipped: Vec<&str> = p
+        .skill_flip_state
+        .flipped_skills
+        .iter()
+        .map(mk_types::ids::SkillId::as_str)
+        .collect();
+    flipped.sort_unstable();
+    flipped.hash(&mut h);
+
     // Active modifiers
     state.active_modifiers.len().hash(&mut h);
 
@@ -544,7 +554,8 @@ fn action_priority(action: &LegalAction) -> u32 {
         LegalAction::SubsetConfirm => 7,
         // Free start-of-turn MoC rotation before skill activation
         LegalAction::RotateMasterOfChaosFree => 7,
-        // Use skill (might generate influence)
+        // Use or flip back skill (might enable influence or IgnoreReputation)
+        LegalAction::FlipSkillBack { .. } => 7,
         LegalAction::UseSkill { .. } => 8,
         // EndTurn last
         LegalAction::EndTurn => 30,
@@ -575,6 +586,7 @@ fn action_weight(action: &LegalAction) -> u32 {
         LegalAction::PlayCardSideways { .. } => 8,
         LegalAction::ActivateUnit { .. } => 8,
         LegalAction::RotateMasterOfChaosFree => 8,
+        LegalAction::FlipSkillBack { .. } => 5,
         LegalAction::UseSkill { .. } => 8,
         LegalAction::DiscardFactionTokenForBonus { .. } => 8,
         // Choices

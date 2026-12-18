@@ -256,6 +256,8 @@ function describeAction(actionType: string): string | null {
       return "kept Long Night for later";
     case "ReturnInteractiveSkill":
       return "used a skill from the middle of the table";
+    case "FlipSkillBack":
+      return "flipped a skill back face-up";
     default:
       return null;
   }

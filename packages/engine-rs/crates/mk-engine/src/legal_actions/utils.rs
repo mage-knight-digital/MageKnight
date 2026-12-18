@@ -10,7 +10,7 @@ pub(super) fn must_slow_recover(player: &PlayerState) -> bool {
 
 /// Check if hand contains only wounds (no playable cards).
 /// Unlike `must_slow_recover`, this is true regardless of deck state.
-pub(super) fn hand_is_all_wounds(player: &PlayerState) -> bool {
+pub(crate) fn hand_is_all_wounds(player: &PlayerState) -> bool {
     !player.hand.is_empty()
         && player.hand.iter().all(|c| c.as_str() == CARD_WOUND)
 }

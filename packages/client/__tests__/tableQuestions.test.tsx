@@ -624,8 +624,9 @@ describe("overlay, mat, and layout regressions", () => {
     }
   });
 
-  it("dispatches skill, interactive-skill return, and tactic actions with epoch from HeroMat", () => {
+  it("dispatches skill, skill flip-back, interactive-skill return, and tactic actions with epoch from HeroMat", () => {
     const useSkill: LegalAction = { UseSkill: { skill_id: "arythea_burning_power" } };
+    const flipSkillBack: LegalAction = { FlipSkillBack: { skill_id: "krang_shamanic_ritual" } };
     const returnSkill: LegalAction = { ReturnInteractiveSkill: { skill_id: "arythea_ritual_of_pain" } };
     const activateTactic: LegalAction = "ActivateTactic";
     const sent: Array<{ action: LegalAction; epoch?: number }> = [];
@@ -637,12 +638,12 @@ describe("overlay, mat, and layout regressions", () => {
               createMinimalState({
                 players: [
                   createMinimalPlayer({
-                    skills: ["arythea_burning_power", "arythea_dark_paths"],
+                    skills: ["arythea_burning_power", "arythea_dark_paths", "krang_shamanic_ritual"],
                     selectedTactic: "rethink",
                   }),
                 ],
               }),
-              [useSkill, returnSkill, activateTactic],
+              [useSkill, flipSkillBack, returnSkill, activateTactic],
               (action, epoch) => {
                 sent.push({ action, epoch });
               },
@@ -666,15 +667,18 @@ describe("overlay, mat, and layout regressions", () => {
       expect(sent).toEqual([]);
 
       const useBtn = skillButton("Burning Power");
+      const flipBtn = skillButton("Flip Shamanic Ritual back");
       const returnBtn = skillButton("Return Ritual of Pain");
       const tacticBtn = dom.query('button.hero-mat__tactic[aria-label*="Rethink"]');
-      expect(useBtn !== null && returnBtn !== null && tacticBtn !== null).toBe(true);
+      expect(useBtn !== null && flipBtn !== null && returnBtn !== null && tacticBtn !== null).toBe(true);
       act(() => useBtn?.click());
+      act(() => flipBtn?.click());
       act(() => returnBtn?.click());
       act(() => tacticBtn?.click());
 
       expect(sent).toEqual([
         { action: useSkill, epoch: 15 },
+        { action: flipSkillBack, epoch: 15 },
         { action: returnSkill, epoch: 15 },
         { action: activateTactic, epoch: 15 },
       ]);

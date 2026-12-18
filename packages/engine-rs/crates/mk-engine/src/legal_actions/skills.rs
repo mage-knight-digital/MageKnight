@@ -114,6 +114,25 @@ pub(super) fn enumerate_card_drawing_skills(
     }
 }
 
+/// Enumerate `FlipSkillBack` actions for flipped skills whose flip-back trigger
+/// is currently available.
+pub(super) fn enumerate_skill_flip_backs(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    for skill_id in &state.players[player_idx].skill_flip_state.flipped_skills {
+        if crate::skills::activation::can_flip_skill_back(state, player_idx, skill_id) {
+            let action = LegalAction::FlipSkillBack {
+                skill_id: skill_id.clone(),
+            };
+            if !actions.contains(&action) {
+                actions.push(action);
+            }
+        }
+    }
+}
+
 // =============================================================================
 // Tests
 // =============================================================================

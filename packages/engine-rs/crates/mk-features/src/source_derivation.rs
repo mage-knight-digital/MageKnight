@@ -10,6 +10,7 @@ use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
 use crate::vocab::{
+    SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_NORMAL_FLIP_SKILL_BACK,
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
     SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
@@ -114,6 +115,13 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         }
         LegalAction::RotateMasterOfChaosFree => SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
         LegalAction::ReturnInteractiveSkill { .. } => "normal.skills.return",
+        LegalAction::FlipSkillBack { .. } => {
+            if in_combat {
+                SOURCE_COMBAT_FLIP_SKILL_BACK
+            } else {
+                SOURCE_NORMAL_FLIP_SKILL_BACK
+            }
+        }
 
         // === Pending resolutions ===
         LegalAction::ResolveVolkareAttack { decision } => match decision {
@@ -619,6 +627,12 @@ mod tests {
             add(
                 base_state(in_combat),
                 LegalAction::UseSkill {
+                    skill_id: skill_id.clone(),
+                },
+            );
+            add(
+                base_state(in_combat),
+                LegalAction::FlipSkillBack {
                     skill_id: skill_id.clone(),
                 },
             );
