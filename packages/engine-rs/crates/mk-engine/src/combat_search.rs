@@ -5823,6 +5823,52 @@ mod tests {
     }
 
     #[test]
+    fn transposition_key_distinguishes_kept_token_id_and_keepable_tokens() {
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::ids::{EnemyId, EnemyTokenId};
+        use mk_types::state::KeptEnemyToken;
+
+        let make_token = |token_id: Option<EnemyTokenId>| KeptEnemyToken {
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            token_id,
+            name: "Prowlers".to_string(),
+            attack: 4,
+            attack_element: Element::Physical,
+            armor: 3,
+        };
+        let t1 = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        let t2 = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2));
+
+        let mut kept_none = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        kept_none.players[0].kept_enemy_tokens.push(make_token(None));
+
+        let mut kept_t1 = kept_none.clone();
+        kept_t1.players[0].kept_enemy_tokens[0].token_id = Some(t1.clone());
+
+        let mut kept_t2 = kept_none.clone();
+        kept_t2.players[0].kept_enemy_tokens[0].token_id = Some(t2);
+
+        assert_ne!(
+            combat_transposition_key(&kept_none),
+            combat_transposition_key(&kept_t1)
+        );
+        assert_ne!(
+            combat_transposition_key(&kept_t1),
+            combat_transposition_key(&kept_t2)
+        );
+
+        let mut with_keepable = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        let empty_keepable = with_keepable.clone();
+        with_keepable.players[0]
+            .keepable_enemy_tokens
+            .push(make_token(Some(t1)));
+        assert_ne!(
+            combat_transposition_key(&empty_keepable),
+            combat_transposition_key(&with_keepable)
+        );
+    }
+
+    #[test]
     fn transposition_key_distinguishes_partial_attack_damage_absorbed() {
         use mk_data::enemies::ENEMY_IRONCLADS;
         use mk_data::enemy_piles::format_enemy_token_id;

@@ -44,7 +44,9 @@ use mk_data::cards::{
     CARD_BLOOD_RAGE, CARD_FIREBALL, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MARCH,
     CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_RUBY_RING, CARD_SWIFTNESS, CARD_WOUND,
 };
-use mk_data::enemies::{ENEMY_ELEMENTAL_PRIESTS, ENEMY_FREEZERS, ENEMY_MINOTAUR, ENEMY_PROWLERS};
+use mk_data::enemies::{
+    ENEMY_ELEMENTAL_PRIESTS, ENEMY_FREEZERS, ENEMY_HYDRA, ENEMY_MINOTAUR, ENEMY_PROWLERS,
+};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING;
 use mk_data::units::{UNIT_FIRE_MAGES, UNIT_FORESTERS, UNIT_PEASANTS};
@@ -997,10 +999,31 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_MINOTAUR));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
-    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(5.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(5.0, 20.0));
 
-    // PuppetMasterSelectToken encodes enemy_id + attack + armor
+    // Multi-attack enemy with def.attack == 0 (Hydra 2/2/2) encodes halved sum 3 matching expend.
+    state.players[0].keepable_enemy_tokens = vec![KeptEnemyToken {
+        enemy_id: EnemyId::from(ENEMY_HYDRA),
+        token_id: None,
+        name: "Hydra".to_string(),
+        attack: 0,
+        attack_element: Element::Physical,
+        armor: 6,
+    }];
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop],
+        ChoiceResolution::PuppetMasterKeepSelect {
+            token_indices: vec![0],
+        },
+    ));
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let encoded = encode_actions(&state, 0, &legal.actions);
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_HYDRA));
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(6.0, 20.0));
+
+    // PuppetMasterSelectToken encodes enemy_id + halved attack matching expend + armor
     state.players[0].kept_enemy_tokens.push(KeptEnemyToken {
         enemy_id: EnemyId::from(ENEMY_MINOTAUR),
         token_id: None,
@@ -1019,7 +1042,7 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_MINOTAUR));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
-    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(5.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(5.0, 20.0));
 
     // ShapeshiftTypeSelect derives target types and summary metadata from card_id

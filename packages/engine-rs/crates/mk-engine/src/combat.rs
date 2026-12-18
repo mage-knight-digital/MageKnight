@@ -652,25 +652,12 @@ pub(crate) fn settle_defeated_enemies(
                         | CombatEnemyOrigin::SummonedReturned
                         | CombatEnemyOrigin::VolkarePersonal { .. } => None,
                     };
-                    let (total_attack, attack_element) = match def.attacks.filter(|a| !a.is_empty()) {
-                        Some(attacks) => {
-                            let sum = attacks.iter().map(|a| a.damage).sum();
-                            let first_elem = attacks[0].element;
-                            let elem = if attacks.iter().all(|a| a.element == first_elem) {
-                                first_elem
-                            } else {
-                                def.attack_element
-                            };
-                            (sum, elem)
-                        }
-                        None => (def.attack, def.attack_element),
-                    };
                     keepable_tokens.push(KeptEnemyToken {
                         enemy_id: enemy.enemy_id.clone(),
                         token_id: pile_token_id,
                         name: def.name.to_string(),
-                        attack: total_attack,
-                        attack_element,
+                        attack: def.attack,
+                        attack_element: def.attack_element,
                         armor: def.armor,
                     });
                 }
@@ -841,6 +828,15 @@ pub(crate) fn phase_allows_melee_attack(state: &GameState, player_idx: usize) ->
     }
 }
 
+/// Whether `player_id` has an active `TransformAttacksColdFire` modifier.
+pub(crate) fn has_transform_attacks_cold_fire(state: &GameState, player_id: &PlayerId) -> bool {
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, mk_types::modifier::ModifierEffect::TransformAttacksColdFire))
+}
+
 /// Apply attack to accumulator, respecting `TransformAttacksColdFire` and
 /// `AddSiegeToAttacks` modifiers.
 pub(crate) fn apply_attack_with_modifiers(
@@ -850,14 +846,9 @@ pub(crate) fn apply_attack_with_modifiers(
     combat_type: CombatType,
     element: Element,
 ) {
-    use mk_types::modifier::ModifierEffect;
     let player_id = &state.players[player_idx].id;
 
-    let has_coldfire_transform = crate::modifiers::modifiers_for(
-        &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    )
-    .any(|m| matches!(&m.effect, ModifierEffect::TransformAttacksColdFire));
+    let has_coldfire_transform = has_transform_attacks_cold_fire(state, player_id);
     let has_siege_add = has_add_siege_to_attacks(state, player_idx);
 
     let effective_element = if has_coldfire_transform {

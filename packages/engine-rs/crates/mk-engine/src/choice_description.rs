@@ -1241,7 +1241,7 @@ pub fn describe_choice_resolution_semantics(
             .map(|token| Sem::PuppetMasterToken {
                 name: token.name.clone(),
                 enemy_id: token.enemy_id.clone(),
-                attack: token.attack,
+                attack: crate::skills::skills_complex::compute_puppet_master_attacks(token).total(),
                 armor: token.armor,
                 is_keep: true,
             }),
@@ -1251,7 +1251,7 @@ pub fn describe_choice_resolution_semantics(
             .map(|token| Sem::PuppetMasterToken {
                 name: token.name.clone(),
                 enemy_id: token.enemy_id.clone(),
-                attack: token.attack,
+                attack: crate::skills::skills_complex::compute_puppet_master_attacks(token).total(),
                 armor: token.armor,
                 is_keep: false,
             }),
@@ -1269,9 +1269,18 @@ pub fn describe_choice_resolution_semantics(
                 choice_index,
             )?;
             if is_attack {
+                let elements =
+                    if crate::combat::has_transform_attacks_cold_fire(state, &player.id) {
+                        ElementalValues {
+                            cold_fire: attack_elements.total(),
+                            ..Default::default()
+                        }
+                    } else {
+                        *attack_elements
+                    };
                 Some(Sem::PuppetMasterUseMode {
                     is_attack: true,
-                    elements: *attack_elements,
+                    elements,
                 })
             } else {
                 let mut elements = ElementalValues::default();
