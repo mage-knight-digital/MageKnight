@@ -239,7 +239,7 @@ pub(super) fn resume_continuation(
     continuation: Vec<ContinuationEntry>,
     undo: Option<&mut UndoStack>,
 ) {
-    if continuation.is_empty() {
+    if continuation.is_empty() && state.players[player_idx].pending.mana_overload.is_none() {
         return;
     }
     super::continuation::run_continuation(

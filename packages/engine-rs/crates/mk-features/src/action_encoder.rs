@@ -1260,7 +1260,7 @@ fn enrich_choice_resolution_semantics(
         }
         Sem::EffectDriven => {
             // Explicit omission: Standard, CrystallizeConsume, ManaDrawTakeDie,
-            // ManaOverloadColorSelect, and MasterOfChaosGoldChoice carry their
+            // ManaOverloadColorSelect, ManaOverloadBonusSelect, and MasterOfChaosGoldChoice carry their
             // full option parameters in `PendingChoice::options[choice_index]`.
         }
     }

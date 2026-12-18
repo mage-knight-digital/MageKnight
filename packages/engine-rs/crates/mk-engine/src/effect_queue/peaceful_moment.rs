@@ -26,14 +26,31 @@ pub(super) fn apply_peaceful_moment_action(
 
     // "You MAY play this as the action for your turn" — check if there's anything
     // worth converting (wounds to heal or units to refresh). If not, skip silently.
+    let overload_bonus = state.players[player_idx]
+        .pending
+        .mana_overload
+        .as_ref()
+        .filter(|mo| {
+            matches!(
+                mo.targets.as_slice(),
+                [mk_types::pending::ManaOverloadTarget::Influence]
+            ) && crate::skills::skills_interactive::has_usable_mana_overload_for_player(
+                state,
+                player_idx,
+                mo.marked_color,
+            )
+        })
+        .map_or(0, |_| crate::skills::skills_interactive::MANA_OVERLOAD_BONUS);
+    let effective_influence = influence + overload_bonus;
+
     let player = &state.players[player_idx];
     let has_wound = player.hand.iter().any(|c| c.as_str() == CARD_WOUND);
     let has_wounded_unit = player
         .units
         .iter()
-        .any(|u| u.wounded && (u.level as u32 * 2) <= influence);
+        .any(|u| u.wounded && (u.level as u32 * 2) <= effective_influence);
     let has_refreshable_unit = allow_refresh
-        && !peaceful_moment_refresh_target_indices(&player.units, influence).is_empty();
+        && !peaceful_moment_refresh_target_indices(&player.units, effective_influence).is_empty();
 
     if !has_wound && !has_wounded_unit && !has_refreshable_unit {
         // Nothing to heal or refresh — skip silently

@@ -197,6 +197,30 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 ));
             }
         }
+        ChoiceResolution::ManaOverloadBonusSelect {
+            marked_color,
+            targets,
+        } => {
+            let Some(&target) = targets.get(choice_index) else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            if crate::skills::skills_interactive::consume_mana_overload_for_player(
+                state,
+                player_idx,
+                *marked_color,
+            ) {
+                super::atomic::apply_mana_overload_target(state, player_idx, target);
+            }
+            super::continuation::run_continuation(
+                state,
+                player_idx,
+                choice.continuation,
+                super::continuation::PendingChoiceAttribution::none(),
+                undo,
+            );
+            return Ok(());
+        }
         ChoiceResolution::UniversalPowerMana { .. }
         | ChoiceResolution::RegenerateMana { .. }
         | ChoiceResolution::DuelingTarget { .. }

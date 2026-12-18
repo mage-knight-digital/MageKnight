@@ -26,8 +26,14 @@ pub(super) fn enumerate_pending(
                 .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
             let pre_filter_len = actions.len();
 
+            let skip_domination = matches!(
+                choice.resolution,
+                mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. }
+            );
             for (i, option) in choice.options.iter().enumerate() {
-                if is_pending_option_dominated(option, is_interacting, combat_ctx.as_ref()) {
+                if !skip_domination
+                    && is_pending_option_dominated(option, is_interacting, combat_ctx.as_ref())
+                {
                     continue;
                 }
                 actions.push(LegalAction::ResolveChoice { choice_index: i });

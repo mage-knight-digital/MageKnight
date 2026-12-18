@@ -129,6 +129,7 @@ fn maximal_effect_thrown_card_pending_characterization() {
         deferred: Default::default(),
         continuation: Vec::new(),
         stashed_turn_start_pending: None,
+        mana_overload: None,
     };
 
     assert_eq!(
@@ -189,6 +190,7 @@ fn generic_skill_choice_characterization() {
         deferred: Default::default(),
         continuation: Vec::new(),
         stashed_turn_start_pending: None,
+        mana_overload: None,
     };
 
     assert_eq!(
@@ -259,6 +261,7 @@ fn master_of_chaos_gold_choice_characterization() {
         deferred: Default::default(),
         continuation: Vec::new(),
         stashed_turn_start_pending: None,
+        mana_overload: None,
     };
 
     assert_eq!(
@@ -343,6 +346,7 @@ fn select_combat_enemy_with_continuation_characterization() {
         deferred: Default::default(),
         continuation: Vec::new(),
         stashed_turn_start_pending: None,
+        mana_overload: None,
     };
 
     assert_eq!(
@@ -443,6 +447,7 @@ fn peaceful_moment_conversion_characterization() {
         deferred: Default::default(),
         continuation: Vec::new(),
         stashed_turn_start_pending: None,
+        mana_overload: None,
     };
 
     assert_eq!(

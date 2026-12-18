@@ -2153,6 +2153,7 @@ fn build_combat_transposition_key(
         deferred: pending_deferred_arr,
         continuation: pending_continuation,
         stashed_turn_start_pending,
+        mana_overload: pending_mana_overload,
     } = pending;
 
     // Hand/play_area/pure_mana order is only permutation-invariant when no active
@@ -2495,6 +2496,15 @@ fn build_combat_transposition_key(
             enc.write_u8(1);
             let bytes = serde_json::to_vec(stashed)
                 .expect("stashed_turn_start_pending serialization must be infallible");
+            enc.write_bytes(&bytes);
+        }
+    }
+    match pending_mana_overload {
+        None => enc.write_u8(0),
+        Some(mo) => {
+            enc.write_u8(1);
+            let bytes = serde_json::to_vec(mo)
+                .expect("pending mana overload serialization must be infallible");
             enc.write_bytes(&bytes);
         }
     }
