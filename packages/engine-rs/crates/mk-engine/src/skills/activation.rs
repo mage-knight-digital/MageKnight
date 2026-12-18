@@ -504,23 +504,9 @@ pub(crate) fn can_flip_skill_back(
     {
         return false;
     }
-    // Mirror the early-return gates in `legal_actions::enumerate_legal_actions_with_undo`.
-    let must_forfeit_or_announce = player.hand.is_empty()
-        && player.deck.is_empty()
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
-        && state.combat.is_none()
-        && state.pending_volkare_attack.is_none()
-        && state.pending_cooperative_assault_end_turn.is_none();
-    let must_slow_recover = crate::legal_actions::utils::hand_is_all_wounds(player)
-        && !player.flags.intersects(
-            PlayerFlags::IS_RESTING
-                | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
-                | PlayerFlags::HAS_RESTED_THIS_TURN
-                | PlayerFlags::HAS_COMBATTED_THIS_TURN
-                | PlayerFlags::DISCARDED_CARD_THIS_TURN,
-        )
-        && state.combat.is_none();
-    if must_forfeit_or_announce || must_slow_recover {
+    if crate::legal_actions::utils::must_forfeit_or_announce(state, player)
+        || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
+    {
         return false;
     }
 
@@ -720,16 +706,12 @@ pub(crate) fn apply_borrowed_skill(
         _ => {}
     }
 
-    // Shamanic Ritual flips face-down instead of tracking used_this_round; keep
-    // Circlet borrowing explicitly pinned to 1 repetition and BorrowedSkill mode.
-    let repetitions = if skill_id.as_str() == SKILL_KRANG_SHAMANIC_RITUAL {
-        1
-    } else {
-        match def.usage_type {
-            SkillUsageType::OncePerTurn => 2,
-            SkillUsageType::OncePerRound => 1,
-            SkillUsageType::Passive | SkillUsageType::Interactive => 0,
-        }
+    // Shamanic Ritual is OncePerRound (1 repetition) and flips face-down instead of
+    // tracking used_this_round; use BorrowedSkill so borrowing never flips an owned copy.
+    let repetitions = match def.usage_type {
+        SkillUsageType::OncePerTurn => 2,
+        SkillUsageType::OncePerRound => 1,
+        SkillUsageType::Passive | SkillUsageType::Interactive => 0,
     };
 
     let effects: Vec<effect_queue::QueuedEffect> = (0..repetitions)

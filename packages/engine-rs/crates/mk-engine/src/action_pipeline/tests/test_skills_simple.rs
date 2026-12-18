@@ -133,16 +133,39 @@ fn flipped_battle_frenzy_not_activatable() {
 fn battle_frenzy_flips_back_on_rest_and_allows_reuse() {
     // 1. Standard rest (with non-wound card; wounds trigger RestWoundDiscard subset -> finish_rest)
     let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_BATTLE_FRENZY);
+    state.players[0].skills.push(SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL));
     state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
     state.players[0]
         .skill_flip_state
         .flipped_skills
         .push(SkillId::from(SKILL_KRANG_BATTLE_FRENZY));
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL));
 
     apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::DeclareRest));
     apply_enumerated(&mut state, &mut undo, |a| {
         matches!(a, LegalAction::CompleteRest { discard_hand_index: Some(_) })
     });
+    // While RestWoundDiscard selection is pending, finish_rest has not run yet.
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_BATTLE_FRENZY),
+        "Battle Frenzy must stay flipped while RestWoundDiscard selection is pending"
+    );
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
+        "Other flipped skills must stay flipped while RestWoundDiscard is pending"
+    );
+
     // Wound discard subset -> SubsetConfirm calls turn_flow::finish_rest via tactics.rs
     apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetConfirm));
 
@@ -154,8 +177,16 @@ fn battle_frenzy_flips_back_on_rest_and_allows_reuse() {
             .any(|s| s.as_str() == SKILL_KRANG_BATTLE_FRENZY),
         "Standard rest (via RestWoundDiscard finish_rest) must flip Battle Frenzy back face-up"
     );
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
+        "Rest must only flip Battle Frenzy back, leaving other flipped skills face-down"
+    );
 
-    // Same-round combat on a subsequent turn can use Battle Frenzy (+4) again.
+    // Same-round combat on a subsequent turn offers and executes Battle Frenzy (+4) again.
     state.players[0].flags.remove(PlayerFlags::HAS_RESTED_THIS_TURN);
     state.players[0].flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     state.players[0].flags.remove(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -163,7 +194,9 @@ fn battle_frenzy_flips_back_on_rest_and_allows_reuse() {
         phase: CombatPhase::Attack,
         ..CombatState::default()
     }));
-    activate_skill(&mut state, &mut undo, SKILL_KRANG_BATTLE_FRENZY);
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY)
+    });
     resolve_choice(&mut state, &mut undo, 1);
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
 
@@ -2130,6 +2163,8 @@ fn arcane_disguise_flip_back_gold_day_vs_night_combat_and_reuse() {
     let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
     state.source.dice.clear();
     state.time_of_day = TimeOfDay::Day;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 4];
     state.players[0].skills.push(SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT));
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Gold,
@@ -2157,7 +2192,13 @@ fn arcane_disguise_flip_back_gold_day_vs_night_combat_and_reuse() {
     let same_turn = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(!same_turn.actions.contains(&use_skill), "OncePerTurn cooldown still blocks same-turn reuse");
 
-    state.players[0].skill_cooldowns.used_this_turn.clear();
+    // Play a card and end the turn via the normal action pipeline so turn cleanup resets used_this_turn.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.round, 1, "Dummy turn still leaves Round 1 active");
+
     let next_turn = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(next_turn.actions.contains(&use_skill), "Flipped-back Arcane Disguise is reusable next turn in same round");
 
@@ -2624,6 +2665,14 @@ fn shamanic_ritual_flip_back_gating_and_circlet_borrow_guard() {
         epoch,
     )
     .unwrap();
+    assert!(
+        matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::Choice(choice))
+                if matches!(choice.resolution, mk_types::pending::ChoiceResolution::BorrowedSkill)
+        ),
+        "Circlet borrowing Shamanic Ritual must install ChoiceResolution::BorrowedSkill"
+    );
     resolve_choice(&mut state, &mut undo, 0); // Red mana once
 
     assert!(

@@ -870,5 +870,18 @@ mod tests {
 
         let vocab_entries: BTreeSet<&str> = SOURCE_VOCAB.values().iter().copied().collect();
         assert_eq!(derived, vocab_entries);
+
+        // Verify FlipSkillBack maps to distinct normal vs combat source IDs (not swapped).
+        let flip_action = LegalAction::FlipSkillBack {
+            skill_id: SkillId::from(mk_data::skills::SKILL_KRANG_ARCANE_DISGUISE),
+        };
+        assert_eq!(
+            derive_source(&flip_action, &base_state(false), 0),
+            SOURCE_VOCAB.encode(SOURCE_NORMAL_FLIP_SKILL_BACK)
+        );
+        assert_eq!(
+            derive_source(&flip_action, &base_state(true), 0),
+            SOURCE_VOCAB.encode(SOURCE_COMBAT_FLIP_SKILL_BACK)
+        );
     }
 }

@@ -1299,4 +1299,101 @@ mod tests {
             result.actions
         );
     }
+
+    #[test]
+    fn commerce_search_hashes_flipped_skills_and_flips_back_arcane_disguise() {
+        use mk_data::cards::CARD_WOUND;
+        use mk_data::skills::SKILL_KRANG_ARCANE_DISGUISE;
+        use mk_types::enums::SiteType;
+        use mk_types::ids::{CardId, SkillId};
+
+        let mut state = create_solo_game(42, Hero::Krang);
+        place_initial_tiles(&mut state);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+
+        let village_coord = state
+            .map
+            .hexes
+            .values()
+            .find(|hex| {
+                hex.site
+                    .as_ref()
+                    .is_some_and(|s| s.site_type == SiteType::Village && !s.is_conquered)
+            })
+            .expect("starting tiles should contain a village")
+            .coord;
+        state.players[0].position = Some(village_coord);
+        state.players[0].reputation = -6; // -5 Influence penalty unless IgnoreReputation activates
+        state.players[0].influence_points = 3; // Exactly enough for Village healing (3) once rep is ignored
+        state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0]
+            .skills
+            .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+        state.players[0].crystals.green = 1;
+        state.players[0].pure_mana.clear();
+        state.source.dice.clear();
+        state.offers.units.clear();
+        state.players[0].flags.insert(
+            PlayerFlags::IS_INTERACTING
+                | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN,
+        );
+
+        let hash_flipped = commerce_state_hash(&state);
+        let mut unflipped = state.clone();
+        unflipped.players[0].skill_flip_state.flipped_skills.clear();
+        let hash_unflipped = commerce_state_hash(&unflipped);
+        assert_ne!(
+            hash_flipped, hash_unflipped,
+            "commerce_state_hash must distinguish flipped_skills state"
+        );
+
+        // Without affordable green mana to flip back Arcane Disguise, reputation -6 blocks Village healing.
+        let mut unaffordable = state.clone();
+        unaffordable.players[0].crystals.green = 0;
+        let blocked = search_commerce(
+            &unaffordable,
+            &CommerceSearchConfig {
+                seed_rollouts: 0,
+                ..CommerceSearchConfig::default()
+            },
+        );
+        assert_eq!(blocked.wounds_healed, 0);
+
+        // With 1 green crystal, search_commerce flips Arcane Disguise back, activates IgnoreReputation, and heals.
+        let result = search_commerce(
+            &state,
+            &CommerceSearchConfig {
+                seed_rollouts: 0,
+                ..CommerceSearchConfig::default()
+            },
+        );
+        assert_eq!(
+            result.wounds_healed, 1,
+            "DFS should flip back Arcane Disguise and use IgnoreReputation to heal wound: {:?}",
+            result.actions
+        );
+        assert!(
+            result.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::FlipSkillBack { skill_id } if skill_id.as_str() == SKILL_KRANG_ARCANE_DISGUISE
+            )),
+            "Expected FlipSkillBack in optimal commerce path, got {:?}",
+            result.actions
+        );
+
+        let flip_back = LegalAction::FlipSkillBack {
+            skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+        };
+        let use_skill = LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+        };
+        assert!(action_priority(&flip_back) < action_priority(&use_skill));
+        assert_eq!(action_weight(&flip_back), 5);
+    }
 }

@@ -1860,4 +1860,31 @@ mod tests {
         assert_eq!(feat.scalars[SLOT_ENEMY_BRUTAL], 1.0);
         assert_eq!(feat.scalars[SLOT_ENEMY_ARMOR], 0.0);
     }
+
+    #[test]
+    fn action_encoder_encodes_flip_skill_back_skill_ids() {
+        use mk_data::skills::{SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_SHAMANIC_RITUAL};
+        use mk_engine::setup::create_solo_game;
+        use mk_types::enums::Hero;
+        use mk_types::ids::SkillId;
+
+        let state = create_solo_game(42, Hero::Krang);
+        for skill_name in [SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_SHAMANIC_RITUAL] {
+            let encoded = encode_actions(
+                &state,
+                0,
+                &[LegalAction::FlipSkillBack {
+                    skill_id: SkillId::from(skill_name),
+                }],
+            );
+            let feat = &encoded[0];
+            assert_eq!(
+                ACTION_TYPE_VOCAB.decode(feat.action_type_id),
+                Some(ACTION_FLIP_SKILL_BACK)
+            );
+            let expected_skill_id = SKILL_VOCAB.encode(skill_name);
+            assert_ne!(expected_skill_id, 0);
+            assert_eq!(feat.skill_id, expected_skill_id);
+        }
+    }
 }
