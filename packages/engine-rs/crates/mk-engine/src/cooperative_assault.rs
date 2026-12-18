@@ -4686,4 +4686,250 @@ mod tests {
             Vec::<LegalAction>::new()
         );
     }
+
+    #[test]
+    fn coop_assault_wolfs_howl_return_scopes_targets_to_faced_enemies() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::combat_resolution::{
+            effective_enemy_armor, effective_enemy_attack, enemy_definition,
+        };
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::enemies::ENEMY_SHADOW;
+        use mk_data::skills::SKILL_WOLFHAWK_WOLFS_HOWL;
+        use mk_types::ids::SkillId;
+
+        let city_pos = HexCoord::new(2, 0);
+        let skill_id = SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL);
+        let return_action = LegalAction::ReturnInteractiveSkill {
+            skill_id: skill_id.clone(),
+        };
+
+        // Subcase A: 2 garrison enemies assigned 1 each to p0 (Wolfhawk) and p1 (Tovak);
+        // p2 (Arythea) is NOT a cooperative assault participant.
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            2,
+            &[Hero::Wolfhawk, Hero::Tovak, Hero::Arythea],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id.clone()];
+        state.current_player_index = 0;
+        state.players[0].skills = vec![skill_id.clone()];
+
+        let mut undo = UndoStack::new();
+        let use_legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseSkill {
+                skill_id: skill_id.clone(),
+            },
+            use_legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.interactive_skill_center.len(), 1);
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Non-participant p2 cannot return Wolf's Howl during the coop assault.
+        let p2_legal = enumerate_legal_actions(&state, 2);
+        assert!(
+            !p2_legal.actions.contains(&return_action),
+            "Non-participant p2 must not see ReturnInteractiveSkill for Wolf's Howl"
+        );
+        assert!(apply_legal_action(&mut state, &mut undo, 2, &return_action, p2_legal.epoch).is_err());
+
+        // Participant p1 CAN return Wolf's Howl, and only targets p1's own faced enemy.
+        let (p0_enemy_idx, p1_enemy_idx, p0_enemy_id, p1_enemy_id) = {
+            let combat = state.combat.as_ref().unwrap();
+            let assignments = combat.enemy_assignments.as_ref().unwrap();
+            let p0_eid = assignments[p0_id.as_str()][0].clone();
+            let p1_eid = assignments[p1_id.as_str()][0].clone();
+            let p0_idx = combat
+                .enemies
+                .iter()
+                .position(|e| e.instance_id.as_str() == p0_eid)
+                .unwrap();
+            let p1_idx = combat
+                .enemies
+                .iter()
+                .position(|e| e.instance_id.as_str() == p1_eid)
+                .unwrap();
+            (p0_idx, p1_idx, p0_eid, p1_eid)
+        };
+        let p0_armor_before = {
+            let combat = state.combat.as_ref().unwrap();
+            let enemy = &combat.enemies[p0_enemy_idx];
+            let def = enemy_definition(enemy).unwrap();
+            effective_enemy_armor(combat, enemy, def, &state.active_modifiers, &p0_id, 0)
+        };
+        let (p1_armor_before, p1_attack_before) = {
+            let combat = state.combat.as_ref().unwrap();
+            let enemy = &combat.enemies[p1_enemy_idx];
+            let def = enemy_definition(enemy).unwrap();
+            (
+                effective_enemy_armor(combat, enemy, def, &state.active_modifiers, &p1_id, 0),
+                effective_enemy_attack(combat, enemy, def, 0, &state.active_modifiers, &p1_id)
+                    .damage,
+            )
+        };
+
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        assert!(p1_legal.actions.contains(&return_action));
+        apply_legal_action(&mut state, &mut undo, 1, &return_action, p1_legal.epoch).unwrap();
+
+        // Must NOT prompt across p0's enemy: single faced enemy auto-resolves both reductions.
+        assert!(
+            state.players[1].pending.active.is_none(),
+            "Player 1 facing 1 enemy must auto-resolve without targeting Player 0's enemy"
+        );
+        let combat = state.combat.as_ref().unwrap();
+        let p0_enemy = &combat.enemies[p0_enemy_idx];
+        let p0_def = enemy_definition(p0_enemy).unwrap();
+        assert_eq!(
+            effective_enemy_armor(combat, p0_enemy, p0_def, &state.active_modifiers, &p0_id, 0),
+            p0_armor_before,
+            "Player 0's enemy must remain unaffected"
+        );
+        let p1_enemy = &combat.enemies[p1_enemy_idx];
+        let p1_def = enemy_definition(p1_enemy).unwrap();
+        assert_eq!(
+            effective_enemy_armor(combat, p1_enemy, p1_def, &state.active_modifiers, &p1_id, 0),
+            p1_armor_before.saturating_sub(1).max(1)
+        );
+        assert_eq!(
+            effective_enemy_attack(combat, p1_enemy, p1_def, 0, &state.active_modifiers, &p1_id)
+                .damage,
+            p1_attack_before.saturating_sub(1)
+        );
+        assert!(!p0_enemy_id.is_empty() && p0_enemy_id != p1_enemy_id);
+
+        // Subcase B: Player 1 faces only Shadow (ArcaneImmunity), Player 0 faces Prowlers (no AI).
+        // Returning Wolf's Howl as Player 1 must skip Armor -1 (cannot hit Player 0's Prowlers)
+        // and auto-apply Attack -1 to Player 1's Shadow.
+        let mut state_b = setup_coop_game_with_heroes(
+            city_pos,
+            2,
+            &[Hero::Wolfhawk, Hero::Tovak, Hero::Arythea],
+        );
+        place_players_adjacent(&mut state_b, city_pos);
+        {
+            let hex = state_b.map.hexes.get_mut(&city_pos.key()).unwrap();
+            hex.enemies.clear();
+            hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_SHADOW, 1)),
+                color: EnemyColor::Brown,
+                is_revealed: true,
+            });
+            hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+                color: EnemyColor::Gray,
+                is_revealed: true,
+            });
+        }
+        state_b.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id];
+        state_b.current_player_index = 0;
+        state_b.players[0].skills = vec![skill_id.clone()];
+
+        let mut undo_b = UndoStack::new();
+        let use_legal_b = enumerate_legal_actions(&state_b, 0);
+        apply_legal_action(
+            &mut state_b,
+            &mut undo_b,
+            0,
+            &LegalAction::UseSkill { skill_id },
+            use_legal_b.epoch,
+        )
+        .unwrap();
+
+        apply_propose(&mut state_b, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state_b, 1, true).unwrap();
+
+        let (prowlers_idx, shadow_idx) = {
+            let combat = state_b.combat.as_ref().unwrap();
+            let assignments = combat.enemy_assignments.as_ref().unwrap();
+            let p0_eid = &assignments[p0_id.as_str()][0];
+            let p1_eid = &assignments[p1_id.as_str()][0];
+            let i0 = combat
+                .enemies
+                .iter()
+                .position(|e| e.instance_id.as_str() == p0_eid)
+                .unwrap();
+            let i1 = combat
+                .enemies
+                .iter()
+                .position(|e| e.instance_id.as_str() == p1_eid)
+                .unwrap();
+            assert_eq!(enemy_definition(&combat.enemies[i0]).unwrap().id, ENEMY_PROWLERS);
+            assert_eq!(enemy_definition(&combat.enemies[i1]).unwrap().id, ENEMY_SHADOW);
+            (i0, i1)
+        };
+
+        let (prowlers_armor_before, shadow_attack_before) = {
+            let combat_b = state_b.combat.as_ref().unwrap();
+            let prowlers = &combat_b.enemies[prowlers_idx];
+            let prowlers_def = enemy_definition(prowlers).unwrap();
+            let shadow = &combat_b.enemies[shadow_idx];
+            let shadow_def = enemy_definition(shadow).unwrap();
+            (
+                effective_enemy_armor(
+                    combat_b,
+                    prowlers,
+                    prowlers_def,
+                    &state_b.active_modifiers,
+                    &p0_id,
+                    0,
+                ),
+                effective_enemy_attack(
+                    combat_b,
+                    shadow,
+                    shadow_def,
+                    0,
+                    &state_b.active_modifiers,
+                    &p1_id,
+                )
+                .damage,
+            )
+        };
+        let p1_legal_b = enumerate_legal_actions(&state_b, 1);
+        apply_legal_action(&mut state_b, &mut undo_b, 1, &return_action, p1_legal_b.epoch).unwrap();
+
+        assert!(state_b.players[1].pending.active.is_none());
+        let combat_b = state_b.combat.as_ref().unwrap();
+        let prowlers = &combat_b.enemies[prowlers_idx];
+        let prowlers_def = enemy_definition(prowlers).unwrap();
+        assert_eq!(
+            effective_enemy_armor(
+                combat_b,
+                prowlers,
+                prowlers_def,
+                &state_b.active_modifiers,
+                &p0_id,
+                0,
+            ),
+            prowlers_armor_before,
+            "Player 1 facing only Shadow must NOT apply Armor -1 to Player 0's Prowlers"
+        );
+        let shadow = &combat_b.enemies[shadow_idx];
+        let shadow_def = enemy_definition(shadow).unwrap();
+        assert_eq!(
+            effective_enemy_attack(
+                combat_b,
+                shadow,
+                shadow_def,
+                0,
+                &state_b.active_modifiers,
+                &p1_id,
+            )
+            .damage,
+            shadow_attack_before - 1,
+            "Player 1's Shadow in Blue City must receive Attack -1"
+        );
+    }
 }

@@ -4090,6 +4090,85 @@ fn wolfs_howl_center_lifecycle_mp_solo_round_end_and_undo() {
     assert!(solo_state.interactive_skill_center.is_empty());
 }
 
+#[test]
+fn wolfs_howl_not_returnable_out_of_turn_or_in_assign_damage() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 5];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 5];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    assert_eq!(state.interactive_skill_center.len(), 1);
+
+    let prowlers = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
+    let skill_id = SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL);
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: skill_id.clone(),
+    };
+
+    // During Player 0's solo combat, non-active Player 1 must NOT be able to return Wolf's Howl.
+    crate::combat::execute_enter_combat(&mut state, 0, &prowlers, false, None, Default::default())
+        .unwrap();
+    let p1_legal_out_of_turn = enumerate_legal_actions(&state, 1);
+    assert!(
+        !p1_legal_out_of_turn.actions.contains(&return_action),
+        "Out-of-turn player must not see ReturnInteractiveSkill for Wolf's Howl during another player's solo combat"
+    );
+    assert!(
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &return_action,
+            p1_legal_out_of_turn.epoch,
+        )
+        .is_err(),
+        "Applying ReturnInteractiveSkill for Wolf's Howl out of turn must be rejected"
+    );
+
+    // End Player 0's combat & turn cleanly -> now Player 1 is the active player.
+    state.combat = None;
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.current_player_index, 1);
+
+    // In Player 1's own combat: allowed in RangedSiege/Block/Attack, disallowed in AssignDamage.
+    crate::combat::execute_enter_combat(&mut state, 1, &prowlers, false, None, Default::default())
+        .unwrap();
+    assert_eq!(
+        state.combat.as_ref().unwrap().phase,
+        CombatPhase::RangedSiege
+    );
+    assert!(enumerate_legal_actions(&state, 1)
+        .actions
+        .contains(&return_action));
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let p1_assign_damage = enumerate_legal_actions(&state, 1);
+    assert!(
+        !p1_assign_damage.actions.contains(&return_action),
+        "Wolf's Howl must not be returnable during CombatPhase::AssignDamage"
+    );
+    assert!(
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &return_action,
+            p1_assign_damage.epoch,
+        )
+        .is_err(),
+        "Returning Wolf's Howl during AssignDamage must be rejected"
+    );
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(enumerate_legal_actions(&state, 1)
+        .actions
+        .contains(&return_action));
+}
+
 
 
 

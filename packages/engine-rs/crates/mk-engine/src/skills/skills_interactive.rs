@@ -86,6 +86,28 @@ fn can_player_return_interactive_skills(state: &GameState, player_id: &PlayerId)
     is_active || state.players_with_final_turn.contains(player_id)
 }
 
+/// Combat-ownership and phase gate for returning *Howl of the Pack* (`WolfsHowl`):
+/// - Requires active combat outside `AssignDamage` (modifiers only affect Ranged/Siege, Block, Attack).
+/// - In cooperative assault (`enemy_assignments.is_some()`), only assigned assault participants may return it.
+/// - Otherwise, only the active combatant (`is_active_player`, covering solo next-turn,
+///   multiplayer active-turn combat, and Volkare defenders) may return it.
+fn can_return_wolfs_howl_in_combat(state: &GameState, player_id: &PlayerId) -> bool {
+    let Some(combat) = state.combat.as_ref() else {
+        return false;
+    };
+    if combat.phase == mk_types::enums::CombatPhase::AssignDamage {
+        return false;
+    }
+    if let Some(assignments) = &combat.enemy_assignments {
+        return assignments.contains_key(player_id.as_str());
+    }
+    state
+        .players
+        .iter()
+        .position(|p| p.id == *player_id)
+        .is_some_and(|idx| crate::legal_actions::is_active_player(state, idx))
+}
+
 /// Full manual-return eligibility predicate for a center placement: combines the end-of-round
 /// final-turn gate, manual returnability, combat requirement, and cooperative/solo ownership window.
 pub(crate) fn is_center_placement_returnable_by(
@@ -96,6 +118,8 @@ pub(crate) fn is_center_placement_returnable_by(
     can_player_return_interactive_skills(state, player_id)
         && placement.payload.is_manually_returnable()
         && (!placement.payload.requires_combat_to_return() || state.combat.is_some())
+        && (placement.payload != InteractiveSkillPayload::WolfsHowl
+            || can_return_wolfs_howl_in_combat(state, player_id))
         && is_center_placement_usable_by(state, placement, player_id)
 }
 
@@ -287,17 +311,29 @@ pub(crate) fn natures_vengeance_eligible_enemies(
     })
 }
 
-/// Howl of the Pack Armor -1 eligible enemies: undefeated, non-hidden,
-/// player-targetable enemies excluding ArcaneImmunity.
-fn wolfs_howl_armor_eligible_enemies(
-    combat: &CombatState,
-) -> impl Iterator<Item = &CombatEnemy> {
-    combat.enemies.iter().filter(|e| {
+/// Howl of the Pack Armor -1 eligible enemies for `player_id`: undefeated, non-hidden,
+/// player-targetable enemies faced by `player_id` excluding ArcaneImmunity.
+fn wolfs_howl_armor_eligible_enemies<'a>(
+    combat: &'a CombatState,
+    player_id: &'a str,
+) -> impl Iterator<Item = &'a CombatEnemy> {
+    combat.enemies.iter().filter(move |e| {
         is_targetable_active_enemy(e)
+            && combat_resolution::player_faces_enemy(combat, player_id, e)
             && combat_resolution::enemy_definition(e).is_some_and(|def| {
                 !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
             })
     })
+}
+
+/// Howl of the Pack Attack -1 eligible enemies for `player_id`: undefeated,
+/// non-hidden, player-targetable enemies faced by `player_id` excluding Summon/SummonGreen.
+fn wolfs_howl_attack_eligible_enemies<'a>(
+    combat: &'a CombatState,
+    player_id: &'a str,
+) -> impl Iterator<Item = &'a CombatEnemy> {
+    natures_vengeance_eligible_enemies(combat)
+        .filter(move |e| combat_resolution::player_faces_enemy(combat, player_id, e))
 }
 
 /// Shared target and attack-index resolution for both initial Nature's Vengeance
@@ -925,12 +961,13 @@ fn resolve_wolfs_howl_return(
 ) -> Result<(), ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
+    let player_id = state.players[player_idx].id.as_str();
     let combat = state
         .combat
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("ReturnWolfsHowl: no combat".into()))?;
 
-    let armor_eligible: Vec<String> = wolfs_howl_armor_eligible_enemies(combat)
+    let armor_eligible: Vec<String> = wolfs_howl_armor_eligible_enemies(combat, player_id)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -963,10 +1000,11 @@ fn resolve_wolfs_howl_attack_step(
 ) {
     use mk_types::pending::ChoiceResolution;
 
+    let player_id = state.players[player_idx].id.as_str();
     let Some(combat) = state.combat.as_ref() else {
         return;
     };
-    let attack_eligible: Vec<String> = natures_vengeance_eligible_enemies(combat)
+    let attack_eligible: Vec<String> = wolfs_howl_attack_eligible_enemies(combat, player_id)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
