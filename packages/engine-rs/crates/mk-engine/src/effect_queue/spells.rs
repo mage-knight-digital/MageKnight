@@ -800,47 +800,95 @@ const MOD_POSSESS_SKIP: &str = "possess_skip";
 const MOD_POSSESS_ATTACK: &str = "possess_attack";
 const MOD_POSSESS_PENDING: &str = "possess_pending";
 
+/// Sum all attack components (including city defender bonuses, ignoring special abilities)
+/// for a possessed enemy into `ElementalValues`. Zero-damage attacks (e.g. Summoners) do
+/// not receive city attack bonuses.
+fn compute_possess_attack_elements(combat: &CombatState, enemy: &CombatEnemy) -> ElementalValues {
+    let Some(def) = crate::combat_resolution::enemy_definition(enemy) else {
+        return ElementalValues::default();
+    };
+    let city_color = crate::combat_resolution::effective_city_color_for_enemy(combat, enemy);
+    let mut totals = ElementalValues::default();
+    for idx in 0..mk_data::enemies::attack_count(def) {
+        let (raw_damage, _, _) = crate::combat_resolution::get_enemy_attack_info(def, idx);
+        if raw_damage == 0 {
+            continue;
+        }
+        let (damage, element, _) =
+            crate::combat_resolution::get_enemy_attack_info_with_city(def, idx, city_color);
+        crate::combat::add_to_elemental(&mut totals, element, damage);
+    }
+    totals
+}
+
+fn first_non_zero_element(ev: ElementalValues) -> Element {
+    if ev.physical > 0 {
+        Element::Physical
+    } else if ev.fire > 0 {
+        Element::Fire
+    } else if ev.ice > 0 {
+        Element::Ice
+    } else if ev.cold_fire > 0 {
+        Element::ColdFire
+    } else {
+        Element::Physical
+    }
+}
+
 fn grant_possess_attack_now(
     state: &mut GameState,
     player_idx: usize,
     enemy_id: &str,
-    attack_amount: u32,
-    attack_element: Element,
+    raw_elements: ElementalValues,
     record_overload: bool,
     deferred_overload_bonus: u32,
 ) {
     let player_id = state.players[player_idx].id.clone();
     let also_siege = crate::combat::has_add_siege_to_attacks(state, player_idx);
-    let effective_element = if record_overload {
-        // Route through apply_card_bonused_attack so attack modifiers and Mana Overload tracking apply.
-        super::atomic::apply_card_bonused_attack(
-            state,
-            player_idx,
-            attack_amount,
-            CombatType::Melee,
-            attack_element,
-            None,
-        )
-    } else {
-        let effective = crate::combat::apply_attack_with_modifiers(
-            state,
-            player_idx,
-            attack_amount,
-            CombatType::Melee,
-            attack_element,
-        );
-        if deferred_overload_bonus > 0 {
+    let mut effective_elements = ElementalValues::default();
+    for (element, amount) in [
+        (Element::Physical, raw_elements.physical),
+        (Element::Fire, raw_elements.fire),
+        (Element::Ice, raw_elements.ice),
+        (Element::ColdFire, raw_elements.cold_fire),
+    ] {
+        if amount == 0 {
+            continue;
+        }
+        let effective_element = if record_overload {
+            // Route through apply_card_bonused_attack so attack modifiers and Mana Overload tracking apply.
+            super::atomic::apply_card_bonused_attack(
+                state,
+                player_idx,
+                amount,
+                CombatType::Melee,
+                element,
+                None,
+            )
+        } else {
+            crate::combat::apply_attack_with_modifiers(
+                state,
+                player_idx,
+                amount,
+                CombatType::Melee,
+                element,
+            )
+        };
+        crate::combat::add_to_elemental(&mut effective_elements, effective_element, amount);
+    }
+
+    let total = effective_elements.total();
+    if total > 0 {
+        let primary_element = first_non_zero_element(effective_elements);
+        if !record_overload && deferred_overload_bonus > 0 {
             crate::combat::apply_attack_with_modifiers(
                 state,
                 player_idx,
                 deferred_overload_bonus,
                 CombatType::Melee,
-                effective,
+                primary_element,
             );
         }
-        effective
-    };
-    if attack_amount > 0 {
         crate::modifiers::push_modifier(
             state,
             player_idx,
@@ -853,8 +901,9 @@ fn grant_possess_attack_now(
             ModifierScope::SelfScope,
             ModifierEffect::PossessAttackRestriction {
                 possessed_enemy_id: enemy_id.to_string(),
-                attack_amount,
-                element: effective_element,
+                attack_amount: total,
+                element: primary_element,
+                elements: Some(effective_elements),
                 also_siege,
             },
         );
@@ -871,6 +920,7 @@ pub(crate) fn apply_pending_possess_attacks(state: &mut GameState) {
                 possessed_enemy_id,
                 attack_amount,
                 element,
+                elements,
                 mana_overload_bonus,
             } => {
                 pending.push((
@@ -878,6 +928,7 @@ pub(crate) fn apply_pending_possess_attacks(state: &mut GameState) {
                     possessed_enemy_id,
                     attack_amount,
                     element,
+                    elements,
                     mana_overload_bonus,
                 ));
             }
@@ -886,7 +937,9 @@ pub(crate) fn apply_pending_possess_attacks(state: &mut GameState) {
     }
     state.active_modifiers = kept;
 
-    for (owner_id, possessed_enemy_id, attack_amount, element, mana_overload_bonus) in pending {
+    for (owner_id, possessed_enemy_id, attack_amount, element, elements, mana_overload_bonus) in
+        pending
+    {
         let target_alive = state.combat.as_ref().is_some_and(|combat| {
             combat
                 .enemies
@@ -899,36 +952,34 @@ pub(crate) fn apply_pending_possess_attacks(state: &mut GameState) {
         let Some(owner_idx) = state.players.iter().position(|p| p.id == owner_id) else {
             continue;
         };
+        let raw_elements =
+            crate::modifiers::possess_restricted_elements(attack_amount, element, elements);
         grant_possess_attack_now(
             state,
             owner_idx,
             &possessed_enemy_id,
-            attack_amount,
-            element,
+            raw_elements,
             false,
             mana_overload_bonus,
         );
     }
 }
 
-/// Execute possess: skip attack + grant melee attack (deferred until Attack phase if cast earlier).
+/// Execute possess: skip attack + grant melee attack = enemy attack(s) (deferred until Attack phase if cast earlier).
 pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, enemy_id: &str) {
     let player_id = state.players[player_idx].id.clone();
 
-    // Find enemy and get its attack value + element from enemy definition
-    let (attack_amount, attack_element) = if let Some(combat) = state.combat.as_ref() {
-        if let Some(enemy) = combat.enemies.iter().find(|e| e.instance_id.as_str() == enemy_id) {
-            if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                (def.attack, def.attack_element)
-            } else {
-                (0, Element::Physical)
-            }
-        } else {
-            (0, Element::Physical)
-        }
-    } else {
-        (0, Element::Physical)
-    };
+    let raw_elements = state
+        .combat
+        .as_ref()
+        .and_then(|combat| {
+            combat
+                .enemies
+                .iter()
+                .find(|e| e.instance_id.as_str() == enemy_id)
+                .map(|enemy| compute_possess_attack_elements(combat, enemy))
+        })
+        .unwrap_or_default();
 
     // Apply skip attack modifier
     crate::modifiers::push_modifier(
@@ -947,17 +998,10 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
     );
 
     let phase = state.combat.as_ref().map(|c| c.phase);
+    let total = raw_elements.total();
     if phase == Some(CombatPhase::Attack) {
-        grant_possess_attack_now(
-            state,
-            player_idx,
-            enemy_id,
-            attack_amount,
-            attack_element,
-            true,
-            0,
-        );
-    } else if phase.is_some() && attack_amount > 0 {
+        grant_possess_attack_now(state, player_idx, enemy_id, raw_elements, true, 0);
+    } else if phase.is_some() && total > 0 {
         let mana_overload_bonus = state.players[player_idx]
             .pending
             .mana_overload
@@ -984,8 +1028,9 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
             ModifierScope::SelfScope,
             ModifierEffect::PossessPendingAttack {
                 possessed_enemy_id: enemy_id.to_string(),
-                attack_amount,
-                element: attack_element,
+                attack_amount: total,
+                element: first_non_zero_element(raw_elements),
+                elements: Some(raw_elements),
                 mana_overload_bonus,
             },
         );
