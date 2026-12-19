@@ -200,3 +200,4 @@ mod test_pipeline_contracts;
 mod volkare_attack;
 mod graveyard;
 mod test_maze_labyrinth;
+mod test_pursuit;

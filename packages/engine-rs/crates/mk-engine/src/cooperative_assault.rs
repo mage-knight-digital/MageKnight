@@ -236,11 +236,22 @@ fn execute_agreement(
         assignments.insert(player_id, player_enemies);
     }
 
-    // 4. Enter fortified combat for the proposer (initiator)
-    let entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
+    // 4. Enter fortified combat for the proposer (initiator), including any adjacent
+    //    face-up pursuers targeting the proposer.
+    let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, proposal.proposer_idx, true);
+    let mut entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
         .iter()
         .map(|token| combat::CombatEnemyEntry::map_token(proposal.hex_coord, token.clone(), true))
         .collect();
+    if let Some(ref snap) = pursuit_snapshot {
+        let proposer_id = state.players[proposal.proposer_idx].id.as_str().to_string();
+        let proposer_list = assignments.entry(proposer_id).or_default();
+        let base_idx = entries.len();
+        for (offset, pursuer_entry) in snap.attacking_entries.iter().enumerate() {
+            proposer_list.push(format!("enemy_{}", base_idx + offset));
+            entries.push(pursuer_entry.clone());
+        }
+    }
 
     combat::execute_enter_combat_entries(
         state,
@@ -258,6 +269,18 @@ fn execute_agreement(
     .map_err(|e| {
         ApplyError::InternalError(format!("CoopAssault: enter_combat failed: {:?}", e))
     })?;
+
+    if let Some(snap) = pursuit_snapshot {
+        crate::pursuit::advance_pursuit_movers(
+            state,
+            proposal.proposer_idx,
+            snap.mover_ids,
+            false,
+            None,
+            true,
+            snap.unflipped_count,
+        );
+    }
 
     // Mark proposer as having taken action
     state.players[proposal.proposer_idx]

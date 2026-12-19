@@ -1830,6 +1830,23 @@ impl KeyEncoder {
                 self.write_u8(5);
                 self.write_mana_color(*die_color);
             }
+            CombatEnemyOrigin::Pursuer {
+                pursuer_id,
+                token_id,
+                color,
+            } => {
+                self.write_u8(6);
+                self.write_u64(*pursuer_id);
+                self.write_str(token_id.as_str());
+                self.write_u8(match color {
+                    EnemyColor::Green => 0,
+                    EnemyColor::Red => 1,
+                    EnemyColor::Brown => 2,
+                    EnemyColor::Violet => 3,
+                    EnemyColor::Gray => 4,
+                    EnemyColor::White => 5,
+                });
+            }
         }
     }
 
@@ -2108,6 +2125,7 @@ fn build_combat_transposition_key(
         winning_player_id: _,
         pending_cooperative_assault: _,
         pending_cooperative_assault_end_turn: _,
+        pursuing_enemies: _,
         pending_volkare_attack: _,
         last_volkare_attack_outcome: _,
         final_score_result: _,
@@ -2641,6 +2659,7 @@ fn build_combat_transposition_key(
             CombatContext::OtherPlayerFortifiedSite => 4,
             CombatContext::Volkare => 5,
             CombatContext::MazeOrLabyrinth => 6,
+            CombatContext::Pursuit => 7,
         });
 
         e.write_usize(per_enemy_attack.len());

@@ -176,6 +176,44 @@ fn dispatch_action(
     player_idx: usize,
     action: &LegalAction,
 ) -> Result<ApplyResult, ApplyError> {
+    if matches!(
+        action,
+        LegalAction::EnterSite
+            | LegalAction::ChallengeRampaging { .. }
+            | LegalAction::AltarTribute { .. }
+            | LegalAction::BeginInteraction
+            | LegalAction::BurnMonastery
+            | LegalAction::DeclareRest
+    ) {
+        match crate::pursuit::resolve_pursuit_end_of_movement(
+            state,
+            player_idx,
+            false,
+            false,
+            false,
+            Some(Box::new(action.clone())),
+        )
+        .map_err(|e| ApplyError::InternalError(format!("Pursuit resolution failed: {:?}", e)))?
+        {
+            crate::pursuit::PursuitResolutionOutcome::Completed {
+                entered_combat: true,
+                ..
+            }
+            | crate::pursuit::PursuitResolutionOutcome::AwaitingMoveChoice { .. } => {
+                return Ok(ApplyResult {
+                    needs_reenumeration: true,
+                    game_ended: false,
+                    events: Vec::new(),
+                });
+            }
+            crate::pursuit::PursuitResolutionOutcome::NotApplicable
+            | crate::pursuit::PursuitResolutionOutcome::Completed {
+                entered_combat: false,
+                ..
+            } => {}
+        }
+    }
+
     match action {
         LegalAction::SelectTactic { tactic_id } => {
             tactics::apply_select_tactic(state, player_idx, tactic_id)
@@ -287,6 +325,47 @@ fn dispatch_action(
             sites::apply_spend_healing_on_unit(state, player_idx, unit_instance_id)
         }
         LegalAction::PlunderSite => sites::apply_plunder_site(state, player_idx),
+        LegalAction::EndMovement => {
+            crate::pursuit::resolve_pursuit_end_of_movement(
+                state,
+                player_idx,
+                false,
+                false,
+                false,
+                None,
+            )
+            .map_err(|e| ApplyError::InternalError(format!("EndMovement failed: {:?}", e)))?;
+            Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
+            })
+        }
+        LegalAction::ResolvePursuitMove { target } => {
+            match crate::pursuit::apply_resolve_pursuit_move(state, player_idx, *target)
+                .map_err(ApplyError::InternalError)?
+            {
+                crate::pursuit::PursuitMoveApplyOutcome::AwaitingNextChoice
+                | crate::pursuit::PursuitMoveApplyOutcome::Done => Ok(ApplyResult {
+                    needs_reenumeration: true,
+                    game_ended: false,
+                    events: Vec::new(),
+                }),
+                crate::pursuit::PursuitMoveApplyOutcome::ResumeEndTurn => {
+                    undo_stack.set_checkpoint();
+                    turn_flow::apply_end_turn(state, player_idx)
+                }
+                crate::pursuit::PursuitMoveApplyOutcome::DispatchDeferred(deferred) => {
+                    if matches!(
+                        undo_policy::UndoPolicy::classify(state, player_idx, &deferred, false),
+                        undo_policy::UndoPolicy::Checkpoint
+                    ) {
+                        undo_stack.set_checkpoint();
+                    }
+                    dispatch_action(state, undo_stack, player_idx, &deferred)
+                }
+            }
+        }
         LegalAction::ResolveVolkareAttack { decision } => {
             crate::volkare::apply_resolve_volkare_attack(state, player_idx, *decision)
         }
@@ -625,6 +704,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::ReturnInteractiveSkill { .. }
         | LegalAction::RespondToCooperativeProposal { .. }
         | LegalAction::CancelCooperativeProposal
+        | LegalAction::EndMovement
+        | LegalAction::ResolvePursuitMove { .. }
         | LegalAction::ResolveVolkareAttack { .. }
         | LegalAction::EndTurn
         | LegalAction::ForfeitTurn

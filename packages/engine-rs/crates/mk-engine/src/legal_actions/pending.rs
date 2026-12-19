@@ -309,6 +309,11 @@ pub(super) fn enumerate_pending(
             }
             actions.push(LegalAction::ConfirmRampagingChallenge);
         }
+        ActivePending::PursuitMoveChoice(ref pending) => {
+            for &target in &pending.candidate_hexes {
+                actions.push(LegalAction::ResolvePursuitMove { target });
+            }
+        }
     }
 
     // Category 12: Undo.

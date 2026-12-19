@@ -114,7 +114,11 @@ fn enter_rampaging_challenge_combat(
 ) -> Result<(), ApplyError> {
     match pending.origin {
         RampagingChallengeOrigin::Voluntary | RampagingChallengeOrigin::Provocation => {
-            let entries = movement::collect_map_token_entries(state, &pending.selected_hexes, false);
+            let mut entries = movement::collect_map_token_entries(state, &pending.selected_hexes, false);
+            let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, false);
+            if let Some(ref snap) = pursuit_snapshot {
+                entries.extend(snap.attacking_entries.iter().cloned());
+            }
             combat::execute_enter_combat_entries(
                 state,
                 player_idx,
@@ -123,7 +127,19 @@ fn enter_rampaging_challenge_combat(
                 pending.selected_hexes.first().copied(),
                 Default::default(),
             )
-            .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))
+            .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
+            if let Some(snap) = pursuit_snapshot {
+                crate::pursuit::advance_pursuit_movers(
+                    state,
+                    player_idx,
+                    snap.mover_ids,
+                    false,
+                    None,
+                    true,
+                    snap.unflipped_count,
+                );
+            }
+            Ok(())
         }
         RampagingChallengeOrigin::Assault {
             assault_origin,
@@ -134,10 +150,14 @@ fn enter_rampaging_challenge_combat(
             let site_entries = movement::collect_map_token_entries(state, &[target], true);
             let rampaging_entries =
                 movement::collect_map_token_entries(state, &pending.selected_hexes, false);
-            let all_entries: Vec<combat::CombatEnemyEntry> = site_entries
+            let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true);
+            let mut all_entries: Vec<combat::CombatEnemyEntry> = site_entries
                 .into_iter()
                 .chain(rampaging_entries)
                 .collect();
+            if let Some(ref snap) = pursuit_snapshot {
+                all_entries.extend(snap.attacking_entries.iter().cloned());
+            }
             movement::enter_assault_combat(
                 state,
                 player_idx,
@@ -149,7 +169,19 @@ fn enter_rampaging_challenge_combat(
             )
             .map_err(|e| {
                 ApplyError::InternalError(format!("enter_assault_combat failed: {:?}", e))
-            })
+            })?;
+            if let Some(snap) = pursuit_snapshot {
+                crate::pursuit::advance_pursuit_movers(
+                    state,
+                    player_idx,
+                    snap.mover_ids,
+                    false,
+                    None,
+                    true,
+                    snap.unflipped_count,
+                );
+            }
+            Ok(())
         }
     }
 }
