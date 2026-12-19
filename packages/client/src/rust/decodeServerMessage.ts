@@ -7,6 +7,7 @@ import {
   DAY_NIGHT_MODE_STANDARD,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  isValidCityLevel,
 } from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
@@ -111,6 +112,8 @@ function isLobby(value: unknown): boolean {
     value["playerCount"] === value["slots"].length &&
     (value["dayNightSequence"] === undefined || isDayNightSequence(value["dayNightSequence"])) &&
     (value["balancedDevelopment"] === undefined || typeof value["balancedDevelopment"] === "boolean") &&
+    (value["cityLevel"] === undefined ||
+      (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&

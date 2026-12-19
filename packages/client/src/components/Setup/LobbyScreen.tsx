@@ -117,6 +117,7 @@ export function LobbyScreen({
           <span className="setup-spine__context-value">
             {getScenarioDisplayTitle(lobby.scenarioId)}
             {lobby.balancedDevelopment ? " · Balanced Development" : ""}
+            {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}
