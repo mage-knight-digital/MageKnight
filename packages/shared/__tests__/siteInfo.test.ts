@@ -28,6 +28,25 @@ describe("overlay tile site metadata", () => {
     }
   });
 
+  it("describes Necropolis Imbued With Dark Magic rules and move cost 2", () => {
+    const tooltip = getSiteTooltipInfo({ siteType: SITE_NECROPOLIS, isConquered: false });
+    expect(tooltip?.name).toBe("Necropolis");
+    expect(tooltip?.interaction).toBe("Night rules by day; Black mana by night");
+    expect(tooltip?.special).toEqual(["Move cost: 2"]);
+
+    const panel = getSitePanelInfo({ siteType: SITE_NECROPOLIS, isConquered: false });
+    expect(panel?.services).toEqual([
+      "Day: Night rules apply while here",
+      "Night: Start turn here to gain 1 Black mana token",
+    ]);
+    expect(panel?.sections?.some((s) => s.title === "Imbued With Dark Magic")).toBe(true);
+    expect(
+      panel?.sections?.some(
+        (s) => s.title === "Movement" && s.body.includes("The move cost of the Necropolis space is 2.")
+      )
+    ).toBe(true);
+  });
+
   it("exposes Magical Glade mechanics and fixed move cost for Hidden Valley", () => {
     const tooltip = getSiteTooltipInfo({ siteType: SITE_HIDDEN_VALLEY, isConquered: false });
     expect(tooltip?.name).toBe("Hidden Valley");

@@ -1211,6 +1211,7 @@ fn advance_turn_with_round_end_candidates(
         state.turn_number += 1;
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
+        apply_necropolis_mana(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1224,6 +1225,7 @@ fn advance_turn_with_round_end_candidates(
         // Skills used during the first turn expire before the start of the second turn")
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
+        apply_necropolis_mana(state, current_player_idx);
         let player = &mut state.players[current_player_idx];
         player.flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
         // Refresh once-per-turn skill cooldowns (but NOT once-per-round)
@@ -1979,6 +1981,7 @@ pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
 
     grant_mana_claim_sustained_tokens(state, player_idx);
     apply_magical_glade_mana(state, player_idx);
+    apply_necropolis_mana(state, player_idx);
 }
 
 /// Grant Mana Claim sustained tokens: for each ManaClaimSustained modifier owned by the player,
@@ -2026,6 +2029,26 @@ fn apply_magical_glade_mana(state: &mut GameState, player_idx: usize) {
 
     state.players[player_idx].pure_mana.push(ManaToken {
         color: mana_color,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+}
+
+/// Necropolis (Imbued With Dark Magic): gain 1 black mana token when starting a turn here at Night.
+pub(crate) fn apply_necropolis_mana(state: &mut GameState, player_idx: usize) {
+    if state.time_of_day != TimeOfDay::Night {
+        return;
+    }
+    let on_necropolis = player_hex(state, player_idx)
+        .and_then(|h| h.site.as_ref())
+        .is_some_and(|s| s.site_type == SiteType::Necropolis && !s.is_burned);
+
+    if !on_necropolis {
+        return;
+    }
+
+    state.players[player_idx].pure_mana.push(ManaToken {
+        color: ManaColor::Black,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
