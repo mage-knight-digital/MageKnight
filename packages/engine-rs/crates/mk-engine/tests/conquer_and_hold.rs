@@ -470,7 +470,10 @@ fn turn_start_mage_tower_mana_on_tactic_start_mid_round_and_forfeit_guard() {
     let _ = end_turn(&mut state, 1).expect("advance to player_0 next to rival tower");
     assert!(state.players[0].pure_mana.is_empty());
 
-    // 4. ForfeitTurn does NOT grant Mage Tower start-of-turn mana.
+    // 4. ForfeitTurn does NOT grant Mage Tower start-of-turn mana when advancing into player_0's turn.
+    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    state.players[0].end_turn_step = EndTurnStage::Start;
+    let _ = end_turn(&mut state, 0).expect("end_turn for player_0 before forfeit check");
     state.players[0].position = Some(tower_a);
     state.players[0].pure_mana.clear();
     state.players[0].hand.clear();
@@ -479,7 +482,17 @@ fn turn_start_mage_tower_mana_on_tactic_start_mid_round_and_forfeit_guard() {
     state.players[0].flags = PlayerFlags::empty();
     state.end_of_round_announced_by = Some(PlayerId::from("player_1"));
     state.players_with_final_turn = vec![PlayerId::from("player_0")];
-    state.current_player_index = state.turn_order.iter().position(|id| id.as_str() == "player_0").unwrap() as u32;
+    state.players[1].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    state.players[1].end_turn_step = EndTurnStage::Start;
+    let _ = end_turn(&mut state, 1).expect("advance into player_0's forfeit turn");
+    assert_eq!(
+        state.turn_order[state.current_player_index as usize].as_str(),
+        "player_0"
+    );
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "turn start requiring ForfeitTurn must not grant Mage Tower mana"
+    );
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&LegalAction::ForfeitTurn));
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, legal.epoch).unwrap();

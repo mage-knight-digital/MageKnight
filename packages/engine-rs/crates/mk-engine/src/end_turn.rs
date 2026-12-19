@@ -2027,6 +2027,9 @@ fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
 ///   self-owned conquered Mage Tower grants 1 Gold (Day) / Black (Night) token per
 ///   conquered Mage Tower owned by `player_idx` anywhere on the map (stacks with above).
 pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usize) {
+    if crate::legal_actions::utils::must_forfeit_or_announce(state, &state.players[player_idx]) {
+        return;
+    }
     if let Some(site_type) = player_site_type(state, player_idx) {
         let is_burned = player_hex(state, player_idx)
             .and_then(|h| h.site.as_ref())

@@ -71,15 +71,21 @@ export function getRecruitSiteFromType(siteType: string): RecruitSite | null {
 /**
  * Get units from the offer that can be recruited at the given site
  */
-function getUnitsRecruitableAtSite(
+export function getUnitsRecruitableAtSite(
   unitOffer: readonly string[],
-  recruitSite: RecruitSite
+  recruitSite: RecruitSite,
+  isConquerAndHold = false
 ): Array<{ id: string; name: string }> {
   return unitOffer.flatMap((unitId) => {
     const unit = getUnit(unitId);
-    return unit && canRecruitAt(unit, recruitSite)
-      ? [{ id: unit.id, name: unit.name }]
-      : [];
+    if (!unit) return [];
+    const eligible =
+      canRecruitAt(unit, recruitSite) ||
+      (isConquerAndHold &&
+        ((recruitSite === RECRUIT_SITE_KEEP && canRecruitAt(unit, RECRUIT_SITE_VILLAGE)) ||
+          (recruitSite === RECRUIT_SITE_MAGE_TOWER &&
+            canRecruitAt(unit, RECRUIT_SITE_MONASTERY))));
+    return eligible ? [{ id: unit.id, name: unit.name }] : [];
   });
 }
 
@@ -758,7 +764,7 @@ export function SitePanel({
   // Compute recruitable units from the current offer
   const recruitSite = getRecruitSiteFromType(siteType);
   const recruitableUnits = recruitSite && state?.offers.units
-    ? getUnitsRecruitableAtSite(state.offers.units, recruitSite)
+    ? getUnitsRecruitableAtSite(state.offers.units, recruitSite, isConquerAndHold)
     : null;
 
   return (
