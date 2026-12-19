@@ -15,10 +15,12 @@ import {
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
+  REPLAY_ARTIFACT_VERSION,
   REPLAY_ERROR_INVALID_STRUCTURE,
   REPLAY_ERROR_LEGACY_EVENTS,
   REPLAY_ERROR_LIGHTWEIGHT_FORMAT,
   REPLAY_ERROR_NO_FRAMES,
+  REPLAY_ERROR_UNSUPPORTED_VERSION,
   ReplayProvider,
   validateReplayArtifact,
   type ArtifactData,
@@ -26,6 +28,9 @@ import {
 import { GameContext } from "../src/context/GameContext";
 import { ReplayContext } from "../src/context/ReplayContext";
 import { ActivityFeed } from "../src/components/ActivityFeed/ActivityFeed";
+import { CardInteractionProvider } from "../src/components/CardInteraction";
+import { ChoiceSelection } from "../src/components/Overlays/ChoiceSelection";
+import { PlunderDecisionOverlay } from "../src/components/Overlays/PlunderDecisionOverlay";
 import {
   NOTIFICATION_ROUND_END,
   NOTIFICATION_TURN_CHANGE,
@@ -52,6 +57,7 @@ function createRustArtifactFixture(): ArtifactData {
     woundPileCount: null,
   });
   return {
+    artifact_version: REPLAY_ARTIFACT_VERSION,
     run: {
       seed: 42,
       outcome: "ended",
@@ -268,13 +274,16 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
   });
 
-  it("rejects malformed actions and proposals, and accepts wire tokens and mk-cli debug strings", () => {
+  it("accepts artifact_version 2 wire actions and float policy_info, and rejects unversioned, debug-string, and malformed payloads", () => {
     const validateFrame = (
       legalActions: unknown,
       stateFields: object = {},
-      entryFields: object = {}
+      entryFields: object = {},
+      payloadFields: object = {},
+      topLevel: object = { artifact_version: REPLAY_ARTIFACT_VERSION }
     ) =>
       validateReplayArtifact({
+        ...topLevel,
         run: { seed: 1, outcome: "ended", steps: 1 },
         messageLog: [
           {
@@ -284,6 +293,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
               state: { ...createMinimalState(), ...stateFields },
               events: [],
               legal_actions: legalActions,
+              ...payloadFields,
             },
             ...entryFields,
           },
@@ -298,13 +308,60 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     };
 
-    const accepted = validateFrame([
-      "EndTurn",
-      'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
-      { ProposeCooperativeAssault: propose },
-      { RespondToCooperativeProposal: { accept: false } },
-    ]);
+    const accepted = validateFrame(
+      [
+        "EndTurn",
+        { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } },
+        { ProposeCooperativeAssault: propose },
+        { RespondToCooperativeProposal: { accept: false } },
+      ],
+      {},
+      {},
+      { chosen_action_index: 1, chosen_action: { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } } }
+    );
     expect(accepted.ok).toBe(true);
+
+    // Unversioned artifact (even with unit-variant-only legal_actions) must be rejected by version gate
+    for (const badVersion of [{}, { artifact_version: 1 }, { artifact_version: 3 }, { artifact_version: "2" }]) {
+      const result = validateFrame(["EndTurn"], {}, {}, {}, badVersion);
+      expect(result.ok ? "accepted" : result.code, JSON.stringify(badVersion)).toBe(
+        REPLAY_ERROR_UNSUPPORTED_VERSION
+      );
+      if (!result.ok) {
+        expect(result.message).toContain("mk-cli --replay");
+      }
+    }
+
+    // Legacy mk-cli debug strings inside an artifact_version: 2 envelope are rejected explicitly
+    const debugString = 'PlayCardBasic { hand_index: 0, card_id: CardId("march") }';
+    for (const [label, result] of [
+      ["legal_actions", validateFrame([debugString])],
+      ["chosen_action", validateFrame(["EndTurn"], {}, {}, { chosen_action: debugString })],
+      [
+        "policy_info.chosen_action",
+        validateFrame([], {}, {
+          policy_info: {
+            chosen_index: 0,
+            chosen_action: debugString,
+            entropy: 0.42,
+            actions: [{ action: "EndTurn", prob: 0.75, logit: -0.15 }],
+          },
+        }),
+      ],
+      [
+        "policy_info.actions",
+        validateFrame([], {}, {
+          policy_info: {
+            chosen_index: 0,
+            chosen_action: "EndTurn",
+            entropy: 0.42,
+            actions: [{ action: debugString, prob: 0.75, logit: -0.15 }],
+          },
+        }),
+      ],
+    ] as const) {
+      expect(result.ok ? "accepted" : result.code, label).toBe(REPLAY_ERROR_UNSUPPORTED_VERSION);
+    }
 
     const proposal = {
       initiatorId: "player_0",
@@ -324,28 +381,72 @@ describe("replay artifact boundary validation and format fixtures", () => {
       REPLAY_ERROR_INVALID_STRUCTURE
     );
 
-    // The policy panel formats these actions while it renders, so they get the same check
+    // Valid policy_info with float fields (prob, logit, entropy) and malformed variants
     const validatePolicy = (policyInfo: unknown) =>
       validateFrame([], {}, { policy_info: policyInfo });
-    const policyEntry = (action: unknown) => ({ action, prob: 1, logit: 0 });
+    const policyEntry = (action: unknown, prob: unknown = 0.75, logit: unknown = -0.15) => ({
+      action,
+      prob,
+      logit,
+    });
     expect(validatePolicy(null).ok).toBe(true);
     expect(
       validatePolicy({
         chosen_index: 0,
         chosen_action: "EndTurn",
-        entropy: 0,
-        actions: [policyEntry("EndTurn"), policyEntry({ ProposeCooperativeAssault: propose })],
+        entropy: 0.42,
+        actions: [
+          policyEntry("EndTurn", 0.75, -0.15),
+          policyEntry({ ProposeCooperativeAssault: propose }, 0.25, -1.25),
+        ],
       }).ok
     ).toBe(true);
     for (const malformedPolicy of [
       "EndTurn",
       {},
-      { actions: [null] },
-      { actions: [policyEntry(null)] },
-      { actions: [policyEntry({ ProposeCooperativeAssault: null })] },
+      { chosen_index: -1, chosen_action: "EndTurn", entropy: 0.42, actions: [] },
+      { chosen_index: 0.5, chosen_action: "EndTurn", entropy: 0.42, actions: [] },
+      { chosen_index: 0, chosen_action: null, entropy: 0.42, actions: [] },
+      { chosen_index: 0, chosen_action: { ProposeCooperativeAssault: {} }, entropy: 0.42, actions: [] },
+      { chosen_index: 0, chosen_action: "EndTurn", entropy: Number.NaN, actions: [] },
+      { chosen_index: 0, chosen_action: "EndTurn", entropy: Number.POSITIVE_INFINITY, actions: [] },
+      { chosen_index: 0, chosen_action: "EndTurn", entropy: 0.42, actions: [null] },
+      { chosen_index: 0, chosen_action: "EndTurn", entropy: 0.42, actions: [policyEntry(null)] },
+      {
+        chosen_index: 0,
+        chosen_action: "EndTurn",
+        entropy: 0.42,
+        actions: [policyEntry({ ProposeCooperativeAssault: null })],
+      },
+      {
+        chosen_index: 0,
+        chosen_action: "EndTurn",
+        entropy: 0.42,
+        actions: [policyEntry("EndTurn", Number.NaN, 0)],
+      },
+      {
+        chosen_index: 0,
+        chosen_action: "EndTurn",
+        entropy: 0.42,
+        actions: [policyEntry("EndTurn", 0.5, "0.1")],
+      },
     ]) {
       const result = validatePolicy(malformedPolicy);
       expect(result.ok ? "accepted" : result.code, JSON.stringify(malformedPolicy)).toBe(
+        REPLAY_ERROR_INVALID_STRUCTURE
+      );
+    }
+
+    for (const badChosen of [
+      { chosen_action: null },
+      { chosen_action: { PlayCardBasic: null } },
+      { chosen_action: { ProposeCooperativeAssault: {} } },
+      { chosen_action_index: -1 },
+      { chosen_action_index: 1.5 },
+      { chosen_action_index: "0" },
+    ]) {
+      const result = validateFrame(["EndTurn"], {}, {}, badChosen);
+      expect(result.ok ? "accepted" : result.code, JSON.stringify(badChosen)).toBe(
         REPLAY_ERROR_INVALID_STRUCTURE
       );
     }
@@ -358,11 +459,164 @@ describe("replay artifact boundary validation and format fixtures", () => {
       [{ ProposeCooperativeAssault: { ...propose, hex_coord: null } }],
       [{ ProposeCooperativeAssault: { ...propose, distribution: [null] } }],
       [{ RespondToCooperativeProposal: {} }],
+      [{ ResolveVolkareAttack: { decision: null } }],
+      [{ "lowercase": {} }],
+      [{ TooMany: {}, Keys: {} }],
+      [{ ArrayPayload: [] }],
     ]) {
       const result = validateFrame(malformed);
       expect(result.ok ? "accepted" : result.code, JSON.stringify(malformed)).toBe(
         REPLAY_ERROR_INVALID_STRUCTURE
       );
+    }
+  });
+
+  it("keeps GameContext.legalActions empty in replay mode so live decision overlays never mount", () => {
+    const baseState = createMinimalState({
+      turnOrder: ["player_0"],
+      players: [
+        createMinimalPlayer({
+          id: "player_0",
+          pending: {
+            kind: "choice",
+            label: "Choose reward",
+            options: ["Option A", "Option B"],
+          },
+        }),
+      ],
+    });
+    const recordedActions = [
+      { ResolveChoice: { choice_index: 0 } },
+      { ResolveChoice: { choice_index: 1 } },
+      "PlunderSite",
+      "DeclinePlunder",
+    ] as ArtifactData["messageLog"][number]["payload"]["legal_actions"];
+    const artifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
+      run: { seed: 42, outcome: "in_progress", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            events: [],
+            legal_actions: recordedActions,
+            chosen_action_index: 2,
+            chosen_action: "PlunderSite",
+          },
+        },
+      ],
+    };
+
+    const observed: {
+      gameActions: unknown[];
+      replayActions: readonly unknown[];
+      chosen: unknown;
+      chosenIndex: number | null;
+    } = {
+      gameActions: ["sentinel"],
+      replayActions: [],
+      chosen: null,
+      chosenIndex: null,
+    };
+    function Probe() {
+      const game = useContext(GameContext);
+      const replay = useContext(ReplayContext);
+      observed.gameActions = game?.legalActions ?? [];
+      observed.replayActions = replay?.currentLegalActions ?? [];
+      observed.chosen = replay?.currentChosenAction ?? null;
+      observed.chosenIndex = replay?.currentChosenActionIndex ?? null;
+      return null;
+    }
+
+    const mounted = mountInDom(
+      <ReplayProvider artifact={artifact} playerId="player_0">
+        <CardInteractionProvider>
+          <Probe />
+          <ChoiceSelection />
+          <PlunderDecisionOverlay />
+        </CardInteractionProvider>
+      </ReplayProvider>
+    );
+    try {
+      expect(observed.gameActions).toEqual([]);
+      expect(observed.replayActions).toEqual(recordedActions ?? []);
+      expect(observed.chosen).toBe("PlunderSite");
+      expect(observed.chosenIndex).toBe(2);
+      expect(mounted.container.textContent).not.toContain("Plunder this village?");
+      expect(mounted.container.textContent).not.toContain("Option A");
+      expect(mounted.container.textContent).not.toContain("Option B");
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it("logs formatted chosenAction from extracted ReplayFrame even when messageLog has non-state_update or other-player entries", () => {
+    const baseState = createMinimalState({
+      turnOrder: ["player_0", "player_1"],
+      players: [
+        createMinimalPlayer({ id: "player_0" }),
+        createMinimalPlayer({ id: "player_1" }),
+      ],
+    });
+    const chosen = { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } };
+    const artifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
+      run: { seed: 7, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_1",
+          message_type: "pong",
+          payload: {},
+        },
+        {
+          player_id: "player_1",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            events: [],
+            chosen_action: "EndTurn",
+            chosen_action_index: 0,
+            legal_actions: ["EndTurn"],
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            events: [],
+            chosen_action: chosen,
+            chosen_action_index: 0,
+            legal_actions: [chosen],
+          },
+        },
+      ],
+    };
+
+    const loggedHeaders: string[] = [];
+    const origGroupCollapsed = console.groupCollapsed;
+    const origLog = console.log;
+    const origGroupEnd = console.groupEnd;
+    console.groupCollapsed = (...args: unknown[]) => {
+      loggedHeaders.push(String(args[0]));
+    };
+    console.log = () => {};
+    console.groupEnd = () => {};
+
+    const mounted = mountInDom(
+      <ReplayProvider artifact={artifact} playerId="player_0">
+        <div />
+      </ReplayProvider>
+    );
+    try {
+      expect(loggedHeaders).toEqual(["[Replay] Frame 0/0 → Play March (basic)"]);
+    } finally {
+      mounted.unmount();
+      console.groupCollapsed = origGroupCollapsed;
+      console.log = origLog;
+      console.groupEnd = origGroupEnd;
     }
   });
 
@@ -374,6 +628,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
 
     const emptyFrames = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 1, outcome: "ended", steps: 0 },
       messageLog: [],
     });
@@ -383,6 +638,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
 
     const missingPlayers = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 1, outcome: "ended", steps: 1 },
       messageLog: [
         {
@@ -398,6 +654,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
 
     const omittedEvents = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 1, outcome: "ended", steps: 1 },
       messageLog: [
         {
@@ -410,6 +667,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     expect(omittedEvents.ok).toBe(true);
 
     const malformedPlayers = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 1, outcome: "ended", steps: 1 },
       messageLog: [
         {
@@ -425,6 +683,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
 
     const numericCardId = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 1, outcome: "ended", steps: 1 },
       messageLog: [
         {
@@ -443,6 +702,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
 
     const stringCardIdAndUnknownTag = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 1, outcome: "ended", steps: 1 },
       messageLog: [
         {
@@ -475,6 +735,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
       rotation: 3,
     };
     const artifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 42, outcome: "ended", steps: 1 },
       messageLog: [
         {
@@ -522,6 +783,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
   it("validates and narrates replay artifacts containing darknessCheck events", () => {
     const baseState = createMinimalState();
     const validArtifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 42, outcome: "ended", steps: 2 },
       messageLog: [
         {
@@ -672,6 +934,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     const baseState = createMinimalState();
     const wrapOffers = (offers: unknown) =>
       validateReplayArtifact({
+        artifact_version: REPLAY_ARTIFACT_VERSION,
         run: { seed: 42, outcome: "ended", steps: 1 },
         messageLog: [
           {
@@ -720,6 +983,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     const validHex = createCityHexState({ coord: { q: 0, r: 0 } });
     const wrapHexes = (hexes: Record<string, unknown>) =>
       validateReplayArtifact({
+        artifact_version: REPLAY_ARTIFACT_VERSION,
         run: { seed: 42, outcome: "ended", steps: 1 },
         messageLog: [
           {

@@ -263,5 +263,6 @@ jobs:
           python -m unittest discover -s packages/python-sdk/tests -p test_vec_env.py
           python -m unittest discover -s packages/python-sdk/tests -p test_evaluation.py
           python -m unittest discover -s packages/python-sdk/tests -p test_rl_embedding_network.py
+          python -m unittest discover -s packages/python-sdk/tests -p test_reporting.py
           python -m unittest discover -s packages/python-sdk/tests -p test_viewer_ndjson_index.py
           python -m unittest discover -s packages/python-sdk/tests -p test_viewer_replay_conversion.py
