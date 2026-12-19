@@ -69,7 +69,7 @@ let placeholderCanvas: HTMLCanvasElement | null = null;
 const SURFACE_GROUND_PLACEHOLDER_HEX = "#1b1a17";
 const SPRITE_SHEET_PRELOAD_CONCURRENCY = 2;
 
-// Atlas data cache (for PixiCardCanvas which uses atlas.json directly)
+// Atlas data cache (for direct atlas.json lookups)
 let atlasData: AtlasData | null = null;
 let atlasLoadPromise: Promise<AtlasData> | null = null;
 
@@ -107,11 +107,11 @@ export function getPlaceholderTexture(): Texture {
 }
 
 // ============================================================================
-// Atlas Loading (for PixiCardCanvas)
+// Atlas Loading
 // ============================================================================
 
 /**
- * Load atlas.json data (used by PixiCardCanvas for direct atlas lookups).
+ * Load atlas.json data for direct atlas lookups.
  * Cached after first load.
  */
 export async function loadAtlasData(): Promise<AtlasData> {
@@ -129,12 +129,12 @@ export async function loadAtlasData(): Promise<AtlasData> {
 }
 
 // ============================================================================
-// Texture Loading - Atlas Based (PixiCardCanvas style)
+// Texture Loading - Atlas Based
 // ============================================================================
 
 /**
  * Get a texture for a card using direct atlas.json lookup.
- * Used by PixiCardCanvas which stores sprite coordinates in atlas.json.
+ * Shared by PixiFloatingHand and PixiPlayArea.
  */
 export async function getCardTextureFromAtlas(cardId: string): Promise<Texture | null> {
   const cacheKey = `atlas:${cardId}`;
@@ -187,7 +187,7 @@ export async function getCardTextureFromAtlas(cardId: string): Promise<Texture |
 }
 
 // ============================================================================
-// Texture Loading - SpriteData Based (PixiFloatingHand/PixiOfferCards style)
+// Texture Loading - SpriteData Based (PixiFloatingHand/PixiPlayArea style)
 // ============================================================================
 
 /**

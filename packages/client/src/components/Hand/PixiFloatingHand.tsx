@@ -27,8 +27,8 @@ import {
   CARD_INTERACTION_STATE_IDLE,
 } from "../CardInteraction/types";
 import { CARD_ASPECT, getCardStageRect } from "../CardInteraction/cardStageGeometry";
-import { usePixiApp } from "../../contexts/PixiAppContext";
-import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import { usePixiOverlay } from "../../hooks/usePixiOverlay";
+import { Easing } from "../GameBoard/pixi/animations";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
@@ -95,13 +95,10 @@ export function PixiFloatingHand({
   isActive = true,
   inCombat = false,
 }: PixiFloatingHandProps) {
-  const { app, overlayLayer } = usePixiApp();
   const { isOverlayActive } = useOverlay();
   const { state: cardInteractionState } = useCardInteraction();
 
-  const handContainerRef = useRef<Container | null>(null);
   const cardContainersRef = useRef<Map<number, Container>>(new Map());
-  const animationManagerRef = useRef<AnimationManager | null>(null);
   /** The card on its way to the stage. Set before React renders, so a hand update cannot destroy it. */
   const stagedIndexRef = useRef<number | null>(null);
   const hoveredIndexRef = useRef<number | null>(null);
@@ -120,12 +117,32 @@ export function PixiFloatingHand({
   /** The hand those sprites show. It lags behind `hand` while new textures load. */
   const drawnHandRef = useRef<readonly CardId[]>([]);
 
+  const handleTeardown = useCallback(() => {
+    cardContainersRef.current.clear();
+    needsRebuildAfterReturnRef.current = false;
+    isReturningRef.current = false;
+  }, []);
+
+  const {
+    overlayLayer,
+    isReady: isAppReady,
+    rootContainerRef: handContainerRef,
+    animManagerRef: animationManagerRef,
+    isDestroyedRef,
+  } = usePixiOverlay({
+    label: "floating-hand",
+    zIndex: PIXI_Z_INDEX.HAND,
+    sortableChildren: true,
+    interactive: false,
+    initialVisible: false,
+    onTeardown: handleTeardown,
+  });
+
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const viewport = useViewport();
   /** Bumped to redraw the hand once a staged card has left it. */
   const [rebuildCount, setRebuildCount] = useState(0);
 
-  const isAppReady = app !== null && overlayLayer !== null;
   const cardCount = hand.length;
 
   const card = useMemo(() => {
@@ -163,7 +180,7 @@ export function PixiFloatingHand({
         onComplete,
       });
     },
-    []
+    [animationManagerRef]
   );
 
   const hoverCard = useCallback((index: number | null) => {
@@ -173,39 +190,6 @@ export function PixiFloatingHand({
     setHoveredIndex(index);
     if (index !== null) topIndexRef.current = index;
   }, []);
-
-  // The hand's container lives on the shared overlay layer.
-  useEffect(() => {
-    if (!app || !overlayLayer) return;
-
-    const handContainer = new Container();
-    handContainer.label = "floating-hand";
-    handContainer.sortableChildren = true;
-    handContainer.zIndex = PIXI_Z_INDEX.HAND;
-    handContainer.eventMode = "none";
-    handContainer.interactiveChildren = false;
-    handContainer.visible = false;
-    overlayLayer.addChild(handContainer);
-    overlayLayer.sortChildren();
-    handContainerRef.current = handContainer;
-
-    const animManager = new AnimationManager();
-    animManager.attach(app.ticker);
-    animationManagerRef.current = animManager;
-
-    const cardContainers = cardContainersRef.current;
-    return () => {
-      animManager.cancelAll();
-      animManager.detach();
-      animationManagerRef.current = null;
-      handContainer.parent?.removeChild(handContainer);
-      handContainer.destroy({ children: true });
-      handContainerRef.current = null;
-      cardContainers.clear();
-      needsRebuildAfterReturnRef.current = false;
-      isReturningRef.current = false;
-    };
-  }, [app, overlayLayer]);
 
   // Place the hand for the current view, sliding there when the view changes.
   useEffect(() => {
@@ -231,7 +215,7 @@ export function PixiFloatingHand({
       handContainer.position.set(placement.x, placement.y);
       handContainer.scale.set(placement.scale);
     }
-  }, [isAppReady, isActive, viewMode, placement]);
+  }, [isAppReady, handContainerRef, animationManagerRef, isActive, viewMode, placement]);
 
   // Draw the cards.
   useEffect(() => {
@@ -245,7 +229,7 @@ export function PixiFloatingHand({
         return;
       }
       const textures = await Promise.all(hand.map((cardId) => getCardTexture(cardId)));
-      if (isStale || handContainer.destroyed) return;
+      if (isStale || isDestroyedRef.current || handContainer.destroyed) return;
       // A staged card belongs to the stage until its play resolves.
       if (stagedIndexRef.current !== null) {
         needsRebuildAfterReturnRef.current = true;
@@ -299,7 +283,7 @@ export function PixiFloatingHand({
     return () => {
       isStale = true;
     };
-  }, [hand, restPoses, raisedPoses, card, isAppReady, playableCards, rebuildCount]);
+  }, [hand, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, rebuildCount]);
 
   // Raise the hovered card and settle the rest.
   useEffect(() => {
@@ -310,7 +294,7 @@ export function PixiFloatingHand({
       if (pose) poseCard(index, pose, HOVER_DURATION_MS);
     });
     handContainerRef.current?.sortChildren();
-  }, [hoveredIndex, cardCount, raisedPoses, restPoses, poseCard]);
+  }, [hoveredIndex, cardCount, raisedPoses, restPoses, poseCard, handContainerRef]);
 
   // The stage gave the card back: return it to the fan and lift the rest of the hand.
   useEffect(() => {
@@ -319,7 +303,7 @@ export function PixiFloatingHand({
     prevSelectedIndexRef.current = selectedIndex;
 
     const handContainer = handContainerRef.current;
-    if (handContainer) {
+    if (handContainer && !handContainer.destroyed) {
       handContainer.zIndex = selectedIndex !== null ? PIXI_Z_INDEX.HAND_ACTIVE : PIXI_Z_INDEX.HAND;
       overlayLayer?.sortChildren();
     }
@@ -356,7 +340,7 @@ export function PixiFloatingHand({
     if (triggerRebuild && !rebuildAttached) {
       triggerRebuild();
     }
-  }, [selectedIndex, restPoses, cardInteractionState.type, overlayLayer, poseCard, hoverCard]);
+  }, [selectedIndex, restPoses, cardInteractionState.type, overlayLayer, poseCard, hoverCard, handContainerRef, animationManagerRef]);
 
   // The card was played: hand it over to the stage, or redraw the hand without it.
   useEffect(() => {
@@ -415,7 +399,7 @@ export function PixiFloatingHand({
 
     onCardClick({ index });
     return true;
-  }, [hand, playableCards, viewport, placement, card, restPoses, poseCard, onCardClick]);
+  }, [hand, playableCards, viewport, placement, card, restPoses, poseCard, onCardClick, handContainerRef]);
 
   // Keep a staged card aligned with the DOM stage if the viewport resizes while it is held up.
   useEffect(() => {
@@ -435,7 +419,7 @@ export function PixiFloatingHand({
       scale: stage.height / (spriteHeight * placement.scale),
       rotation: 0,
     });
-  }, [viewport, placement, card.height, cardInteractionState.type]);
+  }, [viewport, placement, card.height, cardInteractionState.type, animationManagerRef]);
 
   /** The card under a screen position, or null. The raised card keeps the pointer while it is over it. */
   const findCardAt = useCallback((clientX: number, clientY: number): number | null => {

@@ -10,12 +10,12 @@ import { useCallback, useEffect, useId, useRef } from "react";
 import { Container, Graphics, Text, type TextStyleOptions } from "pixi.js";
 import "@pixi/layout";
 import type { ClientCombatEnemy } from "../../rust/types";
-import { usePixiApp } from "../../contexts/PixiAppContext";
+import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { enemyCardBadgeLayout, enemyCardRootLayout } from "../../utils/pixiLayout";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
-import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import { Easing } from "../GameBoard/pixi/animations";
 import type { EnemyMove } from "./enemyMoves";
 
 const COLORS = {
@@ -213,7 +213,17 @@ function createMoveButton(move: EnemyMove, width: number, isFocused: boolean, on
 
 export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardProps) {
   const uniqueId = useId();
-  const { app, overlayLayer } = usePixiApp();
+  const {
+    isReady,
+    rootContainerRef,
+    animManagerRef,
+    isDestroyedRef,
+    scheduleTimeout,
+    clearScheduledTimeouts,
+  } = usePixiOverlay({
+    label: `enemy-cards-${uniqueId}`,
+    zIndex: PIXI_Z_INDEX.ENEMY_CARDS,
+  });
 
   // Enemies whose plate has already faded in, so later redraws don't flicker.
   const arrivedRef = useRef<Set<string>>(new Set());
@@ -246,18 +256,18 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
   }, []);
 
   useEffect(() => {
-    if (!app || !overlayLayer) return;
+    const root = rootContainerRef.current;
+    const animationManager = animManagerRef.current;
+    if (!isReady || !root || !animationManager) return;
     const arrived = arrivedRef.current;
 
-    const root = new Container();
-    root.label = `enemy-cards-${uniqueId}`;
-    root.zIndex = PIXI_Z_INDEX.ENEMY_CARDS;
-    overlayLayer.addChild(root);
-    overlayLayer.sortChildren();
-
-    const animationManager = new AnimationManager();
-    animationManager.attach(app.ticker);
-    const timers: ReturnType<typeof setTimeout>[] = [];
+    clearScheduledTimeouts();
+    animationManager.cancelAll();
+    if (!root.destroyed) {
+      for (const child of root.removeChildren()) {
+        child.destroy({ children: true });
+      }
+    }
 
     for (const data of enemies) {
       const card = buildEnemyCard(data);
@@ -266,24 +276,36 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
       if (arrived.has(id) || prefersReducedMotion()) continue;
 
       card.alpha = 0;
-      timers.push(setTimeout(() => {
+      scheduleTimeout(() => {
+        if (isDestroyedRef.current || card.destroyed || !card.parent) return;
         arrived.add(id);
         animationManager.animate(`card-entry-${id}`, card, {
           endAlpha: 1,
           duration: ENTRY_DURATION_MS,
           easing: Easing.easeOutQuad,
         });
-      }, ENTRY_DELAY_MS));
+      }, ENTRY_DELAY_MS);
     }
 
     return () => {
-      timers.forEach(clearTimeout);
+      clearScheduledTimeouts();
       animationManager.cancelAll();
-      animationManager.detach();
-      root.parent?.removeChild(root);
-      root.destroy({ children: true });
+      if (!root.destroyed) {
+        for (const child of root.removeChildren()) {
+          child.destroy({ children: true });
+        }
+      }
     };
-  }, [app, overlayLayer, uniqueId, enemies, buildEnemyCard]);
+  }, [
+    isReady,
+    rootContainerRef,
+    animManagerRef,
+    isDestroyedRef,
+    scheduleTimeout,
+    clearScheduledTimeouts,
+    enemies,
+    buildEnemyCard,
+  ]);
 
   return null;
 }

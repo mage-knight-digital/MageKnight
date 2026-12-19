@@ -1,3 +1,5 @@
+import type { Container } from "pixi.js";
+
 /**
  * Centralized z-index constants for PixiJS overlay layer.
  *
@@ -33,3 +35,19 @@ export const PIXI_Z_INDEX = {
   // Modal overlays (1000+)
   HAND_ACTIVE: 1100,
 } as const;
+
+export type PixiZIndex = (typeof PIXI_Z_INDEX)[keyof typeof PIXI_Z_INDEX];
+
+/**
+ * Attach a container to the shared overlay layer at the requested z-index and
+ * re-sort children so stacking order matches `PIXI_Z_INDEX`.
+ */
+export function addToOverlayLayer(
+  overlayLayer: Container,
+  container: Container,
+  zIndex: PixiZIndex
+): void {
+  container.zIndex = zIndex;
+  overlayLayer.addChild(container);
+  overlayLayer.sortChildren();
+}

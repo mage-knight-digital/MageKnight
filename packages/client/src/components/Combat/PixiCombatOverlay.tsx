@@ -6,16 +6,16 @@
  */
 
 import { useEffect } from "react";
-import { Assets, Container, Rectangle, Sprite, Texture } from "pixi.js";
+import { Assets, Sprite, Texture, Rectangle } from "pixi.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "@mage-knight/shared";
 import { getBoardImageUrl } from "../../assets/assetPaths";
-import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useGame } from "../../hooks/useGame";
+import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { useViewport } from "../../hooks/useViewport";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
-import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import { Easing } from "../GameBoard/pixi/animations";
 
 /** The table colour the landscape fades into, as "r g b". */
 const BATTLEGROUND_SHADES: Record<TimeOfDay, string> = {
@@ -82,28 +82,43 @@ function createLandscape(board: Texture, viewport: Viewport): Texture {
 }
 
 export function PixiCombatOverlay() {
-  const { app, overlayLayer } = usePixiApp();
+  const { isReady, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
+    label: "battleground",
+    zIndex: PIXI_Z_INDEX.COMBAT_BACKGROUND,
+    interactive: false,
+  });
   const { state } = useGame();
   const viewport = useViewport();
   const timeOfDay: TimeOfDay =
     state?.timeOfDay === TIME_OF_DAY_NIGHT ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY;
 
   useEffect(() => {
-    if (!app || !overlayLayer) return;
+    const root = rootContainerRef.current;
+    const animationManager = animManagerRef.current;
+    if (!isReady || !root || !animationManager) return;
+
     let isActive = true;
     const shade = BATTLEGROUND_SHADES[timeOfDay];
-
-    const root = new Container();
-    root.label = "battleground";
-    root.zIndex = PIXI_Z_INDEX.COMBAT_BACKGROUND;
-    root.eventMode = "none";
-    overlayLayer.addChild(root);
-    overlayLayer.sortChildren();
-
-    const animationManager = new AnimationManager();
-    animationManager.attach(app.ticker);
     const canvasTextures: Texture[] = [];
     const croppedTextures: Texture[] = [];
+
+    const clearRoot = () => {
+      animationManager.cancel("battleground-fade-in");
+      if (!root.destroyed) {
+        for (const child of root.removeChildren()) {
+          child.destroy({ children: true });
+        }
+        root.alpha = 1;
+      }
+      for (const texture of croppedTextures) {
+        if (texture !== Texture.EMPTY) texture.destroy(false);
+      }
+      for (const texture of canvasTextures) {
+        if (texture !== Texture.EMPTY) texture.destroy(true);
+      }
+      croppedTextures.length = 0;
+      canvasTextures.length = 0;
+    };
 
     const fill = (texture: Texture, kind: "canvas" | "cropped") => {
       const sprite = new Sprite(texture);
@@ -127,12 +142,14 @@ export function PixiCombatOverlay() {
     const draw = async () => {
       try {
         const board = await Assets.load<Texture>(getBoardImageUrl(timeOfDay));
-        if (!isActive) return;
+        if (!isActive || isDestroyedRef.current || root.destroyed) return;
+        clearRoot();
         fill(createLandscape(board, viewport), "cropped");
         fill(createShade(viewport, shade), "canvas");
       } catch (error: unknown) {
         console.warn("The battleground art could not be loaded", error);
-        if (!isActive) return;
+        if (!isActive || isDestroyedRef.current || root.destroyed) return;
+        clearRoot();
         fill(createSolidBackdrop(viewport, shade), "canvas");
       }
       reveal();
@@ -141,14 +158,9 @@ export function PixiCombatOverlay() {
 
     return () => {
       isActive = false;
-      animationManager.cancelAll();
-      animationManager.detach();
-      root.parent?.removeChild(root);
-      root.destroy({ children: true });
-      for (const texture of croppedTextures) if (texture !== Texture.EMPTY) texture.destroy(false);
-      for (const texture of canvasTextures) if (texture !== Texture.EMPTY) texture.destroy(true);
+      clearRoot();
     };
-  }, [app, overlayLayer, timeOfDay, viewport]);
+  }, [isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport]);
 
   return null;
 }

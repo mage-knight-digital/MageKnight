@@ -7,8 +7,8 @@
 import { useEffect, useRef, useId, useState } from "react";
 import { Container, Graphics, Sprite, Texture, Assets } from "pixi.js";
 import type { ClientCombatEnemy } from "../../rust";
-import { usePixiApp } from "../../contexts/PixiAppContext";
-import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import { usePixiOverlay } from "../../hooks/usePixiOverlay";
+import { Easing } from "../GameBoard/pixi/animations";
 import { useViewport } from "../../hooks/useViewport";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
@@ -38,11 +38,19 @@ interface PixiEnemyTokensProps {
 
 export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps) {
   const uniqueId = useId();
-  const { app, overlayLayer } = usePixiApp();
+  const {
+    isReady,
+    rootContainerRef,
+    animManagerRef,
+    isDestroyedRef,
+    scheduleTimeout,
+    clearScheduledTimeouts,
+  } = usePixiOverlay({
+    label: `enemy-tokens-${uniqueId}`,
+    zIndex: PIXI_Z_INDEX.ENEMY_TOKENS,
+    sortableChildren: true,
+  });
   const viewport = useViewport();
-  const rootContainerRef = useRef<Container | null>(null);
-  const animManagerRef = useRef<AnimationManager | null>(null);
-  const isDestroyedRef = useRef(false);
   const textureKey = enemies.map((enemy) => enemy.enemy.enemyId).join("|");
   const [loadedTextureKey, setLoadedTextureKey] = useState<string | null>(null);
   const texturesLoaded = loadedTextureKey === textureKey;
@@ -87,25 +95,19 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
 
   // Build the enemy tokens
   useEffect(() => {
-    if (!app || !overlayLayer || !texturesLoaded) return;
-    isDestroyedRef.current = false;
+    const rootContainer = rootContainerRef.current;
+    const animManager = animManagerRef.current;
+    if (!isReady || !texturesLoaded || !rootContainer || !animManager) return;
+
+    clearScheduledTimeouts();
+    animManager.cancelAll();
+    if (!rootContainer.destroyed) {
+      for (const child of rootContainer.removeChildren()) {
+        child.destroy({ children: true });
+      }
+    }
 
     const { centers, tokenRadius: radius } = getEnemyRow(viewport, enemies.length);
-
-    // Create root container
-    const rootContainer = new Container();
-    rootContainer.label = `enemy-tokens-${uniqueId}`;
-    rootContainer.zIndex = PIXI_Z_INDEX.ENEMY_TOKENS;
-    rootContainer.sortableChildren = true;
-
-    overlayLayer.addChild(rootContainer);
-    overlayLayer.sortChildren();
-    rootContainerRef.current = rootContainer;
-
-    // Create animation manager
-    const animManager = new AnimationManager();
-    animManager.attach(app.ticker);
-    animManagerRef.current = animManager;
 
     // Create each enemy token
     enemies.forEach((data, index) => {
@@ -200,8 +202,8 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
         tokenContainer.scale.set(2);
         tokenContainer.y = pos.y - 100;
 
-        setTimeout(() => {
-          if (isDestroyedRef.current || !tokenContainer.parent) return;
+        scheduleTimeout(() => {
+          if (isDestroyedRef.current || tokenContainer.destroyed || !tokenContainer.parent) return;
           animManager.animate(`entry-${enemy.instanceId}`, tokenContainer, {
             endY: pos.y,
             endScale: 1,
@@ -219,23 +221,25 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
     });
 
     return () => {
-      isDestroyedRef.current = true;
-
-      if (animManagerRef.current) {
-        animManagerRef.current.cancelAll();
-        animManagerRef.current.detach();
-        animManagerRef.current = null;
-      }
-
-      if (rootContainerRef.current) {
-        if (rootContainerRef.current.parent) {
-          rootContainerRef.current.parent.removeChild(rootContainerRef.current);
+      clearScheduledTimeouts();
+      animManager.cancelAll();
+      if (!rootContainer.destroyed) {
+        for (const child of rootContainer.removeChildren()) {
+          child.destroy({ children: true });
         }
-        rootContainerRef.current.destroy({ children: true });
-        rootContainerRef.current = null;
       }
     };
-  }, [app, overlayLayer, uniqueId, enemies, texturesLoaded, viewport]);
+  }, [
+    isReady,
+    rootContainerRef,
+    animManagerRef,
+    isDestroyedRef,
+    scheduleTimeout,
+    clearScheduledTimeouts,
+    enemies,
+    texturesLoaded,
+    viewport,
+  ]);
 
   return null;
 }
