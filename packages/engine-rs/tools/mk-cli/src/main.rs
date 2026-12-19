@@ -1219,6 +1219,10 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                 format!("Disband unit {}", unit_instance_id)
             }
         }
+        LegalAction::EndMovement => "End movement (resolve pursuing enemies)".into(),
+        LegalAction::ResolvePursuitMove { target } => {
+            format!("Move pursuing enemy to ({},{})", target.q, target.r)
+        }
         LegalAction::ResolveHexCostReduction { coordinate } => {
             format!("Reduce cost at hex ({},{})", coordinate.q, coordinate.r)
         }

@@ -149,6 +149,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::PayHeroesAssaultInfluence => "PayHeroesAssaultInfluence",
         LegalAction::PayThugsDamageInfluence { .. } => "PayThugsDamageInfluence",
         LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance",
+        LegalAction::EndMovement => "EndMovement",
+        LegalAction::ResolvePursuitMove { .. } => "ResolvePursuitMove",
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction",
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction",
         LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor",
@@ -424,6 +426,8 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             crystal_color: Some(BasicManaColor::Blue),
             new_mana_token_color: None,
         },
+        LegalAction::EndMovement,
+        LegalAction::ResolvePursuitMove { target: coord },
         LegalAction::ResolveHexCostReduction { coordinate: coord },
         LegalAction::ResolveTerrainCostReduction {
             terrain: Terrain::Forest,
@@ -451,7 +455,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 86);
+    assert_eq!(unique_tags.len(), 88);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

@@ -7,7 +7,10 @@ use mk_types::enums::RoundPhase;
 use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
-use crate::vocab::{MODE_PENDING_RAMPAGING_CHALLENGE, MODE_PENDING_VOLKARE_ATTACK, MODE_VOCAB};
+use crate::vocab::{
+    MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE, MODE_PENDING_VOLKARE_ATTACK,
+    MODE_VOCAB,
+};
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
 pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
@@ -70,6 +73,7 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::CrystalRollColorChoice { .. }
             | ActivePending::CrystalChoice { .. } => "pending_crystal_roll",
             ActivePending::ChallengeRampagingSelection(_) => MODE_PENDING_RAMPAGING_CHALLENGE,
+            ActivePending::PursuitMoveChoice(_) => MODE_PENDING_PURSUIT_MOVE_CHOICE,
         };
     }
 
@@ -346,6 +350,20 @@ mod tests {
                     },
                 ),
                 MODE_PENDING_RAMPAGING_CHALLENGE,
+            ),
+            (
+                ActivePending::PursuitMoveChoice(
+                    mk_types::pending::PendingPursuitMoveChoice {
+                        pursuer_id: 1,
+                        enemy_id: mk_types::ids::EnemyId::from("prowlers"),
+                        from: mk_types::hex::HexCoord::new(1, 1),
+                        candidate_hexes: vec![mk_types::hex::HexCoord::new(0, 1)],
+                        remaining_pursuer_ids: vec![],
+                        resume_end_turn: false,
+                        deferred_action: None,
+                    },
+                ),
+                MODE_PENDING_PURSUIT_MOVE_CHOICE,
             ),
         ];
 
