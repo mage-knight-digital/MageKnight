@@ -937,6 +937,17 @@ pub struct ManaSource {
 // Game-level types
 // =============================================================================
 
+/// Per-faction enemy token piles (draw + discard for Green, Brown, and Red).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FactionEnemyPiles {
+    pub green_draw: Vec<EnemyTokenId>,
+    pub green_discard: Vec<EnemyTokenId>,
+    pub brown_draw: Vec<EnemyTokenId>,
+    pub brown_discard: Vec<EnemyTokenId>,
+    pub red_draw: Vec<EnemyTokenId>,
+    pub red_discard: Vec<EnemyTokenId>,
+}
+
 /// Enemy token piles (draw + discard per color).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EnemyTokenPiles {
@@ -952,6 +963,33 @@ pub struct EnemyTokenPiles {
     pub gray_discard: Vec<EnemyTokenId>,
     pub white_draw: Vec<EnemyTokenId>,
     pub white_discard: Vec<EnemyTokenId>,
+    /// Separated per-faction enemy piles when `ScenarioConfig::sort_enemies_by_faction` is true.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub faction_piles: BTreeMap<Faction, FactionEnemyPiles>,
+}
+
+impl EnemyTokenPiles {
+    /// Clear all standard color piles and any separated faction piles.
+    pub fn clear(&mut self) {
+        self.green_draw.clear();
+        self.green_discard.clear();
+        self.red_draw.clear();
+        self.red_discard.clear();
+        self.brown_draw.clear();
+        self.brown_discard.clear();
+        self.violet_draw.clear();
+        self.violet_discard.clear();
+        self.gray_draw.clear();
+        self.gray_discard.clear();
+        self.white_draw.clear();
+        self.white_discard.clear();
+        self.faction_piles.clear();
+    }
+
+    /// Returns `true` when enemies are separated into per-faction piles.
+    pub fn is_faction_sorted(&self) -> bool {
+        !self.faction_piles.is_empty()
+    }
 }
 
 /// Ruins token piles.
@@ -1237,6 +1275,9 @@ pub struct ScenarioConfig {
     /// Controls how Volkare's Camp enters the tile deck.
     #[serde(default, skip_serializing_if = "VolkareCampTileMode::is_excluded")]
     pub volkare_camp_tile: VolkareCampTileMode,
+    /// Separate Elementalist and Dark Crusaders enemies into per-faction piles at setup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sort_enemies_by_faction: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

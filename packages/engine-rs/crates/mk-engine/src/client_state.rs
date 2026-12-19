@@ -744,6 +744,7 @@ fn hydrate_combat_enemy(
 
         name: def.map(|d| d.name.to_string()).unwrap_or_else(|| "???".into()),
         color: def.map(|d| d.color).unwrap_or(EnemyColor::Brown),
+        faction: def.and_then(|d| d.faction),
         attack: def.map(|d| d.attack).unwrap_or(0),
         attack_element: def.map(|d| d.attack_element).unwrap_or(Element::Physical),
         armor,

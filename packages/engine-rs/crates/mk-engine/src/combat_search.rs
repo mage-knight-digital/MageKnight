@@ -1843,6 +1843,7 @@ impl KeyEncoder {
             gray_discard,
             white_draw,
             white_discard,
+            faction_piles,
         } = piles;
         for list in [
             green_draw,
@@ -1859,6 +1860,31 @@ impl KeyEncoder {
             white_discard,
         ] {
             self.write_slice(list, |e, id| e.write_str(id.as_str()));
+        }
+        self.write_usize(faction_piles.len());
+        for (&faction, fp) in faction_piles {
+            self.write_u8(match faction {
+                mk_types::enums::Faction::Elementalist => 0,
+                mk_types::enums::Faction::DarkCrusaders => 1,
+            });
+            let mk_types::state::FactionEnemyPiles {
+                green_draw,
+                green_discard,
+                brown_draw,
+                brown_discard,
+                red_draw,
+                red_discard,
+            } = fp;
+            for list in [
+                green_draw,
+                green_discard,
+                brown_draw,
+                brown_discard,
+                red_draw,
+                red_discard,
+            ] {
+                self.write_slice(list, |e, id| e.write_str(id.as_str()));
+            }
         }
     }
 
@@ -6591,5 +6617,39 @@ mod tests {
         assert_eq!(max_remaining_attack(&with_unit(UNIT_ILLUSIONISTS)), 0);
         // Shocktroops: CoordinatedFire base 1 + own coordinated_fire_bonus upper bound 1 = 2
         assert_eq!(max_remaining_attack(&with_unit(UNIT_SHOCKTROOPS)), 2);
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_faction_enemy_piles() {
+        use mk_data::enemies::ENEMY_SKELETAL_WARRIORS;
+        use mk_types::enums::Faction;
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::state::FactionEnemyPiles;
+
+        let root = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        let mut with_dc = root.clone();
+        with_dc.enemy_tokens.faction_piles.insert(
+            Faction::DarkCrusaders,
+            FactionEnemyPiles {
+                green_draw: vec![EnemyTokenId::from(format!("{ENEMY_SKELETAL_WARRIORS}_1"))],
+                ..Default::default()
+            },
+        );
+        let mut with_dc_empty = root.clone();
+        with_dc_empty
+            .enemy_tokens
+            .faction_piles
+            .insert(Faction::DarkCrusaders, FactionEnemyPiles::default());
+
+        assert_ne!(
+            combat_transposition_key_with_root(&root, &root),
+            combat_transposition_key_with_root(&with_dc, &root),
+            "transposition key must include faction_piles"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&with_dc, &root),
+            combat_transposition_key_with_root(&with_dc_empty, &root),
+            "transposition key must distinguish remaining DarkCrusaders green tokens"
+        );
     }
 }

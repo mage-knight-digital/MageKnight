@@ -93,7 +93,7 @@ pub(super) fn apply_roll_die_for_wound(
     // Roll dice: for each black or red result, take a wound.
     let mut wounds = 0u32;
     for _ in 0..die_count {
-        let color = crate::mana::roll_die_color(&mut state.rng);
+        let color = ManaColor::roll(&mut state.rng);
         if matches!(color, ManaColor::Black | ManaColor::Red) {
             wounds += 1;
         }
@@ -161,7 +161,7 @@ pub(super) fn apply_choose_bonus_with_risk(
         }
     } else {
         // Execute the roll
-        let color = crate::mana::roll_die_color(&mut state.rng);
+        let color = ManaColor::roll(&mut state.rng);
         if let Some(stack) = undo.as_mut() {
             stack.set_checkpoint();
         }
@@ -190,7 +190,7 @@ pub(super) fn apply_roll_for_crystals(
 ) -> ResolveResult {
     let mut effects = Vec::new();
     for _ in 0..die_count {
-        let color = crate::mana::roll_die_color(&mut state.rng);
+        let color = ManaColor::roll(&mut state.rng);
         match color {
             ManaColor::Red => effects.push(CardEffect::GainCrystal {
                 color: Some(BasicManaColor::Red),

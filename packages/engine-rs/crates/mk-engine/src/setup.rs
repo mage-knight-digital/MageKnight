@@ -10,7 +10,7 @@ use mk_data::heroes::{
     HeroSelectionError, LEVEL_1_ARMOR, LEVEL_1_COMMAND_TOKENS, LEVEL_1_HAND_LIMIT,
     STARTING_HAND_SIZE,
 };
-use mk_data::enemy_piles::create_enemy_token_piles;
+use mk_data::enemy_piles::create_enemy_token_piles_with_options;
 use mk_data::faction_tokens::create_faction_token_piles;
 use mk_data::offers::{create_aa_deck_and_offer, create_spell_deck_and_offer_excluding};
 use mk_data::tactics::get_tactics_for_time;
@@ -61,7 +61,7 @@ pub fn create_mana_source(
 
     // Initial roll
     let mut colors: Vec<ManaColor> = (0..dice_count)
-        .map(|_| crate::mana::roll_die_color(rng))
+        .map(|_| ManaColor::roll(rng))
         .collect();
 
     // Reroll gold/black until enough basic colors
@@ -72,7 +72,7 @@ pub fn create_mana_source(
         }
         for color in colors.iter_mut() {
             if !color.is_basic() {
-                *color = crate::mana::roll_die_color(rng);
+                *color = ManaColor::roll(rng);
             }
         }
     }
@@ -371,7 +371,8 @@ pub fn create_solo_game_with_scenario(
     );
 
     // Create enemy token piles
-    let enemy_tokens = create_enemy_token_piles(&mut rng);
+    let enemy_tokens =
+        create_enemy_token_piles_with_options(&mut rng, scenario_config.sort_enemies_by_faction);
 
     // Create offers and decks
     let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
@@ -574,7 +575,8 @@ pub fn create_multiplayer_game(
     );
 
     // Create enemy token piles
-    let enemy_tokens = create_enemy_token_piles(&mut rng);
+    let enemy_tokens =
+        create_enemy_token_piles_with_options(&mut rng, scenario_config.sort_enemies_by_faction);
 
     // Create offers and decks
     let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
@@ -2218,5 +2220,45 @@ mod tests {
             saw_gold_no_reroll_mp && saw_black_no_reroll_mp,
             "multiplayer NightArrival(reroll=false) must observe both Gold and Black across 200 seeds"
         );
+    }
+
+    #[test]
+    fn setup_respects_sort_enemies_by_faction_solo_and_multiplayer() {
+        use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        assert!(!cfg.sort_enemies_by_faction);
+
+        let solo_mixed =
+            create_solo_game_with_scenario(42, Hero::Arythea, cfg.clone(), SCENARIO_FIRST_RECONNAISSANCE);
+        assert!(!solo_mixed.enemy_tokens.is_faction_sorted());
+
+        let mp_mixed = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            cfg.clone(),
+            SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert!(!mp_mixed.enemy_tokens.is_faction_sorted());
+
+        cfg.sort_enemies_by_faction = true;
+        let solo_sorted =
+            create_solo_game_with_scenario(42, Hero::Arythea, cfg.clone(), SCENARIO_FIRST_RECONNAISSANCE);
+        assert!(solo_sorted.enemy_tokens.is_faction_sorted());
+        assert!(solo_sorted
+            .enemy_tokens
+            .faction_piles
+            .contains_key(&mk_types::enums::Faction::Elementalist));
+        assert!(solo_sorted
+            .enemy_tokens
+            .faction_piles
+            .contains_key(&mk_types::enums::Faction::DarkCrusaders));
+
+        let mp_sorted = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            cfg,
+            SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert!(mp_sorted.enemy_tokens.is_faction_sorted());
     }
 }

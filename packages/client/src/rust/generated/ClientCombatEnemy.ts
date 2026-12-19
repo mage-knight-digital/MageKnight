@@ -6,12 +6,17 @@ import type { Element } from "./Element";
 import type { EnemyAbilityType } from "./EnemyAbilityType";
 import type { EnemyColor } from "./EnemyColor";
 import type { EnemyId } from "./EnemyId";
+import type { Faction } from "./Faction";
 import type { ResistanceElement } from "./ResistanceElement";
 
 /**
  * Combat enemy with hydrated definition fields.
  */
-export type ClientCombatEnemy = { instanceId: CombatInstanceId, enemyId: EnemyId, name: string, color: EnemyColor, attack: number, attackElement: Element, armor: number, 
+export type ClientCombatEnemy = { instanceId: CombatInstanceId, enemyId: EnemyId, name: string, color: EnemyColor, 
+/**
+ * Optional Shades of Tezla faction association.
+ */
+faction?: Faction, attack: number, attackElement: Element, armor: number, 
 /**
  * Effective armor after active combat modifiers, city bonuses, Defend, Vampiric, and Elusive rules.
  */
