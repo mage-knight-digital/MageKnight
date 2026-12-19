@@ -47,6 +47,7 @@ pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
 pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
 pub const ERR_STALE_EPOCH: &str = "stale_epoch";
 pub const ERR_INVALID_PAYLOAD: &str = "invalid_payload";
+pub const ERR_DEBUG_UNAVAILABLE: &str = "debug_unavailable";
 pub const ERR_SERVER_AT_CAPACITY: &str = "server_at_capacity";
 pub const ERR_SLOW_CLIENT: &str = "slow_client";
 pub const ERR_INTERNAL: &str = "internal_error";
@@ -211,6 +212,43 @@ pub enum ClientMessage {
         #[serde(default, rename = "justFameVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         just_fame_variant: Option<bool>,
+        #[serde(default, rename = "abandonSessionId")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        abandon_session_id: Option<String>,
+        #[serde(default, rename = "abandonSessionToken")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        abandon_session_token: Option<String>,
+    },
+    /// Dev-gated local playtest fixture launch (requires debug/dev-debug build,
+    /// `MK_DEV_DEBUG=1`, an active local session, and no online room binding).
+    DevLaunchFixture {
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        hero: Option<Hero>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        seed: Option<u32>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        scenario: Option<String>,
+        #[serde(default, rename = "launchMode")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        launch_mode: Option<LaunchMode>,
+        #[serde(default, rename = "scenarioId")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        scenario_id: Option<String>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        players: Option<Vec<NewGamePlayer>>,
+        #[serde(default, rename = "enabledExpansions")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        enabled_expansions: Option<Vec<ExpansionId>>,
+        #[serde(default, rename = "dayNightSequence")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        day_night_sequence: Option<DayNightSequence>,
+        #[serde(default, rename = "balancedDevelopment")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        balanced_development: Option<bool>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,

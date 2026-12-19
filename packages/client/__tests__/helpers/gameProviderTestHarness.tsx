@@ -13,6 +13,7 @@ export interface GameProviderHarnessOptions {
   readonly reconnectBaseDelayMs?: number;
   readonly onExitLocal?: () => void;
   readonly onInvalidOnlineSession?: (gameId: string) => void;
+  readonly devEnabled?: boolean;
   readonly initialReadyState?: number;
   readonly autoHello?: boolean;
   readonly onConnect?: (ctx: FakeSocketContext) => void;
@@ -54,6 +55,7 @@ export function mountGameProviderHarness(options: GameProviderHarnessOptions) {
         reconnectBaseDelayMs={options.reconnectBaseDelayMs ?? 1}
         onExitLocal={options.onExitLocal}
         onInvalidOnlineSession={options.onInvalidOnlineSession}
+        devEnabled={options.devEnabled}
       >
         <ContextSpy>{options.children}</ContextSpy>
       </GameProvider>

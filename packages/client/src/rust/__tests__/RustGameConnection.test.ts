@@ -64,6 +64,7 @@ import type {
   BaseScoreMode,
   CardId,
   ClientGameState,
+  ClientMessage,
   ClientOffers,
   CreateGameRequest,
   DayNightSequence,
@@ -82,7 +83,9 @@ import {
 import { isActionToken } from "../decodeServerMessage";
 import { findAction, hasAction } from "../legalActionUtils";
 import {
+  ERR_DEBUG_UNAVAILABLE,
   ERR_GAME_NOT_FOUND,
+  ERR_INVALID_PAYLOAD,
   ERR_PROTOCOL_MISMATCH,
   LOBBY_STATUS_LOBBY,
   PROTOCOL_MISMATCH_MESSAGE,
@@ -180,9 +183,17 @@ function typecheckAgainstGeneratedWireTypes(sourceText: string): string[] {
 
 function openConnection(
   sessionMode?: LiveSessionMode,
-  config?: { readonly autoHello?: boolean; readonly serverUrl?: string; readonly protocolHandshakeTimeoutMs?: number }
+  config?: {
+    readonly autoHello?: boolean;
+    readonly serverUrl?: string;
+    readonly protocolHandshakeTimeoutMs?: number;
+    readonly onClientMessage?: (msg: ClientMessage) => void;
+  }
 ) {
-  const wsHarness = installFakeWebSocket({ autoHello: config?.autoHello ?? true });
+  const wsHarness = installFakeWebSocket({
+    autoHello: config?.autoHello ?? true,
+    onClientMessage: config?.onClientMessage ? (msg) => config.onClientMessage?.(msg) : undefined,
+  });
   const options = {
     serverUrl: config?.serverUrl ?? "ws://localhost/ws",
     sessionMode,
@@ -342,6 +353,9 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "all_night" } },
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "night_arrival", rerollInitialMana: false } },
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "darkness_is_coming" } },
+      { type: "dev_launch_fixture" },
+      { type: "dev_launch_fixture", hero: "arythea", seed: 42, scenario: "exploration", dayNightSequence: null, balancedDevelopment: null, abandonSessionId: null, abandonSessionToken: null },
+      { type: "dev_launch_fixture", launchMode: "hotseat", scenarioId: "full_cooperation_2p", dayNightSequence: { mode: "all_night" }, balancedDevelopment: true },
       { type: "create_room", playerCount: 2, dayNightSequence: { mode: "all_day" } },
       { type: "create_room", playerCount: 2, dayNightSequence: { mode: "darkness_is_coming" } },
       { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
@@ -1525,6 +1539,11 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(3);
     solo.deliver(JSON.stringify(fixture["plainError"]));
     expect(solo.options.onError).toHaveBeenLastCalledWith(expect.any(String), undefined);
+    solo.deliver(JSON.stringify(fixture["debugUnavailableError"]));
+    expect(solo.options.onError).toHaveBeenLastCalledWith(
+      expect.any(String),
+      ERR_DEBUG_UNAVAILABLE
+    );
 
     online.deliver(JSON.stringify(fixture["joined"]));
     online.deliver(JSON.stringify(fixture["lobbyUpdate"]));
@@ -1582,7 +1601,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       { ...validUpdate, state: { ...initial, players: [null] } },
     ];
     invalidUpdates.forEach((update) => solo.deliver(JSON.stringify(update)));
-    expect(solo.options.onError).toHaveBeenCalledTimes(2 + invalidUpdates.length);
+    expect(solo.options.onError).toHaveBeenCalledTimes(3 + invalidUpdates.length);
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(3);
 
     // Rust uses an empty current player ID when there is no current selector.
@@ -1718,10 +1737,12 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
         ${JSON.stringify(fixture["cooperativeProposerPending"])},
         ${JSON.stringify(fixture["cooperativeResponderPending"])},
         ${JSON.stringify(fixture["plainError"])},
+        ${JSON.stringify(fixture["debugUnavailableError"])},
       ];
       export const liveClientFrames: ClientMessage[] = [
         ${JSON.stringify(fixture["action"])},
         ${JSON.stringify(fixture["confirm"])},
+        ${JSON.stringify(fixture["devLaunchFixture"])},
       ];
       export const allLegalActions: LegalAction[] = ${JSON.stringify(samples["legalActions"])};
       export const allEvents: GameEvent[] = ${JSON.stringify(samples["events"])};
@@ -1834,6 +1855,202 @@ test("rejects protocols predating the Volkare attack decision", () => {
     } finally {
       connection.disconnect();
     }
+  }
+});
+
+test("sendDevFixture guards non-local/unestablished sockets, overrides hotseat for drills, and rolls back on error", () => {
+  const onlineConn = openConnection(SESSION_MODE_ONLINE);
+  try {
+    expect(
+      onlineConn.connection.sendDevFixture(
+        {
+          launchMode: GAME_LAUNCH_MODE_SOLO,
+          playerIds: ["player_0"],
+          heroIds: [HERO_ARYTHEA],
+          seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+          scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        },
+        { seed: 42 }
+      )
+    ).toBe(false);
+    expect(onlineConn.sent).toHaveLength(0);
+  } finally {
+    onlineConn.connection.disconnect();
+  }
+
+  const hotseatConfig = {
+    launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+    playerIds: ["player_0", "player_1"],
+    heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+    seats: [
+      { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+      { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    ],
+    scenarioId: SCENARIO_FULL_CONQUEST_2P,
+  };
+  const localConn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // Rejected before a local session is established.
+    expect(localConn.connection.sendDevFixture(hotseatConfig, { seed: 42 })).toBe(false);
+
+    localConn.deliver(
+      JSON.stringify({
+        type: "local_session_created",
+        sessionId: "sess_prev",
+        sessionToken: "tok_prev",
+      })
+    );
+    localConn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        legal_actions: ["EndTurn"],
+        epoch: 4,
+        events: [],
+      })
+    );
+
+    // Scenario fixture launches as solo (not hotseat) and carries abandon credentials.
+    const combatJson = JSON.stringify({
+      type: "CombatDrill",
+      enemy_tokens: ["diggers_1"],
+      is_fortified: false,
+    });
+    expect(
+      localConn.connection.sendDevFixture(hotseatConfig, { seed: 99, scenario: combatJson })
+    ).toBe(true);
+    // Rejects overlapping fixture launch while awaiting replacement snapshot.
+    expect(localConn.connection.sendDevFixture(hotseatConfig, { seed: 100 })).toBe(false);
+    expect(localConn.sent).toHaveLength(1);
+    const drillFrame = JSON.parse(localConn.sent[0]!);
+    expect(drillFrame).toEqual({
+      type: "dev_launch_fixture",
+      hero: HERO_ARYTHEA,
+      seed: 99,
+      scenario: combatJson,
+      abandonSessionId: "sess_prev",
+      abandonSessionToken: "tok_prev",
+    });
+
+    // Server error restores previous local session and epoch.
+    localConn.deliver(
+      JSON.stringify({
+        type: "error",
+        message: "bad enemy",
+        errorCode: ERR_INVALID_PAYLOAD,
+      })
+    );
+    expect(localConn.connection.hasResumableLocalSession()).toBe(true);
+    expect(localConn.options.onError).toHaveBeenLastCalledWith("bad enemy", ERR_INVALID_PAYLOAD);
+
+    // Custom-seed restart without scenario preserves hotseat launch mode & seats.
+    expect(localConn.connection.sendDevFixture(hotseatConfig, { seed: 1234 })).toBe(true);
+    const restartFrame = JSON.parse(localConn.sent[1]!);
+    expect(restartFrame).toEqual({
+      type: "dev_launch_fixture",
+      seed: 1234,
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      players: [
+        { playerId: "player_0", hero: HERO_ARYTHEA },
+        { playerId: "player_1", hero: HERO_TOVAK },
+      ],
+      abandonSessionId: "sess_prev",
+      abandonSessionToken: "tok_prev",
+    });
+
+    // Debug-unavailable error also restores previous local session.
+    localConn.deliver(
+      JSON.stringify({
+        type: "error",
+        message: "unavailable",
+        errorCode: ERR_DEBUG_UNAVAILABLE,
+      })
+    );
+    expect(localConn.connection.hasResumableLocalSession()).toBe(true);
+    expect(localConn.options.onError).toHaveBeenLastCalledWith(
+      "unavailable",
+      ERR_DEBUG_UNAVAILABLE
+    );
+
+    // Custom-seed restart forwards dayNightSequence & balancedDevelopment on co-op hotseat (F1).
+    const coopNightConfig = {
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      playerIds: ["player_0", "player_1"],
+      heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+      seats: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+      ],
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT },
+      balancedDevelopment: true,
+    };
+    expect(localConn.connection.sendDevFixture(coopNightConfig, { seed: 2222 })).toBe(true);
+    expect(JSON.parse(localConn.sent[2]!)).toEqual({
+      type: "dev_launch_fixture",
+      seed: 2222,
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      players: [
+        { playerId: "player_0", hero: HERO_ARYTHEA },
+        { playerId: "player_1", hero: HERO_TOVAK },
+      ],
+      dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT },
+      balancedDevelopment: true,
+      abandonSessionId: "sess_prev",
+      abandonSessionToken: "tok_prev",
+    });
+
+    // Restore session via server error, then verify drill scenario omits dayNightSequence/balancedDevelopment.
+    localConn.deliver(
+      JSON.stringify({
+        type: "error",
+        message: "retry",
+        errorCode: ERR_INVALID_PAYLOAD,
+      })
+    );
+    expect(
+      localConn.connection.sendDevFixture(coopNightConfig, { seed: 2223, scenario: "exploration" })
+    ).toBe(true);
+    const drillOnly = JSON.parse(localConn.sent[3]!);
+    expect(drillOnly).not.toHaveProperty("dayNightSequence");
+    expect(drillOnly).not.toHaveProperty("balancedDevelopment");
+
+    // Restore session, then verify throwing ws.send rolls back state and preserves resumability (F2).
+    const throwingConn = openConnection(SESSION_MODE_LOCAL, {
+      onClientMessage: (msg) => {
+        if (msg.type === "dev_launch_fixture" && msg.seed === 2224) {
+          throw new Error("socket send boom");
+        }
+      },
+    });
+    try {
+      throwingConn.deliver(
+        JSON.stringify({
+          type: "local_session_created",
+          sessionId: "sess_throw",
+          sessionToken: "tok_throw",
+        })
+      );
+      throwingConn.deliver(
+        JSON.stringify({
+          type: SERVER_MSG_STATE_UPDATE,
+          state: createMinimalState(),
+          legal_actions: ["EndTurn"],
+          epoch: 1,
+          events: [],
+        })
+      );
+      expect(throwingConn.connection.sendDevFixture(coopNightConfig, { seed: 2224 })).toBe(false);
+      expect(throwingConn.connection.hasResumableLocalSession()).toBe(true);
+      expect(throwingConn.connection.sendDevFixture(coopNightConfig, { seed: 2225 })).toBe(true);
+      expect(JSON.parse(throwingConn.sent[1]!)).toMatchObject({ seed: 2225 });
+    } finally {
+      throwingConn.connection.disconnect();
+    }
+  } finally {
+    localConn.connection.disconnect();
   }
 });
 
