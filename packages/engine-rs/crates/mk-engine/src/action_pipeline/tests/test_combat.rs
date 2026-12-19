@@ -7142,8 +7142,7 @@ fn ranged_siege_full_clear_allows_optional_play_and_collapses_in_one_click() {
         !res.events
             .iter()
             .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. })),
-        "Direct collapse must not emit fake intermediate CombatPhaseChanged events: {:?}",
-        res.events
+        "Direct collapse must not emit fake intermediate CombatPhaseChanged events"
     );
     assert!(
         res.events.iter().any(|e| matches!(
@@ -7155,8 +7154,7 @@ fn ranged_siege_full_clear_allows_optional_play_and_collapses_in_one_click() {
                 ..
             }
         )),
-        "Expected CombatEnded victory with exact fame 2: {:?}",
-        res.events
+        "Expected CombatEnded victory with exact fame 2"
     );
     assert!(!undo.can_undo(), "Collapsing EndCombatPhase must commit checkpoint");
 
@@ -7222,8 +7220,7 @@ fn block_destroy_full_clear_collapses_in_one_click() {
         !res.events
             .iter()
             .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. })),
-        "Direct collapse from Block must not emit CombatPhaseChanged: {:?}",
-        res.events
+        "Direct collapse from Block must not emit CombatPhaseChanged"
     );
     assert!(res.events.iter().any(|e| matches!(
         e,
@@ -7282,8 +7279,7 @@ fn defeat_if_blocked_full_clear_collapses_in_one_click_and_counts_fame_once() {
         !res.events
             .iter()
             .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. })),
-        "Direct collapse after DefeatIfBlocked must not emit CombatPhaseChanged: {:?}",
-        res.events
+        "Direct collapse after DefeatIfBlocked must not emit CombatPhaseChanged"
     );
     assert!(
         res.events.iter().any(|e| matches!(
@@ -7295,8 +7291,7 @@ fn defeat_if_blocked_full_clear_collapses_in_one_click_and_counts_fame_once() {
                 ..
             }
         )),
-        "CombatEnded must count DefeatIfBlocked fame (2) once, not doubled: {:?}",
-        res.events
+        "CombatEnded must count DefeatIfBlocked fame (2) once, not doubled"
     );
     assert!(!undo.can_undo(), "Dynamic collapse after DefeatIfBlocked must commit checkpoint");
 }
@@ -7440,7 +7435,6 @@ fn assign_damage_all_defeated_collapses_in_one_click() {
         !res.events
             .iter()
             .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. })),
-        "Direct collapse from AssignDamage must not emit CombatPhaseChanged: {:?}",
-        res.events
+        "Direct collapse from AssignDamage must not emit CombatPhaseChanged"
     );
 }

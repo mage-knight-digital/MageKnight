@@ -2184,8 +2184,7 @@ fn volkare_combat_search_does_not_skip_unblocked_volkare_in_block_phase() {
         !end_events
             .iter()
             .any(|e| matches!(e, mk_types::events::GameEvent::CombatPhaseChanged { .. })),
-        "Direct collapse from Volkare Block must not emit CombatPhaseChanged: {:?}",
-        end_events
+        "Direct collapse from Volkare Block must not emit CombatPhaseChanged"
     );
 
     // Case 2: Same state with 0 block -> search must advance out of Block so auto-assigned

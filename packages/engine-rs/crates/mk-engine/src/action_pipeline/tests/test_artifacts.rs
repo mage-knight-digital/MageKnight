@@ -771,8 +771,7 @@ fn bow_phase_fame_fires_on_ranged_siege_collapse_without_double_counting() {
                 ..
             }
         )),
-        "CombatEnded must report 4 once (not 6): {:?}",
-        res.events
+        "CombatEnded must report 4 once (not 6)"
     );
     assert!(
         !state.active_modifiers.iter().any(|m| matches!(
