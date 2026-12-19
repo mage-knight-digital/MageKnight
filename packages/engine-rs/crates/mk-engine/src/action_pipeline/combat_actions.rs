@@ -389,10 +389,11 @@ pub(super) fn apply_resolve_attack(
         .map(|&index| combat.enemies[index].enemy_id.clone())
         .collect();
 
+    let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
+
     // Phase 3: Apply mutations on success
     let mut total_fame_gained = 0u32;
     if result.success {
-        let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
         let settlement =
             crate::combat::settle_defeated_enemies(state, player_idx, &target_indices)?;
         crate::combat::maybe_checkpoint_faction_draw(
@@ -409,18 +410,21 @@ pub(super) fn apply_resolve_attack(
         resolve_soul_harvester_crystals(state, player_idx, &settlement.defeated_summoned_flags);
     }
 
+    let player_id = state.players[player_idx].id.clone();
+
     // Mark used attack as assigned (consumed whether success or failure)
-    // In RangedSiege phase, consume from both ranged and siege pools.
+    // In RangedSiege phase, consume from both ranged and siege pools, preserving
+    // any Possess-restricted siege copy excluded from the declared targets.
+    let (_, excluded_siege) =
+        crate::modifiers::possess_excluded_elements(&state.active_modifiers, &player_id, &targets);
     let accumulator = &mut state.players[player_idx].combat_accumulator;
-    if state
-        .combat
-        .as_ref()
-        .is_some_and(|c| c.phase == CombatPhase::RangedSiege)
-    {
-        // Consume all available from both siege and ranged pools
+    if in_ranged_siege {
         let siege_avail = combat_resolution::subtract_elements(
-            &accumulator.attack.siege_elements,
-            &accumulator.assigned_attack.siege_elements,
+            &combat_resolution::subtract_elements(
+                &accumulator.attack.siege_elements,
+                &accumulator.assigned_attack.siege_elements,
+            ),
+            &excluded_siege,
         );
         accumulator.assigned_attack.siege_elements = combat_resolution::add_elements(
             &accumulator.assigned_attack.siege_elements,
@@ -444,14 +448,20 @@ pub(super) fn apply_resolve_attack(
         *assigned = combat_resolution::add_elements(assigned, &evaluation.spent_attack);
     }
 
+    crate::modifiers::consume_possess_attack_restrictions(
+        &mut state.active_modifiers,
+        &player_id,
+        &targets,
+        in_ranged_siege,
+        attack_type,
+    );
+
     // Consume per-enemy attack bonuses for resolved targets
     if let Some(combat) = state.combat.as_mut() {
         for target_id in &targets {
             combat.per_enemy_attack.remove(target_id.as_str());
         }
     }
-
-    let player_id = state.players[player_idx].id.clone();
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -770,6 +780,15 @@ pub(super) fn apply_end_combat_phase(
             let accumulator = &mut state.players[player_idx].combat_accumulator;
             accumulator.attack = AccumulatedAttack::default();
             accumulator.assigned_attack = AccumulatedAttack::default();
+            // Clear this player's Possess restrictions alongside the wiped attack pool
+            // so they cannot tax fresh Attack-phase attacks.
+            state.active_modifiers.retain(|m| {
+                !(crate::modifiers::modifier_applies_to_player(m, &player_id)
+                    && matches!(
+                        m.effect,
+                        mk_types::modifier::ModifierEffect::PossessAttackRestriction { .. }
+                    ))
+            });
 
             // Clear ranged/siege per-enemy bonuses (Forked Lightning, Sorcerers).
             // Rules: attack points don't carry across phases.

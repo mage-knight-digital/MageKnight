@@ -4,13 +4,13 @@
 //! (`SelfScope`, `OtherPlayers`, `AllPlayers`, `OneUnit`, `AllUnits`, `OneEnemy`,
 //! `AllEnemies`), and the **target** being queried (`Player`, `Unit`, `Enemy`).
 
-use mk_types::enums::Element;
-use mk_types::ids::{ModifierId, PlayerId};
+use mk_types::enums::{CombatType, Element};
+use mk_types::ids::{CombatInstanceId, ModifierId, PlayerId};
 use mk_types::modifier::{
     ActiveModifier, CombatValueType, LeadershipBonusType, ModifierDuration, ModifierEffect,
     ModifierScope, ModifierSource, RuleOverride,
 };
-use mk_types::state::GameState;
+use mk_types::state::{ElementalValues, GameState};
 
 /// Typed target for querying whether an [`ActiveModifier`] applies.
 #[derive(Debug, Clone, Copy)]
@@ -295,6 +295,73 @@ pub(crate) fn consume_leadership_bonus(
         }
         None => 0,
     }
+}
+
+/// Sum `(normal, siege)` attack elements granted by *Possess* restrictions that
+/// cannot be spent against `targets`.
+pub(crate) fn possess_excluded_elements(
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+    targets: &[CombatInstanceId],
+) -> (ElementalValues, ElementalValues) {
+    let mut excluded_normal = ElementalValues::default();
+    let mut excluded_siege = ElementalValues::default();
+    for modifier in modifiers_for(modifiers, ModifierTarget::Player(player_id)) {
+        if let ModifierEffect::PossessAttackRestriction {
+            possessed_enemy_id,
+            attack_amount,
+            element,
+            also_siege,
+        } = &modifier.effect
+        {
+            if targets
+                .iter()
+                .any(|id| id.as_str() == possessed_enemy_id.as_str())
+            {
+                crate::combat::add_to_elemental(&mut excluded_normal, *element, *attack_amount);
+                if *also_siege {
+                    crate::combat::add_to_elemental(&mut excluded_siege, *element, *attack_amount);
+                }
+            }
+        }
+    }
+    (excluded_normal, excluded_siege)
+}
+
+/// Consume *Possess* restrictions whose restricted pool was spent against targets
+/// that excluded the possessed enemy.
+pub(crate) fn consume_possess_attack_restrictions(
+    modifiers: &mut Vec<ActiveModifier>,
+    player_id: &PlayerId,
+    targets: &[CombatInstanceId],
+    in_ranged_siege: bool,
+    attack_type: CombatType,
+) {
+    modifiers.retain_mut(|modifier| {
+        if !modifier_applies_to_player(modifier, player_id) {
+            return true;
+        }
+        let ModifierEffect::PossessAttackRestriction {
+            possessed_enemy_id,
+            also_siege,
+            ..
+        } = &mut modifier.effect
+        else {
+            return true;
+        };
+        if targets
+            .iter()
+            .any(|id| id.as_str() == possessed_enemy_id.as_str())
+        {
+            return true;
+        }
+        if in_ranged_siege {
+            *also_siege = false;
+            true
+        } else {
+            attack_type != CombatType::Melee
+        }
+    });
 }
 
 #[cfg(test)]

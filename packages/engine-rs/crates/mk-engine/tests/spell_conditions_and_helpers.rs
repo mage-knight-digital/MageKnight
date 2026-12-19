@@ -5,7 +5,8 @@ use mk_engine::movement::{evaluate_move_entry, MoveBlockReason};
 use mk_engine::setup::{create_solo_game, create_two_player_game};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{
-    BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, Terrain, TimeOfDay,
+    BasicManaColor, CombatContext, CombatPhase, Element, Hero, ManaColor, RoundPhase, Terrain,
+    TimeOfDay,
 };
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyId, ModifierId, SkillId, SourceDieId};
@@ -16,20 +17,26 @@ use mk_types::modifier::{
 };
 use mk_types::pending::{ActivePending, ChoiceResolution};
 use mk_types::state::{
-    CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource, SourceDie, StoredManaDie,
+    CombatEnemy, CombatState, ElementalValues, GameState, ManaToken, ManaTokenSource, SourceDie,
+    StoredManaDie,
 };
 use mk_data::cards::{
     CARD_CHARM, CARD_MANA_BOLT, CARD_MANA_MELTDOWN, CARD_MIND_READ, CARD_OFFERING, CARD_PURE_MAGIC,
     CARD_SONG_OF_WIND, CARD_SWIFTNESS, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
-use mk_data::enemies::{ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_SHADOW};
+use mk_data::enemies::{
+    ENEMY_DIGGERS, ENEMY_FIRE_MAGES, ENEMY_GUARDSMEN, ENEMY_HYDRA, ENEMY_ICE_MAGES,
+    ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW,
+};
 use mk_data::skills::{SKILL_BRAEVALAR_SECRET_WAYS, SKILL_KRANG_MANA_ENHANCEMENT};
 
 const ENEMY_0: &str = "enemy_0";
 const ENEMY_1: &str = "enemy_1";
+const ENEMY_2: &str = "enemy_2";
 const MOD_BOW: &str = "bow_transform";
 const MOD_COLDFIRE: &str = "altem_coldfire";
 const MOD_SIEGE: &str = "altem_siege";
+const MOD_DOUBLE_PHYS: &str = "double_physical";
 const MOD_ALLOW_GOLD_AT_NIGHT: &str = "allow_gold_at_night";
 const DIE_BLUE: &str = "die_blue";
 const DIE_BLUE_STEAL: &str = "die_blue_steal";
@@ -1394,4 +1401,554 @@ fn offering_basic_completes_cleanly_with_wound_only_remaining_hand() {
     assert!(state.players[0].pending.active.is_none());
     assert_eq!(state.players[0].crystals.red, 1);
     assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+}
+
+// =========================================================================
+// 9. PossessAttackRestriction enforcement (#1508)
+// =========================================================================
+
+fn declare_targets(state: &mut GameState, undo: &mut UndoStack, player_idx: usize, indices: &[usize]) {
+    for &idx in indices {
+        let epoch = state.action_epoch;
+        apply_legal_action(state, undo, player_idx, &LegalAction::SubsetSelect { index: idx }, epoch)
+            .expect("SubsetSelect should execute");
+    }
+    if state.players[player_idx].pending.active.is_some() {
+        let epoch = state.action_epoch;
+        apply_legal_action(state, undo, player_idx, &LegalAction::SubsetConfirm, epoch)
+            .expect("SubsetConfirm should execute");
+    }
+    assert!(
+        state.combat.as_ref().unwrap().declared_attack_targets.is_some(),
+        "declared_attack_targets must be set after declare_targets"
+    );
+}
+
+fn has_resolve_attack(state: &GameState, player_idx: usize) -> bool {
+    enumerate_legal_actions(state, player_idx)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::ResolveAttack))
+}
+
+#[test]
+fn possess_attack_cannot_target_possessed_enemy_solo_or_grouped() {
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS),
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).expect("Charm powered should be playable");
+    apply_action(&mut state, &mut undo, &possess);
+    // Choose Prowlers (index 0: attack 4 Physical, armor 3).
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+
+    // Solo against possessed Prowlers (armor 3): Possess's 4 Physical must not apply.
+    let mut solo_possessed = state.clone();
+    let mut solo_undo = undo.clone();
+    declare_targets(&mut solo_possessed, &mut solo_undo, 0, &[0]);
+    assert!(
+        !has_resolve_attack(&solo_possessed, 0),
+        "Possess attack must not be usable against the possessed enemy alone"
+    );
+
+    // Group [Prowlers, Diggers] (armor 6): add 3 unrestricted Physical so ignoring
+    // Prowlers' restriction leaves 7 >= 6 (exposing a regression), while enforcing leaves 3 < 6.
+    let mut group = state.clone();
+    let mut group_undo = undo.clone();
+    group.players[0].combat_accumulator.attack.normal += 3;
+    group.players[0].combat_accumulator.attack.normal_elements.physical += 3;
+    declare_targets(&mut group, &mut group_undo, 0, &[0, 1]);
+    assert!(
+        !has_resolve_attack(&group, 0),
+        "Possess attack must not be usable against a group containing the possessed enemy"
+    );
+
+    // Solo against other enemy Diggers (armor 3): Possess's 4 Physical IS usable.
+    declare_targets(&mut state, &mut undo, 0, &[1]);
+    assert!(
+        has_resolve_attack(&state, 0),
+        "Possess attack must be usable against another enemy"
+    );
+}
+
+fn possess_restriction_count(state: &GameState) -> usize {
+    state
+        .active_modifiers
+        .iter()
+        .filter(|m| matches!(&m.effect, ModifierEffect::PossessAttackRestriction { .. }))
+        .count()
+}
+
+#[test]
+fn possess_split_attack_preserves_restricted_pool_and_clears_after_spend() {
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_GUARDSMEN), // attack 3 Physical, armor 7
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),   // attack 3 Physical, armor 3
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(possess_restriction_count(&state), 1);
+
+    // Split attack: add 4 unrestricted Fire alongside Possess's 3 Physical (armor 7 on enemy_0).
+    state.players[0].combat_accumulator.attack.normal += 4;
+    state.players[0].combat_accumulator.attack.normal_elements.fire += 4;
+
+    // Resolving enemy_1 (Diggers, armor 3) consumes Possess's restriction (no phantom subtraction later).
+    let mut after_other = state.clone();
+    let mut other_undo = undo.clone();
+    declare_targets(&mut after_other, &mut other_undo, 0, &[1]);
+    assert!(has_resolve_attack(&after_other, 0));
+    apply_action(&mut after_other, &mut other_undo, &LegalAction::ResolveAttack);
+    assert!(after_other.combat.as_ref().unwrap().enemies[1].is_defeated);
+    assert_eq!(possess_restriction_count(&after_other), 0);
+
+    // Fresh 7 Physical against surviving enemy_0 (armor 7) must not be reduced by the spent restriction.
+    after_other.players[0].combat_accumulator.attack.normal += 7;
+    after_other.players[0].combat_accumulator.attack.normal_elements.physical += 7;
+    declare_targets(&mut after_other, &mut other_undo, 0, &[0]);
+    assert!(
+        has_resolve_attack(&after_other, 0),
+        "spent Possess restriction must not subtract from later unrestricted attack"
+    );
+    apply_action(&mut after_other, &mut other_undo, &LegalAction::ResolveAttack);
+    assert!(after_other.combat.as_ref().unwrap().enemies[0].is_defeated);
+
+    // Resolving enemy_0 with unrestricted attack only preserves Possess's 3 Physical for enemy_1.
+    state.players[0].combat_accumulator.attack.normal += 3;
+    state.players[0].combat_accumulator.attack.normal_elements.fire += 3;
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(
+        state.players[0].combat_accumulator.assigned_attack.normal_elements,
+        ElementalValues {
+            physical: 0,
+            fire: 7,
+            ice: 0,
+            cold_fire: 0,
+        }
+    );
+    assert_eq!(possess_restriction_count(&state), 1);
+
+    // Remaining 3 Physical from Possess defeats enemy_1 (armor 3) and removes the restriction.
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[1].is_defeated);
+    assert_eq!(possess_restriction_count(&state), 0);
+}
+
+#[test]
+fn possess_element_fidelity_and_transform_cold_fire() {
+    // 1. Fire attack copied from Fire Mages (6 Fire, armor 5) hits Ice Mages (armor 6)
+    //    and is excluded against Fire Mages even with 4 unrestricted Physical (4 < 5).
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_FIRE_MAGES),
+            make_enemy(ENEMY_1, ENEMY_ICE_MAGES),
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut undo = UndoStack::new();
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.fire, 6);
+
+    let mut vs_ice = state.clone();
+    let mut ice_undo = undo.clone();
+    declare_targets(&mut vs_ice, &mut ice_undo, 0, &[1]);
+    assert!(has_resolve_attack(&vs_ice, 0), "6 Fire should defeat Ice Mages (armor 6)");
+
+    state.players[0].combat_accumulator.attack.normal += 4;
+    state.players[0].combat_accumulator.attack.normal_elements.physical += 4;
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(!has_resolve_attack(&state, 0), "4 Physical alone must not defeat Fire Mages (armor 5)");
+
+    // 2. TransformAttacksColdFire: exclusion tracks ColdFire, not the printed Physical element.
+    let mut cf_state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS), // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),  // armor 3
+        ],
+    );
+    cf_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    install_self_modifier(&mut cf_state, MOD_COLDFIRE, ModifierEffect::TransformAttacksColdFire);
+    let mut cf_undo = UndoStack::new();
+    let possess = find_powered_play(&cf_state, CARD_CHARM).unwrap();
+    apply_action(&mut cf_state, &mut cf_undo, &possess);
+    apply_action(&mut cf_state, &mut cf_undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(cf_state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 4);
+
+    // 4 unrestricted Physical IS usable against Prowlers because the exclusion is ColdFire.
+    let mut with_phys = cf_state.clone();
+    let mut phys_undo = cf_undo.clone();
+    with_phys.players[0].combat_accumulator.attack.normal += 4;
+    with_phys.players[0].combat_accumulator.attack.normal_elements.physical += 4;
+    declare_targets(&mut with_phys, &mut phys_undo, 0, &[0]);
+    assert!(has_resolve_attack(&with_phys, 0));
+    apply_action(&mut with_phys, &mut phys_undo, &LegalAction::ResolveAttack);
+    assert_eq!(
+        with_phys.players[0].combat_accumulator.assigned_attack.normal_elements,
+        ElementalValues {
+            physical: 4,
+            fire: 0,
+            ice: 0,
+            cold_fire: 0,
+        }
+    );
+
+    // Without unrestricted attack, ColdFire from Possess cannot hit Prowlers, but defeats Diggers.
+    let mut vs_prowlers = cf_state.clone();
+    let mut prowlers_undo = cf_undo.clone();
+    declare_targets(&mut vs_prowlers, &mut prowlers_undo, 0, &[0]);
+    assert!(!has_resolve_attack(&vs_prowlers, 0));
+
+    declare_targets(&mut cf_state, &mut cf_undo, 0, &[1]);
+    assert!(has_resolve_attack(&cf_state, 0));
+}
+
+#[test]
+fn possess_add_siege_to_attacks_blocks_and_preserves_siege_in_ranged_siege() {
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS), // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),  // Fortified, armor 3
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    install_self_modifier(&mut state, MOD_SIEGE, ModifierEffect::AddSiegeToAttacks);
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.attack.siege_elements.physical, 4);
+
+    // Possess's siege copy must not defeat enemy_0 alone or in a group.
+    let mut solo = state.clone();
+    let mut solo_undo = undo.clone();
+    declare_targets(&mut solo, &mut solo_undo, 0, &[0]);
+    assert!(!has_resolve_attack(&solo, 0));
+
+    // Add 3 unrestricted Siege so ignoring Prowlers' restriction on [enemy_0, enemy_1]
+    // (armor 6) leaves 7 >= 6, while enforcing leaves 3 < 6.
+    let mut group = state.clone();
+    let mut group_undo = undo.clone();
+    group.players[0].combat_accumulator.attack.siege += 3;
+    group.players[0].combat_accumulator.attack.siege_elements.physical += 3;
+    declare_targets(&mut group, &mut group_undo, 0, &[0, 1]);
+    assert!(!has_resolve_attack(&group, 0));
+
+    // Add 3 unrestricted Siege and resolve enemy_0: consumes only the 3 unrestricted Siege.
+    state.players[0].combat_accumulator.attack.siege += 3;
+    state.players[0].combat_accumulator.attack.siege_elements.physical += 3;
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(state.players[0].combat_accumulator.assigned_attack.siege_elements.physical, 3);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        ModifierEffect::PossessAttackRestriction { also_siege: true, .. }
+    )));
+
+    // Preserved 4 Physical Siege defeats fortified enemy_1 and clears only also_siege.
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[1].is_defeated);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        ModifierEffect::PossessAttackRestriction { also_siege: false, .. }
+    )));
+}
+
+#[test]
+fn possess_double_physical_attacks_only_doubles_usable_physical() {
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS),  // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_GUARDSMEN), // armor 7
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    install_self_modifier(&mut state, MOD_DOUBLE_PHYS, ModifierEffect::DoublePhysicalAttacks);
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+
+    // Targeting enemy_0 with no unrestricted attack must stay at 0 even when doubled.
+    let mut solo = state.clone();
+    let mut solo_undo = undo.clone();
+    declare_targets(&mut solo, &mut solo_undo, 0, &[0]);
+    assert!(!has_resolve_attack(&solo, 0));
+
+    // Adding 2 unrestricted Physical doubles 2 -> 4 >= 3 on enemy_0, leaving Possess's 4 intact.
+    state.players[0].combat_accumulator.attack.normal += 2;
+    state.players[0].combat_accumulator.attack.normal_elements.physical += 2;
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert_eq!(state.players[0].combat_accumulator.assigned_attack.normal_elements.physical, 2);
+
+    // Remaining 4 Physical doubles to 8 >= 7 against enemy_1.
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[1].is_defeated);
+}
+
+#[test]
+fn possess_two_casts_in_three_enemy_combat_and_zero_attack_skip() {
+    // Two Possess casts in a 3-enemy combat: A (4), B (3), C (armor 7).
+    let mut state = combat_block_state(
+        &[CARD_CHARM, CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS),  // 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),   // 3 Physical, armor 3
+            make_enemy(ENEMY_2, ENEMY_GUARDSMEN), // armor 7
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].pure_mana.push(make_token(ManaColor::White, false));
+    state.players[0].pure_mana.push(make_token(ManaColor::Black, false));
+    let mut undo = UndoStack::new();
+
+    for target_choice in [0, 1] {
+        let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+        apply_action(&mut state, &mut undo, &possess);
+        apply_action(
+            &mut state,
+            &mut undo,
+            &LegalAction::ResolveChoice {
+                choice_index: target_choice,
+            },
+        );
+    }
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 7);
+    assert_eq!(possess_restriction_count(&state), 2);
+
+    // [A, B] (armor 6) with 3 unrestricted Physical added: excluding only A leaves 6 >= 6,
+    // excluding only B leaves 7 >= 6, while excluding both leaves 3 < 6.
+    let mut ab = state.clone();
+    let mut ab_undo = undo.clone();
+    ab.players[0].combat_accumulator.attack.normal += 3;
+    ab.players[0].combat_accumulator.attack.normal_elements.physical += 3;
+    declare_targets(&mut ab, &mut ab_undo, 0, &[0, 1]);
+    assert!(!has_resolve_attack(&ab, 0));
+
+    // [C] uses and consumes both (7 >= 7).
+    let mut c = state.clone();
+    let mut c_undo = undo.clone();
+    declare_targets(&mut c, &mut c_undo, 0, &[2]);
+    assert!(has_resolve_attack(&c, 0));
+    apply_action(&mut c, &mut c_undo, &LegalAction::ResolveAttack);
+    assert_eq!(possess_restriction_count(&c), 0);
+
+    // [A] retains B's 3 Physical (defeats A, armor 3), consumes B's restriction, keeps A's 4.
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert_eq!(state.players[0].combat_accumulator.assigned_attack.normal_elements.physical, 3);
+    assert_eq!(possess_restriction_count(&state), 1);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        ModifierEffect::PossessAttackRestriction { possessed_enemy_id, .. } if possessed_enemy_id == ENEMY_0
+    )));
+
+    // Zero base attack (Hydra): pushes EnemySkipAttack and NO PossessAttackRestriction.
+    let mut hydra_state = combat_block_state(
+        &[CARD_CHARM],
+        vec![make_enemy(ENEMY_0, ENEMY_HYDRA)],
+    );
+    hydra_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut hydra_undo = UndoStack::new();
+    let possess = find_powered_play(&hydra_state, CARD_CHARM).unwrap();
+    apply_action(&mut hydra_state, &mut hydra_undo, &possess);
+    assert!(hydra_state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        ModifierEffect::EnemySkipAttack
+    )));
+    assert_eq!(possess_restriction_count(&hydra_state), 0);
+}
+
+#[test]
+fn possess_undo_and_coop_scoping() {
+    // 1. Undo after casting Possess and after resolving an attack restores state and modifiers.
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS),
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(possess_restriction_count(&state), 1);
+
+    declare_targets(&mut state, &mut undo, 0, &[1]);
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert_eq!(possess_restriction_count(&state), 0);
+    assert_eq!(state.players[0].combat_accumulator.assigned_attack.normal_elements.physical, 4);
+
+    // Undo ResolveAttack -> restores restriction and unspends attack.
+    apply_action(&mut state, &mut undo, &LegalAction::Undo);
+    assert_eq!(possess_restriction_count(&state), 1);
+    assert_eq!(state.players[0].combat_accumulator.assigned_attack.normal_elements.physical, 0);
+
+    // Undo SubsetSelect + ResolveChoice + PlayCardPowered -> restores no restriction.
+    for _ in 0..3 {
+        if !enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::Undo))
+        {
+            break;
+        }
+        apply_action(&mut state, &mut undo, &LegalAction::Undo);
+    }
+    assert_eq!(possess_restriction_count(&state), 0);
+
+    // 2. Co-op assault: Player 1's Possess restriction must not affect Player 0.
+    let mut coop = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    coop.round_phase = RoundPhase::PlayerTurns;
+    coop.time_of_day = TimeOfDay::Night;
+    coop.current_player_index = 1;
+    coop.source.dice.clear();
+    coop.players[1].hand = vec![CardId::from(CARD_CHARM)];
+    coop.players[1].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Black, false),
+    ];
+    let p0_id = coop.players[0].id.to_string();
+    let p1_id = coop.players[1].id.to_string();
+    coop.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        combat_context: CombatContext::CooperativeAssault,
+        enemies: vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS),
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),
+        ],
+        enemy_assignments: Some(
+            [
+                (p0_id, vec![ENEMY_0.to_string(), ENEMY_1.to_string()]),
+                (p1_id, vec![ENEMY_0.to_string(), ENEMY_1.to_string()]),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+        ..CombatState::default()
+    }));
+    let mut coop_undo = UndoStack::new();
+    let possess = enumerate_legal_actions(&coop, 1)
+        .actions
+        .into_iter()
+        .find(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CHARM))
+        .unwrap();
+    let epoch = coop.action_epoch;
+    apply_legal_action(&mut coop, &mut coop_undo, 1, &possess, epoch).unwrap();
+    let epoch = coop.action_epoch;
+    apply_legal_action(&mut coop, &mut coop_undo, 1, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert_eq!(possess_restriction_count(&coop), 1);
+
+    // Player 0 attacks enemy_0 with 4 Physical -> unaffected by Player 1's restriction.
+    coop.current_player_index = 0;
+    coop.players[0].combat_accumulator.attack.normal = 4;
+    coop.players[0].combat_accumulator.attack.normal_elements.physical = 4;
+    let mut p0_vs_0 = coop.clone();
+    let mut p0_undo = coop_undo.clone();
+    declare_targets(&mut p0_vs_0, &mut p0_undo, 0, &[0]);
+    assert!(has_resolve_attack(&p0_vs_0, 0));
+
+    // Player 0 resolving enemy_1 must NOT remove Player 1's restriction.
+    coop.players[0].combat_accumulator.attack.normal = 4;
+    coop.players[0].combat_accumulator.attack.normal_elements.physical = 4;
+    declare_targets(&mut coop, &mut coop_undo, 0, &[1]);
+    assert!(has_resolve_attack(&coop, 0));
+    let epoch = coop.action_epoch;
+    apply_legal_action(&mut coop, &mut coop_undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    assert_eq!(possess_restriction_count(&coop), 1);
+}
+
+#[test]
+fn possess_attack_restriction_deserializes_legacy_two_field_json() {
+    let legacy = serde_json::json!({
+        "type": "possess_attack_restriction",
+        "possessed_enemy_id": ENEMY_0,
+        "attack_amount": 4
+    });
+    let parsed: ModifierEffect = serde_json::from_value(legacy).expect("legacy JSON should parse");
+    assert_eq!(
+        parsed,
+        ModifierEffect::PossessAttackRestriction {
+            possessed_enemy_id: ENEMY_0.to_string(),
+            attack_amount: 4,
+            element: Element::Physical,
+            also_siege: false,
+        }
+    );
+}
+
+#[test]
+fn possess_restriction_cleared_on_ranged_siege_to_block_transition() {
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS), // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),  // armor 3
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(possess_restriction_count(&state), 1);
+
+    // Transition RangedSiege -> Block wipes combat_accumulator.attack and must clear
+    // the player's Possess restriction so fresh Attack-phase attack is not taxed.
+    apply_action(&mut state, &mut undo, &LegalAction::EndCombatPhase);
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(possess_restriction_count(&state), 0);
+
+    // Advance Block -> Attack (enemy_0's attack is skipped; enemy_1 deals damage or we skip).
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].combat_accumulator.attack.normal = 3;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(
+        has_resolve_attack(&state, 0),
+        "fresh 3 Physical in Attack phase must not be taxed by a wiped RangedSiege Possess grant"
+    );
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
 }

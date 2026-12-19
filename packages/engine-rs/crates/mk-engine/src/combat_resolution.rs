@@ -708,8 +708,12 @@ pub(crate) fn evaluate_attack(
             }
         }
     };
-    // Subtract assigned amounts per pool before combining ranged and siege.
-    let remaining = unspent_attack(&player.combat_accumulator);
+    // Subtract assigned amounts and Possess exclusions per pool before combining ranged and siege.
+    let mut remaining = unspent_attack(&player.combat_accumulator);
+    let (excluded_normal, excluded_siege) =
+        crate::modifiers::possess_excluded_elements(modifiers, &player.id, target_ids);
+    remaining.normal_elements = subtract_elements(&remaining.normal_elements, &excluded_normal);
+    remaining.siege_elements = subtract_elements(&remaining.siege_elements, &excluded_siege);
     let spent_attack = select_pool(&remaining);
     let mut available = spent_attack;
     if crate::modifiers::modifiers_for(
