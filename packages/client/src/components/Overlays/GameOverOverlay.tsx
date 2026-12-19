@@ -6,6 +6,7 @@ import {
   ACHIEVEMENT_GREATEST_KNOWLEDGE,
   ACHIEVEMENT_GREATEST_LEADER,
   ACHIEVEMENT_GREATEST_LOOT,
+  ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   ALL_ACHIEVEMENT_CATEGORIES,
   HERO_NAMES,
   SCORING_MODULE_CITY_CONQUEST,
@@ -385,7 +386,11 @@ function GameOverScoreboard({
 
             {hasAchievements && (
               <section className="game-over-section" aria-label="Achievements Breakdown">
-                <h2 className="game-over-section__title">Achievements</h2>
+                <h2 className="game-over-section__title">
+                  {finalScore?.config.achievements.mode === ACHIEVEMENT_MODE_COOP_LOWEST_ONLY
+                    ? "Achievements (Balanced Development)"
+                    : "Achievements"}
+                </h2>
                 <table className="game-over-table" data-testid="game-over-achievements-table">
                   <thead>
                     <tr>

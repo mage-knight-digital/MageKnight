@@ -116,6 +116,7 @@ export function LobbyScreen({
         <div className="setup-spine__context">
           <span className="setup-spine__context-value">
             {getScenarioDisplayTitle(lobby.scenarioId)}
+            {lobby.balancedDevelopment ? " · Balanced Development" : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}

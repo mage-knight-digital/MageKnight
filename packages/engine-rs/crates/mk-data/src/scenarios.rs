@@ -58,7 +58,7 @@ pub fn is_cooperative_scenario(config: &ScenarioConfig) -> bool {
         && (config.dummy_tactic_order == DummyTacticOrder::BeforeHumans
             || config.tactic_removal_mode == TacticRemovalMode::VoteOne
             || config.scoring_config.as_ref().is_some_and(|s| {
-                s.achievements.mode == AchievementMode::CoopBestOnly
+                s.achievements.mode.is_coop()
                     || s.base_score_mode == BaseScoreMode::LowestFame
             }))
 }
@@ -1196,6 +1196,15 @@ mod tests {
             Some(coop_scoring(
                 BaseScoreMode::IndividualFame,
                 AchievementMode::CoopBestOnly,
+            )),
+        )));
+        assert!(is_cooperative_scenario(&custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::RemoveOne,
+            Some(coop_scoring(
+                BaseScoreMode::IndividualFame,
+                AchievementMode::CoopLowestOnly,
             )),
         )));
         assert!(is_cooperative_scenario(&custom_scenario_config(

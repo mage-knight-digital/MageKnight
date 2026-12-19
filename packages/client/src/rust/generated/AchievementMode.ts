@@ -3,4 +3,4 @@
 /**
  * How achievements are compared between players.
  */
-export type AchievementMode = "competitive" | "solo" | "coop_best_only";
+export type AchievementMode = "competitive" | "solo" | "coop_best_only" | "coop_lowest_only";

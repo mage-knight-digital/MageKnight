@@ -182,4 +182,7 @@ export interface GameConfig {
 
   /** Optional Day/Night sequence override (defaults to standard alternating Day/Night). */
   readonly dayNightSequence?: DayNightSequenceConfig;
+
+  /** Optional Full Cooperation Balanced Development scoring variant (`coop_lowest_only`). */
+  readonly balancedDevelopment?: boolean;
 }
