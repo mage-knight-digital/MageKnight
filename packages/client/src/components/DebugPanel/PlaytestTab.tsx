@@ -83,26 +83,43 @@ export function PlaytestTab() {
   const [crystalWhite, setCrystalWhite] = useState("0");
 
   const [localFeedback, setLocalFeedback] = useState<DebugFeedbackState | null>(null);
+  const [preferLocalFeedback, setPreferLocalFeedback] = useState(false);
+  const serverError = devFixtureError ?? null;
+  const [prevServerError, setPrevServerError] = useState<string | null>(serverError);
+
+  if (serverError !== prevServerError) {
+    setPrevServerError(serverError);
+    if (serverError !== null) {
+      setPreferLocalFeedback(false);
+    }
+  }
 
   if (!launchDevFixture) {
     return null;
   }
 
-  const feedback: DebugFeedbackState | null = devFixtureError
-    ? { isError: true, message: devFixtureError }
-    : localFeedback;
+  const feedback: DebugFeedbackState | null =
+    preferLocalFeedback || !serverError
+      ? localFeedback
+      : { isError: true, message: serverError };
+
+  const showLocalError = (message: string) => {
+    setPreferLocalFeedback(true);
+    setLocalFeedback({ isError: true, message });
+  };
 
   const dispatchFixture = (label: string, scenario?: string, requireSeed = false) => {
     const seedResult = parseOptionalSeed(seedInput);
     if (!seedResult.ok) {
-      setLocalFeedback({ isError: true, message: seedResult.error });
+      showLocalError(seedResult.error);
       return;
     }
     if (requireSeed && seedResult.value === undefined) {
-      setLocalFeedback({ isError: true, message: "Enter a seed to restart with." });
+      showLocalError("Enter a seed to restart with.");
       return;
     }
 
+    setPreferLocalFeedback(false);
     const ok = launchDevFixture({
       ...(seedResult.value !== undefined ? { seed: seedResult.value } : {}),
       ...(scenario !== undefined ? { scenario } : {}),
@@ -125,17 +142,17 @@ export function PlaytestTab() {
   const handleLaunchCustomExploration = () => {
     const countryside = parseOptionalNonNegInt(countrysideCount, "Countryside count");
     if (!countryside.ok) {
-      setLocalFeedback({ isError: true, message: countryside.error });
+      showLocalError(countryside.error);
       return;
     }
     const core = parseOptionalNonNegInt(coreTileCount, "Core tile count");
     if (!core.ok) {
-      setLocalFeedback({ isError: true, message: core.error });
+      showLocalError(core.error);
       return;
     }
     const movePoints = parseOptionalNonNegInt(startingMovePoints, "Starting move points");
     if (!movePoints.ok) {
-      setLocalFeedback({ isError: true, message: movePoints.error });
+      showLocalError(movePoints.error);
       return;
     }
 
@@ -151,22 +168,22 @@ export function PlaytestTab() {
   const handleLaunchCombatDrill = () => {
     const red = parseOptionalNonNegInt(crystalRed, "Red crystals");
     if (!red.ok) {
-      setLocalFeedback({ isError: true, message: red.error });
+      showLocalError(red.error);
       return;
     }
     const blue = parseOptionalNonNegInt(crystalBlue, "Blue crystals");
     if (!blue.ok) {
-      setLocalFeedback({ isError: true, message: blue.error });
+      showLocalError(blue.error);
       return;
     }
     const green = parseOptionalNonNegInt(crystalGreen, "Green crystals");
     if (!green.ok) {
-      setLocalFeedback({ isError: true, message: green.error });
+      showLocalError(green.error);
       return;
     }
     const white = parseOptionalNonNegInt(crystalWhite, "White crystals");
     if (!white.ok) {
-      setLocalFeedback({ isError: true, message: white.error });
+      showLocalError(white.error);
       return;
     }
 

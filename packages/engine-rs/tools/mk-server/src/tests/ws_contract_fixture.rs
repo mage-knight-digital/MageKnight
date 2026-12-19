@@ -1974,3 +1974,46 @@ async fn dev_launch_fixture_and_raw_scenario_gating() {
 
     enabled_server.abort();
 }
+
+#[tokio::test]
+async fn new_game_preserves_pending_room_close_reasons() {
+    use super::{handle_ws_text_frame, ConnectionCloseReason, SocketSessionSlot};
+    use mk_server::protocol::{ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT};
+    use tokio::sync::oneshot;
+
+    let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+    let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+    let new_game_json = json!({ "type": "new_game", "hero": "arythea", "seed": 42 }).to_string();
+
+    for (reason, expected_code) in [
+        (ConnectionCloseReason::Superseded, ERR_SESSION_SUPERSEDED),
+        (ConnectionCloseReason::SlowClient, ERR_SLOW_CLIENT),
+    ] {
+        let (close_tx, close_rx) = oneshot::channel();
+        close_tx.send(reason).unwrap();
+        let mut slot = SocketSessionSlot::new("caller-close-test".to_string());
+        slot.room_close_rx = Some(close_rx);
+
+        let outcome =
+            handle_ws_text_frame(&new_game_json, &registry, &local_sessions, &mut slot, false)
+                .await;
+        assert_eq!(outcome.close_after_error, Some(reason));
+        assert_eq!(outcome.direct_responses.len(), 1);
+        let resp = serde_json::to_value(&outcome.direct_responses[0]).unwrap();
+        assert_eq!(resp["type"], "error");
+        assert_eq!(resp["errorCode"], expected_code);
+        assert!(slot.local_binding.is_none());
+    }
+
+    // Without a pending close, room-to-local transition succeeds.
+    let (_close_tx, close_rx) = oneshot::channel::<ConnectionCloseReason>();
+    let mut slot = SocketSessionSlot::new("caller-ok-test".to_string());
+    slot.room_close_rx = Some(close_rx);
+    let outcome =
+        handle_ws_text_frame(&new_game_json, &registry, &local_sessions, &mut slot, false).await;
+    assert_eq!(outcome.close_after_error, None);
+    assert_eq!(outcome.direct_responses.len(), 2);
+    let created = serde_json::to_value(&outcome.direct_responses[0]).unwrap();
+    assert_eq!(created["type"], "local_session_created");
+    assert!(slot.local_binding.is_some());
+}

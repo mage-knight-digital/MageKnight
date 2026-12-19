@@ -749,6 +749,17 @@ const MSG_DEV_DEBUG_UNAVAILABLE: &str =
 const MSG_CUSTOM_SCENARIO_UNAVAILABLE: &str =
     "Custom scenarios are unavailable for this server or session.";
 
+fn take_pending_room_close(
+    slot: &mut SocketSessionSlot,
+) -> Option<(Vec<ServerMessage>, Option<ConnectionCloseReason>)> {
+    let reason = slot
+        .room_close_rx
+        .as_mut()
+        .and_then(|rx| rx.try_recv().ok())?;
+    let (_, _, msg) = room_close_spec(reason);
+    Some((vec![msg], Some(reason)))
+}
+
 async fn handle_local_game_launch(
     registry: &SharedRegistry,
     local_sessions: &SharedLocalSessions,
@@ -758,6 +769,9 @@ async fn handle_local_game_launch(
     abandon_session_token: Option<&str>,
     label: &str,
 ) -> (Vec<ServerMessage>, Option<ConnectionCloseReason>) {
+    if let Some(close_outcome) = take_pending_room_close(slot) {
+        return close_outcome;
+    }
     if let Some(rx) = slot.local_superseded_rx.as_mut() {
         if matches!(rx.try_recv(), Ok(())) {
             slot.local_superseded_rx = None;
@@ -781,12 +795,18 @@ async fn handle_local_game_launch(
         _ => None,
     };
 
-    let admission_res = local_sessions.lock().await.can_admit(
-        &slot.caller_key,
-        slot.local_binding.as_ref(),
-        abandon,
-        Instant::now(),
-    );
+    let admission_res = {
+        let mut guard = local_sessions.lock().await;
+        if let Some(close_outcome) = take_pending_room_close(slot) {
+            return close_outcome;
+        }
+        guard.can_admit(
+            &slot.caller_key,
+            slot.local_binding.as_ref(),
+            abandon,
+            Instant::now(),
+        )
+    };
     if let Err(err) = admission_res {
         let mut close_reason = None;
         if matches!(err, LocalSessionError::SessionSuperseded) {
@@ -799,13 +819,19 @@ async fn handle_local_game_launch(
 
     match create_session_from_new_game(params) {
         Ok(s) => {
-            let create_res = local_sessions.lock().await.create_session_for_owner(
-                s,
-                &slot.caller_key,
-                slot.local_binding.as_ref(),
-                abandon,
-                Instant::now(),
-            );
+            let create_res = {
+                let mut guard = local_sessions.lock().await;
+                if let Some(close_outcome) = take_pending_room_close(slot) {
+                    return close_outcome;
+                }
+                guard.create_session_for_owner(
+                    s,
+                    &slot.caller_key,
+                    slot.local_binding.as_ref(),
+                    abandon,
+                    Instant::now(),
+                )
+            };
             match create_res {
                 Ok((binding, session_token, superseded_rx, update)) => {
                     let session_id = binding.session_id.clone();

@@ -463,6 +463,9 @@ export class RustGameConnection {
       this.sessionMode !== SESSION_MODE_LOCAL ||
       !this.localSession ||
       this.localSessionLost ||
+      this.awaitingNewGameStart ||
+      this.replacementPendingReset ||
+      this.awaitingLocalResume ||
       this.ws?.readyState !== WebSocket.OPEN
     ) {
       return false;

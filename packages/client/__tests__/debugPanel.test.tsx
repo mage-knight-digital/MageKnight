@@ -1349,6 +1349,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
 
       // 3. Hotseat local session: launches, inline error rollback (no Session Lost overlay),
       //    and mid-turn / pending-hotseat stale-state reset on fixture switch.
+      let deferFixtureResponse = false;
       const sentFixtures: Array<Extract<ClientMessage, { type: "dev_launch_fixture" }>> = [];
       const p0State = createWireState({
         turnOrder: ["player_0", "player_1"],
@@ -1397,6 +1398,9 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             });
           } else if (msg.type === "dev_launch_fixture") {
             sentFixtures.push(msg);
+            if (deferFixtureResponse) {
+              return;
+            }
             if (msg.scenario?.includes("bogus_1")) {
               ctx.deliver({
                 type: "error",
@@ -1459,6 +1463,40 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         );
         expect(harness.getCtx()?.state).not.toBeNull();
         expect(harness.getCtx()?.epoch).toBe(2);
+
+        // New local validation error overrides stale server error, and repeated server error replaces it again.
+        harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "");
+        harness.dom.clickButton("playtest-restart-seed-btn");
+        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+          "Enter a seed to restart with."
+        );
+        harness.dom.clickButton("playtest-launch-combat-btn");
+        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+          "Unknown enemy 'bogus'."
+        );
+
+        // In-flight fixture launch blocks overlapping actions and fixture dispatches until rejected.
+        deferFixtureResponse = true;
+        harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "diggers_1");
+        harness.dom.clickButton("playtest-launch-combat-btn");
+        expect(harness.getCtx()?.sendAction("EndTurn")).toBe(false);
+        let secondDispatchAllowed = true;
+        act(() => {
+          secondDispatchAllowed = harness.getCtx()?.launchDevFixture?.({ seed: 111 }) ?? true;
+        });
+        expect(secondDispatchAllowed).toBe(false);
+        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+          "Wait for the current action or fixture launch to finish."
+        );
+        deferFixtureResponse = false;
+        harness.sockets[0]!.deliver({
+          type: "error",
+          message: "Rejected in-flight fixture.",
+          errorCode: ERR_INVALID_PAYLOAD,
+        });
+        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+          "Rejected in-flight fixture."
+        );
 
         // In-game ERR_DEBUG_UNAVAILABLE also preserves the live session.
         harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "999");

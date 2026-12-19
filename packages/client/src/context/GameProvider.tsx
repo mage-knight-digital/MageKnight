@@ -316,7 +316,7 @@ export function GameProvider(props: GameProviderProps) {
   );
 
   const handleHotseatContinue = useCallback(() => {
-    if (!isSessionReadyRef.current) return;
+    if (!isSessionReadyRef.current || devFixtureInFlightRef.current) return;
     const nextUpdate = pendingHotseatUpdateRef.current ?? pendingHotseatUpdate;
     if (!nextUpdate) return;
     pendingHotseatUpdateRef.current = null;
@@ -607,6 +607,14 @@ export function GameProvider(props: GameProviderProps) {
       ) {
         return false;
       }
+      if (!isSessionReadyRef.current) {
+        setDevFixtureError("Session is not ready to launch a fixture.");
+        return false;
+      }
+      if (inFlightEpochRef.current !== null || devFixtureInFlightRef.current) {
+        setDevFixtureError("Wait for the current action or fixture launch to finish.");
+        return false;
+      }
       setDevFixtureError(null);
       devFixtureInFlightRef.current = true;
       const sent = rustConnectionRef.current.sendDevFixture(gameConfig, params);
@@ -626,6 +634,9 @@ export function GameProvider(props: GameProviderProps) {
   }, []);
 
   const sendAction = useCallback((action: GameAction, actionEpoch?: number): boolean => {
+    if (devFixtureInFlightRef.current) {
+      return false;
+    }
     const decision = evaluateActionDispatch({
       actionEpoch,
       currentEpoch: epochRef.current,

@@ -1907,6 +1907,9 @@ test("sendDevFixture guards non-local/unestablished sockets, overrides hotseat f
     expect(
       localConn.connection.sendDevFixture(hotseatConfig, { seed: 99, scenario: combatJson })
     ).toBe(true);
+    // Rejects overlapping fixture launch while awaiting replacement snapshot.
+    expect(localConn.connection.sendDevFixture(hotseatConfig, { seed: 100 })).toBe(false);
+    expect(localConn.sent).toHaveLength(1);
     const drillFrame = JSON.parse(localConn.sent[0]!);
     expect(drillFrame).toEqual({
       type: "dev_launch_fixture",
