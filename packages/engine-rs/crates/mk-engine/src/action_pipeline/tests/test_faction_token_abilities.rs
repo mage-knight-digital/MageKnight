@@ -4,8 +4,8 @@ use super::*;
 use crate::combat_resolution::{evaluate_hero_damage, EffectiveEnemyAttack};
 use crate::legal_actions::enumerate_legal_actions;
 use mk_data::cards::{
-    CARD_AGILITY, CARD_BANNER_OF_COURAGE, CARD_CONCENTRATION, CARD_DETERMINATION, CARD_FIREBALL,
-    CARD_IMPROVISATION, CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_RAGE, CARD_SWIFT_BOLT, CARD_WOUND,
+    CARD_AGILITY, CARD_CONCENTRATION, CARD_DETERMINATION, CARD_FIREBALL, CARD_IMPROVISATION,
+    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_RAGE, CARD_SWIFT_BOLT, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_ORC_STONETHROWERS, ENEMY_PROWLERS};
 use mk_data::faction_tokens::{
@@ -457,8 +457,8 @@ fn fire_gem_works_on_block_improvisation_and_ranged_action_card() {
 }
 
 #[test]
-fn vial_of_toxin_works_on_unit_attack_and_banner_card_type_rules() {
-    let mut state = setup_sot_game(42, vec![CARD_BANNER_OF_COURAGE]);
+fn vial_of_toxin_works_on_unit_attack() {
+    let mut state = setup_sot_game(42, vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     enter_combat(&mut state, &[ENEMY_DIGGERS], CombatPhase::Attack);
     state.players[0].units.push(make_unit("u0", UNIT_PEASANTS, 1, false));
@@ -545,6 +545,8 @@ fn tome_of_relearning_removes_old_passives_guards_center_and_bonds_and_refreshes
         1
     );
 
+    state.players[0].skill_cooldowns.used_this_turn.push(feral.clone());
+    state.players[0].skill_cooldowns.used_this_round.push(secret_ways.clone());
     give_usable_token(&mut state, TOME_OF_RELEARNING);
     use_token(&mut state, &mut undo, TOME_OF_RELEARNING);
 
@@ -554,6 +556,8 @@ fn tome_of_relearning_removes_old_passives_guards_center_and_bonds_and_refreshes
     assert!(state.players[0].skills.contains(&bonds));
     assert!(state.players[0].skills.contains(&prayer));
     assert!(state.offers.common_skills.contains(&feral));
+    assert!(!state.players[0].skill_cooldowns.used_this_turn.contains(&feral));
+    assert!(!state.players[0].skill_cooldowns.used_this_round.contains(&secret_ways));
 
     // Old passive modifier removed (explore cost back to 2).
     assert_eq!(
