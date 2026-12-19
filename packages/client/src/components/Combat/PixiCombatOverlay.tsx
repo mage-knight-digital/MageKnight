@@ -82,7 +82,7 @@ function createLandscape(board: Texture, viewport: Viewport): Texture {
 }
 
 export function PixiCombatOverlay() {
-  const { isReady, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
+  const { app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
     label: "battleground",
     zIndex: PIXI_Z_INDEX.COMBAT_BACKGROUND,
     interactive: false,
@@ -160,7 +160,7 @@ export function PixiCombatOverlay() {
       isActive = false;
       clearRoot();
     };
-  }, [isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport]);
+  }, [app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport]);
 
   return null;
 }

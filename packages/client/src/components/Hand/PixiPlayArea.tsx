@@ -90,6 +90,8 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
   }, []);
 
   const {
+    app,
+    overlayLayer,
     isReady,
     rootContainerRef: rowRef,
     animManagerRef: animationManagerRef,
@@ -105,7 +107,7 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
     if (rowRef.current && !rowRef.current.destroyed) {
       rowRef.current.visible = isVisible;
     }
-  }, [isVisible, isReady, rowRef]);
+  }, [isVisible, app, overlayLayer, isReady, rowRef]);
 
   useEffect(() => {
     if (!isReady || !rowRef.current) return;
@@ -193,7 +195,7 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
     return () => {
       isStale = true;
     };
-  }, [cards, viewport, viewMode, isReady, rowRef, animationManagerRef, isDestroyedRef]);
+  }, [cards, viewport, viewMode, app, overlayLayer, isReady, rowRef, animationManagerRef, isDestroyedRef]);
 
   if (cards.length === 0) return null;
 

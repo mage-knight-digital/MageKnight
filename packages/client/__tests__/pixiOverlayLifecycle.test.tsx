@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, mock, spyOn } from "bun:test";
 import { getYoga, LayoutSystem } from "@pixi/layout";
 import { Assets, Container, Sprite, Texture } from "pixi.js";
-import { act, useEffect } from "react";
+import { act, useEffect, useLayoutEffect } from "react";
 import {
   CARD_MARCH,
   ENEMY_DIGGERS,
@@ -143,6 +143,52 @@ describe("usePixiOverlay lifecycle", () => {
       expect(resizeCalls).toEqual(["second:probe-overlay"]);
     } finally {
       disposeAllTextures();
+      app.destroy(true);
+      await harness.cleanup();
+    }
+  });
+
+  it("populates rootContainerRef and animManagerRef before consumer useLayoutEffect runs", async () => {
+    const harness = createPixiDomHarness({ width: 1280, height: 800 });
+    const { app, overlayLayer } = createMockPixiApp(1280, 800);
+    const observations: Array<{ isReady: boolean; hasRoot: boolean; hasAnim: boolean }> = [];
+
+    function LayoutProbe() {
+      const { isReady, rootContainerRef, animManagerRef } = usePixiOverlay({
+        label: "layout-probe",
+        zIndex: PIXI_Z_INDEX.PLAY_AREA,
+      });
+
+      useLayoutEffect(() => {
+        observations.push({
+          isReady,
+          hasRoot: rootContainerRef.current !== null,
+          hasAnim: animManagerRef.current !== null,
+        });
+      }, [isReady, rootContainerRef, animManagerRef]);
+
+      return null;
+    }
+
+    try {
+      await act(async () => {
+        harness.root.render(
+          <PixiAppProvider>
+            <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+              <LayoutProbe />
+            </PixiTestBinder>
+          </PixiAppProvider>
+        );
+      });
+
+      for (const obs of observations) {
+        if (obs.isReady) {
+          expect(obs.hasRoot).toBe(true);
+          expect(obs.hasAnim).toBe(true);
+        }
+      }
+      expect(observations.some((obs) => obs.isReady)).toBe(true);
+    } finally {
       app.destroy(true);
       await harness.cleanup();
     }
@@ -365,6 +411,53 @@ describe("overlay timer and stale async texture guards", () => {
       fetchSpy.mockRestore();
       assetsSpy.mockRestore();
       app.destroy(true);
+      await harness.cleanup();
+    }
+  });
+
+  it("repopulates PixiCombatOverlay when app and overlayLayer are replaced directly without null", async () => {
+    const harness = createPixiDomHarness({ width: 1280, height: 800 });
+    const first = createMockPixiApp(1280, 800);
+    const second = createMockPixiApp(1280, 800);
+    const sharedBoard = new Texture({ source: Texture.WHITE.source });
+    const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => sharedBoard);
+    const context = createMockGameContext(createMinimalState({ timeOfDay: TIME_OF_DAY_DAY }), []);
+
+    const renderWith = (target: typeof first) =>
+      act(async () => {
+        harness.root.render(
+          <GameContext.Provider value={context}>
+            <PixiAppProvider>
+              <PixiTestBinder app={target.app} overlayLayer={target.overlayLayer}>
+                <PixiCombatOverlay />
+              </PixiTestBinder>
+            </PixiAppProvider>
+          </GameContext.Provider>
+        );
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+
+    try {
+      await renderWith(first);
+      const firstRoot = first.overlayLayer.children.find(
+        ({ label }) => label === "battleground"
+      ) as Container | undefined;
+      expect(firstRoot?.children.filter((child) => child instanceof Sprite).length).toBeGreaterThanOrEqual(2);
+
+      // Direct replacement without passing through null must destroy the old root and populate the new one.
+      await renderWith(second);
+      expect(firstRoot?.destroyed).toBe(true);
+      const secondRoot = second.overlayLayer.children.find(
+        ({ label }) => label === "battleground"
+      ) as Container | undefined;
+      expect(secondRoot).toBeInstanceOf(Container);
+      expect(secondRoot?.destroyed).toBe(false);
+      expect(secondRoot?.children.filter((child) => child instanceof Sprite).length).toBeGreaterThanOrEqual(2);
+      expect(sharedBoard.source.destroyed).toBe(false);
+    } finally {
+      assetsSpy.mockRestore();
+      first.app.destroy(true);
+      second.app.destroy(true);
       await harness.cleanup();
     }
   });

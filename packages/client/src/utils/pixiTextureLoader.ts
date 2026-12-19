@@ -134,7 +134,6 @@ export async function loadAtlasData(): Promise<AtlasData> {
 
 /**
  * Get a texture for a card using direct atlas.json lookup.
- * Shared by PixiFloatingHand and PixiPlayArea.
  */
 export async function getCardTextureFromAtlas(cardId: string): Promise<Texture | null> {
   const cacheKey = `atlas:${cardId}`;

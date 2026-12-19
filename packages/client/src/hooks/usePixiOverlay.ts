@@ -6,7 +6,7 @@
  * destroys child display objects without disposing shared textures.
  */
 
-import { useCallback, useEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { Container, type Application } from "pixi.js";
 import { AnimationManager } from "../components/GameBoard/pixi/animations";
 import { usePixiApp } from "../contexts/PixiAppContext";
@@ -85,7 +85,7 @@ export function usePixiOverlay({
     []
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!app || !overlayLayer) {
       isDestroyedRef.current = true;
       return;

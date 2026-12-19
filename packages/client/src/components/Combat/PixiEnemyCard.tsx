@@ -214,6 +214,8 @@ function createMoveButton(move: EnemyMove, width: number, isFocused: boolean, on
 export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardProps) {
   const uniqueId = useId();
   const {
+    app,
+    overlayLayer,
     isReady,
     rootContainerRef,
     animManagerRef,
@@ -297,6 +299,8 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
       }
     };
   }, [
+    app,
+    overlayLayer,
     isReady,
     rootContainerRef,
     animManagerRef,

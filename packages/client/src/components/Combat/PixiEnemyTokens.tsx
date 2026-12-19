@@ -39,6 +39,8 @@ interface PixiEnemyTokensProps {
 export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps) {
   const uniqueId = useId();
   const {
+    app,
+    overlayLayer,
     isReady,
     rootContainerRef,
     animManagerRef,
@@ -230,6 +232,8 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
       }
     };
   }, [
+    app,
+    overlayLayer,
     isReady,
     rootContainerRef,
     animManagerRef,

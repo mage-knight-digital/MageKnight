@@ -124,6 +124,7 @@ export function PixiFloatingHand({
   }, []);
 
   const {
+    app,
     overlayLayer,
     isReady: isAppReady,
     rootContainerRef: handContainerRef,
@@ -215,7 +216,7 @@ export function PixiFloatingHand({
       handContainer.position.set(placement.x, placement.y);
       handContainer.scale.set(placement.scale);
     }
-  }, [isAppReady, handContainerRef, animationManagerRef, isActive, viewMode, placement]);
+  }, [app, overlayLayer, isAppReady, handContainerRef, animationManagerRef, isActive, viewMode, placement]);
 
   // Draw the cards.
   useEffect(() => {
@@ -283,7 +284,7 @@ export function PixiFloatingHand({
     return () => {
       isStale = true;
     };
-  }, [hand, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, rebuildCount]);
+  }, [app, overlayLayer, hand, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, rebuildCount]);
 
   // Raise the hovered card and settle the rest.
   useEffect(() => {
