@@ -2,8 +2,8 @@
  * usePixiOverlay - Shared lifecycle hook for screen-space PixiJS overlay containers.
  *
  * Owns root Container creation, overlayLayer z-index registration, AnimationManager
- * ticker attachment, tracked timeouts, resize callbacks, and safe teardown that
- * destroys child display objects without disposing shared textures.
+ * ticker attachment, tracked timeouts, and safe teardown that destroys child display
+ * objects without disposing shared textures.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
@@ -11,12 +11,6 @@ import { Container, type Application } from "pixi.js";
 import { AnimationManager } from "../components/GameBoard/pixi/animations";
 import { usePixiApp } from "../contexts/PixiAppContext";
 import { addToOverlayLayer, type PixiZIndex } from "../utils/pixiLayers";
-
-export interface PixiOverlayResizeContext {
-  readonly app: Application;
-  readonly rootContainer: Container;
-  readonly animManager: AnimationManager;
-}
 
 export interface UsePixiOverlayOptions {
   readonly label: string;
@@ -26,7 +20,6 @@ export interface UsePixiOverlayOptions {
   readonly interactive?: boolean;
   /** Initial visibility of the root container before consumer layout effects run. */
   readonly initialVisible?: boolean;
-  readonly onResize?: (ctx: PixiOverlayResizeContext) => void;
   readonly onTeardown?: () => void;
 }
 
@@ -47,7 +40,6 @@ export function usePixiOverlay({
   sortableChildren,
   interactive = true,
   initialVisible,
-  onResize,
   onTeardown,
 }: UsePixiOverlayOptions): PixiOverlayHandle {
   const { app, overlayLayer } = usePixiApp();
@@ -56,12 +48,9 @@ export function usePixiOverlay({
   const animManagerRef = useRef<AnimationManager | null>(null);
   const isDestroyedRef = useRef(true);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
-  const onResizeRef = useRef(onResize);
   const onTeardownRef = useRef(onTeardown);
-  const hasOnResize = onResize !== undefined;
 
   useEffect(() => {
-    onResizeRef.current = onResize;
     onTeardownRef.current = onTeardown;
   });
 
@@ -118,21 +107,8 @@ export function usePixiOverlay({
     rootContainerRef.current = rootContainer;
     animManagerRef.current = animManager;
 
-    const handleResize = () => {
-      if (isDestroyedRef.current || rootContainer.destroyed || !rootContainer.parent) return;
-      onResizeRef.current?.({ app, rootContainer, animManager });
-    };
-
-    const shouldListenResize = hasOnResize && typeof window !== "undefined";
-    if (shouldListenResize) {
-      window.addEventListener("resize", handleResize);
-    }
-
     return () => {
       isDestroyedRef.current = true;
-      if (shouldListenResize) {
-        window.removeEventListener("resize", handleResize);
-      }
       onTeardownRef.current?.();
       clearScheduledTimeouts();
       animManager.cancelAll();
@@ -152,7 +128,6 @@ export function usePixiOverlay({
     sortableChildren,
     interactive,
     initialVisible,
-    hasOnResize,
     clearScheduledTimeouts,
   ]);
 

@@ -158,7 +158,7 @@ jobs:
               - 'packages/python-sdk/**'
               - 'packages/shared/**'
               - 'packages/client/src/rust/**'
-              - 'packages/client/src/context/ReplayProvider.tsx'
+              - 'packages/client/src/contexts/ReplayProvider.tsx'
               - 'packages/client/package.json'
               - 'packages/client/tsconfig.json'
               - 'tsconfig.json'

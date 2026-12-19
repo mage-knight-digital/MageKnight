@@ -19,7 +19,7 @@ import { PixiEnemyCard } from "../src/components/Combat/PixiEnemyCard";
 import { PixiEnemyTokens } from "../src/components/Combat/PixiEnemyTokens";
 import { AnimationManager } from "../src/components/GameBoard/pixi/animations";
 import { PixiFloatingHand } from "../src/components/Hand/PixiFloatingHand";
-import { usePixiOverlay, type PixiOverlayResizeContext } from "../src/hooks/usePixiOverlay";
+import { usePixiOverlay } from "../src/hooks/usePixiOverlay";
 import type { ClientCombatEnemy } from "../src/rust/types";
 import { PIXI_Z_INDEX } from "../src/utils/pixiLayers";
 import { loadAtlas } from "../src/utils/cardAtlas";
@@ -51,19 +51,18 @@ function makeEnemy(instanceId: string): ClientCombatEnemy {
 }
 
 describe("usePixiOverlay lifecycle", () => {
-  it("registers container at zIndex, invokes latest onResize without rebuild, clears timeouts, and preserves shared textures", async () => {
+  it("registers container at zIndex, invokes latest onTeardown without rebuild, clears timeouts, and preserves shared textures", async () => {
     const harness = createPixiDomHarness({ width: 1280, height: 800 });
     const { app, overlayLayer } = createMockPixiApp(1280, 800);
     const events: string[] = [];
-    const resizeCalls: string[] = [];
     const sharedTexture = getPlaceholderTexture();
     const sharedSource = sharedTexture.source;
 
     function ProbeOverlay({
-      resizeTag,
+      teardownTag,
       scheduleOnMount,
     }: {
-      resizeTag: string;
+      teardownTag: string;
       scheduleOnMount?: () => void;
     }) {
       const { isReady, rootContainerRef, scheduleTimeout } = usePixiOverlay({
@@ -72,11 +71,8 @@ describe("usePixiOverlay lifecycle", () => {
         sortableChildren: true,
         interactive: false,
         initialVisible: false,
-        onResize: (ctx: PixiOverlayResizeContext) => {
-          resizeCalls.push(`${resizeTag}:${ctx.rootContainer.label}`);
-        },
         onTeardown: () => {
-          events.push("teardown");
+          events.push(`teardown:${teardownTag}`);
         },
       });
 
@@ -93,12 +89,12 @@ describe("usePixiOverlay lifecycle", () => {
       return null;
     }
 
-    const renderProbe = (resizeTag: string) =>
+    const renderProbe = (teardownTag: string) =>
       act(async () => {
         harness.root.render(
           <PixiAppProvider>
             <PixiTestBinder app={app} overlayLayer={overlayLayer}>
-              <ProbeOverlay resizeTag={resizeTag} />
+              <ProbeOverlay teardownTag={teardownTag} />
             </PixiTestBinder>
           </PixiAppProvider>
         );
@@ -116,31 +112,24 @@ describe("usePixiOverlay lifecycle", () => {
       expect(firstContainer?.interactiveChildren).toBe(false);
       expect(firstContainer?.visible).toBe(false);
 
-      // Updating onResize callback must NOT tear down or recreate the container.
+      // Updating onTeardown callback must NOT tear down or recreate the container.
       await renderProbe("second");
       const sameContainer = overlayLayer.children.find(
         ({ label }) => label === "probe-overlay"
       ) as Container | undefined;
       expect(sameContainer).toBe(firstContainer);
 
-      harness.dom.dispatchEvent(new harness.dom.Event("resize"));
-      expect(resizeCalls).toEqual(["second:probe-overlay"]);
-
-      // Unmounting immediately must run onTeardown, cancel the pending timeout,
+      // Unmounting immediately must run the latest onTeardown, cancel the pending timeout,
       // destroy the container/sprite, and leave the shared texture source intact.
       await act(async () => {
         harness.root.render(null);
       });
       await new Promise((resolve) => setTimeout(resolve, 60));
 
-      expect(events).toEqual(["teardown"]);
+      expect(events).toEqual(["teardown:second"]);
       expect(firstContainer?.destroyed).toBe(true);
       expect(sharedTexture.destroyed).toBe(false);
       expect(sharedSource.destroyed).toBe(false);
-
-      // Resize listener must be detached after unmount.
-      harness.dom.dispatchEvent(new harness.dom.Event("resize"));
-      expect(resizeCalls).toEqual(["second:probe-overlay"]);
     } finally {
       disposeAllTextures();
       app.destroy(true);
@@ -394,18 +383,22 @@ describe("overlay timer and stale async texture guards", () => {
       expect(handContainer).toBeInstanceOf(Container);
       expect(assetsSpy).toHaveBeenCalled();
 
+      const addChildSpy = spyOn(handContainer!, "addChild");
+      const childrenBeforeUnmount = handContainer!.children.length;
+
       await act(async () => {
         harness.root.render(null);
       });
-      expect(handContainer?.destroyed).toBe(true);
 
-      // Resolving after unmount must not throw or append sprites to the destroyed container.
+      // Resolving after unmount must not append sprites to the torn-down container.
       await act(async () => {
         deferredTexture.resolve(Texture.WHITE);
         await deferredTexture.promise;
         await new Promise((resolve) => setTimeout(resolve, 10));
       });
-      expect(handContainer?.destroyed).toBe(true);
+      expect(addChildSpy).not.toHaveBeenCalled();
+      expect(childrenBeforeUnmount).toBe(0);
+      addChildSpy.mockRestore();
     } finally {
       disposeAllTextures();
       fetchSpy.mockRestore();

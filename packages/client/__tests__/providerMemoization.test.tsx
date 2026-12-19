@@ -1,5 +1,4 @@
 import { describe, expect, it, mock } from "bun:test";
-import { Container } from "pixi.js";
 import { act, memo, useEffect, useState } from "react";
 import { CardInteractionProvider, useCardInteraction } from "../src/components/CardInteraction";
 import {
@@ -16,7 +15,7 @@ import { PixiAppProvider, usePixiApp } from "../src/contexts/PixiAppContext";
 import { createMockPixiApp, createPixiDomHarness, PixiTestBinder } from "./helpers/pixiDomHarness";
 
 describe("context provider memoization and timer cleanup", () => {
-  it("does not re-render React.memo consumers on unrelated parent re-renders or overlay registration", async () => {
+  it("does not re-render React.memo consumers on unrelated parent re-renders or unchanged setter calls", async () => {
     const harness = createPixiDomHarness();
     const { app, overlayLayer } = createMockPixiApp();
 
@@ -111,15 +110,13 @@ describe("context provider memoization and timer cleanup", () => {
       expect(cinematicRenders).toBe(baseline.cinematic);
       expect(animDispatcherRenders).toBe(baseline.animDispatcher);
 
-      // Registering/unregistering overlays must not change PixiAppContext value identity.
-      const tempOverlay = new Container();
+      // Calling PixiAppContext setters with unchanged references must not re-render consumers.
       expect(pixiHandle).not.toBeNull();
       await act(async () => {
-        pixiHandle!.registerOverlay("temp", tempOverlay);
-        pixiHandle!.unregisterOverlay("temp");
+        pixiHandle!.setApp(app);
+        pixiHandle!.setOverlayLayer(overlayLayer);
       });
       expect(pixiRenders).toBe(baseline.pixi);
-      expect(tempOverlay.destroyed).toBe(true);
     } finally {
       app.destroy(true);
       await harness.cleanup();
