@@ -1,499 +1,259 @@
 # Design: Adding New Card Effects
 
-**Status:** Reference Documentation
-**Date:** January 2026
-**Purpose:** Comprehensive guide for adding new card effect types to the engine
+**Status:** Reference Documentation (Rust engine)
+**Updated:** December 2026
+**Purpose:** Checklist and architecture guide for adding new card effect variants to `packages/engine-rs/`
 
 ## Overview
 
-This document describes the complete flow for adding a new card effect type to the Mage Knight engine. It covers all the integration points that must be updated to ensure the effect works correctly in all contexts: card playability, effect resolution, undo support, UI display, and testing.
+All Mage Knight game logic lives in the Rust workspace under `packages/engine-rs/`. The legacy TypeScript engine (`packages/core`, `packages/server`) was deleted in commit `8523a94d`.
 
-**Why this matters:** Missing any integration point can cause subtle bugs where cards appear unplayable, effects don't resolve, or undo breaks. This document serves as a checklist to prevent such issues.
+This guide covers every integration point required when adding a new `CardEffect` variant: type definitions, legal-action playability, resolvability checks, queue-based resolution and continuations, snapshot undo and dynamic checkpoints, choice descriptions and broadcast privacy, RL feature encoding, card data, and tests.
 
 ## System Architecture Overview
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           CLIENT FLOW                                        │
-│                                                                              │
-│  Client sends PlayerAction (PLAY_CARD) → Server validates → Command created │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                         VALID ACTIONS LAYER                                  │
-│                                                                              │
-│  getValidActions() → getPlayableCardsForNormalTurn() / getPlayableCards... │
-│                                    │                                         │
-│                      ┌─────────────┴─────────────┐                          │
-│                      │                           │                           │
-│              effectHas*() checks          isEffectResolvable()              │
-│         "Does effect type match?"     "Can effect actually execute?"        │
-│                      │                           │                           │
-│                      └─────────────┬─────────────┘                          │
-│                                    │                                         │
-│                     Both must return true for card to be playable           │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           COMMAND LAYER                                      │
-│                                                                              │
-│  playCardCommand.execute() → resolveEffect() → state changes + events       │
-│                                    │                                         │
-│                              (may require choices)                           │
-│                                    │                                         │
-│  playCardCommand.undo()   → reverseEffect() → restore previous state        │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                             UI LAYER                                         │
-│                                                                              │
-│  describeEffect() → Human-readable description for events/choices           │
-└─────────────────────────────────────────────────────────────────────────────┘
+```text
+External / UI action (mk-server, CLI, RL)
+  → apply_checked_action() / apply_legal_action()   [mk-engine/src/action_pipeline/mod.rs]
+  → UndoPolicy::classify()                          [mk-engine/src/action_pipeline/undo_policy.rs]
+      Save → UndoStack::save() (speculative; rolled back on Err)
+      Checkpoint → UndoStack::set_checkpoint() (deferred until Ok)
+  → play_card_with_undo()                           [mk-engine/src/card_play.rs]
+  → EffectQueue::drain_with_undo()                  [mk-engine/src/effect_queue/mod.rs]
+      → resolve::resolve_one()                      [mk-engine/src/effect_queue/resolve.rs]
+          • Applied / AppliedWithManaSpent / Skipped → continue draining
+          • Decomposed(sub_effects)                  → push to front of VecDeque
+          • NeedsChoice / NeedsChoiceWith            → save continuation in ActivePending::Choice
+          • NeedsSelectCombatEnemy                   → save continuation in ActivePending::SelectCombatEnemy
+          • PendingSet                               → park continuation in PendingQueue::continuation
+  → resolve_pending_choice_with_undo()              [mk-engine/src/effect_queue/choice_resolution.rs]
+      (pushes chosen option + saved continuation into a fresh EffectQueue and drains)
+  → enumerate_legal_actions_with_undo()             [mk-engine/src/legal_actions/mod.rs]
+      → enumerate_normal_cards() / enumerate_combat_cards()  [mk-engine/src/legal_actions/cards.rs]
+          • Gate 1: classify_effect() (EffectLeafClass)
+          • Gate 2: is_resolvable_excluding_hand_index()     [mk-engine/src/effect_queue/conditions.rs]
+  → Choice labels & public event narration
+      • describe_choice_option() / describe_choice_resolution_semantics()  [mk-engine/src/choice_description.rs]
+      • public_effect_description()                                        [mk-engine/src/public_choice_event.rs]
 ```
 
-## The Two-Gate System: effectHas*() and isEffectResolvable()
+## The Two-Gate Playability System
 
-Understanding this is **critical**. A card effect must pass two independent checks to be playable:
+For a card to be enumerated as playable in `packages/engine-rs/crates/mk-engine/src/legal_actions/cards.rs`, its effect must pass two checks:
 
-### Gate 1: `effectHas*()` Functions
+### Gate 1: Exhaustive Classification (`classify_effect()`)
 
-**Location:** `packages/core/src/engine/validActions/cards.ts`
+**Location:** `packages/engine-rs/crates/mk-engine/src/legal_actions/cards.rs`
 
-**Purpose:** Determine if an effect TYPE is relevant for the current context (normal turn, combat phase, etc.)
+`classify_effect()` decomposes every `CardEffect` into either structural children (`Compound`, `Choice`, `Conditional`, `Scaling`, `DiscardCost`, `DiscardForBonus`, `DiscardForAttack`) or an `EffectLeafClass` variant. It intentionally has **no wildcard arm**, so adding a new `CardEffect` variant will not compile until you classify it.
 
-**How it works:**
-```typescript
-// For normal turns, these check if the effect is "useful"
-const poweredHasUsefulEffect =
-  effectHasMove(card.poweredEffect) ||
-  effectHasInfluence(card.poweredEffect) ||
-  effectHasHeal(card.poweredEffect) ||
-  effectHasDraw(card.poweredEffect) ||
-  effectHasManaGain(card.poweredEffect) ||
-  effectHasModifier(card.poweredEffect) ||
-  effectHasManaDrawPowered(card.poweredEffect);
-```
+Key leaf classes in `EffectLeafClass`:
+- `Move`, `Influence`, `InfluenceWithUtility`, `Healing`, `Disease`
+- `Attack(CombatType)`, `RangedOrMeleeSpellAttack`, `Block`, `SkipEnemyAttack`
+- `SelectCombatEnemy { defeat_only }`, `StripFortificationOrResistance`
+- `ResourceFlow` (always-useful card/resource flow such as `GainMana`, `DrawCards`, `CardBoost`)
+- `NeutralCombatUseful` (neutral outside combat, useful in all combat phases — e.g., `GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`)
+- `Neutral` (neutral outside combat, not useful on its own in combat — e.g., `GainFame`, `ChangeReputation`, `TakeWound`, `Noop`, `Cure`)
+- `SpecialAlwaysPlayable` (never pure-move or pure-influence; conservatively kept playable across all combat phases)
 
-Each `effectHas*()` function recursively checks the effect and any nested effects (choice, compound, conditional, scaling).
+`NormalPlayabilityContext` and `CombatPlayabilityContext` use these classifications via `is_influence_only()`, `is_move_only()`, `is_effect_combat_only()`, `contains_healing_effect()`, and `EffectLeafClass::is_useful_in_combat_phase()` to prune dominated options (for example, pure Move while resting/interacting, pure Influence outside site interaction, Healing during combat, or Attack during Block).
 
-**CRITICAL:** If you add a new effect type, you must either:
-1. Add a new `effectHas*()` function and include it in the playability check, OR
-2. Ensure an existing `effectHas*()` function covers your new effect type
+### Gate 2: State-Dependent Resolvability (`is_resolvable_excluding_hand_index()`)
 
-### Gate 2: `isEffectResolvable()`
+**Location:** `packages/engine-rs/crates/mk-engine/src/effect_queue/conditions.rs`
 
-**Location:** `packages/core/src/engine/effects/resolveEffect.ts`
+Checks whether the effect can actually do something in the current `GameState`:
+- `CardEffect::DrawCards` requires `!player.deck.is_empty()`
+- `CardEffect::GainHealing` requires `state.combat.is_none()` and a wound in hand or wounded unit
+- `CardEffect::ManaDrawPowered` requires `!mana_draw_takeable_dice(state).is_empty()`
+- `CardEffect::ConvertManaToCrystal` delegates to `super::multi_step::can_crystallize()`
+- `CardEffect::PureMagic` and `CardEffect::ManaBolt` check that at least one payable basic color exists
 
-**Purpose:** Determine if the effect can actually DO something given the current game state
+When enumerating legal actions before a card leaves `player.hand`, `enumerate_hand_cards()` calls `is_effect_playable_with_ctx()` which passes `Some(source_hand_index)` into `is_resolvable_excluding_hand_index()` so a card cannot satisfy its own discard or target requirement. (`CardEffect::CardBoost` is special-cased in `is_effect_playable_with_ctx()` via `has_playable_card_boost_target()`.)
 
-**Examples:**
-- `EFFECT_DRAW_CARDS`: Only resolvable if `player.deck.length > 0`
-- `EFFECT_GAIN_HEALING`: Only resolvable if player has wounds in hand or wounded units
-- `EFFECT_MANA_DRAW_POWERED`: Only resolvable if there are available dice in source
+When filtering options inside `resolve_choice()` (`mk-engine/src/effect_queue/resolve.rs`), the card has already left hand, so it calls `is_resolvable()` (which passes `excluded_hand_index = None`) along with `is_useful_in_current_combat_phase()`.
 
-**CRITICAL:** If your effect has state-dependent conditions, you must add a case in `isEffectResolvable()`.
+## Step-by-Step Guide
 
-### Common Bug: Passing Gate 2 but Failing Gate 1
+### Step 1: Define the Effect Variant
 
-This was the bug with Mana Draw powered effect (fixed January 2026):
+**File:** `packages/engine-rs/crates/mk-types/src/effect.rs`
 
-```typescript
-// isEffectResolvable() had the correct check (Gate 2 passed):
-case EFFECT_MANA_DRAW_POWERED: {
-  const availableDice = state.source.dice.filter(d => d.takenByPlayerId === null);
-  return availableDice.length > 0;
-}
+Add a variant to `CardEffect` (and a matching discriminant to `EffectType` if needed). `CardEffect` derives `Serialize`/`Deserialize` with `#[serde(tag = "type", rename_all = "snake_case")]`.
 
-// But effectHas*() checks didn't include it (Gate 1 failed):
-const poweredHasUsefulEffect =
-  effectHasMove(...) ||
-  effectHasInfluence(...) ||
-  // ... NO effectHasManaDrawPowered()!  <-- BUG: Missing check
-```
-
-Result: The effect was "resolvable" but never considered "useful", so the card never appeared as playable.
-
-**Fix:** Added `effectHasManaDrawPowered()` function and included it in the playability check (see `cards.ts:536-557`). This document exists to prevent similar bugs in the future.
-
-## Step-by-Step Checklist for Adding a New Effect
-
-### Step 1: Define the Effect Type Constant
-
-**File:** `packages/core/src/types/effectTypes.ts`
-
-```typescript
-// Add the constant with proper typing
-export const EFFECT_MY_NEW_EFFECT = "my_new_effect" as const;
-```
-
-### Step 2: Define the Effect Interface
-
-**File:** `packages/core/src/types/cards.ts`
-
-```typescript
-export interface MyNewEffect {
-  readonly type: typeof EFFECT_MY_NEW_EFFECT;
-  // Add any parameters the effect needs
-  readonly amount: number;
-  readonly targetType: "unit" | "player";
+```rust
+pub enum CardEffect {
+    // ...
+    MyNewEffect {
+        amount: u32,
+    },
 }
 ```
 
-Then add it to the `CardEffect` union:
+### Step 2: Add Pending / Choice State (if multi-step)
 
-```typescript
-export type CardEffect =
-  | GainMoveEffect
-  | GainInfluenceEffect
-  // ... existing effects ...
-  | MyNewEffect;  // <-- Add here
-```
+**File:** `packages/engine-rs/crates/mk-types/src/pending.rs`
 
-### Step 3: Add effectHas*() Function (if needed)
+If the effect needs player choices beyond picking a `CardEffect` directly (`ChoiceResolution::Standard`), add a variant to `ChoiceResolution` — or to `ActivePending` for a custom multi-step UI/action flow.
 
-**File:** `packages/core/src/engine/validActions/cards.ts`
+### Step 3: Classify for Playability (Gate 1)
 
-If your effect represents a new category of action (not covered by existing checks), add a helper:
+**File:** `packages/engine-rs/crates/mk-engine/src/legal_actions/cards.rs`
 
-```typescript
-/**
- * Check if an effect is/contains your new effect type.
- */
-function effectHasMyNewEffect(effect: CardEffect): boolean {
-  switch (effect.type) {
-    case EFFECT_MY_NEW_EFFECT:
-      return true;
+Add an arm in `classify_effect()`. Choose the narrowest accurate `EffectLeafClass`, or return a structural `ClassifiedEffect` variant if your effect wraps nested `CardEffect`s so recursive checks (`is_influence_only`, `is_move_only`, `is_effect_combat_only`, `contains_healing_effect`, `has_combat_useful_leaf`) see the inner effects.
 
-    case EFFECT_CHOICE:
-      return effect.options.some(opt => effectHasMyNewEffect(opt));
+### Step 4: Add Resolvability Check (Gate 2)
 
-    case EFFECT_COMPOUND:
-      return effect.effects.some(eff => effectHasMyNewEffect(eff));
+**File:** `packages/engine-rs/crates/mk-engine/src/effect_queue/conditions.rs`
 
-    case EFFECT_CONDITIONAL:
-      return effectHasMyNewEffect(effect.thenEffect) ||
-        (effect.elseEffect ? effectHasMyNewEffect(effect.elseEffect) : false);
+Add an arm to `is_resolvable_excluding_hand_index()`:
+- If the effect inspects `player.hand` (e.g., discard costs or targets), exclude `excluded_hand_index`.
+- If the effect wraps child effects, recurse with `is_resolvable_excluding_hand_index(..., excluded_hand_index)`.
+- If the effect is always resolvable, add it to the `true` arm.
 
-    case EFFECT_SCALING:
-      return effectHasMyNewEffect(effect.baseEffect);
+### Step 5: Implement Resolution
 
-    default:
-      return false;
-  }
-}
-```
+**Files:**
+- Dispatch: `packages/engine-rs/crates/mk-engine/src/effect_queue/resolve.rs` (`resolve_one()`)
+- Handlers: the appropriate submodule under `packages/engine-rs/crates/mk-engine/src/effect_queue/` (e.g., `atomic.rs`, `multi_step.rs`, `advanced_actions.rs`, `spells.rs`, `artifacts.rs`, `decompose.rs`, `discard_for_bonus.rs`, etc.)
 
-Then add it to the appropriate playability check:
+Add an arm in `resolve_one()` returning a `ResolveResult`:
+- `ResolveResult::Applied` — state updated directly; keep draining.
+- `ResolveResult::AppliedWithManaSpent(color)` — like `Applied`, plus triggers (or defers) Mana Enhancement for `color`.
+- `ResolveResult::Decomposed(sub_effects)` — pushed onto the front of the `VecDeque` in order so they resolve before the rest of the queue.
+- `ResolveResult::NeedsChoice(options)` — pauses with `ChoiceResolution::Standard` and saves remaining queue entries as the choice continuation.
+- `ResolveResult::NeedsChoiceWith(options, resolution)` — pauses with a specific `ChoiceResolution` and saves the continuation.
+- `ResolveResult::Skipped` — no-op / unresolvable; keep draining.
+- `ResolveResult::PendingSet` — handler installed a custom `ActivePending` on `state.players[player_idx].pending.active`; `EffectQueue::drain_with_undo_internal()` calls `continuation::park_continuation()` to retain the remaining queue in `PendingQueue::continuation` until final resolution.
+- `ResolveResult::NeedsSelectCombatEnemy { eligible_enemy_ids, template }` — installs `ActivePending::SelectCombatEnemy` with the remaining queue stored directly in its `continuation` field.
 
-```typescript
-// In getCardPlayabilityForNormalTurn():
-const poweredHasUsefulEffect =
-  effectHasMove(card.poweredEffect) ||
-  // ... existing checks ...
-  effectHasMyNewEffect(card.poweredEffect);  // <-- Add here
+If your handler touches shared card/hand/choice logic, reuse helpers in `effect_queue/utils.rs` (`resolve_choice_options`, `resolve_eligible_noop_choice`, `gain_crystal_color`, `replenish_aa_offer`, `replenish_spell_offer`) and `effect_queue/card_queries.rs` (`eligible_hand_card_indices`, `eligible_action_hand_indices`, `hand_card_effect_choices`, `is_action_card`).
 
-// In getCardPlayabilityForPhase() if relevant for combat
-```
+### Step 6: Handle Choice Resolution and Continuations (if multi-step)
 
-### Step 4: Add isEffectResolvable() Case
+**Files:**
+- `packages/engine-rs/crates/mk-engine/src/effect_queue/choice_resolution.rs` (`resolve_pending_choice_with_undo()`)
+- `packages/engine-rs/crates/mk-engine/src/effect_queue/continuation.rs` (`park_continuation()`, `PendingChoiceAttribution`, `ContinuationOutcome`)
 
-**File:** `packages/core/src/engine/effects/resolveEffect.ts`
+If you added a `ChoiceResolution` variant in Step 2, handle it in `resolve_pending_choice_with_undo()`. Note that `ActivePending::Choice` and `ActivePending::SelectCombatEnemy` own their continuations directly; custom `ActivePending` variants rely on `PendingQueue::continuation` (parked by `continuation::park_continuation()`) until they finish.
 
-```typescript
-case EFFECT_MY_NEW_EFFECT: {
-  // Return true if the effect can actually do something
-  // Example: check if targets exist, resources available, etc.
-  const targets = findValidTargets(state, playerId, effect);
-  return targets.length > 0;
-}
-```
+### Step 7: Handle Snapshot Undo and Dynamic Checkpoints
 
-**Note:** If your effect is always resolvable (like `EFFECT_GAIN_MOVE`), you can add it to the "always resolvable" case list or let it fall through to the default `return true`.
+Unlike the deleted TS engine, there is **no `reverseEffect()` function** and no per-effect undo implementation. Undo is snapshot-based via `UndoStack` in `packages/engine-rs/crates/mk-engine/src/undo.rs`:
 
-### Step 5: Implement resolveEffect() Case
+- `UndoPolicy::classify()` in `packages/engine-rs/crates/mk-engine/src/action_pipeline/undo_policy.rs` classifies every `LegalAction` exhaustively. `PlayCardBasic`, `PlayCardPowered`, `PlayCardSideways`, and `ResolveChoice` use `UndoPolicy::Save`, which takes a speculative `GameState::clone()` snapshot before execution.
+- Reversible effects automatically support undo — no extra code is needed.
+- **Irreversible effects** (revealing hidden information such as drawing from a deck, consuming RNG, or mutating another player's state) **must** call `stack.set_checkpoint()` dynamically via the `undo: &mut Option<&mut UndoStack>` parameter passed into `resolve_one()`. See `apply_draw_cards()` in `packages/engine-rs/crates/mk-engine/src/effect_queue/atomic.rs` for the standard pattern.
 
-**File:** `packages/core/src/engine/effects/resolveEffect.ts`
+### Step 8: Descriptions, Client Projection, and Broadcast Privacy
 
-```typescript
-case EFFECT_MY_NEW_EFFECT: {
-  // Implement the actual effect logic
-  // Return EffectResolutionResult with:
-  // - state: the updated GameState
-  // - description: human-readable result
-  // - requiresChoice?: true if player needs to make a selection
-  // - dynamicChoiceOptions?: array of effect options for choice
+Update the presentation/projection layers as needed:
+- **Owner-facing choice labels:** `packages/engine-rs/crates/mk-engine/src/choice_description.rs` (`describe_choice_option()`, `describe_choice_resolution_semantics()`)
+- **Public broadcast events:** `packages/engine-rs/crates/mk-engine/src/public_choice_event.rs` (`public_effect_description()`, `public_card_source()`, `public_skill_source()`). Do not fall back to owner-facing labels or debug formatting — new choice resolutions must be explicitly classified so hidden hand/deck info is never leaked.
+- **Client state projection:** `packages/engine-rs/crates/mk-engine/src/client_state.rs` (if new `ChoiceResolution` or `ActivePending` fields must be serialized to clients)
+- **Pending legal actions:** `packages/engine-rs/crates/mk-engine/src/legal_actions/pending.rs` (if a new `ChoiceResolution` or `ActivePending` changes legal-action enumeration)
 
-  const newState = applyMyNewEffect(state, playerIndex, player, effect);
-  return {
-    state: newState,
-    description: `Applied ${effect.type} effect`,
-  };
-}
-```
+### Step 9: Check RL Feature Encoding (`mk-features`)
 
-### Step 6: Add reverseEffect() Case (for undo support)
+If your change affects action heuristics, choice modes, or source attribution for RL agents, inspect:
+- `packages/engine-rs/crates/mk-features/src/action_encoder.rs`
+- `packages/engine-rs/crates/mk-features/src/mode_derivation.rs`
+- `packages/engine-rs/crates/mk-features/src/source_derivation.rs`
 
-**File:** `packages/core/src/engine/effects/resolveEffect.ts`
+### Step 10: Use the Effect in Card Definitions
 
-```typescript
-case EFFECT_MY_NEW_EFFECT:
-  // If reversible, implement the undo logic
-  return {
-    ...player,
-    someProperty: player.someProperty - effect.amount,
-  };
+**File:** `packages/engine-rs/crates/mk-data/src/cards.rs`
 
-  // If NOT reversible (reveals hidden info, random, etc.):
-  // Return player unchanged and mark command as non-reversible
-```
+Always reference exported `CARD_*` constants (defined via `define_card_group!`) rather than raw strings.
 
-**CRITICAL:** This applies to ALL effect types that can be resolved, including:
-- **Entry effects** (the ones used in card definitions)
-- **Intermediate effects** (internal effects used in multi-step choice chains)
-- **Final effects** (the effect that actually applies the result)
+### Step 11: Write Tests
 
-For example, `EFFECT_CRYSTALLIZE_COLOR` is an internal effect that consumes a mana token and grants a crystal. Even though it's never used directly in card definitions, it MUST have a `reverseEffect()` case because it's the effect that actually modifies player state.
+Cover all relevant layers:
+- Unit tests in `packages/engine-rs/crates/mk-engine/src/effect_queue/tests.rs` (resolution, auto-resolution, skip behavior, continuation order)
+- Playability tests in `packages/engine-rs/crates/mk-engine/src/legal_actions/tests/cards.rs` (playable when resolvable, excluded when unresolvable or dominated, `excluded_hand_index` edge cases)
+- Integration tests under `packages/engine-rs/crates/mk-engine/tests/` (for examples, see `mana_draw_powered.rs`, `choice_description_agreement.rs`, and `public_choice_safe_default.rs`)
+- Undo tests confirming reversible effects roll back cleanly and irreversible effects clear the undo stack via `set_checkpoint()`
 
-**What to reverse:**
-- Undo ALL state changes the effect made
-- If the effect consumed resources AND granted something, reverse BOTH:
-  ```typescript
-  case EFFECT_CRYSTALLIZE_COLOR:
-    // Reverse crystallize: remove the crystal AND restore the mana token
-    return {
-      ...player,
-      crystals: {
-        ...player.crystals,
-        [effect.color]: Math.max(0, player.crystals[effect.color] - 1),
-      },
-      pureMana: [...player.pureMana, { color: effect.color, source: "card" as const }],
-    };
-  ```
-
-**When NOT to make an effect reversible:**
-
-Effects should NOT be reversible (return player unchanged, and ensure command sets `isReversible: false`) when they:
-- **Reveal hidden information** (drawing cards shows deck contents, revealing tiles)
-- **Involve randomness** (rolling dice - the outcome can't be "un-rolled")
-- **Affect other players** (can't undo something that changed their state)
-- **Have side effects outside player state** (modifying shared game state like the source)
-
-For non-reversible effects, the command system handles this by creating checkpoints. See `CHECKPOINT_REASON_CARD_DRAWN` for an example.
-
-### Step 7: Add Effect Description
-
-**File:** `packages/core/src/engine/effects/describeEffect.ts`
-
-```typescript
-case EFFECT_MY_NEW_EFFECT:
-  return `Do something with amount ${effect.amount}`;
-```
-
-### Step 8: Use the Effect in Card Definitions
-
-**File:** `packages/core/src/data/basicActions.ts` or `advancedActions.ts`
-
-```typescript
-[CARD_MY_CARD]: {
-  id: CARD_MY_CARD,
-  name: "My Card",
-  cardType: DEED_CARD_TYPE_BASIC_ACTION,
-  poweredBy: [MANA_RED],
-  categories: [CARD_CATEGORY_SPECIAL],
-  basicEffect: { type: EFFECT_MY_NEW_EFFECT, amount: 2 },
-  poweredEffect: { type: EFFECT_MY_NEW_EFFECT, amount: 4 },
-  sidewaysValue: 1,
-},
-```
-
-### Step 9: Write Tests
-
-**File:** `packages/core/src/engine/__tests__/myNewEffect.test.ts`
-
-Test all scenarios:
-1. Effect appears in playable cards when resolvable
-2. Effect does NOT appear when not resolvable
-3. Effect resolves correctly
-4. Effect undo works (if reversible)
-5. Effect choice flow works (if multi-step)
-
-### Step 10: Build and Test
+### Step 12: Verify Build, Lint, and Tests
 
 ```bash
-bun run build && bun run lint && bun run test
+cd packages/engine-rs
+cargo check
+cargo test -p mk-engine
+cargo clippy
 ```
+
+Run `cargo test` across the full workspace if you modified `mk-types`, `mk-data`, or `mk-features`.
 
 ## Complete Integration Point Checklist
 
-Use this checklist when adding ANY new effect type:
-
-```
-[ ] 1. effectTypes.ts - Add constant (EFFECT_MY_NEW_EFFECT)
-[ ] 2. cards.ts - Add interface (MyNewEffectInterface)
-[ ] 3. cards.ts - Add to CardEffect union type
-[ ] 4. validActions/cards.ts - Add effectHas*() function (if new category)
-[ ] 5. validActions/cards.ts - Add to playability checks (basic AND powered)
-[ ] 6. resolveEffect.ts - Add isEffectResolvable() case
-[ ] 7. resolveEffect.ts - Add resolveEffect() case
-[ ] 8. resolveEffect.ts - Add reverseEffect() case (or mark non-reversible)
-[ ] 9. describeEffect.ts - Add description case
-[ ] 10. Card definition file - Use effect in actual card
-[ ] 11. Tests - Write comprehensive tests
-[ ] 12. Build - Run bun run build && bun run lint && bun run test
-```
-
-## Multi-Step Effects (Choice Chains)
-
-Some effects require multiple player choices. Pattern used by `EFFECT_CARD_BOOST`, `EFFECT_MANA_DRAW_POWERED`, and `EFFECT_CONVERT_MANA_TO_CRYSTAL`:
-
-1. **Entry Effect** - The effect type used in card definitions
-2. **Intermediate Effects** - Internal effects representing each choice step
-3. **Final Effect** - The effect that actually applies the result
-
-Example flow for Mana Draw Powered:
-```
-EFFECT_MANA_DRAW_POWERED (card plays this)
-    → requiresChoice: true, dynamicChoiceOptions: [EFFECT_MANA_DRAW_PICK_DIE for each die]
-
-EFFECT_MANA_DRAW_PICK_DIE (player picks a die)
-    → requiresChoice: true, dynamicChoiceOptions: [EFFECT_MANA_DRAW_SET_COLOR for each color]
-
-EFFECT_MANA_DRAW_SET_COLOR (player picks a color)
-    → Actually applies: sets die color, grants mana tokens
+```text
+[ ] 1. mk-types/src/effect.rs                     - Add CardEffect variant (and EffectType if needed)
+[ ] 2. mk-types/src/pending.rs                    - Add ChoiceResolution / ActivePending variant (if multi-step)
+[ ] 3. mk-engine/src/legal_actions/cards.rs       - Classify in classify_effect() (Gate 1)
+[ ] 4. mk-engine/src/effect_queue/conditions.rs   - Handle in is_resolvable_excluding_hand_index() (Gate 2)
+[ ] 5. mk-engine/src/effect_queue/resolve.rs      - Dispatch in resolve_one() (+ handler submodule)
+[ ] 6. mk-engine/src/effect_queue/choice_resolution.rs - Handle new ChoiceResolution (if any)
+[ ] 7. mk-engine/src/undo.rs / dynamic checkpoint - Call stack.set_checkpoint() if hidden info / RNG
+[ ] 8. mk-engine/src/choice_description.rs        - Add owner-facing descriptions (if new choice)
+[ ] 9. mk-engine/src/public_choice_event.rs       - Classify public broadcast narration (no leaks)
+[ ] 10. mk-engine/src/client_state.rs & legal_actions/pending.rs - If new pending/choice shape
+[ ] 11. mk-features/src/{action_encoder,mode_derivation,source_derivation}.rs - If RL-relevant
+[ ] 12. mk-data/src/cards.rs                      - Wire into card definition using CARD_* constant
+[ ] 13. Tests                                     - Effect queue, legal actions, undo, choice/privacy
+[ ] 14. Verify                                    - cargo check && cargo test -p mk-engine && cargo clippy
 ```
 
-Example flow for Crystallize Basic:
-```
-EFFECT_CONVERT_MANA_TO_CRYSTAL (card plays this)
-    → If only 1 color available: auto-resolve to EFFECT_CRYSTALLIZE_COLOR
-    → If multiple colors: requiresChoice: true, dynamicChoiceOptions: [EFFECT_CRYSTALLIZE_COLOR for each color]
+## Multi-Step Effects in the Rust Engine
 
-EFFECT_CRYSTALLIZE_COLOR (player picks a color OR auto-resolved)
-    → Actually applies: removes mana token, grants crystal
-```
+Instead of chaining internal TS effect types and tracking `resolvedEffect` for `reverseEffect()`, Rust uses queue decomposition, `ChoiceResolution`, and `utils::resolve_choice_options()` / `utils::resolve_eligible_noop_choice()`:
 
-All intermediate/final effect types need their own:
-- Interface in cards.ts
-- Case in CardEffect union
-- Case in isEffectResolvable() (usually `return true` for internal effects)
-- Case in resolveEffect()
-- **Case in reverseEffect()** - CRITICAL: the final effect that modifies state MUST be undoable
-- Case in describeEffect()
-
-**Common pitfall:** Forgetting `reverseEffect()` for internal effects. The entry effect often just generates choices and doesn't modify state, but the FINAL effect does modify state and needs undo support.
+- **Crystallize (`CardEffect::ConvertManaToCrystal`):** `apply_convert_mana_to_crystal()` in `packages/engine-rs/crates/mk-engine/src/effect_queue/multi_step.rs` builds aligned `available_colors` and `GainCrystal` options and calls `resolve_choice_options()`. With 0 colors it returns `ResolveResult::Skipped`; with 1 color it auto-consumes the source and grants the crystal immediately; with multiple colors it returns `ResolveResult::NeedsChoiceWith(options, ChoiceResolution::CrystallizeConsume)` and `resolve_pending_choice_with_undo()` finishes the consumption when the player chooses.
+- **Mana Draw Powered (`CardEffect::ManaDrawPowered`):** `apply_mana_draw_powered()` in `packages/engine-rs/crates/mk-engine/src/effect_queue/multi_step.rs` decomposes `dice_count > 1` into repeated `dice_count: 1` queue entries, then calls `resolve_eligible_noop_choice()` over `mana_draw_takeable_dice(state)`. That produces `ChoiceResolution::ManaDrawDieSelect`, which transitions to `ChoiceResolution::ManaDrawTakeDie` for choosing the new color. Because each step runs sequentially from the queue, later dice see earlier dice already taken and skip cleanly if none remain.
 
 ## Common Pitfalls
 
-### 1. Internal Auto-Resolution Without Tracking (The "resolvedEffect" Problem)
-
-**Symptom:** Undo doesn't work correctly after an effect auto-resolves internally. Player keeps resources gained even after undo.
-
-**Root cause:** When `resolveEffect()` internally chains to a different effect (e.g., `EFFECT_CONVERT_MANA_TO_CRYSTAL` auto-resolving to `EFFECT_CRYSTALLIZE_COLOR`), the command layer doesn't know what actually ran. It calls `reverseEffect()` with the original entry effect, which has no undo logic.
-
-**Example bug flow:**
-```
-1. Card has basicEffect: { type: EFFECT_CONVERT_MANA_TO_CRYSTAL }
-2. Command stores appliedEffect = EFFECT_CONVERT_MANA_TO_CRYSTAL
-3. resolveEffect() sees only 1 color, internally chains to EFFECT_CRYSTALLIZE_COLOR
-4. State changes: mana token removed, crystal gained
-5. User clicks undo
-6. Command calls reverseEffect(player, EFFECT_CONVERT_MANA_TO_CRYSTAL)
-7. reverseEffect has no case for this entry effect → falls through to default → NO-OP!
-8. BUG: Crystal stays, card returns to hand = infinite crystal exploit
-```
-
-**Solution:** When auto-resolving internally, return `resolvedEffect` in the result:
-
-```typescript
-if (availableColors.size === 1) {
-  const crystallizeEffect = { type: EFFECT_CRYSTALLIZE_COLOR, color };
-  const result = resolveEffect(state, playerId, crystallizeEffect);
-  // CRITICAL: Tell command what actually resolved
-  return { ...result, resolvedEffect: crystallizeEffect };
-}
-```
-
-The command layer checks for this and updates `appliedEffect`:
-```typescript
-if (effectResult.resolvedEffect) {
-  appliedEffect = effectResult.resolvedEffect;
-}
-```
-
-**Key insight:** This bug class occurs when:
-1. An entry effect (in card definitions) delegates to an internal effect
-2. The delegation happens inside `resolveEffect()` without the command knowing
-3. The entry effect has no `reverseEffect()` case (because it doesn't modify state directly)
-
-**Prevention:**
-- Always return `resolvedEffect` when internally chaining to a different effect
-- OR structure like Mana Draw: always return `requiresChoice: true` with `dynamicChoiceOptions`, letting the command layer handle auto-resolution
-
-### 2. Forgetting effectHas*() Check
-**Symptom:** Card doesn't appear as playable even though isEffectResolvable() returns true
-**Solution:** Add effectHas*() function and include in playability checks
-
-### 3. Not Handling Nested Effects
-**Symptom:** Effect works standalone but not inside choice/compound effects
-**Solution:** Ensure effectHas*() recursively checks EFFECT_CHOICE, EFFECT_COMPOUND, EFFECT_CONDITIONAL, EFFECT_SCALING
-
-### 4. Missing Import
-**Symptom:** TypeScript error about missing type
-**Solution:** Import the constant from effectTypes.ts in all files that use it
-
-### 5. Combat vs Normal Turn Context
-**Symptom:** Effect works during normal turn but not in combat (or vice versa)
-**Solution:** Effects relevant for combat need checks in `getCardPlayabilityForPhase()` as well as `getCardPlayabilityForNormalTurn()`
-
-### 7. Utility Effects Not Playable in Combat
-**Symptom:** Cards with non-combat effects (mana gain, healing, card draw) can't be played during combat phases even though they should always be useful.
-
-**Root cause:** `getCardPlayabilityForPhase()` only checks for combat-specific effects (attack, block, ranged/siege) and ignores "utility" effects.
-
-**Solution:** Use `effectIsUtility()` in combat phase playability checks:
-
-```typescript
-// In getCardPlayabilityForPhase():
-case COMBAT_PHASE_ATTACK:
-  return {
-    canPlayBasic: effectHasAttack(card.basicEffect) || effectIsUtility(card.basicEffect),
-    canPlayPowered: effectHasAttack(card.poweredEffect) || effectIsUtility(card.poweredEffect),
-    // ...
-  };
-```
-
-**What counts as a utility effect:** Effects that are always useful regardless of combat phase:
-- `effectHasManaGain()` - Gaining mana tokens
-- `effectHasDraw()` - Drawing cards
-- `effectHasHeal()` - Healing wounds
-- `effectHasModifier()` - Applying modifiers (like armor)
-- `effectHasManaDrawPowered()` - Mana Draw/Pull powered effects
-- `effectHasCardBoost()` - Boosting other cards
-- `effectHasCrystal()` - Gaining crystals (Crystallize)
-
-**When adding a new effect type:** If your effect is always useful (not combat-phase-specific), add it to the `effectIsUtility()` function so cards with that effect can be played during any combat phase
-
-### 6. Undo Breaks After Effect
-**Symptom:** Undo button doesn't work after playing card with new effect
-**Solution:** Either implement reverseEffect() properly OR mark the command as non-reversible
+1. **Forgetting `stack.set_checkpoint()` for irreversible effects:** Because undo is snapshot-based, a handler that draws cards, rolls dice, or touches hidden state stays undoable unless you thread `undo` from `resolve_one()` and call `set_checkpoint()`.
+2. **Ignoring `excluded_hand_index` in Gate 2:** During legal-action enumeration the played card is still in `player.hand`. Forgetting to skip `excluded_hand_index` can make a card appear playable by discarding or targeting itself.
+3. **Wrong `EffectLeafClass` in `classify_effect()`:** Putting a combat-only effect in `Neutral` or a pure-move effect in `SpecialAlwaysPlayable` causes bogus legal actions or hides genuinely playable cards.
+4. **Hiding nested effects inside a leaf classification:** Wrapper variants should return structural `ClassifiedEffect` variants so recursive playability and combat-phase filters inspect inner effects.
+5. **Leaking private data in `public_choice_event.rs`:** Never forward owner-facing choice text or `Debug` output into broadcast `GameEvent::ChoiceResolved` descriptions.
+6. **Skipping `mk-features` checks:** Adding a new high-value `CardEffect` or `ChoiceResolution` may leave `action_encoder.rs`, `mode_derivation.rs`, or `source_derivation.rs` treating the action as generic/unknown unless updated.
+7. **Raw card ID strings:** Follow the repository's no-magic-strings policy by using `mk_data::cards::CARD_*` constants.
 
 ## File Reference
 
 | File | Purpose |
 |------|---------|
-| `packages/core/src/types/effectTypes.ts` | Effect type constants |
-| `packages/core/src/types/cards.ts` | Effect interfaces, CardEffect union, DeedCard type |
-| `packages/core/src/engine/validActions/cards.ts` | Card playability (effectHas*, getPlayableCards*) |
-| `packages/core/src/engine/effects/resolveEffect.ts` | Effect resolution and undo (isEffectResolvable, resolveEffect, reverseEffect) |
-| `packages/core/src/engine/effects/describeEffect.ts` | Human-readable effect descriptions |
-| `packages/core/src/data/basicActions.ts` | Basic action card definitions |
-| `packages/core/src/data/advancedActions.ts` | Advanced action card definitions |
-| `packages/core/src/engine/commands/playCardCommand.ts` | Card play command (uses resolveEffect) |
+| `packages/engine-rs/crates/mk-types/src/effect.rs` | `EffectType`, `CardEffect`, `EffectCondition`, `ScalingFactor` |
+| `packages/engine-rs/crates/mk-types/src/pending.rs` | `ChoiceResolution`, `ActivePending`, `PendingQueue`, `DeferredPending` |
+| `packages/engine-rs/crates/mk-engine/src/action_pipeline/mod.rs` | `apply_checked_action()`, `apply_legal_action()` |
+| `packages/engine-rs/crates/mk-engine/src/action_pipeline/undo_policy.rs` | Exhaustive `UndoPolicy::classify()` (`Save`, `Checkpoint`, `NoOp`, `Restore`) |
+| `packages/engine-rs/crates/mk-engine/src/undo.rs` | Snapshot-based `UndoStack` (`save`, `set_checkpoint`, `restore_preserving_epoch`) |
+| `packages/engine-rs/crates/mk-engine/src/card_play.rs` | `play_card_with_undo()`, `play_card_sideways_with_value()` |
+| `packages/engine-rs/crates/mk-engine/src/card_payment.rs` | Mana payment validation and helpers |
+| `packages/engine-rs/crates/mk-engine/src/legal_actions/mod.rs` | `enumerate_legal_actions()`, `enumerate_legal_actions_with_undo()` |
+| `packages/engine-rs/crates/mk-engine/src/legal_actions/cards.rs` | Gate 1: `classify_effect()`, `EffectLeafClass`, normal/combat playability pruning |
+| `packages/engine-rs/crates/mk-engine/src/legal_actions/pending.rs` | Legal-action enumeration for active pending choices |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/mod.rs` | `EffectQueue`, `QueuedEffect`, `DrainResult`, `ResolveResult` |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/resolve.rs` | `resolve_one()`, `resolve_choice()`, combat usefulness filtering |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/conditions.rs` | Gate 2: `is_resolvable()`, `is_resolvable_excluding_hand_index()` |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/choice_resolution.rs` | `resolve_pending_choice()`, `resolve_pending_choice_with_undo()` |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/continuation.rs` | `park_continuation()`, `PendingChoiceAttribution`, `ContinuationOutcome` |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/atomic.rs` | Atomic effect handlers (including `apply_draw_cards()` checkpoint example) |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/multi_step.rs` | Multi-step handlers (`apply_convert_mana_to_crystal()`, `apply_mana_draw_powered()`) |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/utils.rs` | `resolve_choice_options()`, `resolve_eligible_noop_choice()`, crystal/offer helpers |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/card_queries.rs` | Shared hand/offer/action-card eligibility queries |
+| `packages/engine-rs/crates/mk-engine/src/choice_description.rs` | `describe_choice_option()`, `describe_choice_resolution_semantics()` |
+| `packages/engine-rs/crates/mk-engine/src/public_choice_event.rs` | Public-only narration (`public_effect_description()`, source visibility checks) |
+| `packages/engine-rs/crates/mk-engine/src/client_state.rs` | Client state projection |
+| `packages/engine-rs/crates/mk-data/src/cards.rs` | Card definitions and `CARD_*` constants (`define_card_group!`) |
+| `packages/engine-rs/crates/mk-features/src/action_encoder.rs` | RL action encoding and effect heuristics |
+| `packages/engine-rs/crates/mk-features/src/mode_derivation.rs` | RL choice/mode derivation |
+| `packages/engine-rs/crates/mk-features/src/source_derivation.rs` | RL source derivation |
 
 ## Related Documents
 
-- `docs/design/mana-draw-powered-effect.md` - Example of a complex multi-step effect
-- `CLAUDE.md` - Project conventions and build commands
+- `docs/README.md` — Documentation index (notes which older design specs are historical TS-era)
+- `CLAUDE.md` / `AGENTS.md` — Project conventions, crate layout, and build/test commands
+- `docs/design/mana-draw-powered-effect.md` — Historical TS-era design notes for Mana Draw powered (rules intent only; implementation paths are obsolete)
