@@ -39,6 +39,15 @@ pub const NIGHT_TACTIC_IDS: [&str; 6] = [
     TACTIC_SPARING_POWER,
 ];
 
+/// All 12 tactic IDs (day tactics followed by night tactics).
+pub fn all_tactic_ids() -> Vec<&'static str> {
+    DAY_TACTIC_IDS
+        .iter()
+        .chain(NIGHT_TACTIC_IDS.iter())
+        .copied()
+        .collect()
+}
+
 /// Get tactic IDs for a given time of day.
 pub fn get_tactics_for_time(time_of_day: mk_types::enums::TimeOfDay) -> &'static [&'static str; 6] {
     match time_of_day {
@@ -130,6 +139,20 @@ mod tests {
             assert_eq!(constant, expected_wire);
             assert_eq!(NIGHT_TACTIC_IDS[idx], expected_wire);
             assert_eq!(tactic_turn_order(constant), Some(expected_order));
+        }
+    }
+
+    #[test]
+    fn all_tactic_ids_covers_unique_resolvable_tactics() {
+        let ids = all_tactic_ids();
+        assert_eq!(ids.len(), 12);
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate ID in all_tactic_ids()");
+        for id in ids {
+            assert!(
+                tactic_turn_order(id).is_some(),
+                "all_tactic_ids() entry '{id}' failed tactic_turn_order()"
+            );
         }
     }
 }

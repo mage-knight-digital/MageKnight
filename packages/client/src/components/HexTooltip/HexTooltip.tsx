@@ -11,7 +11,12 @@
  */
 
 import type { HexCoord, TimeOfDay } from "@mage-knight/shared";
-import { SITE_VOLKARES_CAMP } from "@mage-knight/shared";
+import {
+  SITE_GRAVEYARD,
+  SITE_HIDDEN_VALLEY,
+  SITE_NECROPOLIS,
+  SITE_VOLKARES_CAMP,
+} from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
@@ -52,6 +57,12 @@ function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): num
     count += 1; // just interaction
   } else if (["maze", "labyrinth"].includes(type)) {
     count += 4; // fight + reward + 2 special
+  } else if (
+    type === SITE_HIDDEN_VALLEY ||
+    type === SITE_NECROPOLIS ||
+    type === SITE_GRAVEYARD
+  ) {
+    count += 2; // move cost + overlay note
   } else {
     count += 1; // fallback
   }

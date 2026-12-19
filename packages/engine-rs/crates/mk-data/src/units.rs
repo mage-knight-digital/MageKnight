@@ -889,6 +889,15 @@ pub fn get_unit(id: &str) -> Option<&'static UnitDefinition> {
     ALL_UNITS.iter().find(|u| u.id == id).copied()
 }
 
+/// All 31 unit IDs (regular followed by elite).
+pub fn all_unit_ids() -> Vec<&'static str> {
+    REGULAR_UNIT_IDS
+        .iter()
+        .chain(ELITE_UNIT_IDS.iter())
+        .copied()
+        .collect()
+}
+
 /// All regular unit IDs (level 1-2).
 pub fn all_regular_unit_ids() -> &'static [&'static str] {
     REGULAR_UNIT_IDS
@@ -1596,5 +1605,16 @@ mod tests {
             .stat_effect(),
             UnitAbilityStatEffect::None
         );
+    }
+
+    #[test]
+    fn all_unit_ids_covers_unique_resolvable_units() {
+        let ids = all_unit_ids();
+        assert_eq!(ids.len(), 31);
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate ID in all_unit_ids()");
+        for id in ids {
+            assert!(get_unit(id).is_some(), "all_unit_ids() entry '{id}' failed get_unit()");
+        }
     }
 }

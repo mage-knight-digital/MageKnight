@@ -84,7 +84,9 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::Undo => "turn.undo",
 
         // === Tactics ===
-        LegalAction::SelectTactic { .. } => "tactics.available",
+        // RemoveTactic only occurs in multiplayer cooperative VoteOne; reuse the
+        // tactics.available source to avoid shifting FEATURE_VOCABULARY_VERSION.
+        LegalAction::SelectTactic { .. } | LegalAction::RemoveTactic { .. } => "tactics.available",
         LegalAction::ActivateTactic => "normal.tactic.activate",
         LegalAction::InitiateManaSearch => "normal.tactic.reroll",
         LegalAction::ResolveTacticDecision { data } => {

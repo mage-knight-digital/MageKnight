@@ -472,12 +472,15 @@ fn to_client_map(map: &MapState) -> ClientMapState {
             .values()
             .map(|hex| {
                 let key = format!("{},{}", hex.coord.q, hex.coord.r);
+                let overlay_tile = map.overlay_tiles.get(&key).map(|o| o.overlay_type);
                 let value = ClientHexState {
                     coord: hex.coord,
                     terrain: hex.terrain,
                     tile_id: hex.tile_id,
                     site: hex.site.as_ref().map(|s| ClientSite {
-                        site_type: s.site_type,
+                        site_type: overlay_tile
+                            .map(mk_data::sites::overlay_site_type)
+                            .unwrap_or(s.site_type),
                         owner: s.owner.clone(),
                         is_conquered: s.is_conquered,
                         is_burned: s.is_burned,
@@ -495,6 +498,7 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                         },
                     }),
                     shield_tokens: hex.shield_tokens.clone(),
+                    overlay_tile,
                 };
                 (key, value)
             })
@@ -2838,5 +2842,29 @@ mod tests {
                 .map(|rt| (rt.is_revealed, rt.token_id.as_ref())),
             Some((true, Some(&revealed_token_id)))
         );
+    }
+
+    #[test]
+    fn client_map_projects_overlay_tile_and_omits_when_absent() {
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        let overlay_coord = mk_types::hex::HexCoord::new(1, 0);
+        let plain_coord = mk_types::hex::HexCoord::new(0, 0);
+        crate::movement::place_overlay_tile(&mut state, OverlayTileType::Necropolis, overlay_coord)
+            .unwrap();
+
+        let client_state = to_client_state(&state, &state.players[0].id);
+        let overlay_hex = &client_state.map.hexes[&overlay_coord.key()];
+        assert_eq!(overlay_hex.overlay_tile, Some(OverlayTileType::Necropolis));
+        assert_eq!(
+            overlay_hex.site.as_ref().map(|s| s.site_type),
+            Some(SiteType::Necropolis)
+        );
+        let overlay_json = serde_json::to_value(overlay_hex).unwrap();
+        assert_eq!(overlay_json.get("overlayTile"), Some(&serde_json::json!("necropolis")));
+
+        let plain_hex = &client_state.map.hexes[&plain_coord.key()];
+        assert_eq!(plain_hex.overlay_tile, None);
+        let plain_json = serde_json::to_value(plain_hex).unwrap();
+        assert!(plain_json.get("overlayTile").is_none());
     }
 }

@@ -236,7 +236,7 @@ pub(super) fn resolve_choice_to_apply(
 }
 
 /// Shared side effects when `player_idx` permanently acquires `skill_id`.
-fn on_skill_acquired(
+pub(crate) fn on_skill_acquired(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,

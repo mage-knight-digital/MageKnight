@@ -5,6 +5,11 @@
  */
 
 export { renderTiles, renderStaticTileOutlines, applyScreenShake, type RenderTilesResult } from "./tiles";
+export {
+  renderOverlayTiles,
+  OVERLAY_TILE_LABEL_PREFIX,
+  type RenderOverlayTilesResult,
+} from "./overlayTiles";
 export { renderEnemies, animateEnemyFlips, type EnemyFlipTarget } from "./enemies";
 export { renderRuinsTokens, animateRuinsFlips, type RuinsFlipTarget } from "./ruinsTokens";
 export { TOKEN_DROP_DURATION, TOKEN_BOUNCE_DURATION } from "./circularToken";

@@ -4,6 +4,7 @@
 //! choice resolution must be explicitly classified before it can compile.
 
 use mk_types::effect::{CardEffect, EffectType};
+use mk_types::enums::ManaColor;
 use mk_types::ids::{CardId, SkillId};
 use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::pending::{ActivePending, ChoiceResolution, UnitAbilityChoiceOption};
@@ -217,6 +218,26 @@ pub(crate) fn public_choice_description(
                     }
                     .to_string(),
                 ),
+                ChoiceResolution::OrbOfTwilightColor { colors } => {
+                    colors.get(index).map(|color| match color {
+                        ManaColor::Black => "Change Black die to Gold".to_string(),
+                        ManaColor::Gold => "Change Gold die to Black".to_string(),
+                        other => format!("Flip {other:?} die"),
+                    })
+                }
+                ChoiceResolution::MysticalMapSlot { slots } => slots
+                    .get(index)
+                    .map(|coord| format!("Reveal tile at ({}, {})", coord.q, coord.r)),
+                ChoiceResolution::TomeOfRelearningGiveSkill { eligible_skill_ids } => {
+                    eligible_skill_ids
+                        .get(index)
+                        .map(|id| format!("Swap out {}", id.as_str()))
+                }
+                ChoiceResolution::TomeOfRelearningTakeSkill { offer_skill_ids, .. } => {
+                    offer_skill_ids
+                        .get(index)
+                        .map(|id| format!("Take {}", id.as_str()))
+                }
                 ChoiceResolution::ShapeshiftCardSelect { .. } => {
                     Some("Select a card to transform".to_string())
                 }

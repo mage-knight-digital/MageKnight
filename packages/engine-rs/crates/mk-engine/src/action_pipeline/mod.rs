@@ -35,12 +35,15 @@ pub use event_synthesis::initial_events;
 pub use sites::try_negate_wound_with_fortitude;
 pub use crate::select_enemy::apply_select_enemy_effects_pub;
 pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
+pub(crate) use choices::on_skill_acquired;
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use combat_end::check_mines_liberation_scenario_end;
 pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
-pub(crate) use tactics::build_turn_start_tactic_pending;
+pub(crate) use tactics::{
+    assign_dummy_tactic, build_turn_start_tactic_pending, eligible_removable_tactics,
+};
 pub(crate) use turn_flow::end_turn_result_to_apply;
 
 // =============================================================================
@@ -176,6 +179,9 @@ fn dispatch_action(
     match action {
         LegalAction::SelectTactic { tactic_id } => {
             tactics::apply_select_tactic(state, player_idx, tactic_id)
+        }
+        LegalAction::RemoveTactic { tactic_id } => {
+            tactics::apply_remove_tactic(state, player_idx, tactic_id)
         }
         LegalAction::PlayCardBasic { hand_index, .. } => {
             turn_flow::apply_play_card(state, player_idx, *hand_index, false, None, undo_stack)
@@ -367,7 +373,7 @@ fn dispatch_action(
         LegalAction::AnnounceEndOfRound => turn_flow::apply_announce_end_of_round(state, player_idx),
         LegalAction::ForfeitTurn => turn_flow::apply_forfeit_turn(state, player_idx),
         LegalAction::UseFactionToken { token_id } => {
-            crate::faction_tokens::apply_use_faction_token(state, player_idx, token_id)
+            crate::faction_tokens::apply_use_faction_token(state, player_idx, token_id, undo_stack)
         }
         LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
             crate::faction_tokens::apply_discard_faction_token_for_bonus(
@@ -600,6 +606,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::DiscardFactionTokenForBonus { .. } => true,
 
         LegalAction::SelectTactic { .. }
+        | LegalAction::RemoveTactic { .. }
         | LegalAction::ActivateTactic
         | LegalAction::InitiateManaSearch
         | LegalAction::ResolveTacticDecision { .. }

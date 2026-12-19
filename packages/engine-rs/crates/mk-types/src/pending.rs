@@ -579,6 +579,26 @@ pub enum ChoiceResolution {
     MysteriousBoxUse {
         revealed_artifact_id: CardId,
     },
+
+    // === Faction Token ChoiceResolutions ===
+
+    /// Orb of Twilight: choose which color die in the Source to flip (Black->Gold or Gold->Black).
+    OrbOfTwilightColor {
+        colors: Vec<ManaColor>,
+    },
+    /// Mystical Map: choose an eligible tile slot center coordinate to reveal at distance <= 3.
+    MysticalMapSlot {
+        slots: Vec<HexCoord>,
+    },
+    /// Tome of Relearning step 1: choose one of the player's own swappable skills.
+    TomeOfRelearningGiveSkill {
+        eligible_skill_ids: Vec<SkillId>,
+    },
+    /// Tome of Relearning step 2: choose a skill from the common skills offer to take.
+    TomeOfRelearningTakeSkill {
+        give_skill_id: SkillId,
+        offer_skill_ids: Vec<SkillId>,
+    },
 }
 
 /// Pending choice — when a card, skill, or unit ability requires player selection.

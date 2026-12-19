@@ -55,7 +55,7 @@ pub(super) fn resolve_one(
             source_card_id,
         ),
         CardEffect::GainBlock { amount, element } => {
-            apply_gain_block(state, player_idx, *amount, *element)
+            apply_gain_block(state, player_idx, *amount, *element, source_card_id)
         }
         CardEffect::GainHealing { amount } => apply_gain_healing(state, player_idx, *amount),
         CardEffect::GainMana { color, amount } => {
@@ -73,6 +73,9 @@ pub(super) fn resolve_one(
         }
         CardEffect::GainCrystal { color } => apply_gain_crystal(state, player_idx, *color),
         CardEffect::TakeWound => apply_take_wound(state, player_idx),
+        CardEffect::ThrowAwayWoundFromDiscard => {
+            apply_throw_away_wound_from_discard(state, player_idx)
+        }
         CardEffect::Noop => ResolveResult::Skipped,
         CardEffect::ScheduleEndTurn { effect } => {
             if let Some(source_card_id) = source_card_id {
@@ -107,7 +110,7 @@ pub(super) fn resolve_one(
             scope,
         } => apply_modifier(state, player_idx, effect, duration, scope),
         CardEffect::GainBlockElement { amount, element } => {
-            apply_gain_block(state, player_idx, *amount, *element)
+            apply_gain_block(state, player_idx, *amount, *element, source_card_id)
         }
         CardEffect::HandLimitBonus { bonus } => {
             state.players[player_idx].hand_limit += bonus;

@@ -141,6 +141,60 @@ pub(super) fn apply_gain_influence(
     ResolveResult::Applied
 }
 
+/// Consume all active `SingleCardElement` modifiers (*Fire Gem* / *Ice Shard*) for
+/// `player_idx` and combine them into `base_element`.
+fn consume_single_card_elements(
+    state: &mut GameState,
+    player_idx: usize,
+    base_element: Element,
+    source_card_id: Option<&CardId>,
+) -> Element {
+    if !super::card_queries::is_eligible_single_action_card_source(state, player_idx, source_card_id)
+    {
+        return base_element;
+    }
+    let player_id = state.players[player_idx].id.clone();
+    let mut effective = base_element;
+    state.active_modifiers.retain(|m| {
+        if crate::modifiers::modifier_applies_to_player(m, &player_id) {
+            if let ModifierEffect::SingleCardElement { element } = m.effect {
+                effective = crate::combat::combine_elements(effective, element);
+                return false;
+            }
+        }
+        true
+    });
+    effective
+}
+
+/// Consume `SingleCardRanged` (*Ghostly Elixir*) when a single Action card emits a Melee attack.
+fn consume_single_card_ranged(
+    state: &mut GameState,
+    player_idx: usize,
+    combat_type: CombatType,
+    source_card_id: Option<&CardId>,
+) -> CombatType {
+    if combat_type != CombatType::Melee
+        || !super::card_queries::is_eligible_single_action_card_source(
+            state,
+            player_idx,
+            source_card_id,
+        )
+    {
+        return combat_type;
+    }
+    let player_id = state.players[player_idx].id.clone();
+    if let Some(pos) = state.active_modifiers.iter().position(|m| {
+        crate::modifiers::modifier_applies_to_player(m, &player_id)
+            && matches!(m.effect, ModifierEffect::SingleCardRanged)
+    }) {
+        state.active_modifiers.remove(pos);
+        CombatType::Ranged
+    } else {
+        combat_type
+    }
+}
+
 pub(super) fn apply_gain_attack(
     state: &mut GameState,
     player_idx: usize,
@@ -153,6 +207,9 @@ pub(super) fn apply_gain_attack(
     if state.combat.is_none() {
         return ResolveResult::Skipped;
     }
+
+    let combat_type = consume_single_card_ranged(state, player_idx, combat_type, source_card_id);
+    let element = consume_single_card_elements(state, player_idx, element, source_card_id);
 
     // BowAttackTransformation hook: during RangedSiege, Ranged/Siege attack → choice
     if matches!(combat_type, CombatType::Ranged | CombatType::Siege) {
@@ -225,12 +282,14 @@ pub(super) fn apply_gain_block(
     player_idx: usize,
     amount: u32,
     element: Element,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     // Block only applies in combat
     if state.combat.is_none() {
         return ResolveResult::Skipped;
     }
 
+    let element = consume_single_card_elements(state, player_idx, element, source_card_id);
     add_block_to_accumulator(state, player_idx, amount, element);
     if amount > 0 {
         record_mana_overload_target(state, player_idx, ManaOverloadTarget::Block { element });
@@ -420,14 +479,40 @@ pub(crate) fn add_wounds_to_hand(player: &mut PlayerState, count: u32) {
 }
 
 pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    let player = &mut state.players[player_idx];
     // Check for wound immunity (Mist Form powered)
-    if player.flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE) {
-        player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE)
+    {
+        state.players[player_idx]
+            .flags
+            .remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
         return ResolveResult::Applied; // Wound blocked
     }
-    add_wounds_to_hand(player, 1);
+    // Check for Cloak of Shielding (ignores strictly 1 wound)
+    let player_id = &state.players[player_idx].id;
+    if let Some(mod_id) =
+        crate::combat_resolution::find_ignore_next_wound_modifier(&state.active_modifiers, player_id)
+    {
+        state.active_modifiers.retain(|m| m.id != mod_id);
+        return ResolveResult::Applied;
+    }
+    add_wounds_to_hand(&mut state.players[player_idx], 1);
     ResolveResult::Applied
+}
+
+pub(super) fn apply_throw_away_wound_from_discard(
+    state: &mut GameState,
+    player_idx: usize,
+) -> ResolveResult {
+    let player = &mut state.players[player_idx];
+    if let Some(pos) = player.discard.iter().position(|c| c.as_str() == CARD_WOUND) {
+        let wound = player.discard.remove(pos);
+        player.removed_cards.push(wound);
+        ResolveResult::Applied
+    } else {
+        ResolveResult::Skipped
+    }
 }
 
 

@@ -1368,7 +1368,11 @@ pub fn describe_choice_resolution_semantics(
         | ChoiceResolution::ManaDrawTakeDie { .. }
         | ChoiceResolution::ManaOverloadColorSelect
         | ChoiceResolution::ManaOverloadBonusSelect { .. }
-        | ChoiceResolution::MasterOfChaosGoldChoice => Some(Sem::EffectDriven),
+        | ChoiceResolution::MasterOfChaosGoldChoice
+        | ChoiceResolution::OrbOfTwilightColor { .. }
+        | ChoiceResolution::MysticalMapSlot { .. }
+        | ChoiceResolution::TomeOfRelearningGiveSkill { .. }
+        | ChoiceResolution::TomeOfRelearningTakeSkill { .. } => Some(Sem::EffectDriven),
     }
 }
 

@@ -36,6 +36,7 @@ export function ClientStateTab() {
     seed,
   } = useGame();
   const replay = useReplay();
+  const inspectedLegalActions = replay ? replay.currentLegalActions : legalActions;
   const [actionFilter, setActionFilter] = useState("");
   const [feedback, setFeedback] = useState<DebugFeedbackState | null>(null);
 
@@ -57,8 +58,8 @@ export function ClientStateTab() {
     const groups = new Map<string, GroupedActionItem[]>();
     let matched = 0;
 
-    for (let i = 0; i < legalActions.length; i++) {
-      const entry = legalActions[i];
+    for (let i = 0; i < inspectedLegalActions.length; i++) {
+      const entry = inspectedLegalActions[i]!;
       const formatted = describeDebugLegalAction(entry);
       if (query.length > 0) {
         const haystack = [
@@ -83,7 +84,7 @@ export function ClientStateTab() {
     }
 
     return { groupedActions: groups, filteredCount: matched };
-  }, [legalActions, actionFilter]);
+  }, [inspectedLegalActions, actionFilter]);
 
   if (!state) {
     return null;
@@ -92,7 +93,7 @@ export function ClientStateTab() {
   const createReport = () =>
     buildDebugReport({
       state,
-      legalActions,
+      legalActions: inspectedLegalActions,
       events,
       actionLog,
       epoch,
@@ -133,7 +134,7 @@ export function ClientStateTab() {
     const report = createReport();
     console.log("=== DEBUG REPORT ===", report);
     console.log("=== RUST CLIENT STATE ===", state);
-    console.log("=== LEGAL ACTIONS ===", legalActions);
+    console.log("=== LEGAL ACTIONS ===", inspectedLegalActions);
     console.log("=== EPOCH ===", epoch);
     setFeedback({
       isError: false,
@@ -268,7 +269,9 @@ export function ClientStateTab() {
       <section className="debug-panel__section">
         <h4>
           Legal Actions (
-          {actionFilter.trim() ? `${filteredCount} / ${legalActions.length}` : legalActions.length})
+          {actionFilter.trim()
+            ? `${filteredCount} / ${inspectedLegalActions.length}`
+            : inspectedLegalActions.length})
         </h4>
         <div className="debug-panel__row">
           <input
@@ -282,7 +285,7 @@ export function ClientStateTab() {
         </div>
 
         <div className="debug-panel__actions-list" data-testid="debug-legal-actions">
-          {legalActions.length === 0 ? (
+          {inspectedLegalActions.length === 0 ? (
             <div className="debug-panel__empty">No legal actions available.</div>
           ) : filteredCount === 0 ? (
             <div className="debug-panel__empty">No matching legal actions.</div>
@@ -298,11 +301,6 @@ export function ClientStateTab() {
                     <div className="debug-panel__action-main">
                       <span className="debug-panel__action-index">#{index}</span>
                       <span className="debug-panel__action-label">{formatted.label}</span>
-                      {!formatted.isWire && (
-                        <span className="debug-panel__badge debug-panel__badge--replay">
-                          Display-only (replay)
-                        </span>
-                      )}
                     </div>
                     {formatted.rawData && Object.keys(formatted.rawData).length > 0 && (
                       <code className="debug-panel__action-data">

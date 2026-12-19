@@ -149,6 +149,7 @@ impl UndoPolicy {
             // turn boundaries, or cross-player settlement).
             LegalAction::ResolveVolkareAttack { .. }
             | LegalAction::SelectTactic { .. }
+            | LegalAction::RemoveTactic { .. }
             | LegalAction::Explore { .. }
             | LegalAction::ResolveTacticDecision { .. }
             | LegalAction::ActivateTactic

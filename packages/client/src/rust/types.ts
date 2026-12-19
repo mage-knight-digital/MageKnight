@@ -60,6 +60,7 @@ export type {
   LobbySlot,
   LobbyState,
   ManaSourceInfo,
+  OverlayTileType,
   PlayerScoreResult,
   RoomBootstrapResponse,
   RoomStateResponse,
@@ -171,6 +172,27 @@ export function toWireDayNightSequence(
     };
   }
   return { mode: nonStandard.mode };
+}
+
+const WIRE_ACTION_VARIANT_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
+
+/**
+ * Envelope-level check that a value matches externally-tagged wire `LegalAction` JSON:
+ * either a PascalCase unit-variant string or a single-key plain object `{ [PascalCase]: PlainObject }`.
+ */
+export function isWireLegalAction(entry: unknown): entry is LegalAction {
+  if (typeof entry === "string") {
+    return WIRE_ACTION_VARIANT_PATTERN.test(entry);
+  }
+  if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+    const keys = Object.keys(entry);
+    if (keys.length !== 1) return false;
+    const key = keys[0]!;
+    if (!WIRE_ACTION_VARIANT_PATTERN.test(key)) return false;
+    const payload = (entry as Record<string, unknown>)[key];
+    return typeof payload === "object" && payload !== null && !Array.isArray(payload);
+  }
+  return false;
 }
 
 /** Check if a LegalAction matches a given variant name. */

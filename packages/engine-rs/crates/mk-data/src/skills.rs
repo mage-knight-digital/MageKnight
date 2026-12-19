@@ -181,6 +181,14 @@ pub struct SkillDefinition {
 // Public API
 // =============================================================================
 
+/// All 70 hero skill IDs across every hero in `ALL_HEROES`.
+pub fn all_skill_ids() -> Vec<&'static str> {
+    crate::heroes::ALL_HEROES
+        .into_iter()
+        .flat_map(|hero| get_hero_skill_ids(hero).iter().copied())
+        .collect()
+}
+
 /// Get the 10 skill IDs for a hero.
 pub fn get_hero_skill_ids(hero: Hero) -> &'static [&'static str] {
     match hero {
@@ -1908,5 +1916,16 @@ mod tests {
             }
         }
         assert!(get_skill_description("nonexistent_skill").is_none());
+    }
+
+    #[test]
+    fn all_skill_ids_covers_unique_resolvable_skills() {
+        let ids = all_skill_ids();
+        assert_eq!(ids.len(), 70);
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate ID in all_skill_ids()");
+        for id in ids {
+            assert!(get_skill(id).is_some(), "all_skill_ids() entry '{id}' failed get_skill()");
+        }
     }
 }

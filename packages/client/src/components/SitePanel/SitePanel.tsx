@@ -12,6 +12,9 @@ import type { SiteOptions, TimeOfDay, EnemyAbilityType, RecruitSite } from "@mag
 import type { ClientHexEnemy, ClientHexState, ClientSite } from "../../rust";
 import {
   TIME_OF_DAY_NIGHT,
+  SITE_GRAVEYARD,
+  SITE_HIDDEN_VALLEY,
+  SITE_NECROPOLIS,
   SITE_VOLKARES_CAMP,
   ENEMIES,
   ABILITY_DESCRIPTIONS,
@@ -614,7 +617,12 @@ function formatSiteName(
   if (siteType === "mine" && site?.mineColor) {
     return `${capitalize(site.mineColor)} Mine`;
   }
-  if (siteType === SITE_VOLKARES_CAMP) {
+  if (
+    siteType === SITE_VOLKARES_CAMP ||
+    siteType === SITE_HIDDEN_VALLEY ||
+    siteType === SITE_NECROPOLIS ||
+    siteType === SITE_GRAVEYARD
+  ) {
     return getSiteTooltipInfo({ siteType, isConquered: false })!.name;
   }
   // Default: convert snake_case to Title Case
@@ -647,6 +655,9 @@ function getSiteIconType(siteType: string, cityColor?: string | null): SiteIconT
     case "deep_mine": return "mine"; // Use mine sprite
     case "maze": return "maze";
     case "labyrinth": return "labyrinth";
+    case SITE_NECROPOLIS: return "necropolis";
+    case SITE_GRAVEYARD: return "graveyard";
+    case SITE_HIDDEN_VALLEY: return null;
     case "city":
       // Return color-specific city sprite
       if (cityColor === "blue") return "blue_city";

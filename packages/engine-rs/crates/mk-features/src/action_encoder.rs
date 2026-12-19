@@ -171,7 +171,9 @@ fn encode_single_action(
 
 fn derive_action_type(action: &LegalAction) -> u16 {
     let type_str = match action {
-        LegalAction::SelectTactic { .. } => "SELECT_TACTIC",
+        // RemoveTactic only occurs in multiplayer cooperative VoteOne; reuse
+        // SELECT_TACTIC to avoid shifting FEATURE_VOCABULARY_VERSION.
+        LegalAction::SelectTactic { .. } | LegalAction::RemoveTactic { .. } => "SELECT_TACTIC",
         LegalAction::PlayCardBasic { .. } | LegalAction::PlayCardPowered { .. } => "PLAY_CARD",
         LegalAction::PlayCardSideways { .. } => "PLAY_CARD_SIDEWAYS",
         LegalAction::Move { .. } => "MOVE",
@@ -327,7 +329,7 @@ fn populate_action_features(
                 }
             }
         }
-        LegalAction::SelectTactic { tactic_id } => {
+        LegalAction::SelectTactic { tactic_id } | LegalAction::RemoveTactic { tactic_id } => {
             entities.card_id = CARD_VOCAB.encode(tactic_id.as_str());
         }
         LegalAction::Move { target, cost } => {

@@ -610,6 +610,30 @@ pub(super) fn end_combat(
         )
     });
 
+    // Vampiric Chalice: discard up to min(enemies_defeated, 4) wounds strictly from hand.
+    if let Some(cc) = state.completed_combat.as_ref() {
+        let enemies_defeated = cc.enemies_defeated;
+        let chalice_player_ids: Vec<PlayerId> = state
+            .active_modifiers
+            .iter()
+            .filter(|m| {
+                matches!(
+                    m.effect,
+                    mk_types::modifier::ModifierEffect::VampiricChalicePending
+                )
+            })
+            .map(|m| m.created_by_player_id.clone())
+            .collect();
+        for chalice_pid in chalice_player_ids {
+            if let Some(p_idx) = state.players.iter().position(|p| p.id == chalice_pid) {
+                crate::faction_tokens::discard_wounds_from_hand_for_chalice(
+                    &mut state.players[p_idx],
+                    enemies_defeated,
+                );
+            }
+        }
+    }
+
     // Expire combat-duration modifiers
     crate::modifiers::expire_modifiers_combat(&mut state.active_modifiers);
 

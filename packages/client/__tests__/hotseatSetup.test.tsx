@@ -24,6 +24,8 @@ import {
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_FULL_COOPERATION_2P,
+  SCENARIO_FULL_COOPERATION_3P,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -92,6 +94,13 @@ describe("hotseat setup", () => {
     expect(getSetupScenarioLaunchConfig("mine_liberation", 4)?.scenarioId).toBe(
       SCENARIO_MINE_LIBERATION_4P
     );
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 2)?.scenarioId).toBe(
+      SCENARIO_FULL_COOPERATION_2P
+    );
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 3)?.scenarioId).toBe(
+      SCENARIO_FULL_COOPERATION_3P
+    );
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 4)).toBeUndefined();
   });
 
   it("maps solo conquest to a one-player solo launch", () => {

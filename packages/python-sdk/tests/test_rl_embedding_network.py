@@ -676,7 +676,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             payload = torch.load(path, map_location="cpu", weights_only=True)
             self.assertEqual(payload["vocabulary_version"], CHECKPOINT_VOCABULARY_VERSION)
             self.assertEqual(payload["encoding_version"], CHECKPOINT_ENCODING_VERSION)
-            self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 9)
+            self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 10)
 
             ReinforcePolicy.validate_checkpoint(path)
             loaded, meta = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
@@ -774,7 +774,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         import mk_python
 
         self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 4)
-        self.assertEqual(getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None), 9)
+        self.assertEqual(getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None), 10)
 
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -783,9 +783,9 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
             # Test encoding version guard independently (vocabulary version is current).
             for stale_ext in (
-                SimpleNamespace(FEATURE_VOCABULARY_VERSION=9),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=2, FEATURE_VOCABULARY_VERSION=9),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=3, FEATURE_VOCABULARY_VERSION=9),
+                SimpleNamespace(FEATURE_VOCABULARY_VERSION=10),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=2, FEATURE_VOCABULARY_VERSION=10),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=3, FEATURE_VOCABULARY_VERSION=10),
             ):
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
                     with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
@@ -804,6 +804,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=6),
                 SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=7),
                 SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=8),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=9),
             ):
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
                     with self.assertRaisesRegex(ValueError, "FEATURE_VOCABULARY_VERSION"):
@@ -976,7 +977,16 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             stale_site = root / "stale_site"
             stale_site.mkdir()
             (stale_site / "mk_python.py").write_text(
-                "FEATURE_ENCODING_VERSION = 4\nFEATURE_VOCABULARY_VERSION = 4\n",
+                "FEATURE_ENCODING_VERSION = 4\n"
+                "FEATURE_VOCABULARY_VERSION = 4\n"
+                "def get_vocabularies():\n"
+                "    return {\n"
+                "        name: []\n"
+                "        for name in (\n"
+                "            'card', 'unit', 'enemy', 'action_type', 'mode',\n"
+                "            'source', 'site', 'terrain', 'skill',\n"
+                "        )\n"
+                "    }\n",
                 encoding="utf-8",
             )
             stale_ext_env = {

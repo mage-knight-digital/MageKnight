@@ -17,6 +17,10 @@ from pathlib import Path
 # Add src to path so we can import mage_knight_sdk
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from mage_knight_sdk.sim.reporting import (
+    build_replay_artifact,
+    build_state_update_frame,
+)
 from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
 from mage_knight_sdk.sim.rl.native_rl_runner import _get_engine_class, py_encoded_to_encoded_step
 from mage_knight_sdk.sim.hero_selection import resolve_hero
@@ -30,19 +34,14 @@ def _record_frame(
 
     Args:
         policy_info: optional dict with action probabilities for this step.
-            Keys: "chosen", "actions" (list of {action, prob, logit}).
+            Keys: "chosen_index", "chosen_action", "entropy", "actions" (list of {action, prob, logit}).
             Only present on RL-decided steps (not oracle steps).
     """
     events = json.loads(engine.events_json())
     state = json.loads(engine.client_state_json())
-    frame: dict = {
-        "player_id": player_id,
-        "message_type": "state_update",
-        "payload": {"events": events, "state": state},
-    }
-    if policy_info is not None:
-        frame["policy_info"] = policy_info
-    message_log.append(frame)
+    message_log.append(
+        build_state_update_frame(player_id, events, state, policy_info=policy_info)
+    )
 
 
 def run_game_for_replay(
@@ -186,12 +185,15 @@ def run_game_for_replay(
     }
 
     if artifact:
-        result["messageLog"] = message_log
-        result["run"] = {
-            "seed": seed,
-            "outcome": outcome,
-            "steps": step,
-        }
+        return build_replay_artifact(
+            run={
+                "seed": seed,
+                "outcome": outcome,
+                "steps": step,
+            },
+            message_log=message_log,
+            extra=result,
+        )
 
     return result
 

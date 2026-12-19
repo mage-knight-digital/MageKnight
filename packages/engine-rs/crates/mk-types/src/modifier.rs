@@ -76,6 +76,10 @@ pub enum ModifierSource {
         tactic_id: TacticId,
         player_id: PlayerId,
     },
+    FactionToken {
+        token_id: FactionTokenId,
+        player_id: PlayerId,
+    },
 }
 
 // =============================================================================
@@ -387,6 +391,22 @@ pub enum ModifierEffect {
         remaining_draws: u32,
         thrown_first_wound: bool,
     },
+    /// Fire Gem / Ice Shard: add an element to the next attack or block from a single Action card.
+    SingleCardElement {
+        element: Element,
+    },
+    /// Ghostly Elixir: convert the next melee attack from a single Action card into a Ranged attack.
+    SingleCardRanged,
+    /// Vial of Toxin: next single source of physical attack gains +3/+2/+1 (lost if no longer physical).
+    PhysicalAttackSourceBonus {
+        melee_bonus: u32,
+        ranged_bonus: u32,
+        siege_bonus: u32,
+    },
+    /// Cloak of Shielding: ignore the next single wound and its riders (bypasses ArcaneImmunity).
+    IgnoreNextWound,
+    /// Vampiric Chalice: discard up to min(enemies_defeated, 4) wounds from hand when combat ends.
+    VampiricChalicePending,
 }
 
 /// Burning Shield mode.
@@ -583,6 +603,23 @@ impl ModifierEffect {
             }
             ModifierEffect::ExploreCostReduction { amount } => {
                 Some(format!("Explore cost -{amount}"))
+            }
+            ModifierEffect::SingleCardElement { element } => {
+                Some(format!("Add {} to next Action card attack/block", element.label()))
+            }
+            ModifierEffect::SingleCardRanged => {
+                Some("Next Action card melee attack becomes Ranged".to_string())
+            }
+            ModifierEffect::PhysicalAttackSourceBonus {
+                melee_bonus,
+                ranged_bonus,
+                siege_bonus,
+            } => Some(format!(
+                "Next physical attack +{melee_bonus}/+{ranged_bonus} ranged/+{siege_bonus} siege"
+            )),
+            ModifierEffect::IgnoreNextWound => Some("Ignore next 1 wound".to_string()),
+            ModifierEffect::VampiricChalicePending => {
+                Some("After combat, discard up to 4 wounds from hand".to_string())
             }
             _ => None,
         }

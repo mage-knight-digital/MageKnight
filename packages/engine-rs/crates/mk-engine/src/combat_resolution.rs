@@ -422,6 +422,18 @@ pub fn is_knockout_triggered(
     unmodified_hand_limit > 0 && wounds_to_hand_this_combat >= unmodified_hand_limit
 }
 
+/// Find the first active `IgnoreNextWound` modifier (*Cloak of Shielding*) targeting `player_id`.
+pub(crate) fn find_ignore_next_wound_modifier(
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+) -> Option<ModifierId> {
+    crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .find_map(|m| matches!(&m.effect, ModifierEffect::IgnoreNextWound).then(|| m.id.clone()))
+}
+
 /// Shared result of resolving an unblocked enemy attack against the hero.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeroDamageResolution {
@@ -432,6 +444,7 @@ pub(crate) struct HeroDamageResolution {
     pub knocked_out: bool,
     pub wound_immunity_consumed: bool,
     pub consumed_damage_reduction_id: Option<ModifierId>,
+    pub consumed_ignore_next_wound_id: Option<ModifierId>,
 }
 
 /// Shared pure evaluation for manual and auto hero damage assignment.
@@ -463,7 +476,7 @@ pub(crate) fn evaluate_hero_damage(
         }
     }
 
-    let hand_wounds = if effective_damage == 0 || player.armor == 0 {
+    let mut hand_wounds = if effective_damage == 0 || player.armor == 0 {
         0
     } else {
         effective_damage.div_ceil(player.armor)
@@ -478,7 +491,18 @@ pub(crate) fn evaluate_hero_damage(
             knocked_out: false,
             wound_immunity_consumed: true,
             consumed_damage_reduction_id,
+            consumed_ignore_next_wound_id: None,
         };
+    }
+
+    // Cloak of Shielding: ignores strictly one wound and its riders (bypasses ArcaneImmunity),
+    // while preserving Poison/Paralyze/Vampiric/KO math for any remaining wounds.
+    let mut consumed_ignore_next_wound_id = None;
+    if hand_wounds > 0 {
+        if let Some(mod_id) = find_ignore_next_wound_modifier(modifiers, &player.id) {
+            hand_wounds = hand_wounds.saturating_sub(1);
+            consumed_ignore_next_wound_id = Some(mod_id);
+        }
     }
 
     let discard_wounds = if attack.is_poison { hand_wounds } else { 0 };
@@ -497,6 +521,7 @@ pub(crate) fn evaluate_hero_damage(
         knocked_out,
         wound_immunity_consumed: false,
         consumed_damage_reduction_id,
+        consumed_ignore_next_wound_id,
     }
 }
 
@@ -1779,6 +1804,28 @@ pub(crate) struct EffectiveEnemyAttack {
 }
 
 impl EffectiveEnemyAttack {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        damage: u32,
+        element: Element,
+        is_poison: bool,
+        is_paralyze: bool,
+        is_vampiric: bool,
+    ) -> Self {
+        Self {
+            damage,
+            reduced_to_zero: false,
+            absorbed_damage: 0,
+            element,
+            is_swift: false,
+            is_poison,
+            is_paralyze,
+            is_assassination: false,
+            is_brutal: false,
+            is_vampiric,
+        }
+    }
+
     pub(crate) fn allows_unit_assignment(
         &self,
         combat: &CombatState,

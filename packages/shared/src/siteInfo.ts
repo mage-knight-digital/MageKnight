@@ -71,6 +71,9 @@ function getFortifiedRevealBody(context: SiteInfoContext): string[] | null {
 }
 
 export const SITE_VOLKARES_CAMP = "volkares_camp" as const;
+export const SITE_HIDDEN_VALLEY = "hidden_valley" as const;
+export const SITE_NECROPOLIS = "necropolis" as const;
+export const SITE_GRAVEYARD = "graveyard" as const;
 
 const SITE_UI: Record<string, SiteUiDefinition> = {
   [SITE_VOLKARES_CAMP]: {
@@ -81,6 +84,54 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     panel: (context) => context.isConquered
       ? { isFortified: false, services: ["Recruit Keep/Village units (camp & adjacent)"], special: ["Camp benefits apply at camp and adjacent spaces"] }
       : { isFortified: false, special: ["Volkare's base camp (Plains)", "Scenario rules govern camp & assault mechanics"] },
+  },
+  [SITE_HIDDEN_VALLEY]: {
+    name: "Hidden Valley",
+    tooltip: () => ({
+      special: ["Move cost: 2", "Location overlay tile"],
+    }),
+    panel: () => ({
+      isFortified: false,
+      special: ["Move cost: 2 (overrides underlying terrain)"],
+      sections: [
+        {
+          title: "Movement",
+          body: ["Move cost is always 2 regardless of day/night or the underlying terrain."],
+        },
+      ],
+    }),
+  },
+  [SITE_NECROPOLIS]: {
+    name: "Necropolis",
+    tooltip: () => ({
+      special: ["Move cost: 2", "Location overlay tile"],
+    }),
+    panel: () => ({
+      isFortified: false,
+      special: ["Move cost: 2 (overrides underlying terrain)"],
+      sections: [
+        {
+          title: "Movement",
+          body: ["Move cost is always 2 regardless of day/night or the underlying terrain."],
+        },
+      ],
+    }),
+  },
+  [SITE_GRAVEYARD]: {
+    name: "Graveyard",
+    tooltip: () => ({
+      special: ["Move cost: inherits underlying terrain", "Location overlay tile"],
+    }),
+    panel: () => ({
+      isFortified: false,
+      special: ["Move cost inherits the underlying terrain"],
+      sections: [
+        {
+          title: "Movement",
+          body: ["Uses the underlying hex's terrain cost, day/night rules, and terrain modifiers."],
+        },
+      ],
+    }),
   },
   keep: {
     name: "Keep",
