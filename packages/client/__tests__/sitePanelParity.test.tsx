@@ -108,7 +108,9 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
   });
 
   it("renders unconquered city fortification & Assault rule, and conquered city services", () => {
-    const unconqueredHex = makeHex(makeSite("city", { cityColor: "green", isConquered: false }));
+    const unconqueredHex = makeHex(
+      makeSite("city", { cityColor: "green", cityLevel: 9, isConquered: false })
+    );
     const domUnconquered = mountInDom(
       <OverlayProvider>
         <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
@@ -124,6 +126,7 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
     );
     try {
       expect(domUnconquered.query(".site-panel__name")?.textContent).toBe("Green City");
+      expect(domUnconquered.container.textContent).toContain("Level 9 City garrison");
       expect(domUnconquered.container.textContent).toContain("Fortified Site");
       expect(domUnconquered.container.textContent).toContain("Assault: −1 Reputation");
     } finally {

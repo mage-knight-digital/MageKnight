@@ -249,8 +249,11 @@ export type WireContractParityChecks = [
   Assert<Equal<ClientOffers["monasteryAdvancedActions"], CardId[]>>,
   Assert<Equal<LobbyState["dayNightSequence"], DayNightSequence | undefined>>,
   Assert<Equal<LobbyState["balancedDevelopment"], boolean | undefined>>,
+  Assert<Equal<LobbyState["cityLevel"], number | undefined>>,
   Assert<Equal<CreateGameRequest["dayNightSequence"], DayNightSequence | null | undefined>>,
   Assert<Equal<CreateGameRequest["balancedDevelopment"], boolean | null | undefined>>,
+  Assert<Equal<CreateGameRequest["cityLevel"], number | null | undefined>>,
+  Assert<Equal<NonNullable<ClientGameState["map"]["hexes"][string]["site"]>["cityLevel"], number | undefined>>,
   Assert<Equal<DayNightMode, DayNightSequence["mode"]>>,
   Assert<
     Equal<
@@ -336,6 +339,8 @@ test("generated wire types enforce drifted variants and optionality at compile t
       CreateGameRequest,
       CreateGameRequest,
       CreateGameRequest,
+      CreateGameRequest,
+      CreateGameRequest,
       JoinGameRequest,
       JoinGameRequest,
     ] = [
@@ -344,6 +349,8 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { playerCount: 2, dayNightSequence: { mode: "custom", pattern: ["day", "night"] } },
       { playerCount: 2, dayNightSequence: { mode: "night_arrival", rerollInitialMana: true } },
       { playerCount: 2, dayNightSequence: { mode: "darkness_is_coming" } },
+      { playerCount: 2, cityLevel: 9 },
+      { playerCount: 2, cityLevel: null },
       {},
       { sessionToken: null },
     ];
@@ -358,6 +365,8 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { type: "dev_launch_fixture", launchMode: "hotseat", scenarioId: "full_cooperation_2p", dayNightSequence: { mode: "all_night" }, balancedDevelopment: true },
       { type: "create_room", playerCount: 2, dayNightSequence: { mode: "all_day" } },
       { type: "create_room", playerCount: 2, dayNightSequence: { mode: "darkness_is_coming" } },
+      { type: "create_room", playerCount: 2, cityLevel: 11 },
+      { type: "new_game", hero: "arythea", cityLevel: 1 },
       { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
       { type: "action", action: "Undo", epoch: 0 },
     ];
@@ -402,10 +411,94 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const wrongStateRoundScheduleNull: ClientGameState["roundSchedule"] = null;
     export const wrongStateDarknessFallenNull: ClientGameState["darknessFallen"] = null;
     export const wrongLobbyDayNightNull: LobbyState["dayNightSequence"] = null;
+    export const wrongLobbyCityLevelNull: LobbyState["cityLevel"] = null;
     export const missingMonasteryOffers: ClientOffers = { units: [], advancedActions: [], spells: [] };
     export const nullMonasteryOffers: ClientOffers["monasteryAdvancedActions"] = null;
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(11);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(12);
+  expect(badDiagnostics.join("\n")).toContain(
+    "Type 'null' is not assignable to type 'number | undefined'."
+  );
+});
+
+test("sendNewGame forwards cityLevel for solo and hotseat and decodeServerMessage validates lobby cityLevel", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("cityLevel");
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        cityLevel: 9,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      cityLevel: 9,
+    });
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        cityLevel: 11,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: "hotseat",
+      cityLevel: 11,
+    });
+
+    const validLobbyBase = {
+      gameId: "ABCD23",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    conn.deliver(
+      JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: { ...validLobbyBase, cityLevel: 1 } })
+    );
+    conn.deliver(
+      JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: { ...validLobbyBase, cityLevel: 11 } })
+    );
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(2);
+    for (const invalid of [-1, 0, 12, "8"]) {
+      conn.deliver(
+        JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: { ...validLobbyBase, cityLevel: invalid } })
+      );
+    }
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(2);
+    expect(conn.options.onError).toHaveBeenCalledTimes(4);
+  } finally {
+    conn.connection.disconnect();
+  }
 });
 
 test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage validates it", () => {

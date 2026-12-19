@@ -1363,6 +1363,7 @@ async fn websocket_contract_fixture() {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
         }),
         balanced_development: false,
+        city_level: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

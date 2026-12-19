@@ -1241,4 +1241,163 @@ describe("online setup & lobby UI rendering", () => {
       }
     }
   });
+
+  it("displays cityLevel in LobbyScreen and JoinGame only when set", () => {
+    const baseLobby: LobbyState = {
+      gameId: "CTY123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const defaultLobbyHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={baseLobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(defaultLobbyHtml).not.toContain("City Level");
+
+    const customLobbyHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{ ...baseLobby, cityLevel: 9 }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(customLobbyHtml).toContain("City Level 9");
+
+    const defaultJoinHtml = renderToStaticMarkup(
+      <JoinGame
+        serverUrl="http://localhost:8080"
+        initialLobby={baseLobby}
+        onJoined={() => {}}
+        onBackToMenu={() => {}}
+      />
+    );
+    expect(defaultJoinHtml).not.toContain("City Level");
+
+    const customJoinHtml = renderToStaticMarkup(
+      <JoinGame
+        serverUrl="http://localhost:8080"
+        initialLobby={{ ...baseLobby, cityLevel: 9 }}
+        onJoined={() => {}}
+        onBackToMenu={() => {}}
+      />
+    );
+    expect(customJoinHtml).toContain("City Level 9");
+  });
+
+  it("App forwards cityLevel in POST /games when creating an online room", async () => {
+    const happyDom = installHappyDomGlobals({ url: "http://localhost:5173/" });
+    const wsHarness = installFakeWebSocket({ autoHello: true });
+    const origFetch = globalThis.fetch;
+    const postBodies: Record<string, unknown>[] = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/games") && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+        postBodies.push(parsed);
+        const lobby: LobbyState = {
+          gameId: `CTY${postBodies.length}`,
+          scenarioId: String(parsed["scenarioId"]),
+          playerCount: Number(parsed["playerCount"]),
+          status: LOBBY_STATUS_LOBBY,
+          ...(typeof parsed["cityLevel"] === "number" ? { cityLevel: parsed["cityLevel"] } : {}),
+          slots: [
+            { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+            { playerId: null, heroId: null, ready: false },
+          ],
+        };
+        return new Response(
+          JSON.stringify({
+            protocolVersion: PROTOCOL_VERSION,
+            gameId: lobby.gameId,
+            playerId: "player_0",
+            sessionToken: "tok",
+            lobby,
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const { App } = await import("../src/App");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let root: ReturnType<typeof createRoot> | null = null;
+    const clickButton = (text: string) => {
+      const btn = Array.from(container.querySelectorAll("button")).find((el) =>
+        el.textContent?.trim().includes(text)
+      );
+      if (!btn) throw new Error(`Button not found: ${text}`);
+      btn.click();
+    };
+    const clickAria = (label: string) => {
+      const btn = container.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement | null;
+      if (!btn) throw new Error(`Button not found for aria-label: ${label}`);
+      btn.click();
+    };
+
+    try {
+      await act(async () => {
+        root = createRoot(container);
+        root.render(<App />);
+      });
+      await act(async () => {
+        clickButton("Create Game");
+      });
+      await act(async () => {
+        clickButton("Full Conquest");
+      });
+      await act(async () => {
+        clickAria("Increase city level");
+      });
+      await act(async () => {
+        clickAria("Increase city level");
+      });
+      await act(async () => {
+        clickButton("Choose your hero");
+      });
+      await act(async () => {
+        clickButton("Arythea");
+      });
+      await act(async () => {
+        clickButton("Create room");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(postBodies).toHaveLength(1);
+      expect(postBodies[0]).toMatchObject({
+        playerCount: 2,
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        heroId: HERO_ARYTHEA,
+        cityLevel: 6,
+      });
+      expect(container.textContent).toContain("City Level 6");
+    } finally {
+      try {
+        act(() => {
+          root?.unmount();
+        });
+      } finally {
+        globalThis.fetch = origFetch;
+        wsHarness.restore();
+        happyDom.restore();
+      }
+    }
+  });
 });

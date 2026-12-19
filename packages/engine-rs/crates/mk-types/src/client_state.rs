@@ -360,6 +360,10 @@ pub struct ClientSite {
     pub is_conquered: bool,
     pub is_burned: bool,
     pub city_color: Option<BasicManaColor>,
+    /// Effective city level (reveal-order or scenario default). Only set for cities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub city_level: Option<u32>,
     pub mine_color: Option<BasicManaColor>,
     /// Per-path shield ownership for Maze/Labyrinth sites.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

@@ -851,4 +851,106 @@ describe("day / night sequence setup", () => {
       dom.unmount();
     }
   });
+
+  it("validates cityLevel bounds in createGameConfigForSetup", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 0)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 12)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 1.5)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 1)?.cityLevel
+    ).toBe(1);
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 11)?.cityLevel
+    ).toBe(11);
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, undefined)?.cityLevel
+    ).toBeUndefined();
+  });
+
+  it("shows City level stepper on Conquest scenarios, resets on scenario switch, and summarizes in MarchReview", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen onComplete={(config) => launched.push(config)} />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden on First Reconnaissance (cities cannot be entered).
+      expect(dom.container.textContent).not.toContain("City level");
+
+      // Shown on Full Conquest with default 4; step up to 6 and verify MarchReview.
+      click("Full Conquest");
+      expect(button("Default (4)").getAttribute("aria-pressed")).toBe("true");
+      const inc = dom.container.querySelector(
+        'button[aria-label="Increase city level"]'
+      ) as HTMLButtonElement;
+      act(() => {
+        inc.click();
+      });
+      act(() => {
+        inc.click();
+      });
+      expect(button("Default (4)").getAttribute("aria-pressed")).toBe("false");
+      expect(dom.container.textContent).toContain("Level 6");
+
+      // Switch to First Reconnaissance -> control hidden and stale override cleared.
+      click("First Reconnaissance");
+      expect(dom.container.textContent).not.toContain("City level");
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.innerHTML).not.toContain("<dt>Cities</dt>");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.cityLevel).toBeUndefined();
+
+      // Switch to Solo Conquest -> reset to Default (5 / 8); clamp to 11 then back to Default.
+      click("IAdventure");
+      click("Solo Conquest");
+      expect(button("Default (5 / 8)").getAttribute("aria-pressed")).toBe("true");
+      const incSolo = () =>
+        (
+          dom.container.querySelector(
+            'button[aria-label="Increase city level"]'
+          ) as HTMLButtonElement
+        );
+      for (let i = 0; i < 6; i++) {
+        act(() => {
+          incSolo().click();
+        });
+      }
+      expect(dom.container.textContent).toContain("Level 11");
+      expect(incSolo().disabled).toBe(true);
+      const decSolo = dom.container.querySelector(
+        'button[aria-label="Decrease city level"]'
+      ) as HTMLButtonElement;
+      expect(decSolo.disabled).toBe(false);
+
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain("<dt>Cities</dt><dd>Level 11</dd>");
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.cityLevel).toBe(11);
+
+      // Clicking Default clears the override back to undefined.
+      click("IAdventure");
+      click("Default (5 / 8)");
+      expect(button("Default (5 / 8)").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).not.toContain("<dt>Cities</dt>");
+      click("March out");
+      expect(launched).toHaveLength(3);
+      expect(launched[2]?.cityLevel).toBeUndefined();
+    } finally {
+      dom.unmount();
+    }
+  });
 });

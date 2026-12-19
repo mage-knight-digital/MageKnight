@@ -26,6 +26,7 @@ interface MarchReviewProps {
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly balancedDevelopment?: boolean;
   readonly justFameVariant?: boolean;
+  readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -39,6 +40,7 @@ export function MarchReview({
   dayNightSequence,
   balancedDevelopment = false,
   justFameVariant = false,
+  cityLevel,
   isLaunchable,
   onBack,
   onLaunch,
@@ -81,6 +83,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>Just Fame (no faction tokens)</dd>
+            </div>
+          )}
+          {cityLevel !== undefined && (
+            <div>
+              <dt>Cities</dt>
+              <dd>Level {cityLevel}</dd>
             </div>
           )}
         </dl>
