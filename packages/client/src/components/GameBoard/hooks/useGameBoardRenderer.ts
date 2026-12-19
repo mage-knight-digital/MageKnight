@@ -1039,6 +1039,16 @@ export function useGameBoardRenderer({
           );
           if (isCancelledOrReset()) return;
           overlayRenderIncomplete = !overlayResult.complete;
+          // Record overlay swap before awaiting enemies/ruins so a cancelled later load during
+          // scrub-back still tells the next frame to restore the overlay layer cleanly.
+          if (prevMapSignaturesRef.current) {
+            prevMapSignaturesRef.current = {
+              ...prevMapSignaturesRef.current,
+              overlays: overlayResult.complete
+                ? currentSignatures.overlays
+                : INCOMPLETE_LAYER_SIGNATURE,
+            };
+          }
         }
 
         if (!deferredEnemiesToReveal && !wasFlipInProgress) {
