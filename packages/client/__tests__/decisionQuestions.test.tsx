@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import { act, type ReactNode } from "react";
-import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, ROUND_PHASE_TACTIC_REMOVAL, UNIT_PEASANTS, type CardId, type RustEvent } from "@mage-knight/shared";
+import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, ROUND_PHASE_TACTIC_REMOVAL, SITE_HIDDEN_VALLEY, UNIT_PEASANTS, type CardId, type RustEvent } from "@mage-knight/shared";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { getChoicePicture } from "../src/components/ChoicePlates/choicePicture";
 import { PlayerHand } from "../src/components/Hand/PlayerHand";
@@ -227,12 +227,67 @@ describe("questions a place asks", () => {
       pending: pendingOf("glade_wound_choice"),
     });
     try {
+      expect(table.text()).toContain("Magical Glade");
       expect(table.answers()).toEqual(["One from your discard pile", "Keep them all"]);
       table.press("Keep them all");
       table.press("One from your discard pile");
       expect(table.sent).toEqual([answer("skip"), answer("discard")]);
     } finally {
       table.unmount();
+    }
+  });
+
+  it("GladeWoundDecision names Hidden Valley when standing on a hidden_valley hex", () => {
+    const answer = (choice: string) => ({ ResolveGladeWound: { choice } }) as LegalAction;
+    const state = createMinimalState({
+      players: [
+        createMinimalPlayer({
+          position: { q: 1, r: -1 },
+          pending: pendingOf("glade_wound_choice"),
+        }),
+      ],
+      map: {
+        hexes: {
+          "1,-1": {
+            coord: { q: 1, r: -1 },
+            terrain: "mountain",
+            tileId: "starting_a",
+            overlayTile: SITE_HIDDEN_VALLEY,
+            site: {
+              siteType: SITE_HIDDEN_VALLEY,
+              owner: null,
+              isConquered: false,
+              isBurned: false,
+              cityColor: null,
+              mineColor: null,
+            },
+            enemies: [],
+            rampagingEnemies: [],
+            ruinsToken: null,
+            shieldTokens: [],
+          },
+        },
+        tiles: [],
+      },
+    });
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(
+            state,
+            [answer("hand"), answer("discard"), answer("skip")],
+            () => true
+          )}
+        >
+          <GladeWoundDecision />
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+    try {
+      expect(dom.container.textContent).toContain("Hidden Valley");
+      expect(dom.container.textContent).not.toContain("Magical Glade");
+    } finally {
+      dom.unmount();
     }
   });
 

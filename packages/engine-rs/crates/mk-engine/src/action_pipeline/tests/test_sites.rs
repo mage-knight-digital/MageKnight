@@ -581,6 +581,81 @@ fn glade_wound_choice_enumeration() {
     )));
 }
 
+#[test]
+fn hidden_valley_resolve_glade_wound_skip_keeps_both_wounds() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
+    crate::movement::place_overlay_tile(&mut state, OverlayTileType::HiddenValley, coord).unwrap();
+    state.players[0].discard.push(CardId::from(CARD_WOUND));
+    state.players[0].pending.active = Some(ActivePending::GladeWoundChoice);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
+        epoch,
+    ).unwrap();
+
+    assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert!(!state.players[0].pending.has_active());
+}
+
+#[test]
+fn hidden_valley_commerce_recruitment_matches_magical_glade() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].reputation = 5; // Would shift non-glade recruitment costs.
+    let player_id = state.players[0].id.clone();
+
+    let make_site = |site_type: SiteType, is_burned: bool| Site {
+        site_type,
+        owner: None,
+        is_conquered: false,
+        is_burned,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    };
+
+    assert_eq!(
+        crate::commerce::site_type_to_recruit_site(SiteType::HiddenValley),
+        crate::commerce::site_type_to_recruit_site(SiteType::MagicalGlade)
+    );
+    assert_eq!(
+        crate::commerce::site_type_to_recruit_site(SiteType::HiddenValley),
+        Some(RecruitSite::MagicalGlade)
+    );
+
+    let hv_site = make_site(SiteType::HiddenValley, false);
+    let mg_site = make_site(SiteType::MagicalGlade, false);
+    let hv_burned = make_site(SiteType::HiddenValley, true);
+    assert!(crate::commerce::site_accessible_for_recruitment(&hv_site, &player_id, false));
+    assert!(!crate::commerce::site_accessible_for_recruitment(&hv_burned, &player_id, false));
+
+    let unit = mk_data::units::get_unit(mk_data::units::UNIT_MAGIC_FAMILIARS).unwrap();
+    let hv_cost = crate::commerce::compute_unit_recruit_cost(
+        &state,
+        0,
+        &hv_site,
+        RecruitSite::MagicalGlade,
+        unit,
+        10,
+    );
+    let mg_cost = crate::commerce::compute_unit_recruit_cost(
+        &state,
+        0,
+        &mg_site,
+        RecruitSite::MagicalGlade,
+        unit,
+        10,
+    );
+    assert_eq!(hv_cost, mg_cost);
+    assert_eq!(hv_cost, unit.influence_cost);
+}
+
 // =========================================================================
 // Site Commerce Tests
 // =========================================================================

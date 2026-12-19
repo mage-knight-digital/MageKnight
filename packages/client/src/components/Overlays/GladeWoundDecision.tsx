@@ -1,7 +1,8 @@
 /**
- * GladeWoundDecision - a Magical Glade lets you throw away one Wound as your turn ends.
+ * GladeWoundDecision - a Magical Glade or Hidden Valley lets you throw away one Wound as your turn ends.
  */
 
+import { hexKey, SITE_HIDDEN_VALLEY } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { actionData, isAction } from "../../rust/types";
@@ -18,10 +19,19 @@ const ANSWERS = [
 ] as const;
 
 export function GladeWoundDecision() {
-  const { sendAction, legalActions } = useGame();
+  const { state, sendAction, legalActions } = useGame();
   const player = useMyPlayer();
 
   if (player?.pending?.kind !== PENDING_KIND_GLADE_WOUND) return null;
+
+  const siteType =
+    state && player.position
+      ? state.map.hexes[hexKey(player.position)]?.site?.siteType
+      : null;
+  const note =
+    siteType === SITE_HIDDEN_VALLEY
+      ? "You ended your turn on the Hidden Valley."
+      : "You ended your turn on a Magical Glade.";
 
   const findChoice = (choice: string) =>
     legalActions.find(
@@ -32,7 +42,7 @@ export function GladeWoundDecision() {
     <TableQuestion>
       <ChoicePlates
         question="Throw away a Wound?"
-        note="You ended your turn on a Magical Glade."
+        note={note}
         plates={ANSWERS.filter(({ id }) => findChoice(id) !== undefined)}
         onSelect={(id) => {
           const action = findChoice(id);
