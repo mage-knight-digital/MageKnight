@@ -229,6 +229,32 @@ class VocabSyncWithRustTest(unittest.TestCase):
             self.assertNotIn(retired_mode, rust_vocabs["mode"])
             self.assertEqual(MODE_VOCAB.encode(retired_mode), 0)
 
+    def test_vocabularies_requires_mk_python_with_get_vocabularies(self) -> None:
+        import importlib
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import mage_knight_sdk.sim.rl.vocabularies as vocab_module
+
+        try:
+            with patch.dict(sys.modules, {"mk_python": None}):
+                with self.assertRaisesRegex(ImportError, "maturin develop --release"):
+                    importlib.reload(vocab_module)
+
+            with patch.dict(sys.modules, {"mk_python": SimpleNamespace()}):
+                with self.assertRaisesRegex(ImportError, "get_vocabularies"):
+                    importlib.reload(vocab_module)
+
+            with patch.dict(
+                sys.modules,
+                {"mk_python": SimpleNamespace(get_vocabularies=lambda: {"card": ["march"]})},
+            ):
+                with self.assertRaisesRegex(KeyError, "unit"):
+                    importlib.reload(vocab_module)
+        finally:
+            importlib.reload(vocab_module)
+
 
 # ---------------------------------------------------------------------------
 # Dimension constants

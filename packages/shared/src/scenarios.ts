@@ -22,6 +22,9 @@ export const SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 export const SCENARIO_MINE_LIBERATION_2P = "mine_liberation_2p" as const;
 export const SCENARIO_MINE_LIBERATION_3P = "mine_liberation_3p" as const;
 export const SCENARIO_MINE_LIBERATION_4P = "mine_liberation_4p" as const;
+export const SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
+export const SCENARIO_FULL_COOPERATION_2P = "full_cooperation_2p" as const;
+export const SCENARIO_FULL_COOPERATION_3P = "full_cooperation_3p" as const;
 
 export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE
@@ -40,7 +43,10 @@ export type ScenarioId =
   | typeof SCENARIO_MINE_LIBERATION
   | typeof SCENARIO_MINE_LIBERATION_2P
   | typeof SCENARIO_MINE_LIBERATION_3P
-  | typeof SCENARIO_MINE_LIBERATION_4P;
+  | typeof SCENARIO_MINE_LIBERATION_4P
+  | typeof SCENARIO_FULL_COOPERATION
+  | typeof SCENARIO_FULL_COOPERATION_2P
+  | typeof SCENARIO_FULL_COOPERATION_3P;
 
 /** Human-readable scenario titles for UI copy */
 export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
@@ -61,6 +67,9 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_MINE_LIBERATION_2P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_3P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_4P]: "Mine Liberation",
+  [SCENARIO_FULL_COOPERATION]: "Full Cooperation",
+  [SCENARIO_FULL_COOPERATION_2P]: "Full Cooperation",
+  [SCENARIO_FULL_COOPERATION_3P]: "Full Cooperation",
 };
 
 // === Expansion IDs ===

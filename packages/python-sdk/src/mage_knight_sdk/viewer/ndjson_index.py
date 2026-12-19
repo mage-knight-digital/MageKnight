@@ -4,10 +4,111 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
+from typing import Any
+
+from mage_knight_sdk.sim.reporting import REPLAY_ARTIFACT_VERSION
 
 INDEX_STEP = 10_000  # record byte offset every N lines
+_WIRE_ACTION_VARIANT_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
+
+
+def read_artifact_version(json_path: Path) -> int | None:
+    """Stream top-level artifact_version from a JSON artifact without loading messageLog."""
+    import ijson
+
+    try:
+        with open(json_path, "rb") as f_in:
+            depth = 0
+            for prefix, event, value in ijson.parse(f_in, use_float=True):
+                if event == "start_map" or event == "start_array":
+                    depth += 1
+                    continue
+                if event == "end_map" or event == "end_array":
+                    depth -= 1
+                    continue
+                if depth == 1 and prefix == "artifact_version":
+                    return value if type(value) is int else None
+    except (OSError, ijson.JSONError):
+        return None
+    return None
+
+
+def validate_artifact_version(json_path: Path) -> None:
+    """Raise ValueError unless json_path declares top-level artifact_version == 2."""
+    version = read_artifact_version(json_path)
+    if version != REPLAY_ARTIFACT_VERSION:
+        raise ValueError(
+            f"Unsupported replay artifact version {version!r} in {json_path} "
+            f"(expected {REPLAY_ARTIFACT_VERSION}). "
+            "Regenerate with: mk-cli --replay <file> --to-artifact <output.json>"
+        )
+
+
+def _format_action_field(value: Any) -> str:
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True)
+    return str(value)
+
+
+def summarize_legal_action(action: Any) -> dict[str, str]:
+    """Summarize an externally-tagged wire LegalAction into {"type", "detail"?}.
+
+    Rejects legacy Rust Debug strings and malformed values with ValueError.
+    """
+    if isinstance(action, str):
+        if _WIRE_ACTION_VARIANT_RE.match(action):
+            return {"type": action}
+        raise ValueError(
+            f"Unsupported legacy/debug-string legal action {action!r}. "
+            f"Expected artifact_version {REPLAY_ARTIFACT_VERSION} wire LegalAction JSON."
+        )
+    if isinstance(action, dict) and len(action) == 1:
+        variant, fields = next(iter(action.items()))
+        if (
+            isinstance(variant, str)
+            and _WIRE_ACTION_VARIANT_RE.match(variant)
+            and isinstance(fields, dict)
+        ):
+            if fields:
+                detail = ", ".join(
+                    f"{k}={_format_action_field(v)}" for k, v in fields.items()
+                )
+                return {"type": variant, "detail": detail}
+            return {"type": variant}
+    raise ValueError(
+        f"Malformed legal action {action!r}. "
+        f"Expected artifact_version {REPLAY_ARTIFACT_VERSION} wire LegalAction JSON."
+    )
+
+
+def validate_frame_actions(payload: dict[str, Any], policy_info: Any) -> None:
+    """Validate optional wire LegalAction fields on a messageLog state_update frame."""
+    chosen_action = payload.get("chosen_action")
+    if chosen_action is not None:
+        summarize_legal_action(chosen_action)
+    legal_actions = payload.get("legal_actions")
+    if legal_actions is not None:
+        if not isinstance(legal_actions, list):
+            raise ValueError("Malformed payload.legal_actions: expected a list")
+        for action in legal_actions:
+            summarize_legal_action(action)
+    if policy_info is not None:
+        if not isinstance(policy_info, dict):
+            raise ValueError("Malformed policy_info: expected an object")
+        pi_chosen = policy_info.get("chosen_action")
+        if pi_chosen is not None:
+            summarize_legal_action(pi_chosen)
+        pi_actions = policy_info.get("actions")
+        if pi_actions is not None:
+            if not isinstance(pi_actions, list):
+                raise ValueError("Malformed policy_info.actions: expected a list")
+            for item in pi_actions:
+                if not isinstance(item, dict) or "action" not in item:
+                    raise ValueError("Malformed policy_info.actions entry")
+                summarize_legal_action(item["action"])
 
 
 def create_temp_sibling(target: Path) -> Path:
@@ -52,6 +153,8 @@ def build_ndjson_and_index(json_path: Path, ndjson_path: Path, index_path: Path)
     """Stream-parse json_path's actionTrace, write NDJSON and index. Returns total count."""
     import ijson
 
+    validate_artifact_version(json_path)
+
     count = 0
     index_entries: list[tuple[int, int]] = []
     tmp_ndjson = create_temp_sibling(ndjson_path)
@@ -59,7 +162,9 @@ def build_ndjson_and_index(json_path: Path, ndjson_path: Path, index_path: Path)
 
     try:
         with open(json_path, "rb") as f_in, open(tmp_ndjson, "w", encoding="utf-8") as f_out:
-            for item in ijson.items(f_in, "actionTrace.item"):
+            for item in ijson.items(f_in, "actionTrace.item", use_float=True):
+                if isinstance(item, dict) and "action" in item:
+                    item = {**item, "action": summarize_legal_action(item["action"])}
                 if count % INDEX_STEP == 0:
                     index_entries.append((count, f_out.tell()))
                 f_out.write(json.dumps(item, sort_keys=True) + "\n")
@@ -154,10 +259,12 @@ def build_ndjson_from_message_log(
     """Build NDJSON index from an artifact's messageLog (no actionTrace).
 
     Streams messageLog, skips the initial frame (first state_update), and
-    summarises each subsequent message's events into one NDJSON line per step.
-    Returns total step count.
+    summarises each subsequent message's chosen_action (or events when absent,
+    e.g. oracle frames) into one NDJSON line per step. Returns total step count.
     """
     import ijson
+
+    validate_artifact_version(json_path)
 
     count = 0
     index_entries: list[tuple[int, int]] = []
@@ -167,17 +274,26 @@ def build_ndjson_from_message_log(
 
     try:
         with open(json_path, "rb") as f_in, open(tmp_ndjson, "w", encoding="utf-8") as f_out:
-            for msg in ijson.items(f_in, "messageLog.item"):
+            for msg in ijson.items(f_in, "messageLog.item", use_float=True):
                 if msg.get("message_type") != "state_update":
                     continue
+                payload = msg.get("payload") or {}
+                policy_info = msg.get("policy_info")
+                validate_frame_actions(payload, policy_info)
+
                 # Skip the initial frame (first state_update is the starting state)
                 if not first_skipped:
                     first_skipped = True
                     continue
 
-                payload = msg.get("payload") or {}
-                events = payload.get("events") or []
-                summary = _summarize_events(events)
+                chosen_action = payload.get("chosen_action")
+                if chosen_action is None and isinstance(policy_info, dict):
+                    chosen_action = policy_info.get("chosen_action")
+                if chosen_action is not None:
+                    summary = summarize_legal_action(chosen_action)
+                else:
+                    events = payload.get("events") or []
+                    summary = _summarize_events(events)
 
                 entry = {
                     "step": count,

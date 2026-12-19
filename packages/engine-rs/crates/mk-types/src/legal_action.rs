@@ -77,6 +77,9 @@ pub enum LegalAction {
     SelectTactic {
         tactic_id: TacticId,
     },
+    RemoveTactic {
+        tactic_id: TacticId,
+    },
     PlayCardBasic {
         hand_index: usize,
         card_id: CardId,

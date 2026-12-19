@@ -60,7 +60,7 @@ All core game systems are implemented:
 | Module | What's in it |
 |--------|-------------|
 | `ids.rs` | 13 ID newtypes via `define_id!` macro (CardId, SkillId, UnitId, EnemyId, etc.) |
-| `enums.rs` | All game enums (ManaColor, Element, Terrain, GamePhase, CombatPhase, Hero, EnemyColor, SiteType, TileId, etc.) |
+| `enums.rs` | All game enums (ManaColor, Element, Terrain + `ALL_TERRAINS`/`Terrain::as_str`, GamePhase, CombatPhase, Hero, EnemyColor + `ALL_ENEMY_COLORS`, SiteType + `ALL_SITE_TYPES`/`SiteType::as_str`, TileId, etc.) |
 | `hex.rs` | HexCoord {q,r}, HexDirection, HexEdge (canonicalized wall/edge pair), `rotate_hex_offset()`, tile placement offsets |
 | `legal_action.rs` | Executable `LegalAction` enum and payload types, including `ManaSourceInfo` and `LegalAction::ResolveVolkareAttack` |
 | `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`, `VolkareArmyState`, `deed_deck`/`deed_discard`), PlayerFlags bitfield (24 bools → u32, including `IS_OUT_OF_TURN_LIMITED_COMBAT` and `TOOK_TURN_IN_ADVANCE`) |
@@ -90,16 +90,16 @@ All core game systems are implemented:
 
 | Module | What's in it |
 |--------|-------------|
-| `cards/` | Basic actions (by color), advanced actions, artifact cards, spell definitions |
+| `cards.rs` | Basic actions (by color), advanced actions, artifact cards, spell definitions, `all_card_ids()` (feeding `mk-features::vocab`) |
 | `heroes.rs` | Standard deck, per-hero replacements, `build_starting_deck()`, `select_unused_hero()`, starting stats |
 | `tiles.rs` | Tile hex layouts (starting, countryside, core), portals, rampaging enemies |
-| `enemies.rs` | 72 enemy definitions with abilities, resistances, attacks |
-| `units.rs` | 31 unit definitions with recruitment costs, abilities, activation effects |
-| `skills.rs` | 70 skill definitions with passive modifiers, effects, interactive behavior |
+| `enemies.rs` | 72 enemy definitions with abilities, resistances, attacks, `all_enemy_ids()` |
+| `units.rs` | 31 unit definitions with recruitment costs, abilities, activation effects, `all_unit_ids()` |
+| `skills.rs` | 70 skill definitions with passive modifiers, effects, interactive behavior, `all_skill_ids()` |
 | `site_properties.rs` | Site types, combat contexts, reward mappings |
 | `ruins_tokens.rs` | 15 ruins token definitions (altars + enemy encounters) |
 | `levels.rs` | Fame thresholds, level stats (armor, hand limit, command slots) |
-| `tactics.rs` | Day/night tactic IDs and effects |
+| `tactics.rs` | Day/night tactic IDs, `all_tactic_ids()`, and effects |
 | `volkare_army.rs` | General Volkare Clix Base army counts (`4..=15`) and balanced scaling above `15` |
 
 ## Key Design Decisions

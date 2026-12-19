@@ -611,6 +611,91 @@ pub(crate) fn resolve_pending_choice_with_undo(
             // For basic/powered, fall through to normal queue drain which handles
             // the Compound { [effect, GainFame(1)] }.
         }
+        ChoiceResolution::OrbOfTwilightColor { colors } => {
+            if let Some(&color) = colors.get(choice_index) {
+                if !crate::faction_tokens::flip_source_die_for_orb(state, color) {
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                    return Err(ResolveChoiceError::InternalError(
+                        "Orb of Twilight: matching Source die is no longer available".into(),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        ChoiceResolution::MysticalMapSlot { slots } => {
+            let Some(&target_center) = slots.get(choice_index) else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            if let Err(err) = crate::movement::execute_explore_with_params(
+                state,
+                player_idx,
+                target_center,
+                0,
+                crate::faction_tokens::MYSTICAL_MAP_DISTANCE,
+                0,
+            ) {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(format!(
+                    "Mystical Map reveal failed: {err:?}"
+                )));
+            }
+            if let Some(stack) = undo.as_mut() {
+                stack.set_checkpoint();
+            }
+            return Ok(());
+        }
+        ChoiceResolution::TomeOfRelearningGiveSkill { eligible_skill_ids } => {
+            let Some(give_skill_id) = eligible_skill_ids.get(choice_index).cloned() else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            let offer_skill_ids = state.offers.common_skills.clone();
+            if offer_skill_ids.is_empty() {
+                return Ok(());
+            }
+            if offer_skill_ids.len() == 1 {
+                crate::faction_tokens::execute_tome_of_relearning_swap(
+                    state,
+                    player_idx,
+                    &give_skill_id,
+                    &offer_skill_ids[0],
+                    undo.as_deref_mut(),
+                );
+                return Ok(());
+            }
+            let options = vec![CardEffect::Noop; offer_skill_ids.len()];
+            state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+                card_id: None,
+                skill_id: None,
+                unit_instance_id: None,
+                options,
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::TomeOfRelearningTakeSkill {
+                    give_skill_id,
+                    offer_skill_ids,
+                },
+            }));
+            return Ok(());
+        }
+        ChoiceResolution::TomeOfRelearningTakeSkill {
+            give_skill_id,
+            offer_skill_ids,
+        } => {
+            let Some(take_skill_id) = offer_skill_ids.get(choice_index).cloned() else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            crate::faction_tokens::execute_tome_of_relearning_swap(
+                state,
+                player_idx,
+                give_skill_id,
+                &take_skill_id,
+                undo.as_deref_mut(),
+            );
+            return Ok(());
+        }
     }
 
     let attribution = if let Some(card_id) = source_card_id.clone() {

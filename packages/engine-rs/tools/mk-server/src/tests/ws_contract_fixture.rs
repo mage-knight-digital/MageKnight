@@ -71,6 +71,7 @@ fn replace_generated_id(value: &mut Value, replacement: &str) {
 fn legal_action_tag(action: &LegalAction) -> &'static str {
     match action {
         LegalAction::SelectTactic { .. } => "SelectTactic",
+        LegalAction::RemoveTactic { .. } => "RemoveTactic",
         LegalAction::PlayCardBasic { .. } => "PlayCardBasic",
         LegalAction::PlayCardPowered { .. } => "PlayCardPowered",
         LegalAction::PlayCardSideways { .. } => "PlayCardSideways",

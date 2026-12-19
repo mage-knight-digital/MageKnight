@@ -11,7 +11,7 @@ macro_rules! define_scenarios {
     ($($const_name:ident => ($id:literal, $builder:ident)),* $(,)?) => {
         $(pub const $const_name: &str = $id;)*
 
-        /// All 14 scenario IDs in canonical order.
+        /// All 16 scenario IDs in canonical order.
         pub const ALL_SCENARIO_IDS: &[&str] = &[$($const_name),*];
 
         /// Look up a scenario by ID string.
@@ -39,6 +39,8 @@ define_scenarios!(
     SCENARIO_MINE_LIBERATION_2P => ("mine_liberation_2p", mine_liberation_2p),
     SCENARIO_MINE_LIBERATION_3P => ("mine_liberation_3p", mine_liberation_3p),
     SCENARIO_MINE_LIBERATION_4P => ("mine_liberation_4p", mine_liberation_4p),
+    SCENARIO_FULL_COOPERATION_2P => ("full_cooperation_2p", full_cooperation_2p),
+    SCENARIO_FULL_COOPERATION_3P => ("full_cooperation_3p", full_cooperation_3p),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -766,6 +768,100 @@ pub fn mine_liberation_4p() -> ScenarioConfig {
     mine_liberation_base(4, 11, 3, MapShape::Open4, TacticRemovalMode::None)
 }
 
+fn full_cooperation_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::LowestFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::CoopBestOnly,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::ObjectiveCompletion(ObjectiveCompletionModuleConfig {
+                objectives: vec![ObjectiveConfig {
+                    id: OBJECTIVE_CITIES_CONQUERED.to_string(),
+                    description: "Cities conquered".to_string(),
+                    points_each: 10,
+                    all_completed_bonus: Some(15),
+                    every_player_participated_bonus: Some(10),
+                }],
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 30,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+fn full_cooperation_base(
+    player_count: u32,
+    countryside_tile_count: u32,
+    core_tile_count: u32,
+    city_tile_count: u32,
+    city_levels: Vec<u32>,
+) -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count,
+        core_tile_count,
+        city_tile_count,
+        map_shape: MapShape::Open5,
+        day_rounds: 3,
+        night_rounds: 3,
+        total_rounds: 6,
+        day_night_sequence: DayNightSequence::Standard,
+        min_players: player_count,
+        max_players: player_count,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: false,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![],
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level: SOLO_CONQUEST_FIRST_CITY_LEVEL,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels,
+        remove_competitive_spells: true,
+        remove_interactive_skills: true,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        initial_overlays: Vec::new(),
+        tactic_removal_mode: TacticRemovalMode::VoteOne,
+        dummy_tactic_order: DummyTacticOrder::BeforeHumans,
+        end_trigger: ScenarioEndTrigger::CityConquered,
+        scoring_config: Some(full_cooperation_scoring()),
+    }
+}
+
+/// Full Cooperation — 2-player cooperative scenario.
+///
+/// Map: Fully Open (StartingB, max 5 parallel columns), 8 countryside + 2 non-city core + 3 city tiles.
+/// 6 rounds (3 day + 3 night). City levels: 5, 5, 8 (final revealed city is level 8).
+/// Dummy Player active (picks tactic before humans). Competitive spells and interactive skills removed.
+pub fn full_cooperation_2p() -> ScenarioConfig {
+    full_cooperation_base(2, 8, 2, 3, vec![5, 5, 8])
+}
+
+/// Full Cooperation — 3-player cooperative scenario.
+///
+/// Map: Fully Open (StartingB, max 5 parallel columns), 10 countryside + 3 non-city core + 4 city tiles.
+/// 6 rounds (3 day + 3 night). City levels: 5, 5, 5, 11 (final revealed city is level 11).
+/// Dummy Player active (picks tactic before humans). Competitive spells and interactive skills removed.
+pub fn full_cooperation_3p() -> ScenarioConfig {
+    full_cooperation_base(3, 10, 3, 4, vec![5, 5, 5, 11])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,8 +1050,10 @@ mod tests {
             (SCENARIO_MINE_LIBERATION_2P, "mine_liberation_2p", mine_liberation_2p),
             (SCENARIO_MINE_LIBERATION_3P, "mine_liberation_3p", mine_liberation_3p),
             (SCENARIO_MINE_LIBERATION_4P, "mine_liberation_4p", mine_liberation_4p),
+            (SCENARIO_FULL_COOPERATION_2P, "full_cooperation_2p", full_cooperation_2p),
+            (SCENARIO_FULL_COOPERATION_3P, "full_cooperation_3p", full_cooperation_3p),
         ];
-        assert_eq!(cases.len(), 14);
+        assert_eq!(cases.len(), 16);
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);
@@ -1148,12 +1246,15 @@ mod tests {
             )),
         )));
 
-        // 4. Built-in scenarios (1p, 2p, 3p, 4p) are all non-cooperative
+        // 4. Built-in scenarios classify accurately as cooperative vs non-cooperative
         for &id in ALL_SCENARIO_IDS {
             let cfg = get_scenario(id).unwrap();
-            assert!(
-                !is_cooperative_scenario(&cfg),
-                "built-in scenario '{id}' should not be classified as cooperative"
+            let expected_coop =
+                matches!(id, SCENARIO_FULL_COOPERATION_2P | SCENARIO_FULL_COOPERATION_3P);
+            assert_eq!(
+                is_cooperative_scenario(&cfg),
+                expected_coop,
+                "built-in scenario '{id}' cooperative classification mismatch"
             );
         }
     }
@@ -1351,5 +1452,67 @@ mod tests {
         );
         let parsed_legacy: ScenarioConfig = serde_json::from_value(custom_value).unwrap();
         assert_eq!(parsed_legacy.day_night_sequence, DayNightSequence::Standard);
+    }
+
+    #[test]
+    fn full_cooperation_2p_and_3p_config_values() {
+        assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_COOPERATION_2P));
+        assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_COOPERATION_3P));
+
+        for (id, players, countryside, core, cities, levels) in [
+            (SCENARIO_FULL_COOPERATION_2P, 2, 8, 2, 3, vec![5, 5, 8]),
+            (SCENARIO_FULL_COOPERATION_3P, 3, 10, 3, 4, vec![5, 5, 5, 11]),
+        ] {
+            let config = get_scenario(id).expect("full cooperation scenario must exist");
+            assert_eq!(config.min_players, players);
+            assert_eq!(config.max_players, players);
+            assert_eq!(config.countryside_tile_count, countryside);
+            assert_eq!(config.core_tile_count, core);
+            assert_eq!(config.city_tile_count, cities);
+            assert_eq!(config.city_levels, levels);
+            assert_eq!(config.map_shape, MapShape::Open5);
+            assert_eq!(config.day_rounds, 3);
+            assert_eq!(config.night_rounds, 3);
+            assert_eq!(config.total_rounds, 6);
+            assert!(!config.pvp_enabled);
+            assert!(config.skills_enabled);
+            assert!(config.elite_units_enabled);
+            assert!(config.cities_can_be_entered);
+            assert!(config.remove_competitive_spells);
+            assert!(config.remove_interactive_skills);
+            assert_eq!(config.tactic_removal_mode, TacticRemovalMode::VoteOne);
+            assert_eq!(config.dummy_tactic_order, DummyTacticOrder::BeforeHumans);
+            assert_eq!(config.end_trigger, ScenarioEndTrigger::CityConquered);
+            assert!(is_cooperative_scenario(&config));
+            assert_eq!(
+                effective_tactic_removal_mode(players as usize, &config),
+                TacticRemovalMode::VoteOne
+            );
+
+            let scoring = config.scoring_config.expect("must have scoring config");
+            assert_eq!(scoring.base_score_mode, BaseScoreMode::LowestFame);
+            assert!(scoring.achievements.enabled);
+            assert_eq!(scoring.achievements.mode, AchievementMode::CoopBestOnly);
+            assert_eq!(scoring.modules.len(), 2);
+            match &scoring.modules[0] {
+                ScoringModuleConfig::ObjectiveCompletion(obj) => {
+                    assert_eq!(obj.objectives.len(), 1);
+                    let o = &obj.objectives[0];
+                    assert_eq!(o.id, OBJECTIVE_CITIES_CONQUERED);
+                    assert_eq!(o.points_each, 10);
+                    assert_eq!(o.all_completed_bonus, Some(15));
+                    assert_eq!(o.every_player_participated_bonus, Some(10));
+                }
+                other => panic!("expected ObjectiveCompletion, got {other:?}"),
+            }
+            match &scoring.modules[1] {
+                ScoringModuleConfig::TimeEfficiency(te) => {
+                    assert_eq!(te.points_per_early_round, 30);
+                    assert_eq!(te.points_per_dummy_card, 1);
+                    assert_eq!(te.bonus_if_round_not_announced, 5);
+                }
+                other => panic!("expected TimeEfficiency, got {other:?}"),
+            }
+        }
     }
 }

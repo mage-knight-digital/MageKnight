@@ -48,6 +48,9 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         | CardEffect::Noop
         | CardEffect::SelectHexForCostReduction { .. }
         | CardEffect::SelectTerrainForCostReduction { .. } => true,
+        CardEffect::ThrowAwayWoundFromDiscard => {
+            player.discard.iter().any(|c| c.as_str() == CARD_WOUND)
+        }
 
         // Only in combat
         CardEffect::GainAttack { .. }

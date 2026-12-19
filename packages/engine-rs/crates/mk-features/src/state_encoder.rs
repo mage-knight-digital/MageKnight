@@ -9,14 +9,16 @@ use mk_engine::legal_actions::active_player_id;
 use mk_engine::movement::evaluate_move_step;
 use mk_types::enums::{
     BasicManaColor, CombatPhase, Element, EnemyAbilityType, EnemyColor, ManaColor,
-    ResistanceElement, SiteType, Terrain, TimeOfDay,
+    ResistanceElement, TimeOfDay,
 };
 use mk_types::hex::{HexCoord, HexDirection};
 use mk_types::state::{DummyPlayer, GameState, PlayerFlags, PlayerState};
 
 use crate::mode_derivation::derive_mode;
 use crate::types::{scale, terrain_difficulty, StateFeatures, COMBAT_ENEMY_SCALAR_DIM};
-use crate::vocab::{CARD_VOCAB, ENEMY_VOCAB, SITE_VOCAB, SKILL_VOCAB, TERRAIN_VOCAB, UNIT_VOCAB};
+use crate::vocab::{
+    encode_site_type, encode_terrain, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+};
 
 /// Encode the full state observation for the given player.
 pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
@@ -619,9 +621,9 @@ fn extract_current_hex(state: &GameState, pos: HexCoord) -> ([f32; 3], u16, u16)
     match state.map.hexes.get(&key) {
         Some(hex) => {
             let td = terrain_difficulty(hex.terrain);
-            let terrain_id = terrain_str(hex.terrain);
+            let terrain_id = encode_terrain(hex.terrain);
             let (has_site, site_conquered, site_type_id) = if let Some(ref site) = hex.site {
-                (1.0, if site.is_conquered { 1.0 } else { 0.0 }, site_type_str(site.site_type))
+                (1.0, if site.is_conquered { 1.0 } else { 0.0 }, encode_site_type(site.site_type))
             } else {
                 (0.0, 0.0, 0)
             };
@@ -722,7 +724,7 @@ fn extract_map_hex_features(
                 0.0
             };
 
-            visible_site_ids.push(SITE_VOCAB.encode(site_type_to_str(site.site_type)));
+            visible_site_ids.push(encode_site_type(site.site_type));
             visible_site_scalars.push(vec![
                 scale(dist, 15.0),
                 scale(dq, 10.0),
@@ -735,7 +737,7 @@ fn extract_map_hex_features(
             ]);
         }
 
-        revealed_hex_terrain_ids.push(terrain_str(hex.terrain));
+        revealed_hex_terrain_ids.push(encode_terrain(hex.terrain));
         revealed_hex_scalars.push(vec![
             scale(dist, 15.0),
             scale(dq, 10.0),
@@ -907,51 +909,6 @@ fn mana_color_index(color: ManaColor) -> usize {
     }
 }
 
-fn terrain_str(terrain: Terrain) -> u16 {
-    let s = match terrain {
-        Terrain::Plains => "plains",
-        Terrain::Hills => "hills",
-        Terrain::Forest => "forest",
-        Terrain::Wasteland => "wasteland",
-        Terrain::Desert => "desert",
-        Terrain::Swamp => "swamp",
-        Terrain::Lake => "lake",
-        Terrain::Mountain => "mountain",
-        Terrain::Ocean => "ocean",
-    };
-    TERRAIN_VOCAB.encode(s)
-}
-
-fn site_type_str(site_type: SiteType) -> u16 {
-    SITE_VOCAB.encode(site_type_to_str(site_type))
-}
-
-fn site_type_to_str(site_type: SiteType) -> &'static str {
-    match site_type {
-        SiteType::Village => "village",
-        SiteType::Monastery => "monastery",
-        SiteType::MagicalGlade => "magical_glade",
-        SiteType::Keep => "keep",
-        SiteType::MageTower => "mage_tower",
-        SiteType::AncientRuins => "ancient_ruins",
-        SiteType::Dungeon => "dungeon",
-        SiteType::Tomb => "tomb",
-        SiteType::MonsterDen => "monster_den",
-        SiteType::SpawningGrounds => "spawning_grounds",
-        SiteType::Mine => "mine",
-        SiteType::DeepMine => "deep_mine",
-        SiteType::Portal => "portal",
-        SiteType::City => "city",
-        SiteType::Maze => "maze",
-        SiteType::Labyrinth => "labyrinth",
-        SiteType::RefugeeCamp => "refugee_camp",
-        SiteType::VolkaresCamp => "volkares_camp",
-        SiteType::HiddenValley => "hidden_valley",
-        SiteType::Necropolis => "necropolis",
-        SiteType::Graveyard => "graveyard",
-    }
-}
-
 fn enemy_color_one_hot(color: EnemyColor) -> [f32; 6] {
     // green, gray, brown, violet, red, white
     match color {
@@ -971,7 +928,7 @@ mod tests {
     use mk_data::enemy_piles::format_enemy_token_id;
     use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
     use mk_engine::setup::{create_solo_game, place_initial_tiles};
-    use mk_types::enums::Hero;
+    use mk_types::enums::{Hero, SiteType, Terrain};
 
     #[test]
     fn encode_state_produces_99_scalars() {
@@ -1009,15 +966,15 @@ mod tests {
     }
 
     #[test]
-    fn terrain_str_round_trip() {
-        assert!(terrain_str(Terrain::Plains) > 0);
-        assert!(terrain_str(Terrain::Mountain) > 0);
-    }
-
-    #[test]
-    fn site_type_str_round_trip() {
-        assert!(site_type_str(SiteType::Village) > 0);
-        assert!(site_type_str(SiteType::City) > 0);
+    fn encode_terrain_and_site_type_match_vocab() {
+        use crate::vocab::{SITE_VOCAB, TERRAIN_VOCAB};
+        assert_eq!(encode_terrain(Terrain::Plains), TERRAIN_VOCAB.encode(Terrain::Plains.as_str()));
+        assert_eq!(
+            encode_terrain(Terrain::Mountain),
+            TERRAIN_VOCAB.encode(Terrain::Mountain.as_str())
+        );
+        assert_eq!(encode_site_type(SiteType::Village), SITE_VOCAB.encode(SiteType::Village.as_str()));
+        assert_eq!(encode_site_type(SiteType::City), SITE_VOCAB.encode(SiteType::City.as_str()));
     }
 
     #[test]
@@ -1241,7 +1198,6 @@ mod tests {
     #[test]
     fn state_encoder_reflects_wall_move_cost() {
         use mk_engine::setup::{create_solo_game, place_initial_tiles};
-        use mk_types::enums::Hero;
         use mk_types::hex::HexEdge;
 
         let mut state = create_solo_game(42, Hero::Arythea);

@@ -58,7 +58,9 @@ Six categories with base calculation + optional title bonuses:
 |------|----------|---------|
 | `competitive` | Award titles, compare all players | Most multiplayer scenarios |
 | `solo` | Calculate base scores, no titles | Solo scenarios |
-| `coop_best_only` | Score only best player per category, no titles | Co-op scenarios |
+| `coop_best_only` | Score only best player per category (most negative for Greatest Beating), no titles | Co-op scenarios |
+
+> **Implementation status (`#462`):** Implemented in `mk-engine/src/scoring.rs` for `full_cooperation_2p` / `full_cooperation_3p`. Every human player receives the identical team score (`BaseScoreMode::LowestFame`, team-best achievement category points with `title_bonus: 0` / `has_title: false`, objective completion using `resolve_city_leader` for the `+10` every-player-leads bonus, and time efficiency gated on `objective_completed == Some(true)`), with `FinalScoreResult.is_tied = false` and `winning_player_id = None` when `objective_completed == Some(false)`.
 
 ### Pattern 3: City Conquest Module
 

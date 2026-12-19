@@ -52,11 +52,45 @@ pub const FACTION_TOKEN_INTERACTION_INFLUENCE: u32 = 3;
 // Token Definition Types
 // =============================================================================
 
+/// Timing / symbol category from Reference Card 377/377 (including Healing Herbs errata).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FactionTokenCategory {
+    /// Healing hand symbol (*Healing Herbs* — official errata from Influence head).
+    Healing,
+    /// Crossed swords symbol.
+    Combat,
+    /// Boot symbol.
+    Movement,
+    /// 4-pointed star symbol.
+    Special,
+}
+
+/// Phase restriction for activating a faction token ability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FactionTokenTiming {
+    /// Usable on your turn outside combat (*Healing Herbs*, *Tome of Relearning*).
+    NoCombat,
+    /// Usable on your turn outside combat, not resting/rested/interacting (*Mystical Map*, *Staff of Concealment*).
+    Movement,
+    /// Usable in combat during attack/block phases (*Fire Gem*, *Ice Shard*).
+    CombatAction,
+    /// Usable in combat during attack phases (*Vial of Toxin*, *Ghostly Elixir*).
+    CombatAttack,
+    /// Usable in any combat phase including `AssignDamage` (*Cloak of Shielding*).
+    AnyCombatPhase,
+    /// Usable in any combat phase or immediately post-combat on the same turn (*Vampiric Chalice*).
+    CombatOrPostCombat,
+    /// Usable at any time on your turn, including combat and `AssignDamage` (*Amulet of Reawakening*, *Orb of Twilight*).
+    AnyTurn,
+}
+
 /// Static definition of a Shades of Tezla faction token.
 #[derive(Debug, Clone, Copy)]
 pub struct FactionTokenDef {
     pub id: &'static str,
     pub faction: Faction,
+    pub category: FactionTokenCategory,
+    pub timing: FactionTokenTiming,
     pub copies: u32,
 }
 
@@ -69,61 +103,85 @@ pub const ALL_FACTION_TOKENS: &[FactionTokenDef] = &[
     FactionTokenDef {
         id: HEALING_HERBS,
         faction: Faction::Elementalist,
+        category: FactionTokenCategory::Healing,
+        timing: FactionTokenTiming::NoCombat,
         copies: 2,
     },
     FactionTokenDef {
         id: ICE_SHARD,
         faction: Faction::Elementalist,
+        category: FactionTokenCategory::Combat,
+        timing: FactionTokenTiming::CombatAction,
         copies: 2,
     },
     FactionTokenDef {
         id: FIRE_GEM,
         faction: Faction::Elementalist,
+        category: FactionTokenCategory::Combat,
+        timing: FactionTokenTiming::CombatAction,
         copies: 2,
     },
     FactionTokenDef {
         id: MYSTICAL_MAP,
         faction: Faction::Elementalist,
+        category: FactionTokenCategory::Movement,
+        timing: FactionTokenTiming::Movement,
         copies: 2,
     },
     FactionTokenDef {
         id: CLOAK_OF_SHIELDING,
         faction: Faction::Elementalist,
+        category: FactionTokenCategory::Combat,
+        timing: FactionTokenTiming::AnyCombatPhase,
         copies: 2,
     },
     FactionTokenDef {
         id: TOME_OF_RELEARNING,
         faction: Faction::Elementalist,
+        category: FactionTokenCategory::Special,
+        timing: FactionTokenTiming::NoCombat,
         copies: 2,
     },
     FactionTokenDef {
         id: VIAL_OF_TOXIN,
         faction: Faction::DarkCrusaders,
+        category: FactionTokenCategory::Combat,
+        timing: FactionTokenTiming::CombatAttack,
         copies: 2,
     },
     FactionTokenDef {
         id: VAMPIRIC_CHALICE,
         faction: Faction::DarkCrusaders,
+        category: FactionTokenCategory::Combat,
+        timing: FactionTokenTiming::CombatOrPostCombat,
         copies: 2,
     },
     FactionTokenDef {
         id: GHOSTLY_ELIXIR,
         faction: Faction::DarkCrusaders,
+        category: FactionTokenCategory::Combat,
+        timing: FactionTokenTiming::CombatAttack,
         copies: 2,
     },
     FactionTokenDef {
         id: STAFF_OF_CONCEALMENT,
         faction: Faction::DarkCrusaders,
+        category: FactionTokenCategory::Movement,
+        timing: FactionTokenTiming::Movement,
         copies: 2,
     },
     FactionTokenDef {
         id: AMULET_OF_REAWAKENING,
         faction: Faction::DarkCrusaders,
+        category: FactionTokenCategory::Special,
+        timing: FactionTokenTiming::AnyTurn,
         copies: 2,
     },
     FactionTokenDef {
         id: ORB_OF_TWILIGHT,
         faction: Faction::DarkCrusaders,
+        category: FactionTokenCategory::Special,
+        timing: FactionTokenTiming::AnyTurn,
         copies: 2,
     },
 ];
@@ -194,6 +252,15 @@ mod tests {
         assert_eq!(total_copies, 24);
         assert_eq!(elementalist_copies, 12);
         assert_eq!(dark_crusaders_copies, 12);
+        let healing_herbs = get_faction_token(HEALING_HERBS).unwrap();
+        assert_eq!(healing_herbs.category, FactionTokenCategory::Healing);
+        assert_eq!(healing_herbs.timing, FactionTokenTiming::NoCombat);
+        let cloak = get_faction_token(CLOAK_OF_SHIELDING).unwrap();
+        assert_eq!(cloak.category, FactionTokenCategory::Combat);
+        assert_eq!(cloak.timing, FactionTokenTiming::AnyCombatPhase);
+        let amulet = get_faction_token(AMULET_OF_REAWAKENING).unwrap();
+        assert_eq!(amulet.category, FactionTokenCategory::Special);
+        assert_eq!(amulet.timing, FactionTokenTiming::AnyTurn);
         let elementalist_ids: Vec<&str> = all_faction_tokens_for(Faction::Elementalist)
             .map(|def| def.id)
             .collect();

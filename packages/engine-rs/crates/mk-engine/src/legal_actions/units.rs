@@ -94,7 +94,8 @@ pub(super) fn enumerate_unit_actions(
         None => return,
     };
 
-    if !commerce::site_accessible_for_recruitment(site, &player.id) {
+    let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    if !commerce::site_accessible_for_recruitment(site, &player.id, allow_allied_keep) {
         return;
     }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import { act, type ReactNode } from "react";
-import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, UNIT_PEASANTS, type CardId, type RustEvent } from "@mage-knight/shared";
+import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, ROUND_PHASE_TACTIC_REMOVAL, UNIT_PEASANTS, type CardId, type RustEvent } from "@mage-knight/shared";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { getChoicePicture } from "../src/components/ChoicePlates/choicePicture";
 import { PlayerHand } from "../src/components/Hand/PlayerHand";
@@ -35,6 +35,8 @@ import {
   type ClientPlayer,
   type LegalAction,
 } from "../src/rust/types";
+import { extractTacticOptions } from "../src/rust/legalActionUtils";
+import { formatAction } from "../src/utils/formatAction";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
@@ -394,6 +396,52 @@ describe("tactic selection and round-transition regressions", () => {
       });
       expect(sent).toEqual([{ action: tacticB, epoch: 5 }]);
       expect(dom.query("button.tactic-row__card--picked") !== null).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders selectable RemoveTactic options in TacticRow during tactic_removal even with selectedTactic set", async () => {
+    const removeA = { RemoveTactic: { tactic_id: "early_bird" } } as unknown as LegalAction;
+    const removeB = { RemoveTactic: { tactic_id: "planning" } } as unknown as LegalAction;
+    const legalActions = [removeA, removeB];
+
+    const extracted = extractTacticOptions(legalActions);
+    expect(extracted).toHaveLength(2);
+    expect(extracted[0]?.kind).toBe("remove");
+    expect(extracted[0]?.tacticId).toBe("early_bird");
+    expect(formatAction(removeA)).toBe("Remove tactic: Early Bird");
+
+    const state = createMinimalState({
+      roundPhase: ROUND_PHASE_TACTIC_REMOVAL,
+      players: [createMinimalPlayer({ selectedTactic: "early_bird" })],
+    });
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const sendAction = (action: LegalAction, epoch?: number) => {
+      sent.push({ action, epoch });
+      return true;
+    };
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <GameContext.Provider value={createMockGameContext(state, legalActions, sendAction, { epoch: 9 })}>
+              <TacticRow viewMode="ready" isActive />
+            </GameContext.Provider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </OverlayProvider>,
+    );
+    try {
+      expect(dom.query("#tactic-row-title")?.textContent).toBe("Remove a tactic from the game");
+      const buttons = dom.queryAll("button.tactic-row__card");
+      expect(buttons).toHaveLength(2);
+      act(() => buttons[1]?.click());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 560));
+      });
+      expect(sent).toEqual([{ action: removeB, epoch: 9 }]);
     } finally {
       dom.unmount();
     }

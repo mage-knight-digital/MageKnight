@@ -17,8 +17,12 @@ pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
 
 /// Derive the mode string from game state.
 pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
-    // Tactics selection takes priority
-    if state.round_phase == RoundPhase::TacticsSelection {
+    // Tactics selection and cooperative tactic removal (RL trains solo only, so reuse
+    // the existing tactics_selection mode to avoid shifting FEATURE_VOCABULARY_VERSION).
+    if matches!(
+        state.round_phase,
+        RoundPhase::TacticsSelection | RoundPhase::TacticRemoval
+    ) {
         return "tactics_selection";
     }
 

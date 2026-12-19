@@ -53,6 +53,36 @@ pub(crate) fn is_action_card(card_id: &CardId) -> bool {
     })
 }
 
+/// Check whether `source_card_id` qualifies as a standalone single Action card for
+/// *Fire Gem*, *Ice Shard*, and *Ghostly Elixir*.
+///
+/// Excludes `None` (sideways cards, units, skills), Spells, Artifacts, Wounds,
+/// `Concentration` combos, and `Maximal Effect` combos (which leave `Maximal Effect`
+/// on top of `play_area` while executing the removed target card).
+pub(crate) fn is_eligible_single_action_card_source(
+    state: &GameState,
+    player_idx: usize,
+    source_card_id: Option<&CardId>,
+) -> bool {
+    let Some(card_id) = source_card_id else {
+        return false;
+    };
+    if !is_action_card(card_id)
+        || card_id.as_str() == mk_data::cards::CARD_CONCENTRATION
+        || card_id.as_str() == mk_data::cards::CARD_MAXIMAL_EFFECT
+    {
+        return false;
+    }
+    if state.players[player_idx]
+        .play_area
+        .last()
+        .is_some_and(|c| c.as_str() == mk_data::cards::CARD_MAXIMAL_EFFECT)
+    {
+        return false;
+    }
+    true
+}
+
 /// Pair eligible hand indices with effects derived from their corresponding cards.
 pub(crate) fn hand_card_effect_choices(
     hand: &[CardId],
