@@ -297,14 +297,13 @@ pub fn rampaging_reputation_bonus(rampaging_type: RampagingEnemyType) -> i32 {
 
 /// Site type → defender config at tile reveal time, or None for safe/deferred sites.
 ///
-/// NOTE: Dungeon/Tomb/MonsterDen/SpawningGrounds enemies are drawn when the player
-/// enters the site, not at tile reveal. AncientRuins use ruins tokens.
+/// NOTE: Dungeon/Tomb/MonsterDen/SpawningGrounds/Maze/Labyrinth enemies are drawn
+/// when the player enters the site, not at tile reveal. AncientRuins use ruins tokens.
 pub fn site_defender_config(site_type: SiteType) -> Option<SiteDefenderConfig> {
     match site_type {
         SiteType::Keep => Some(SiteDefenderConfig { color: EnemyColor::Gray, count: 1 }),
         SiteType::MageTower => Some(SiteDefenderConfig { color: EnemyColor::Violet, count: 1 }),
-        SiteType::Maze | SiteType::Labyrinth => Some(SiteDefenderConfig { color: EnemyColor::Brown, count: 1 }),
-        // Safe sites, deferred sites, cities
+        // Safe sites, deferred sites (including Maze/Labyrinth), cities
         _ => None,
     }
 }
@@ -465,6 +464,8 @@ mod tests {
     #[test]
     fn site_defender_config_dungeon_none() {
         assert!(site_defender_config(SiteType::Dungeon).is_none());
+        assert!(site_defender_config(SiteType::Maze).is_none());
+        assert!(site_defender_config(SiteType::Labyrinth).is_none());
     }
 
     #[test]

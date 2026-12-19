@@ -60,6 +60,8 @@ export type {
   LobbySlot,
   LobbyState,
   ManaSourceInfo,
+  MazeEntryState,
+  MazePath,
   OverlayTileType,
   PlayerScoreResult,
   RoomBootstrapResponse,
@@ -97,6 +99,8 @@ export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
 export const PENDING_PHASE_HEX_COST_REDUCTION = "hex" as const;
 export const PENDING_PHASE_TERRAIN_COST_REDUCTION = "terrain" as const;
 
+export const ACTION_ENTER_MAZE_PATH = "EnterMazePath" as const;
+export const ACTION_ABANDON_MAZE_ENTRY = "AbandonMazeEntry" as const;
 export const ACTION_PROPOSE_COOPERATIVE_ASSAULT = "ProposeCooperativeAssault" as const;
 export const ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL = "RespondToCooperativeProposal" as const;
 export const ACTION_CANCEL_COOPERATIVE_PROPOSAL = "CancelCooperativeProposal" as const;

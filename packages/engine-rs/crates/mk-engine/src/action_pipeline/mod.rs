@@ -272,7 +272,11 @@ fn dispatch_action(
                 events: Vec::new(),
             })
         }
-        LegalAction::EnterSite => sites::apply_enter_site(state, player_idx),
+        LegalAction::EnterSite => sites::apply_enter_site(state, player_idx, undo_stack),
+        LegalAction::EnterMazePath { path } => {
+            sites::apply_enter_maze_path(state, player_idx, *path)
+        }
+        LegalAction::AbandonMazeEntry => sites::apply_abandon_maze_entry(state, player_idx),
         LegalAction::InteractSite { healing } => {
             sites::apply_interact_site(state, player_idx, *healing)
         }
@@ -582,6 +586,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::BeginInteraction
         | LegalAction::BeginPeacefulMomentHealing
         | LegalAction::EnterSite
+        | LegalAction::EnterMazePath { .. }
+        | LegalAction::AbandonMazeEntry
         | LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
         | LegalAction::SpendHealingOnUnit { .. }

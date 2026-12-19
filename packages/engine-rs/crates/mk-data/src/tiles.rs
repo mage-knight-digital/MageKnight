@@ -388,6 +388,52 @@ pub fn all_non_city_core_tiles() -> Vec<TileId> {
     vec![TileId::Core1, TileId::Core2, TileId::Core3, TileId::Core4]
 }
 
+/// Canonical countryside tile order for the enabled expansions.
+///
+/// Base game: Countryside1-11. With `ExpansionId::LostLegion`: adds Countryside12-14.
+pub fn countryside_tiles_for_expansions(expansions: &[mk_types::scoring::ExpansionId]) -> Vec<TileId> {
+    let mut tiles = all_countryside_tiles();
+    if expansions.contains(&mk_types::scoring::ExpansionId::LostLegion) {
+        tiles.extend([
+            TileId::Countryside12,
+            TileId::Countryside13,
+            TileId::Countryside14,
+        ]);
+    }
+    tiles
+}
+
+/// Non-city core tile pool for the enabled expansions.
+///
+/// Base game: Core1-Core4. With `ExpansionId::LostLegion`: adds Core9-Core10.
+pub fn non_city_core_tiles_for_expansions(expansions: &[mk_types::scoring::ExpansionId]) -> Vec<TileId> {
+    let mut tiles = all_non_city_core_tiles();
+    if expansions.contains(&mk_types::scoring::ExpansionId::LostLegion) {
+        tiles.extend([TileId::Core9, TileId::Core10]);
+    }
+    tiles
+}
+
+fn countryside_tile_number(tile_id: TileId) -> u8 {
+    match tile_id {
+        TileId::Countryside1 => 1,
+        TileId::Countryside2 => 2,
+        TileId::Countryside3 => 3,
+        TileId::Countryside4 => 4,
+        TileId::Countryside5 => 5,
+        TileId::Countryside6 => 6,
+        TileId::Countryside7 => 7,
+        TileId::Countryside8 => 8,
+        TileId::Countryside9 => 9,
+        TileId::Countryside10 => 10,
+        TileId::Countryside11 => 11,
+        TileId::Countryside12 => 12,
+        TileId::Countryside13 => 13,
+        TileId::Countryside14 => 14,
+        _ => u8::MAX,
+    }
+}
+
 /// All city core tile IDs (Core5GreenCity-Core8RedCity).
 pub fn all_city_core_tiles() -> Vec<TileId> {
     vec![
@@ -447,11 +493,22 @@ pub fn create_tile_deck(
     config: &mk_types::state::ScenarioConfig,
     rng: &mut mk_types::rng::RngState,
 ) -> mk_types::state::TileDeck {
-    // Countryside: sorted by number (rules: "sorted by numbers"), take first N
-    let countryside_pool = all_countryside_tiles();
-    let countryside = countryside_pool[..config.countryside_tile_count as usize].to_vec();
+    let has_lost_legion = config
+        .enabled_expansions
+        .contains(&mk_types::scoring::ExpansionId::LostLegion);
+    // Countryside: base game takes 1..=N deterministically; Lost Legion shuffles all 14,
+    // takes N, then sorts the selected tiles by number (rules: "sorted by numbers").
+    let mut countryside_pool = countryside_tiles_for_expansions(&config.enabled_expansions);
+    let countryside = if has_lost_legion {
+        rng.shuffle(&mut countryside_pool);
+        let mut selected = countryside_pool[..config.countryside_tile_count as usize].to_vec();
+        selected.sort_by_key(|&tile_id| countryside_tile_number(tile_id));
+        selected
+    } else {
+        countryside_pool[..config.countryside_tile_count as usize].to_vec()
+    };
 
-    let mut non_city_pool = all_non_city_core_tiles();
+    let mut non_city_pool = non_city_core_tiles_for_expansions(&config.enabled_expansions);
     if config.mines_require_liberation {
         non_city_pool.retain(|&tile_id| tile_id != TileId::Core1);
     }
@@ -903,5 +960,52 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn create_tile_deck_lost_legion_includes_expansion_tiles_and_sorts_countryside() {
+        use mk_types::scoring::ExpansionId;
+
+        let mut config = crate::scenarios::first_reconnaissance();
+        config.enabled_expansions = vec![ExpansionId::LostLegion];
+        config.countryside_tile_count = 8;
+        config.core_tile_count = 3;
+        config.city_tile_count = 1;
+
+        assert_eq!(countryside_tiles_for_expansions(&config.enabled_expansions).len(), 14);
+        assert_eq!(non_city_core_tiles_for_expansions(&config.enabled_expansions).len(), 6);
+
+        let mut saw_ll_cs = false;
+        let mut saw_ll_core = false;
+        for seed in 1u32..50 {
+            let mut rng = mk_types::rng::RngState::new(seed);
+            let deck = create_tile_deck(&config, &mut rng);
+            assert_eq!(deck.countryside.len(), 8);
+            assert_eq!(deck.core.len(), 4);
+            let numbers: Vec<u8> = deck
+                .countryside
+                .iter()
+                .map(|&t| countryside_tile_number(t))
+                .collect();
+            let mut sorted = numbers.clone();
+            sorted.sort_unstable();
+            assert_eq!(numbers, sorted, "Lost Legion countryside deck must be sorted by tile number");
+            if deck
+                .countryside
+                .iter()
+                .any(|t| matches!(t, TileId::Countryside12 | TileId::Countryside13 | TileId::Countryside14))
+            {
+                saw_ll_cs = true;
+            }
+            if deck
+                .core
+                .iter()
+                .any(|t| matches!(t, TileId::Core9 | TileId::Core10))
+            {
+                saw_ll_core = true;
+            }
+        }
+        assert!(saw_ll_cs, "Lost Legion countryside tiles 12..=14 should enter the deck");
+        assert!(saw_ll_core, "Lost Legion core tiles 9..=10 should enter the deck");
     }
 }

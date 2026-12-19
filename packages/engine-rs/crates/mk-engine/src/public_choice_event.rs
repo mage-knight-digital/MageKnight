@@ -238,6 +238,18 @@ pub(crate) fn public_choice_description(
                         .get(index)
                         .map(|id| format!("Take {}", id.as_str()))
                 }
+                ChoiceResolution::MazeUnitSelect {
+                    eligible_unit_indices,
+                    ..
+                } => eligible_unit_indices.get(index).map(|unit_idx_opt| match unit_idx_opt {
+                    None => "Enter alone (no unit)".to_string(),
+                    Some(unit_idx) => state.players[player_idx]
+                        .units
+                        .get(*unit_idx)
+                        .and_then(|u| mk_data::units::get_unit(u.unit_id.as_str()))
+                        .map(|def| def.name.to_string())
+                        .unwrap_or_else(|| "Bring unit".to_string()),
+                }),
                 ChoiceResolution::ShapeshiftCardSelect { .. } => {
                     Some("Select a card to transform".to_string())
                 }
@@ -381,6 +393,7 @@ pub(crate) fn public_choice_description(
         | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_) => None,
     }
 }

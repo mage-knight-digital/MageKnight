@@ -60,6 +60,7 @@ pub(super) fn apply_begin_interaction(state: &mut GameState, player_idx: usize) 
 pub(super) fn apply_enter_site(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player_pos = state.players[player_idx]
         .position
@@ -78,6 +79,77 @@ pub(super) fn apply_enter_site(
         .ok_or_else(|| ApplyError::InternalError("EnterSite: no site on hex".into()))?;
 
     let site_type = site.site_type;
+
+    if matches!(site_type, SiteType::Maze | SiteType::Labyrinth) {
+        let hex_key = player_pos.key();
+        let path_shields = state.map.maze_path_shields.get(&hex_key);
+        let player_id = &state.players[player_idx].id;
+        if path_shields.is_some_and(|m| m.values().any(|owner| owner == player_id)) {
+            return Err(ApplyError::InternalError(
+                "EnterSite: player already has a shield on this Maze/Labyrinth".into(),
+            ));
+        }
+        if path_shields.is_some_and(|m| m.len() >= MazePath::ALL.len()) {
+            return Err(ApplyError::InternalError(
+                "EnterSite: all paths in this Maze/Labyrinth are already conquered".into(),
+            ));
+        }
+        let enemies_cfg = mk_data::sites::adventure_site_enemies(site_type)
+            .ok_or_else(|| ApplyError::InternalError("EnterSite: missing Maze enemy config".into()))?;
+        if !crate::legal_actions::sites::pile_has_tokens(state, enemies_cfg.color, enemies_cfg.count) {
+            return Err(ApplyError::InternalError(
+                "EnterSite: no enemy tokens available for Maze/Labyrinth".into(),
+            ));
+        }
+
+        state.players[player_idx]
+            .flags
+            .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+
+        let ready_unwounded: Vec<usize> = state.players[player_idx]
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.state == UnitState::Ready && !u.wounded)
+            .map(|(i, _)| i)
+            .collect();
+
+        if !ready_unwounded.is_empty() {
+            let mut eligible_unit_indices = Vec::with_capacity(1 + ready_unwounded.len());
+            eligible_unit_indices.push(None);
+            eligible_unit_indices.extend(ready_unwounded.into_iter().map(Some));
+            let options = vec![mk_types::effect::CardEffect::Noop; eligible_unit_indices.len()];
+            state.players[player_idx].pending.active = Some(ActivePending::Choice(
+                mk_types::pending::PendingChoice {
+                    card_id: None,
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: Vec::new(),
+                    movement_bonus_applied: false,
+                    resolution: mk_types::pending::ChoiceResolution::MazeUnitSelect {
+                        hex_coord: player_pos,
+                        site_type,
+                        eligible_unit_indices,
+                    },
+                },
+            ));
+        } else {
+            let baseline = state.players[player_idx].move_points;
+            state.players[player_idx].maze_entry = Some(MazeEntryState {
+                hex_coord: player_pos,
+                site_type,
+                chosen_unit_instance_id: None,
+                baseline_move_points: baseline,
+            });
+        }
+
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
 
     // Determine enemy tokens for combat
     let enemy_tokens: Vec<EnemyTokenId>;
@@ -163,6 +235,7 @@ pub(super) fn apply_enter_site(
         state.players[player_idx]
             .flags
             .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        undo_stack.set_checkpoint();
 
         return Ok(ApplyResult {
             needs_reenumeration: true,
@@ -320,7 +393,118 @@ pub(super) fn apply_enter_site(
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    undo_stack.set_checkpoint();
 
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn apply_enter_maze_path(
+    state: &mut GameState,
+    player_idx: usize,
+    path: MazePath,
+) -> Result<ApplyResult, ApplyError> {
+    let entry = state.players[player_idx]
+        .maze_entry
+        .clone()
+        .ok_or_else(|| ApplyError::InternalError("EnterMazePath: not in Maze entry".into()))?;
+
+    let hex_key = entry.hex_coord.key();
+    if state
+        .map
+        .maze_path_shields
+        .get(&hex_key)
+        .is_some_and(|m| m.contains_key(&path))
+    {
+        return Err(ApplyError::InternalError(
+            "EnterMazePath: chosen path is already conquered".into(),
+        ));
+    }
+
+    let cost = path.move_cost();
+    let fresh_move = state.players[player_idx]
+        .move_points
+        .saturating_sub(entry.baseline_move_points);
+    if fresh_move < cost {
+        return Err(ApplyError::InternalError(format!(
+            "EnterMazePath: need {cost} fresh move points, have {fresh_move}"
+        )));
+    }
+
+    let config = mk_data::sites::adventure_site_enemies(entry.site_type).ok_or_else(|| {
+        ApplyError::InternalError("EnterMazePath: site is not a Maze or Labyrinth".into())
+    })?;
+    let token = state
+        .enemy_tokens
+        .draw_token(config.color, &mut state.rng)
+        .ok_or_else(|| {
+            ApplyError::InternalError("EnterMazePath: no enemy tokens available".into())
+        })?;
+    let enemy_id_str = enemy_id_from_token(&token);
+    let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
+        ApplyError::InternalError(format!("EnterMazePath: unknown enemy {enemy_id_str}"))
+    })?;
+
+    {
+        let hex = state
+            .map
+            .hexes
+            .get_mut(&hex_key)
+            .ok_or_else(|| ApplyError::InternalError("EnterMazePath: hex missing".into()))?;
+        hex.enemies.push(HexEnemy {
+            token_id: token.clone(),
+            color: def.color,
+            is_revealed: true,
+        });
+    }
+
+    state.players[player_idx].move_points -= cost;
+    state.players[player_idx].maze_entry = None;
+
+    let entries = [combat::CombatEnemyEntry::map_token(
+        entry.hex_coord,
+        token,
+        false,
+    )];
+    let chosen = entry.chosen_unit_instance_id;
+    combat::execute_enter_combat_entries(
+        state,
+        player_idx,
+        &entries,
+        false,
+        Some(entry.hex_coord),
+        combat::EnterCombatOptions {
+            units_allowed: chosen.is_some(),
+            allowed_unit_instance_id: chosen,
+            maze_path: Some(path),
+            night_mana_rules: false,
+            discard_enemies_on_failure: true,
+            combat_context: CombatContext::MazeOrLabyrinth,
+            ..Default::default()
+        },
+    )
+    .map_err(|e| ApplyError::InternalError(format!("EnterMazePath: enter_combat failed: {e:?}")))?;
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn apply_abandon_maze_entry(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    if state.players[player_idx].maze_entry.is_none() {
+        return Err(ApplyError::InternalError(
+            "AbandonMazeEntry: not in Maze entry".into(),
+        ));
+    }
+    state.players[player_idx].maze_entry = None;
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
@@ -822,6 +1006,15 @@ pub(super) fn apply_assign_banner(
             hand_index
         )));
     }
+    if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+        state,
+        player_idx,
+        unit_instance_id.as_str(),
+    ) {
+        return Err(ApplyError::InternalError(
+            "AssignBanner: unit is not allowed during Maze/Labyrinth action".into(),
+        ));
+    }
     if !player.units.iter().any(|u| u.instance_id == *unit_instance_id) {
         return Err(ApplyError::InternalError(format!(
             "AssignBanner: unit '{}' not found",
@@ -876,6 +1069,15 @@ pub(super) fn apply_use_banner_courage(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
+    if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+        state,
+        player_idx,
+        unit_instance_id.as_str(),
+    ) {
+        return Err(ApplyError::InternalError(
+            "UseBannerCourage: unit is not allowed during Maze/Labyrinth action".into(),
+        ));
+    }
     let player = &mut state.players[player_idx];
 
     // Find the banner attachment
@@ -927,6 +1129,17 @@ pub(super) fn apply_use_banner_fear(
     attack_index: usize,
 ) -> Result<ApplyResult, ApplyError> {
     // Validate banner, unit, and enemy target in full before mutating state.
+    if let Some(ref combat) = state.combat {
+        if !crate::combat_resolution::is_unit_allowed_in_combat(
+            combat,
+            &state.players[player_idx],
+            unit_instance_id.as_str(),
+        ) {
+            return Err(ApplyError::InternalError(
+                "UseBannerFear: unit is not allowed in this combat".into(),
+            ));
+        }
+    }
     let (banner_idx, unit_idx) = {
         let player = &state.players[player_idx];
         let banner_idx = player
@@ -1315,6 +1528,7 @@ pub(super) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
             state.players[player_idx].fame += amount;
         }
         SiteReward::CrystalRoll { .. }
+        | SiteReward::CrystalChoice { .. }
         | SiteReward::DungeonRoll
         | SiteReward::Artifact { .. }
         | SiteReward::Spell { .. }
@@ -1386,6 +1600,12 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
             // Roll 0-5 mapping to R/B/G/W/Gold/Black.
             resolve_crystal_rolls(state, player_idx, count);
         }
+        SiteReward::CrystalChoice { count } => {
+            if count > 0 {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::CrystalChoice { remaining: count });
+            }
+        }
         SiteReward::DungeonRoll => {
             // Roll a mana die: gold/black → Spell, basic color → Artifact.
             let roll = state.rng.next_int(0, 5) as usize;
@@ -1426,8 +1646,14 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
             }
         }
         SiteReward::Spell { .. } | SiteReward::AdvancedAction { .. } | SiteReward::Unit => {
-            // Auto-skip Unit if no units available in offer
-            if matches!(reward, SiteReward::Unit) && state.offers.units.is_empty() {
+            // Auto-skip if corresponding offer is empty so player never deadlocks.
+            let empty = match reward {
+                SiteReward::Unit => state.offers.units.is_empty(),
+                SiteReward::Spell { .. } => state.offers.spells.is_empty(),
+                SiteReward::AdvancedAction { .. } => state.offers.advanced_actions.is_empty(),
+                _ => false,
+            };
+            if empty {
                 return;
             }
             state.players[player_idx].pending.active = Some(ActivePending::SiteRewardChoice {
@@ -1496,19 +1722,26 @@ pub(super) fn apply_resolve_crystal_roll_color(
         ApplyError::InternalError("ResolveCrystalRollColor: no active pending".into())
     })?;
 
-    let remaining_rolls = match pending {
-        ActivePending::CrystalRollColorChoice { remaining_rolls } => remaining_rolls,
+    match pending {
+        ActivePending::CrystalRollColorChoice { remaining_rolls } => {
+            crate::mana::gain_crystal(&mut state.players[player_idx], color);
+            if remaining_rolls > 0 {
+                resolve_crystal_rolls(state, player_idx, remaining_rolls);
+            }
+        }
+        ActivePending::CrystalChoice { remaining } => {
+            crate::mana::gain_crystal(&mut state.players[player_idx], color);
+            if remaining > 1 {
+                state.players[player_idx].pending.active = Some(ActivePending::CrystalChoice {
+                    remaining: remaining - 1,
+                });
+            }
+        }
         _ => {
             return Err(ApplyError::InternalError(
-                "ResolveCrystalRollColor: active pending is not CrystalRollColorChoice".into(),
+                "ResolveCrystalRollColor: active pending is not CrystalRollColorChoice or CrystalChoice".into(),
             ));
         }
-    };
-
-    crate::mana::gain_crystal(&mut state.players[player_idx], color);
-
-    if remaining_rolls > 0 {
-        resolve_crystal_rolls(state, player_idx, remaining_rolls);
     }
     promote_site_reward(state, player_idx);
 

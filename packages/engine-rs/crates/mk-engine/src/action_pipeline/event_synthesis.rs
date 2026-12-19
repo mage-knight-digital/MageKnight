@@ -700,6 +700,8 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::BeginInteraction => "BeginInteraction".to_string(),
         LegalAction::BeginPeacefulMomentHealing => "BeginPeacefulMomentHealing".to_string(),
         LegalAction::EnterSite => "EnterSite".to_string(),
+        LegalAction::EnterMazePath { .. } => "EnterMazePath".to_string(),
+        LegalAction::AbandonMazeEntry => "AbandonMazeEntry".to_string(),
         LegalAction::InteractSite { .. } => "InteractSite".to_string(),
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite".to_string(),
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit".to_string(),
@@ -823,6 +825,7 @@ fn action_detail(action: &LegalAction) -> Option<String> {
             }
         }),
         LegalAction::ResolveCrystalRollColor { color } => Some(format!("{color:?}")),
+        LegalAction::EnterMazePath { path } => Some(format!("{path:?} ({})", path.move_cost())),
         LegalAction::ResolveGladeWound { choice } => Some(format!("{choice:?}")),
         LegalAction::Move { target, cost } => {
             Some(format!("to ({}, {}) cost {cost}", target.q, target.r))

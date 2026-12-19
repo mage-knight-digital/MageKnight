@@ -30,6 +30,7 @@ import {
   extractDamageToHeroOptions,
   extractDamageToUnitOptions,
   extractHexCostReductionTargets,
+  extractMazeEntryActions,
   extractRewardSelectionActions,
   extractSiteActions,
   extractTerrainCostReductionOptions,
@@ -99,6 +100,17 @@ describe("site conquest reward legal action extractors", () => {
 
     const options = extractCrystalRollColorOptions(actions);
     expect(options.map((o) => o.color)).toEqual(["red", "blue", "white"]);
+  });
+
+  it("extracts Maze/Labyrinth path and abandon actions", () => {
+    const actions: LegalAction[] = [
+      { EnterMazePath: { path: "short" } },
+      { EnterMazePath: { path: "long" } },
+      "AbandonMazeEntry",
+    ];
+    const parsed = extractMazeEntryActions(actions);
+    expect(parsed.pathOptions.map((o) => o.path)).toEqual(["short", "long"]);
+    expect(parsed.abandonAction).toBe("AbandonMazeEntry");
   });
 
   it("extracts SelectReward, DisbandUnitForReward, and ForfeitUnitReward options", () => {

@@ -10,10 +10,10 @@ use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_NORMAL_FLIP_SKILL_BACK,
-    SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
-    SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
-    SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
+    SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
+    SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_RAMPAGING_CHALLENGE_ADD,
+    SOURCE_RAMPAGING_CHALLENGE_CONFIRM, SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB,
+    SOURCE_VOLKARE_FLEE, SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
 
 /// Derive the source string for a legal action and return its SOURCE_VOCAB index.
@@ -95,6 +95,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
 
         // === Sites ===
         LegalAction::EnterSite => "normal.site.enter",
+        LegalAction::EnterMazePath { .. } => SOURCE_MAZE_PATH,
+        LegalAction::AbandonMazeEntry => SOURCE_MAZE_ABANDON,
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
         | LegalAction::SpendHealingOnUnit { .. } => "normal.site.interact",
@@ -423,6 +425,8 @@ mod tests {
             LegalAction::ActivateTactic,
             LegalAction::InitiateManaSearch,
             LegalAction::EnterSite,
+            LegalAction::EnterMazePath { path: mk_types::enums::MazePath::Short },
+            LegalAction::AbandonMazeEntry,
             LegalAction::InteractSite { healing: 1 },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,

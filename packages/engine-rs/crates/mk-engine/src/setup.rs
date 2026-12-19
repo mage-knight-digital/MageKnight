@@ -182,6 +182,7 @@ fn create_player(
         wounds_received_this_turn: WoundsReceived::default(),
         time_bending_set_aside_cards: Vec::new(),
         mysterious_box_state: None,
+        maze_entry: None,
         end_turn_step: EndTurnStage::Start,
         scheduled_card_effects: Vec::new(),
 
@@ -241,6 +242,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         tile_slots: BTreeMap::new(),
         walls: BTreeSet::new(),
         overlay_tiles: BTreeMap::new(),
+        maze_path_shields: BTreeMap::new(),
     }
 }
 

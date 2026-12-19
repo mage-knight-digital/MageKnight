@@ -141,8 +141,15 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         // Disease: only in combat (sets armor for blocked enemies)
         CardEffect::Disease => state.combat.is_some(),
 
-        // Energy Flow: need at least one spent unit
-        CardEffect::EnergyFlow { .. } => player.units.iter().any(|u| u.state == UnitState::Spent),
+        // Energy Flow: need at least one spent (and allowed) unit
+        CardEffect::EnergyFlow { .. } => player.units.iter().any(|u| {
+            u.state == UnitState::Spent
+                && crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    u.instance_id.as_str(),
+                )
+        }),
 
         CardEffect::ManaBolt { .. } => super::spells::mana_bolt_payable_colors(state, |color| {
             crate::mana::can_afford_mana_cost(state, player_idx, color)
@@ -174,8 +181,14 @@ pub(crate) fn is_resolvable_excluding_hand_index(
 
         // === Advanced Action effects ===
         CardEffect::SelectUnitForModifier { .. } => {
-            // Resolvable if player has at least one unit
-            !player.units.is_empty()
+            // Resolvable if player has at least one allowed unit
+            player.units.iter().any(|u| {
+                crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    u.instance_id.as_str(),
+                )
+            })
         }
         CardEffect::SongOfWindPowered => true,
         CardEffect::RushOfAdrenaline { .. } => true,
@@ -242,8 +255,15 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             .is_some_and(|combat| combat.enemies.iter().any(is_spell_targetable_enemy)),
         CardEffect::Meditation { .. } => true,
         CardEffect::ReadyUnitsBudget { .. } => {
-            // Need at least one spent unit
-            player.units.iter().any(|u| u.state == UnitState::Spent)
+            // Need at least one spent (and allowed) unit
+            player.units.iter().any(|u| {
+                u.state == UnitState::Spent
+                    && crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                        state,
+                        player_idx,
+                        u.instance_id.as_str(),
+                    )
+            })
         }
         CardEffect::GrantWoundImmunity => true,
 

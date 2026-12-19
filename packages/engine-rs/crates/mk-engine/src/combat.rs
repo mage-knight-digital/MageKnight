@@ -34,6 +34,8 @@ pub enum CombatError {
 /// Options for entering combat.
 pub struct EnterCombatOptions {
     pub units_allowed: bool,
+    pub allowed_unit_instance_id: Option<UnitInstanceId>,
+    pub maze_path: Option<MazePath>,
     pub night_mana_rules: bool,
     pub assault_origin: Option<HexCoord>,
     pub discard_enemies_on_failure: bool,
@@ -46,6 +48,8 @@ impl Default for EnterCombatOptions {
     fn default() -> Self {
         Self {
             units_allowed: true,
+            allowed_unit_instance_id: None,
+            maze_path: None,
             night_mana_rules: false,
             assault_origin: None,
             discard_enemies_on_failure: false,
@@ -319,6 +323,8 @@ pub fn execute_enter_combat_entries(
         enemies,
         is_at_fortified_site: is_fortified,
         units_allowed: options.units_allowed,
+        allowed_unit_instance_id: options.allowed_unit_instance_id,
+        maze_path: options.maze_path,
         night_mana_rules: options.night_mana_rules,
         assault_origin: options.assault_origin,
         combat_hex_coord,

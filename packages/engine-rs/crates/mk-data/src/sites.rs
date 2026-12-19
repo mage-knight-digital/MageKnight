@@ -3,7 +3,7 @@
 //! Pure functions returning static site data — fortification, inhabitance,
 //! adventure site status, enemy draws, and healing costs.
 
-use mk_types::enums::{EnemyColor, OverlayTileType, SiteType};
+use mk_types::enums::{EnemyColor, MazePath, OverlayTileType, SiteType};
 use mk_types::pending::SiteReward;
 
 // =============================================================================
@@ -106,6 +106,25 @@ pub fn conquest_reward(site_type: SiteType) -> Option<SiteReward> {
     }
 }
 
+/// Get the path-specific reward for conquering a Maze or Labyrinth path.
+///
+/// - Maze: Short → 2 chosen crystals, Medium → 1 Spell, Long → 1 Artifact.
+/// - Labyrinth: same base reward plus 1 Advanced Action on all three paths.
+pub fn maze_labyrinth_reward(site_type: SiteType, path: MazePath) -> Option<SiteReward> {
+    let base = match path {
+        MazePath::Short => SiteReward::CrystalChoice { count: 2 },
+        MazePath::Medium => SiteReward::Spell { count: 1 },
+        MazePath::Long => SiteReward::Artifact { count: 1 },
+    };
+    match site_type {
+        SiteType::Maze => Some(base),
+        SiteType::Labyrinth => Some(SiteReward::Compound {
+            rewards: vec![base, SiteReward::AdvancedAction { count: 1 }],
+        }),
+        _ => None,
+    }
+}
+
 // =============================================================================
 // Site properties
 // =============================================================================
@@ -170,8 +189,13 @@ pub fn get_site_properties(site_type: SiteType) -> SiteProperties {
             inhabited: false,
             adventure_site: true,
         },
+        SiteType::Maze | SiteType::Labyrinth => SiteProperties {
+            fortified: false,
+            inhabited: false,
+            adventure_site: true,
+        },
         SiteType::MagicalGlade | SiteType::Mine | SiteType::DeepMine | SiteType::Portal
-        | SiteType::AncientRuins | SiteType::Maze | SiteType::Labyrinth
+        | SiteType::AncientRuins
         | SiteType::VolkaresCamp | SiteType::HiddenValley | SiteType::Necropolis
         | SiteType::Graveyard => SiteProperties {
             fortified: false,
@@ -228,6 +252,14 @@ pub fn adventure_site_enemies(site_type: SiteType) -> Option<AdventureSiteEnemie
             color: EnemyColor::Brown,
             count: 2,
         }),
+        SiteType::Maze => Some(AdventureSiteEnemies {
+            color: EnemyColor::Brown,
+            count: 1,
+        }),
+        SiteType::Labyrinth => Some(AdventureSiteEnemies {
+            color: EnemyColor::Red,
+            count: 1,
+        }),
         _ => None,
     }
 }
@@ -248,7 +280,10 @@ pub fn healing_cost(site_type: SiteType) -> Option<u32> {
 
 /// Whether this site type draws fresh enemies each entry (vs reusing hex enemies).
 pub fn draws_fresh_enemies(site_type: SiteType) -> bool {
-    matches!(site_type, SiteType::Dungeon | SiteType::Tomb)
+    matches!(
+        site_type,
+        SiteType::Dungeon | SiteType::Tomb | SiteType::Maze | SiteType::Labyrinth
+    )
 }
 
 /// Whether defeated enemies on this site are replaced by newly drawn tokens when combat fails.
@@ -270,6 +305,8 @@ mod tests {
         assert!(is_adventure_site(SiteType::Tomb));
         assert!(is_adventure_site(SiteType::MonsterDen));
         assert!(is_adventure_site(SiteType::SpawningGrounds));
+        assert!(is_adventure_site(SiteType::Maze));
+        assert!(is_adventure_site(SiteType::Labyrinth));
         assert!(!is_adventure_site(SiteType::Village));
         assert!(!is_adventure_site(SiteType::Keep));
         assert!(!is_adventure_site(SiteType::Mine));
@@ -310,6 +347,14 @@ mod tests {
         assert_eq!(sg.color, EnemyColor::Brown);
         assert_eq!(sg.count, 2);
 
+        let maze = adventure_site_enemies(SiteType::Maze).unwrap();
+        assert_eq!(maze.color, EnemyColor::Brown);
+        assert_eq!(maze.count, 1);
+
+        let labyrinth = adventure_site_enemies(SiteType::Labyrinth).unwrap();
+        assert_eq!(labyrinth.color, EnemyColor::Red);
+        assert_eq!(labyrinth.count, 1);
+
         assert!(adventure_site_enemies(SiteType::Village).is_none());
     }
 
@@ -326,8 +371,56 @@ mod tests {
     fn fresh_enemy_draws() {
         assert!(draws_fresh_enemies(SiteType::Dungeon));
         assert!(draws_fresh_enemies(SiteType::Tomb));
+        assert!(draws_fresh_enemies(SiteType::Maze));
+        assert!(draws_fresh_enemies(SiteType::Labyrinth));
         assert!(!draws_fresh_enemies(SiteType::MonsterDen));
         assert!(!draws_fresh_enemies(SiteType::SpawningGrounds));
+    }
+
+    #[test]
+    fn maze_labyrinth_rewards_match_canonical_rules() {
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Maze, MazePath::Short),
+            Some(SiteReward::CrystalChoice { count: 2 })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Maze, MazePath::Medium),
+            Some(SiteReward::Spell { count: 1 })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Maze, MazePath::Long),
+            Some(SiteReward::Artifact { count: 1 })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Labyrinth, MazePath::Short),
+            Some(SiteReward::Compound {
+                rewards: vec![
+                    SiteReward::CrystalChoice { count: 2 },
+                    SiteReward::AdvancedAction { count: 1 },
+                ],
+            })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Labyrinth, MazePath::Medium),
+            Some(SiteReward::Compound {
+                rewards: vec![
+                    SiteReward::Spell { count: 1 },
+                    SiteReward::AdvancedAction { count: 1 },
+                ],
+            })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Labyrinth, MazePath::Long),
+            Some(SiteReward::Compound {
+                rewards: vec![
+                    SiteReward::Artifact { count: 1 },
+                    SiteReward::AdvancedAction { count: 1 },
+                ],
+            })
+        );
+        assert!(maze_labyrinth_reward(SiteType::Dungeon, MazePath::Short).is_none());
+        assert!(conquest_reward(SiteType::Maze).is_none());
+        assert!(conquest_reward(SiteType::Labyrinth).is_none());
     }
 
     #[test]

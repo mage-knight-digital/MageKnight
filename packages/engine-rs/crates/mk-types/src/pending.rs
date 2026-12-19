@@ -599,6 +599,12 @@ pub enum ChoiceResolution {
         give_skill_id: SkillId,
         offer_skill_ids: Vec<SkillId>,
     },
+    /// Maze/Labyrinth entry: choose 0 or 1 ready, unwounded unit to accompany you.
+    MazeUnitSelect {
+        hex_coord: HexCoord,
+        site_type: SiteType,
+        eligible_unit_indices: Vec<Option<usize>>,
+    },
 }
 
 /// Pending choice — when a card, skill, or unit ability requires player selection.
@@ -930,6 +936,8 @@ pub enum SiteReward {
     Spell { count: u32 },
     Artifact { count: u32 },
     CrystalRoll { count: u32 },
+    /// Player manually chooses `count` basic-color crystals (overflow converts to mana token).
+    CrystalChoice { count: u32 },
     AdvancedAction { count: u32 },
     Fame { amount: u32 },
     Unit,
@@ -1016,6 +1024,10 @@ pub enum ActivePending {
     /// Crystal roll came up gold — player chooses which color crystal to gain.
     CrystalRollColorChoice {
         remaining_rolls: u32,
+    },
+    /// Player chooses `remaining` crystals of any basic color (Maze/Labyrinth short path).
+    CrystalChoice {
+        remaining: u32,
     },
     /// Player is selecting additional adjacent rampaging enemy hexes to include in one combat.
     ChallengeRampagingSelection(PendingRampagingChallenge),

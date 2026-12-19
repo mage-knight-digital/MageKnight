@@ -106,6 +106,7 @@ pub fn option_action_identity(
         | ActivePending::SiteRewardChoice { .. }
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_) => None,
     }
 }

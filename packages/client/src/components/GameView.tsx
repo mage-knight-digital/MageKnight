@@ -30,6 +30,7 @@ import { MeditationDecision } from "./Overlays/MeditationDecision";
 import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
 import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
 import { RampagingChallengeOverlay } from "./Overlays/RampagingChallengeOverlay";
+import { MazePathOverlay } from "./Overlays/MazePathOverlay";
 import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOverlay";
 import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
 import { VolkareAttackOverlay } from "./Overlays/VolkareAttackOverlay";
@@ -155,6 +156,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       />
       <HexCostReductionOverlay />
       <RampagingChallengeOverlay />
+      <MazePathOverlay />
       <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />
       <VolkareAttackOverlay />

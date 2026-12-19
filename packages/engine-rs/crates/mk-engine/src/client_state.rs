@@ -273,6 +273,11 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             .active
             .as_ref()
             .map(|active| to_client_pending(active, player, is_self, state)),
+        maze_entry: if is_self {
+            player.maze_entry.clone()
+        } else {
+            None
+        },
     }
 }
 
@@ -442,7 +447,9 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::TomeOfAllSpells(_) => "tome_of_all_spells",
         ActivePending::CircletOfProficiency(_) => "circlet_of_proficiency",
         ActivePending::ArtifactSelection(_) => "artifact_selection",
-        ActivePending::CrystalRollColorChoice { .. } => "crystal_roll_color",
+        ActivePending::CrystalRollColorChoice { .. } | ActivePending::CrystalChoice { .. } => {
+            "crystal_roll_color"
+        }
         ActivePending::ChallengeRampagingSelection(_) => {
             PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION
         }
@@ -486,6 +493,11 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                         is_burned: s.is_burned,
                         city_color: s.city_color,
                         mine_color: s.mine_color,
+                        maze_paths: map
+                            .maze_path_shields
+                            .get(&key)
+                            .cloned()
+                            .unwrap_or_default(),
                     }),
                     rampaging_enemies: hex.rampaging_enemies.to_vec(),
                     enemies: hex.enemies.iter().map(to_client_hex_enemy).collect(),

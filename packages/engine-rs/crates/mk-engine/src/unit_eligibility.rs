@@ -1,7 +1,35 @@
 //! Shared eligibility rules for effects and abilities that target player units.
 
-use mk_types::enums::UnitState;
-use mk_types::state::PlayerUnit;
+use mk_types::enums::{CombatContext, UnitState};
+use mk_types::state::{GameState, PlayerUnit};
+
+/// Whether `unit_instance_id` may currently be targeted or used under an active
+/// Maze/Labyrinth action restriction (both Move-spending sub-phase and combat).
+pub(crate) fn is_unit_allowed_by_maze_restriction(
+    state: &GameState,
+    player_idx: usize,
+    unit_instance_id: &str,
+) -> bool {
+    let player = &state.players[player_idx];
+    if let Some(ref entry) = player.maze_entry {
+        return entry
+            .chosen_unit_instance_id
+            .as_ref()
+            .is_some_and(|id| id.as_str() == unit_instance_id);
+    }
+    if let Some(ref combat) = state.combat {
+        if combat.allowed_unit_instance_id.is_some()
+            || combat.combat_context == CombatContext::MazeOrLabyrinth
+        {
+            return combat.units_allowed
+                && combat
+                    .allowed_unit_instance_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == unit_instance_id);
+        }
+    }
+    true
+}
 
 /// Return spent units at or below the level cap that a Ready Unit effect can target.
 pub(crate) fn ready_unit_target_indices(units: &[PlayerUnit], max_level: u8) -> Vec<usize> {

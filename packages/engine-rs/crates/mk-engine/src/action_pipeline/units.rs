@@ -145,6 +145,15 @@ pub(super) fn apply_activate_unit(
         ));
     }
 
+    if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+        state,
+        player_idx,
+        unit_instance_id.as_str(),
+    ) {
+        return Err(ApplyError::InternalError(
+            "ActivateUnit: unit is not allowed during Maze/Labyrinth action".into(),
+        ));
+    }
     if let Some(ref combat) = state.combat {
         crate::legal_actions::units::unit_combat_gate(
             state,

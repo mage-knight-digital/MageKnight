@@ -40,6 +40,7 @@ import {
   useRegisterDismissiblePanel,
 } from "../../contexts/OverlayContext";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
+import { MazePathSummary } from "../MazePathSummary";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { SiteIcon, GameIcon, type SiteIconType, type GameIconType } from "../Icons";
 import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
@@ -913,6 +914,17 @@ export function SitePanel({
             )}
 
             {/* Special Rules Section */}
+            {hex?.site && (hex.site.siteType === "maze" || hex.site.siteType === "labyrinth") && (
+              <section className="site-panel__section">
+                <h3 className="site-panel__section-title">
+                  <GameIcon type="fame" size={20} className="site-panel__section-icon" />
+                  Paths
+                </h3>
+                <div className="site-panel__section-content">
+                  <MazePathSummary site={hex.site} players={state?.players} />
+                </div>
+              </section>
+            )}
             {shouldShowSpecial && computedInfo.special && computedInfo.special.length > 0 && (
               <section className="site-panel__section">
                 <h3 className="site-panel__section-title">

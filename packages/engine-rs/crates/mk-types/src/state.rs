@@ -391,6 +391,17 @@ impl TryFrom<SerializedEndTurnStage> for EndTurnStage {
     }
 }
 
+/// Pre-combat Move-spending state after announcing entry to a Maze or Labyrinth.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MazeEntryState {
+    pub hex_coord: HexCoord,
+    pub site_type: SiteType,
+    pub chosen_unit_instance_id: Option<UnitInstanceId>,
+    pub baseline_move_points: u32,
+}
+
 /// Full player state. Uses `PendingQueue` instead of 20+ separate Option fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerState {
@@ -481,6 +492,10 @@ pub struct PlayerState {
 
     // Mysterious Box
     pub mysterious_box_state: Option<MysteriousBoxState>,
+
+    // Maze / Labyrinth pre-combat Move-spending state
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maze_entry: Option<MazeEntryState>,
 
     // End-turn artifact tracking
     pub end_turn_step: EndTurnStage,
@@ -632,6 +647,12 @@ pub struct CombatState {
     #[serde(default)]
     pub is_wall_fortified: bool,
     pub units_allowed: bool,
+    /// When set (Maze/Labyrinth with a chosen unit), only this unit instance may participate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_unit_instance_id: Option<UnitInstanceId>,
+    /// Chosen path when fighting inside a Maze or Labyrinth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maze_path: Option<MazePath>,
     pub night_mana_rules: bool,
     pub assault_origin: Option<HexCoord>,
     pub combat_hex_coord: Option<HexCoord>,
@@ -703,6 +724,8 @@ impl Default for CombatState {
             is_at_fortified_site: false,
             is_wall_fortified: false,
             units_allowed: true,
+            allowed_unit_instance_id: None,
+            maze_path: None,
             night_mana_rules: false,
             assault_origin: None,
             combat_hex_coord: None,
@@ -733,6 +756,17 @@ impl Default for CombatState {
 }
 
 impl CombatState {
+    /// Returns true if `unit_instance_id` is allowed under this combat's unit restriction.
+    pub fn is_unit_allowed(&self, unit_instance_id: &UnitInstanceId) -> bool {
+        if !self.units_allowed {
+            return false;
+        }
+        match &self.allowed_unit_instance_id {
+            Some(allowed) => allowed == unit_instance_id,
+            None => true,
+        }
+    }
+
     /// Returns true if this combat is against General Volkare's army.
     pub fn is_volkare_combat(&self) -> bool {
         self.combat_context == CombatContext::Volkare
@@ -915,6 +949,9 @@ pub struct MapState {
     /// Placed single-hex location overlay tiles, keyed by `HexCoord::key()`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub overlay_tiles: BTreeMap<String, OverlayTile>,
+    /// Per-path conquered shield ownership for Maze/Labyrinth hexes, keyed by `HexCoord::key()`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub maze_path_shields: BTreeMap<String, BTreeMap<MazePath, PlayerId>>,
 }
 
 /// A single-hex location overlay tile placed over a revealed map hex.

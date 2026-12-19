@@ -91,6 +91,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::BeginInteraction => "BeginInteraction",
         LegalAction::BeginPeacefulMomentHealing => "BeginPeacefulMomentHealing",
         LegalAction::EnterSite => "EnterSite",
+        LegalAction::EnterMazePath { .. } => "EnterMazePath",
+        LegalAction::AbandonMazeEntry => "AbandonMazeEntry",
         LegalAction::InteractSite { .. } => "InteractSite",
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite",
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit",

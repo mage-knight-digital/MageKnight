@@ -414,6 +414,7 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
             mk_types::pending::SiteReward::Unit => "Select a unit reward",
             mk_types::pending::SiteReward::Artifact { .. }
             | mk_types::pending::SiteReward::CrystalRoll { .. }
+            | mk_types::pending::SiteReward::CrystalChoice { .. }
             | mk_types::pending::SiteReward::Fame { .. }
             | mk_types::pending::SiteReward::Compound { .. }
             | mk_types::pending::SiteReward::DungeonRoll => "Select reward",
@@ -433,6 +434,7 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
         },
         ActivePending::ArtifactSelection(_) => "Select artifact to keep",
         ActivePending::CrystalRollColorChoice { .. } => "Choose crystal color",
+        ActivePending::CrystalChoice { .. } => "Choose crystal color",
         ActivePending::ChallengeRampagingSelection(pending) => match pending.origin {
             mk_types::pending::RampagingChallengeOrigin::Assault { .. } => {
                 "Challenge rampaging enemies adjacent to assault"
@@ -596,6 +598,7 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         | ActivePending::SiteRewardChoice { .. }
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_) => Vec::new(),
     }
 }
@@ -815,6 +818,7 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_) => None,
     }
 }
@@ -1372,7 +1376,8 @@ pub fn describe_choice_resolution_semantics(
         | ChoiceResolution::OrbOfTwilightColor { .. }
         | ChoiceResolution::MysticalMapSlot { .. }
         | ChoiceResolution::TomeOfRelearningGiveSkill { .. }
-        | ChoiceResolution::TomeOfRelearningTakeSkill { .. } => Some(Sem::EffectDriven),
+        | ChoiceResolution::TomeOfRelearningTakeSkill { .. }
+        | ChoiceResolution::MazeUnitSelect { .. } => Some(Sem::EffectDriven),
     }
 }
 

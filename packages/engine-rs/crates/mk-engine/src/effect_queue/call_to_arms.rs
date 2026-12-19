@@ -66,6 +66,9 @@ fn ability_is_borrowable(
             return false;
         }
     }
+    if state.players[player_idx].maze_entry.is_some() {
+        return false;
+    }
     if let Some(combat) = state.combat.as_deref() {
         let gate = if require_heroes_paid {
             unit_combat_gate(state, player_idx, combat, unit.id, None)

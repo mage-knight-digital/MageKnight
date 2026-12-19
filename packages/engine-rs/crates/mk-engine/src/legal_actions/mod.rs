@@ -302,6 +302,29 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
+    // Maze/Labyrinth pre-combat Move-spending sub-phase: only Move cards/sideways,
+    // chosen unit activation/banners, skills, faction tokens, EnterMazePath,
+    // AbandonMazeEntry, and Undo are legal.
+    if player.maze_entry.is_some() {
+        enumerate_normal_cards(state, player_idx, &mut actions);
+        enumerate_unit_activations(state, player_idx, &mut actions);
+        enumerate_skill_activations(state, player_idx, &mut actions);
+        enumerate_returnable_skills(state, player_idx, &mut actions);
+        enumerate_skill_flip_backs(state, player_idx, &mut actions);
+        faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
+        turn_options::enumerate_banner_assignments(state, player_idx, &mut actions);
+        turn_options::enumerate_banner_courage(state, player_idx, &mut actions);
+        sites::enumerate_maze_entry_actions(state, player_idx, &mut actions);
+        if undo.can_undo() {
+            actions.push(LegalAction::Undo);
+        }
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+
     // Normal turn.
     enumerate_normal_cards(state, player_idx, &mut actions);
     enumerate_unit_activations(state, player_idx, &mut actions);

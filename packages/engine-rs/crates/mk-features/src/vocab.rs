@@ -26,10 +26,13 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v8: Krang skill flip-back action & sources (`#1473`)
 /// - v9: Shades of Tezla location overlay site types (`#520`)
 /// - v10: multi-hex rampaging challenge actions, mode, and sources (`#1027`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 10;
+/// - v11: Maze & Labyrinth path commitment and abandon actions & sources (`#532`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 11;
 
+pub(crate) const ACTION_ABANDON_MAZE_ENTRY: &str = "ABANDON_MAZE_ENTRY";
 pub(crate) const ACTION_ADD_RAMPAGING_HEX: &str = "ADD_RAMPAGING_HEX";
 pub(crate) const ACTION_CONFIRM_RAMPAGING_CHALLENGE: &str = "CONFIRM_RAMPAGING_CHALLENGE";
+pub(crate) const ACTION_ENTER_MAZE_PATH: &str = "ENTER_MAZE_PATH";
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
 pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
 pub(crate) const ACTION_FLIP_SKILL_BACK: &str = "FLIP_SKILL_BACK";
@@ -43,6 +46,8 @@ pub(crate) const SOURCE_VOLKARE_LIMITED: &str = "volkare_attack.limited";
 pub(crate) const SOURCE_ROTATE_MASTER_OF_CHAOS_FREE: &str = "normal.skills.rotate_master_of_chaos_free";
 pub(crate) const SOURCE_COMBAT_FLIP_SKILL_BACK: &str = "combat.skills.flip_back";
 pub(crate) const SOURCE_NORMAL_FLIP_SKILL_BACK: &str = "normal.skills.flip_back";
+pub(crate) const SOURCE_MAZE_ABANDON: &str = "normal.site.maze_abandon";
+pub(crate) const SOURCE_MAZE_PATH: &str = "normal.site.maze_path";
 
 /// Stable external name for the card vocabulary.
 pub const CARD_VOCAB_NAME: &str = "card";
@@ -253,6 +258,7 @@ pub fn encode_site_type(site_type: SiteType) -> u16 {
 
 define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "ACTIVATE_TACTIC", "ACTIVATE_UNIT",
+    ACTION_ABANDON_MAZE_ENTRY,
     ACTION_ADD_RAMPAGING_HEX,
     "ALTAR_TRIBUTE",
     "ANNOUNCE_END_OF_ROUND", "APPLY_BLOCK_BOOST",
@@ -267,6 +273,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
     "END_COMBAT_PHASE", "END_TURN",
     "ENTER_SITE", "EXPLORE",
+    ACTION_ENTER_MAZE_PATH,
     ACTION_FLIP_SKILL_BACK,
     "FORFEIT_TURN", "FORFEIT_UNIT_REWARD",
     "INTERACT",
@@ -368,6 +375,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "normal.site.buy_city_aa_deck",
     "normal.site.buy_spell", "normal.site.enter",
     "normal.site.interact",
+    SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
     "normal.skills.activate", SOURCE_NORMAL_FLIP_SKILL_BACK, "normal.skills.return",
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
     "normal.tactic.activate",
@@ -445,15 +453,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v10() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 10);
+    fn golden_vocab_fingerprints_match_v11() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 11);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 73, 0x85ff_04b0_d549_8f52),
-            (ACTION_TYPE_VOCAB_NAME, 81, 0x943b_d5b0_1b8a_1313),
+            (ACTION_TYPE_VOCAB_NAME, 83, 0x6eae_2087_852f_f29d),
             (MODE_VOCAB_NAME, 28, 0xe9f4_5fa2_22d3_6654),
-            (SOURCE_VOCAB_NAME, 141, 0xba6d_f6af_385e_ae50),
+            (SOURCE_VOCAB_NAME, 143, 0x8e9b_2cfc_a8cb_5794),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -571,7 +579,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 10);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 11);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

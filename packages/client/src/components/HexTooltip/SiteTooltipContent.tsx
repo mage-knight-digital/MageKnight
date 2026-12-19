@@ -12,6 +12,7 @@ import type { TimeOfDay } from "@mage-knight/shared";
 import { TIME_OF_DAY_NIGHT, getSiteTooltipInfo } from "@mage-knight/shared";
 import type { ClientHexEnemy, ClientPlayer, ClientSite } from "../../rust";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
+import { MazePathSummary } from "../MazePathSummary";
 import { CrystalIcon, GameIcon } from "../Icons";
 import { formatCityName } from "../../utils/formatCityName";
 import { getTooltipLineStyle } from "./tooltipAnimation";
@@ -305,6 +306,8 @@ export function SiteTooltipContent({
           <span className="site-tooltip__line-text">{rule}</span>
         </div>
       ))}
+
+      <MazePathSummary site={site} players={players} />
 
       <CityShieldSummary
         site={site}

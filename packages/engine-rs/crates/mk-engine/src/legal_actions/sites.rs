@@ -4,7 +4,7 @@ use mk_data::sites::{
     adventure_site_enemies, draws_fresh_enemies, is_adventure_site, CITY_AA_PURCHASE_COST,
     CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST,
 };
-use mk_types::enums::{BasicManaColor, SiteType};
+use mk_types::enums::{BasicManaColor, MazePath, SiteType};
 use mk_types::legal_action::LegalAction;
 use mk_types::state::{GameState, PlayerFlags};
 
@@ -51,8 +51,16 @@ pub(super) fn enumerate_site_actions(
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
     {
         // Dungeon/Tomb can be re-entered when conquered (for fame).
+        // Maze/Labyrinth allow entry only if player has no shield here and < 3 paths conquered.
         // MonsterDen/SpawningGrounds cannot be entered when conquered.
-        let can_enter = if draws_fresh_enemies(site.site_type) {
+        let can_enter = if matches!(site.site_type, SiteType::Maze | SiteType::Labyrinth) {
+            let path_shields = state.map.maze_path_shields.get(&pos.key());
+            let player_already_has_shield =
+                path_shields.is_some_and(|m| m.values().any(|owner| owner == &player.id));
+            let open_paths =
+                MazePath::ALL.len().saturating_sub(path_shields.map_or(0, |m| m.len()));
+            !player_already_has_shield && open_paths > 0
+        } else if draws_fresh_enemies(site.site_type) {
             // Dungeon/Tomb: always enterable (draw fresh enemies each time)
             true
         } else {
@@ -292,8 +300,29 @@ fn collect_altar_mana_sources(
         .unwrap_or_default()
 }
 
+/// Enumerate Maze/Labyrinth path commitments and abandon action while in `player.maze_entry`.
+pub(super) fn enumerate_maze_entry_actions(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    let player = &state.players[player_idx];
+    let Some(ref entry) = player.maze_entry else {
+        return;
+    };
+    let fresh_move = player.move_points.saturating_sub(entry.baseline_move_points);
+    let path_shields = state.map.maze_path_shields.get(&entry.hex_coord.key());
+    for path in MazePath::ALL {
+        let conquered = path_shields.is_some_and(|m| m.contains_key(&path));
+        if !conquered && fresh_move >= path.move_cost() {
+            actions.push(LegalAction::EnterMazePath { path });
+        }
+    }
+    actions.push(LegalAction::AbandonMazeEntry);
+}
+
 /// Check if a color pile has at least `count` tokens available.
-fn pile_has_tokens(
+pub(crate) fn pile_has_tokens(
     state: &GameState,
     color: mk_types::enums::EnemyColor,
     count: u32,

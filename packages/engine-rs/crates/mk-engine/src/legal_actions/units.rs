@@ -319,7 +319,11 @@ pub(crate) fn unit_combat_base_gate(
             &state.players[player_idx],
             id,
         ),
-        None => combat.units_allowed,
+        None => {
+            combat.units_allowed
+                && combat.allowed_unit_instance_id.is_none()
+                && combat.combat_context != mk_types::enums::CombatContext::MazeOrLabyrinth
+        }
     };
     if !allowed {
         return Err("units are not allowed in this combat");
@@ -422,6 +426,13 @@ pub(super) fn enumerate_unit_activations(
     for unit in &player.units {
         // Skip spent or wounded units
         if unit.state != UnitState::Ready || unit.wounded {
+            continue;
+        }
+        if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+            state,
+            player_idx,
+            unit.instance_id.as_str(),
+        ) {
             continue;
         }
 

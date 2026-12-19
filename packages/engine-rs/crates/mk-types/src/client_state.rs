@@ -14,7 +14,7 @@ use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
 use crate::state::{
     AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, KeptEnemyToken,
-    VolkareMovementMode,
+    MazeEntryState, VolkareMovementMode,
 };
 
 // =============================================================================
@@ -175,6 +175,10 @@ pub struct ClientPlayer {
 
     // Pending state description (for UI display)
     pub pending: Option<ClientPendingInfo>,
+    /// Pre-combat Move-spending state when entering a Maze or Labyrinth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub maze_entry: Option<MazeEntryState>,
 }
 
 /// Minimal mana token info for client display.
@@ -351,6 +355,9 @@ pub struct ClientSite {
     pub is_burned: bool,
     pub city_color: Option<BasicManaColor>,
     pub mine_color: Option<BasicManaColor>,
+    /// Per-path shield ownership for Maze/Labyrinth sites.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub maze_paths: std::collections::BTreeMap<MazePath, PlayerId>,
 }
 
 /// Filtered tile placement — tile_id hidden when unrevealed.

@@ -25,8 +25,9 @@ use mk_types::state::GameState;
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_FLIP_SKILL_BACK, ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
-    ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+    ACTION_ABANDON_MAZE_ENTRY, ACTION_ENTER_MAZE_PATH, ACTION_FLIP_SKILL_BACK,
+    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
+    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -193,6 +194,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::BeginInteraction => "BEGIN_INTERACTION",
         LegalAction::BeginPeacefulMomentHealing => "BEGIN_PEACEFUL_MOMENT_HEALING",
         LegalAction::EnterSite => "ENTER_SITE",
+        LegalAction::EnterMazePath { .. } => ACTION_ENTER_MAZE_PATH,
+        LegalAction::AbandonMazeEntry => ACTION_ABANDON_MAZE_ENTRY,
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
         | LegalAction::SpendHealingOnUnit { .. } => "INTERACT",
@@ -694,6 +697,8 @@ fn populate_action_features(
         | LegalAction::BeginInteraction
         | LegalAction::BeginPeacefulMomentHealing
         | LegalAction::EnterSite
+        | LegalAction::EnterMazePath { .. }
+        | LegalAction::AbandonMazeEntry
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
         | LegalAction::ResolveVolkareAttack { .. }
@@ -1442,6 +1447,8 @@ mod tests {
             LegalAction::BeginInteraction,
             LegalAction::BeginPeacefulMomentHealing,
             LegalAction::EnterSite,
+            LegalAction::EnterMazePath { path: mk_types::enums::MazePath::Short },
+            LegalAction::AbandonMazeEntry,
             LegalAction::InteractSite { healing: 1 },
             LegalAction::HealUnitAtSite { unit_instance_id: unit_inst.clone() },
             LegalAction::SpendHealingOnUnit { unit_instance_id: unit_inst.clone() },

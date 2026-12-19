@@ -384,6 +384,31 @@ pub enum CombatType {
 }
 
 // =============================================================================
+// Maze / Labyrinth Path
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MazePath {
+    Short,
+    Medium,
+    Long,
+}
+
+impl MazePath {
+    pub const ALL: [Self; 3] = [Self::Short, Self::Medium, Self::Long];
+
+    pub const fn move_cost(self) -> u32 {
+        match self {
+            Self::Short => 2,
+            Self::Medium => 4,
+            Self::Long => 6,
+        }
+    }
+}
+
+// =============================================================================
 // Combat Context
 // =============================================================================
 
@@ -396,6 +421,7 @@ pub enum CombatContext {
     AncientRuins,
     OtherPlayerKeep,
     Volkare,
+    MazeOrLabyrinth,
 }
 
 // =============================================================================

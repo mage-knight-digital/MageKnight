@@ -1420,3 +1420,31 @@ export function isCooperativeAssaultResponder(
     extractCooperativeAssaultActions(actions),
   );
 }
+
+export interface MazePathOption {
+  readonly path: "short" | "medium" | "long";
+  readonly action: LegalAction;
+}
+
+export interface MazeEntryActions {
+  readonly pathOptions: readonly MazePathOption[];
+  readonly abandonAction?: LegalAction;
+}
+
+export function extractMazeEntryActions(actions: readonly LegalAction[]): MazeEntryActions {
+  const pathOptions: MazePathOption[] = [];
+  let abandonAction: LegalAction | undefined;
+  for (const action of actions) {
+    const type = actionType(action);
+    if (type === "EnterMazePath") {
+      const data = actionData(action);
+      const path = data?.["path"];
+      if (path === "short" || path === "medium" || path === "long") {
+        pathOptions.push({ path, action });
+      }
+    } else if (type === "AbandonMazeEntry") {
+      abandonAction = action;
+    }
+  }
+  return { pathOptions, abandonAction };
+}
