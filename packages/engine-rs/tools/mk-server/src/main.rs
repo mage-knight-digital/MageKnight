@@ -3229,7 +3229,7 @@ mod tests {
         let (p0_boot, p1_boot) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, Some(SCENARIO_FULL_CONQUEST_2P.to_string()), Some(42), None, None)
+                .create_room_with_balanced(2, Some(SCENARIO_FULL_CONQUEST_2P.to_string()), Some(42), None, None, false)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -4511,12 +4511,13 @@ mod tests {
     async fn issue_1243_online_room_reattach_preserves_game_and_state() {
         let mut reg = RoomRegistry::new();
         let p0 = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Arythea),
                 None,
+                false,
             )
             .unwrap();
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
@@ -4764,7 +4765,7 @@ mod tests {
         let (p0, p1) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+                .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -5170,7 +5171,7 @@ mod tests {
         let (p0, p1) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+                .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -6323,12 +6324,13 @@ mod tests {
         // from player_1's bound socket while player_0 is the active turn owner.
         let mut registry = RoomRegistry::new();
         let created = registry
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Norowas),
                 None,
+                false,
             )
             .unwrap();
         let (joined, _) = registry
@@ -6550,7 +6552,7 @@ mod tests {
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
         let p0 = {
             let mut reg = registry.lock().await;
-            reg.create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            reg.create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
                 .unwrap()
         };
 

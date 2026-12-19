@@ -675,8 +675,7 @@ describe("day / night sequence setup", () => {
       click("Balanced Development");
       click("Take your seats");
       click("Review the muster");
-      expect(dom.container.textContent).toContain("Variant");
-      expect(dom.container.textContent).toContain("Balanced Development");
+      expect(dom.container.innerHTML).toContain("<dt>Variant</dt><dd>Balanced Development</dd>");
       click("March out");
       expect(launched).toHaveLength(2);
       expect(launched[1]?.scenarioId).toBe(SCENARIO_FULL_COOPERATION_2P);
