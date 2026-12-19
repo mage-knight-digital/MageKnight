@@ -171,7 +171,7 @@ pub(super) fn enumerate_site_actions(
     let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
 
     if !is_interacting {
-        if commerce::can_begin_interaction(player, site) {
+        if commerce::can_begin_interaction(state, player, site) {
             actions.push(LegalAction::BeginInteraction);
         }
         return;

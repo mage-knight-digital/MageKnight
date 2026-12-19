@@ -11,8 +11,8 @@ use mk_data::enemies::{
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::units::{
     UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_CATAPULTS, UNIT_FORESTERS, UNIT_HERBALIST,
-    UNIT_HERO_BLUE, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS, UNIT_UTEM_CROSSBOWMEN,
-    UNIT_UTEM_GUARDSMEN,
+    UNIT_HERO_BLUE, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS,
+    UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_GUARDSMEN,
 };
 
 // =========================================================================
@@ -657,67 +657,269 @@ fn hidden_valley_commerce_recruitment_matches_magical_glade() {
 }
 
 #[test]
-fn hidden_valley_overlay_over_ruins_uses_hidden_valley_recruit_helpers_when_interacting() {
-    let mut state = setup_playing_game(vec![CARD_MARCH]);
+fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
     crate::movement::place_overlay_tile(&mut state, OverlayTileType::HiddenValley, coord).unwrap();
     assert_eq!(
         crate::movement::get_effective_site_type(&state, coord),
         Some(SiteType::HiddenValley)
     );
-    state.players[0].influence_points = 10;
-    state.players[0].reputation = 5;
-    state.offers.units.clear();
-    state.offers.units.push(UnitId::from(mk_data::units::UNIT_MAGIC_FAMILIARS));
+    state.players[0].influence_points = 0;
+    state.players[0].reputation = 5; // Must NOT grant bonus on HiddenValley.
+    state.offers.units = vec![
+        UnitId::from(UNIT_MAGIC_FAMILIARS),
+        UnitId::from(UNIT_PEASANTS),
+    ];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
 
-    // Pre-existing Magical Glade parity: both MagicalGlade and HiddenValley have
-    // `inhabited: false`, so `BeginInteraction` is currently gated out before
-    // `IS_INTERACTING` can be reached through normal play. That behavior is left
-    // unchanged by #521; this test explicitly sets `IS_INTERACTING` to verify
-    // the overlay's replaced site type feeds the recruitment helpers properly.
-    let undo = UndoStack::new();
+    let mut undo = UndoStack::new();
     let before_interact = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        before_interact
+            .actions
+            .contains(&LegalAction::BeginInteraction),
+        "Hidden Valley overlay should enumerate BeginInteraction when Magic Familiars is in offer"
+    );
     assert!(
         !before_interact
             .actions
             .iter()
-            .any(|a| matches!(a, LegalAction::BeginInteraction)),
-        "BeginInteraction remains gated by is_inhabited on HiddenValley (matching MagicalGlade)"
+            .any(|a| matches!(a, LegalAction::RecruitUnit { .. })),
+        "RecruitUnit must not be enumerated before BeginInteraction"
     );
 
-    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "BeginInteraction on Hidden Valley must not apply reputation bonus"
+    );
+
+    // Gain exact influence cost via normal play progression (no rep bonus).
+    let unit = mk_data::units::get_unit(UNIT_MAGIC_FAMILIARS).unwrap();
+    state.players[0].influence_points = unit.influence_cost;
+    assert_eq!(
+        crate::commerce::compute_effective_influence(&state, 0),
+        unit.influence_cost
+    );
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let unit = mk_data::units::get_unit(mk_data::units::UNIT_MAGIC_FAMILIARS).unwrap();
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::InteractSite { .. }
+                | LegalAction::HealUnitAtSite { .. }
+                | LegalAction::BuySpell { .. }
+                | LegalAction::LearnAdvancedAction { .. }
+                | LegalAction::BurnMonastery
+                | LegalAction::PlunderSite
+        )),
+        "Hidden Valley must not expose healing or non-glade commerce actions"
+    );
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS
+        )),
+        "Hidden Valley must not allow recruiting non-glade units"
+    );
+
     let recruit_action = legal
         .actions
         .iter()
         .find(|a| matches!(
             a,
             LegalAction::RecruitUnit { unit_id, offer_index: 0, .. }
-                if unit_id.as_str() == mk_data::units::UNIT_MAGIC_FAMILIARS
+                if unit_id.as_str() == UNIT_MAGIC_FAMILIARS
         ))
-        .expect("Hidden Valley overlay should enumerate Magic Familiars recruitment when interacting")
+        .expect("Hidden Valley overlay should enumerate Magic Familiars recruitment after BeginInteraction")
         .clone();
     assert_eq!(
         recruit_action,
         LegalAction::RecruitUnit {
-            unit_id: UnitId::from(mk_data::units::UNIT_MAGIC_FAMILIARS),
+            unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
             offer_index: 0,
             influence_cost: unit.influence_cost,
         }
     );
 
-    let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch).unwrap();
     assert!(
         state.players[0]
             .units
             .iter()
-            .any(|u| u.unit_id.as_str() == mk_data::units::UNIT_MAGIC_FAMILIARS),
-        "Recruiting Magic Familiars on Hidden Valley overlay should add the unit when interacting"
+            .any(|u| u.unit_id.as_str() == UNIT_MAGIC_FAMILIARS),
+        "Recruiting Magic Familiars on Hidden Valley overlay should add the unit"
     );
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "Recruiting Magic Familiars on Hidden Valley must deduct exact base cost with zero rep delta"
+    );
+}
+
+#[test]
+fn magical_glade_recruits_magic_familiars_via_pipeline_without_reputation_or_healing() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    let _coord = place_player_on_site(&mut state, SiteType::MagicalGlade);
+    state.players[0].level = 3; // 2 command slots so the wounded unit doesn't fill the cap.
+    state.players[0].units.push(PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("wounded_peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].influence_points = 0;
+    state.players[0].reputation = 5; // Would grant +2 at inhabited sites.
+    state.offers.units = vec![
+        UnitId::from(UNIT_PEASANTS),
+        UnitId::from(UNIT_MAGIC_FAMILIARS),
+    ];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
+
+    let mut undo = UndoStack::new();
+    let before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        before.actions.contains(&LegalAction::BeginInteraction),
+        "Magical Glade should enumerate BeginInteraction when Magic Familiars is in offer"
+    );
+    assert!(
+        !before
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::BurnMonastery | LegalAction::PlunderSite)),
+        "Magical Glade must not expose BurnMonastery or PlunderSite"
+    );
+
+    let epoch = state.action_epoch;
+    let applied = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::BeginInteraction,
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        applied.events.iter().any(|e| matches!(
+            e,
+            mk_types::events::GameEvent::SiteInteractionStarted {
+                site_type: SiteType::MagicalGlade,
+                ..
+            }
+        )),
+        "BeginInteraction on Magical Glade should emit SiteInteractionStarted"
+    );
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "BeginInteraction on Magical Glade must not apply reputation bonus"
+    );
+
+    let unit = mk_data::units::get_unit(UNIT_MAGIC_FAMILIARS).unwrap();
+    state.players[0].influence_points = unit.influence_cost;
+    assert_eq!(
+        crate::commerce::compute_effective_influence(&state, 0),
+        unit.influence_cost
+    );
+
+    let during = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !during.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::InteractSite { .. }
+                | LegalAction::HealUnitAtSite { .. }
+                | LegalAction::BuySpell { .. }
+                | LegalAction::LearnAdvancedAction { .. }
+                | LegalAction::BurnMonastery
+                | LegalAction::PlunderSite
+        )),
+        "Magical Glade must not offer healing or non-glade commerce actions"
+    );
+    assert!(
+        !during.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS
+        )),
+        "Magical Glade must not allow recruiting Peasants"
+    );
+
+    let recruit_action = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+        offer_index: 1,
+        influence_cost: unit.influence_cost,
+    };
+    assert!(
+        during.actions.contains(&recruit_action),
+        "Magical Glade should enumerate RecruitUnit for Magic Familiars at exact base cost"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch).unwrap();
+    assert!(
+        state.players[0]
+            .units
+            .iter()
+            .any(|u| u.unit_id.as_str() == UNIT_MAGIC_FAMILIARS),
+        "Recruiting Magic Familiars on Magical Glade should add the unit"
+    );
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "Recruiting Magic Familiars on Magical Glade must deduct exact base cost with zero rep delta"
+    );
+}
+
+#[test]
+fn glade_and_hidden_valley_suppress_begin_interaction_without_glade_unit_or_when_burned() {
+    let undo = UndoStack::new();
+    for site_type in [SiteType::MagicalGlade, SiteType::HiddenValley] {
+        // Non-glade unit only.
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_player_on_site(&mut state, site_type);
+        state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&LegalAction::BeginInteraction),
+            "{site_type:?} must not enumerate BeginInteraction with only non-glade units in offer"
+        );
+
+        // Empty offer.
+        state.offers.units.clear();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&LegalAction::BeginInteraction),
+            "{site_type:?} must not enumerate BeginInteraction with empty unit offer"
+        );
+
+        // Glade-recruitable unit present, but site is burned.
+        state.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
+        state
+            .map
+            .hexes
+            .get_mut(&coord.key())
+            .unwrap()
+            .site
+            .as_mut()
+            .unwrap()
+            .is_burned = true;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&LegalAction::BeginInteraction),
+            "burned {site_type:?} must not enumerate BeginInteraction"
+        );
+    }
 }
 
 // =========================================================================
