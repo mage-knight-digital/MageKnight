@@ -6,6 +6,7 @@ use tokio::sync::oneshot;
 
 use mk_data::heroes::validate_hero_available;
 use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedApplyError};
+use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::interactive_player_id;
 use mk_engine::setup::{
     place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
@@ -26,7 +27,8 @@ use crate::lobby::{
 };
 use crate::protocol::{
     LaunchMode, NewGamePlayer, ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL,
-    ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND, ERR_SERVER_AT_CAPACITY,
+    ERR_CONCEDE_NOT_ALLOWED, ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
+    ERR_SERVER_AT_CAPACITY,
     ERR_SESSION_SUPERSEDED, ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS,
     PLAYER_ID_PREFIX,
 };
@@ -329,6 +331,13 @@ impl GameSession {
         Ok(())
     }
 
+    pub(crate) fn concede(&mut self) -> Result<(), ConcedeError> {
+        let player_idx = self.view_player_idx();
+        let events = concede_game(&mut self.state, &mut self.undo_stack, player_idx)?;
+        self.pending_events = events;
+        Ok(())
+    }
+
     pub(crate) fn view_player_idx(&self) -> usize {
         let player_id = match &self.view {
             SessionView::Solo { player_id } => player_id.clone(),
@@ -490,6 +499,7 @@ pub(crate) enum LocalSessionError {
     SessionSuperseded,
     StaleEpoch { expected: u64, got: u64 },
     ActionNotLegal,
+    ConcedeNotAllowed(ConcedeError),
     ServerAtCapacity,
     Internal(String),
 }
@@ -514,6 +524,7 @@ impl LocalSessionError {
             Self::SessionSuperseded => ERR_SESSION_SUPERSEDED,
             Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
             Self::ActionNotLegal => ERR_ACTION_NOT_LEGAL,
+            Self::ConcedeNotAllowed(_) => ERR_CONCEDE_NOT_ALLOWED,
             Self::ServerAtCapacity => ERR_SERVER_AT_CAPACITY,
             Self::Internal(_) => ERR_INTERNAL,
         }
@@ -530,6 +541,7 @@ impl LocalSessionError {
                 format!("Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions.")
             }
             Self::ActionNotLegal => "Action is not legal in the current state.".to_string(),
+            Self::ConcedeNotAllowed(err) => err.to_string(),
             Self::ServerAtCapacity => {
                 "The game server is currently at local session capacity. Please try again in a moment."
                     .to_string()
@@ -834,6 +846,29 @@ impl LocalSessionRegistry {
         }
 
         entry.session.apply_action(action, epoch)?;
+        Ok(entry.session.make_update())
+    }
+
+    pub(crate) fn concede(
+        &mut self,
+        binding: &AttachedLocalSession,
+        now: Instant,
+    ) -> Result<ServerMessage, LocalSessionError> {
+        self.prune_expired(now);
+
+        let entry = self
+            .sessions
+            .get_mut(&binding.session_id)
+            .ok_or(LocalSessionError::NotFound)?;
+
+        if entry.active_conn_id != Some(binding.conn_id) {
+            return Err(LocalSessionError::SessionSuperseded);
+        }
+
+        entry
+            .session
+            .concede()
+            .map_err(LocalSessionError::ConcedeNotAllowed)?;
         Ok(entry.session.make_update())
     }
 

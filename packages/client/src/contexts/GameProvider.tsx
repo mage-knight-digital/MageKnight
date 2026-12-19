@@ -76,6 +76,7 @@ interface GameUpdatePayload {
 
 let nextLogId = 1;
 const DEFAULT_PLAYER_ID = "player_0" as const;
+const EMPTY_LEGAL_ACTIONS: LegalAction[] = [];
 
 function hasUnredactedPending(player: ClientPlayer): boolean {
   const pending = player.pending;
@@ -690,6 +691,29 @@ export function GameProvider(props: GameProviderProps) {
     setActionLog([]);
   }, []);
 
+  const concedeGame = useCallback((): boolean => {
+    if (
+      !isSessionReadyRef.current ||
+      !rustConnectionRef.current ||
+      !stateRef.current?.concedeAllowed ||
+      stateRef.current.gameEnded
+    ) {
+      return false;
+    }
+    // In hotseat mode, server-side view_player_idx() tracks the current interactive seat.
+    // Block concede while an action or hotseat handoff is pending so the loss cannot be
+    // attributed to the next player after turn/viewer transitions on the server.
+    if (
+      isHotseat &&
+      (inFlightEpochRef.current !== null ||
+        pendingHotseatUpdateRef.current !== null ||
+        devFixtureInFlightRef.current)
+    ) {
+      return false;
+    }
+    return rustConnectionRef.current.sendConcede();
+  }, [isHotseat]);
+
   const isSessionReady = computeSessionReady(
     rustConnectionStatus,
     awaitingAuthoritativeSnapshot,
@@ -702,28 +726,57 @@ export function GameProvider(props: GameProviderProps) {
     [events, isOnline, seed]
   );
 
-  const value: GameContextValue = {
-    state,
-    events,
-    sendAction,
-    myPlayerId,
-    actionLog,
-    clearActionLog,
-    isActionLogEnabled,
-    setActionLogEnabled,
-    legalActions: isSessionReady ? legalActions : [],
-    epoch,
-    sessionMode: isOnline ? SESSION_MODE_ONLINE : SESSION_MODE_LOCAL,
-    connectionStatus: rustConnectionStatus,
-    scenarioId:
-      lobbyState?.scenarioId ?? onlineSession?.initialLobby?.scenarioId ?? gameConfig?.scenarioId,
-    launchMode: isOnline ? GAME_LAUNCH_MODE_ONLINE : gameConfig?.launchMode,
-    seed: resolvedSeed,
-    ...(devEnabled && !isOnline
-      ? { launchDevFixture, devFixtureError }
-      : {}),
-    lastActionError,
-  };
+  const scenarioId =
+    lobbyState?.scenarioId ?? onlineSession?.initialLobby?.scenarioId ?? gameConfig?.scenarioId;
+  const launchMode = isOnline ? GAME_LAUNCH_MODE_ONLINE : gameConfig?.launchMode;
+  const sessionMode = isOnline ? SESSION_MODE_ONLINE : SESSION_MODE_LOCAL;
+  const activeLegalActions = isSessionReady ? legalActions : EMPTY_LEGAL_ACTIONS;
+  const includeDevFixture = devEnabled && !isOnline;
+
+  const value = useMemo<GameContextValue>(
+    () => ({
+      state,
+      events,
+      sendAction,
+      concedeGame,
+      myPlayerId,
+      actionLog,
+      clearActionLog,
+      isActionLogEnabled,
+      setActionLogEnabled,
+      legalActions: activeLegalActions,
+      epoch,
+      sessionMode,
+      connectionStatus: rustConnectionStatus,
+      scenarioId,
+      launchMode,
+      seed: resolvedSeed,
+      ...(includeDevFixture ? { launchDevFixture, devFixtureError } : {}),
+      lastActionError,
+    }),
+    [
+      state,
+      events,
+      sendAction,
+      concedeGame,
+      myPlayerId,
+      actionLog,
+      clearActionLog,
+      isActionLogEnabled,
+      setActionLogEnabled,
+      activeLegalActions,
+      epoch,
+      sessionMode,
+      rustConnectionStatus,
+      scenarioId,
+      launchMode,
+      resolvedSeed,
+      includeDevFixture,
+      launchDevFixture,
+      devFixtureError,
+      lastActionError,
+    ]
+  );
 
   const pendingHotseatPlayerId = pendingHotseatUpdate
     ? resolveHotseatViewerPlayerId(pendingHotseatUpdate.state)

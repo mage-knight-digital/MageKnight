@@ -384,6 +384,9 @@ pub enum GameEvent {
     },
 }
 
+/// Canonical `GameEvent::GameEnded::reason` value when a player concedes early.
+pub const GAME_ENDED_REASON_CONCEDED: &str = "player_conceded";
+
 /// How a card was played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]

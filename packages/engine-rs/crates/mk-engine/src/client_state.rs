@@ -42,6 +42,11 @@ pub(crate) fn subset_selection_kind_label(kind: &SubsetSelectionKind) -> &'stati
 /// The `for_player_id` determines which player sees full hand cards vs counts.
 pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGameState {
     let current_player_id = resolve_current_player_id(state);
+    let concede_allowed = state
+        .players
+        .iter()
+        .position(|p| p.id == *for_player_id)
+        .is_some_and(|idx| crate::end_turn::can_concede(state, idx).is_ok());
 
     ClientGameState {
         phase: state.phase,
@@ -69,6 +74,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         scenario_id: Some(state.scenario_id.clone()),
         scenario_end_triggered: state.scenario_end_triggered,
         game_ended: state.game_ended,
+        concede_allowed,
         winning_player_id: if state.game_ended {
             state.winning_player_id.clone()
         } else {

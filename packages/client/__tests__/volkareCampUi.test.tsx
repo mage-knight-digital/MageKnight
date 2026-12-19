@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITE_VOLKARES_CAMP } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { HexTooltip } from "../src/components/HexTooltip/HexTooltip";
 import { SitePanel } from "../src/components/SitePanel/SitePanel";

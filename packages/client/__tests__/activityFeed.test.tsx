@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { HERO_KRANG } from "@mage-knight/shared";
 import { ActivityFeed } from "../src/components/ActivityFeed/ActivityFeed";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 

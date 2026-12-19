@@ -426,6 +426,10 @@ pub struct FinalScoreResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub objective_completed: Option<bool>,
+    /// Player ID that conceded the match early, if the game ended by concession.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub conceded_by_player_id: Option<String>,
 }
 
 // =============================================================================

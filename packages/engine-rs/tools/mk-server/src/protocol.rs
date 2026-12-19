@@ -45,6 +45,7 @@ pub const ERR_HERO_NOT_AVAILABLE: &str = "hero_not_available";
 pub const ERR_NOT_IN_LOBBY: &str = "not_in_lobby";
 pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
 pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
+pub const ERR_CONCEDE_NOT_ALLOWED: &str = "concede_not_allowed";
 pub const ERR_STALE_EPOCH: &str = "stale_epoch";
 pub const ERR_INVALID_PAYLOAD: &str = "invalid_payload";
 pub const ERR_DEBUG_UNAVAILABLE: &str = "debug_unavailable";
@@ -269,6 +270,8 @@ pub enum ClientMessage {
         action: LegalAction,
         epoch: u64,
     },
+    /// Out-of-band early concession for two-sided competitive matches (no epoch).
+    Concede,
     Ping,
     CreateRoom {
         #[serde(rename = "playerCount")]

@@ -2219,3 +2219,40 @@ test("sendNewGame forwards justFameVariant for solo and hotseat and typechecks a
     conn.connection.disconnect();
   }
 });
+
+test("sendConcede sends out-of-band concede message and generated types accept optional fields", () => {
+  const conn = openConnection(SESSION_MODE_ONLINE, { autoHello: false });
+  try {
+    expect(conn.connection.sendConcede()).toBe(false);
+    conn.deliver(JSON.stringify({ type: SERVER_MSG_HELLO, protocolVersion: PROTOCOL_VERSION }));
+    expect(conn.connection.sendConcede()).toBe(true);
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!)).toEqual({ type: "concede" });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage, ClientGameState, FinalScoreResult } from "${importPath}";
+      export const msg: ClientMessage = { type: "concede" };
+      export type HasConcedeAllowed = ClientGameState["concedeAllowed"];
+      export type HasConcededBy = FinalScoreResult["concededByPlayerId"];
+      export const acceptBool: HasConcedeAllowed = true;
+      export const acceptUndef: HasConcedeAllowed = undefined;
+      export const acceptStr: HasConcededBy = "player_0";
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    // Non-boolean concedeAllowed must be rejected by decodeServerMessage
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { concedeAllowed: "yes" }),
+        legal_actions: [],
+        epoch: 0,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(0);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
