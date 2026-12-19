@@ -60,6 +60,8 @@ interface AdventureStepProps {
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly savedCustomPattern?: readonly TimeOfDay[];
   readonly onDayNightSequenceChange?: (sequence: DayNightSequenceConfig) => void;
+  readonly balancedDevelopment?: boolean;
+  readonly onToggleBalancedDevelopment?: () => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -79,6 +81,8 @@ export function AdventureStep({
   dayNightSequence,
   savedCustomPattern = DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   onDayNightSequenceChange,
+  balancedDevelopment,
+  onToggleBalancedDevelopment,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -250,6 +254,20 @@ export function AdventureStep({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {balancedDevelopment !== undefined && onToggleBalancedDevelopment && (
+          <div className="setup-feature__option" role="group" aria-label="Scoring Variant">
+            <span className="setup-feature__option-label">Scoring Variant</span>
+            <button
+              type="button"
+              className={`setup-toggle ${balancedDevelopment ? "is-on" : ""}`}
+              onClick={onToggleBalancedDevelopment}
+              aria-pressed={balancedDevelopment}
+            >
+              Balanced Development
+            </button>
           </div>
         )}
 

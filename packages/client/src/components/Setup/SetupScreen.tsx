@@ -45,6 +45,7 @@ import {
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   isHeroAvailable,
+  supportsBalancedDevelopment,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
 import {
@@ -337,7 +338,8 @@ export function createGameConfigForSetup(
   selectedHeroes: readonly (HeroId | null)[],
   launchConfig: SetupScenarioLaunchConfig,
   enabledExpansions: readonly ExpansionId[] = [],
-  dayNightSequence?: DayNightSequenceConfig
+  dayNightSequence?: DayNightSequenceConfig,
+  balancedDevelopment = false
 ): GameConfig | null {
   const heroIds = selectedHeroes.slice(0, playerCount);
   if (
@@ -359,6 +361,8 @@ export function createGameConfigForSetup(
   const nonStandardDayNight = supportsDayNightSequence(launchConfig)
     ? getNonStandardDayNightSequence(dayNightSequence)
     : undefined;
+  const effectiveBalanced =
+    balancedDevelopment && supportsBalancedDevelopment(launchConfig.scenarioId);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -369,6 +373,7 @@ export function createGameConfigForSetup(
     ...(launchConfig.serverScenario ? { serverScenario: launchConfig.serverScenario } : {}),
     ...(enabledExpansions.length > 0 ? { enabledExpansions } : {}),
     ...(nonStandardDayNight ? { dayNightSequence: nonStandardDayNight } : {}),
+    ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
   };
 }
 
@@ -377,6 +382,7 @@ export interface CreateOnlineRoomParams {
   readonly scenarioId: GameConfig["scenarioId"];
   readonly heroId: HeroId;
   readonly dayNightSequence?: DayNightSequenceConfig;
+  readonly balancedDevelopment?: boolean;
 }
 
 interface SetupScreenProps {
@@ -455,6 +461,7 @@ export function SetupScreen({
   const [savedCustomPattern, setSavedCustomPattern] = useState<readonly TimeOfDay[]>(
     DEFAULT_CUSTOM_DAY_NIGHT_PATTERN
   );
+  const [balancedDevelopment, setBalancedDevelopment] = useState(false);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -486,6 +493,10 @@ export function SetupScreen({
   const effectiveDayNightSequence = allowsDayNightSequence
     ? getNonStandardDayNightSequence(dayNightSequence)
     : undefined;
+  const supportsBalanced = Boolean(
+    launchConfig && supportsBalancedDevelopment(launchConfig.scenarioId)
+  );
+  const effectiveBalanced = supportsBalanced && balancedDevelopment;
   const mapTiles = getSetupScenarioMap(selectedScenarioKey, playerCount);
 
   const resizeSeats = useCallback(
@@ -501,15 +512,21 @@ export function SetupScreen({
   const handleScenarioChange = useCallback(
     (key: SetupScenarioKey) => {
       const next = getSetupScenario(key);
+      const nextCount = clampPlayerCount(playerCount, next);
+      const nextLaunch = getLaunchConfig(next, nextCount);
       setSelectedScenarioKey(key);
-      setPlayerCount((current) => {
-        const nextCount = clampPlayerCount(current, next);
-        resizeSeats(nextCount);
-        return nextCount;
-      });
+      setPlayerCount(nextCount);
+      resizeSeats(nextCount);
+      if (!nextLaunch || !supportsBalancedDevelopment(nextLaunch.scenarioId)) {
+        setBalancedDevelopment(false);
+      }
     },
-    [resizeSeats]
+    [playerCount, resizeSeats]
   );
+
+  const handleToggleBalancedDevelopment = useCallback(() => {
+    setBalancedDevelopment((prev) => !prev);
+  }, []);
 
   const handlePlayerCountChange = useCallback(
     (count: number) => {
@@ -564,6 +581,7 @@ export function SetupScreen({
         scenarioId: launchConfig.scenarioId,
         heroId,
         ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
+        ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
       });
       return;
     }
@@ -571,6 +589,7 @@ export function SetupScreen({
     setStep(SETUP_STEP_MARCH);
     setMaxStep((m) => Math.max(m, 2));
   }, [
+    effectiveBalanced,
     effectiveDayNightSequence,
     isOnlineCreate,
     launchConfig,
@@ -627,12 +646,14 @@ export function SetupScreen({
       selectedHeroes,
       launchConfig,
       enabledExpansions,
-      dayNightSequence
+      dayNightSequence,
+      effectiveBalanced
     );
     if (config) onComplete(config);
   }, [
     allSelected,
     dayNightSequence,
+    effectiveBalanced,
     enabledExpansions,
     launchConfig,
     playerCount,
@@ -670,6 +691,10 @@ export function SetupScreen({
           onDayNightSequenceChange={
             allowsDayNightSequence ? handleDayNightSequenceChange : undefined
           }
+          balancedDevelopment={supportsBalanced ? balancedDevelopment : undefined}
+          onToggleBalancedDevelopment={
+            supportsBalanced ? handleToggleBalancedDevelopment : undefined
+          }
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}
@@ -699,6 +724,7 @@ export function SetupScreen({
           mapTiles={mapTiles}
           enabledExpansions={enabledExpansions}
           dayNightSequence={effectiveDayNightSequence}
+          balancedDevelopment={effectiveBalanced}
           isLaunchable={isLaunchable}
           onBack={enterParty}
           onLaunch={handleLaunch}

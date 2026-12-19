@@ -10,6 +10,7 @@ use mk_types::enums::{DayNightSequence, Hero};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
+use mk_types::scoring::AchievementMode;
 use mk_types::state::{GameState, ScenarioConfig};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -82,6 +83,27 @@ pub fn validate_multiplayer_scenario(
     }
 
     Ok(config)
+}
+
+/// Validates and applies the Balanced Development scoring variant (`CoopLowestOnly`).
+///
+/// Only cooperative scenarios (`AchievementMode::is_coop()`) may enable Balanced Development.
+pub fn apply_balanced_development(
+    config: &mut ScenarioConfig,
+    balanced_development: bool,
+) -> Result<(), LobbyError> {
+    if !balanced_development {
+        return Ok(());
+    }
+    if let Some(scoring) = config.scoring_config.as_mut() {
+        if scoring.achievements.mode.is_coop() {
+            scoring.achievements.mode = AchievementMode::CoopLowestOnly;
+            return Ok(());
+        }
+    }
+    Err(LobbyError::InvalidScenario(
+        "Balanced Development scoring is only available for cooperative scenarios.".to_string(),
+    ))
 }
 
 pub fn build_multiplayer_initial_events(
@@ -404,6 +426,7 @@ struct GameRoom {
     player_count: usize,
     seed: u32,
     day_night_sequence: DayNightSequence,
+    balanced_development: bool,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -418,6 +441,7 @@ impl GameRoom {
             status: self.status,
             slots: self.slots.iter().map(RoomSlot::to_lobby_slot).collect(),
             day_night_sequence: self.day_night_sequence.as_non_standard(),
+            balanced_development: self.balanced_development,
         }
     }
 
@@ -478,6 +502,8 @@ impl GameRoom {
         let mut scenario_config = mk_data::scenarios::get_scenario(&self.scenario_id)
             .expect("validated scenario must exist");
         scenario_config.day_night_sequence = self.day_night_sequence.clone();
+        apply_balanced_development(&mut scenario_config, self.balanced_development)
+            .expect("validated balanced_development must apply");
 
         let mut state =
             create_multiplayer_game(self.seed, &heroes, scenario_config, &self.scenario_id);
@@ -629,6 +655,7 @@ impl RoomRegistry {
         }
     }
 
+    #[cfg(test)]
     pub fn create_room(
         &mut self,
         player_count: usize,
@@ -637,13 +664,33 @@ impl RoomRegistry {
         hero_id: Option<Hero>,
         day_night_sequence: Option<DayNightSequence>,
     ) -> Result<RoomBootstrapResponse, LobbyError> {
+        self.create_room_with_balanced(
+            player_count,
+            scenario_id,
+            seed,
+            hero_id,
+            day_night_sequence,
+            false,
+        )
+    }
+
+    pub fn create_room_with_balanced(
+        &mut self,
+        player_count: usize,
+        scenario_id: Option<String>,
+        seed: Option<u32>,
+        hero_id: Option<Hero>,
+        day_night_sequence: Option<DayNightSequence>,
+        balanced_development: bool,
+    ) -> Result<RoomBootstrapResponse, LobbyError> {
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
             .validate()
             .map_err(LobbyError::InvalidScenario)?;
         let scenario_id = GameRoom::resolve_scenario_id(player_count, scenario_id.as_deref())?;
-        let scenario_config = mk_data::scenarios::get_scenario(&scenario_id)
+        let mut scenario_config = mk_data::scenarios::get_scenario(&scenario_id)
             .expect("validated scenario must exist");
+        apply_balanced_development(&mut scenario_config, balanced_development)?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
@@ -680,6 +727,7 @@ impl RoomRegistry {
             player_count,
             seed: resolve_seed(seed),
             day_night_sequence,
+            balanced_development,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,
@@ -2368,6 +2416,85 @@ mod tests {
             a,
             LegalAction::SelectTactic { tactic_id } if tactic_id.as_str() == TACTIC_FROM_THE_DUSK
         )));
+    }
+
+    #[test]
+    fn create_room_with_balanced_validates_coop_and_applies_coop_lowest_only() {
+        use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_COOPERATION_2P};
+
+        let mut reg = RoomRegistry::new();
+
+        // Competitive scenario rejects balanced_development = true.
+        let err = reg
+            .create_room_with_balanced(
+                2,
+                Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(42),
+                Some(Hero::Arythea),
+                None,
+                true,
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), ERR_INVALID_SCENARIO);
+
+        // Standard Full Cooperation leaves balanced_development = false and omits it from JSON.
+        let standard = reg
+            .create_room_with_balanced(
+                2,
+                Some(SCENARIO_FULL_COOPERATION_2P.to_string()),
+                Some(42),
+                Some(Hero::Arythea),
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(!standard.lobby.balanced_development);
+        let standard_json = serde_json::to_value(&standard.lobby).unwrap();
+        assert!(standard_json.get("balancedDevelopment").is_none());
+
+        // Balanced Development Full Cooperation exposes flag in lobby and applies CoopLowestOnly on start.
+        let p0 = reg
+            .create_room_with_balanced(
+                2,
+                Some(SCENARIO_FULL_COOPERATION_2P.to_string()),
+                Some(42),
+                Some(Hero::Arythea),
+                None,
+                true,
+            )
+            .unwrap();
+        assert!(p0.lobby.balanced_development);
+        let balanced_json = serde_json::to_value(&p0.lobby).unwrap();
+        assert_eq!(balanced_json["balancedDevelopment"], serde_json::json!(true));
+
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        assert!(p1.lobby.balanced_development);
+        let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+
+        let started_lobby = reg.get_lobby(&p0.game_id).unwrap();
+        assert_eq!(started_lobby.status, LobbyStatus::Started);
+        assert!(started_lobby.balanced_development);
+        let game = reg
+            .rooms
+            .get(&p0.game_id)
+            .unwrap()
+            .room
+            .started_game
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            game.state
+                .scenario_config
+                .scoring_config
+                .as_ref()
+                .unwrap()
+                .achievements
+                .mode,
+            AchievementMode::CoopLowestOnly
+        );
     }
 
     // Silence unused-import warning when TacticId is only used in match arms or future tests.

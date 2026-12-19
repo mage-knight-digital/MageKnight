@@ -110,6 +110,7 @@ function isLobby(value: unknown): boolean {
     Array.isArray(value["slots"]) &&
     value["playerCount"] === value["slots"].length &&
     (value["dayNightSequence"] === undefined || isDayNightSequence(value["dayNightSequence"])) &&
+    (value["balancedDevelopment"] === undefined || typeof value["balancedDevelopment"] === "boolean") &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&

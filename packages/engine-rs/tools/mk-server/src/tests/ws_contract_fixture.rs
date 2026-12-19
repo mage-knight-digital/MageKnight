@@ -1304,6 +1304,7 @@ async fn websocket_contract_fixture() {
         day_night_sequence: Some(DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
         }),
+        balanced_development: false,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

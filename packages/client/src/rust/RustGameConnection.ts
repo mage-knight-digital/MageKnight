@@ -8,6 +8,7 @@
 
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
+  supportsBalancedDevelopment,
   supportsDayNightSequence,
   type GameConfig,
 } from "@mage-knight/shared";
@@ -601,6 +602,8 @@ function buildNewGameMessage(
   const dayNightSequence = supportsDayNightSequence(config)
     ? toWireDayNightSequence(config.dayNightSequence)
     : undefined;
+  const balancedDevelopment =
+    config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -620,6 +623,7 @@ function buildNewGameMessage(
       })),
       ...(enabledExpansions ? { enabledExpansions } : {}),
       ...(dayNightSequence ? { dayNightSequence } : {}),
+      ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
       ...abandonFields,
     };
   }

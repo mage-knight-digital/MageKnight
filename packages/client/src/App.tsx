@@ -180,6 +180,7 @@ export function App() {
         seed: RUNTIME_RUST_CONFIG.seed,
         heroId: params.heroId,
         ...(dayNightSequence ? { dayNightSequence } : {}),
+        ...(params.balancedDevelopment ? { balancedDevelopment: true } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

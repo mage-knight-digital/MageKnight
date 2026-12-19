@@ -49,6 +49,11 @@ export const ACHIEVEMENT_MODE_SOLO = "solo" as const;
  */
 export const ACHIEVEMENT_MODE_COOP_BEST_ONLY = "coop_best_only" as const;
 
+/**
+ * Co-op Lowest Only - No titles, score only lowest player per category (Balanced Development)
+ */
+export const ACHIEVEMENT_MODE_COOP_LOWEST_ONLY = "coop_lowest_only" as const;
+
 // =============================================================================
 // ACHIEVEMENT CATEGORY CONSTANTS
 // =============================================================================
