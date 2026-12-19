@@ -129,7 +129,7 @@ fn enter_rampaging_challenge_combat(
             assault_origin,
             target,
             city_color,
-            is_other_player_keep,
+            is_other_player_fortified_site,
         } => {
             let site_entries = movement::collect_map_token_entries(state, &[target], true);
             let rampaging_entries =
@@ -145,7 +145,7 @@ fn enter_rampaging_challenge_combat(
                 assault_origin,
                 target,
                 city_color,
-                is_other_player_keep,
+                is_other_player_fortified_site,
             )
             .map_err(|e| {
                 ApplyError::InternalError(format!("enter_assault_combat failed: {:?}", e))

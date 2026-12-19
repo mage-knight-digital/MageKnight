@@ -87,6 +87,8 @@ export interface HexTooltipProps {
   timeOfDay?: TimeOfDay;
   /** Players in game (for resolving city shield hero names & colors) */
   players?: readonly Pick<ClientPlayer, "id" | "hero">[];
+  /** True in Conquer and Hold scenarios */
+  isConquerAndHold?: boolean;
   /** Show site information (default true) */
   showSite?: boolean;
   /** Show enemy information (default true) */
@@ -105,6 +107,7 @@ export function HexTooltip({
   isVisible,
   timeOfDay,
   players,
+  isConquerAndHold,
   showSite = true,
   showEnemies = true,
   onMouseEnter,
@@ -153,6 +156,7 @@ export function HexTooltip({
             enemies={hex.enemies}
             shieldTokens={hex.shieldTokens}
             players={players}
+            isConquerAndHold={isConquerAndHold}
           />
         )}
         {hasEnemies && hex.enemies && hex.enemies.length > 0 && (

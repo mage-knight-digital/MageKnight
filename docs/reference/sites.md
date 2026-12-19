@@ -90,6 +90,13 @@ This document contains the text from all Site Description Cards in Mage Knight U
 
 **While Conquered:** Any player can recruit Units and buy Spells here. Spells can be bought for 7 Influence plus a mana that is the same color as the Spell being bought.
 
+**Conquer and Hold Variations (`#465`):**
+- **No Reputation Loss:** Assaulting Keeps or Mage Towers incurs `0` Reputation loss (`no_rep_loss_for_keeps_and_towers`).
+- **Ownable Mage Towers:** Conquering a Mage Tower grants no Spell reward (`mage_tower_no_conquest_spell`) and assigns ownership to the conqueror (`mage_towers_are_ownable`). Rivals may assault an unoccupied owned Mage Tower against Violet garrison token(s) (`OtherPlayerFortifiedSite`).
+- **Scaled Rival Garrisons:** Assaulting a rival-owned Keep (Gray) or Mage Tower (Violet) draws `1` token in Rounds 1–2, `2` in Rounds 3–4, and `3` in Rounds 5–6 (`scale_owned_site_garrison_by_round`). Total defeated garrison Fame is halved (rounded up) on both full victory and partial-defeat retreat; provoked rampaging Fame stays unhalved.
+- **Start-of-Turn Mage Tower Mana:** Starting a turn on or adjacent to a self-owned Mage Tower grants 1 Gold (Day) or Black (Night) mana token per self-owned Mage Tower on the map (`mage_tower_turn_start_mana`), stacking independently with Keep hand-limit bonuses and Magical Glade mana. Forfeiting a turn grants no mana.
+- **Cross-Recruitment:** Village units may also be recruited at Keeps, and Monastery units at Mage Towers (`cross_recruit_keep_village_and_tower_monastery`).
+
 ---
 
 ## Adventure Sites

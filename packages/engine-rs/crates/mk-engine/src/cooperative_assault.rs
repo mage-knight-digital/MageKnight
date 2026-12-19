@@ -320,6 +320,12 @@ fn get_garrison_size(state: &GameState, hex_coord: HexCoord) -> Result<u32, Appl
         ));
     }
 
+    if !state.scenario_config.cities_can_be_entered {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: city entry is blocked by scenario".into(),
+        ));
+    }
+
     if site.is_conquered {
         return Err(ApplyError::InternalError(
             "CoopAssault: city already conquered".into(),
@@ -723,6 +729,7 @@ mod tests {
             SCENARIO_FIRST_RECONNAISSANCE_3P
         };
         let mut state = create_multiplayer_game(42, heroes, first_reconnaissance_2p(), scenario_id);
+        state.scenario_config.cities_can_be_entered = true;
         state.round_phase = RoundPhase::PlayerTurns;
 
         // Clear tactic selection state so players can act

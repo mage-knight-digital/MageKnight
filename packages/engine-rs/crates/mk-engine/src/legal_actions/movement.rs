@@ -4,7 +4,7 @@ use mk_types::modifier::RuleOverride;
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::card_play::is_rule_active;
-use crate::movement::{evaluate_move_step, find_adjacent_rampaging_hexes, is_pvp_keep_blocked};
+use crate::movement::{evaluate_move_step, find_adjacent_rampaging_hexes};
 
 use super::utils::must_slow_recover;
 
@@ -63,8 +63,8 @@ pub(super) fn enumerate_moves(
         // SpaceBendingAdjacency: can move to any passable hex on the map.
         for hex_state in state.map.hexes.values() {
             let coord = hex_state.coord;
-            if coord == pos || is_pvp_keep_blocked(state, player_idx, coord) {
-                continue; // Can't move to current position or PvP-blocked Keep
+            if coord == pos {
+                continue; // Can't move to current position
             }
             let entry = evaluate_move_step(state, player_idx, pos, coord);
             if entry.block_reason.is_some() {
@@ -79,9 +79,6 @@ pub(super) fn enumerate_moves(
     } else {
         for dir in &HexDirection::ALL {
             let neighbor = pos.neighbor(*dir);
-            if is_pvp_keep_blocked(state, player_idx, neighbor) {
-                continue;
-            }
             let entry = evaluate_move_step(state, player_idx, pos, neighbor);
 
             if entry.block_reason.is_some() {

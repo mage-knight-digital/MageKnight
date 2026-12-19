@@ -672,13 +672,20 @@ function extractSharedLaunchFields(
     : undefined;
   const balancedDevelopment =
     config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
+  const justFameVariant = config.justFameVariant === true;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
         abandonSessionToken: abandonCredentials.sessionToken,
       }
     : {};
-  return { enabledExpansions, dayNightSequence, balancedDevelopment, abandonFields };
+  return {
+    enabledExpansions,
+    dayNightSequence,
+    balancedDevelopment,
+    justFameVariant,
+    abandonFields,
+  };
 }
 
 function buildDevLaunchFixtureMessage(
@@ -732,8 +739,13 @@ function buildNewGameMessage(
   seed?: number,
   abandonCredentials?: LocalSessionCredentials
 ): NewGameMessage {
-  const { enabledExpansions, dayNightSequence, balancedDevelopment, abandonFields } =
-    extractSharedLaunchFields(config, abandonCredentials);
+  const {
+    enabledExpansions,
+    dayNightSequence,
+    balancedDevelopment,
+    justFameVariant,
+    abandonFields,
+  } = extractSharedLaunchFields(config, abandonCredentials);
 
   if (config.launchMode === GAME_LAUNCH_MODE_HOTSEAT) {
     return {
@@ -748,6 +760,7 @@ function buildNewGameMessage(
       ...(enabledExpansions ? { enabledExpansions } : {}),
       ...(dayNightSequence ? { dayNightSequence } : {}),
       ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
+      ...(justFameVariant ? { justFameVariant: true } : {}),
       ...abandonFields,
     };
   }
@@ -760,6 +773,7 @@ function buildNewGameMessage(
     scenarioId: config.scenarioId,
     ...(enabledExpansions ? { enabledExpansions } : {}),
     ...(dayNightSequence ? { dayNightSequence } : {}),
+    ...(justFameVariant ? { justFameVariant: true } : {}),
     ...abandonFields,
   };
 }

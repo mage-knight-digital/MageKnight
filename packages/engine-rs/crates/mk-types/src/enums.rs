@@ -394,7 +394,8 @@ pub enum CombatContext {
     BurnMonastery,
     CooperativeAssault,
     AncientRuins,
-    OtherPlayerKeep,
+    #[serde(alias = "other_player_keep")]
+    OtherPlayerFortifiedSite,
     Volkare,
 }
 
@@ -944,6 +945,15 @@ pub enum MapShape {
     Open3,
     Open4,
     Open5,
+    Predefined,
+}
+
+/// Which tile deck supplies a slot in a `MapShape::Predefined` layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PredefinedTileTier {
+    Countryside,
+    Core,
 }
 
 // =============================================================================

@@ -517,8 +517,8 @@ fn borrowed_heroes_assault_payment_covers_all_four_assault_triggers_and_gates() 
         ("CooperativeAssault", |c| {
             c.combat_context = CombatContext::CooperativeAssault;
         }),
-        ("OtherPlayerKeep", |c| {
-            c.combat_context = CombatContext::OtherPlayerKeep;
+        ("OtherPlayerFortifiedSite", |c| {
+            c.combat_context = CombatContext::OtherPlayerFortifiedSite;
         }),
     ];
 

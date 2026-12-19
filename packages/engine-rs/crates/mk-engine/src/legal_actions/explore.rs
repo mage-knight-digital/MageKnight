@@ -1,4 +1,4 @@
-use mk_types::enums::TileId;
+use mk_types::enums::{MapShape, PredefinedTileTier, TileId};
 use mk_types::hex::{HexCoord, HexDirection, TILE_HEX_OFFSETS};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::RuleOverride;
@@ -59,6 +59,7 @@ pub(crate) fn eligible_explore_slots(
     next_tile_is_core: bool,
     explore_distance: u32,
 ) -> Vec<HexCoord> {
+    let is_predefined = state.scenario_config.map_shape == MapShape::Predefined;
     let mut candidates: Vec<(HexCoord, std::collections::BTreeSet<TileId>)> = Vec::new();
 
     for slot in state.map.tile_slots.values() {
@@ -66,10 +67,20 @@ pub(crate) fn eligible_explore_slots(
             continue;
         }
 
-        // Coastline filtering: core tiles cannot be placed on coastline slots.
-        if next_tile_is_core
+        if is_predefined {
+            // Predefined maps draw from the slot's designated tier pile and skip coastline/adjacency rules.
+            let tier_has_tile = match slot.slot_tier {
+                Some(PredefinedTileTier::Countryside) => !state.map.tile_deck.countryside.is_empty(),
+                Some(PredefinedTileTier::Core) => !state.map.tile_deck.core.is_empty(),
+                None => false,
+            };
+            if !tier_has_tile {
+                continue;
+            }
+        } else if next_tile_is_core
             && is_coastline_slot(slot, state.scenario_config.map_shape, &state.map.tile_slots)
         {
+            // Coastline filtering: core tiles cannot be placed on coastline slots.
             continue;
         }
 
@@ -96,6 +107,10 @@ pub(crate) fn eligible_explore_slots(
         }
 
         candidates.push((target_center, adj));
+    }
+
+    if is_predefined {
+        return candidates.into_iter().map(|(coord, _)| coord).collect();
     }
 
     filter_adjacent_explore_slots(state, next_tile_is_core, &candidates)
@@ -125,7 +140,10 @@ pub(crate) fn is_coastline_slot(
     map_shape: mk_types::enums::MapShape,
     all_slots: &std::collections::BTreeMap<String, mk_types::state::TileSlot>,
 ) -> bool {
-    if slot.row == 0 || crate::setup::open_map_col_bounds(map_shape).is_some() {
+    if slot.row == 0
+        || map_shape == MapShape::Predefined
+        || crate::setup::open_map_col_bounds(map_shape).is_some()
+    {
         return false;
     }
 

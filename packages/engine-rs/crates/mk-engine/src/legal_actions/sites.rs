@@ -181,7 +181,7 @@ pub(super) fn enumerate_site_actions(
     let effective_influence = commerce::compute_effective_influence(state, player_idx);
 
     // InteractSite & HealUnitAtSite — healing at inhabited sites (Village: 3 Inf/HP, Monastery: 2 Inf/HP)
-    if let Some(cost) = commerce::site_healing_cost_if_accessible(site) {
+    if let Some(cost) = commerce::site_healing_cost_if_accessible(state, &player.id, site) {
         let max_healing = commerce::max_hero_healing_at_site(player, cost, effective_influence);
         for healing in 1..=max_healing {
             actions.push(LegalAction::InteractSite { healing });
@@ -205,7 +205,7 @@ pub(super) fn enumerate_site_actions(
     }
 
     // BuySpell — at conquered Mage Tower (7 influence + matching-color mana)
-    if commerce::can_buy_spell_at_mage_tower(site, player) {
+    if commerce::can_buy_spell_at_mage_tower(state, site, player) {
         commerce::enumerate_spell_purchases(state, player_idx, effective_influence, actions);
     }
 
@@ -293,7 +293,7 @@ fn collect_altar_mana_sources(
 }
 
 /// Check if a color pile has at least `count` tokens available.
-fn pile_has_tokens(
+pub(crate) fn pile_has_tokens(
     state: &GameState,
     color: mk_types::enums::EnemyColor,
     count: u32,

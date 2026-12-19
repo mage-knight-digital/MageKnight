@@ -44,6 +44,7 @@ import {
   SCORING_MODULE_OBJECTIVE_COMPLETION,
   SCORING_MODULE_RELIC,
   SCORING_MODULE_TIME_EFFICIENCY,
+  SCORING_MODULE_VICTORY_POINTS,
   SCORING_MODULE_VOLKARE,
   type SidewaysAs as SharedSidewaysAs,
   TACTIC_RETHINK,
@@ -272,7 +273,7 @@ export type WireContractParityChecks = [
   Assert<Equal<(typeof ALL_ACHIEVEMENT_CATEGORIES)[number], AchievementCategory>>,
   Assert<Equal<(typeof ALL_ACHIEVEMENT_CATEGORIES)["length"], 6>>,
   Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)[number], ScoringModuleType>>,
-  Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)["length"], 7>>,
+  Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)["length"], 8>>,
   Assert<Equal<SharedManaSourceType, ManaSourceType>>,
   Assert<
     Equal<
@@ -928,8 +929,9 @@ test("shared scoring wire constants match ts-rs generated unions without duplica
     SCORING_MODULE_RELIC,
     SCORING_MODULE_FACTION,
     SCORING_MODULE_VOLKARE,
+    SCORING_MODULE_VICTORY_POINTS,
   ];
-  expect(ALL_SCORING_MODULE_TYPES).toHaveLength(7);
+  expect(ALL_SCORING_MODULE_TYPES).toHaveLength(8);
   expect(new Set(ALL_SCORING_MODULE_TYPES).size).toBe(expectedScoringModuleTypes.length);
   expect([...ALL_SCORING_MODULE_TYPES]).toEqual(expectedScoringModuleTypes);
 });
@@ -2049,5 +2051,78 @@ test("sendDevFixture guards non-local/unestablished sockets, overrides hotseat f
     }
   } finally {
     localConn.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards justFameVariant for solo and hotseat and typechecks against generated ClientMessage", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Omitted when false/undefined.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("justFameVariant");
+
+    // 2. Forwarded for Solo when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        justFameVariant: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      justFameVariant: true,
+    });
+
+    // 3. Forwarded for Hotseat when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        justFameVariant: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      justFameVariant: true,
+    });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const withTrue: ClientMessage = { type: "new_game", justFameVariant: true };
+      export const withNull: ClientMessage = { type: "new_game", justFameVariant: null };
+      export const omitted: ClientMessage = { type: "new_game" };
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const badType: ClientMessage = { type: "new_game", justFameVariant: "yes" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+  } finally {
+    conn.connection.disconnect();
   }
 });

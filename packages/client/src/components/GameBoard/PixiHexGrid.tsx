@@ -20,7 +20,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Application, Container } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
-import { hexKey } from "@mage-knight/shared";
+import { hexKey, isConquerAndHoldScenario } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -550,6 +550,7 @@ export function PixiHexGrid({
         isVisible={isTooltipVisible && isIntroComplete && !isOverlayActive && !isSitePanelOpen}
         timeOfDay={state?.timeOfDay}
         players={state?.players}
+        isConquerAndHold={isConquerAndHoldScenario(state?.scenarioId)}
         onMouseEnter={handleTooltipMouseEnter}
         onMouseLeave={handleTooltipMouseLeave}
       />

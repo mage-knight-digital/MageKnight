@@ -22,6 +22,12 @@ import {
   HERO_TOVAK,
   HERO_WOLFHAWK,
   SCENARIO_BLITZ_CONQUEST_3P,
+  SCENARIO_CONQUER_AND_HOLD_2P,
+  SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_3P,
+  SCENARIO_CONQUER_AND_HOLD_3P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_4P,
+  SCENARIO_CONQUER_AND_HOLD_4P_REVEALED,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_FULL_COOPERATION_2P,
@@ -101,6 +107,24 @@ describe("hotseat setup", () => {
       SCENARIO_FULL_COOPERATION_3P
     );
     expect(getSetupScenarioLaunchConfig("full_cooperation", 4)).toBeUndefined();
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 2)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_2P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 3)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_3P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_4P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 2, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 3, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_3P_REVEALED
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
+    );
   });
 
   it("maps solo conquest to a one-player solo launch", () => {
@@ -711,6 +735,118 @@ describe("day / night sequence setup", () => {
           balancedDevelopment: true,
         },
       ]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("toggles Revealed Map on Conquer and Hold and launches the revealed scenario variant", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_HOTSEAT}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain("Revealed Map");
+
+      click("Conquer and Hold");
+      expect(button("Revealed Map").getAttribute("aria-pressed")).toBe("false");
+      click("Revealed Map");
+      expect(button("Revealed Map").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.scenarioId).toBe(SCENARIO_CONQUER_AND_HOLD_2P_REVEALED);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("gates createGameConfigForSetup justFameVariant on Shades of Tezla", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const withoutSot = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_LOST_LEGION],
+      undefined,
+      false,
+      true
+    );
+    expect(withoutSot?.justFameVariant).toBeUndefined();
+
+    const withSotOff = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      false
+    );
+    expect(withSotOff?.justFameVariant).toBeUndefined();
+
+    const withSotOn = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      true
+    );
+    expect(withSotOn?.justFameVariant).toBe(true);
+  });
+
+  it("shows Just Fame only with Shades of Tezla, resets on deselect, and summarizes in MarchReview", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden until Shades of Tezla is enabled.
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+
+      click("Shades of Tezla");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("false");
+      click("Just Fame (no faction tokens)");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("true");
+
+      // Disabling Shades of Tezla clears Just Fame so no stale flag leaks into GameConfig.
+      click("Shades of Tezla");
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.justFameVariant).toBeUndefined();
+
+      // Re-enabling Shades of Tezla starts with Just Fame reset to false.
+      click("IAdventure");
+      click("Shades of Tezla");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("false");
+      click("Just Fame (no faction tokens)");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain(
+        "<dt>Variant</dt><dd>Just Fame (no faction tokens)</dd>"
+      );
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.justFameVariant).toBe(true);
     } finally {
       dom.unmount();
     }

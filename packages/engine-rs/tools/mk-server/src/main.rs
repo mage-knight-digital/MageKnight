@@ -910,6 +910,7 @@ async fn handle_ws_text_frame(
             enabled_expansions,
             day_night_sequence,
             balanced_development,
+            just_fame_variant,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -948,6 +949,7 @@ async fn handle_ws_text_frame(
                     day_night_sequence,
                     balanced_development,
                     dev_debug_enabled: allow_raw_json,
+                    just_fame_variant,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1001,6 +1003,7 @@ async fn handle_ws_text_frame(
                     day_night_sequence,
                     balanced_development,
                     dev_debug_enabled: true,
+                    just_fame_variant: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1750,6 +1753,94 @@ mod tests {
     }
 
     #[test]
+    fn new_game_deserializes_and_propagates_just_fame_variant() {
+        // 1. Omitted -> None, null -> None, true -> Some(true), false -> Some(false)
+        let omitted: ClientMessage =
+            serde_json::from_str(r#"{"type":"new_game","hero":"arythea"}"#).unwrap();
+        assert!(matches!(
+            omitted,
+            ClientMessage::NewGame {
+                just_fame_variant: None,
+                ..
+            }
+        ));
+        let explicit_null: ClientMessage =
+            serde_json::from_str(r#"{"type":"new_game","hero":"arythea","justFameVariant":null}"#)
+                .unwrap();
+        assert!(matches!(
+            explicit_null,
+            ClientMessage::NewGame {
+                just_fame_variant: None,
+                ..
+            }
+        ));
+        let enabled: ClientMessage =
+            serde_json::from_str(r#"{"type":"new_game","hero":"arythea","justFameVariant":true}"#)
+                .unwrap();
+        assert!(matches!(
+            enabled,
+            ClientMessage::NewGame {
+                just_fame_variant: Some(true),
+                ..
+            }
+        ));
+
+        // 2. Solo scenario skips faction token piles when SoT + justFameVariant = true
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            launch_mode: Some(LaunchMode::Solo),
+            enabled_expansions: Some(vec![ExpansionId::ShadesOfTezla]),
+            just_fame_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.just_fame_variant);
+        assert!(solo.state.faction_tokens.elementalist_draw.is_empty());
+        assert!(solo.state.faction_tokens.dark_crusaders_draw.is_empty());
+
+        // 3. Solo drill skips faction token piles before setup
+        let drill = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario: Some("exploration".to_string()),
+            launch_mode: Some(LaunchMode::Solo),
+            enabled_expansions: Some(vec![ExpansionId::ShadesOfTezla]),
+            just_fame_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(drill.state.scenario_config.just_fame_variant);
+        assert!(drill.state.faction_tokens.elementalist_draw.is_empty());
+        assert!(drill.state.faction_tokens.dark_crusaders_draw.is_empty());
+
+        // 4. Hotseat propagates just_fame_variant and leaves piles empty
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            enabled_expansions: Some(vec![ExpansionId::ShadesOfTezla]),
+            just_fame_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.just_fame_variant);
+        assert!(hotseat.state.faction_tokens.elementalist_draw.is_empty());
+        assert!(hotseat.state.faction_tokens.dark_crusaders_draw.is_empty());
+    }
+
+    #[test]
     fn lobby_client_messages_deserialize_with_camel_case_fields() {
         let create_msg: ClientMessage = serde_json::from_str(
             r#"{"type":"create_room","playerCount":3,"scenarioId":"blitz_conquest_3p","seed":77,"heroId":"goldyx"}"#,
@@ -2141,6 +2232,7 @@ mod tests {
             &[],
             mk_types::enums::DayNightSequence::Standard,
             None,
+            false,
         )
         .expect("hotseat session should initialize");
         assert!(
@@ -2169,6 +2261,7 @@ mod tests {
             &[],
             mk_types::enums::DayNightSequence::Standard,
             None,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2219,6 +2312,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2295,6 +2389,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         keep_session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2349,6 +2444,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2433,6 +2529,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2515,6 +2612,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2680,6 +2778,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2751,6 +2850,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         solo.state.round_phase = RoundPhase::PlayerTurns;
@@ -2783,7 +2883,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         mp.state.round_phase = RoundPhase::PlayerTurns;
         mp.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         mp.state.current_player_index = 0;
@@ -2851,7 +2951,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2937,7 +3037,7 @@ mod tests {
             },
         ];
         let mut session =
-            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -3041,7 +3141,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -3123,7 +3223,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -3334,6 +3434,7 @@ mod tests {
                 mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                 &[],
                 mk_types::enums::DayNightSequence::Standard,
+                false,
             )
             .unwrap();
             solo_session.state.round_phase = RoundPhase::PlayerTurns;
@@ -4048,6 +4149,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
 
@@ -4500,6 +4602,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         b_session.state.game_ended = true;
@@ -5898,7 +6001,7 @@ mod tests {
             },
         ];
         let mut session =
-            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![
             PlayerId::from(DEFAULT_PLAYER_ID),
@@ -6051,7 +6154,7 @@ mod tests {
         } else {
             SCENARIO_FULL_CONQUEST_3P
         };
-        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = players
             .iter()
