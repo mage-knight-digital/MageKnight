@@ -2,7 +2,7 @@
  * WebSocket client for the Rust mk-server.
  *
  * Protocol:
- *   Client -> Server: new_game | resume_local_game | create_room | join_game | select_hero | action | ping
+ *   Client -> Server: new_game | dev_launch_fixture | resume_local_game | create_room | join_game | select_hero | action | ping
  *   Server -> Client: state_update | local_session_created | session_joined | lobby_update | game_started | error | pong
  */
 
@@ -78,12 +78,19 @@ const HEARTBEAT_INTERVAL_MS = 25_000;
 const DEFAULT_PROTOCOL_HANDSHAKE_TIMEOUT_MS = 5_000;
 
 const CLIENT_MSG_NEW_GAME = "new_game" as const;
+const CLIENT_MSG_DEV_LAUNCH_FIXTURE = "dev_launch_fixture" as const;
 const CLIENT_MSG_RESUME_LOCAL_GAME = "resume_local_game" as const;
 const CLIENT_MSG_SELECT_HERO = "select_hero" as const;
 const CLIENT_MSG_ACTION = "action" as const;
 const CLIENT_MSG_PING = "ping" as const;
 
 type NewGameMessage = Extract<ClientMessage, { type: "new_game" }>;
+type DevLaunchFixtureMessage = Extract<ClientMessage, { type: "dev_launch_fixture" }>;
+
+export interface DevFixtureRequest {
+  readonly seed?: number;
+  readonly scenario?: string;
+}
 
 interface LocalSessionCredentials {
   readonly sessionId: string;
@@ -449,6 +456,68 @@ export class RustGameConnection {
     }
   }
 
+  sendDevFixture(config: GameConfig, options?: DevFixtureRequest): boolean {
+    if (
+      this.protocolMismatch ||
+      !this.protocolVerified ||
+      this.sessionMode !== SESSION_MODE_LOCAL ||
+      !this.localSession ||
+      this.localSessionLost ||
+      this.awaitingNewGameStart ||
+      this.replacementPendingReset ||
+      this.awaitingLocalResume ||
+      this.ws?.readyState !== WebSocket.OPEN
+    ) {
+      return false;
+    }
+    const abandonCredentials = this.localSession;
+    const message = buildDevLaunchFixtureMessage(
+      config,
+      options?.seed,
+      options?.scenario,
+      abandonCredentials
+    );
+    const savedLocalSession = this.localSession;
+    const savedLastLocalEpoch = this.lastLocalEpoch;
+    const savedPreviousLocalSession = this.previousLocalSession;
+    const savedPreviousLocalEpoch = this.previousLocalEpoch;
+    const savedHasEstablishedLocalGame = this.hasEstablishedLocalGame;
+    const savedAwaitingLocalResume = this.awaitingLocalResume;
+    const savedAwaitingNewGameStart = this.awaitingNewGameStart;
+    const savedReplacementPendingReset = this.replacementPendingReset;
+    const savedReconnectAttempts = this.reconnectAttempts;
+
+    this.previousLocalSession = abandonCredentials;
+    this.previousLocalEpoch = this.lastLocalEpoch;
+    this.localSession = null;
+    this.lastLocalEpoch = null;
+    this.hasEstablishedLocalGame = false;
+    this.awaitingLocalResume = false;
+    this.awaitingNewGameStart = true;
+    this.replacementPendingReset = false;
+    this.reconnectAttempts = 0;
+
+    let sent = false;
+    try {
+      sent = this.sendRaw(message);
+    } catch {
+      sent = false;
+    }
+    if (!sent) {
+      this.localSession = savedLocalSession;
+      this.lastLocalEpoch = savedLastLocalEpoch;
+      this.previousLocalSession = savedPreviousLocalSession;
+      this.previousLocalEpoch = savedPreviousLocalEpoch;
+      this.hasEstablishedLocalGame = savedHasEstablishedLocalGame;
+      this.awaitingLocalResume = savedAwaitingLocalResume;
+      this.awaitingNewGameStart = savedAwaitingNewGameStart;
+      this.replacementPendingReset = savedReplacementPendingReset;
+      this.reconnectAttempts = savedReconnectAttempts;
+      return false;
+    }
+    return true;
+  }
+
   sendSelectHero(heroId: Hero): void {
     if (this.ws?.readyState === WebSocket.OPEN && this.protocolVerified) {
       this.pendingHeroSelection = null;
@@ -590,11 +659,10 @@ export class RustGameConnection {
   }
 }
 
-function buildNewGameMessage(
+function extractSharedLaunchFields(
   config: GameConfig,
-  seed?: number,
   abandonCredentials?: LocalSessionCredentials
-): NewGameMessage {
+) {
   const enabledExpansions =
     config.enabledExpansions && config.enabledExpansions.length > 0
       ? [...config.enabledExpansions]
@@ -604,12 +672,80 @@ function buildNewGameMessage(
     : undefined;
   const balancedDevelopment =
     config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
+  const justFameVariant = config.justFameVariant === true;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
         abandonSessionToken: abandonCredentials.sessionToken,
       }
     : {};
+  return {
+    enabledExpansions,
+    dayNightSequence,
+    balancedDevelopment,
+    justFameVariant,
+    abandonFields,
+  };
+}
+
+function buildDevLaunchFixtureMessage(
+  config: GameConfig,
+  seed: number | undefined,
+  scenario: string | undefined,
+  abandonCredentials: LocalSessionCredentials
+): DevLaunchFixtureMessage {
+  const { enabledExpansions, dayNightSequence, balancedDevelopment, abandonFields } =
+    extractSharedLaunchFields(config, abandonCredentials);
+  if (scenario !== undefined) {
+    return {
+      type: CLIENT_MSG_DEV_LAUNCH_FIXTURE,
+      hero: config.heroIds[0],
+      seed,
+      scenario,
+      ...(enabledExpansions ? { enabledExpansions } : {}),
+      ...abandonFields,
+    };
+  }
+  if (config.launchMode === GAME_LAUNCH_MODE_HOTSEAT) {
+    return {
+      type: CLIENT_MSG_DEV_LAUNCH_FIXTURE,
+      seed,
+      launchMode: config.launchMode,
+      scenarioId: config.scenarioId,
+      players: config.seats.map((seat) => ({
+        playerId: seat.playerId,
+        hero: seat.heroId,
+      })),
+      ...(enabledExpansions ? { enabledExpansions } : {}),
+      ...(dayNightSequence ? { dayNightSequence } : {}),
+      ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
+      ...abandonFields,
+    };
+  }
+  return {
+    type: CLIENT_MSG_DEV_LAUNCH_FIXTURE,
+    hero: config.heroIds[0],
+    seed,
+    scenario: config.serverScenario,
+    scenarioId: config.scenarioId,
+    ...(enabledExpansions ? { enabledExpansions } : {}),
+    ...(dayNightSequence ? { dayNightSequence } : {}),
+    ...abandonFields,
+  };
+}
+
+function buildNewGameMessage(
+  config: GameConfig,
+  seed?: number,
+  abandonCredentials?: LocalSessionCredentials
+): NewGameMessage {
+  const {
+    enabledExpansions,
+    dayNightSequence,
+    balancedDevelopment,
+    justFameVariant,
+    abandonFields,
+  } = extractSharedLaunchFields(config, abandonCredentials);
 
   if (config.launchMode === GAME_LAUNCH_MODE_HOTSEAT) {
     return {
@@ -624,6 +760,7 @@ function buildNewGameMessage(
       ...(enabledExpansions ? { enabledExpansions } : {}),
       ...(dayNightSequence ? { dayNightSequence } : {}),
       ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
+      ...(justFameVariant ? { justFameVariant: true } : {}),
       ...abandonFields,
     };
   }
@@ -636,6 +773,7 @@ function buildNewGameMessage(
     scenarioId: config.scenarioId,
     ...(enabledExpansions ? { enabledExpansions } : {}),
     ...(dayNightSequence ? { dayNightSequence } : {}),
+    ...(justFameVariant ? { justFameVariant: true } : {}),
     ...abandonFields,
   };
 }

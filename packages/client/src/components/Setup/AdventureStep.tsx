@@ -23,6 +23,7 @@ import {
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   EXPANSION_DISPLAY_NAMES,
+  EXPANSION_SHADES_OF_TEZLA,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   expandDayNightSequencePreview,
@@ -62,6 +63,10 @@ interface AdventureStepProps {
   readonly onDayNightSequenceChange?: (sequence: DayNightSequenceConfig) => void;
   readonly balancedDevelopment?: boolean;
   readonly onToggleBalancedDevelopment?: () => void;
+  readonly revealedMap?: boolean;
+  readonly onToggleRevealedMap?: () => void;
+  readonly justFameVariant?: boolean;
+  readonly onToggleJustFameVariant?: () => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -83,6 +88,10 @@ export function AdventureStep({
   onDayNightSequenceChange,
   balancedDevelopment,
   onToggleBalancedDevelopment,
+  revealedMap,
+  onToggleRevealedMap,
+  justFameVariant,
+  onToggleJustFameVariant,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -257,6 +266,22 @@ export function AdventureStep({
           </div>
         )}
 
+        {enabledExpansions?.includes(EXPANSION_SHADES_OF_TEZLA) &&
+          justFameVariant !== undefined &&
+          onToggleJustFameVariant && (
+            <div className="setup-feature__option" role="group" aria-label="Shades of Tezla Variant">
+              <span className="setup-feature__option-label">Variant</span>
+              <button
+                type="button"
+                className={`setup-toggle ${justFameVariant ? "is-on" : ""}`}
+                onClick={onToggleJustFameVariant}
+                aria-pressed={justFameVariant}
+              >
+                Just Fame (no faction tokens)
+              </button>
+            </div>
+          )}
+
         {balancedDevelopment !== undefined && onToggleBalancedDevelopment && (
           <div className="setup-feature__option" role="group" aria-label="Scoring Variant">
             <span className="setup-feature__option-label">Scoring Variant</span>
@@ -267,6 +292,20 @@ export function AdventureStep({
               aria-pressed={balancedDevelopment}
             >
               Balanced Development
+            </button>
+          </div>
+        )}
+
+        {revealedMap !== undefined && onToggleRevealedMap && (
+          <div className="setup-feature__option" role="group" aria-label="Map Variant">
+            <span className="setup-feature__option-label">Map Variant</span>
+            <button
+              type="button"
+              className={`setup-toggle ${revealedMap ? "is-on" : ""}`}
+              onClick={onToggleRevealedMap}
+              aria-pressed={revealedMap}
+            >
+              Revealed Map
             </button>
           </div>
         )}

@@ -20,6 +20,7 @@ import {
   GameContext,
   capActionLogEntries,
   deriveSeedFromEvents,
+  type ActionErrorInfo,
   type ActionLogEntry,
   type GameAction,
   type GameContextValue,
@@ -41,6 +42,7 @@ import {
   type ClientGameState,
   type ClientPlayer,
   type ConnectionStatus,
+  type DevFixtureRequest,
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
@@ -62,6 +64,7 @@ interface GameProviderProps {
   onExitOnline?: () => void;
   onExitLocal?: () => void;
   onInvalidOnlineSession?: (gameId: string) => void;
+  devEnabled?: boolean;
 }
 
 interface GameUpdatePayload {
@@ -197,6 +200,7 @@ export function GameProvider(props: GameProviderProps) {
     onExitOnline,
     onExitLocal,
     onInvalidOnlineSession,
+    devEnabled = Boolean(import.meta.env.DEV),
   } = props;
 
   const isOnline = Boolean(onlineSession);
@@ -216,6 +220,7 @@ export function GameProvider(props: GameProviderProps) {
   const [localSessionLostMessage, setLocalSessionLostMessage] = useState<string | null>(null);
   const [localProtocolMismatch, setLocalProtocolMismatch] = useState(false);
   const [canRetryLocalReconnect, setCanRetryLocalReconnect] = useState(false);
+  const [devFixtureError, setDevFixtureError] = useState<string | null>(null);
 
   // Online lobby + error state
   const [lobbyState, setLobbyState] = useState<LobbyState | null>(
@@ -226,8 +231,10 @@ export function GameProvider(props: GameProviderProps) {
   );
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [terminalError, setTerminalError] = useState<string | null>(null);
+  const [lastActionError, setLastActionError] = useState<ActionErrorInfo | null>(null);
 
   const rustConnectionRef = useRef<RustGameConnection | null>(null);
+  const actionErrorSeqRef = useRef(0);
   const isActionLogEnabledRef = useRef(isActionLogEnabled);
   const epochRef = useRef(0);
   const inFlightEpochRef = useRef<number | null>(null);
@@ -240,6 +247,7 @@ export function GameProvider(props: GameProviderProps) {
   const terminalErrorRef = useRef<string | null>(null);
   const isSessionReadyRef = useRef(false);
   const lastErrorCodeRef = useRef<string | undefined>(undefined);
+  const devFixtureInFlightRef = useRef(false);
   const initialHeroSentRef = useRef(false);
   const onInvalidOnlineSessionRef = useRef(onInvalidOnlineSession);
   const defaultLocalPlayerIdRef = useRef(playerId ?? DEFAULT_PLAYER_ID);
@@ -271,6 +279,7 @@ export function GameProvider(props: GameProviderProps) {
     (update: GameUpdatePayload, replaceEvents = false) => {
       stateRef.current = update.state;
       inFlightEpochRef.current = null;
+      setLastActionError(null);
       setState(update.state);
       setLegalActions([...update.legalActions]);
       setEpoch(update.epoch);
@@ -313,7 +322,7 @@ export function GameProvider(props: GameProviderProps) {
   );
 
   const handleHotseatContinue = useCallback(() => {
-    if (!isSessionReadyRef.current) return;
+    if (!isSessionReadyRef.current || devFixtureInFlightRef.current) return;
     const nextUpdate = pendingHotseatUpdateRef.current ?? pendingHotseatUpdate;
     if (!nextUpdate) return;
     pendingHotseatUpdateRef.current = null;
@@ -329,6 +338,7 @@ export function GameProvider(props: GameProviderProps) {
 
     initialHeroSentRef.current = false;
     lastErrorCodeRef.current = undefined;
+    devFixtureInFlightRef.current = false;
     rustConnectionStatusRef.current = null;
     awaitingAuthoritativeSnapshotRef.current = true;
     localSessionLostRef.current = null;
@@ -367,6 +377,9 @@ export function GameProvider(props: GameProviderProps) {
           events: rawEvents as RustEvent[],
         };
         if (isFreshLocalGame) {
+          inFlightEpochRef.current = null;
+          devFixtureInFlightRef.current = false;
+          setDevFixtureError(null);
           stateRef.current = null;
           pendingHotseatUpdateRef.current = null;
           setPendingHotseatUpdate(null);
@@ -432,6 +445,7 @@ export function GameProvider(props: GameProviderProps) {
       },
       onLocalSessionLost: (message, errorCode) => {
         inFlightEpochRef.current = null;
+        devFixtureInFlightRef.current = false;
         awaitingAuthoritativeSnapshotRef.current = true;
         setAwaitingAuthoritativeSnapshot(true);
         const formatted = formatLocalSessionError(errorCode, message);
@@ -463,8 +477,17 @@ export function GameProvider(props: GameProviderProps) {
         console.error("[mk-server]", message, errorCode ?? "");
         inFlightEpochRef.current = null;
         lastErrorCodeRef.current = errorCode;
+        actionErrorSeqRef.current += 1;
+        setLastActionError({
+          id: actionErrorSeqRef.current,
+          message,
+          errorCode,
+        });
         if (onlineSession) {
           setOnlineError(formatOnlineError(errorCode, message));
+        } else if (devFixtureInFlightRef.current && errorCode !== ERR_SESSION_SUPERSEDED) {
+          devFixtureInFlightRef.current = false;
+          setDevFixtureError(message);
         } else if (!stateRef.current || awaitingAuthoritativeSnapshotRef.current) {
           const formatted = formatLocalSessionError(errorCode, message);
           localSessionLostRef.current = formatted;
@@ -483,9 +506,11 @@ export function GameProvider(props: GameProviderProps) {
           setLocalProtocolMismatch(false);
           setTerminalError(null);
           setCanRetryLocalReconnect(false);
+          setDevFixtureError(null);
         }
         if (status !== "connected") {
           inFlightEpochRef.current = null;
+          devFixtureInFlightRef.current = false;
           awaitingAuthoritativeSnapshotRef.current = true;
           setAwaitingAuthoritativeSnapshot(true);
           setCanRetryLocalReconnect(
@@ -496,6 +521,7 @@ export function GameProvider(props: GameProviderProps) {
           terminalErrorRef.current = null;
           setTerminalError(null);
           setCanRetryLocalReconnect(false);
+          setDevFixtureError(null);
         }
         syncSessionReadiness();
       },
@@ -582,12 +608,52 @@ export function GameProvider(props: GameProviderProps) {
     rustConnectionRef.current.retryReconnect();
   }, [isOnline]);
 
+  const launchDevFixture = useCallback(
+    (params: DevFixtureRequest): boolean => {
+      if (
+        !devEnabled ||
+        isOnline ||
+        localProtocolMismatch ||
+        !gameConfig ||
+        !rustConnectionRef.current
+      ) {
+        return false;
+      }
+      if (!isSessionReadyRef.current) {
+        setDevFixtureError("Session is not ready to launch a fixture.");
+        return false;
+      }
+      if (inFlightEpochRef.current !== null || devFixtureInFlightRef.current) {
+        setDevFixtureError("Wait for the current action or fixture launch to finish.");
+        return false;
+      }
+      setDevFixtureError(null);
+      devFixtureInFlightRef.current = true;
+      let sent = false;
+      try {
+        sent = rustConnectionRef.current.sendDevFixture(gameConfig, params);
+      } catch {
+        sent = false;
+      }
+      if (!sent) {
+        devFixtureInFlightRef.current = false;
+        setDevFixtureError("Not connected to an active local game session.");
+        return false;
+      }
+      return true;
+    },
+    [devEnabled, gameConfig, isOnline, localProtocolMismatch]
+  );
+
   const handleSelectLobbyHero = useCallback((heroId: HeroId) => {
     setOnlineError(null);
     rustConnectionRef.current?.sendSelectHero(heroId);
   }, []);
 
   const sendAction = useCallback((action: GameAction, actionEpoch?: number): boolean => {
+    if (devFixtureInFlightRef.current) {
+      return false;
+    }
     const decision = evaluateActionDispatch({
       actionEpoch,
       currentEpoch: epochRef.current,
@@ -616,6 +682,7 @@ export function GameProvider(props: GameProviderProps) {
         return false;
       }
     }
+    setLastActionError(null);
     return true;
   }, []);
 
@@ -652,6 +719,10 @@ export function GameProvider(props: GameProviderProps) {
       lobbyState?.scenarioId ?? onlineSession?.initialLobby?.scenarioId ?? gameConfig?.scenarioId,
     launchMode: isOnline ? GAME_LAUNCH_MODE_ONLINE : gameConfig?.launchMode,
     seed: resolvedSeed,
+    ...(devEnabled && !isOnline
+      ? { launchDevFixture, devFixtureError }
+      : {}),
+    lastActionError,
   };
 
   const pendingHotseatPlayerId = pendingHotseatUpdate

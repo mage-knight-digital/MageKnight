@@ -4,6 +4,7 @@ import {
   RUST_EVENT_GAME_STARTED,
   type ClientGameState,
   type ConnectionStatus,
+  type DevFixtureRequest,
   type LegalAction,
   type SessionMode,
 } from "../rust";
@@ -21,6 +22,12 @@ export interface ActionLogEntry {
   timestamp: Date;
   type: typeof ACTION_LOG_TYPE_ACTION | typeof ACTION_LOG_TYPE_EVENTS;
   data: LegalAction | readonly RustEvent[];
+}
+
+export interface ActionErrorInfo {
+  readonly id: number;
+  readonly message: string;
+  readonly errorCode?: string;
 }
 
 export interface GameContextValue {
@@ -47,6 +54,12 @@ export interface GameContextValue {
   launchMode?: string;
   /** Game seed when known, or null when redacted/unavailable. */
   seed: number | null;
+  /** Dev-local playtest fixture launcher (undefined outside dev local sessions). */
+  launchDevFixture?: (params: DevFixtureRequest) => boolean;
+  /** Latest inline error from a rejected dev fixture launch. */
+  devFixtureError?: string | null;
+  /** Latest server action error, cleared on state update or new action dispatch. */
+  readonly lastActionError?: ActionErrorInfo | null;
 }
 
 /** Keep at most the most recent `maxEntries` action log items. */

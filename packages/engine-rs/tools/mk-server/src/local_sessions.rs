@@ -11,7 +11,7 @@ use mk_engine::setup::{
     place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
 };
 use mk_engine::undo::UndoStack;
-use mk_env::training_scenario::{create_training_game_with_expansions, TrainingScenario};
+use mk_env::training_scenario::{try_create_training_game_with_options, TrainingScenario};
 use mk_types::enums::{DayNightSequence, Hero};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
@@ -36,12 +36,16 @@ pub const DEFAULT_MAX_LOCAL_SESSIONS_PER_CALLER: usize = 8;
 pub const DEFAULT_DISCONNECTED_TTL: Duration = Duration::from_secs(15 * 60);
 const MAX_RETAINED_EVENT_BATCHES: usize = 64;
 
-/// Parse a scenario string: either a named preset or raw JSON.
-fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
+/// Parse a scenario string: either a public named preset or (when dev debug is
+/// enabled) a raw JSON `TrainingScenario`.
+fn parse_scenario_string(s: &str, dev_debug_enabled: bool) -> Result<TrainingScenario, LobbyError> {
     match TrainingScenario::preset(s) {
         Some(preset) => Ok(preset),
+        None if !dev_debug_enabled => Err(LobbyError::DebugUnavailable(
+            "Custom scenarios are unavailable for this server or session.".to_string(),
+        )),
         None => serde_json::from_str(s)
-            .map_err(|e| format!("Unknown preset '{s}' and invalid JSON: {e}")),
+            .map_err(|e| LobbyError::InvalidPayload(format!("Unknown preset '{s}' and invalid JSON: {e}"))),
     }
 }
 
@@ -80,11 +84,17 @@ impl GameSession {
         hero: Hero,
         scenario: &TrainingScenario,
         enabled_expansions: &[ExpansionId],
-    ) -> Self {
-        let result =
-            create_training_game_with_expansions(seed, hero, scenario, enabled_expansions);
+        just_fame_variant: bool,
+    ) -> Result<Self, String> {
+        let result = try_create_training_game_with_options(
+            seed,
+            hero,
+            scenario,
+            enabled_expansions,
+            just_fame_variant,
+        )?;
         let events = initial_events(&result.state, seed, hero);
-        Self {
+        Ok(Self {
             state: result.state,
             undo_stack: result.undo_stack,
             view: SessionView::Solo {
@@ -92,7 +102,7 @@ impl GameSession {
             },
             pending_events: events,
             retained_event_batches: VecDeque::new(),
-        }
+        })
     }
 
     /// Solo game for a named engine scenario (e.g. `solo_conquest`).
@@ -102,6 +112,7 @@ impl GameSession {
         scenario_id: &str,
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
+        just_fame_variant: bool,
     ) -> Result<Self, String> {
         day_night_sequence.validate()?;
         let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
@@ -115,6 +126,7 @@ impl GameSession {
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
+        scenario_config.just_fame_variant = just_fame_variant;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
                 .map_err(|e| e.to_string())?;
@@ -138,6 +150,7 @@ impl GameSession {
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
         balanced_development: Option<bool>,
+        just_fame_variant: bool,
     ) -> Result<Self, LobbyError> {
         day_night_sequence
             .validate()
@@ -165,6 +178,7 @@ impl GameSession {
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
+        scenario_config.just_fame_variant = just_fame_variant;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
@@ -294,6 +308,8 @@ pub(crate) struct NewGameParams {
     pub(crate) enabled_expansions: Option<Vec<ExpansionId>>,
     pub(crate) day_night_sequence: Option<DayNightSequence>,
     pub(crate) balanced_development: Option<bool>,
+    pub(crate) dev_debug_enabled: bool,
+    pub(crate) just_fame_variant: Option<bool>,
 }
 
 pub(crate) fn create_session_from_new_game(
@@ -303,6 +319,7 @@ pub(crate) fn create_session_from_new_game(
     let enabled_expansions = params.enabled_expansions.unwrap_or_default();
     let day_night_sequence = params.day_night_sequence.unwrap_or_default();
     let balanced_development = params.balanced_development;
+    let just_fame_variant = params.just_fame_variant.unwrap_or(false);
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {
@@ -322,13 +339,15 @@ pub(crate) fn create_session_from_new_game(
                     validate_hero_available(hero, &enabled_expansions)
                         .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
                     let training_scenario =
-                        parse_scenario_string(s).map_err(LobbyError::InvalidPayload)?;
-                    Ok(GameSession::new_solo(
+                        parse_scenario_string(s, params.dev_debug_enabled)?;
+                    GameSession::new_solo(
                         seed,
                         hero,
                         &training_scenario,
                         &enabled_expansions,
-                    ))
+                        just_fame_variant,
+                    )
+                    .map_err(LobbyError::InvalidPayload)
                 }
                 (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario(
                     seed,
@@ -336,6 +355,7 @@ pub(crate) fn create_session_from_new_game(
                     id,
                     &enabled_expansions,
                     day_night_sequence,
+                    just_fame_variant,
                 )
                 .map_err(LobbyError::InvalidPayload),
                 _ => GameSession::new_solo_scenario(
@@ -344,11 +364,17 @@ pub(crate) fn create_session_from_new_game(
                     mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                     &enabled_expansions,
                     day_night_sequence,
+                    just_fame_variant,
                 )
                 .map_err(LobbyError::InvalidPayload),
             }
         }
         LaunchMode::Hotseat => {
+            if params.scenario.as_deref().is_some_and(|s| !s.is_empty()) {
+                return Err(LobbyError::InvalidPayload(
+                    "Hotseat new_game does not support training scenario overrides.".to_string(),
+                ));
+            }
             let scenario_id = params.scenario_id.ok_or_else(|| {
                 LobbyError::InvalidPayload("Hotseat new_game requires scenarioId.".to_string())
             })?;
@@ -362,6 +388,7 @@ pub(crate) fn create_session_from_new_game(
                 &enabled_expansions,
                 day_night_sequence,
                 balanced_development,
+                just_fame_variant,
             )
         }
         LaunchMode::Online => Err(LobbyError::InvalidPayload(

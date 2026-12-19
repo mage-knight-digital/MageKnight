@@ -6,7 +6,7 @@
 
 use mk_data::cards::CARD_MARCH;
 use mk_engine::action_pipeline::push_passive_skill_modifiers;
-use mk_engine::combat::{execute_enter_combat, EnterCombatOptions};
+use mk_engine::combat::{execute_enter_combat, CombatError, EnterCombatOptions};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{
     create_solo_game_with_scenario, generate_tile_slots, place_initial_tiles,
@@ -153,18 +153,44 @@ pub fn create_training_game(
     hero: Hero,
     scenario: &TrainingScenario,
 ) -> ScenarioSetupResult {
-    create_training_game_with_expansions(seed, hero, scenario, &[])
+    create_training_game_with_options(seed, hero, scenario, &[], false)
 }
 
-/// Create a game state configured for the given training scenario and enabled expansions.
-pub fn create_training_game_with_expansions(
+/// Create a game state configured for the given training scenario, enabled expansions,
+/// and optional Shades of Tezla "Just Fame" variant.
+///
+/// Panics if the scenario configuration is invalid. Use
+/// [`try_create_training_game_with_options`] for untrusted or user-supplied inputs.
+pub fn create_training_game_with_options(
     seed: u32,
     hero: Hero,
     scenario: &TrainingScenario,
     enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
 ) -> ScenarioSetupResult {
+    try_create_training_game_with_options(
+        seed,
+        hero,
+        scenario,
+        enabled_expansions,
+        just_fame_variant,
+    )
+    .expect("invalid training scenario")
+}
+
+/// Fallible variant of [`create_training_game_with_options`] that returns
+/// an error string instead of panicking on invalid drill inputs.
+pub fn try_create_training_game_with_options(
+    seed: u32,
+    hero: Hero,
+    scenario: &TrainingScenario,
+    enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
+) -> Result<ScenarioSetupResult, String> {
     match scenario {
-        TrainingScenario::FullGame => setup_full_game(seed, hero, enabled_expansions),
+        TrainingScenario::FullGame => {
+            Ok(setup_full_game(seed, hero, enabled_expansions, just_fame_variant))
+        }
         TrainingScenario::CombatDrill {
             enemy_tokens,
             is_fortified,
@@ -183,7 +209,7 @@ pub fn create_training_game_with_expansions(
                 skills: skills.as_deref(),
                 crystals: crystals.as_ref(),
             };
-            setup_combat_drill(seed, hero, &config, enabled_expansions)
+            try_setup_combat_drill(seed, hero, &config, enabled_expansions, just_fame_variant)
         }
         TrainingScenario::ExplorationDrill {
             countryside_count,
@@ -199,18 +225,37 @@ pub fn create_training_game_with_expansions(
                 extra_cards: extra_cards.as_deref(),
                 starting_move_points: *starting_move_points,
             };
-            setup_exploration_drill(seed, hero, &config, enabled_expansions)
+            try_setup_exploration_drill(
+                seed,
+                hero,
+                &config,
+                enabled_expansions,
+                just_fame_variant,
+            )
         }
     }
 }
 
-fn create_solo_game_for_expansions(
+fn format_combat_error(err: CombatError) -> String {
+    match err {
+        CombatError::UnknownEnemy(enemy_id) => format!("Unknown enemy '{enemy_id}'."),
+        CombatError::NoEnemies => "CombatDrill requires at least one enemy token.".to_string(),
+        CombatError::VolkareNotActive => "Volkare is not active.".to_string(),
+        CombatError::InvalidVolkareTroop(token_id) => {
+            format!("Invalid Volkare troop token '{}'.", token_id.as_str())
+        }
+    }
+}
+
+fn create_solo_game_for_options(
     seed: u32,
     hero: Hero,
     enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
 ) -> GameState {
     let mut config = mk_data::scenarios::first_reconnaissance();
     config.enabled_expansions = enabled_expansions.to_vec();
+    config.just_fame_variant = just_fame_variant;
     create_solo_game_with_scenario(
         seed,
         hero,
@@ -223,8 +268,10 @@ fn setup_full_game(
     seed: u32,
     hero: Hero,
     enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
 ) -> ScenarioSetupResult {
-    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
+    let mut state =
+        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
     place_initial_tiles(&mut state);
     let undo_stack = UndoStack::new();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
@@ -245,13 +292,15 @@ struct CombatDrillConfig<'a> {
     crystals: Option<&'a Crystals>,
 }
 
-fn setup_combat_drill(
+fn try_setup_combat_drill(
     seed: u32,
     hero: Hero,
     config: &CombatDrillConfig<'_>,
     enabled_expansions: &[ExpansionId],
-) -> ScenarioSetupResult {
-    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
+    just_fame_variant: bool,
+) -> Result<ScenarioSetupResult, String> {
+    let mut state =
+        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
     // Don't place initial tiles — no exploration in combat drills.
 
     // Extra cards: return hand to deck, add extras, reshuffle, redraw 5.
@@ -346,7 +395,7 @@ fn setup_combat_drill(
         combat_hex,
         EnterCombatOptions::default(),
     )
-    .expect("CombatDrill: failed to enter combat");
+    .map_err(format_combat_error)?;
 
     // Apply hand override: move current hand back to deck, then pull specific cards.
     if let Some(card_names) = config.hand_override {
@@ -366,11 +415,11 @@ fn setup_combat_drill(
 
     let undo_stack = UndoStack::new();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
-    ScenarioSetupResult {
+    Ok(ScenarioSetupResult {
         state,
         undo_stack,
         action_set,
-    }
+    })
 }
 
 // =============================================================================
@@ -385,13 +434,30 @@ struct ExplorationDrillConfig<'a> {
     starting_move_points: Option<u32>,
 }
 
-fn setup_exploration_drill(
+fn try_setup_exploration_drill(
     seed: u32,
     hero: Hero,
     config: &ExplorationDrillConfig<'_>,
     enabled_expansions: &[ExpansionId],
-) -> ScenarioSetupResult {
-    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
+    just_fame_variant: bool,
+) -> Result<ScenarioSetupResult, String> {
+    let max_countryside = mk_data::tiles::all_countryside_tiles().len() as u32;
+    if config.countryside_count < 2 || config.countryside_count > max_countryside {
+        return Err(format!(
+            "ExplorationDrill countryside_count must be in 2..={max_countryside}, got {}.",
+            config.countryside_count
+        ));
+    }
+    let max_core = mk_data::tiles::all_non_city_core_tiles().len() as u32;
+    if config.core_tile_count > max_core {
+        return Err(format!(
+            "ExplorationDrill core_tile_count must be in 0..={max_core}, got {}.",
+            config.core_tile_count
+        ));
+    }
+
+    let mut state =
+        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
 
     // Override scenario config for a smaller exploration-only map.
     state.scenario_config.countryside_tile_count = config.countryside_count;
@@ -457,11 +523,11 @@ fn setup_exploration_drill(
 
     let undo_stack = UndoStack::new();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
-    ScenarioSetupResult {
+    Ok(ScenarioSetupResult {
         state,
         undo_stack,
         action_set,
-    }
+    })
 }
 
 // =============================================================================
@@ -1013,6 +1079,136 @@ mod tests {
                 assert_eq!(c.white, 0);
             }
             _ => panic!("Expected CombatDrill"),
+        }
+    }
+
+    // =========================================================================
+    // Fallible setup validation tests (#1353)
+    // =========================================================================
+
+    #[test]
+    fn try_combat_drill_rejects_empty_enemy_tokens() {
+        let scenario = TrainingScenario::CombatDrill {
+            enemy_tokens: Vec::new(),
+            is_fortified: false,
+            hand_override: None,
+            extra_cards: None,
+            units: None,
+            skills: None,
+            crystals: None,
+        };
+        let err = match try_create_training_game_with_options(
+            42,
+            Hero::Arythea,
+            &scenario,
+            &[],
+            false,
+        ) {
+            Ok(_) => panic!("empty enemy_tokens must return Err"),
+            Err(err) => err,
+        };
+        assert!(
+            err.contains("at least one enemy token"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn try_combat_drill_rejects_unknown_enemy_token() {
+        let scenario = TrainingScenario::CombatDrill {
+            enemy_tokens: vec!["bogus_1".to_string()],
+            is_fortified: false,
+            hand_override: None,
+            extra_cards: None,
+            units: None,
+            skills: None,
+            crystals: None,
+        };
+        let err = match try_create_training_game_with_options(
+            42,
+            Hero::Arythea,
+            &scenario,
+            &[],
+            false,
+        ) {
+            Ok(_) => panic!("unknown enemy token must return Err"),
+            Err(err) => err,
+        };
+        assert!(err.contains("bogus"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn try_exploration_drill_rejects_out_of_bounds_tile_counts() {
+        let max_countryside = mk_data::tiles::all_countryside_tiles().len() as u32;
+        let max_core = mk_data::tiles::all_non_city_core_tiles().len() as u32;
+
+        for bad_countryside in [0, 1, max_countryside + 1, 99] {
+            let scenario = TrainingScenario::ExplorationDrill {
+                countryside_count: Some(bad_countryside),
+                core_tile_count: None,
+                hand_override: None,
+                extra_cards: None,
+                starting_move_points: None,
+            };
+            let err = match try_create_training_game_with_options(
+                42,
+                Hero::Arythea,
+                &scenario,
+                &[],
+                false,
+            ) {
+                Ok(_) => panic!("countryside_count={bad_countryside} must return Err"),
+                Err(err) => err,
+            };
+            assert!(
+                err.contains("countryside_count"),
+                "unexpected error for {bad_countryside}: {err}"
+            );
+        }
+
+        let bad_core_scenario = TrainingScenario::ExplorationDrill {
+            countryside_count: Some(2),
+            core_tile_count: Some(max_core + 1),
+            hand_override: None,
+            extra_cards: None,
+            starting_move_points: None,
+        };
+        let err = match try_create_training_game_with_options(
+            42,
+            Hero::Arythea,
+            &bad_core_scenario,
+            &[],
+            false,
+        ) {
+            Ok(_) => panic!("core_tile_count above max must return Err"),
+            Err(err) => err,
+        };
+        assert!(err.contains("core_tile_count"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn try_exploration_drill_accepts_boundary_tile_counts() {
+        let max_countryside = mk_data::tiles::all_countryside_tiles().len() as u32;
+        let max_core = mk_data::tiles::all_non_city_core_tiles().len() as u32;
+
+        for (countryside, core) in [(2, 0), (max_countryside, max_core)] {
+            let scenario = TrainingScenario::ExplorationDrill {
+                countryside_count: Some(countryside),
+                core_tile_count: Some(core),
+                hand_override: None,
+                extra_cards: None,
+                starting_move_points: None,
+            };
+            let result = try_create_training_game_with_options(
+                42,
+                Hero::Arythea,
+                &scenario,
+                &[],
+                false,
+            )
+            .expect("boundary tile counts should succeed");
+            assert_eq!(result.state.scenario_config.countryside_tile_count, countryside);
+            assert_eq!(result.state.scenario_config.core_tile_count, core);
         }
     }
 }

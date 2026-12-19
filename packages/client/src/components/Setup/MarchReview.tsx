@@ -25,6 +25,7 @@ interface MarchReviewProps {
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly balancedDevelopment?: boolean;
+  readonly justFameVariant?: boolean;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -37,6 +38,7 @@ export function MarchReview({
   enabledExpansions = [],
   dayNightSequence,
   balancedDevelopment = false,
+  justFameVariant = false,
   isLaunchable,
   onBack,
   onLaunch,
@@ -73,6 +75,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>Balanced Development</dd>
+            </div>
+          )}
+          {justFameVariant && (
+            <div>
+              <dt>Variant</dt>
+              <dd>Just Fame (no faction tokens)</dd>
             </div>
           )}
         </dl>

@@ -1,0 +1,169 @@
+import type { LegalAction } from "../types";
+
+export interface SiteActionInfo {
+  canBeginInteraction: boolean;
+  beginInteractionAction?: LegalAction;
+  canEnter: boolean;
+  enterAction?: LegalAction;
+  healOptions: { healing: number; action: LegalAction }[];
+  healUnitSiteActions: { unitInstanceId: string; action: LegalAction }[];
+  spendHealingUnitActions: { unitInstanceId: string; action: LegalAction }[];
+  /** True if any healing action (hero wounds or wounded units) is available at the site. */
+  canHealAtSite: boolean;
+  buySpellActions: { cardId: string; offerIndex: number; manaColor: string; action: LegalAction }[];
+  learnAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
+  buyCityAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
+  canBurnMonastery: boolean;
+  burnAction?: LegalAction;
+  canPlunder: boolean;
+  plunderAction?: LegalAction;
+  canBuyArtifact: boolean;
+  buyArtifactAction?: LegalAction;
+  canAddElite: boolean;
+  addEliteAction?: LegalAction;
+  canBuyCityAAFromDeck: boolean;
+  buyCityAAFromDeckAction?: LegalAction;
+  recruitActions: { unitId: string; offerIndex: number; influenceCost: number; action: LegalAction }[];
+  /** True if any site-related action is available */
+  hasSiteActions: boolean;
+}
+
+export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
+  const info: SiteActionInfo = {
+    canBeginInteraction: false,
+    canEnter: false,
+    healOptions: [],
+    healUnitSiteActions: [],
+    spendHealingUnitActions: [],
+    canHealAtSite: false,
+    buySpellActions: [],
+    learnAAActions: [],
+    buyCityAAActions: [],
+    canBurnMonastery: false,
+    canPlunder: false,
+    canBuyArtifact: false,
+    canAddElite: false,
+    canBuyCityAAFromDeck: false,
+    recruitActions: [],
+    hasSiteActions: false,
+  };
+
+  for (const action of actions) {
+    if (typeof action === "string") {
+      switch (action) {
+        case "BeginInteraction":
+          info.canBeginInteraction = true;
+          info.beginInteractionAction = action;
+          break;
+        case "EnterSite":
+          info.canEnter = true;
+          info.enterAction = action;
+          break;
+        case "BurnMonastery":
+          info.canBurnMonastery = true;
+          info.burnAction = action;
+          break;
+        case "PlunderSite":
+          info.canPlunder = true;
+          info.plunderAction = action;
+          break;
+        case "BuyArtifact":
+          info.canBuyArtifact = true;
+          info.buyArtifactAction = action;
+          break;
+        case "AddEliteToOffer":
+          info.canAddElite = true;
+          info.addEliteAction = action;
+          break;
+        case "BuyCityAdvancedActionFromDeck":
+          info.canBuyCityAAFromDeck = true;
+          info.buyCityAAFromDeckAction = action;
+          break;
+      }
+      continue;
+    }
+
+    if ("InteractSite" in action) {
+      info.healOptions.push({ healing: action.InteractSite.healing, action });
+    } else if ("HealUnitAtSite" in action) {
+      info.healUnitSiteActions.push({
+        unitInstanceId: action.HealUnitAtSite.unit_instance_id,
+        action,
+      });
+    } else if ("SpendHealingOnUnit" in action) {
+      info.spendHealingUnitActions.push({
+        unitInstanceId: action.SpendHealingOnUnit.unit_instance_id,
+        action,
+      });
+    } else if ("BuySpell" in action) {
+      info.buySpellActions.push({
+        cardId: action.BuySpell.card_id,
+        offerIndex: action.BuySpell.offer_index,
+        manaColor: action.BuySpell.mana_color,
+        action,
+      });
+    } else if ("LearnAdvancedAction" in action) {
+      info.learnAAActions.push({
+        cardId: action.LearnAdvancedAction.card_id,
+        offerIndex: action.LearnAdvancedAction.offer_index,
+        action,
+      });
+    } else if ("BuyCityAdvancedAction" in action) {
+      info.buyCityAAActions.push({
+        cardId: action.BuyCityAdvancedAction.card_id,
+        offerIndex: action.BuyCityAdvancedAction.offer_index,
+        action,
+      });
+    } else if ("RecruitUnit" in action) {
+      info.recruitActions.push({
+        unitId: action.RecruitUnit.unit_id,
+        offerIndex: action.RecruitUnit.offer_index,
+        influenceCost: action.RecruitUnit.influence_cost,
+        action,
+      });
+    }
+  }
+
+  info.canHealAtSite = info.healOptions.length > 0 || info.healUnitSiteActions.length > 0;
+  info.hasSiteActions =
+    info.canBeginInteraction ||
+    info.canEnter ||
+    info.canHealAtSite ||
+    info.buySpellActions.length > 0 ||
+    info.learnAAActions.length > 0 ||
+    info.buyCityAAActions.length > 0 ||
+    info.canBurnMonastery ||
+    info.canPlunder ||
+    info.canBuyArtifact ||
+    info.canAddElite ||
+    info.canBuyCityAAFromDeck ||
+    info.recruitActions.length > 0;
+
+  return info;
+}
+
+export interface MazePathOption {
+  readonly path: "short" | "medium" | "long";
+  readonly action: LegalAction;
+}
+
+export interface MazeEntryActions {
+  readonly pathOptions: readonly MazePathOption[];
+  readonly abandonAction?: LegalAction;
+}
+
+export function extractMazeEntryActions(actions: readonly LegalAction[]): MazeEntryActions {
+  const pathOptions: MazePathOption[] = [];
+  let abandonAction: LegalAction | undefined;
+  for (const action of actions) {
+    if (action === "AbandonMazeEntry") {
+      abandonAction = action;
+    } else if (typeof action === "object" && action !== null && "EnterMazePath" in action) {
+      const path = action.EnterMazePath.path;
+      if (path === "short" || path === "medium" || path === "long") {
+        pathOptions.push({ path, action });
+      }
+    }
+  }
+  return { pathOptions, abandonAction };
+}

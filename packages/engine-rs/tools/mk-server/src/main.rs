@@ -37,9 +37,10 @@ use local_sessions::{
     create_session_from_new_game, AbandonTarget, AttachedLocalSession, LocalSessionError,
     LocalSessionRegistry, NewGameParams,
 };
+use mk_env::training_scenario::TrainingScenario;
 use protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, RoomBootstrapResponse,
-    RoomStateResponse, ServerMessage, ERR_INVALID_PAYLOAD, ERR_NOT_IN_ROOM,
+    RoomStateResponse, ServerMessage, ERR_DEBUG_UNAVAILABLE, ERR_INVALID_PAYLOAD, ERR_NOT_IN_ROOM,
     ERR_PROTOCOL_MISMATCH, ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, MSG_PROTOCOL_MISMATCH,
     PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WS_CLOSE_POLICY_VIOLATION,
     WS_CLOSE_SESSION_SUPERSEDED, WS_CLOSE_TRY_AGAIN_LATER,
@@ -53,6 +54,7 @@ struct AppState {
     registry: SharedRegistry,
     local_sessions: SharedLocalSessions,
     prometheus_handle: Option<PrometheusHandle>,
+    dev_debug_enabled: bool,
 }
 
 // =============================================================================
@@ -216,6 +218,7 @@ async fn ws_handler(
             state.local_sessions,
             query,
             caller_key,
+            state.dev_debug_enabled,
         )
     })
 }
@@ -471,6 +474,7 @@ async fn handle_socket(
     local_sessions: SharedLocalSessions,
     query: WsQueryParams,
     caller_key: String,
+    dev_debug_enabled: bool,
 ) {
     let parsed_protocol_version = query
         .protocol_version
@@ -662,6 +666,7 @@ async fn handle_socket(
                     &registry,
                     &local_sessions,
                     &mut slot,
+                    dev_debug_enabled,
                 )
                 .await;
 
@@ -739,11 +744,146 @@ fn resolve_room_frame_result(
     }
 }
 
+const MSG_DEV_DEBUG_UNAVAILABLE: &str =
+    "Dev fixtures are unavailable for this server or session.";
+const MSG_CUSTOM_SCENARIO_UNAVAILABLE: &str =
+    "Custom scenarios are unavailable for this server or session.";
+
+fn take_pending_room_close(
+    slot: &mut SocketSessionSlot,
+) -> Option<(Vec<ServerMessage>, Option<ConnectionCloseReason>)> {
+    let reason = slot
+        .room_close_rx
+        .as_mut()
+        .and_then(|rx| rx.try_recv().ok())?;
+    let (_, _, msg) = room_close_spec(reason);
+    Some((vec![msg], Some(reason)))
+}
+
+async fn handle_local_game_launch(
+    registry: &SharedRegistry,
+    local_sessions: &SharedLocalSessions,
+    slot: &mut SocketSessionSlot,
+    params: NewGameParams,
+    abandon_session_id: Option<&str>,
+    abandon_session_token: Option<&str>,
+    label: &str,
+) -> (Vec<ServerMessage>, Option<ConnectionCloseReason>) {
+    if let Some(close_outcome) = take_pending_room_close(slot) {
+        return close_outcome;
+    }
+    if let Some(rx) = slot.local_superseded_rx.as_mut() {
+        if matches!(rx.try_recv(), Ok(())) {
+            slot.local_superseded_rx = None;
+            slot.local_binding = None;
+            return (
+                vec![LocalSessionError::SessionSuperseded.to_server_error()],
+                Some(ConnectionCloseReason::Superseded),
+            );
+        }
+    }
+
+    let abandon = match (
+        slot.local_binding.is_none(),
+        abandon_session_id,
+        abandon_session_token,
+    ) {
+        (true, Some(session_id), Some(session_token)) => Some(AbandonTarget {
+            session_id,
+            session_token,
+        }),
+        _ => None,
+    };
+
+    let admission_res = {
+        let mut guard = local_sessions.lock().await;
+        if let Some(close_outcome) = take_pending_room_close(slot) {
+            return close_outcome;
+        }
+        guard.can_admit(
+            &slot.caller_key,
+            slot.local_binding.as_ref(),
+            abandon,
+            Instant::now(),
+        )
+    };
+    if let Err(err) = admission_res {
+        let mut close_reason = None;
+        if matches!(err, LocalSessionError::SessionSuperseded) {
+            slot.local_superseded_rx = None;
+            slot.local_binding = None;
+            close_reason = Some(ConnectionCloseReason::Superseded);
+        }
+        return (vec![err.to_server_error()], close_reason);
+    }
+
+    match create_session_from_new_game(params) {
+        Ok(s) => {
+            let create_res = {
+                let mut guard = local_sessions.lock().await;
+                if let Some(close_outcome) = take_pending_room_close(slot) {
+                    return close_outcome;
+                }
+                guard.create_session_for_owner(
+                    s,
+                    &slot.caller_key,
+                    slot.local_binding.as_ref(),
+                    abandon,
+                    Instant::now(),
+                )
+            };
+            match create_res {
+                Ok((binding, session_token, superseded_rx, update)) => {
+                    let session_id = binding.session_id.clone();
+                    slot.local_binding = Some(binding);
+                    slot.local_superseded_rx = Some(superseded_rx);
+                    detach_room(
+                        registry,
+                        &mut slot.room_binding,
+                        &mut slot.room_rx,
+                        &mut slot.room_close_rx,
+                        &mut slot.delivered_session_joined,
+                    )
+                    .await;
+                    (
+                        vec![
+                            ServerMessage::LocalSessionCreated {
+                                session_id,
+                                session_token,
+                            },
+                            update,
+                        ],
+                        None,
+                    )
+                }
+                Err(err) => {
+                    let mut close_reason = None;
+                    if matches!(err, LocalSessionError::SessionSuperseded) {
+                        slot.local_superseded_rx = None;
+                        slot.local_binding = None;
+                        close_reason = Some(ConnectionCloseReason::Superseded);
+                    }
+                    (vec![err.to_server_error()], close_reason)
+                }
+            }
+        }
+        Err(err) => {
+            let message = if matches!(err, LobbyError::DebugUnavailable(_)) {
+                err.message()
+            } else {
+                format!("Invalid {label}: {}", err.message())
+            };
+            (vec![ServerMessage::error_with_code(message, err.code())], None)
+        }
+    }
+}
+
 async fn handle_ws_text_frame(
     text: &str,
     registry: &SharedRegistry,
     local_sessions: &SharedLocalSessions,
     slot: &mut SocketSessionSlot,
+    dev_debug_enabled: bool,
 ) -> WsFrameOutcome {
     let client_msg: ClientMessage = match serde_json::from_str(text) {
         Ok(m) => m,
@@ -770,105 +910,108 @@ async fn handle_ws_text_frame(
             enabled_expansions,
             day_night_sequence,
             balanced_development,
+            just_fame_variant,
             abandon_session_id,
             abandon_session_token,
         } => {
-            if let Some(rx) = slot.local_superseded_rx.as_mut() {
-                if matches!(rx.try_recv(), Ok(())) {
-                    slot.local_superseded_rx = None;
-                    slot.local_binding = None;
+            let allow_raw_json = dev_debug_enabled && slot.room_binding.is_none();
+            if let Some(s) = scenario.as_deref() {
+                if !s.is_empty() && TrainingScenario::preset(s).is_none() && !allow_raw_json {
+                    if let Some((direct_responses, close_after_error)) =
+                        take_pending_room_close(slot)
+                    {
+                        return WsFrameOutcome {
+                            direct_responses,
+                            close_after_error,
+                        };
+                    }
                     return WsFrameOutcome {
-                        direct_responses: vec![LocalSessionError::SessionSuperseded.to_server_error()],
-                        close_after_error: Some(ConnectionCloseReason::Superseded),
+                        direct_responses: vec![ServerMessage::error_with_code(
+                            MSG_CUSTOM_SCENARIO_UNAVAILABLE,
+                            ERR_DEBUG_UNAVAILABLE,
+                        )],
+                        close_after_error: None,
                     };
                 }
             }
-
-            let abandon = match (
-                slot.local_binding.is_none(),
+            let (msgs, close_reason) = handle_local_game_launch(
+                registry,
+                local_sessions,
+                slot,
+                NewGameParams {
+                    hero,
+                    seed,
+                    scenario,
+                    launch_mode,
+                    scenario_id,
+                    players,
+                    enabled_expansions,
+                    day_night_sequence,
+                    balanced_development,
+                    dev_debug_enabled: allow_raw_json,
+                    just_fame_variant,
+                },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
-            ) {
-                (true, Some(session_id), Some(session_token)) => Some(AbandonTarget {
-                    session_id,
-                    session_token,
-                }),
-                _ => None,
-            };
+                "new_game",
+            )
+            .await;
+            close_after_error = close_reason;
+            msgs
+        }
 
-            let admission_res = local_sessions.lock().await.can_admit(
-                &slot.caller_key,
-                slot.local_binding.as_ref(),
-                abandon,
-                Instant::now(),
-            );
-            match admission_res {
-                Err(err) => {
-                    if matches!(err, LocalSessionError::SessionSuperseded) {
-                        slot.local_superseded_rx = None;
-                        slot.local_binding = None;
-                        close_after_error = Some(ConnectionCloseReason::Superseded);
-                    }
-                    vec![err.to_server_error()]
+        ClientMessage::DevLaunchFixture {
+            hero,
+            seed,
+            scenario,
+            launch_mode,
+            scenario_id,
+            players,
+            enabled_expansions,
+            day_night_sequence,
+            balanced_development,
+            abandon_session_id,
+            abandon_session_token,
+        } => {
+            if !dev_debug_enabled || slot.local_binding.is_none() || slot.room_binding.is_some() {
+                if let Some((direct_responses, close_after_error)) = take_pending_room_close(slot) {
+                    return WsFrameOutcome {
+                        direct_responses,
+                        close_after_error,
+                    };
                 }
-                Ok(()) => {
-                    match create_session_from_new_game(NewGameParams {
-                        hero,
-                        seed,
-                        scenario,
-                        launch_mode,
-                        scenario_id,
-                        players,
-                        enabled_expansions,
-                        day_night_sequence,
-                        balanced_development,
-                    }) {
-                        Ok(s) => {
-                            let create_res = local_sessions.lock().await.create_session_for_owner(
-                                s,
-                                &slot.caller_key,
-                                slot.local_binding.as_ref(),
-                                abandon,
-                                Instant::now(),
-                            );
-                            match create_res {
-                                Ok((binding, session_token, superseded_rx, update)) => {
-                                    let session_id = binding.session_id.clone();
-                                    slot.local_binding = Some(binding);
-                                    slot.local_superseded_rx = Some(superseded_rx);
-                                    detach_room(
-                                        registry,
-                                        &mut slot.room_binding,
-                                        &mut slot.room_rx,
-                                        &mut slot.room_close_rx,
-                                        &mut slot.delivered_session_joined,
-                                    )
-                                    .await;
-                                    vec![
-                                        ServerMessage::LocalSessionCreated {
-                                            session_id,
-                                            session_token,
-                                        },
-                                        update,
-                                    ]
-                                }
-                                Err(err) => {
-                                    if matches!(err, LocalSessionError::SessionSuperseded) {
-                                        slot.local_superseded_rx = None;
-                                        slot.local_binding = None;
-                                        close_after_error = Some(ConnectionCloseReason::Superseded);
-                                    }
-                                    vec![err.to_server_error()]
-                                }
-                            }
-                        }
-                        Err(err) => vec![ServerMessage::error_with_code(
-                            format!("Invalid new_game: {}", err.message()),
-                            err.code(),
-                        )],
-                    }
-                }
+                return WsFrameOutcome {
+                    direct_responses: vec![ServerMessage::error_with_code(
+                        MSG_DEV_DEBUG_UNAVAILABLE,
+                        ERR_DEBUG_UNAVAILABLE,
+                    )],
+                    close_after_error: None,
+                };
             }
+            let (msgs, close_reason) = handle_local_game_launch(
+                registry,
+                local_sessions,
+                slot,
+                NewGameParams {
+                    hero,
+                    seed,
+                    scenario,
+                    launch_mode,
+                    scenario_id,
+                    players,
+                    enabled_expansions,
+                    day_night_sequence,
+                    balanced_development,
+                    dev_debug_enabled: true,
+                    just_fame_variant: None,
+                },
+                abandon_session_id.as_deref(),
+                abandon_session_token.as_deref(),
+                "dev_launch_fixture",
+            )
+            .await;
+            close_after_error = close_reason;
+            msgs
         }
 
         ClientMessage::ResumeLocalGame {
@@ -1060,11 +1203,13 @@ fn build_router(
     registry: SharedRegistry,
     local_sessions: SharedLocalSessions,
     prometheus_handle: Option<PrometheusHandle>,
+    dev_debug_enabled: bool,
 ) -> Router {
     let app_state = AppState {
         registry,
         local_sessions,
         prometheus_handle,
+        dev_debug_enabled,
     };
 
     Router::new()
@@ -1109,7 +1254,14 @@ async fn main() {
             prune_sessions.lock().await.prune_expired(Instant::now());
         }
     });
-    let app = build_router(registry, local_sessions, Some(prometheus_handle));
+    let dev_debug_enabled = cfg!(any(debug_assertions, feature = "dev-debug"))
+        && std::env::var("MK_DEV_DEBUG").as_deref() == Ok("1");
+    let app = build_router(
+        registry,
+        local_sessions,
+        Some(prometheus_handle),
+        dev_debug_enabled,
+    );
 
     let addr = format!("0.0.0.0:{port}");
 
@@ -1601,6 +1753,94 @@ mod tests {
     }
 
     #[test]
+    fn new_game_deserializes_and_propagates_just_fame_variant() {
+        // 1. Omitted -> None, null -> None, true -> Some(true), false -> Some(false)
+        let omitted: ClientMessage =
+            serde_json::from_str(r#"{"type":"new_game","hero":"arythea"}"#).unwrap();
+        assert!(matches!(
+            omitted,
+            ClientMessage::NewGame {
+                just_fame_variant: None,
+                ..
+            }
+        ));
+        let explicit_null: ClientMessage =
+            serde_json::from_str(r#"{"type":"new_game","hero":"arythea","justFameVariant":null}"#)
+                .unwrap();
+        assert!(matches!(
+            explicit_null,
+            ClientMessage::NewGame {
+                just_fame_variant: None,
+                ..
+            }
+        ));
+        let enabled: ClientMessage =
+            serde_json::from_str(r#"{"type":"new_game","hero":"arythea","justFameVariant":true}"#)
+                .unwrap();
+        assert!(matches!(
+            enabled,
+            ClientMessage::NewGame {
+                just_fame_variant: Some(true),
+                ..
+            }
+        ));
+
+        // 2. Solo scenario skips faction token piles when SoT + justFameVariant = true
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            launch_mode: Some(LaunchMode::Solo),
+            enabled_expansions: Some(vec![ExpansionId::ShadesOfTezla]),
+            just_fame_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.just_fame_variant);
+        assert!(solo.state.faction_tokens.elementalist_draw.is_empty());
+        assert!(solo.state.faction_tokens.dark_crusaders_draw.is_empty());
+
+        // 3. Solo drill skips faction token piles before setup
+        let drill = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario: Some("exploration".to_string()),
+            launch_mode: Some(LaunchMode::Solo),
+            enabled_expansions: Some(vec![ExpansionId::ShadesOfTezla]),
+            just_fame_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(drill.state.scenario_config.just_fame_variant);
+        assert!(drill.state.faction_tokens.elementalist_draw.is_empty());
+        assert!(drill.state.faction_tokens.dark_crusaders_draw.is_empty());
+
+        // 4. Hotseat propagates just_fame_variant and leaves piles empty
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            enabled_expansions: Some(vec![ExpansionId::ShadesOfTezla]),
+            just_fame_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.just_fame_variant);
+        assert!(hotseat.state.faction_tokens.elementalist_draw.is_empty());
+        assert!(hotseat.state.faction_tokens.dark_crusaders_draw.is_empty());
+    }
+
+    #[test]
     fn lobby_client_messages_deserialize_with_camel_case_fields() {
         let create_msg: ClientMessage = serde_json::from_str(
             r#"{"type":"create_room","playerCount":3,"scenarioId":"blitz_conquest_3p","seed":77,"heroId":"goldyx"}"#,
@@ -1724,7 +1964,7 @@ mod tests {
 
         let registry = Arc::new(Mutex::new(RoomRegistry::new()));
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-        let app = build_router(registry.clone(), local_sessions.clone(), None);
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
 
         // Invalid playerCount -> 400 Bad Request
         let bad_resp = app
@@ -1992,6 +2232,7 @@ mod tests {
             &[],
             mk_types::enums::DayNightSequence::Standard,
             None,
+            false,
         )
         .expect("hotseat session should initialize");
         assert!(
@@ -2020,6 +2261,7 @@ mod tests {
             &[],
             mk_types::enums::DayNightSequence::Standard,
             None,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2070,6 +2312,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2146,6 +2389,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         keep_session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2200,6 +2444,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2284,6 +2529,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2366,6 +2612,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2531,6 +2778,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2602,6 +2850,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         solo.state.round_phase = RoundPhase::PlayerTurns;
@@ -2634,7 +2883,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         mp.state.round_phase = RoundPhase::PlayerTurns;
         mp.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         mp.state.current_player_index = 0;
@@ -2702,7 +2951,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2788,7 +3037,7 @@ mod tests {
             },
         ];
         let mut session =
-            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2892,7 +3141,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -2974,7 +3223,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -3114,7 +3363,7 @@ mod tests {
     async fn issue_1242_live_websocket_round_trips_all_mandatory_choices_and_forfeit() {
         let registry = Arc::new(Mutex::new(RoomRegistry::new()));
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-        let app = build_router(registry.clone(), local_sessions.clone(), None);
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -3185,6 +3434,7 @@ mod tests {
                 mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                 &[],
                 mk_types::enums::DayNightSequence::Standard,
+                false,
             )
             .unwrap();
             solo_session.state.round_phase = RoundPhase::PlayerTurns;
@@ -3212,6 +3462,7 @@ mod tests {
                 &registry,
                 &local_sessions,
                 &mut slot,
+                false,
             )
             .await;
             let next_solo = serde_json::to_value(outcome.direct_responses.into_iter().next().unwrap()).unwrap();
@@ -3676,6 +3927,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         assert!(new_game_outcome.close_after_error.is_none());
@@ -3706,6 +3958,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         let epoch1 = match &action_outcome.direct_responses[0] {
@@ -3734,6 +3987,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot2,
+            false,
         )
         .await;
         assert!(resume_outcome.close_after_error.is_none());
@@ -3772,6 +4026,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot2,
+            false,
         )
         .await;
         match &post_resume_outcome.direct_responses[0] {
@@ -3800,6 +4055,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         let (session_id, session_token) = match &new_game_outcome.direct_responses[0] {
@@ -3831,6 +4087,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         let epoch1 = match &action_outcome.direct_responses[0] {
@@ -3858,6 +4115,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot2,
+            false,
         )
         .await;
         match &resume_outcome.direct_responses[0] {
@@ -3891,6 +4149,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
 
@@ -3926,6 +4185,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         let (session_id, session_token) = match &created.direct_responses[0] {
@@ -3952,6 +4212,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot2,
+            false,
         )
         .await;
         assert!(matches!(
@@ -3978,6 +4239,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         assert_eq!(
@@ -3997,6 +4259,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot2,
+            false,
         )
         .await;
         assert!(matches!(
@@ -4015,6 +4278,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot3,
+            false,
         )
         .await;
         match &resume_abandoned.direct_responses[0] {
@@ -4041,6 +4305,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a1,
+            false,
         )
         .await;
         assert!(matches!(
@@ -4054,6 +4319,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a2,
+            false,
         )
         .await;
         assert!(matches!(
@@ -4068,6 +4334,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a3,
+            false,
         )
         .await;
         match &res_a3.direct_responses[0] {
@@ -4087,6 +4354,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a2,
+            false,
         )
         .await;
         assert!(matches!(
@@ -4105,6 +4373,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut b1,
+            false,
         )
         .await;
         assert!(matches!(
@@ -4119,6 +4388,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a_room,
+            false,
         )
         .await;
         assert!(created_room.direct_responses.is_empty());
@@ -4129,6 +4399,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a_room,
+            false,
         )
         .await;
         match &failed_new_game.direct_responses[0] {
@@ -4152,7 +4423,7 @@ mod tests {
     async fn issue_1243_live_websocket_resume_notifies_and_closes_previous_socket() {
         let registry = Arc::new(Mutex::new(RoomRegistry::new()));
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-        let app = build_router(registry, local_sessions, None);
+        let app = build_router(registry, local_sessions, None, false);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -4228,6 +4499,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         let (session_id, session_token) = match &created.direct_responses[0] {
@@ -4253,6 +4525,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         let (epoch1, committed_events) = match &action_outcome.direct_responses[0] {
@@ -4276,6 +4549,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot2,
+            false,
         )
         .await;
         match &resume_missed.direct_responses[0] {
@@ -4300,6 +4574,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot3,
+            false,
         )
         .await;
         match &resume_current.direct_responses[0] {
@@ -4327,6 +4602,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            false,
         )
         .unwrap();
         b_session.state.game_ended = true;
@@ -4347,6 +4623,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a1,
+            false,
         )
         .await;
         let (a1_id, a1_token) = match &a1_res.direct_responses[0] {
@@ -4364,6 +4641,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a2,
+            false,
         )
         .await;
         match &rejected.direct_responses[0] {
@@ -4397,6 +4675,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut a_restart,
+            false,
         )
         .await;
         assert!(matches!(
@@ -4416,6 +4695,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         let (session_id, session_token) = match &created.direct_responses[0] {
@@ -4438,6 +4718,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot2,
+            false,
         )
         .await;
 
@@ -4447,6 +4728,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         assert!(stale_new_game.close_after_error == Some(ConnectionCloseReason::Superseded));
@@ -4469,6 +4751,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         let (session_id, session_token) = match &created.direct_responses[0] {
@@ -4493,6 +4776,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot2,
+            false,
         )
         .await;
         assert!(matches!(
@@ -4580,7 +4864,7 @@ mod tests {
             clock.clone(),
         )));
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-        let app = build_router(registry, local_sessions, None);
+        let app = build_router(registry, local_sessions, None, false);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -4771,7 +5055,7 @@ mod tests {
             (p0, p1)
         };
 
-        let app = build_router(registry.clone(), local_sessions, None);
+        let app = build_router(registry.clone(), local_sessions, None, false);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -4904,6 +5188,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot0,
+            false,
         )
         .await;
         assert!(create_outcome.direct_responses.is_empty());
@@ -4924,6 +5209,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
 
@@ -4936,6 +5222,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
 
@@ -4959,6 +5246,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot0,
+            false,
         )
         .await;
         assert_eq!(
@@ -4988,6 +5276,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot0,
+            false,
         )
         .await;
         let game_id = slot0.room_binding.as_ref().unwrap().game_id.clone();
@@ -5014,6 +5303,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         while slot0.room_rx.as_mut().unwrap().try_recv().is_ok() {}
@@ -5024,6 +5314,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         while slot0.room_rx.as_mut().unwrap().try_recv().is_ok() {}
@@ -5051,6 +5342,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot0_re,
+            false,
         )
         .await;
         assert!(rejoin_outcome.direct_responses.is_empty());
@@ -5068,6 +5360,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot0,
+            false,
         )
         .await;
         assert_eq!(
@@ -5097,6 +5390,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot0,
+            false,
         )
         .await;
         let game_id = slot0.room_binding.as_ref().unwrap().game_id.clone();
@@ -5116,6 +5410,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         while slot0.room_rx.as_mut().unwrap().try_recv().is_ok() {}
@@ -5126,6 +5421,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot1,
+            false,
         )
         .await;
         while slot0.room_rx.as_mut().unwrap().try_recv().is_ok() {}
@@ -5146,6 +5442,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot0,
+            false,
         )
         .await;
         assert_eq!(
@@ -5273,6 +5570,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         let (session_id, session_token) = match &start.direct_responses[0] {
@@ -5303,6 +5601,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         let (epoch1, sideways) = match &after_tactic.direct_responses[0] {
@@ -5327,6 +5626,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         let (epoch2, legal_before) = match &after_play.direct_responses[0] {
@@ -5345,6 +5645,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         assert!(legacy_outcome.close_after_error.is_none());
@@ -5362,6 +5663,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         assert!(epochless_outcome.close_after_error.is_none());
@@ -5385,6 +5687,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut resume_slot,
+            false,
         )
         .await;
         match &resumed.direct_responses[0] {
@@ -5408,6 +5711,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut p0_slot,
+            false,
         )
         .await;
         let game_id = p0_slot.room_binding.as_ref().unwrap().game_id.clone();
@@ -5426,6 +5730,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut p1_slot,
+            false,
         )
         .await;
         let _ = handle_ws_text_frame(
@@ -5433,6 +5738,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut p1_slot,
+            false,
         )
         .await;
         while p0_slot.room_rx.as_mut().unwrap().try_recv().is_ok() {}
@@ -5445,6 +5751,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut p0_slot,
+            false,
         )
         .await;
         assert!(online_legacy.close_after_error.is_none());
@@ -5475,6 +5782,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         let (session_id, session_token) = match &start.direct_responses[0] {
@@ -5505,6 +5813,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         let (turn_epoch, sideways) = match &after_tactic.direct_responses[0] {
@@ -5534,6 +5843,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         match &empty_undo.direct_responses[0] {
@@ -5550,6 +5860,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         let pre_undo_epoch = match &after_play.direct_responses[0] {
@@ -5576,6 +5887,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         match &stale_undo.direct_responses[0] {
@@ -5596,6 +5908,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut slot,
+            false,
         )
         .await;
         let post_undo_epoch = match &undone.direct_responses[0] {
@@ -5631,6 +5944,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut reattach_missed,
+            false,
         )
         .await;
         match &replay.direct_responses[0] {
@@ -5659,6 +5973,7 @@ mod tests {
             &registry,
             &local_sessions,
             &mut reattach_caught_up,
+            false,
         )
         .await;
         match &caught_up.direct_responses[0] {
@@ -5686,7 +6001,7 @@ mod tests {
             },
         ];
         let mut session =
-            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![
             PlayerId::from(DEFAULT_PLAYER_ID),
@@ -5839,7 +6154,7 @@ mod tests {
         } else {
             SCENARIO_FULL_CONQUEST_3P
         };
-        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
+        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = players
             .iter()
@@ -6406,7 +6721,7 @@ mod tests {
 
         let registry = Arc::new(Mutex::new(RoomRegistry::new()));
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-        let app = build_router(registry, local_sessions, None);
+        let app = build_router(registry, local_sessions, None, false);
 
         // Missing, non-u32, and mismatched headers on POST /games -> 426 Upgrade Required.
         for bad_header in [None, Some("abc"), Some("999"), Some("-1")] {
@@ -6556,7 +6871,7 @@ mod tests {
                 .unwrap()
         };
 
-        let app = build_router(registry, local_sessions, None);
+        let app = build_router(registry, local_sessions, None, false);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -6652,7 +6967,7 @@ mod tests {
 
         let registry = Arc::new(Mutex::new(RoomRegistry::new()));
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-        let app = build_router(registry.clone(), local_sessions.clone(), None);
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
 
         // 1. HTTP POST /games rejects empty custom pattern with 400 + invalid_scenario.
         let empty_req = Request::builder()
@@ -6850,7 +7165,7 @@ mod tests {
 
         let registry = Arc::new(Mutex::new(RoomRegistry::new()));
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-        let app = build_router(registry.clone(), local_sessions.clone(), None);
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
 
         // 1. HTTP POST /games rejects balancedDevelopment: true on competitive scenario.
         let bad_req = Request::builder()

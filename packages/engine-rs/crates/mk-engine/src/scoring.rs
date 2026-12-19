@@ -237,8 +237,38 @@ fn get_title_config(category: AchievementCategory) -> CategoryTitleConfig {
 // Base score calculation
 // =============================================================================
 
+/// Count controlled Keeps and Mage Towers for each player (Conquer and Hold VP scoring).
+fn count_owned_keeps_and_towers(state: &GameState) -> Vec<(u32, u32)> {
+    let mut counts = vec![(0u32, 0u32); state.players.len()];
+    for hex in state.map.hexes.values() {
+        let Some(site) = hex.site.as_ref() else {
+            continue;
+        };
+        if !site.is_conquered {
+            continue;
+        }
+        let Some(owner) = site.owner.as_ref() else {
+            continue;
+        };
+        let Some(player_idx) = state.players.iter().position(|p| &p.id == owner) else {
+            continue;
+        };
+        match site.site_type {
+            SiteType::Keep => counts[player_idx].0 += 1,
+            SiteType::MageTower => counts[player_idx].1 += 1,
+            _ => {}
+        }
+    }
+    counts
+}
+
 /// Calculate base scores for all players based on the scoring mode.
-fn calculate_base_scores(players: &[PlayerState], mode: BaseScoreMode) -> Vec<i32> {
+fn calculate_base_scores(
+    state: &GameState,
+    mode: BaseScoreMode,
+    has_vp_module: bool,
+) -> Vec<i32> {
+    let players = &state.players;
     let effective_fame = |p: &PlayerState| p.fame as i32 + p.faction_tokens.len() as i32;
     match mode {
         BaseScoreMode::IndividualFame => players.iter().map(effective_fame).collect(),
@@ -246,6 +276,10 @@ fn calculate_base_scores(players: &[PlayerState], mode: BaseScoreMode) -> Vec<i3
             let lowest = players.iter().map(effective_fame).min().unwrap_or(0);
             vec![lowest; players.len()]
         }
+        BaseScoreMode::VictoryPoints if !has_vp_module => count_owned_keeps_and_towers(state)
+            .into_iter()
+            .map(|(keeps, towers)| keeps as i32 * 3 + towers as i32 * 2)
+            .collect(),
         BaseScoreMode::VictoryPoints | BaseScoreMode::None => vec![0; players.len()],
     }
 }
@@ -482,6 +516,12 @@ fn calculate_module_results(
                     results.push(mine_result);
                 }
             }
+            ScoringModuleConfig::VictoryPoints(config) => {
+                let vp_results = score_victory_points(state, config);
+                for (results, vp_result) in per_player.iter_mut().zip(vp_results) {
+                    results.push(vp_result);
+                }
+            }
             // Not yet implemented — contribute no points.
             ScoringModuleConfig::Relic(_)
             | ScoringModuleConfig::Faction(_)
@@ -621,6 +661,48 @@ fn score_city_conquest(
             tied_bonus: config.title_tied_bonus,
         },
     )
+}
+
+/// Victory Points scoring module: `keep_points` per owned Keep + `mage_tower_points` per owned Mage Tower.
+fn score_victory_points(
+    state: &GameState,
+    config: &VictoryPointsModuleConfig,
+) -> Vec<ModuleScoreResult> {
+    count_owned_keeps_and_towers(state)
+        .into_iter()
+        .map(|(keeps, towers)| {
+            let keep_total = keeps as i32 * config.keep_points;
+            let tower_total = towers as i32 * config.mage_tower_points;
+            let mut breakdown = Vec::new();
+            if keeps > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "Controlled Keeps".to_string(),
+                    points: keep_total,
+                    quantity: Some(keeps),
+                });
+            }
+            if towers > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "Controlled Mage Towers".to_string(),
+                    points: tower_total,
+                    quantity: Some(towers),
+                });
+            }
+            if breakdown.is_empty() {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "No controlled Keeps or Mage Towers".to_string(),
+                    points: 0,
+                    quantity: None,
+                });
+            }
+            ModuleScoreResult {
+                module_type: ScoringModuleType::VictoryPoints,
+                points: keep_total + tower_total,
+                breakdown,
+                title: None,
+            }
+        })
+        .collect()
 }
 
 /// Mine liberation scoring: +countryside_points per liberated countryside mine,
@@ -796,7 +878,11 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
     let objective_completed = scenario_objective_completed(state);
 
     // Step 1: Base scores
-    let base_scores = calculate_base_scores(players, scoring_config.base_score_mode);
+    let has_vp_module = scoring_config
+        .modules
+        .iter()
+        .any(|m| matches!(m, ScoringModuleConfig::VictoryPoints(_)));
+    let base_scores = calculate_base_scores(state, scoring_config.base_score_mode, has_vp_module);
 
     // Step 2: Achievement scores
     let achievement_results = if scoring_config.achievements.enabled {
@@ -892,7 +978,7 @@ mod tests {
     #[test]
     fn base_score_individual_fame() {
         let state = create_solo_game(42, Hero::Arythea);
-        let scores = calculate_base_scores(&state.players, BaseScoreMode::IndividualFame);
+        let scores = calculate_base_scores(&state, BaseScoreMode::IndividualFame, false);
         assert_eq!(scores.len(), 1);
         assert_eq!(scores[0], state.players[0].fame as i32);
     }

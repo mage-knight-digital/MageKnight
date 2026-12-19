@@ -386,6 +386,83 @@ describe("site & unit healing allocation helpers", () => {
     const done = pickNextHealingAction(step3!.remainingDraft, []);
     expect(done).toBeNull();
   });
+
+  it("blocks site healing at a burned monastery even when isConquered is false", () => {
+    const unit: ClientPlayerUnit = {
+      instanceId: "u_peasants",
+      unitId: "peasants",
+      state: UNIT_STATE_READY,
+      wounded: true,
+      level: 1,
+      woundCount: 1,
+    };
+    const player: ClientPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      hand: [CARD_WOUND],
+      influencePoints: 10,
+      reputation: 5,
+      healingPoints: 1,
+      units: [unit],
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: false,
+    });
+
+    const budget = computeHealingBudget(
+      player,
+      RECRUIT_SITE_MONASTERY,
+      [{ SpendHealingOnUnit: { unit_instance_id: "u_peasants" } }],
+      true,
+    );
+
+    expect(budget.mode).toBe("pool");
+    expect(budget.siteName).toBeNull();
+    expect(budget.healCost).toBeNull();
+    expect(budget.buyableHealingPoints).toBe(0);
+    expect(budget.reputationBonusPending).toBe(0);
+    expect(budget.effectiveInfluence).toBe(0);
+    expect(budget.poolHealingPoints).toBe(1);
+    expect(budget.canHealHero).toBe(false);
+  });
+
+  it("matches mk-engine commerce.rs reputation influence bonus table and X-space (-7) block", () => {
+    const expectedTable: ReadonlyArray<[number, number]> = [
+      [-8, -5],
+      [-7, -5],
+      [-6, -5],
+      [-5, -3],
+      [-4, -2],
+      [-3, -1],
+      [-2, -1],
+      [-1, 0],
+      [0, 0],
+      [1, 0],
+      [2, 1],
+      [3, 1],
+      [4, 2],
+      [5, 2],
+      [6, 3],
+      [7, 5],
+      [8, 5],
+    ];
+    for (const [rep, bonus] of expectedTable) {
+      expect(reputationInfluenceBonus(rep)).toBe(bonus);
+    }
+
+    const xSpacePlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      hand: [CARD_WOUND],
+      influencePoints: 12,
+      reputation: -7,
+      healingPoints: 2,
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: false,
+    });
+    const budget = computeHealingBudget(xSpacePlayer, RECRUIT_SITE_VILLAGE, []);
+    expect(budget.mode).toBe("pool");
+    expect(budget.buyableHealingPoints).toBe(0);
+    expect(budget.poolHealingPoints).toBe(2);
+    expect(budget.canHealHero).toBe(false);
+  });
 });
 
 describe("getEnemyDamageAssignment", () => {

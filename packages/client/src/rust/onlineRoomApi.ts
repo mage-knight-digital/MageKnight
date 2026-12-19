@@ -38,6 +38,7 @@ export const ERR_HERO_ALREADY_TAKEN = "hero_already_taken" as const;
 export const ERR_HERO_NOT_AVAILABLE = "hero_not_available" as const;
 export const ERR_NOT_IN_LOBBY = "not_in_lobby" as const;
 export const ERR_INVALID_PAYLOAD = "invalid_payload" as const;
+export const ERR_DEBUG_UNAVAILABLE = "debug_unavailable" as const;
 export const ERR_SERVER_AT_CAPACITY = "server_at_capacity" as const;
 export const ERR_PROTOCOL_MISMATCH = "protocol_mismatch" as const;
 export const ERR_NETWORK = "network_error" as const;

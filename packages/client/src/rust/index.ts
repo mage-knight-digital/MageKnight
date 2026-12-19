@@ -1,10 +1,26 @@
 export * from "./types";
+export { groupCardActions, type CardActionGroup } from "./selectors/cards";
 export {
-  groupCardActions,
   extractMoveTargets,
   extractExploreTargets,
+  extractChallengeTargets,
+  extractAddRampagingHexTargets,
+  extractConfirmRampagingChallenge,
+  extractHexCostReductionTargets,
+  extractTerrainCostReductionOptions,
+  type MoveOption,
+  type ExploreOption,
+  type ChallengeOption,
+  type HexCostReductionOption,
+  type TerrainCostReductionOption,
+} from "./selectors/movement";
+export {
   extractTacticOptions,
   extractTurnOptions,
+  type TacticOption,
+  type TurnOptions,
+} from "./selectors/turn";
+export {
   extractChoiceOptions,
   extractBannerProtectionOptions,
   extractTrainingOptions,
@@ -12,35 +28,23 @@ export {
   extractTomeOfAllSpellsOptions,
   extractCircletOfProficiencyOptions,
   extractManaSearchOptions,
-  extractUnitActions,
-  extractChallengeTargets,
-  extractAddRampagingHexTargets,
-  extractConfirmRampagingChallenge,
-  extractHexCostReductionTargets,
-  extractTerrainCostReductionOptions,
-  extractCooperativeAssaultActions,
-  isCooperativeAssaultResponder,
-  hasAction,
-  findAction,
-  type CardActionGroup,
-  type MoveOption,
-  type ExploreOption,
-  type TacticOption,
-  type TurnOptions,
   type ChoiceOption,
   type BannerProtectionOptions,
   type IndexedSelectionOption,
   type ManaSearchOptions,
-  type UnitActivation,
-  type ChallengeOption,
-  type HexCostReductionOption,
-  type TerrainCostReductionOption,
+} from "./selectors/choices";
+export { extractUnitActions, type UnitActivation } from "./selectors/combat";
+export {
+  extractCooperativeAssaultActions,
+  isCooperativeAssaultResponder,
   type CooperativeProposalOption,
   type CooperativeAssaultActions,
-} from "./legalActionUtils";
+} from "./selectors/cooperative";
+export { hasAction, findAction } from "./selectors/common";
 export {
   RustGameConnection,
   type ConnectionStatus,
+  type DevFixtureRequest,
   type RustGameConnectionOptions,
 } from "./RustGameConnection";
 export {
@@ -61,6 +65,7 @@ export {
   ERR_HERO_NOT_AVAILABLE,
   ERR_NOT_IN_LOBBY,
   ERR_INVALID_PAYLOAD,
+  ERR_DEBUG_UNAVAILABLE,
   ERR_SERVER_AT_CAPACITY,
   ERR_PROTOCOL_MISMATCH,
   ERR_NETWORK,

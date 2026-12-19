@@ -117,7 +117,14 @@ pub(super) fn enumerate_unit_actions(
         };
 
         // Check unit is available at this site
-        if !commerce::unit_available_at_site(unit, recruit_site, city_color) {
+        if !commerce::unit_available_at_site(
+            unit,
+            recruit_site,
+            city_color,
+            state
+                .scenario_config
+                .cross_recruit_keep_village_and_tower_monastery,
+        ) {
             continue;
         }
 

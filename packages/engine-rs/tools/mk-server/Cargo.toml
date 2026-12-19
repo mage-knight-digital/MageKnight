@@ -15,6 +15,7 @@ path = "src/bin/mk_ts_gen.rs"
 required-features = ["ts-export"]
 
 [features]
+dev-debug = []
 ts-export = ["mk-types/ts-export", "dep:ts-rs", "dep:tempfile"]
 
 [dependencies]

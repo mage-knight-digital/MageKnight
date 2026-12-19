@@ -186,10 +186,22 @@ pub(crate) struct CommerceSiteContext<'a> {
 
 /// Whether an inhabited site is accessible for general site interaction
 /// (BeginInteraction / healing). Village/Monastery/RefugeeCamp are always
-/// accessible; Keep/MageTower/City require conquest.
-pub(crate) fn site_accessible_for_interaction(site: &Site) -> bool {
+/// accessible; Keep/City require conquest; ownable Mage Towers require friendly ownership.
+pub(crate) fn site_accessible_for_interaction(
+    state: &GameState,
+    player_id: &PlayerId,
+    site: &Site,
+) -> bool {
     match site.site_type {
-        SiteType::Keep | SiteType::MageTower | SiteType::City => site.is_conquered,
+        SiteType::Keep => {
+            site.is_conquered && crate::movement::is_friendly_site(state, player_id, site)
+        }
+        SiteType::MageTower => {
+            site.is_conquered
+                && (!state.scenario_config.mage_towers_are_ownable
+                    || crate::movement::is_friendly_site(state, player_id, site))
+        }
+        SiteType::City => site.is_conquered,
         _ => true,
     }
 }
@@ -218,7 +230,7 @@ pub(crate) fn can_begin_interaction(state: &GameState, player: &PlayerState, sit
         && !player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        && site_accessible_for_interaction(site)
+        && site_accessible_for_interaction(state, &player.id, site)
         && !site.is_burned
 }
 
@@ -265,17 +277,30 @@ fn validate_commerce_context<'a>(
 }
 
 /// Healing cost per HP if this site is an accessible, unburned inhabited site that offers healing.
-pub(crate) fn site_healing_cost_if_accessible(site: &Site) -> Option<u32> {
-    if !is_inhabited(site.site_type) || !site_accessible_for_interaction(site) || site.is_burned {
+pub(crate) fn site_healing_cost_if_accessible(
+    state: &GameState,
+    player_id: &PlayerId,
+    site: &Site,
+) -> Option<u32> {
+    if !is_inhabited(site.site_type)
+        || !site_accessible_for_interaction(state, player_id, site)
+        || site.is_burned
+    {
         return None;
     }
     healing_cost(site.site_type)
 }
 
 /// Whether `site` supports Mage Tower spell purchases right now.
-pub(crate) fn can_buy_spell_at_mage_tower(site: &Site, player: &PlayerState) -> bool {
+pub(crate) fn can_buy_spell_at_mage_tower(
+    state: &GameState,
+    site: &Site,
+    player: &PlayerState,
+) -> bool {
     site.site_type == SiteType::MageTower
         && site.is_conquered
+        && (!state.scenario_config.mage_towers_are_ownable
+            || crate::movement::is_friendly_site(state, &player.id, site))
         && !player
             .flags
             .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
@@ -399,7 +424,8 @@ pub(crate) fn validate_interact_site(
     }
 
     let ctx = validate_commerce_context(state, player_idx, "InteractSite")?;
-    let cost_per_wound = site_healing_cost_if_accessible(ctx.site)
+    let cost_per_wound =
+        site_healing_cost_if_accessible(state, &state.players[player_idx].id, ctx.site)
         .ok_or_else(|| "InteractSite: site is not accessible for healing".to_string())?;
 
     let player = &state.players[player_idx];
@@ -432,7 +458,8 @@ pub(crate) fn validate_heal_unit_at_site(
     unit_instance_id: &UnitInstanceId,
 ) -> Result<UnitSiteHealPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "HealUnitAtSite")?;
-    let cost_per_hp = site_healing_cost_if_accessible(ctx.site)
+    let cost_per_hp =
+        site_healing_cost_if_accessible(state, &state.players[player_idx].id, ctx.site)
         .ok_or_else(|| "HealUnitAtSite: site is not accessible for healing".to_string())?;
 
     let player = &state.players[player_idx];
@@ -470,7 +497,7 @@ pub(crate) fn validate_buy_spell(
     let ctx = validate_commerce_context(state, player_idx, "BuySpell")?;
     let player = &state.players[player_idx];
 
-    if !can_buy_spell_at_mage_tower(ctx.site, player)
+    if !can_buy_spell_at_mage_tower(state, ctx.site, player)
         && !can_use_city_commerce(ctx.site, player, BasicManaColor::Blue)
     {
         return Err("BuySpell: site does not allow buying spells".into());
@@ -703,10 +730,14 @@ pub(crate) fn refugee_camp_cost_modifier(unit: &UnitDefinition) -> i32 {
 }
 
 /// Check if a unit can be recruited at the given site.
+///
+/// When `cross_recruit_keep_village_and_tower_monastery` is true (Conquer and Hold),
+/// Village units may also be recruited at Keeps and Monastery units at Mage Towers.
 pub(crate) fn unit_available_at_site(
     unit: &UnitDefinition,
     recruit_site: RecruitSite,
     city_color: Option<BasicManaColor>,
+    cross_recruit_keep_village_and_tower_monastery: bool,
 ) -> bool {
     match recruit_site {
         RecruitSite::Camp => true,
@@ -716,6 +747,14 @@ pub(crate) fn unit_available_at_site(
                 return true;
             }
             unit.recruit_sites.contains(&recruit_site)
+        }
+        RecruitSite::Keep if cross_recruit_keep_village_and_tower_monastery => {
+            unit.recruit_sites.contains(&RecruitSite::Keep)
+                || unit.recruit_sites.contains(&RecruitSite::Village)
+        }
+        RecruitSite::MageTower if cross_recruit_keep_village_and_tower_monastery => {
+            unit.recruit_sites.contains(&RecruitSite::MageTower)
+                || unit.recruit_sites.contains(&RecruitSite::Monastery)
         }
         _ => unit.recruit_sites.contains(&recruit_site),
     }
@@ -872,7 +911,14 @@ pub(crate) fn validate_recruit_unit(
     let unit_def = get_unit(unit_id.as_str())
         .ok_or_else(|| format!("RecruitUnit: unknown unit '{}'", unit_id.as_str()))?;
 
-    if !unit_available_at_site(unit_def, recruit_site, ctx.site.city_color) {
+    if !unit_available_at_site(
+        unit_def,
+        recruit_site,
+        ctx.site.city_color,
+        state
+            .scenario_config
+            .cross_recruit_keep_village_and_tower_monastery,
+    ) {
         return Err(format!(
             "RecruitUnit: unit '{}' is not available at {:?}",
             unit_id.as_str(),

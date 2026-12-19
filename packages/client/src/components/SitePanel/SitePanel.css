@@ -551,18 +551,31 @@
   padding: 2px 0;
 }
 
-/* Link to view offer */
+/* Link button to view offer / open healing */
 .site-panel__view-offer-link {
   display: inline-block;
-  color: var(--text-primary) !important;
-  font-size: clamp(0.9rem, 1.1vw, 0.95rem) !important;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  color: var(--text-primary);
+  font-size: clamp(0.9rem, 1.1vw, 0.95rem);
   margin-top: 6px;
   text-decoration: underline;
   text-underline-offset: 2px;
+  cursor: pointer;
 }
 
-.site-panel__service--clickable:hover .site-panel__view-offer-link {
-  color: var(--accent) !important;
+.site-panel__view-offer-link:hover,
+.site-panel__view-offer-link:focus-visible {
+  color: var(--accent);
+}
+
+.site-panel__view-offer-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
 }
 
 /* No units available state */

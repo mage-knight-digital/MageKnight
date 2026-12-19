@@ -25,12 +25,19 @@ import {
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
+  EXPANSION_SHADES_OF_TEZLA,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
   SCENARIO_BLITZ_CONQUEST_2P,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_BLITZ_CONQUEST_4P,
+  SCENARIO_CONQUER_AND_HOLD_2P,
+  SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_3P,
+  SCENARIO_CONQUER_AND_HOLD_3P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_4P,
+  SCENARIO_CONQUER_AND_HOLD_4P_REVEALED,
   SCENARIO_DISPLAY_NAMES,
   SCENARIO_FIRST_RECONNAISSANCE,
   SCENARIO_FULL_CONQUEST_2P,
@@ -70,6 +77,7 @@ const SETUP_SCENARIO_FULL_CONQUEST = "full_conquest" as const;
 const SETUP_SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
 const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
+const SETUP_SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
 const SETUP_SCENARIO_RECON_EXPLORE = "recon_explore" as const;
 const SETUP_SCENARIO_EXPLORATION = "exploration" as const;
 const SETUP_SCENARIO_EXPLORATION_TINY = "exploration_tiny" as const;
@@ -96,6 +104,7 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_FULL_COOPERATION
   | typeof SETUP_SCENARIO_BLITZ_CONQUEST
   | typeof SETUP_SCENARIO_MINE_LIBERATION
+  | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_RECON_EXPLORE
   | typeof SETUP_SCENARIO_EXPLORATION
   | typeof SETUP_SCENARIO_EXPLORATION_TINY;
@@ -133,6 +142,7 @@ export interface SetupScenarioOption {
   readonly premise: string;
   readonly launchConfig?: SetupScenarioLaunchConfig;
   readonly launchVariants?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
+  readonly launchVariantsRevealed?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
   readonly minPlayers: number;
   readonly maxPlayers: number;
   /** Numeric round count for timed scenarios, or descriptive length label for drills. */
@@ -246,6 +256,29 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     objective: "Liberate every mine",
   },
   {
+    key: SETUP_SCENARIO_CONQUER_AND_HOLD,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: "Conquer and Hold",
+    tagline: "Control Keeps & Mage Towers for VP",
+    premise:
+      "Seize and hold fortified Keeps (3 VP) and ownable Mage Towers (2 VP) across a fixed 10-tile map around a closed White City. Cross-recruit Village units at Keeps and Monastery units at Mage Towers — most Victory Points wins.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_CONQUER_AND_HOLD_2P },
+      3: { scenarioId: SCENARIO_CONQUER_AND_HOLD_3P },
+      4: { scenarioId: SCENARIO_CONQUER_AND_HOLD_4P },
+    },
+    launchVariantsRevealed: {
+      2: { scenarioId: SCENARIO_CONQUER_AND_HOLD_2P_REVEALED },
+      3: { scenarioId: SCENARIO_CONQUER_AND_HOLD_3P_REVEALED },
+      4: { scenarioId: SCENARIO_CONQUER_AND_HOLD_4P_REVEALED },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: "4 to 6",
+    tableLength: "90 to 150 minutes",
+    objective: "Most Victory Points",
+  },
+  {
     key: SETUP_SCENARIO_RECON_EXPLORE,
     category: SETUP_CATEGORY_DRILLS,
     title: "Wedge of Exploration",
@@ -312,24 +345,31 @@ function toSetupPlayerCount(count: number): SetupPlayerCount {
 
 export function getSetupScenarioLaunchConfig(
   scenarioKey: SetupScenarioKey,
-  playerCount: number
+  playerCount: number,
+  revealedMap = false
 ): SetupScenarioLaunchConfig | undefined {
-  return getLaunchConfig(getSetupScenario(scenarioKey), playerCount);
+  return getLaunchConfig(getSetupScenario(scenarioKey), playerCount, revealedMap);
 }
 
 function getLaunchConfig(
   scenario: SetupScenarioOption,
-  playerCount: number
+  playerCount: number,
+  revealedMap = false
 ): SetupScenarioLaunchConfig | undefined {
-  return scenario.launchVariants?.[toSetupPlayerCount(playerCount)] ?? scenario.launchConfig;
+  const count = toSetupPlayerCount(playerCount);
+  if (revealedMap && scenario.launchVariantsRevealed?.[count]) {
+    return scenario.launchVariantsRevealed[count];
+  }
+  return scenario.launchVariants?.[count] ?? scenario.launchConfig;
 }
 
 /** An example of the map this scenario is played on. */
 export function getSetupScenarioMap(
   scenarioKey: SetupScenarioKey,
-  playerCount: number
+  playerCount: number,
+  revealedMap = false
 ): readonly ScenarioMapTile[] | undefined {
-  const launchConfig = getSetupScenarioLaunchConfig(scenarioKey, playerCount);
+  const launchConfig = getSetupScenarioLaunchConfig(scenarioKey, playerCount, revealedMap);
   return launchConfig && SCENARIO_MAPS[launchConfig.serverScenario ?? launchConfig.scenarioId];
 }
 
@@ -339,7 +379,8 @@ export function createGameConfigForSetup(
   launchConfig: SetupScenarioLaunchConfig,
   enabledExpansions: readonly ExpansionId[] = [],
   dayNightSequence?: DayNightSequenceConfig,
-  balancedDevelopment = false
+  balancedDevelopment = false,
+  justFameVariant = false
 ): GameConfig | null {
   const heroIds = selectedHeroes.slice(0, playerCount);
   if (
@@ -363,6 +404,8 @@ export function createGameConfigForSetup(
     : undefined;
   const effectiveBalanced =
     balancedDevelopment && supportsBalancedDevelopment(launchConfig.scenarioId);
+  const effectiveJustFame =
+    justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -374,6 +417,7 @@ export function createGameConfigForSetup(
     ...(enabledExpansions.length > 0 ? { enabledExpansions } : {}),
     ...(nonStandardDayNight ? { dayNightSequence: nonStandardDayNight } : {}),
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
+    ...(effectiveJustFame ? { justFameVariant: true } : {}),
   };
 }
 
@@ -462,6 +506,8 @@ export function SetupScreen({
     DEFAULT_CUSTOM_DAY_NIGHT_PATTERN
   );
   const [balancedDevelopment, setBalancedDevelopment] = useState(false);
+  const [revealedMap, setRevealedMap] = useState(false);
+  const [justFameVariant, setJustFameVariant] = useState(false);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -487,7 +533,8 @@ export function SetupScreen({
   );
   /** A party that has since gained an empty seat cannot jump ahead to March. */
   const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
-  const launchConfig = getLaunchConfig(scenario, playerCount);
+  const supportsRevealedMap = Boolean(scenario.launchVariantsRevealed);
+  const launchConfig = getLaunchConfig(scenario, playerCount, supportsRevealedMap && revealedMap);
   const isLaunchable = Boolean(launchConfig);
   const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
   const effectiveDayNightSequence = allowsDayNightSequence
@@ -497,7 +544,15 @@ export function SetupScreen({
     launchConfig && supportsBalancedDevelopment(launchConfig.scenarioId)
   );
   const effectiveBalanced = supportsBalanced && balancedDevelopment;
-  const mapTiles = getSetupScenarioMap(selectedScenarioKey, playerCount);
+  const effectiveJustFame =
+    !isOnlineCreate &&
+    enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
+    justFameVariant;
+  const mapTiles = getSetupScenarioMap(
+    selectedScenarioKey,
+    playerCount,
+    supportsRevealedMap && revealedMap
+  );
 
   const resizeSeats = useCallback(
     (count: number) => {
@@ -520,12 +575,23 @@ export function SetupScreen({
       if (!nextLaunch || !supportsBalancedDevelopment(nextLaunch.scenarioId)) {
         setBalancedDevelopment(false);
       }
+      if (!next.launchVariantsRevealed) {
+        setRevealedMap(false);
+      }
     },
     [playerCount, resizeSeats]
   );
 
   const handleToggleBalancedDevelopment = useCallback(() => {
     setBalancedDevelopment((prev) => !prev);
+  }, []);
+
+  const handleToggleRevealedMap = useCallback(() => {
+    setRevealedMap((prev) => !prev);
+  }, []);
+
+  const handleToggleJustFameVariant = useCallback(() => {
+    setJustFameVariant((prev) => !prev);
   }, []);
 
   const handlePlayerCountChange = useCallback(
@@ -622,6 +688,9 @@ export function SetupScreen({
         (hero) => hero !== null && !nextAvailable.includes(hero)
       );
       setEnabledExpansions(nextExpansions);
+      if (!nextSet.has(EXPANSION_SHADES_OF_TEZLA)) {
+        setJustFameVariant(false);
+      }
       if (hasDisallowed) {
         const nextSeats = selectedHeroes.map((hero) =>
           hero && !nextAvailable.includes(hero) ? null : hero
@@ -647,13 +716,15 @@ export function SetupScreen({
       launchConfig,
       enabledExpansions,
       dayNightSequence,
-      effectiveBalanced
+      effectiveBalanced,
+      effectiveJustFame
     );
     if (config) onComplete(config);
   }, [
     allSelected,
     dayNightSequence,
     effectiveBalanced,
+    effectiveJustFame,
     enabledExpansions,
     launchConfig,
     playerCount,
@@ -695,6 +766,10 @@ export function SetupScreen({
           onToggleBalancedDevelopment={
             supportsBalanced ? handleToggleBalancedDevelopment : undefined
           }
+          revealedMap={supportsRevealedMap ? revealedMap : undefined}
+          onToggleRevealedMap={supportsRevealedMap ? handleToggleRevealedMap : undefined}
+          justFameVariant={!isOnlineCreate ? justFameVariant : undefined}
+          onToggleJustFameVariant={!isOnlineCreate ? handleToggleJustFameVariant : undefined}
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}
@@ -725,6 +800,7 @@ export function SetupScreen({
           enabledExpansions={enabledExpansions}
           dayNightSequence={effectiveDayNightSequence}
           balancedDevelopment={effectiveBalanced}
+          justFameVariant={effectiveJustFame}
           isLaunchable={isLaunchable}
           onBack={enterParty}
           onLaunch={handleLaunch}

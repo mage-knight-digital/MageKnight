@@ -1580,7 +1580,7 @@ pub(crate) fn is_assault_combat(combat: &CombatState) -> bool {
         || combat.assault_origin.is_some()
         || matches!(
             combat.combat_context,
-            CombatContext::CooperativeAssault | CombatContext::OtherPlayerKeep
+            CombatContext::CooperativeAssault | CombatContext::OtherPlayerFortifiedSite
         )
 }
 

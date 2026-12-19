@@ -185,4 +185,7 @@ export interface GameConfig {
 
   /** Optional Full Cooperation Balanced Development scoring variant (`coop_lowest_only`). */
   readonly balancedDevelopment?: boolean;
+
+  /** Optional Shades of Tezla "Just Fame" variant (no faction tokens, +1 Fame per faction enemy). */
+  readonly justFameVariant?: boolean;
 }

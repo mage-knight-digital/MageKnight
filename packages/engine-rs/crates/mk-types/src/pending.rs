@@ -1041,13 +1041,14 @@ pub enum RampagingChallengeOrigin {
     Voluntary,
     /// Move provoked rampaging enemies and additional adjacent rampaging hexes exist.
     Provocation,
-    /// Move entered an unconquered fortified site (or other-player Keep) and additional
-    /// adjacent rampaging hexes exist.
+    /// Move entered an unconquered fortified site (or other-player Keep/Mage Tower) and
+    /// additional adjacent rampaging hexes exist.
     Assault {
         assault_origin: crate::hex::HexCoord,
         target: crate::hex::HexCoord,
         city_color: Option<BasicManaColor>,
-        is_other_player_keep: bool,
+        #[serde(alias = "is_other_player_keep")]
+        is_other_player_fortified_site: bool,
     },
 }
 

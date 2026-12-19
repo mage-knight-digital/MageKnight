@@ -82,7 +82,7 @@ These **9 issues** have zero blockers and touch disjoint files (except coordinat
 | | `#1229` | `4C` | Centralize `WOUND_CARD_ID` & card/skill/unit/banner/tactic constants in `mk-data` | `#1215` |
 | **5: Client** | `#1230` | `5A` | Wire the 19 unhandled Rust `LegalAction` variants in client UI | `#1219`, `#1220` |
 | | `#1231` | `5B` | Unify `context/`+`contexts/`, consolidate Pixi pie menus, extract `usePixiOverlay`/carousel hooks | `#1217`, `#1219` |
-| | `#1232` | `5C` | Split `SitePanel`/`legalActionUtils`/`useGameBoardRenderer`, CSS tokens & client integration tests | `#1216`, `#1217`, `#1219` |
+| | `#1232` | `5C` | Split `SitePanel`/`legalActionUtils`/`useGameBoardRenderer`, CSS tokens & client integration tests *(done: site panels, selectors, healing recovery & shared site metadata; `#1258`/`#1246`/`#1248` landed separately)* | `#1216`, `#1217`, `#1219` |
 | **6: Features** | `#1233` | `6A` | Named `const` slot indices & exhaustive `ChoiceResolution` encoding in `mk-features` | `#1211`, `#1215` |
 
 ```mermaid

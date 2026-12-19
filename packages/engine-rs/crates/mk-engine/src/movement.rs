@@ -22,7 +22,7 @@ use mk_types::enums::*;
 use mk_types::hex::{
     rotate_hex_offset, HexCoord, HexDirection, HexEdge, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS,
 };
-use mk_types::ids::EnemyTokenId;
+use mk_types::ids::{EnemyTokenId, PlayerId};
 use mk_types::state::*;
 
 use crate::combat;
@@ -118,36 +118,61 @@ pub fn place_overlay_tile(
     Ok(())
 }
 
-/// Whether moving `player_idx` onto `target` is blocked because `target` is a
-/// conquered Keep owned by another player who is currently occupying that hex
-/// (PvP is not yet supported).
-pub(crate) fn is_pvp_keep_blocked(state: &GameState, player_idx: usize, target: HexCoord) -> bool {
-    let Some(site) = state
-        .map
-        .hexes
-        .get(&target.key())
-        .and_then(|h| h.site.as_ref())
-    else {
-        return false;
-    };
-    if !site.is_conquered || site.site_type != SiteType::Keep {
-        return false;
-    }
-    let Some(ref owner) = site.owner else {
-        return false;
-    };
-    if *owner == state.players[player_idx].id {
-        return false;
-    }
-    state
-        .players
-        .iter()
-        .any(|p| p.id == *owner && p.position == Some(target))
+/// Whether `player_a` and `player_b` are allied teammates (seam for #445 Team Game Mode).
+pub(crate) fn is_ally(state: &GameState, _player_a: &PlayerId, _player_b: &PlayerId) -> bool {
+    mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
 }
 
-// =============================================================================
-// Error / result types
-// =============================================================================
+/// Whether `site` is friendly to `player_id` (self-owned, or allied via `is_ally`).
+pub(crate) fn is_friendly_site(state: &GameState, player_id: &PlayerId, site: &Site) -> bool {
+    site.owner
+        .as_ref()
+        .is_some_and(|owner| owner == player_id || is_ally(state, player_id, owner))
+}
+
+/// Whether assaulting a fortified site currently occupied by its owner is supported
+/// (seam for #444 Player vs Player Combat).
+pub(crate) fn can_assault_occupied_site(_state: &GameState) -> bool {
+    false
+}
+
+/// Whether `site` is an ownable fortified site (Keep, or Mage Tower when enabled by scenario).
+pub(crate) fn is_ownable_fortified_site(state: &GameState, site: &Site) -> bool {
+    site.site_type == SiteType::Keep
+        || (site.site_type == SiteType::MageTower && state.scenario_config.mage_towers_are_ownable)
+}
+
+/// Garrison token color for an owned fortified site assault.
+fn owned_site_garrison_color(site_type: SiteType) -> EnemyColor {
+    match site_type {
+        SiteType::MageTower => EnemyColor::Violet,
+        _ => EnemyColor::Gray,
+    }
+}
+
+/// Number of garrison tokens drawn when assaulting an enemy-owned Keep or Mage Tower.
+fn owned_site_garrison_draw_count(state: &GameState) -> u32 {
+    if state.scenario_config.scale_owned_site_garrison_by_round {
+        state.round.div_ceil(2).min(3)
+    } else {
+        1
+    }
+}
+
+/// If `hex.site` is a conquered Keep (or ownable Mage Tower) owned by a non-friendly player,
+/// returns that owner's `PlayerId`.
+fn enemy_site_owner(state: &GameState, player_idx: usize, site: &Site) -> Option<PlayerId> {
+    if !site.is_conquered || !is_ownable_fortified_site(state, site) {
+        return None;
+    }
+    let owner = site.owner.as_ref()?;
+    let player_id = &state.players[player_idx].id;
+    if is_friendly_site(state, player_id, site) {
+        None
+    } else {
+        Some(owner.clone())
+    }
+}
 
 /// Reasons a hex cannot be entered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +185,10 @@ pub enum MoveBlockReason {
     Rampaging,
     /// City entry is blocked by scenario config (cities_can_be_entered == false).
     CityEntryBlocked,
+    /// Owner is currently on this rival-owned Keep/Mage Tower and PvP is not supported yet.
+    PvPOccupied,
+    /// Rival-owned Keep/Mage Tower assault has no garrison tokens left in draw+discard piles.
+    NoGarrisonTokens,
 }
 
 /// Result of evaluating whether a hex can be entered.
@@ -520,6 +549,25 @@ pub fn evaluate_move_entry(
         if site.site_type == SiteType::City && !state.scenario_config.cities_can_be_entered {
             return MoveEntryResult::blocked(MoveBlockReason::CityEntryBlocked);
         }
+        // Enemy-owned Keep / ownable Mage Tower checks (PvP seam + empty-pile guard).
+        if let Some(owner_id) = enemy_site_owner(state, player_idx, site) {
+            let owner_present = state
+                .players
+                .iter()
+                .any(|p| p.id == owner_id && p.position == Some(coord));
+            if owner_present && !can_assault_occupied_site(state) {
+                return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+            }
+            if hex.enemies.is_empty()
+                && !crate::legal_actions::sites::pile_has_tokens(
+                    state,
+                    owned_site_garrison_color(site.site_type),
+                    1,
+                )
+            {
+                return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
+            }
+        }
     }
 
     // Terrain prohibition modifiers (e.g., Mist Form prohibits Hills/Mountain).
@@ -682,14 +730,16 @@ pub(crate) struct AssaultInfo {
     city_color: Option<BasicManaColor>,
     /// City level for garrison lookup.
     city_level: u32,
-    /// Whether this is an assault on a Keep owned by another player.
-    is_other_player_keep: bool,
+    /// Whether this is an assault on a Keep or ownable Mage Tower owned by another player.
+    is_other_player_fortified_site: bool,
+    /// Site type being assaulted.
+    site_type: SiteType,
 }
 
 /// Detect whether moving to `target` triggers a fortified site assault.
 ///
 /// Returns `Some(AssaultInfo)` if the target hex has an unconquered fortified site,
-/// or if it's a conquered Keep owned by another player.
+/// or if it's a conquered Keep (or ownable Mage Tower) owned by a non-friendly player.
 pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Option<AssaultInfo> {
     let hex = state.map.hexes.get(&target.key())?;
     let site = hex.site.as_ref()?;
@@ -700,22 +750,14 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
     }
 
     if site.is_conquered {
-        // Other-player keep assault: conquered Keep owned by someone else
-        // (forbidden against teammates in cooperative scenarios).
-        if site.site_type == SiteType::Keep
-            && !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
-        {
-            if let Some(ref owner) = site.owner {
-                let current_player_id = &state.players[player_idx].id;
-                if owner != current_player_id {
-                    return Some(AssaultInfo {
-                        needs_city_draw: false,
-                        city_color: None,
-                        city_level: 0,
-                        is_other_player_keep: true,
-                    });
-                }
-            }
+        if enemy_site_owner(state, player_idx, site).is_some() {
+            return Some(AssaultInfo {
+                needs_city_draw: false,
+                city_color: None,
+                city_level: 0,
+                is_other_player_fortified_site: true,
+                site_type: site.site_type,
+            });
         }
         return None;
     }
@@ -724,7 +766,8 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
         needs_city_draw: site.site_type == SiteType::City && hex.enemies.is_empty(),
         city_color: site.city_color,
         city_level: city_level_at(state, target),
-        is_other_player_keep: false,
+        is_other_player_fortified_site: false,
+        site_type: site.site_type,
     })
 }
 
@@ -900,17 +943,17 @@ pub(crate) fn enter_assault_combat(
     assault_origin: HexCoord,
     combat_hex: HexCoord,
     city_color: Option<BasicManaColor>,
-    is_other_player_keep: bool,
+    is_other_player_fortified_site: bool,
 ) -> Result<(), CombatError> {
     let options = combat::EnterCombatOptions {
         assault_origin: Some(assault_origin),
         city_color,
-        combat_context: if is_other_player_keep {
-            CombatContext::OtherPlayerKeep
+        combat_context: if is_other_player_fortified_site {
+            CombatContext::OtherPlayerFortifiedSite
         } else {
             CombatContext::Standard
         },
-        discard_enemies_on_failure: is_other_player_keep,
+        discard_enemies_on_failure: is_other_player_fortified_site,
         ..Default::default()
     };
     combat::execute_enter_combat_entries(
@@ -1191,20 +1234,16 @@ pub fn execute_move(
     let cost = match entry.cost {
         Some(c) => c,
         None => {
-            return Err(MoveError::Blocked(
-                entry.block_reason.unwrap_or(MoveBlockReason::HexMissing),
-            ))
+            return Err(match entry.block_reason {
+                Some(MoveBlockReason::PvPOccupied) => MoveError::PvPNotSupported,
+                other => MoveError::Blocked(other.unwrap_or(MoveBlockReason::HexMissing)),
+            });
         }
     };
 
     // Check move points
     if state.players[player_idx].move_points < cost {
         return Err(MoveError::InsufficientMovePoints);
-    }
-
-    // Reject moves into another player's occupied Keep before mutating state
-    if is_pvp_keep_blocked(state, player_idx, target) {
-        return Err(MoveError::PvPNotSupported);
     }
 
     // Detect provocation before mutating state
@@ -1229,7 +1268,7 @@ pub fn execute_move(
 
     if let Some(info) = assault_info {
         assault = true;
-        if info.is_other_player_keep
+        if info.is_other_player_fortified_site
             || info.needs_city_draw
             || state
                 .map
@@ -1240,16 +1279,27 @@ pub fn execute_move(
             revealed_information = true;
         }
 
-        // Other-player keep assault: draw a grey enemy as garrison
-        if info.is_other_player_keep {
-            // Draw a random grey enemy token as garrison
-            if let Some(token_id) = state.enemy_tokens.draw_token(EnemyColor::Gray, &mut state.rng) {
-                if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
-                    hex.enemies.push(HexEnemy {
+        // Other-player Keep/Mage Tower assault: draw 1..=3 garrison tokens (Gray or Violet)
+        if info.is_other_player_fortified_site {
+            let color = owned_site_garrison_color(info.site_type);
+            let draw_count = owned_site_garrison_draw_count(state);
+            let mut drawn: Vec<HexEnemy> = Vec::new();
+            for _ in 0..draw_count {
+                if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
+                    drawn.push(HexEnemy {
                         token_id,
-                        color: EnemyColor::Gray,
+                        color,
                         is_revealed: true,
                     });
+                } else {
+                    break;
+                }
+            }
+            if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
+                for enemy in drawn {
+                    if !hex.enemies.is_full() {
+                        hex.enemies.push(enemy);
+                    }
                 }
             }
         }
@@ -1267,9 +1317,13 @@ pub fn execute_move(
             }
         }
 
-        // Apply -1 reputation penalty for assault
-        let player = &mut state.players[player_idx];
-        player.reputation = (player.reputation - 1).max(-7);
+        // Apply -1 reputation penalty for assault (unless scenario waives it for Keeps/Mage Towers)
+        let skip_rep_loss = state.scenario_config.no_rep_loss_for_keeps_and_towers
+            && matches!(info.site_type, SiteType::Keep | SiteType::MageTower);
+        if !skip_rep_loss {
+            let player = &mut state.players[player_idx];
+            player.reputation = (player.reputation - 1).max(-7);
+        }
 
         // Collect site defender entries (required for conquest, linked to target hex)
         let site_entries = collect_map_token_entries(state, &[target], true);
@@ -1297,7 +1351,7 @@ pub fn execute_move(
                     from,
                     target,
                     info.city_color,
-                    info.is_other_player_keep,
+                    info.is_other_player_fortified_site,
                 )
                 .map_err(MoveError::CombatFailed)?;
             } else {
@@ -1310,7 +1364,7 @@ pub fn execute_move(
                                 assault_origin: from,
                                 target,
                                 city_color: info.city_color,
-                                is_other_player_keep: info.is_other_player_keep,
+                                is_other_player_fortified_site: info.is_other_player_fortified_site,
                             },
                         },
                     ));
@@ -1714,24 +1768,42 @@ pub(crate) fn execute_explore_with_params(
         return Err(ExploreError::NotOnTileEdge);
     }
 
-    // Draw next tile from countryside deck (then core if empty)
-    let tile_id = if !state.map.tile_deck.countryside.is_empty() {
-        state.map.tile_deck.countryside.remove(0)
-    } else if !state.map.tile_deck.core.is_empty() {
-        state.map.tile_deck.core.remove(0)
-    } else {
-        return Err(ExploreError::NoTilesAvailable);
-    };
-
     let new_center = target_center;
 
-    // Verify no overlap with existing hexes
+    // Verify no overlap with existing hexes before removing a tile from the deck.
     for offset in &TILE_HEX_OFFSETS {
         let coord = HexCoord::new(new_center.q + offset.q, new_center.r + offset.r);
         if state.map.hexes.contains_key(&coord.key()) {
             return Err(ExploreError::AreaAlreadyOccupied);
         }
     }
+
+    // Draw next tile: Predefined maps pull strictly from the slot's designated tier pile.
+    let tile_id = if state.scenario_config.map_shape == MapShape::Predefined {
+        let slot = state
+            .map
+            .tile_slots
+            .get(&new_center.key())
+            .ok_or(ExploreError::NoTilesAvailable)?;
+        if slot.filled {
+            return Err(ExploreError::AreaAlreadyOccupied);
+        }
+        match slot.slot_tier {
+            Some(PredefinedTileTier::Countryside) if !state.map.tile_deck.countryside.is_empty() => {
+                state.map.tile_deck.countryside.remove(0)
+            }
+            Some(PredefinedTileTier::Core) if !state.map.tile_deck.core.is_empty() => {
+                state.map.tile_deck.core.remove(0)
+            }
+            _ => return Err(ExploreError::NoTilesAvailable),
+        }
+    } else if !state.map.tile_deck.countryside.is_empty() {
+        state.map.tile_deck.countryside.remove(0)
+    } else if !state.map.tile_deck.core.is_empty() {
+        state.map.tile_deck.core.remove(0)
+    } else {
+        return Err(ExploreError::NoTilesAvailable);
+    };
 
     // Get tile definition
     let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;

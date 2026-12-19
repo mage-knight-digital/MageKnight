@@ -493,6 +493,16 @@ pub fn create_tile_deck(
     config: &mk_types::state::ScenarioConfig,
     rng: &mut mk_types::rng::RngState,
 ) -> mk_types::state::TileDeck {
+    // Explicit predefined tile pools (e.g. Conquer and Hold): shuffle each tier directly.
+    if !config.predefined_countryside_tiles.is_empty() || !config.predefined_core_tiles.is_empty() {
+        let mut countryside = config.predefined_countryside_tiles.clone();
+        rng.shuffle(&mut countryside);
+        let mut core = config.predefined_core_tiles.clone();
+        core.extend_from_slice(&config.fixed_city_tiles);
+        rng.shuffle(&mut core);
+        return mk_types::state::TileDeck { countryside, core };
+    }
+
     let has_lost_legion = config
         .enabled_expansions
         .contains(&mk_types::scoring::ExpansionId::LostLegion);

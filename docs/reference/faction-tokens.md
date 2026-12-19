@@ -4,7 +4,13 @@ Source: Mage Knight: Shades of Tezla Expansion Rulebook & Reference Card 377/377
 
 ## Core Lifecycle Rules
 
-- **Activation gate**: Faction tokens are active only when `ExpansionId::ShadesOfTezla` is in `scenario_config.enabled_expansions` (`setup::are_faction_tokens_enabled`). Standard games leave `GameState::faction_tokens` (`FactionTokenPiles`) empty and draw zero tokens.
+- **Activation gate**: Faction tokens are active only when `ExpansionId::ShadesOfTezla` is in `scenario_config.enabled_expansions` and `scenario_config.just_fame_variant` is `false` (`setup::are_faction_tokens_enabled`). Standard games leave `GameState::faction_tokens` (`FactionTokenPiles`) empty and draw zero tokens.
+- **Just Fame Variant (`ScenarioConfig::just_fame_variant`, `#528`)**:
+  - Optional Shades of Tezla variant that plays without faction tokens (`setup::is_just_fame_active` returns `enabled_expansions.contains(&ExpansionId::ShadesOfTezla) && config.just_fame_variant`).
+  - No faction token draw/discard piles are created at setup (zero RNG perturbation vs. non-Shades of Tezla setup).
+  - Defeating a non-summoned enemy with `EnemyDefinition.faction.is_some()` immediately grants `+1` extra Fame (`combat::enemy_defeat_fame`) instead of drawing a faction token. Summoned faction enemies grant `0` Fame and `0` bonus.
+  - Emitted `GameEvent::EnemyDefeated.fame_gained` and `combat_search` oracle upper bounds include the `+1` Fame; no `GameEvent::FactionTokenDrawn` is emitted, no hidden-draw undo checkpoint is triggered, no faction token actions are enumerated, and end-game unused-token scoring adds `0` Fame.
+  - If `ExpansionId::ShadesOfTezla` is not enabled, `just_fame_variant: true` has no effect (`+0` extra Fame).
 - **Setup**: Two separate face-down draw piles (`elementalist_draw`, `dark_crusaders_draw`) are shuffled at setup (12 tokens per faction, 2 copies of each of the 6 tokens = 24 total).
 - **Acquisition**: Defeating a non-summoned enemy with `EnemyDefinition.faction == Some(faction)` draws the top token from that faction's draw pile (reshuffling its discard pile if empty; returning `None` if both piles are empty) and places it face up in the defeating player's play area (`OwnedFactionToken { token_id, acquired_this_turn: true }`). Drawing a hidden token emits `GameEvent::FactionTokenDrawn` and creates an undo checkpoint.
 - **Turn Drawn & Same-Name Restrictions**:

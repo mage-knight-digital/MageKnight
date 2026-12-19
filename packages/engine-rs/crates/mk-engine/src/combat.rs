@@ -584,6 +584,33 @@ pub(crate) fn collect_city_shield_owners(combat: &CombatState) -> Vec<PlayerId> 
         .collect()
 }
 
+/// Fame awarded for defeating a single non-summoned enemy under `config`.
+///
+/// Includes the +1 bonus from the Shades of Tezla "Just Fame" variant when active
+/// and the enemy belongs to a faction.
+pub(crate) fn enemy_defeat_fame(
+    def: &mk_data::enemies::EnemyDefinition,
+    config: &ScenarioConfig,
+) -> u32 {
+    def.fame + u32::from(crate::setup::is_just_fame_active(config) && def.faction.is_some())
+}
+
+/// Fame awarded for defeating a specific combat enemy instance under `config`.
+///
+/// Returns `0` for summoned enemies and delegates non-summoned enemies to
+/// [`enemy_defeat_fame`].
+pub(crate) fn combat_enemy_defeat_fame(
+    enemy: &CombatEnemy,
+    def: &mk_data::enemies::EnemyDefinition,
+    config: &ScenarioConfig,
+) -> u32 {
+    if enemy.is_summoned() {
+        0
+    } else {
+        enemy_defeat_fame(def, config)
+    }
+}
+
 /// Settle one or more enemies defeated in combat across all defeat paths
 /// (`ResolveAttack`, `BurningShieldMode::Destroy`, `DefeatIfBlocked`, and
 /// `SelectCombatEnemy` `template.defeat`).
@@ -608,6 +635,7 @@ pub(crate) fn settle_defeated_enemies(
         .id
         .clone();
     let record_keepable = player_can_keep_enemies(state, player_idx);
+    let scenario_config = &state.scenario_config;
     let combat = state
         .combat
         .as_deref_mut()
@@ -644,7 +672,7 @@ pub(crate) fn settle_defeated_enemies(
                 defeated_token_ids.push(token_id.clone());
             }
             if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                base_fame += def.fame;
+                base_fame += enemy_defeat_fame(def, scenario_config);
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
                 if let Some(faction) = def.faction {

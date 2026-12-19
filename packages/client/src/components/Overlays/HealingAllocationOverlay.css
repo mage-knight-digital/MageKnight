@@ -10,6 +10,15 @@
 
 .healing__title { font-family: var(--font-title); font-size: 1.6rem; font-weight: 400; line-height: 1.15; }
 .healing__budget { margin-top: 0.3rem; font-size: 1.05rem; line-height: 1.35; color: var(--text-secondary); }
+.healing__error {
+  margin-top: 0.7rem;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.95rem;
+  line-height: 1.35;
+  color: var(--alert-text);
+  background: var(--alert-bg);
+  border-radius: var(--radius-sm);
+}
 
 .healing__rows {
   display: grid;

@@ -108,7 +108,7 @@ fn completed_combat(
     }
 }
 
-fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
+fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) -> CombatEndSummary {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
     let all_required_defeated = combat
         .enemies
@@ -179,7 +179,7 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
         .iter()
         .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned() && !e.is_volkare())
         .filter_map(crate::combat_resolution::enemy_definition)
-        .map(|def| def.fame)
+        .map(|def| crate::combat::enemy_defeat_fame(def, scenario_config))
         .sum();
 
     let participant_player_ids = combat
@@ -310,7 +310,7 @@ fn reconcile_combat_tokens(
 
     // 2. If discard_enemies_on_failure is set, remove and discard any undefeated
     //    map-linked enemies from the primary combat hex (e.g., Dungeon/Tomb/BurnMonastery/
-    //    OtherPlayerKeep temporary garrison), without touching other hexes or triggering
+    //    OtherPlayerFortifiedSite temporary garrison), without touching other hexes or triggering
     //    Spawning Grounds replacement or rampaging reputation bonuses.
     for (hex_coord, discard_tokens) in &summary.failure_discard_tokens_by_hex {
         if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
@@ -433,13 +433,28 @@ fn resolve_site_conquest(
                 }
             }
         }
-        CombatContext::OtherPlayerKeep => {
-            let keep_conquered = if summary.has_any_required {
+        CombatContext::OtherPlayerFortifiedSite => {
+            let site_conquered = if summary.has_any_required {
                 summary.site_conquered
             } else {
                 summary.all_non_summoned_defeated
             };
-            if keep_conquered {
+            // Half fame (rounded up) for the Keep/Mage Tower garrison only: fame was added
+            // incrementally during attacks, so subtract the excess for defeated garrison
+            // enemies while leaving any provoked rampaging enemy fame intact.
+            // Applies on BOTH full victory AND partial-defeat retreat (Conquer & Hold).
+            let garrison_fame = if summary.has_any_required {
+                summary.defeated_garrison_fame.min(summary.fame_gained)
+            } else {
+                summary.fame_gained
+            };
+            let half_fame = garrison_fame.div_ceil(2);
+            let reduction = garrison_fame - half_fame;
+            if reduction > 0 {
+                state.players[player_idx].fame =
+                    state.players[player_idx].fame.saturating_sub(reduction);
+            }
+            if site_conquered {
                 if let Some(hex_coord) = summary.combat_hex_coord {
                     if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
                         if let Some(ref mut site) = hex.site {
@@ -448,20 +463,6 @@ fn resolve_site_conquest(
                         hex.shield_tokens.clear();
                         hex.shield_tokens.push(player_id);
                     }
-                }
-                // Half fame (rounded up) for the Keep garrison only: fame was added
-                // incrementally during attacks, so subtract the excess for defeated garrison
-                // enemies while leaving any provoked rampaging enemy fame intact.
-                let garrison_fame = if summary.has_any_required {
-                    summary.defeated_garrison_fame.min(summary.fame_gained)
-                } else {
-                    summary.fame_gained
-                };
-                let half_fame = garrison_fame.div_ceil(2);
-                let reduction = garrison_fame - half_fame;
-                if reduction > 0 {
-                    state.players[player_idx].fame =
-                        state.players[player_idx].fame.saturating_sub(reduction);
                 }
             } else if summary.is_at_fortified_site {
                 outcomes.withdraw_to = summary.assault_origin;
@@ -597,7 +598,10 @@ pub(super) fn end_combat(
     player_idx: usize,
 ) -> Option<crate::end_turn::EndTurnResult> {
     let fame_before_end_combat = state.players[player_idx].fame;
-    let summary = state.combat.as_deref().map(summarize_combat_end);
+    let summary = state
+        .combat
+        .as_deref()
+        .map(|combat| summarize_combat_end(combat, &state.scenario_config));
 
     let (outcomes, combat_context, participant_player_ids, eliminated_volkare_tokens) =
         if let Some(ref summary) = summary {
@@ -624,8 +628,12 @@ pub(super) fn end_combat(
         sites::queue_site_reward(state, player_idx, reward);
     }
     if let Some(site_type) = outcomes.conquered_site_type {
-        if let Some(reward) = conquest_reward(site_type) {
-            sites::queue_site_reward(state, player_idx, reward);
+        let suppress_mage_tower_spell = site_type == SiteType::MageTower
+            && state.scenario_config.mage_tower_no_conquest_spell;
+        if !suppress_mage_tower_spell {
+            if let Some(reward) = conquest_reward(site_type) {
+                sites::queue_site_reward(state, player_idx, reward);
+            }
         }
     }
 
