@@ -1277,7 +1277,7 @@ fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
     assert_eq!(atk.siege, 6);
     assert_eq!(atk.siege_elements.cold_fire, 6);
 
-    // Choice 1 = Siege (3), transformed to ColdFire + mirrored as Siege ColdFire (6 total siege).
+    // Choice 1 = Siege (3), transformed to ColdFire; AddSiegeToAttacks does not double-count Siege.
     let mut branch_siege = state;
     apply_action(
         &mut branch_siege,
@@ -1286,8 +1286,8 @@ fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
     );
     let atk = &branch_siege.players[0].combat_accumulator.attack;
     assert_eq!(atk.ranged, 0);
-    assert_eq!(atk.siege, 6);
-    assert_eq!(atk.siege_elements.cold_fire, 6);
+    assert_eq!(atk.siege, 3);
+    assert_eq!(atk.siege_elements.cold_fire, 3);
 }
 
 // =========================================================================
