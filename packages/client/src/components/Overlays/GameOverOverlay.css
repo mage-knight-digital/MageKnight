@@ -184,6 +184,11 @@
   color: var(--alert-text);
 }
 
+.game-over-badge--conceded {
+  background: var(--alert-bg);
+  color: var(--alert-text);
+}
+
 .game-over-modules {
   display: flex;
   flex-direction: column;

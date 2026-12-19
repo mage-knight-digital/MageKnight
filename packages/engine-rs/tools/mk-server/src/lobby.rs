@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 use mk_engine::action_pipeline::{apply_checked_action, CheckedApplyError};
 use mk_engine::client_state::to_client_state;
+use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
@@ -19,7 +20,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::protocol::{
     default_multiplayer_scenario_id, LobbySlot, LobbyState, LobbyStatus, RoomBootstrapResponse,
-    ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_DEBUG_UNAVAILABLE,
+    ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_CONCEDE_NOT_ALLOWED,
+    ERR_DEBUG_UNAVAILABLE,
     ERR_GAME_ALREADY_STARTED,
     ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN,
     ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PAYLOAD, ERR_INVALID_PLAYER_COUNT,
@@ -170,6 +172,7 @@ pub enum LobbyError {
     PlayerNotInRoom,
     StaleEpoch { expected: u64, got: u64 },
     ActionNotLegal,
+    ConcedeNotAllowed(ConcedeError),
     ServerAtCapacity,
     Internal(String),
 }
@@ -206,6 +209,7 @@ impl LobbyError {
             Self::PlayerNotInRoom => ERR_NOT_IN_ROOM,
             Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
             Self::ActionNotLegal => ERR_ACTION_NOT_LEGAL,
+            Self::ConcedeNotAllowed(_) => ERR_CONCEDE_NOT_ALLOWED,
             Self::ServerAtCapacity => ERR_SERVER_AT_CAPACITY,
             Self::Internal(_) => ERR_INTERNAL,
         }
@@ -246,6 +250,7 @@ impl LobbyError {
                 format!("Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions.")
             }
             Self::ActionNotLegal => "Action is not currently legal for this player.".to_string(),
+            Self::ConcedeNotAllowed(err) => err.to_string(),
             Self::ServerAtCapacity => "Server room capacity reached. Try again later.".to_string(),
             Self::Internal(msg) => format!("Internal error: {msg}"),
         }
@@ -267,6 +272,7 @@ impl LobbyError {
             | Self::GameNotStarted(_)
             | Self::GameFull(_)
             | Self::SessionSuperseded
+            | Self::ConcedeNotAllowed(_)
             | Self::StaleEpoch { .. } => StatusCode::CONFLICT,
             Self::ServerAtCapacity | Self::SlowClient => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -1041,6 +1047,43 @@ impl RoomRegistry {
                 epoch,
             )?;
             result.events
+        };
+
+        broadcast_state_updates(entry, &events, &self.clock);
+        Ok(())
+    }
+
+    pub fn concede(
+        &mut self,
+        game_id: &str,
+        player_id: &str,
+        conn_id: u64,
+    ) -> Result<(), LobbyError> {
+        let now = self.clock.now();
+        let key = normalize_game_id(game_id);
+        self.remove_if_expired(&key, now);
+
+        let entry = self
+            .rooms
+            .get_mut(&key)
+            .ok_or_else(|| LobbyError::GameNotFound(key.clone()))?;
+
+        verify_active_connection(entry, player_id, conn_id)?;
+
+        let player_idx = entry
+            .room
+            .slot_index_for_player(player_id)
+            .ok_or(LobbyError::PlayerNotInRoom)?;
+
+        let events = {
+            let game = entry
+                .room
+                .started_game
+                .as_mut()
+                .ok_or(LobbyError::GameNotStarted(key))?;
+
+            concede_game(&mut game.state, &mut game.undo_stack, player_idx)
+                .map_err(LobbyError::ConcedeNotAllowed)?
         };
 
         broadcast_state_updates(entry, &events, &self.clock);

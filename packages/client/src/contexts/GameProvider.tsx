@@ -691,6 +691,29 @@ export function GameProvider(props: GameProviderProps) {
     setActionLog([]);
   }, []);
 
+  const concedeGame = useCallback((): boolean => {
+    if (
+      !isSessionReadyRef.current ||
+      !rustConnectionRef.current ||
+      !stateRef.current?.concedeAllowed ||
+      stateRef.current.gameEnded
+    ) {
+      return false;
+    }
+    // In hotseat mode, server-side view_player_idx() tracks the current interactive seat.
+    // Block concede while an action or hotseat handoff is pending so the loss cannot be
+    // attributed to the next player after turn/viewer transitions on the server.
+    if (
+      isHotseat &&
+      (inFlightEpochRef.current !== null ||
+        pendingHotseatUpdateRef.current !== null ||
+        devFixtureInFlightRef.current)
+    ) {
+      return false;
+    }
+    return rustConnectionRef.current.sendConcede();
+  }, [isHotseat]);
+
   const isSessionReady = computeSessionReady(
     rustConnectionStatus,
     awaitingAuthoritativeSnapshot,
@@ -715,6 +738,7 @@ export function GameProvider(props: GameProviderProps) {
       state,
       events,
       sendAction,
+      concedeGame,
       myPlayerId,
       actionLog,
       clearActionLog,
@@ -734,6 +758,7 @@ export function GameProvider(props: GameProviderProps) {
       state,
       events,
       sendAction,
+      concedeGame,
       myPlayerId,
       actionLog,
       clearActionLog,

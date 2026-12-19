@@ -187,6 +187,7 @@ function GameOverScoreboard({
   };
 
   const isSoloFailure = players.length === 1 && finalScore?.objectiveCompleted === false;
+  const concededByPlayerId = finalScore?.concededByPlayerId;
 
   const rankedEntries = useMemo<readonly RankedEntry[]>(() => {
     if (!finalScore) return [];
@@ -213,9 +214,11 @@ function GameOverScoreboard({
       }
       const isWinner = isSoloFailure
         ? false
-        : finalScore.isTied
-          ? score.totalScore === topScore
-          : winningPlayerId === score.playerId;
+        : concededByPlayerId != null
+          ? winningPlayerId === score.playerId
+          : finalScore.isTied
+            ? score.totalScore === topScore
+            : winningPlayerId === score.playerId;
       return {
         rank: currentRank,
         playerId: score.playerId,
@@ -225,7 +228,7 @@ function GameOverScoreboard({
         score,
       };
     });
-  }, [finalScore, isSoloFailure, players, myPlayerId, winningPlayerId]);
+  }, [finalScore, isSoloFailure, concededByPlayerId, players, myPlayerId, winningPlayerId]);
 
   const objectiveBanner = finalScore ? formatObjectiveBanner(finalScore) : null;
 
@@ -236,6 +239,11 @@ function GameOverScoreboard({
   if (isSoloFailure) {
     const soloName = resolvePlayerName(players[0]!.id, players);
     headline = `Defeat — ${soloName}`;
+  } else if (concededByPlayerId != null && winningPlayerId) {
+    const winnerName = resolvePlayerName(winningPlayerId, players);
+    const concederName = resolvePlayerName(concededByPlayerId, players);
+    headline = `${winnerName} Wins!`;
+    subheadline = `${concederName} conceded`;
   } else if (finalScore?.isTied) {
     if (isVictoryPointsMode) {
       headline = "No Winner (Tie)";
@@ -383,7 +391,12 @@ function GameOverScoreboard({
                           {entry.isMe && <span className="game-over-badge game-over-badge--you">You</span>}
                           {entry.isWinner && (
                             <span className="game-over-badge game-over-badge--winner">
-                              {finalScore?.isTied ? "Tied" : "Winner"}
+                              {finalScore?.isTied && concededByPlayerId == null ? "Tied" : "Winner"}
+                            </span>
+                          )}
+                          {concededByPlayerId === entry.playerId && (
+                            <span className="game-over-badge game-over-badge--conceded">
+                              Conceded
                             </span>
                           )}
                         </td>

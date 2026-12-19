@@ -34,6 +34,8 @@ export interface GameContextValue {
   state: ClientGameState | null;
   events: readonly RustEvent[];
   sendAction: (action: LegalAction, actionEpoch?: number) => boolean | void;
+  /** Out-of-band early concession for two-sided competitive matches (optional for replay/mocks). */
+  readonly concedeGame?: () => boolean | void;
   myPlayerId: string;
   /** Debug action/event log */
   actionLog: ActionLogEntry[];

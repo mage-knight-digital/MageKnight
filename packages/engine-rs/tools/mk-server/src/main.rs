@@ -1153,6 +1153,35 @@ async fn handle_ws_text_frame(
             }
         }
 
+        ClientMessage::Concede => {
+            if let Some(binding) = slot.room_binding.as_ref() {
+                let res = {
+                    let mut reg = registry.lock().await;
+                    reg.concede(&binding.game_id, &binding.player_id, binding.conn_id)
+                };
+                let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
+                close_after_error = close_reason;
+                msgs
+            } else {
+                let msg = match slot.local_binding.as_ref() {
+                    None => ServerMessage::error("No active game. Send new_game first."),
+                    Some(binding) => {
+                        let res = local_sessions.lock().await.concede(binding, Instant::now());
+                        match res {
+                            Ok(update) => update,
+                            Err(err) => {
+                                if matches!(err, LocalSessionError::SessionSuperseded) {
+                                    close_after_error = Some(ConnectionCloseReason::Superseded);
+                                }
+                                err.to_server_error()
+                            }
+                        }
+                    }
+                };
+                vec![msg]
+            }
+        }
+
         ClientMessage::Ping => vec![ServerMessage::Pong],
     };
 
@@ -7299,6 +7328,224 @@ mod tests {
             hotseat.state.scenario_config.scoring_config.as_ref().unwrap().achievements.mode,
             AchievementMode::CoopLowestOnly
         );
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn ws_concede_online_room_and_hotseat_end_to_end() {
+        let registry: SharedRegistry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions: SharedLocalSessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let ws_url = format!("ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}");
+
+        // 1. Online 2p Conquer & Hold room
+        let (mut ws0, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        let (mut ws1, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "hello");
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws0,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+                "seed": 42,
+                "heroId": "arythea"
+            }),
+        )
+        .await;
+        let joined0 = ws_recv_json(&mut ws0).await;
+        assert_eq!(joined0["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "lobby_update");
+        let game_id = joined0["gameId"].as_str().unwrap().to_string();
+
+        // Concede before game starts -> ERR_GAME_NOT_STARTED
+        ws_send_json(&mut ws0, serde_json::json!({ "type": "concede" })).await;
+        let not_started_err = ws_recv_json(&mut ws0).await;
+        assert_eq!(not_started_err["type"], "error");
+        assert_eq!(not_started_err["errorCode"], protocol::ERR_GAME_NOT_STARTED);
+
+        ws_send_json(&mut ws1, serde_json::json!({ "type": "join_game", "gameId": game_id })).await;
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "lobby_update");
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "lobby_update");
+
+        ws_send_json(&mut ws1, serde_json::json!({ "type": "select_hero", "heroId": "tovak" }))
+            .await;
+        // Both receive lobby_update, game_started, state_update
+        let mut p0_update = None;
+        let mut p1_update = None;
+        for _ in 0..3 {
+            let m0 = ws_recv_json(&mut ws0).await;
+            if m0["type"] == "state_update" {
+                p0_update = Some(m0);
+            }
+            let m1 = ws_recv_json(&mut ws1).await;
+            if m1["type"] == "state_update" {
+                p1_update = Some(m1);
+            }
+        }
+        let p0_initial = p0_update.expect("p0 initial state_update");
+        let p1_initial = p1_update.expect("p1 initial state_update");
+        assert_eq!(p0_initial["state"]["concedeAllowed"], true);
+        assert_eq!(p1_initial["state"]["concedeAllowed"], true);
+        let stale_epoch = p0_initial["epoch"].as_u64().unwrap();
+        let stale_action = p0_initial["legal_actions"]
+            .as_array()
+            .and_then(|arr| arr.first().cloned())
+            .unwrap_or_else(|| serde_json::json!("EndTurn"));
+
+        // Inject active combat -> concede must fail with ERR_CONCEDE_NOT_ALLOWED without epoch bump
+        registry.lock().await.mutate_room_game_and_broadcast(&game_id, |state, _| {
+            let token = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+            mk_engine::combat::execute_enter_combat(
+                state,
+                0,
+                &[token],
+                false,
+                None,
+                Default::default(),
+            )
+            .expect("enter combat");
+        });
+        let p0_combat = ws_recv_json(&mut ws0).await;
+        let p1_combat = ws_recv_json(&mut ws1).await;
+        assert!(p0_combat["state"].get("concedeAllowed").is_none());
+        assert!(p1_combat["state"].get("concedeAllowed").is_none());
+        let combat_epoch = p0_combat["epoch"].as_u64().unwrap();
+
+        ws_send_json(&mut ws1, serde_json::json!({ "type": "concede" })).await;
+        let combat_err = ws_recv_json(&mut ws1).await;
+        assert_eq!(combat_err["type"], "error");
+        assert_eq!(combat_err["errorCode"], protocol::ERR_CONCEDE_NOT_ALLOWED);
+
+        // Clear combat -> non-active player_1 concedes immediately
+        registry.lock().await.mutate_room_game_and_broadcast(&game_id, |state, _| {
+            assert_eq!(state.action_epoch, combat_epoch);
+            state.combat = None;
+        });
+        let _ = ws_recv_json(&mut ws0).await;
+        let _ = ws_recv_json(&mut ws1).await;
+
+        ws_send_json(&mut ws1, serde_json::json!({ "type": "concede" })).await;
+        let p0_end = ws_recv_json(&mut ws0).await;
+        let p1_end = ws_recv_json(&mut ws1).await;
+        for msg in [&p0_end, &p1_end] {
+            assert_eq!(msg["type"], "state_update");
+            assert_eq!(msg["state"]["gameEnded"], true);
+            assert_eq!(msg["state"]["winningPlayerId"], DEFAULT_PLAYER_ID);
+            assert_eq!(msg["state"]["finalScoreResult"]["isTied"], false);
+            assert_eq!(
+                msg["state"]["finalScoreResult"]["concededByPlayerId"],
+                TEST_PLAYER_1
+            );
+            assert!(msg["state"].get("concedeAllowed").is_none());
+            assert_eq!(msg["legal_actions"].as_array().unwrap().len(), 0);
+            assert!(msg["epoch"].as_u64().unwrap() > combat_epoch);
+            assert!(msg["events"].as_array().unwrap().iter().any(|ev| {
+                ev["type"] == "gameEnded"
+                    && ev["reason"] == mk_types::events::GAME_ENDED_REASON_CONCEDED
+            }));
+        }
+
+        // Subsequent in-flight action from player_0 is rejected
+        ws_send_json(
+            &mut ws0,
+            serde_json::json!({ "type": "action", "action": stale_action, "epoch": stale_epoch }),
+        )
+        .await;
+        let post_end_action_err = ws_recv_json(&mut ws0).await;
+        assert_eq!(post_end_action_err["type"], "error");
+        let code = post_end_action_err["errorCode"].as_str().unwrap();
+        assert!(
+            code == ERR_STALE_EPOCH || code == ERR_ACTION_NOT_LEGAL,
+            "expected stale_epoch or action_not_legal, got {code}: {}",
+            post_end_action_err["message"]
+        );
+
+        // Second concede is rejected with ERR_CONCEDE_NOT_ALLOWED
+        ws_send_json(&mut ws0, serde_json::json!({ "type": "concede" })).await;
+        let second_concede_err = ws_recv_json(&mut ws0).await;
+        assert_eq!(second_concede_err["type"], "error");
+        assert_eq!(
+            second_concede_err["errorCode"],
+            protocol::ERR_CONCEDE_NOT_ALLOWED
+        );
+
+        // 2. Hotseat 2p Conquer & Hold + reconnect replay
+        let (mut hws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        assert_eq!(ws_recv_json(&mut hws).await["type"], "hello");
+        ws_send_json(
+            &mut hws,
+            serde_json::json!({
+                "type": "new_game",
+                "launchMode": "hotseat",
+                "scenarioId": mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+                "seed": 99,
+                "players": [
+                    { "playerId": DEFAULT_PLAYER_ID, "hero": "arythea" },
+                    { "playerId": TEST_PLAYER_1, "hero": "tovak" }
+                ]
+            }),
+        )
+        .await;
+        let created = ws_recv_json(&mut hws).await;
+        assert_eq!(created["type"], "local_session_created");
+        let session_id = created["sessionId"].as_str().unwrap().to_string();
+        let session_token = created["sessionToken"].as_str().unwrap().to_string();
+        let initial_hotseat = ws_recv_json(&mut hws).await;
+        let pre_concede_epoch = initial_hotseat["epoch"].as_u64().unwrap();
+        let active_id = initial_hotseat["state"]["viewerPlayerId"]
+            .as_str()
+            .expect("viewerPlayerId present")
+            .to_string();
+        let other_id = if active_id == DEFAULT_PLAYER_ID {
+            TEST_PLAYER_1
+        } else {
+            DEFAULT_PLAYER_ID
+        };
+        assert_eq!(initial_hotseat["state"]["concedeAllowed"], true);
+
+        ws_send_json(&mut hws, serde_json::json!({ "type": "concede" })).await;
+        let hotseat_end = ws_recv_json(&mut hws).await;
+        assert_eq!(hotseat_end["type"], "state_update");
+        assert_eq!(hotseat_end["state"]["gameEnded"], true);
+        assert_eq!(hotseat_end["state"]["winningPlayerId"], other_id);
+        assert_eq!(
+            hotseat_end["state"]["finalScoreResult"]["concededByPlayerId"],
+            active_id
+        );
+
+        // Reconnect replays GameEnded event newer than pre_concede_epoch
+        let (mut hws2, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        assert_eq!(ws_recv_json(&mut hws2).await["type"], "hello");
+        ws_send_json(
+            &mut hws2,
+            serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": pre_concede_epoch
+            }),
+        )
+        .await;
+        let resumed = ws_recv_json(&mut hws2).await;
+        assert_eq!(resumed["type"], "state_update");
+        assert_eq!(resumed["state"]["gameEnded"], true);
+        assert!(resumed["events"].as_array().unwrap().iter().any(|ev| {
+            ev["type"] == "gameEnded"
+                && ev["reason"] == mk_types::events::GAME_ENDED_REASON_CONCEDED
+        }));
 
         server_task.abort();
     }
