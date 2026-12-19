@@ -7,8 +7,9 @@
 use mk_data::cards::{get_spell_color, CARD_WOUND};
 use mk_data::levels::get_level_stats;
 use mk_data::sites::{
-    healing_cost, is_inhabited, CITY_AA_PURCHASE_COST, CITY_ARTIFACT_PURCHASE_COST,
-    CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST, SPELL_PURCHASE_COST,
+    acts_as_magical_glade, healing_cost, is_inhabited, CITY_AA_PURCHASE_COST,
+    CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST,
+    SPELL_PURCHASE_COST,
 };
 use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
@@ -639,7 +640,7 @@ pub(crate) fn site_type_to_recruit_site(site_type: SiteType) -> Option<RecruitSi
         SiteType::Monastery => Some(RecruitSite::Monastery),
         SiteType::City => Some(RecruitSite::City),
         SiteType::RefugeeCamp => Some(RecruitSite::Camp),
-        SiteType::MagicalGlade => Some(RecruitSite::MagicalGlade),
+        SiteType::MagicalGlade | SiteType::HiddenValley => Some(RecruitSite::MagicalGlade),
         _ => None,
     }
 }
@@ -654,7 +655,10 @@ pub(crate) fn site_accessible_for_recruitment(
         return false;
     }
     match site.site_type {
-        SiteType::Village | SiteType::RefugeeCamp | SiteType::MagicalGlade => true,
+        SiteType::Village
+        | SiteType::RefugeeCamp
+        | SiteType::MagicalGlade
+        | SiteType::HiddenValley => true,
         SiteType::Keep => {
             site.is_conquered
                 && (site.owner.as_ref().is_some_and(|o| o == player_id)
@@ -764,7 +768,7 @@ pub(crate) fn compute_unit_recruit_cost(
         .units_recruited_this_interaction
         .iter()
         .any(|id| is_hero_unit(id.as_str()));
-    let is_glade = site.site_type == SiteType::MagicalGlade;
+    let is_glade = acts_as_magical_glade(site.site_type);
     let rep_bonus_applied = player
         .flags
         .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);

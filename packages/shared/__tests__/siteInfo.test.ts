@@ -27,4 +27,23 @@ describe("overlay tile site metadata", () => {
       expect(panel?.special?.some((line) => line.includes(costText))).toBe(true);
     }
   });
+
+  it("exposes Magical Glade mechanics and fixed move cost for Hidden Valley", () => {
+    const tooltip = getSiteTooltipInfo({ siteType: SITE_HIDDEN_VALLEY, isConquered: false });
+    expect(tooltip?.name).toBe("Hidden Valley");
+    expect(tooltip?.interaction).toBe("Start: Gold/black mana. End: Discard wound");
+    expect(tooltip?.special).toEqual(["Move cost: 2"]);
+
+    const panel = getSitePanelInfo({ siteType: SITE_HIDDEN_VALLEY, isConquered: false });
+    expect(panel?.services).toEqual([
+      "Start of turn: Gain gold mana (day) or black mana (night)",
+      "End of turn: Discard 1 Wound from hand or discard pile",
+    ]);
+    expect(panel?.special).toEqual(["Move cost: 2 (fixed, ignores underlying terrain)"]);
+    expect(panel?.sections?.map((section) => section.title)).toEqual([
+      "Imbued With Magic",
+      "Healing Essence",
+      "Movement",
+    ]);
+  });
 });

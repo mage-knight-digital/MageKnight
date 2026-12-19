@@ -510,7 +510,8 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
         }
 
         EffectCondition::AtMagicalGlade => {
-            crate::movement::player_site_type(state, player_idx) == Some(SiteType::MagicalGlade)
+            crate::movement::player_site_type(state, player_idx)
+                .is_some_and(mk_data::sites::acts_as_magical_glade)
         }
     }
 }

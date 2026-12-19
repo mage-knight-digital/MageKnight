@@ -12,6 +12,7 @@
 use arrayvec::ArrayVec;
 use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_SPACE_BENDING, CARD_WOUND};
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
+use mk_data::sites::acts_as_magical_glade;
 use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_data::tactics::{
     get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
@@ -1863,7 +1864,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
 // Site passive effects
 // =============================================================================
 
-use crate::movement::player_hex;
+use crate::movement::{player_hex, player_site_type};
 
 /// Magical Glade: remove a wound at end of turn.
 ///
@@ -1871,9 +1872,10 @@ use crate::movement::player_hex;
 /// pending for the player to choose. If only one has wounds, auto-removes.
 /// Returns true if a pending choice was created (caller should block).
 fn apply_magical_glade_wound(state: &mut GameState, player_idx: usize) -> bool {
-    let on_glade = player_hex(state, player_idx)
-        .and_then(|h| h.site.as_ref())
-        .is_some_and(|s| s.site_type == SiteType::MagicalGlade && !s.is_burned);
+    let on_glade = player_site_type(state, player_idx).is_some_and(acts_as_magical_glade)
+        && !player_hex(state, player_idx)
+            .and_then(|h| h.site.as_ref())
+            .is_some_and(|s| s.is_burned);
 
     if !on_glade {
         return false;
@@ -2008,9 +2010,10 @@ fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
 
 /// Magical Glade: gain gold (day) or black (night) mana token at turn start.
 fn apply_magical_glade_mana(state: &mut GameState, player_idx: usize) {
-    let on_glade = player_hex(state, player_idx)
-        .and_then(|h| h.site.as_ref())
-        .is_some_and(|s| s.site_type == SiteType::MagicalGlade && !s.is_burned);
+    let on_glade = player_site_type(state, player_idx).is_some_and(acts_as_magical_glade)
+        && !player_hex(state, player_idx)
+            .and_then(|h| h.site.as_ref())
+            .is_some_and(|s| s.is_burned);
 
     if !on_glade {
         return;
@@ -3012,6 +3015,159 @@ mod tests {
         assert!(
             state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Black),
             "Glade should grant black mana during night"
+        );
+    }
+
+    fn place_hidden_valley_overlay_over_ruins(state: &mut GameState, terrain: Terrain) -> HexCoord {
+        let coord = place_on_site(state, SiteType::AncientRuins);
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.terrain = terrain;
+        hex.ruins_token = Some(mk_types::state::RuinsToken {
+            token_id: RuinsTokenId::from("ruins_test"),
+            is_revealed: false,
+        });
+        crate::movement::place_overlay_tile(state, OverlayTileType::HiddenValley, coord).unwrap();
+        coord
+    }
+
+    #[test]
+    fn hidden_valley_overlay_over_mountain_and_ruins_has_fixed_cost_and_clears_ruins() {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Mountain);
+        assert!(state.map.hexes.get(&coord.key()).unwrap().ruins_token.is_none());
+        assert_eq!(
+            crate::movement::get_effective_site_type(&state, coord),
+            Some(SiteType::HiddenValley)
+        );
+        assert_eq!(
+            crate::movement::get_effective_hex_move_cost(&state, 0, coord),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn hidden_valley_discards_wound_from_hand_only() {
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Forest);
+
+        play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            !state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "Hidden Valley should auto-remove wound from hand"
+        );
+        assert!(!state.players[0].pending.has_active());
+    }
+
+    #[test]
+    fn hidden_valley_discards_wound_from_discard_only() {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Forest);
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            !state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND),
+            "Hidden Valley should auto-remove wound from discard"
+        );
+        assert!(!state.players[0].pending.has_active());
+    }
+
+    #[test]
+    fn hidden_valley_creates_glade_wound_choice_when_both_piles_have_wounds() {
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Mountain);
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
+
+        play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            matches!(
+                state.players[0].pending.active,
+                Some(ActivePending::GladeWoundChoice)
+            ),
+            "Hidden Valley should set GladeWoundChoice when both hand and discard have wounds"
+        );
+    }
+
+    #[test]
+    fn hidden_valley_forfeit_turn_skips_wound_removal() {
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Mountain);
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
+
+        forfeit_turn(&mut state, 0).unwrap();
+
+        assert!(
+            state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "forfeit_turn on Hidden Valley must not remove hand wound"
+        );
+        assert!(
+            state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND),
+            "forfeit_turn on Hidden Valley must not remove discard wound"
+        );
+        assert!(
+            !state.players[0].pending.has_active(),
+            "forfeit_turn on Hidden Valley must not create GladeWoundChoice"
+        );
+    }
+
+    #[test]
+    fn hidden_valley_mana_at_turn_start_day_and_night() {
+        let mut day_state = setup_playing_game(vec![CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut day_state, Terrain::Mountain);
+        day_state.time_of_day = TimeOfDay::Day;
+
+        play_card(&mut day_state, 0, 0, false, None).unwrap();
+        end_turn(&mut day_state, 0).unwrap();
+
+        assert!(
+            day_state.players[0].pure_mana.iter().any(|t| {
+                t.color == ManaColor::Gold
+                    && t.source == ManaTokenSource::Effect
+                    && !t.cannot_power_spells
+            }),
+            "Hidden Valley should grant gold effect mana during day"
+        );
+
+        let mut night_state = setup_playing_game(vec![CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut night_state, Terrain::Mountain);
+        night_state.time_of_day = TimeOfDay::Night;
+
+        play_card(&mut night_state, 0, 0, false, None).unwrap();
+        end_turn(&mut night_state, 0).unwrap();
+
+        assert!(
+            night_state.players[0].pure_mana.iter().any(|t| {
+                t.color == ManaColor::Black
+                    && t.source == ManaTokenSource::Effect
+                    && !t.cannot_power_spells
+            }),
+            "Hidden Valley should grant black effect mana during night"
+        );
+    }
+
+    #[test]
+    fn hidden_valley_burned_suppresses_glade_benefits() {
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+        let coord = place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Plains);
+        state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_burned = true;
+        state.time_of_day = TimeOfDay::Day;
+
+        play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "Burned Hidden Valley must not remove wounds"
+        );
+        assert!(
+            !state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Gold),
+            "Burned Hidden Valley must not grant mana"
         );
     }
 
