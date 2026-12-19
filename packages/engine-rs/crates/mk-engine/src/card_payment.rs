@@ -4,18 +4,16 @@ use mk_data::cards::{CardDefinition, PoweredBy};
 use mk_types::effect::CardEffect;
 use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::{
-    BasicManaColor, DeedCardType, ManaColor, ManaSourceType, TimeOfDay, ALL_BASIC_MANA_COLORS,
+    BasicManaColor, DeedCardType, ManaColor, ManaSourceType, ALL_BASIC_MANA_COLORS,
 };
-use mk_types::modifier::{ModifierEffect, RuleOverride};
+use mk_types::modifier::ModifierEffect;
 use mk_types::pending::{CardManaPayment, CardManaSource, EffectMode};
 use mk_types::state::{GameState, PlayerState};
 
 use crate::mana;
 
-use crate::card_play::{
-    consume_specific_mana_source_with, is_die_available_with_overrides, to_basic_mana_color,
-};
-use crate::modifiers::{is_rule_active, modifier_applies_to_player};
+use crate::card_play::{consume_specific_mana_source_with, to_basic_mana_color};
+use crate::modifiers::modifier_applies_to_player;
 
 #[derive(Clone, Copy)]
 pub(crate) enum CardManaCost {
@@ -227,13 +225,8 @@ fn sources(
     budget: mana::SourceDiceBudget,
 ) -> impl Iterator<Item = CardManaSource> + '_ {
     let player = &state.players[player_idx];
-    let night = state.time_of_day == TimeOfDay::Night
-        || state
-            .combat
-            .as_ref()
-            .is_some_and(|combat| combat.night_mana_rules);
     let gold_available = mana::is_gold_mana_allowed(state, player_idx);
-    let black_available = night || is_rule_active(state, player_idx, RuleOverride::AllowBlackAtDay);
+    let black_available = mana::is_black_mana_allowed(state, player_idx);
     let can_use_color = color != ManaColor::Black || black_available;
     let is_matching = move |source_color| {
         can_use_color
@@ -273,9 +266,7 @@ fn sources(
     ];
     let dice = mana::spendable_source_dice(state, player_idx, budget)
         .filter(move |die| {
-            is_matching(die.color)
-                && (is_die_available_with_overrides(die, state, player_idx)
-                    || (is_spell && night && die.color == ManaColor::Black))
+            is_matching(die.color) && mana::is_die_usable_for_payment(die, state, player_idx)
         })
         .map(|die| {
             CardManaSource::Spend(ManaSourceInfo {

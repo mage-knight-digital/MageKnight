@@ -104,15 +104,27 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
   [SITE_NECROPOLIS]: {
     name: "Necropolis",
     tooltip: () => ({
-      special: ["Move cost: 2", "Location overlay tile"],
+      interaction: "Night rules by day; Black mana by night",
+      special: ["Move cost: 2"],
     }),
     panel: () => ({
       isFortified: false,
+      services: [
+        "Day: Night rules apply while here",
+        "Night: Start turn here to gain 1 Black mana token",
+      ],
       special: ["Move cost: 2 (overrides underlying terrain)"],
       sections: [
         {
+          title: "Imbued With Dark Magic",
+          body: [
+            "During the day, night rules apply while in a Necropolis.",
+            "At night, if you start your turn there, gain a Black mana token.",
+          ],
+        },
+        {
           title: "Movement",
-          body: ["Move cost is always 2 regardless of day/night or the underlying terrain."],
+          body: ["The move cost of the Necropolis space is 2."],
         },
       ],
     }),
