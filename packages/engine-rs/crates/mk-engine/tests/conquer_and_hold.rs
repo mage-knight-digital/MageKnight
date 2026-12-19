@@ -586,7 +586,24 @@ fn conquer_and_hold_no_rep_loss_no_spell_cross_recruit_and_scaled_assault_fame()
         }));
         assert_eq!(s.players[0].reputation, rep0, "round {round}: 0 rep loss");
 
-        if round == 3 {
+        if round == 1 {
+            // Full victory on rival-owned Mage Tower: halves fame rounded up, transfers ownership,
+            // replaces shield token, and queues no Spell reward.
+            let eid = s.combat.as_ref().unwrap().enemies[0].enemy_id.clone();
+            let full_fame = get_enemy(eid.as_str()).unwrap().fame;
+            s.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+            s.combat.as_mut().unwrap().fame_gained = full_fame;
+            s.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+            s.players[0].fame = full_fame;
+            let mut u = UndoStack::new();
+            let l = enumerate_legal_actions_with_undo(&s, 0, &u);
+            apply_legal_action(&mut s, &mut u, 0, &LegalAction::EndCombatPhase, l.epoch).unwrap();
+            assert_eq!(s.players[0].fame, full_fame.div_ceil(2));
+            let hex = s.map.hexes.get(&t_coord.key()).unwrap();
+            assert_eq!(hex.site.as_ref().unwrap().owner.as_ref().map(|p| p.as_str()), Some("player_0"));
+            assert_eq!(hex.shield_tokens, vec![PlayerId::from("player_0")]);
+            assert!(s.players[0].pending.deferred.is_empty());
+        } else if round == 3 {
             // Partial defeat: defeat 1 of 2 garrison tokens, leave 1 alive, then end combat (retreat).
             let defeated_eid = s.combat.as_ref().unwrap().enemies[0].enemy_id.clone();
             let defeated_fame = get_enemy(defeated_eid.as_str()).unwrap().fame;
@@ -702,8 +719,7 @@ fn victory_points_scoring_round_limits_ties_and_client_state() {
     enter_player_turns(&mut tie);
     tie.round = 4;
     // player_0: 2 Keeps + 3 Mage Towers = 6 + 6 = 12 VP
-    for (i, c) in [(1, 0), (2, 0)].into_iter().enumerate() {
-        let _ = i;
+    for c in [(1, 0), (2, 0)] {
         set_site_hex(&mut tie, HexCoord::new(c.0, c.1), SiteType::Keep, Some("player_0"), true);
     }
     for c in [(0, 1), (-1, 0), (1, -1)] {

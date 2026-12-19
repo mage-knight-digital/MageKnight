@@ -307,7 +307,7 @@ fn reconcile_combat_tokens(
 
     // 2. If discard_enemies_on_failure is set, remove and discard any undefeated
     //    map-linked enemies from the primary combat hex (e.g., Dungeon/Tomb/BurnMonastery/
-    //    OtherPlayerKeep temporary garrison), without touching other hexes or triggering
+    //    OtherPlayerFortifiedSite temporary garrison), without touching other hexes or triggering
     //    Spawning Grounds replacement or rampaging reputation bonuses.
     for (hex_coord, discard_tokens) in &summary.failure_discard_tokens_by_hex {
         if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
