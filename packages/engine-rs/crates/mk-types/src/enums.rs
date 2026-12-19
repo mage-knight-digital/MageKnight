@@ -352,6 +352,7 @@ impl DayNightSequence {
 #[serde(rename_all = "snake_case")]
 pub enum RoundPhase {
     TacticsSelection,
+    TacticRemoval,
     PlayerTurns,
 }
 

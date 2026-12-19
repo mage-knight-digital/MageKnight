@@ -586,13 +586,45 @@ pub fn create_multiplayer_game(
         create_unit_deck_and_offer(&mut rng, player_count + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
 
     // Initial tactics matching Round 1 time of day
-    let available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
+    let mut available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
         .iter()
         .map(|&s| TacticId::from(s))
         .collect();
 
-    // Turn order: all players in order
-    let turn_order = player_ids.clone();
+    // Cooperative multiplayer (2-3 players) includes a Dummy player (rulebook: up to 3 players).
+    let should_spawn_dummy = player_count < 4
+        && mk_data::scenarios::is_cooperative_scenario(&scenario_config)
+        && scenario_config.dummy_tactic_order != DummyTacticOrder::None;
+    let dummy_player = if should_spawn_dummy {
+        let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
+            heroes,
+            &scenario_config.enabled_expansions,
+            &mut rng,
+        );
+        Some(dummy_player::create_dummy_player_for_expansions(
+            dummy_hero,
+            &scenario_config.enabled_expansions,
+            &mut rng,
+        ))
+    } else {
+        None
+    };
+
+    // Turn order: all human players (plus Dummy when active)
+    let mut turn_order = player_ids.clone();
+    if dummy_player.is_some() {
+        turn_order.push(PlayerId::from(dummy_player::DUMMY_PLAYER_ID));
+    }
+
+    // If Dummy picks before humans, assign its Round 1 tactic immediately.
+    let dummy_player_tactic = if dummy_player.is_some()
+        && scenario_config.dummy_tactic_order == DummyTacticOrder::BeforeHumans
+    {
+        rng.random_index(available_tactics.len())
+            .map(|idx| available_tactics.remove(idx))
+    } else {
+        None
+    };
 
     // Tactic selection order: reversed (last player in turn order picks first)
     let tactics_selection_order: Vec<PlayerId> = player_ids.iter().rev().cloned().collect();
@@ -617,7 +649,7 @@ pub fn create_multiplayer_game(
         round_phase: RoundPhase::TacticsSelection,
         available_tactics,
         removed_tactics: Vec::new(),
-        dummy_player_tactic: None,
+        dummy_player_tactic,
         tactics_selection_order,
         current_tactic_selector,
 
@@ -666,7 +698,7 @@ pub fn create_multiplayer_game(
         interactive_skill_center: Vec::new(),
         pending_source_opening_returns: Vec::new(),
 
-        dummy_player: None,
+        dummy_player,
         volkare: None,
 
         turn_number: 0,

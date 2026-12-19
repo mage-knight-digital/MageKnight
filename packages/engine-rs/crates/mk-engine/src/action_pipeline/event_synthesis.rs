@@ -398,6 +398,7 @@ fn capture_action_events(
                 tactic_id: tactic_id.clone(),
             });
         }
+        LegalAction::RemoveTactic { .. } => {}
         LegalAction::PlayCardBasic { card_id, .. } => {
             let effect_desc = mk_data::cards::get_card(card_id.as_str())
                 .and_then(|def| def.basic_effect.describe());
@@ -672,6 +673,7 @@ fn roster_delta_events(
 fn action_type_label(action: &LegalAction) -> String {
     match action {
         LegalAction::SelectTactic { .. } => "SelectTactic".to_string(),
+        LegalAction::RemoveTactic { .. } => "RemoveTactic".to_string(),
         LegalAction::PlayCardBasic { .. } => "PlayCardBasic".to_string(),
         LegalAction::PlayCardPowered { .. } => "PlayCardPowered".to_string(),
         LegalAction::PlayCardSideways { .. } => "PlayCardSideways".to_string(),

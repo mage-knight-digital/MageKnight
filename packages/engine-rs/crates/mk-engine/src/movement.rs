@@ -550,7 +550,10 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
 
     if site.is_conquered {
         // Other-player keep assault: conquered Keep owned by someone else
-        if site.site_type == SiteType::Keep {
+        // (forbidden against teammates in cooperative scenarios).
+        if site.site_type == SiteType::Keep
+            && !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
+        {
             if let Some(ref owner) = site.owner {
                 let current_player_id = &state.players[player_idx].id;
                 if owner != current_player_id {
@@ -711,6 +714,104 @@ pub(crate) fn enter_assault_combat(
     )
 }
 
+/// Whether multiple heroes may share `hex` at the end of a turn (Portal or conquered City).
+pub(crate) fn allows_hero_stacking(hex: &HexState) -> bool {
+    hex.site.as_ref().is_some_and(|s| {
+        s.site_type == SiteType::Portal || (s.site_type == SiteType::City && s.is_conquered)
+    })
+}
+
+/// Whether `player_idx` shares a non-City, non-Portal hex with an ally in a
+/// cooperative scenario and must perform Forced Withdrawal when ending their turn.
+pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: usize) -> bool {
+    if !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config) {
+        return false;
+    }
+    let Some(pos) = state.players[player_idx].position else {
+        return false;
+    };
+    let Some(hex) = state.map.hexes.get(&pos.key()) else {
+        return false;
+    };
+    if allows_hero_stacking(hex) {
+        return false;
+    }
+    state
+        .players
+        .iter()
+        .enumerate()
+        .any(|(idx, p)| idx != player_idx && p.position == Some(pos))
+}
+
+/// Apply Forced Withdrawal when ending a turn on an ally-occupied non-City,
+/// non-Portal hex in a cooperative scenario (rulebook p.10 "Forced Withdrawal"
+/// & p.14 Team Rules).
+///
+/// Deterministically moves the player via BFS to the nearest revealed safe space
+/// (expanding passable non-wall edges in `HexDirection::ALL` order) and adds
+/// one Wound card to their hand per step withdrawn. Returns the step count
+/// (`0` if no withdrawal was needed or no safe space exists on the map).
+pub(crate) fn apply_forced_withdrawal_from_ally_hex(
+    state: &mut GameState,
+    player_idx: usize,
+) -> usize {
+    use std::collections::{BTreeSet, VecDeque};
+
+    if !needs_forced_withdrawal_from_ally(state, player_idx) {
+        return 0;
+    }
+    let Some(start) = state.players[player_idx].position else {
+        return 0;
+    };
+
+    let mut visited = BTreeSet::new();
+    visited.insert((start.q, start.r));
+    let mut queue = VecDeque::new();
+    queue.push_back((start, 0usize));
+
+    let mut destination: Option<(HexCoord, usize)> = None;
+    while let Some((cur, dist)) = queue.pop_front() {
+        for &dir in &HexDirection::ALL {
+            let next = cur.neighbor(dir);
+            if !visited.insert((next.q, next.r)) {
+                continue;
+            }
+            if has_wall_between(&state.map, cur, next) {
+                continue;
+            }
+            let Some(next_hex) = state.map.hexes.get(&next.key()) else {
+                continue;
+            };
+            let next_dist = dist + 1;
+            if is_safe_space(state, player_idx, next) {
+                destination = Some((next, next_dist));
+                break;
+            }
+            if get_terrain_cost(next_hex.terrain, state.time_of_day).is_some() {
+                queue.push_back((next, next_dist));
+            }
+        }
+        if destination.is_some() {
+            break;
+        }
+    }
+
+    let Some((dest, steps)) = destination else {
+        return 0;
+    };
+
+    state.players[player_idx].position = Some(dest);
+    for _ in 0..steps {
+        state.players[player_idx]
+            .hand
+            .push(mk_types::ids::CardId::from(mk_data::cards::CARD_WOUND));
+        if let Some(ref mut count) = state.wound_pile_count {
+            *count = count.saturating_sub(1);
+        }
+    }
+    steps
+}
+
 /// Whether `coord` is a safe space for `player_idx` to end movement on.
 ///
 /// Requires the hex to be revealed, passable (`get_terrain_cost` is `Some` or an
@@ -751,10 +852,7 @@ pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoor
     if detect_assault(state, player_idx, coord).is_some() {
         return false;
     }
-    let allows_hero_stacking = hex.site.as_ref().is_some_and(|s| {
-        s.site_type == SiteType::Portal || (s.site_type == SiteType::City && s.is_conquered)
-    });
-    if !allows_hero_stacking
+    if !allows_hero_stacking(hex)
         && state
             .players
             .iter()

@@ -275,31 +275,60 @@ fn calculate_achievements(
             .map(|p| calculate_category_base_points(category, p, state))
             .collect();
 
-        // Determine title bonuses based on mode
-        let title_bonuses = match config.mode {
+        // Determine effective points and title bonuses based on mode
+        match config.mode {
             AchievementMode::Competitive => {
-                determine_title_bonuses(category, &base_points, config)
+                let title_bonuses = determine_title_bonuses(category, &base_points, config);
+                for (i, (base, (bonus, has_title, is_tied))) in
+                    base_points.iter().zip(title_bonuses.iter()).enumerate()
+                {
+                    let total = base + bonus;
+                    results[i].category_scores.push(AchievementCategoryScore {
+                        category,
+                        base_points: *base,
+                        title_bonus: *bonus,
+                        total_points: total,
+                        has_title: *has_title,
+                        is_tied: *is_tied,
+                    });
+                    results[i].total_achievement_points += total;
+                }
             }
-            AchievementMode::Solo | AchievementMode::CoopBestOnly => {
-                // No titles in solo/coop mode
-                vec![(0, false, false); players.len()]
+            AchievementMode::Solo => {
+                // No titles in solo mode
+                for (i, base) in base_points.iter().enumerate() {
+                    results[i].category_scores.push(AchievementCategoryScore {
+                        category,
+                        base_points: *base,
+                        title_bonus: 0,
+                        total_points: *base,
+                        has_title: false,
+                        is_tied: false,
+                    });
+                    results[i].total_achievement_points += *base;
+                }
             }
-        };
-
-        // Build category scores for each player
-        for (i, (base, (bonus, has_title, is_tied))) in
-            base_points.iter().zip(title_bonuses.iter()).enumerate()
-        {
-            let total = base + bonus;
-            results[i].category_scores.push(AchievementCategoryScore {
-                category,
-                base_points: *base,
-                title_bonus: *bonus,
-                total_points: total,
-                has_title: *has_title,
-                is_tied: *is_tied,
-            });
-            results[i].total_achievement_points += total;
+            AchievementMode::CoopBestOnly => {
+                // Full Cooperation: award only the best score across all humans per
+                // category (most negative for Greatest Beating) with zero Titles.
+                let is_negative = get_title_config(category).is_negative;
+                let team_best = if is_negative {
+                    base_points.iter().copied().min().unwrap_or(0)
+                } else {
+                    base_points.iter().copied().max().unwrap_or(0)
+                };
+                for result in &mut results {
+                    result.category_scores.push(AchievementCategoryScore {
+                        category,
+                        base_points: team_best,
+                        title_bonus: 0,
+                        total_points: team_best,
+                        has_title: false,
+                        is_tied: false,
+                    });
+                    result.total_achievement_points += team_best;
+                }
+            }
         }
     }
 
@@ -642,13 +671,14 @@ fn objective_progress(state: &GameState, objective_id: &str) -> Option<(u32, u32
         OBJECTIVE_CITIES_CONQUERED => {
             let completed = conquered_city_count(state);
             let total = state.scenario_config.city_tile_count;
-            // A player participated if they have a shield on any conquered city.
+            // Every player must be the leader of at least one conquered city.
             let every_player_participated = state.players.iter().all(|player| {
                 state.map.hexes.values().any(|hex| {
                     hex.site
                         .as_ref()
                         .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
-                        && hex.shield_tokens.contains(&player.id)
+                        && crate::end_turn::resolve_city_leader(&hex.shield_tokens)
+                            == Some(&player.id)
                 })
             });
             Some((completed, total, every_player_participated))
@@ -686,7 +716,7 @@ fn score_objective_completion(
         if let Some(bonus) = objective.every_player_participated_bonus {
             if every_player_participated {
                 breakdown.push(ModuleScoreBreakdown {
-                    description: format!("{}: every player participated", objective.description),
+                    description: format!("{}: every player leads a city", objective.description),
                     points: bonus,
                     quantity: None,
                 });
@@ -810,11 +840,16 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
         .map(|(i, _)| players[*i].id.as_str().to_string())
         .collect();
 
-    // Step 5: Check for tie
-    let is_tied = player_results.len() > 1
+    // Step 5: Check for tie (never a tie in cooperative team scoring)
+    let is_cooperative = scoring_config.achievements.mode == AchievementMode::CoopBestOnly
+        || mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    let is_tied = !is_cooperative
+        && player_results.len() > 1
         && player_results
             .iter()
-            .filter(|r| r.total_score == player_results.iter().map(|r| r.total_score).max().unwrap_or(0))
+            .filter(|r| {
+                r.total_score == player_results.iter().map(|r| r.total_score).max().unwrap_or(0)
+            })
             .count()
             > 1;
 

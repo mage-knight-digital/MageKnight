@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { formatEntityName, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import { formatEntityName, ROUND_PHASE_TACTIC_REMOVAL, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import type { TacticId } from "../../rust/types";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
 import { useGameIntro } from "../../contexts/GameIntroContext";
@@ -59,11 +59,22 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
 
   // The opening goes on once a tactic is picked, or when there is none to pick.
   const hasOptions = options.length > 0;
+  const isRemoval =
+    hasOptions &&
+    (state?.roundPhase === ROUND_PHASE_TACTIC_REMOVAL ||
+      options.some((option) => option.kind === "remove"));
   useEffect(() => {
     if (phase === "tactics" && !hasOptions) emit("tactics-complete");
   }, [phase, hasOptions, emit]);
 
-  if (!isActive || viewMode === "board" || !shouldRevealUI || !hasOptions || !player || player.selectedTactic !== null) {
+  if (
+    !isActive ||
+    viewMode === "board" ||
+    !shouldRevealUI ||
+    !hasOptions ||
+    !player ||
+    (!isRemoval && player.selectedTactic !== null)
+  ) {
     return null;
   }
 
@@ -98,9 +109,15 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
     >
       <header className="tactic-row__heading">
         <h2 className="tactic-row__title" id="tactic-row-title">
-          {`Choose a tactic for the ${state?.timeOfDay === TIME_OF_DAY_NIGHT ? "night" : "day"}`}
+          {isRemoval
+            ? "Remove a tactic from the game"
+            : `Choose a tactic for the ${state?.timeOfDay === TIME_OF_DAY_NIGHT ? "night" : "day"}`}
         </h2>
-        <p className="tactic-row__note">The lowest number plays first this round.</p>
+        <p className="tactic-row__note">
+          {isRemoval
+            ? "Choose one tactic used by the team this round to remove permanently."
+            : "The lowest number plays first this round."}
+        </p>
       </header>
       <ul className="tactic-row__cards" style={{ gap: TACTIC_GAP }}>
         {options.map((option, index) => {

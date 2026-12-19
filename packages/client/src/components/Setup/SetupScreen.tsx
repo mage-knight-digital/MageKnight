@@ -36,6 +36,8 @@ import {
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_FULL_COOPERATION_2P,
+  SCENARIO_FULL_COOPERATION_3P,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -64,6 +66,7 @@ const SETUP_PLAYER_ID_PREFIX = "player_" as const;
 const SETUP_SCENARIO_STANDARD = "standard" as const;
 const SETUP_SCENARIO_SOLO_CONQUEST = "solo_conquest" as const;
 const SETUP_SCENARIO_FULL_CONQUEST = "full_conquest" as const;
+const SETUP_SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
 const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 const SETUP_SCENARIO_RECON_EXPLORE = "recon_explore" as const;
@@ -89,6 +92,7 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_STANDARD
   | typeof SETUP_SCENARIO_SOLO_CONQUEST
   | typeof SETUP_SCENARIO_FULL_CONQUEST
+  | typeof SETUP_SCENARIO_FULL_COOPERATION
   | typeof SETUP_SCENARIO_BLITZ_CONQUEST
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_RECON_EXPLORE
@@ -186,6 +190,23 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 6,
     tableLength: "2 to 3 hours",
     objective: "Conquer every city",
+  },
+  {
+    key: SETUP_SCENARIO_FULL_COOPERATION,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: "Full Cooperation",
+    tagline: "Conquer every city together in 6 rounds",
+    premise:
+      "Two or three Mage Knights unite as a single team against the realm. Coordinate around the Dummy player's clock, vote out spent Tactics, and storm every city together to claim a shared score.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_FULL_COOPERATION_2P },
+      3: { scenarioId: SCENARIO_FULL_COOPERATION_3P },
+    },
+    minPlayers: 2,
+    maxPlayers: 3,
+    rounds: 6,
+    tableLength: "2 to 3 hours",
+    objective: "Conquer every city together",
   },
   {
     key: SETUP_SCENARIO_BLITZ_CONQUEST,

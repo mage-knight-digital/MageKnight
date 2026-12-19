@@ -132,19 +132,24 @@ export function extractExploreTargets(actions: LegalAction[]): ExploreOption[] {
 // Tactic options
 // =============================================================================
 
+export type TacticOptionKind = "select" | "remove";
+
 export interface TacticOption {
   tacticId: string;
   action: LegalAction;
+  kind: TacticOptionKind;
 }
 
 export function extractTacticOptions(actions: LegalAction[]): TacticOption[] {
   const result: TacticOption[] = [];
   for (const action of actions) {
-    if (actionType(action) !== "SelectTactic") continue;
+    const type = actionType(action);
+    if (type !== "SelectTactic" && type !== "RemoveTactic") continue;
     const data = actionData(action)!;
     result.push({
       tacticId: data["tactic_id"] as string,
       action,
+      kind: type === "RemoveTactic" ? "remove" : "select",
     });
   }
   return result;

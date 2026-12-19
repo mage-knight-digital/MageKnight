@@ -645,13 +645,22 @@ pub(crate) fn site_type_to_recruit_site(site_type: SiteType) -> Option<RecruitSi
 }
 
 /// Whether `site` is accessible for unit recruitment by `player_id`.
-pub(crate) fn site_accessible_for_recruitment(site: &Site, player_id: &PlayerId) -> bool {
+pub(crate) fn site_accessible_for_recruitment(
+    site: &Site,
+    player_id: &PlayerId,
+    allow_allied_keep: bool,
+) -> bool {
     if site.is_burned {
         return false;
     }
     match site.site_type {
         SiteType::Village | SiteType::RefugeeCamp | SiteType::MagicalGlade => true,
-        SiteType::Keep | SiteType::MageTower => {
+        SiteType::Keep => {
+            site.is_conquered
+                && (site.owner.as_ref().is_some_and(|o| o == player_id)
+                    || (allow_allied_keep && site.owner.is_some()))
+        }
+        SiteType::MageTower => {
             site.is_conquered && site.owner.as_ref().is_some_and(|o| o == player_id)
         }
         SiteType::City => site.is_conquered,
@@ -828,7 +837,8 @@ pub(crate) fn validate_recruit_unit(
     let recruit_site = site_type_to_recruit_site(ctx.site.site_type)
         .ok_or_else(|| "RecruitUnit: site does not allow recruitment".to_string())?;
 
-    if !site_accessible_for_recruitment(ctx.site, &player.id) {
+    let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    if !site_accessible_for_recruitment(ctx.site, &player.id, allow_allied_keep) {
         return Err("RecruitUnit: site is not accessible for recruitment".into());
     }
 
