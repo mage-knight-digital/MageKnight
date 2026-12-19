@@ -29,13 +29,15 @@ function makeHex(
 }
 
 describe("overlayTiles", () => {
-  it("places overlayTiles layer directly above tiles and below particles, non-interactive", () => {
+  it("places overlayTiles layer above tiles and cityMarkers and directly below particles, non-interactive", () => {
     const { world, layers } = createWorldLayers();
     const tilesIdx = world.getChildIndex(layers.tiles);
+    const cityMarkersIdx = world.getChildIndex(layers.cityMarkers);
     const overlayIdx = world.getChildIndex(layers.overlayTiles);
     const particlesIdx = world.getChildIndex(layers.particles);
 
-    expect(overlayIdx).toBe(tilesIdx + 1);
+    expect(cityMarkersIdx).toBe(tilesIdx + 1);
+    expect(overlayIdx).toBe(cityMarkersIdx + 1);
     expect(particlesIdx).toBe(overlayIdx + 1);
     expect(layers.overlayTiles.eventMode).toBe("none");
     expect(layers.overlayTiles.interactiveChildren).toBe(false);

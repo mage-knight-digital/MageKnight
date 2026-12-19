@@ -325,6 +325,8 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Conquest Reward:** Spells can be bought at the corresponding Mage Tower color bonus. The conquering player becomes the city leader.
 
+**Random Cities Variant (`#478`):** When `ScenarioConfig::random_cities` is enabled, `TileDeck::city_colors` stores a shuffled pool of the 4 `BasicManaColor` values (leaving standard-mode RNG bit-identical when disabled). Each revealed city tile pops a color from `city_colors` via `movement::resolve_revealed_city_color()` (falling back to `city_color_for_tile()` only if the pool is already exhausted), and both `Site.city_color` and `CityState.color` receive that drawn color regardless of the tile's printed color. On the Pixi map, `cityMarkers` overlays `assets/sites/city_<color>.png` only when `site.cityColor` differs from the tile PNG's baked-in color.
+
 ---
 
 ### Volkare's Camp

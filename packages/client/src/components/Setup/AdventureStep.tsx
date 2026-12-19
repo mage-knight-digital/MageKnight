@@ -26,6 +26,7 @@ import {
   EXPANSION_SHADES_OF_TEZLA,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_RANDOM_CITIES,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -67,6 +68,8 @@ interface AdventureStepProps {
   readonly onToggleRevealedMap?: () => void;
   readonly justFameVariant?: boolean;
   readonly onToggleJustFameVariant?: () => void;
+  readonly randomCities?: boolean;
+  readonly onToggleRandomCities?: () => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -92,6 +95,8 @@ export function AdventureStep({
   onToggleRevealedMap,
   justFameVariant,
   onToggleJustFameVariant,
+  randomCities,
+  onToggleRandomCities,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -306,6 +311,20 @@ export function AdventureStep({
               aria-pressed={revealedMap}
             >
               Revealed Map
+            </button>
+          </div>
+        )}
+
+        {randomCities !== undefined && onToggleRandomCities && (
+          <div className="setup-feature__option" role="group" aria-label="Variants">
+            <span className="setup-feature__option-label">Variants</span>
+            <button
+              type="button"
+              className={`setup-toggle ${randomCities ? "is-on" : ""}`}
+              onClick={onToggleRandomCities}
+              aria-pressed={randomCities}
+            >
+              {VARIANT_LABEL_RANDOM_CITIES}
             </button>
           </div>
         )}

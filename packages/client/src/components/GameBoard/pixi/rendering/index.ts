@@ -6,6 +6,13 @@
 
 export { renderTiles, renderStaticTileOutlines, applyScreenShake, type RenderTilesResult } from "./tiles";
 export {
+  renderCityMarkers,
+  shouldRenderCityMarker,
+  CITY_MARKER_LABEL_PREFIX,
+  DEFAULT_TILE_CITY_COLOR,
+  type RenderCityMarkersResult,
+} from "./cityMarkers";
+export {
   renderOverlayTiles,
   OVERLAY_TILE_LABEL_PREFIX,
   type RenderOverlayTilesResult,

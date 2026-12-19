@@ -673,6 +673,7 @@ function extractSharedLaunchFields(
   const balancedDevelopment =
     config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
   const justFameVariant = config.justFameVariant === true;
+  const randomCities = config.randomCities === true;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -684,6 +685,7 @@ function extractSharedLaunchFields(
     dayNightSequence,
     balancedDevelopment,
     justFameVariant,
+    randomCities,
     abandonFields,
   };
 }
@@ -744,6 +746,7 @@ function buildNewGameMessage(
     dayNightSequence,
     balancedDevelopment,
     justFameVariant,
+    randomCities,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -761,6 +764,7 @@ function buildNewGameMessage(
       ...(dayNightSequence ? { dayNightSequence } : {}),
       ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
       ...(justFameVariant ? { justFameVariant: true } : {}),
+      ...(randomCities ? { randomCities: true } : {}),
       ...abandonFields,
     };
   }
@@ -774,6 +778,7 @@ function buildNewGameMessage(
     ...(enabledExpansions ? { enabledExpansions } : {}),
     ...(dayNightSequence ? { dayNightSequence } : {}),
     ...(justFameVariant ? { justFameVariant: true } : {}),
+    ...(randomCities ? { randomCities: true } : {}),
     ...abandonFields,
   };
 }
