@@ -2556,14 +2556,42 @@ fn possess_mixed_element_multi_attack_restriction_coldfire_and_mana_overload() {
         }
     );
 
-    // Solo against Elemental Priests (armor 4) with 2 unrestricted Physical added:
-    // excluding both 3 Fire and 3 Ice leaves only 2 < 4.
+    // Solo against Elemental Priests (armor 4, Fire+Ice resist) with 3 unrestricted Physical:
+    // excluding both 3 Fire and 3 Ice leaves 3 < 4, whereas leaking either adds 3/2 = 1 -> 4 >= 4.
     let mut solo = state.clone();
     let mut solo_undo = undo.clone();
-    solo.players[0].combat_accumulator.attack.normal += 2;
-    solo.players[0].combat_accumulator.attack.normal_elements.physical += 2;
+    solo.players[0].combat_accumulator.attack.normal += 3;
+    solo.players[0].combat_accumulator.attack.normal_elements.physical += 3;
     declare_targets(&mut solo, &mut solo_undo, 0, &[0]);
     assert!(!has_resolve_attack(&solo, 0));
+
+    // Defeating Elemental Priests with 4 unrestricted Physical preserves both 3 Fire and 3 Ice
+    // and their restriction, leaving 3 Fire + 3 Ice + 1 Physical = 7 >= 7 for Guardsmen.
+    let mut split = state.clone();
+    let mut split_undo = undo.clone();
+    split.players[0].combat_accumulator.attack.normal += 4;
+    split.players[0].combat_accumulator.attack.normal_elements.physical += 4;
+    declare_targets(&mut split, &mut split_undo, 0, &[0]);
+    assert!(has_resolve_attack(&split, 0));
+    apply_action(&mut split, &mut split_undo, &LegalAction::ResolveAttack);
+    assert!(split.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(
+        split.players[0].combat_accumulator.assigned_attack.normal_elements,
+        ElementalValues {
+            physical: 4,
+            fire: 0,
+            ice: 0,
+            cold_fire: 0,
+        }
+    );
+    assert_eq!(possess_restriction_count(&split), 1);
+    split.players[0].combat_accumulator.attack.normal += 1;
+    split.players[0].combat_accumulator.attack.normal_elements.physical += 1;
+    declare_targets(&mut split, &mut split_undo, 0, &[0]);
+    assert!(has_resolve_attack(&split, 0));
+    apply_action(&mut split, &mut split_undo, &LegalAction::ResolveAttack);
+    assert!(split.combat.as_ref().unwrap().enemies[1].is_defeated);
+    assert_eq!(possess_restriction_count(&split), 0);
 
     // Against Guardsmen (armor 7, no resist): 3 Fire + 3 Ice = 6 < 7; +1 Physical = 7 >= 7.
     let mut vs_other = state.clone();
