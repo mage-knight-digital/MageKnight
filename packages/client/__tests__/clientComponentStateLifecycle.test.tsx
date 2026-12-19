@@ -17,7 +17,7 @@ import {
   UNIT_STATE_READY,
   UNIT_UTEM_SWORDSMEN,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import {
   AnimationDispatcherProvider,
   useAnimationDispatcher,

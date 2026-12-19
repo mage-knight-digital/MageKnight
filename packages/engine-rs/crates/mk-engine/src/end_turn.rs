@@ -20,10 +20,12 @@ use mk_data::tactics::{
 };
 use mk_data::units::UNIT_MAGIC_FAMILIARS;
 use mk_types::enums::*;
+pub use mk_types::events::GAME_ENDED_REASON_CONCEDED;
+use mk_types::events::GameEvent;
 use mk_types::ids::*;
 use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::pending::{
-    ActivePending, DeferredPending, PendingLevelUpReward, PendingTacticDecision,
+    ActivePending, DeferredPending, PendingLevelUpReward, PendingQueue, PendingTacticDecision,
     MAX_DEEP_MINE_COLORS, MAX_DRAWN_SKILLS,
 };
 use mk_types::state::*;
@@ -32,6 +34,7 @@ use crate::card_play::is_rule_active;
 use crate::mana;
 use crate::mana::return_player_dice;
 use crate::setup::create_mana_source;
+use crate::undo::UndoStack;
 
 // =============================================================================
 // End turn result
@@ -1511,6 +1514,106 @@ fn finalize_game_end(state: &mut GameState) {
 
     state.final_score_result = Some(result);
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
+}
+
+// =============================================================================
+// Early concession (out-of-band, two-sided competitive matches)
+// =============================================================================
+
+/// Reason a player cannot currently concede the match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConcedeError {
+    GameAlreadyEnded,
+    GameNotActive,
+    NotAllowedInScenario,
+    RequiresTwoSides,
+    InvalidPlayer,
+    InCombat,
+}
+
+impl std::fmt::Display for ConcedeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::GameAlreadyEnded => f.write_str("Game has already ended."),
+            Self::GameNotActive => f.write_str("Game is not currently active."),
+            Self::NotAllowedInScenario => {
+                f.write_str("Conceding is not enabled for this scenario.")
+            }
+            Self::RequiresTwoSides => {
+                f.write_str("Conceding is only supported in two-sided games.")
+            }
+            Self::InvalidPlayer => f.write_str("Player index is not valid for this game."),
+            Self::InCombat => f.write_str("Cannot concede while combat is active."),
+        }
+    }
+}
+
+/// Resolve the winning player when `conceding_player_idx` concedes.
+///
+/// Single extension seam for future 2v2 team rosters (`#445`).
+pub fn resolve_concede_winner(
+    state: &GameState,
+    conceding_player_idx: usize,
+) -> Result<PlayerId, ConcedeError> {
+    if conceding_player_idx >= state.players.len() {
+        return Err(ConcedeError::InvalidPlayer);
+    }
+    if state.players.len() != 2 {
+        return Err(ConcedeError::RequiresTwoSides);
+    }
+    Ok(state.players[1 - conceding_player_idx].id.clone())
+}
+
+/// Check whether `player_idx` may currently concede the match.
+pub fn can_concede(state: &GameState, player_idx: usize) -> Result<(), ConcedeError> {
+    if state.game_ended || state.phase == GamePhase::End {
+        return Err(ConcedeError::GameAlreadyEnded);
+    }
+    if state.phase != GamePhase::Round {
+        return Err(ConcedeError::GameNotActive);
+    }
+    if !state.scenario_config.allows_concede {
+        return Err(ConcedeError::NotAllowedInScenario);
+    }
+    if player_idx >= state.players.len() {
+        return Err(ConcedeError::InvalidPlayer);
+    }
+    if state.combat.is_some() {
+        return Err(ConcedeError::InCombat);
+    }
+    resolve_concede_winner(state, player_idx).map(|_| ())
+}
+
+/// Concede the match on behalf of `conceding_player_idx`.
+///
+/// Validates via [`can_concede`] before mutating `state` or `undo_stack`.
+pub fn concede_game(
+    state: &mut GameState,
+    undo_stack: &mut UndoStack,
+    conceding_player_idx: usize,
+) -> Result<Vec<GameEvent>, ConcedeError> {
+    can_concede(state, conceding_player_idx)?;
+    let winner_id = resolve_concede_winner(state, conceding_player_idx)?;
+    let conceder_id = state.players[conceding_player_idx].id.clone();
+
+    undo_stack.clear();
+    state.pending_cooperative_assault = None;
+    state.pending_cooperative_assault_end_turn = None;
+    for player in &mut state.players {
+        player.pending = PendingQueue::new();
+    }
+
+    finalize_game_end(state);
+    state.winning_player_id = Some(winner_id);
+    if let Some(score_result) = state.final_score_result.as_mut() {
+        score_result.is_tied = false;
+        score_result.conceded_by_player_id = Some(conceder_id.as_str().to_string());
+    }
+    state.action_epoch += 1;
+
+    Ok(vec![GameEvent::GameEnded {
+        reason: GAME_ENDED_REASON_CONCEDED.to_string(),
+    }])
 }
 
 // =============================================================================
@@ -7494,5 +7597,167 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn concede_game_2p_overrides_zero_zero_tie_and_higher_score_conceder() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::conquer_and_hold_2p(),
+            mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+        state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+        state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            proposer_idx: 0,
+            hex_coord: mk_types::hex::HexCoord::new(0, 0),
+            invited_player_idxs: vec![1],
+            distribution: vec![(0, 1), (1, 1)],
+            accepted_player_idxs: vec![],
+        });
+        let epoch_before = state.action_epoch;
+
+        assert!(can_concede(&state, 0).is_ok());
+        assert!(can_concede(&state, 1).is_ok());
+        let client_p0 = crate::client_state::to_client_state(&state, &PlayerId::from("player_0"));
+        assert!(client_p0.concede_allowed);
+
+        // Give conceding player higher fame so even a leading conceder loses.
+        state.players[0].fame = 10;
+        let events = concede_game(&mut state, &mut undo, 0).expect("concede should succeed");
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            GameEvent::GameEnded { reason } if reason == GAME_ENDED_REASON_CONCEDED
+        ));
+        assert!(state.game_ended);
+        assert_eq!(state.phase, GamePhase::End);
+        assert_eq!(state.final_turns_remaining, Some(0));
+        assert_eq!(state.winning_player_id, Some(PlayerId::from("player_1")));
+        assert_eq!(state.action_epoch, epoch_before + 1);
+        assert!(!undo.can_undo());
+        assert!(state.pending_cooperative_assault.is_none());
+        assert!(state.pending_cooperative_assault_end_turn.is_none());
+        assert!(state.players[0].pending.active.is_none());
+
+        let score = state.final_score_result.as_ref().expect("final score set");
+        assert!(!score.is_tied);
+        assert_eq!(score.conceded_by_player_id.as_deref(), Some("player_0"));
+
+        let client_after = crate::client_state::to_client_state(&state, &PlayerId::from("player_0"));
+        assert!(!client_after.concede_allowed);
+        assert_eq!(
+            concede_game(&mut state, &mut undo, 1),
+            Err(ConcedeError::GameAlreadyEnded)
+        );
+    }
+
+    #[test]
+    fn concede_game_0_0_tie_sets_winner_and_clears_is_tied() {
+        let mut state = crate::setup::create_multiplayer_game(
+            7,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        assert_eq!(state.players[0].fame, 0);
+        assert_eq!(state.players[1].fame, 0);
+
+        let events = concede_game(&mut state, &mut undo, 0).expect("0-0 concede succeeds");
+        assert!(matches!(
+            events.as_slice(),
+            [GameEvent::GameEnded { reason }] if reason == GAME_ENDED_REASON_CONCEDED
+        ));
+        assert_eq!(state.winning_player_id, Some(PlayerId::from("player_1")));
+        let score = state.final_score_result.as_ref().unwrap();
+        assert!(!score.is_tied);
+        assert_eq!(score.conceded_by_player_id.as_deref(), Some("player_0"));
+    }
+
+    #[test]
+    fn concede_game_rejects_combat_solo_non_concedable_and_invalid_states() {
+        // Non-concedable 2p scenario (first_reconnaissance_2p)
+        let mut non_concedable = crate::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        assert_eq!(
+            concede_game(&mut non_concedable, &mut undo, 0),
+            Err(ConcedeError::NotAllowedInScenario)
+        );
+        assert!(!non_concedable.game_ended);
+        assert!(
+            !crate::client_state::to_client_state(&non_concedable, &PlayerId::from("player_0"))
+                .concede_allowed
+        );
+
+        // Solo game
+        let mut solo = crate::setup::create_solo_game_with_scenario(
+            1,
+            Hero::Arythea,
+            mk_data::scenarios::solo_conquest(),
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        assert_eq!(
+            can_concede(&solo, 0),
+            Err(ConcedeError::NotAllowedInScenario)
+        );
+        solo.scenario_config.allows_concede = true;
+        assert_eq!(can_concede(&solo, 0), Err(ConcedeError::RequiresTwoSides));
+
+        // 3p game with allows_concede forced true hits RequiresTwoSides seam
+        let mut three_p = crate::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::conquer_and_hold_3p(),
+            mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_3P,
+        );
+        assert_eq!(
+            can_concede(&three_p, 0),
+            Err(ConcedeError::NotAllowedInScenario)
+        );
+        three_p.scenario_config.allows_concede = true;
+        assert_eq!(can_concede(&three_p, 0), Err(ConcedeError::RequiresTwoSides));
+
+        // Active combat, wrong phase, invalid player index
+        let mut two_p = crate::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::blitz_conquest_2p(),
+            mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_2P,
+        );
+        let epoch_before = two_p.action_epoch;
+        assert_eq!(can_concede(&two_p, 2), Err(ConcedeError::InvalidPlayer));
+
+        let token = EnemyTokenId::from(format!("{}_1", mk_data::enemies::ENEMY_PROWLERS));
+        crate::combat::execute_enter_combat(
+            &mut two_p,
+            0,
+            &[token],
+            false,
+            None,
+            Default::default(),
+        )
+        .expect("enter combat");
+        assert_eq!(
+            concede_game(&mut two_p, &mut undo, 0),
+            Err(ConcedeError::InCombat)
+        );
+        assert!(!two_p.game_ended);
+        assert_eq!(two_p.action_epoch, epoch_before);
+        assert!(
+            !crate::client_state::to_client_state(&two_p, &PlayerId::from("player_0"))
+                .concede_allowed
+        );
+
+        two_p.combat = None;
+        two_p.phase = GamePhase::End;
+        assert_eq!(can_concede(&two_p, 0), Err(ConcedeError::GameAlreadyEnded));
     }
 }

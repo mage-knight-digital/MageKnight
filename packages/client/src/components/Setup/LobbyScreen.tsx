@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import {
+  VARIANT_LABEL_RANDOM_CITIES,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -117,6 +118,8 @@ export function LobbyScreen({
           <span className="setup-spine__context-value">
             {getScenarioDisplayTitle(lobby.scenarioId)}
             {lobby.balancedDevelopment ? " · Balanced Development" : ""}
+            {lobby.randomCities ? ` · ${VARIANT_LABEL_RANDOM_CITIES}` : ""}
+            {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}

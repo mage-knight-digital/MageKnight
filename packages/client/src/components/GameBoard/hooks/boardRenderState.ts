@@ -1,8 +1,10 @@
 import type { ClientMapState, ClientPlayer, ClientPursuingEnemy } from "../../../rust";
+import { shouldRenderCityMarker } from "../pixi/rendering/cityMarkers";
 
 export interface MapRenderSignatures {
   readonly combined: string;
   readonly tiles: string;
+  readonly cityMarkers: string;
   readonly overlays: string;
   readonly tileSlots: string;
   readonly enemies: string;
@@ -13,6 +15,7 @@ export interface MapRenderSignatures {
 export interface BoardLayerUpdatePlan {
   readonly renderBoardShape: boolean;
   readonly renderTiles: boolean;
+  readonly renderCityMarkers: boolean;
   readonly renderOverlays: boolean;
   readonly renderEnemies: boolean;
   readonly renderRuins: boolean;
@@ -30,6 +33,7 @@ export interface DeferEnemiesParams {
 const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   combined: "",
   tiles: "",
+  cityMarkers: "",
   overlays: "",
   tileSlots: "",
   enemies: "",
@@ -68,6 +72,15 @@ export function computeMapRenderSignatures(
     : "";
 
   const hexKeys = Object.keys(map.hexes).sort();
+
+  const cityMarkers = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      if (!hex || !shouldRenderCityMarker(hex)) return "";
+      return `${k}:${hex.tileId}:${hex.site.cityColor}`;
+    })
+    .filter(Boolean)
+    .join("|");
 
   const overlays = hexKeys
     .map((k) => {
@@ -119,8 +132,9 @@ export function computeMapRenderSignatures(
     .join("|");
 
   return {
-    combined: `${tiles}#${overlays}#${tileSlots}#${combinedEnemies}#${ruins}#${shields}`,
+    combined: `${tiles}#${cityMarkers}#${overlays}#${tileSlots}#${combinedEnemies}#${ruins}#${shields}`,
     tiles,
+    cityMarkers,
     overlays,
     tileSlots,
     enemies: combinedEnemies,
@@ -140,6 +154,7 @@ export function planBoardLayerUpdates(
     return {
       renderBoardShape: true,
       renderTiles: true,
+      renderCityMarkers: true,
       renderOverlays: true,
       renderEnemies: true,
       renderRuins: true,
@@ -149,6 +164,7 @@ export function planBoardLayerUpdates(
 
   const renderBoardShape = prev.tileSlots !== next.tileSlots;
   const renderTiles = prev.tiles !== next.tiles;
+  const renderCityMarkers = prev.cityMarkers !== next.cityMarkers;
   const renderOverlays = prev.overlays !== next.overlays;
   const renderEnemies = prev.enemies !== next.enemies;
   // Enemies and ruins each own only their prefixed children (`enemy-*` vs `ruins-*`), so
@@ -159,6 +175,7 @@ export function planBoardLayerUpdates(
   return {
     renderBoardShape,
     renderTiles,
+    renderCityMarkers,
     renderOverlays,
     renderEnemies,
     renderRuins,
@@ -170,6 +187,7 @@ export const INCOMPLETE_LAYER_SIGNATURE = "__incomplete__";
 
 export interface PostRenderSignatureOptions {
   readonly deferEnemyCommit?: boolean;
+  readonly cityMarkersRenderIncomplete?: boolean;
   readonly overlayRenderIncomplete?: boolean;
   readonly enemyRenderIncomplete?: boolean;
   readonly ruinsRenderIncomplete?: boolean;
@@ -177,7 +195,7 @@ export interface PostRenderSignatureOptions {
 
 /**
  * Resolve the signatures to commit after a render pass.
- * Preserves `prev` when enemy/ruins rendering was deferred (flip animation in flight or
+ * Preserves `prev` when enemy/ruins/cityMarker rendering was deferred (flip animation in flight or
  * tile-reveal callback pending), and marks the layer `INCOMPLETE_LAYER_SIGNATURE` when a
  * texture failed to load so any subsequent pass (retry, scrub-back, or removal) reconciles it
  * without blocking unrelated layers.
@@ -189,6 +207,11 @@ export function resolvePostRenderMapSignatures(
   options: PostRenderSignatureOptions = {}
 ): MapRenderSignatures {
   const deferEnemyCommit = Boolean(options.deferEnemyCommit);
+  const cityMarkers = options.cityMarkersRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : deferEnemyCommit && prev && layerPlan.renderCityMarkers
+      ? prev.cityMarkers
+      : next.cityMarkers;
   const overlays = options.overlayRenderIncomplete
     ? INCOMPLETE_LAYER_SIGNATURE
     : next.overlays;
@@ -204,6 +227,7 @@ export function resolvePostRenderMapSignatures(
       : next.ruins;
 
   if (
+    cityMarkers === next.cityMarkers &&
     overlays === next.overlays &&
     enemies === next.enemies &&
     ruins === next.ruins
@@ -213,6 +237,7 @@ export function resolvePostRenderMapSignatures(
 
   return {
     ...next,
+    cityMarkers,
     overlays,
     enemies,
     ruins,

@@ -23,6 +23,16 @@ export const GAME_SEAT_CONTROLLER_LOCAL = "local" as const;
 
 export type GameSeatController = typeof GAME_SEAT_CONTROLLER_LOCAL;
 
+export const VARIANT_LABEL_RANDOM_CITIES = "Random Cities" as const;
+/** Minimum valid standard city level (Megapolis 2-24 is out of scope). */
+export const MIN_CITY_LEVEL = 1 as const;
+/** Maximum valid standard city level (Megapolis 2-24 is out of scope). */
+export const MAX_CITY_LEVEL = 11 as const;
+
+export function isValidCityLevel(level: number): boolean {
+  return Number.isInteger(level) && level >= MIN_CITY_LEVEL && level <= MAX_CITY_LEVEL;
+}
+
 export const DAY_NIGHT_MODE_STANDARD = "standard" as const;
 export const DAY_NIGHT_MODE_ALL_DAY = "all_day" as const;
 export const DAY_NIGHT_MODE_ALL_NIGHT = "all_night" as const;
@@ -188,4 +198,7 @@ export interface GameConfig {
 
   /** Optional Shades of Tezla "Just Fame" variant (no faction tokens, +1 Fame per faction enemy). */
   readonly justFameVariant?: boolean;
+
+  /** Optional Random Cities variant (draw city color randomly from a shuffled pool on reveal). */
+  readonly randomCities?: boolean;
 }

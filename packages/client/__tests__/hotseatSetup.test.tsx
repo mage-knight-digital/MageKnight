@@ -38,6 +38,7 @@ import {
   SCENARIO_SOLO_CONQUEST,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_RANDOM_CITIES,
   getAvailableHeroes,
   isHeroAvailable,
   type GameConfig,
@@ -847,6 +848,189 @@ describe("day / night sequence setup", () => {
       click("March out");
       expect(launched).toHaveLength(2);
       expect(launched[1]?.justFameVariant).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("propagates randomCities through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false
+    );
+    expect(offConfig?.randomCities).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      true
+    );
+    expect(onConfig?.randomCities).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with randomCities: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(localControls.button(VARIANT_LABEL_RANDOM_CITIES).getAttribute("aria-pressed")).toBe(
+        "false"
+      );
+      localControls.click(VARIANT_LABEL_RANDOM_CITIES);
+      expect(localControls.button(VARIANT_LABEL_RANDOM_CITIES).getAttribute("aria-pressed")).toBe(
+        "true"
+      );
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_RANDOM_CITIES}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.randomCities).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives randomCities: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_LABEL_RANDOM_CITIES);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.randomCities).toBe(true);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+
+  it("validates cityLevel bounds in createGameConfigForSetup", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 0)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 12)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 1.5)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 1)?.cityLevel
+    ).toBe(1);
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 11)?.cityLevel
+    ).toBe(11);
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, undefined)?.cityLevel
+    ).toBeUndefined();
+  });
+
+  it("shows City level stepper on Conquest scenarios, resets on scenario switch, and summarizes in MarchReview", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen onComplete={(config) => launched.push(config)} />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden on First Reconnaissance (cities cannot be entered).
+      expect(dom.container.textContent).not.toContain("City level");
+
+      // Shown on Full Conquest with default 4; step up to 6 and verify MarchReview.
+      click("Full Conquest");
+      expect(button("Default (4)").getAttribute("aria-pressed")).toBe("true");
+      const inc = dom.container.querySelector(
+        'button[aria-label="Increase city level"]'
+      ) as HTMLButtonElement;
+      act(() => {
+        inc.click();
+      });
+      act(() => {
+        inc.click();
+      });
+      expect(button("Default (4)").getAttribute("aria-pressed")).toBe("false");
+      expect(dom.container.textContent).toContain("Level 6");
+
+      // Switch to First Reconnaissance -> control hidden and stale override cleared.
+      click("First Reconnaissance");
+      expect(dom.container.textContent).not.toContain("City level");
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.innerHTML).not.toContain("<dt>Cities</dt>");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.cityLevel).toBeUndefined();
+
+      // Switch to Solo Conquest -> reset to Default (5 / 8); clamp to 11 then back to Default.
+      click("IAdventure");
+      click("Solo Conquest");
+      expect(button("Default (5 / 8)").getAttribute("aria-pressed")).toBe("true");
+      const incSolo = () =>
+        (
+          dom.container.querySelector(
+            'button[aria-label="Increase city level"]'
+          ) as HTMLButtonElement
+        );
+      for (let i = 0; i < 6; i++) {
+        act(() => {
+          incSolo().click();
+        });
+      }
+      expect(dom.container.textContent).toContain("Level 11");
+      expect(incSolo().disabled).toBe(true);
+      const decSolo = dom.container.querySelector(
+        'button[aria-label="Decrease city level"]'
+      ) as HTMLButtonElement;
+      expect(decSolo.disabled).toBe(false);
+
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain("<dt>Cities</dt><dd>Level 11</dd>");
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.cityLevel).toBe(11);
+
+      // Clicking Default clears the override back to undefined.
+      click("IAdventure");
+      click("Default (5 / 8)");
+      expect(button("Default (5 / 8)").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).not.toContain("<dt>Cities</dt>");
+      click("March out");
+      expect(launched).toHaveLength(3);
+      expect(launched[2]?.cityLevel).toBeUndefined();
     } finally {
       dom.unmount();
     }

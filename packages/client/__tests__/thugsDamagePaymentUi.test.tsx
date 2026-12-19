@@ -11,7 +11,7 @@ import {
   UNIT_STATE_READY,
   UNIT_THUGS,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { CombatOverlay, shouldOpenDamageAssignmentPanel } from "../src/components/Combat/CombatOverlay";

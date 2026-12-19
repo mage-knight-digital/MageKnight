@@ -25,7 +25,7 @@ import {
   UNIT_THUGS,
   UNIT_UTEM_GUARDSMEN,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { CombatOverlay } from "../src/components/Combat/CombatOverlay";

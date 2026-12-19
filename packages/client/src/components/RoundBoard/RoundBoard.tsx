@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   TIME_OF_DAY_DAY,
@@ -9,11 +9,93 @@ import {
 } from "@mage-knight/shared";
 import { getBoardImageUrl } from "../../assets/assetPaths";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
+import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
+import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
 import { PlayerListPanel } from "../PlayerList";
 import { HotkeyHelp } from "./HotkeyHelp";
 import "./RoundBoard.css";
+
+interface ConcedeConfirmDialogProps {
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}
+
+function ConcedeConfirmDialog({ onCancel, onConfirm }: ConcedeConfirmDialogProps) {
+  const titleId = useId();
+  const descId = useId();
+  useRegisterOverlay(true);
+  const heldKeyboard = useHeldKeyboard();
+
+  useEffect(() => {
+    const handleModalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+        return;
+      }
+      if (e.key !== "Tab") {
+        e.stopPropagation();
+      }
+    };
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    const modal = heldKeyboard.ref.current;
+    modal?.addEventListener("keydown", handleModalKeyDown);
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => {
+      modal?.removeEventListener("keydown", handleModalKeyDown);
+      window.removeEventListener("keydown", handleWindowKeyDown);
+    };
+  }, [onCancel, heldKeyboard.ref]);
+
+  return (
+    <div className="concede-dialog__overlay" onClick={onCancel}>
+      <div
+        {...heldKeyboard}
+        className="concede-dialog__modal"
+        data-testid="concede-confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id={titleId} className="concede-dialog__title">
+          Concede Match?
+        </h2>
+        <p id={descId} className="concede-dialog__body">
+          This ends the game immediately and awards victory to your opponent.
+        </p>
+        <div className="concede-dialog__actions">
+          <button
+            type="button"
+            className="concede-dialog__btn concede-dialog__btn--cancel"
+            data-testid="concede-cancel-btn"
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="concede-dialog__btn concede-dialog__btn--confirm"
+            data-testid="concede-confirm-btn"
+            onClick={onConfirm}
+          >
+            Concede
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface RoundPip {
   readonly roundNumber: number;
@@ -25,11 +107,29 @@ interface RoundPip {
 
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
 export function RoundBoard() {
-  const { state } = useGame();
+  const { state, concedeGame } = useGame();
   const revealState = useIntroReveal(UI_REVEAL_TIMING.topBar);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isConcedeOpen, setIsConcedeOpen] = useState(false);
+
+  const canOfferConcede =
+    state !== null &&
+    state.concedeAllowed === true &&
+    !state.gameEnded &&
+    Boolean(concedeGame);
+
+  if (!canOfferConcede && isConcedeOpen) {
+    setIsConcedeOpen(false);
+  }
 
   if (!state || revealState === REVEAL_HIDDEN) return null;
+
+  const handleConfirmConcede = () => {
+    setIsConcedeOpen(false);
+    if (state.concedeAllowed === true && !state.gameEnded && concedeGame) {
+      concedeGame();
+    }
+  };
 
   const isDarknessIsComing = state.dayNightSequence?.mode === DAY_NIGHT_MODE_DARKNESS_IS_COMING;
   const isEternalNight = isDarknessIsComing && Boolean(state.darknessFallen);
@@ -124,10 +224,26 @@ export function RoundBoard() {
         <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
           Keys
         </button>
+        {canOfferConcede && (
+          <button
+            className="round-board__help round-board__concede"
+            type="button"
+            data-testid="topbar-concede-btn"
+            onClick={() => setIsConcedeOpen(true)}
+          >
+            Concede
+          </button>
+        )}
         <PlayerListPanel />
       </header>
       {/* Outside the board, so it lies over the other plates. */}
       <HotkeyHelp isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+      {isConcedeOpen && canOfferConcede && (
+        <ConcedeConfirmDialog
+          onCancel={() => setIsConcedeOpen(false)}
+          onConfirm={handleConfirmConcede}
+        />
+      )}
     </>
   );
 }

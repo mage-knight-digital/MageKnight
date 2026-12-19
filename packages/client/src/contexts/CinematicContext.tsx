@@ -23,6 +23,7 @@ import {
   useContext,
   useState,
   useCallback,
+  useMemo,
   useRef,
   useEffect,
   type ReactNode,
@@ -168,6 +169,16 @@ export function CinematicProvider({ children }: { children: ReactNode }) {
     advanceToNextStepRef.current = advanceToNextStep;
   }, [advanceToNextStep]);
 
+  // Clear any pending step timer on unmount
+  useEffect(() => {
+    return () => {
+      if (stepTimerRef.current) {
+        clearTimeout(stepTimerRef.current);
+        stepTimerRef.current = null;
+      }
+    };
+  }, []);
+
   /**
    * Start playing a cinematic sequence
    */
@@ -248,17 +259,32 @@ export function CinematicProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const currentStep = state.sequence?.steps[state.currentStepIndex];
+  const currentCinematicId = state.sequence?.id ?? null;
+  const currentStepId = currentStep?.id ?? null;
+  const areCinematicsBlocked = blockCount > 0;
 
-  const value: CinematicContextValue = {
-    isInCinematic: state.isPlaying,
-    currentCinematicId: state.sequence?.id ?? null,
-    currentStepId: currentStep?.id ?? null,
-    playCinematic,
-    completeStep,
-    requestSkip,
-    areCinematicsBlocked: blockCount > 0,
-    blockCinematics,
-  };
+  const value = useMemo<CinematicContextValue>(
+    () => ({
+      isInCinematic: state.isPlaying,
+      currentCinematicId,
+      currentStepId,
+      playCinematic,
+      completeStep,
+      requestSkip,
+      areCinematicsBlocked,
+      blockCinematics,
+    }),
+    [
+      state.isPlaying,
+      currentCinematicId,
+      currentStepId,
+      playCinematic,
+      completeStep,
+      requestSkip,
+      areCinematicsBlocked,
+      blockCinematics,
+    ]
+  );
 
   return (
     <CinematicContext.Provider value={value}>

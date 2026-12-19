@@ -76,6 +76,7 @@ function getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold }: GetSiteInfo
     hasEnemies,
     mineColor: site.mineColor ?? undefined,
     cityColor: site.cityColor ?? undefined,
+    cityLevel: site.cityLevel ?? undefined,
     isConquerAndHold,
   });
 

@@ -2,7 +2,7 @@ import { expect, it, mock, spyOn } from "bun:test";
 import { Assets, Container, Sprite, Texture } from "pixi.js";
 import { act } from "react";
 import { CARD_MARCH, CARD_RAGE, TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type CardId, type PlayableCard } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";

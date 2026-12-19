@@ -37,6 +37,7 @@ import { hexToPixel } from "../pixi/hexMath";
 import type { WorldLayers } from "../pixi/types";
 import {
   renderTiles,
+  renderCityMarkers,
   renderOverlayTiles,
   renderEnemies,
   renderPursuingEnemies,
@@ -554,6 +555,23 @@ export function useGameBoardRenderer({
                 particleManager &&
                 hexKeysToReveal.size > 0
               ) {
+                const revealCityMarkersResult = await renderCityMarkers(
+                  layers,
+                  currentMap.hexes,
+                  undefined,
+                  isCancelledOrReset
+                );
+                if (isCancelledOrReset()) return;
+
+                if (prevMapSignaturesRef.current) {
+                  prevMapSignaturesRef.current = {
+                    ...prevMapSignaturesRef.current,
+                    cityMarkers: revealCityMarkersResult.complete
+                      ? currentSignatures.cityMarkers
+                      : INCOMPLETE_LAYER_SIGNATURE,
+                  };
+                }
+
                 const revealEnemiesResult = await renderEnemies(
                   layers,
                   currentMap.hexes,
@@ -629,9 +647,29 @@ export function useGameBoardRenderer({
           setRevealingUpdateCounter((c) => c + 1);
         }
 
+        let cityMarkersRenderIncomplete = false;
         let overlayRenderIncomplete = false;
         let enemyRenderIncomplete = false;
         let ruinsRenderIncomplete = false;
+
+        if (layerPlan.renderCityMarkers) {
+          const cityMarkersResult = await renderCityMarkers(
+            layers,
+            currentMap.hexes,
+            revealingHexKeysRef.current,
+            isCancelledOrReset
+          );
+          if (isCancelledOrReset()) return;
+          cityMarkersRenderIncomplete = !cityMarkersResult.complete;
+          if (!deferredEnemiesToReveal && prevMapSignaturesRef.current) {
+            prevMapSignaturesRef.current = {
+              ...prevMapSignaturesRef.current,
+              cityMarkers: cityMarkersResult.complete
+                ? currentSignatures.cityMarkers
+                : INCOMPLETE_LAYER_SIGNATURE,
+            };
+          }
+        }
 
         if (layerPlan.renderOverlays) {
           const overlayResult = await renderOverlayTiles(
@@ -730,6 +768,7 @@ export function useGameBoardRenderer({
           layerPlan,
           {
             deferEnemyCommit: wasFlipInProgress || deferredEnemiesToReveal,
+            cityMarkersRenderIncomplete,
             overlayRenderIncomplete,
             enemyRenderIncomplete,
             ruinsRenderIncomplete,

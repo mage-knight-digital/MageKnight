@@ -345,6 +345,11 @@ export function JoinGame({
           <span className="setup-spine__context-value">
             {getScenarioDisplayTitle(lobby.scenarioId)}
           </span>
+          {lobby.cityLevel !== undefined && (
+            <span className="setup-spine__context-value">
+              City Level {lobby.cityLevel}
+            </span>
+          )}
           {dayNightSummary && (
             <span className="setup-spine__context-value" title={`Cycle: ${dayNightSummary}`}>
               Cycle: {dayNightSummary}

@@ -15,11 +15,11 @@ import {
   SCENARIO_SOLO_CONQUEST,
   type GameConfig,
 } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
+import { GameContext, type GameContextValue } from "../src/contexts/GameContext";
 import {
   evaluateActionDispatch,
   resolveHotseatViewerPlayerId,
-} from "../src/context/GameProvider";
+} from "../src/contexts/GameProvider";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";

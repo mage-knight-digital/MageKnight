@@ -786,7 +786,9 @@ mod tests {
                 && create_req.contains("seed?: number | null")
                 && create_req.contains("heroId?: Hero | null")
                 && create_req.contains("dayNightSequence?: DayNightSequence | null")
-                && create_req.contains("balancedDevelopment?: boolean | null"),
+                && create_req.contains("balancedDevelopment?: boolean | null")
+                && create_req.contains("randomCities?: boolean | null")
+                && create_req.contains("cityLevel?: number | null"),
             "CreateGameRequest optional fields must accept omission or null:\n{create_req}"
         );
         let achievement_mode = &files["AchievementMode.ts"];
@@ -797,8 +799,10 @@ mod tests {
         let lobby_state = &files["LobbyState.ts"];
         assert!(
             lobby_state.contains("balancedDevelopment?: boolean,")
-                && !lobby_state.contains("balancedDevelopment?: boolean | null"),
-            "LobbyState.balancedDevelopment must be optional without null:\n{lobby_state}"
+                && !lobby_state.contains("balancedDevelopment?: boolean | null")
+                && lobby_state.contains("randomCities?: boolean,")
+                && !lobby_state.contains("randomCities?: boolean | null"),
+            "LobbyState.balancedDevelopment / randomCities must be optional without null:\n{lobby_state}"
         );
         let join_req = &files["JoinGameRequest.ts"];
         assert!(
@@ -807,8 +811,9 @@ mod tests {
         );
         let client_msg = &files["ClientMessage.ts"];
         assert!(
-            client_msg.contains("justFameVariant?: boolean | null"),
-            "ClientMessage.NewGame must export justFameVariant?: boolean | null:\n{client_msg}"
+            client_msg.contains("justFameVariant?: boolean | null")
+                && client_msg.contains("randomCities?: boolean | null"),
+            "ClientMessage must export justFameVariant and randomCities as boolean | null:\n{client_msg}"
         );
 
         // 6. Transparent ID newtypes export as string aliases and match JSON serialization

@@ -20,6 +20,8 @@ export interface SiteInfoContext {
   mineColor?: "white" | "green" | "red" | "blue";
   /** For cities: the color of this city */
   cityColor?: "white" | "green" | "red" | "blue";
+  /** For cities: the effective level (1-11) of this city */
+  cityLevel?: number;
   /** True in Conquer and Hold scenarios (ownable Mage Towers, cross-recruit, 0 rep loss, VP) */
   isConquerAndHold?: boolean;
 }
@@ -57,6 +59,11 @@ function getEnemyRevealNote(context: SiteInfoContext): string {
   return context.hasUnrevealedEnemies && context.timeOfDay === TIME_OF_DAY_NIGHT
     ? " (revealed on assault)"
     : "";
+}
+
+function getCityGarrisonFightLabel(context: SiteInfoContext): string {
+  const prefix = context.cityLevel != null ? `Level ${context.cityLevel} ` : "";
+  return `${prefix}City garrison${getEnemyRevealNote(context)}`;
 }
 
 function capitalize(s: string): string {
@@ -651,7 +658,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
         };
       }
       return {
-        fight: `City garrison${getEnemyRevealNote(context)}`,
+        fight: getCityGarrisonFightLabel(context),
         special: ["Fortified (Siege required)", "Assault: −1 Reputation"],
       };
     },
@@ -662,7 +669,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
         };
       }
       return {
-        fight: `City garrison${getEnemyRevealNote(context)}`,
+        fight: getCityGarrisonFightLabel(context),
         isFortified: true,
         special: ["Assault: −1 Reputation"],
       };

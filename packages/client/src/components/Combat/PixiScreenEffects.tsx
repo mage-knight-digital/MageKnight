@@ -3,10 +3,10 @@
  * red and shaking for a wound, pale blue for a block, gold for a kill.
  */
 
-import { useEffect, useRef, useId } from "react";
+import { useEffect, useId } from "react";
 import { Container, Graphics } from "pixi.js";
-import { usePixiApp } from "../../contexts/PixiAppContext";
-import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import { usePixiOverlay } from "../../hooks/usePixiOverlay";
+import { Easing } from "../GameBoard/pixi/animations";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 
@@ -30,49 +30,10 @@ interface PixiScreenEffectsProps {
 
 export function PixiScreenEffects({ activeEffect, effectKey }: PixiScreenEffectsProps) {
   const uniqueId = useId();
-  const { app, overlayLayer } = usePixiApp();
-
-  const rootContainerRef = useRef<Container | null>(null);
-  const animManagerRef = useRef<AnimationManager | null>(null);
-  const isDestroyedRef = useRef(false);
-
-  // Set up the container (once)
-  useEffect(() => {
-    if (!app || !overlayLayer) return;
-    isDestroyedRef.current = false;
-
-    // Create root container for effects
-    const rootContainer = new Container();
-    rootContainer.label = `screen-effects-${uniqueId}`;
-    rootContainer.zIndex = PIXI_Z_INDEX.SCREEN_EFFECTS;
-
-    overlayLayer.addChild(rootContainer);
-    overlayLayer.sortChildren();
-    rootContainerRef.current = rootContainer;
-
-    // Create animation manager
-    const animManager = new AnimationManager();
-    animManager.attach(app.ticker);
-    animManagerRef.current = animManager;
-
-    return () => {
-      isDestroyedRef.current = true;
-
-      if (animManagerRef.current) {
-        animManagerRef.current.cancelAll();
-        animManagerRef.current.detach();
-        animManagerRef.current = null;
-      }
-
-      if (rootContainerRef.current) {
-        if (rootContainerRef.current.parent) {
-          rootContainerRef.current.parent.removeChild(rootContainerRef.current);
-        }
-        rootContainerRef.current.destroy({ children: true });
-        rootContainerRef.current = null;
-      }
-    };
-  }, [app, overlayLayer, uniqueId]);
+  const { app, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
+    label: `screen-effects-${uniqueId}`,
+    zIndex: PIXI_Z_INDEX.SCREEN_EFFECTS,
+  });
 
   // Trigger effect when activeEffect changes
   useEffect(() => {
@@ -173,7 +134,7 @@ export function PixiScreenEffects({ activeEffect, effectKey }: PixiScreenEffects
         },
       });
     }
-  }, [activeEffect, effectKey, app]);
+  }, [activeEffect, effectKey, app, rootContainerRef, animManagerRef, isDestroyedRef]);
 
   return null;
 }

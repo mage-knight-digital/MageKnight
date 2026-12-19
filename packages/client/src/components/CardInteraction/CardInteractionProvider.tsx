@@ -8,7 +8,7 @@
  * to this file without changing the context identity.
  */
 
-import { useReducer, type ReactNode } from "react";
+import { useMemo, useReducer, type ReactNode } from "react";
 import {
   type CardInteractionState,
   type CardInteractionAction,
@@ -272,9 +272,10 @@ interface CardInteractionProviderProps {
 
 export function CardInteractionProvider({ children }: CardInteractionProviderProps) {
   const [state, dispatch] = useReducer(cardInteractionReducer, INITIAL_STATE);
+  const value = useMemo(() => ({ state, dispatch }), [state, dispatch]);
 
   return (
-    <CardInteractionContext.Provider value={{ state, dispatch }}>
+    <CardInteractionContext.Provider value={value}>
       {children}
     </CardInteractionContext.Provider>
   );

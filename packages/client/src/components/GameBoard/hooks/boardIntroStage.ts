@@ -32,6 +32,7 @@ import {
   TOKEN_DROP_DURATION,
   getOrCreateHeroContainer,
   renderBoardShape,
+  renderCityMarkers,
   renderEnemies,
   renderHeroIntoContainer,
   renderOverlayTiles,
@@ -228,6 +229,14 @@ export function runBoardIntroStage(
           );
           if (isCancelledOrReset()) return;
 
+          const introCityMarkersResult = await renderCityMarkers(
+            layers,
+            currentMap.hexes,
+            undefined,
+            isCancelledOrReset
+          );
+          if (isCancelledOrReset()) return;
+
           const introOverlaysResult = await renderOverlayTiles(
             layers,
             currentMap.hexes,
@@ -301,6 +310,9 @@ export function runBoardIntroStage(
           );
           prevMapSignaturesRef.current = {
             ...currentSignatures,
+            cityMarkers: introCityMarkersResult.complete
+              ? currentSignatures.cityMarkers
+              : INCOMPLETE_LAYER_SIGNATURE,
             overlays: introOverlaysResult.complete
               ? currentSignatures.overlays
               : INCOMPLETE_LAYER_SIGNATURE,

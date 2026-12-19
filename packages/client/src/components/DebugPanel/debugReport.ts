@@ -1,6 +1,6 @@
 import type { RustEvent } from "@mage-knight/shared";
-import type { ActionLogEntry } from "../../context/GameContext";
-import type { ReplayContextValue } from "../../context/ReplayContext";
+import type { ActionLogEntry } from "../../contexts/GameContext";
+import type { ReplayContextValue } from "../../contexts/ReplayContext";
 import {
   actionData,
   actionType,

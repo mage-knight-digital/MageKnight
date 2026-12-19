@@ -31,7 +31,8 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use tower_http::cors::CorsLayer;
 
 use lobby::{
-    AttachedConnection, ConnectionCloseReason, LobbyError, RoomRegistry, ROOM_PRUNE_INTERVAL,
+    AttachedConnection, ConnectionCloseReason, CreateRoomOptions, LobbyError, RoomRegistry,
+    ROOM_PRUNE_INTERVAL,
 };
 use local_sessions::{
     create_session_from_new_game, AbandonTarget, AttachedLocalSession, LocalSessionError,
@@ -108,14 +109,16 @@ async fn create_game_handler(
 ) -> HttpApiResult<RoomBootstrapResponse> {
     let mut registry = state.registry.lock().await;
     let resp = registry
-        .create_room_with_balanced(
-            req.player_count,
-            req.scenario_id,
-            req.seed,
-            req.hero_id,
-            req.day_night_sequence,
-            req.balanced_development.unwrap_or(false),
-        )
+        .create_room_with_options(CreateRoomOptions {
+            player_count: req.player_count,
+            scenario_id: req.scenario_id,
+            seed: req.seed,
+            hero_id: req.hero_id,
+            day_night_sequence: req.day_night_sequence,
+            balanced_development: req.balanced_development.unwrap_or(false),
+            city_level: req.city_level,
+            random_cities: req.random_cities.unwrap_or(false),
+        })
         .map_err(lobby_http_error)?;
     Ok((StatusCode::CREATED, Json(resp)))
 }
@@ -911,6 +914,8 @@ async fn handle_ws_text_frame(
             day_night_sequence,
             balanced_development,
             just_fame_variant,
+            random_cities,
+            city_level,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -950,6 +955,8 @@ async fn handle_ws_text_frame(
                     balanced_development,
                     dev_debug_enabled: allow_raw_json,
                     just_fame_variant,
+                    random_cities,
+                    city_level,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1004,6 +1011,8 @@ async fn handle_ws_text_frame(
                     balanced_development,
                     dev_debug_enabled: true,
                     just_fame_variant: None,
+                    random_cities: None,
+                    city_level: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1061,16 +1070,20 @@ async fn handle_ws_text_frame(
             hero_id,
             day_night_sequence,
             balanced_development,
+            random_cities,
+            city_level,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
-                reg.create_room_with_balanced(
+                reg.create_room_with_options(CreateRoomOptions {
                     player_count,
                     scenario_id,
                     seed,
                     hero_id,
                     day_night_sequence,
-                    balanced_development.unwrap_or(false),
-                )
+                    balanced_development: balanced_development.unwrap_or(false),
+                    city_level,
+                    random_cities: random_cities.unwrap_or(false),
+                })
             })
             .await;
             let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
@@ -1138,6 +1151,35 @@ async fn handle_ws_text_frame(
                             epoch,
                             Instant::now(),
                         );
+                        match res {
+                            Ok(update) => update,
+                            Err(err) => {
+                                if matches!(err, LocalSessionError::SessionSuperseded) {
+                                    close_after_error = Some(ConnectionCloseReason::Superseded);
+                                }
+                                err.to_server_error()
+                            }
+                        }
+                    }
+                };
+                vec![msg]
+            }
+        }
+
+        ClientMessage::Concede => {
+            if let Some(binding) = slot.room_binding.as_ref() {
+                let res = {
+                    let mut reg = registry.lock().await;
+                    reg.concede(&binding.game_id, &binding.player_id, binding.conn_id)
+                };
+                let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
+                close_after_error = close_reason;
+                msgs
+            } else {
+                let msg = match slot.local_binding.as_ref() {
+                    None => ServerMessage::error("No active game. Send new_game first."),
+                    Some(binding) => {
+                        let res = local_sessions.lock().await.concede(binding, Instant::now());
                         match res {
                             Ok(update) => update,
                             Err(err) => {
@@ -1854,6 +1896,8 @@ mod tests {
                 hero_id,
                 day_night_sequence,
                 balanced_development,
+                random_cities,
+                city_level,
             } => {
                 assert_eq!(player_count, 3);
                 assert_eq!(scenario_id.as_deref(), Some(SCENARIO_BLITZ_CONQUEST_3P));
@@ -1861,6 +1905,8 @@ mod tests {
                 assert_eq!(hero_id, Some(Hero::Goldyx));
                 assert!(day_night_sequence.is_none());
                 assert!(balanced_development.is_none());
+                assert!(random_cities.is_none());
+                assert!(city_level.is_none());
             }
             _ => panic!("expected create_room"),
         }
@@ -1909,6 +1955,8 @@ mod tests {
             ],
             day_night_sequence: None,
             balanced_development: false,
+            random_cities: false,
+            city_level: None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -7299,6 +7347,648 @@ mod tests {
             hotseat.state.scenario_config.scoring_config.as_ref().unwrap().achievements.mode,
             AchievementMode::CoopLowestOnly
         );
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn city_level_validates_and_overrides_solo_conquest_garrisons_over_http_ws_and_local() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use mk_data::city_garrison::get_city_garrison;
+        use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_2P, SCENARIO_SOLO_CONQUEST};
+        use mk_types::enums::{BasicManaColor, SiteType, TileId};
+        use mk_types::hex::HexCoord;
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        // 1. HTTP POST /games rejects 0 and 12 with 400 + invalid_payload.
+        for invalid in [0, 12] {
+            let bad_req = Request::builder()
+                .method("POST")
+                .uri("/games")
+                .header("content-type", "application/json")
+                .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                .body(Body::from(
+                    serde_json::json!({
+                        "playerCount": 2,
+                        "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                        "cityLevel": invalid
+                    })
+                    .to_string(),
+                ))
+                .unwrap();
+            let bad_resp = app.clone().oneshot(bad_req).await.unwrap();
+            assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+            let bad_body: serde_json::Value = serde_json::from_slice(
+                &axum::body::to_bytes(bad_resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(bad_body["error"], protocol::ERR_INVALID_PAYLOAD);
+        }
+
+        // 2. HTTP POST /games accepts valid cityLevel and exposes it in LobbyState.
+        let ok_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "cityLevel": 9
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let ok_resp = app.clone().oneshot(ok_req).await.unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::CREATED);
+        let ok_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ok_body["lobby"]["cityLevel"], serde_json::json!(9));
+
+        // 3. WS create_room and new_game (Solo & Hotseat) reject 0 and 12 with invalid_payload.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        for invalid in [0, 12] {
+            ws_send_json(
+                &mut ws,
+                serde_json::json!({
+                    "type": "create_room",
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "cityLevel": invalid
+                }),
+            )
+            .await;
+            let err_room = ws_recv_json(&mut ws).await;
+            assert_eq!(err_room["type"], "error");
+            assert_eq!(err_room["errorCode"], protocol::ERR_INVALID_PAYLOAD);
+
+            ws_send_json(
+                &mut ws,
+                serde_json::json!({
+                    "type": "new_game",
+                    "hero": "arythea",
+                    "scenarioId": SCENARIO_SOLO_CONQUEST,
+                    "cityLevel": invalid
+                }),
+            )
+            .await;
+            let err_solo = ws_recv_json(&mut ws).await;
+            assert_eq!(err_solo["type"], "error");
+            assert_eq!(err_solo["errorCode"], protocol::ERR_INVALID_PAYLOAD);
+
+            ws_send_json(
+                &mut ws,
+                serde_json::json!({
+                    "type": "new_game",
+                    "launchMode": "hotseat",
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "players": [
+                        { "playerId": DEFAULT_PLAYER_ID, "hero": "arythea" },
+                        { "playerId": TEST_PLAYER_1, "hero": "tovak" }
+                    ],
+                    "cityLevel": invalid
+                }),
+            )
+            .await;
+            let err_hotseat = ws_recv_json(&mut ws).await;
+            assert_eq!(err_hotseat["type"], "error");
+            assert_eq!(err_hotseat["errorCode"], protocol::ERR_INVALID_PAYLOAD);
+        }
+
+        // 4. Default solo_conquest preserves city_levels == [5, 8].
+        let default_solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(SCENARIO_SOLO_CONQUEST.to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(default_solo.state.scenario_config.city_levels, vec![5, 8]);
+        assert_eq!(default_solo.state.scenario_config.default_city_level, 5);
+
+        // 5. Overriding solo_conquest to cityLevel: 9 clears city_levels and yields level-9
+        //    garrisons AND ClientSite.city_level == Some(9) for BOTH revealed cities.
+        let mut override_solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(SCENARIO_SOLO_CONQUEST.to_string()),
+            city_level: Some(9),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(override_solo.state.scenario_config.default_city_level, 9);
+        assert!(override_solo.state.scenario_config.city_levels.is_empty());
+        assert_eq!(override_solo.state.city_level, 9);
+
+        let state = &mut override_solo.state;
+        state.map.tile_deck.countryside.clear();
+        state.map.tile_deck.core = vec![TileId::Core5GreenCity, TileId::Core6BlueCity];
+
+        let explore_next_slot = |state: &mut mk_types::state::GameState| -> HexCoord {
+            let slot_coord = state
+                .map
+                .tile_slots
+                .values()
+                .filter(|slot| !slot.filled)
+                .map(|slot| slot.coord)
+                .min_by_key(|coord| {
+                    state
+                        .map
+                        .hexes
+                        .values()
+                        .map(|hex| hex.coord.distance(*coord))
+                        .min()
+                        .unwrap_or(u32::MAX)
+                })
+                .expect("unfilled tile slot");
+            let anchor = state
+                .map
+                .hexes
+                .values()
+                .map(|hex| hex.coord)
+                .min_by_key(|coord| coord.distance(slot_coord))
+                .expect("existing map hex");
+            state.players[0].position = Some(anchor);
+            state.players[0].move_points = 100;
+            mk_engine::movement::execute_explore(state, 0, slot_coord).unwrap();
+            slot_coord
+        };
+
+        let first_center = explore_next_slot(state);
+        let second_center = explore_next_slot(state);
+
+        assert_eq!(mk_engine::movement::city_level_at(state, first_center), 9);
+        assert_eq!(mk_engine::movement::city_level_at(state, second_center), 9);
+
+        let client_state =
+            mk_engine::client_state::to_client_state(state, &state.players[0].id.clone());
+        let first_client_site = client_state.map.hexes[&first_center.key()]
+            .site
+            .as_ref()
+            .unwrap();
+        let second_client_site = client_state.map.hexes[&second_center.key()]
+            .site
+            .as_ref()
+            .unwrap();
+        assert_eq!(first_client_site.site_type, SiteType::City);
+        assert_eq!(first_client_site.city_level, Some(9));
+        assert_eq!(second_client_site.site_type, SiteType::City);
+        assert_eq!(second_client_site.city_level, Some(9));
+
+        // Assault both cities and verify both draw level-9 garrisons (not 5 and 8),
+        // comparing sorted color multisets because Blue level 8 and 9 share length 4.
+        let sorted_colors = |colors: Vec<mk_types::enums::EnemyColor>| {
+            let mut sorted = colors;
+            sorted.sort_by_key(|c| format!("{c:?}"));
+            sorted
+        };
+        state.players[0].position = Some(HexCoord::new(first_center.q - 1, first_center.r));
+        state.players[0].move_points = 100;
+        mk_engine::movement::execute_move(state, 0, first_center).unwrap();
+        let actual_green = sorted_colors(
+            state.map.hexes[&first_center.key()]
+                .enemies
+                .iter()
+                .map(|e| e.color)
+                .collect(),
+        );
+        let expected_green = sorted_colors(get_city_garrison(BasicManaColor::Green, 9).to_vec());
+        assert_eq!(actual_green, expected_green);
+
+        state.combat = None;
+        state.players[0].position = Some(HexCoord::new(second_center.q - 1, second_center.r));
+        state.players[0].move_points = 100;
+        mk_engine::movement::execute_move(state, 0, second_center).unwrap();
+        let actual_blue = sorted_colors(
+            state.map.hexes[&second_center.key()]
+                .enemies
+                .iter()
+                .map(|e| e.color)
+                .collect(),
+        );
+        let expected_blue = sorted_colors(get_city_garrison(BasicManaColor::Blue, 9).to_vec());
+        let blue_level_8 = sorted_colors(get_city_garrison(BasicManaColor::Blue, 8).to_vec());
+        assert_eq!(actual_blue, expected_blue);
+        assert_ne!(actual_blue, blue_level_8);
+
+        // 6. Reject cityLevel on non-assaultable scenarios via HTTP POST /games and Solo NewGame.
+        for rejected in [
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+            mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+            mk_data::scenarios::SCENARIO_MINE_LIBERATION_2P,
+        ] {
+            let bad_req = Request::builder()
+                .method("POST")
+                .uri("/games")
+                .header("content-type", "application/json")
+                .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                .body(Body::from(
+                    serde_json::json!({
+                        "playerCount": 2,
+                        "scenarioId": rejected,
+                        "cityLevel": 9
+                    })
+                    .to_string(),
+                ))
+                .unwrap();
+            let bad_resp = build_router(registry.clone(), local_sessions.clone(), None, false)
+                .oneshot(bad_req)
+                .await
+                .unwrap();
+            assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST, "{rejected}");
+            let bad_body: serde_json::Value = serde_json::from_slice(
+                &axum::body::to_bytes(bad_resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(bad_body["error"], protocol::ERR_INVALID_SCENARIO, "{rejected}");
+        }
+
+        let solo_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            city_level: Some(9),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(solo_err.code(), protocol::ERR_INVALID_SCENARIO);
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn ws_concede_online_room_and_hotseat_end_to_end() {
+        let registry: SharedRegistry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions: SharedLocalSessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let ws_url = format!("ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}");
+
+        // 1. Online 2p Conquer & Hold room
+        let (mut ws0, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        let (mut ws1, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "hello");
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws0,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+                "seed": 42,
+                "heroId": "arythea"
+            }),
+        )
+        .await;
+        let joined0 = ws_recv_json(&mut ws0).await;
+        assert_eq!(joined0["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "lobby_update");
+        let game_id = joined0["gameId"].as_str().unwrap().to_string();
+
+        // Concede before game starts -> ERR_GAME_NOT_STARTED
+        ws_send_json(&mut ws0, serde_json::json!({ "type": "concede" })).await;
+        let not_started_err = ws_recv_json(&mut ws0).await;
+        assert_eq!(not_started_err["type"], "error");
+        assert_eq!(not_started_err["errorCode"], protocol::ERR_GAME_NOT_STARTED);
+
+        ws_send_json(&mut ws1, serde_json::json!({ "type": "join_game", "gameId": game_id })).await;
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "lobby_update");
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "lobby_update");
+
+        ws_send_json(&mut ws1, serde_json::json!({ "type": "select_hero", "heroId": "tovak" }))
+            .await;
+        // Both receive lobby_update, game_started, state_update
+        let mut p0_update = None;
+        let mut p1_update = None;
+        for _ in 0..3 {
+            let m0 = ws_recv_json(&mut ws0).await;
+            if m0["type"] == "state_update" {
+                p0_update = Some(m0);
+            }
+            let m1 = ws_recv_json(&mut ws1).await;
+            if m1["type"] == "state_update" {
+                p1_update = Some(m1);
+            }
+        }
+        let p0_initial = p0_update.expect("p0 initial state_update");
+        let p1_initial = p1_update.expect("p1 initial state_update");
+        assert_eq!(p0_initial["state"]["concedeAllowed"], true);
+        assert_eq!(p1_initial["state"]["concedeAllowed"], true);
+        let stale_epoch = p0_initial["epoch"].as_u64().unwrap();
+        let stale_action = p0_initial["legal_actions"]
+            .as_array()
+            .and_then(|arr| arr.first().cloned())
+            .unwrap_or_else(|| serde_json::json!("EndTurn"));
+
+        // Inject active combat -> concede must fail with ERR_CONCEDE_NOT_ALLOWED without epoch bump
+        registry.lock().await.mutate_room_game_and_broadcast(&game_id, |state, _| {
+            let token = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+            mk_engine::combat::execute_enter_combat(
+                state,
+                0,
+                &[token],
+                false,
+                None,
+                Default::default(),
+            )
+            .expect("enter combat");
+        });
+        let p0_combat = ws_recv_json(&mut ws0).await;
+        let p1_combat = ws_recv_json(&mut ws1).await;
+        assert!(p0_combat["state"].get("concedeAllowed").is_none());
+        assert!(p1_combat["state"].get("concedeAllowed").is_none());
+        let combat_epoch = p0_combat["epoch"].as_u64().unwrap();
+
+        ws_send_json(&mut ws1, serde_json::json!({ "type": "concede" })).await;
+        let combat_err = ws_recv_json(&mut ws1).await;
+        assert_eq!(combat_err["type"], "error");
+        assert_eq!(combat_err["errorCode"], protocol::ERR_CONCEDE_NOT_ALLOWED);
+
+        // Clear combat -> non-active player_1 concedes immediately
+        registry.lock().await.mutate_room_game_and_broadcast(&game_id, |state, _| {
+            assert_eq!(state.action_epoch, combat_epoch);
+            state.combat = None;
+        });
+        let _ = ws_recv_json(&mut ws0).await;
+        let _ = ws_recv_json(&mut ws1).await;
+
+        ws_send_json(&mut ws1, serde_json::json!({ "type": "concede" })).await;
+        let p0_end = ws_recv_json(&mut ws0).await;
+        let p1_end = ws_recv_json(&mut ws1).await;
+        for msg in [&p0_end, &p1_end] {
+            assert_eq!(msg["type"], "state_update");
+            assert_eq!(msg["state"]["gameEnded"], true);
+            assert_eq!(msg["state"]["winningPlayerId"], DEFAULT_PLAYER_ID);
+            assert_eq!(msg["state"]["finalScoreResult"]["isTied"], false);
+            assert_eq!(
+                msg["state"]["finalScoreResult"]["concededByPlayerId"],
+                TEST_PLAYER_1
+            );
+            assert!(msg["state"].get("concedeAllowed").is_none());
+            assert_eq!(msg["legal_actions"].as_array().unwrap().len(), 0);
+            assert!(msg["epoch"].as_u64().unwrap() > combat_epoch);
+            assert!(msg["events"].as_array().unwrap().iter().any(|ev| {
+                ev["type"] == "gameEnded"
+                    && ev["reason"] == mk_types::events::GAME_ENDED_REASON_CONCEDED
+            }));
+        }
+
+        // Subsequent in-flight action from player_0 is rejected
+        ws_send_json(
+            &mut ws0,
+            serde_json::json!({ "type": "action", "action": stale_action, "epoch": stale_epoch }),
+        )
+        .await;
+        let post_end_action_err = ws_recv_json(&mut ws0).await;
+        assert_eq!(post_end_action_err["type"], "error");
+        let code = post_end_action_err["errorCode"].as_str().unwrap();
+        assert!(
+            code == ERR_STALE_EPOCH || code == ERR_ACTION_NOT_LEGAL,
+            "expected stale_epoch or action_not_legal, got {code}: {}",
+            post_end_action_err["message"]
+        );
+
+        // Second concede is rejected with ERR_CONCEDE_NOT_ALLOWED
+        ws_send_json(&mut ws0, serde_json::json!({ "type": "concede" })).await;
+        let second_concede_err = ws_recv_json(&mut ws0).await;
+        assert_eq!(second_concede_err["type"], "error");
+        assert_eq!(
+            second_concede_err["errorCode"],
+            protocol::ERR_CONCEDE_NOT_ALLOWED
+        );
+
+        // 2. Hotseat 2p Conquer & Hold + reconnect replay
+        let (mut hws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        assert_eq!(ws_recv_json(&mut hws).await["type"], "hello");
+        ws_send_json(
+            &mut hws,
+            serde_json::json!({
+                "type": "new_game",
+                "launchMode": "hotseat",
+                "scenarioId": mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+                "seed": 99,
+                "players": [
+                    { "playerId": DEFAULT_PLAYER_ID, "hero": "arythea" },
+                    { "playerId": TEST_PLAYER_1, "hero": "tovak" }
+                ]
+            }),
+        )
+        .await;
+        let created = ws_recv_json(&mut hws).await;
+        assert_eq!(created["type"], "local_session_created");
+        let session_id = created["sessionId"].as_str().unwrap().to_string();
+        let session_token = created["sessionToken"].as_str().unwrap().to_string();
+        let initial_hotseat = ws_recv_json(&mut hws).await;
+        let pre_concede_epoch = initial_hotseat["epoch"].as_u64().unwrap();
+        let active_id = initial_hotseat["state"]["viewerPlayerId"]
+            .as_str()
+            .expect("viewerPlayerId present")
+            .to_string();
+        let other_id = if active_id == DEFAULT_PLAYER_ID {
+            TEST_PLAYER_1
+        } else {
+            DEFAULT_PLAYER_ID
+        };
+        assert_eq!(initial_hotseat["state"]["concedeAllowed"], true);
+
+        ws_send_json(&mut hws, serde_json::json!({ "type": "concede" })).await;
+        let hotseat_end = ws_recv_json(&mut hws).await;
+        assert_eq!(hotseat_end["type"], "state_update");
+        assert_eq!(hotseat_end["state"]["gameEnded"], true);
+        assert_eq!(hotseat_end["state"]["winningPlayerId"], other_id);
+        assert_eq!(
+            hotseat_end["state"]["finalScoreResult"]["concededByPlayerId"],
+            active_id
+        );
+
+        // Reconnect replays GameEnded event newer than pre_concede_epoch
+        let (mut hws2, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        assert_eq!(ws_recv_json(&mut hws2).await["type"], "hello");
+        ws_send_json(
+            &mut hws2,
+            serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": pre_concede_epoch
+            }),
+        )
+        .await;
+        let resumed = ws_recv_json(&mut hws2).await;
+        assert_eq!(resumed["type"], "state_update");
+        assert_eq!(resumed["state"]["gameEnded"], true);
+        assert!(resumed["events"].as_array().unwrap().iter().any(|ev| {
+            ev["type"] == "gameEnded"
+                && ev["reason"] == mk_types::events::GAME_ENDED_REASON_CONCEDED
+        }));
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn random_cities_propagates_over_http_ws_solo_and_hotseat() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        // 1. Solo new_game propagates random_cities and populates tile_deck.city_colors.
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            random_cities: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.random_cities);
+        assert_eq!(solo.state.map.tile_deck.city_colors.len(), 4);
+
+        // 2. Hotseat new_game propagates random_cities and populates tile_deck.city_colors.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            random_cities: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.random_cities);
+        assert_eq!(hotseat.state.map.tile_deck.city_colors.len(), 4);
+
+        // 3. HTTP POST /games accepts randomCities: true and exposes it on LobbyState.
+        let http_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "randomCities": true
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let http_resp = app.clone().oneshot(http_req).await.unwrap();
+        assert_eq!(http_resp.status(), StatusCode::CREATED);
+        let http_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(http_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(http_body["lobby"]["randomCities"], serde_json::json!(true));
+
+        // 4. Default HTTP POST /games omits randomCities from LobbyState JSON.
+        let default_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let default_resp = app.clone().oneshot(default_req).await.unwrap();
+        assert_eq!(default_resp.status(), StatusCode::CREATED);
+        let default_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(default_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(default_body["lobby"].get("randomCities").is_none());
+
+        // 5. WS create_room propagates randomCities: true.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "heroId": "arythea",
+                "randomCities": true
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(joined["lobby"]["randomCities"], serde_json::json!(true));
 
         server_task.abort();
     }
