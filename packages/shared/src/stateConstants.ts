@@ -27,4 +27,5 @@ export const ROUND_PHASE_PLAYER_TURNS = "player_turns" as const;
 
 export type RoundPhase =
   | typeof ROUND_PHASE_TACTICS_SELECTION
+  | typeof ROUND_PHASE_TACTIC_REMOVAL
   | typeof ROUND_PHASE_PLAYER_TURNS;

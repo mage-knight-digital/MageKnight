@@ -71,8 +71,6 @@ pub enum EndTurnResult {
 pub enum EndTurnError {
     /// Player hasn't played or discarded any card this turn (minimum turn requirement).
     MinimumTurnRequirementNotMet,
-    /// Cannot end turn on a non-City, non-Portal hex occupied by an ally in cooperative mode.
-    CannotEndTurnOnAllyHex,
     /// Invalid player index.
     InvalidPlayerIndex,
 }
@@ -103,9 +101,9 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 {
                     return Err(EndTurnError::MinimumTurnRequirementNotMet);
                 }
-                if crate::movement::is_blocked_from_ending_turn_by_ally(state, player_idx) {
-                    return Err(EndTurnError::CannotEndTurnOnAllyHex);
-                }
+                // Rulebook "End of the Turn" step 2 (Forced Withdrawal) runs before
+                // step 4 site benefits so benefits apply to the destination space.
+                crate::movement::apply_forced_withdrawal_from_ally_hex(state, player_idx);
                 let player = &mut state.players[player_idx];
 
                 player.end_turn_step = EndTurnStage::ScheduledEffects;

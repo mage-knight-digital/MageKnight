@@ -2284,33 +2284,29 @@ fn full_cooperation_team_rules_ally_keep_and_hex_sharing() {
     }
     assert_eq!(crate::end_turn::count_adjacent_site_hand_bonus(&state, 0), 2);
 
-    // Sharing a Portal is allowed for ending turn.
+    // Sharing a Portal is allowed for ending turn (no Forced Withdrawal, no Wound).
     state.players[0].position = Some(origin);
     state.players[1].position = Some(origin);
     state.players[0]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
-    assert!(!crate::movement::is_blocked_from_ending_turn_by_ally(&state, 0));
+    assert!(!crate::movement::needs_forced_withdrawal_from_ally(&state, 0));
     assert!(crate::legal_actions::enumerate_legal_actions(&state, 0)
         .actions
         .contains(&LegalAction::EndTurn));
 
-    // Sharing a non-City, non-Portal hex blocks ending turn.
+    // Sharing a non-City, non-Portal hex triggers Forced Withdrawal on EndTurn (never blocks).
     if let Some(hex) = state.map.hexes.get_mut(&plain_hex.key()) {
         hex.site = None;
     }
     state.players[0].position = Some(plain_hex);
     state.players[1].position = Some(plain_hex);
-    assert!(crate::movement::is_blocked_from_ending_turn_by_ally(&state, 0));
-    assert!(!crate::legal_actions::enumerate_legal_actions(&state, 0)
+    assert!(crate::movement::needs_forced_withdrawal_from_ally(&state, 0));
+    assert!(crate::legal_actions::enumerate_legal_actions(&state, 0)
         .actions
         .contains(&LegalAction::EndTurn));
-    assert_eq!(
-        crate::end_turn::end_turn(&mut state, 0).unwrap_err(),
-        crate::end_turn::EndTurnError::CannotEndTurnOnAllyHex
-    );
 
-    // Sharing a conquered City IS allowed for ending turn.
+    // Sharing a conquered City IS allowed for ending turn (no Forced Withdrawal).
     if let Some(hex) = state.map.hexes.get_mut(&plain_hex.key()) {
         hex.site = Some(Site {
             site_type: SiteType::City,
@@ -2322,7 +2318,89 @@ fn full_cooperation_team_rules_ally_keep_and_hex_sharing() {
             deep_mine_colors: None,
         });
     }
-    assert!(!crate::movement::is_blocked_from_ending_turn_by_ally(&state, 0));
+    assert!(!crate::movement::needs_forced_withdrawal_from_ally(&state, 0));
+}
+
+#[test]
+fn full_cooperation_forced_withdrawal_prevents_soft_lock_on_assault_retreat_and_zero_move() {
+    // Path A: failed assault withdraws onto ally-occupied non-City/non-Portal hex with
+    // move_points == 0, HAS_COMBATTED_THIS_TURN set, and empty undo stack.
+    let mut state_a = create_full_coop_2p(42);
+    state_a.round_phase = RoundPhase::PlayerTurns;
+    state_a.turn_order = vec![
+        PlayerId::from("player_0"),
+        PlayerId::from("player_1"),
+        PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
+    ];
+    state_a.current_player_index = 0;
+
+    let ally_hex = HexCoord::new(1, 0);
+    let safe_hex = HexCoord::new(0, 0);
+    state_a.players[0].position = Some(ally_hex);
+    state_a.players[1].position = Some(ally_hex);
+    state_a.players[0].move_points = 0;
+    state_a.players[0].flags.insert(
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+            | PlayerFlags::HAS_COMBATTED_THIS_TURN
+            | PlayerFlags::HAS_MOVED_THIS_TURN,
+    );
+    let wounds_before = state_a.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+        .count();
+    let undo_a = UndoStack::new();
+    assert!(!undo_a.can_undo());
+    let legal_a = crate::legal_actions::enumerate_legal_actions_with_undo(&state_a, 0, &undo_a);
+    assert!(legal_a.actions.contains(&LegalAction::EndTurn));
+
+    let mut undo_a_mut = undo_a;
+    let epoch = state_a.action_epoch;
+    apply_legal_action(&mut state_a, &mut undo_a_mut, 0, &LegalAction::EndTurn, epoch).unwrap();
+    let withdrawn_pos = state_a.players[0].position.expect("player must remain on map");
+    assert_ne!(withdrawn_pos, ally_hex, "player must withdraw off ally hex");
+    assert_eq!(withdrawn_pos.distance(ally_hex), 1);
+    assert_eq!(state_a.players[1].position, Some(ally_hex), "ally stays put");
+    // Forced Withdrawal adds 1 Wound per step backtracked (checked before card draw / EoR;
+    // player_0 still owns at least wounds_before + 1 wounds across all zones).
+    let wounds_after = state_a.players[0]
+        .hand
+        .iter()
+        .chain(state_a.players[0].discard.iter())
+        .chain(state_a.players[0].deck.iter())
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+        .count();
+    assert_eq!(wounds_after, wounds_before + 1);
+
+    // Path B: normal move ends on ally hex with move_points == 0 after checkpoint clears undo.
+    let mut state_b = create_full_coop_2p(7);
+    state_b.round_phase = RoundPhase::PlayerTurns;
+    state_b.turn_order = vec![
+        PlayerId::from("player_0"),
+        PlayerId::from("player_1"),
+        PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
+    ];
+    state_b.current_player_index = 0;
+    state_b.players[0].position = Some(safe_hex);
+    state_b.players[1].position = Some(ally_hex);
+    state_b.players[0].move_points = 0;
+    state_b.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    state_b.players[0].position = Some(ally_hex);
+    let mut undo_b = UndoStack::new();
+    undo_b.set_checkpoint();
+    let legal_b = crate::legal_actions::enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
+    assert!(legal_b.actions.contains(&LegalAction::EndTurn));
+    let epoch_b = state_b.action_epoch;
+    apply_legal_action(&mut state_b, &mut undo_b, 0, &LegalAction::EndTurn, epoch_b).unwrap();
+    let pos_b = state_b.players[0].position.expect("player must remain on map");
+    assert_ne!(pos_b, ally_hex);
+    assert_eq!(state_b.players[1].position, Some(ally_hex));
+    assert_eq!(
+        crate::legal_actions::active_player_id(&state_b).map(|id| id.as_str()),
+        Some("player_1")
+    );
 }
 
 #[test]

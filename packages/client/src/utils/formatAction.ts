@@ -67,6 +67,9 @@ export function formatAction(action: LegalAction): string {
   if ("SelectTactic" in action) {
     return `Tactic: ${formatEntityName(action.SelectTactic.tactic_id)}`;
   }
+  if ("RemoveTactic" in action) {
+    return `Remove tactic: ${formatEntityName(action.RemoveTactic.tactic_id)}`;
+  }
   if ("Move" in action) {
     const t = action.Move.target;
     return `Move to (${t.q},${t.r})`;

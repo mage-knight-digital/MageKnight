@@ -721,9 +721,9 @@ pub(crate) fn allows_hero_stacking(hex: &HexState) -> bool {
     })
 }
 
-/// Whether `player_idx` is blocked from ending their turn because they share a
-/// non-City, non-Portal hex with an ally in a cooperative scenario.
-pub(crate) fn is_blocked_from_ending_turn_by_ally(state: &GameState, player_idx: usize) -> bool {
+/// Whether `player_idx` shares a non-City, non-Portal hex with an ally in a
+/// cooperative scenario and must perform Forced Withdrawal when ending their turn.
+pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: usize) -> bool {
     if !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config) {
         return false;
     }
@@ -741,6 +741,75 @@ pub(crate) fn is_blocked_from_ending_turn_by_ally(state: &GameState, player_idx:
         .iter()
         .enumerate()
         .any(|(idx, p)| idx != player_idx && p.position == Some(pos))
+}
+
+/// Apply Forced Withdrawal when ending a turn on an ally-occupied non-City,
+/// non-Portal hex in a cooperative scenario (rulebook p.10 "Forced Withdrawal"
+/// & p.14 Team Rules).
+///
+/// Deterministically moves the player via BFS to the nearest revealed safe space
+/// (expanding passable non-wall edges in `HexDirection::ALL` order) and adds
+/// one Wound card to their hand per step withdrawn. Returns the step count
+/// (`0` if no withdrawal was needed or no safe space exists on the map).
+pub(crate) fn apply_forced_withdrawal_from_ally_hex(
+    state: &mut GameState,
+    player_idx: usize,
+) -> usize {
+    use std::collections::{BTreeSet, VecDeque};
+
+    if !needs_forced_withdrawal_from_ally(state, player_idx) {
+        return 0;
+    }
+    let Some(start) = state.players[player_idx].position else {
+        return 0;
+    };
+
+    let mut visited = BTreeSet::new();
+    visited.insert((start.q, start.r));
+    let mut queue = VecDeque::new();
+    queue.push_back((start, 0usize));
+
+    let mut destination: Option<(HexCoord, usize)> = None;
+    while let Some((cur, dist)) = queue.pop_front() {
+        for &dir in &HexDirection::ALL {
+            let next = cur.neighbor(dir);
+            if !visited.insert((next.q, next.r)) {
+                continue;
+            }
+            if has_wall_between(&state.map, cur, next) {
+                continue;
+            }
+            let Some(next_hex) = state.map.hexes.get(&next.key()) else {
+                continue;
+            };
+            let next_dist = dist + 1;
+            if is_safe_space(state, player_idx, next) {
+                destination = Some((next, next_dist));
+                break;
+            }
+            if get_terrain_cost(next_hex.terrain, state.time_of_day).is_some() {
+                queue.push_back((next, next_dist));
+            }
+        }
+        if destination.is_some() {
+            break;
+        }
+    }
+
+    let Some((dest, steps)) = destination else {
+        return 0;
+    };
+
+    state.players[player_idx].position = Some(dest);
+    for _ in 0..steps {
+        state.players[player_idx]
+            .hand
+            .push(mk_types::ids::CardId::from(mk_data::cards::CARD_WOUND));
+        if let Some(ref mut count) = state.wound_pile_count {
+            *count = count.saturating_sub(1);
+        }
+    }
+    steps
 }
 
 /// Whether `coord` is a safe space for `player_idx` to end movement on.
