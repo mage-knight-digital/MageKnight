@@ -25,12 +25,18 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v7: Krang Master of Chaos free start-of-turn rotation (`#1474`)
 /// - v8: Krang skill flip-back action & sources (`#1473`)
 /// - v9: Shades of Tezla location overlay site types (`#520`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 9;
+/// - v10: multi-hex rampaging challenge actions, mode, and sources (`#1027`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 10;
 
+pub(crate) const ACTION_ADD_RAMPAGING_HEX: &str = "ADD_RAMPAGING_HEX";
+pub(crate) const ACTION_CONFIRM_RAMPAGING_CHALLENGE: &str = "CONFIRM_RAMPAGING_CHALLENGE";
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
 pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
 pub(crate) const ACTION_FLIP_SKILL_BACK: &str = "FLIP_SKILL_BACK";
+pub(crate) const MODE_PENDING_RAMPAGING_CHALLENGE: &str = "pending_rampaging_challenge";
 pub(crate) const MODE_PENDING_VOLKARE_ATTACK: &str = "pending_volkare_attack";
+pub(crate) const SOURCE_RAMPAGING_CHALLENGE_ADD: &str = "rampaging_challenge.add";
+pub(crate) const SOURCE_RAMPAGING_CHALLENGE_CONFIRM: &str = "rampaging_challenge.confirm";
 pub(crate) const SOURCE_VOLKARE_FLEE: &str = "volkare_attack.flee";
 pub(crate) const SOURCE_VOLKARE_FULL_TURN: &str = "volkare_attack.full_turn";
 pub(crate) const SOURCE_VOLKARE_LIMITED: &str = "volkare_attack.limited";
@@ -246,13 +252,16 @@ pub fn encode_site_type(site_type: SiteType) -> u16 {
 // =============================================================================
 
 define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
-    "ACTIVATE_TACTIC", "ACTIVATE_UNIT", "ALTAR_TRIBUTE",
+    "ACTIVATE_TACTIC", "ACTIVATE_UNIT",
+    ACTION_ADD_RAMPAGING_HEX,
+    "ALTAR_TRIBUTE",
     "ANNOUNCE_END_OF_ROUND", "APPLY_BLOCK_BOOST",
     "ASSIGN_BANNER", "ASSIGN_DAMAGE",
     "BEGIN_INTERACTION", "BEGIN_PEACEFUL_MOMENT_HEALING",
     "BURN_MONASTERY", "BUY_SPELL",
     "CANCEL_COOPERATIVE_PROPOSAL", "CHALLENGE_RAMPAGING",
     "CHOOSE_LEVEL_UP_AA", "CHOOSE_LEVEL_UP_SKILL", "COMPLETE_REST",
+    ACTION_CONFIRM_RAMPAGING_CHALLENGE,
     "CONVERT_INFLUENCE_TO_BLOCK", "CONVERT_MOVE_TO_ATTACK",
     "DECLARE_ATTACK_TARGETS", "DECLARE_BLOCK", "DECLARE_REST",
     "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
@@ -304,6 +313,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_hex_cost_reduction", "pending_level_up",
     "pending_maximal_effect", "pending_meditation",
     "pending_plunder_decision",
+    MODE_PENDING_RAMPAGING_CHALLENGE,
     "pending_reward",
     "pending_source_opening_reroll", "pending_steady_tempo",
     "pending_tactic_decision", "pending_terrain_cost_reduction",
@@ -379,6 +389,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "pending_choice.scaling",
     "pending_choice.scout_peek_hex", "pending_choice.scout_peek_pile",
     "pending_reward.card",
+    SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
     "source_opening.keep", "source_opening.reroll",
     "pending_tactic_decision.card", "pending_tactic_decision.cards.0",
     "pending_tactic_decision.cards.1", "pending_tactic_decision.cards.2",
@@ -434,15 +445,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v9() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 9);
+    fn golden_vocab_fingerprints_match_v10() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 10);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 73, 0x85ff_04b0_d549_8f52),
-            (ACTION_TYPE_VOCAB_NAME, 79, 0xf6be_fa6c_9109_7104),
-            (MODE_VOCAB_NAME, 27, 0x4d3b_e453_4efd_2a62),
-            (SOURCE_VOCAB_NAME, 139, 0xf301_4859_0662_6815),
+            (ACTION_TYPE_VOCAB_NAME, 81, 0x943b_d5b0_1b8a_1313),
+            (MODE_VOCAB_NAME, 28, 0xe9f4_5fa2_22d3_6654),
+            (SOURCE_VOCAB_NAME, 141, 0xba6d_f6af_385e_ae50),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -560,7 +571,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 9);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 10);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

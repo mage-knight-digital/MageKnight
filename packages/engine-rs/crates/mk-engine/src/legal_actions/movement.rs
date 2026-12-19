@@ -4,7 +4,7 @@ use mk_types::modifier::RuleOverride;
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::card_play::is_rule_active;
-use crate::movement::{evaluate_move_step, is_pvp_keep_blocked};
+use crate::movement::{evaluate_move_step, find_adjacent_rampaging_hexes, is_pvp_keep_blocked};
 
 use super::utils::must_slow_recover;
 
@@ -30,22 +30,7 @@ pub(super) fn enumerate_challenges(
     }
 
     let pos = player.position.unwrap();
-    let mut challenge_hexes = Vec::new();
-
-    for dir in &HexDirection::ALL {
-        let neighbor = pos.neighbor(*dir);
-        if let Some(hex) = state.map.hexes.get(&neighbor.key()) {
-            // Hex must have both rampaging_enemies (type slots) and drawn enemies
-            if !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty() {
-                challenge_hexes.push(neighbor);
-            }
-        }
-    }
-
-    // Sort by (q, r) for determinism.
-    challenge_hexes.sort_by(|a, b| a.q.cmp(&b.q).then(a.r.cmp(&b.r)));
-
-    for hex in challenge_hexes {
+    for hex in find_adjacent_rampaging_hexes(state, pos) {
         actions.push(LegalAction::ChallengeRampaging { hex });
     }
 }

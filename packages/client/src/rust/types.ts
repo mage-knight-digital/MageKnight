@@ -90,6 +90,7 @@ export const PENDING_KIND_CIRCLET_OF_PROFICIENCY = "circlet_of_proficiency" as c
 export const PENDING_KIND_MANA_SEARCH = "mana_search" as const;
 export const PENDING_KIND_SITE_REWARD_CHOICE = "site_reward_choice" as const;
 export const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction" as const;
+export const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION = "challenge_rampaging_selection" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
 export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
@@ -109,6 +110,9 @@ export const VOLKARE_ATTACK_FLEE = "flee" as const;
 export const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect" as const;
 export const ACTION_RESOLVE_HEX_COST_REDUCTION = "ResolveHexCostReduction" as const;
 export const ACTION_RESOLVE_TERRAIN_COST_REDUCTION = "ResolveTerrainCostReduction" as const;
+export const ACTION_CHALLENGE_RAMPAGING = "ChallengeRampaging" as const;
+export const ACTION_ADD_RAMPAGING_HEX = "AddRampagingHex" as const;
+export const ACTION_CONFIRM_RAMPAGING_CHALLENGE = "ConfirmRampagingChallenge" as const;
 
 export const SERVER_MSG_HELLO = "hello" as const;
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;

@@ -680,6 +680,8 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::Move { .. } => "Move".to_string(),
         LegalAction::Explore { .. } => "Explore".to_string(),
         LegalAction::ChallengeRampaging { .. } => "ChallengeRampaging".to_string(),
+        LegalAction::AddRampagingHex { .. } => "AddRampagingHex".to_string(),
+        LegalAction::ConfirmRampagingChallenge => "ConfirmRampagingChallenge".to_string(),
         LegalAction::DeclareBlock { .. } => "DeclareBlock".to_string(),
         LegalAction::ResolveChoice { .. } => "ResolveChoice".to_string(),
         LegalAction::ResolveDiscardForBonus { .. } => "ResolveDiscardForBonus".to_string(),
@@ -780,6 +782,7 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::ResolveHexCostReduction { coordinate } => {
             Some(format!("hex ({}, {})", coordinate.q, coordinate.r))
         }
+        LegalAction::AddRampagingHex { hex } => Some(format!("hex ({}, {})", hex.q, hex.r)),
         LegalAction::ConvertMoveToAttack {
             move_points,
             attack_type,

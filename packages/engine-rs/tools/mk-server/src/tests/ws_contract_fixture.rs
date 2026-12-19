@@ -81,6 +81,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::ResolveDiscardForBonus { .. } => "ResolveDiscardForBonus",
         LegalAction::ResolveDecompose { .. } => "ResolveDecompose",
         LegalAction::ChallengeRampaging { .. } => "ChallengeRampaging",
+        LegalAction::AddRampagingHex { .. } => "AddRampagingHex",
+        LegalAction::ConfirmRampagingChallenge => "ConfirmRampagingChallenge",
         LegalAction::DeclareBlock { .. } => "DeclareBlock",
         LegalAction::SpendMoveOnCumbersome { .. } => "SpendMoveOnCumbersome",
         LegalAction::ResolveTacticDecision { .. } => "ResolveTacticDecision",
@@ -205,6 +207,8 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::ResolveDecompose { hand_index: 0 },
         LegalAction::ChallengeRampaging { hex: coord },
+        LegalAction::AddRampagingHex { hex: coord },
+        LegalAction::ConfirmRampagingChallenge,
         LegalAction::DeclareBlock {
             enemy_instance_id: enemy_instance_id.clone(),
             attack_index: 0,
@@ -445,7 +449,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 84);
+    assert_eq!(unique_tags.len(), 86);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

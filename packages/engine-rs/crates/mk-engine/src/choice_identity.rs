@@ -105,6 +105,7 @@ pub fn option_action_identity(
         | ActivePending::CardEndTurnEffect(_)
         | ActivePending::SiteRewardChoice { .. }
         | ActivePending::ArtifactSelection(_)
-        | ActivePending::CrystalRollColorChoice { .. } => None,
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_) => None,
     }
 }

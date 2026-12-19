@@ -20,8 +20,11 @@ import {
 import {
   computeHealingBudget,
   evaluateHealingAllocation,
+  extractAddRampagingHexTargets,
   extractArtifactSelectionOptions,
+  extractChallengeTargets,
   extractCircletOfProficiencyOptions,
+  extractConfirmRampagingChallenge,
   extractCooperativeAssaultActions,
   extractCrystalRollColorOptions,
   extractDamageToHeroOptions,
@@ -39,12 +42,13 @@ import {
   pickNextHealingAction,
   reputationInfluenceBonus,
 } from "../legalActionUtils";
-import type {
-  ClientCombatState,
-  ClientGameState,
-  ClientPlayer,
-  ClientPlayerUnit,
-  LegalAction,
+import {
+  PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION,
+  type ClientCombatState,
+  type ClientGameState,
+  type ClientPlayer,
+  type ClientPlayerUnit,
+  type LegalAction,
 } from "../types";
 import {
   createMinimalPlayer,
@@ -645,5 +649,32 @@ describe("terrain and hex cost reduction legal action extractors", () => {
     expect(extracted[0]?.action).toBe(plains);
     expect(extracted[1]?.action).toBe(forest);
     expect(extracted[2]?.action).toBe(desert);
+  });
+});
+
+describe("multi-hex rampaging challenge helpers", () => {
+  it("extracts both ChallengeRampaging and AddRampagingHex in extractChallengeTargets", () => {
+    const challenge: LegalAction = { ChallengeRampaging: { hex: { q: 1, r: 0 } } };
+    const add: LegalAction = { AddRampagingHex: { hex: { q: 2, r: -1 } } };
+    const confirm: LegalAction = "ConfirmRampagingChallenge";
+
+    const extracted = extractChallengeTargets([challenge, add, confirm, "Undo"]);
+    expect(extracted).toHaveLength(2);
+    expect(extracted[0]).toEqual({ hex: { q: 1, r: 0 }, action: challenge });
+    expect(extracted[1]).toEqual({ hex: { q: 2, r: -1 }, action: add });
+  });
+
+  it("extracts AddRampagingHex targets and ConfirmRampagingChallenge separately", () => {
+    const addA: LegalAction = { AddRampagingHex: { hex: { q: 0, r: -1 } } };
+    const addB: LegalAction = { AddRampagingHex: { hex: { q: 1, r: 0 } } };
+    const confirm: LegalAction = "ConfirmRampagingChallenge";
+
+    expect(extractAddRampagingHexTargets([addA, confirm, addB, "Undo"])).toEqual([
+      { hex: { q: 0, r: -1 }, action: addA },
+      { hex: { q: 1, r: 0 }, action: addB },
+    ]);
+    expect(extractConfirmRampagingChallenge([addA, confirm])).toBe(confirm);
+    expect(extractConfirmRampagingChallenge([addA, "Undo"])).toBeUndefined();
+    expect(PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION).toBe("challenge_rampaging_selection");
   });
 });

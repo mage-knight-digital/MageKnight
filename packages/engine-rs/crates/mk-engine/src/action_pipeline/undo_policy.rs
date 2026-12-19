@@ -98,6 +98,8 @@ impl UndoPolicy {
             | LegalAction::PlayCardSideways { .. }
             | LegalAction::Move { .. }
             | LegalAction::ChallengeRampaging { .. }
+            | LegalAction::AddRampagingHex { .. }
+            | LegalAction::ConfirmRampagingChallenge
             | LegalAction::DeclareBlock { .. }
             | LegalAction::ResolveChoice { .. }
             | LegalAction::ResolveDiscardForBonus { .. }

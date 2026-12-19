@@ -433,6 +433,15 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
         },
         ActivePending::ArtifactSelection(_) => "Select artifact to keep",
         ActivePending::CrystalRollColorChoice { .. } => "Choose crystal color",
+        ActivePending::ChallengeRampagingSelection(pending) => match pending.origin {
+            mk_types::pending::RampagingChallengeOrigin::Assault { .. } => {
+                "Challenge rampaging enemies adjacent to assault"
+            }
+            mk_types::pending::RampagingChallengeOrigin::Voluntary
+            | mk_types::pending::RampagingChallengeOrigin::Provocation => {
+                "Select additional rampaging enemies"
+            }
+        },
     }
 }
 
@@ -586,7 +595,8 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         | ActivePending::CardEndTurnEffect(_)
         | ActivePending::SiteRewardChoice { .. }
         | ActivePending::ArtifactSelection(_)
-        | ActivePending::CrystalRollColorChoice { .. } => Vec::new(),
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_) => Vec::new(),
     }
 }
 
@@ -804,7 +814,8 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::TomeOfAllSpells(_)
         | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
-        | ActivePending::CrystalRollColorChoice { .. } => None,
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_) => None,
     }
 }
 

@@ -298,6 +298,12 @@ pub(super) fn enumerate_pending(
                 });
             }
         }
+        ActivePending::ChallengeRampagingSelection(ref pending) => {
+            for &hex in &pending.available_hexes {
+                actions.push(LegalAction::AddRampagingHex { hex });
+            }
+            actions.push(LegalAction::ConfirmRampagingChallenge);
+        }
     }
 
     // Category 12: Undo.
