@@ -57,12 +57,10 @@ function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): num
     count += 1; // just interaction
   } else if (["maze", "labyrinth"].includes(type)) {
     count += 4; // fight + reward + 2 special
-  } else if (
-    type === SITE_HIDDEN_VALLEY ||
-    type === SITE_NECROPOLIS ||
-    type === SITE_GRAVEYARD
-  ) {
+  } else if (type === SITE_HIDDEN_VALLEY || type === SITE_NECROPOLIS) {
     count += 2; // move cost + overlay note
+  } else if (type === SITE_GRAVEYARD) {
+    count += 3; // interaction + 2 special
   } else {
     count += 1; // fallback
   }

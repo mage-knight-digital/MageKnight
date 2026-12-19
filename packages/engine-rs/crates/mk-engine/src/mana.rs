@@ -407,15 +407,19 @@ pub fn gain_crystal(player: &mut PlayerState, color: BasicManaColor) -> bool {
 // Shared mana payment planning & execution
 // =============================================================================
 
-/// Whether Night mana rules currently apply for `player_idx`
-/// (Night round, Dungeon/Tomb combat, or occupying a Necropolis during Day).
+/// Whether Night mana rules currently apply for `player_idx`:
+/// Night round, Dungeon/Tomb combat (`combat.night_mana_rules`), or occupying a
+/// Necropolis or Graveyard hex.
 pub(crate) fn is_night_mana_rules(state: &GameState, player_idx: usize) -> bool {
     state.time_of_day == TimeOfDay::Night
         || state
             .combat
             .as_ref()
             .is_some_and(|combat| combat.night_mana_rules)
-        || crate::movement::player_site_type(state, player_idx) == Some(SiteType::Necropolis)
+        || matches!(
+            crate::movement::player_site_type(state, player_idx),
+            Some(SiteType::Necropolis | SiteType::Graveyard)
+        )
 }
 
 /// Whether Gold mana (token or Source die) may stand in for a basic mana color.
@@ -431,7 +435,7 @@ pub(crate) fn is_black_mana_allowed(state: &GameState, player_idx: usize) -> boo
 }
 
 /// Whether a Source die face is usable under current depletion, night rules
-/// (Night round, Dungeon/Tomb combat, or Necropolis during Day), and rule
+/// (Night round, Dungeon/Tomb combat, or Necropolis/Graveyard), and rule
 /// overrides (`AllowGoldAtNight`, `AllowBlackAtDay`).
 pub(crate) fn is_die_usable_for_payment(
     die: &SourceDie,

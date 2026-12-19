@@ -152,15 +152,29 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
   [SITE_GRAVEYARD]: {
     name: "Graveyard",
     tooltip: () => ({
-      special: ["Move cost: inherits underlying terrain", "Location overlay tile"],
+      interaction: "Day: Night rules apply here",
+      special: ["Night turn start: +1 Black mana token", "Move cost: Underlying terrain"],
     }),
     panel: () => ({
       isFortified: false,
-      special: ["Move cost inherits the underlying terrain"],
+      special: [
+        "Day: Night mana rules apply here",
+        "Night turn start: +1 Black mana token",
+        "Move cost: Underlying terrain",
+      ],
       sections: [
         {
+          title: "Imbued With Dark Magic",
+          body: [
+            "During the Day, night rules apply while on this space.",
+            "At Night, if you start your turn here, gain 1 Black mana token.",
+          ],
+        },
+        {
           title: "Movement",
-          body: ["Uses the underlying hex's terrain cost, day/night rules, and terrain modifiers."],
+          body: [
+            "Move cost equals the underlying terrain, unaffected by night-rules-during-day.",
+          ],
         },
       ],
     }),

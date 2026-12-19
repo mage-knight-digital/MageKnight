@@ -176,7 +176,7 @@ fn necropolis_day_blocks_gold_and_allows_black_die_isolated_per_player() {
 
     // Player 0 (in Necropolis during Day, non-dungeon combat so night_mana_rules == false):
     state.combat = Some(Box::new(CombatState {
-        phase: CombatPhase::RangedSiege,
+        phase: CombatPhase::Attack,
         night_mana_rules: false,
         units_allowed: true,
         ..CombatState::default()

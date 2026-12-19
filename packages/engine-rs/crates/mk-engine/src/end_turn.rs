@@ -1211,7 +1211,7 @@ fn advance_turn_with_round_end_candidates(
         state.turn_number += 1;
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
-        apply_necropolis_mana(state, current_player_idx);
+        apply_turn_start_site_mana(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1225,12 +1225,12 @@ fn advance_turn_with_round_end_candidates(
         // Skills used during the first turn expire before the start of the second turn")
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
-        apply_necropolis_mana(state, current_player_idx);
         let player = &mut state.players[current_player_idx];
         player.flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
         // Refresh once-per-turn skill cooldowns (but NOT once-per-round)
         player.skill_cooldowns.used_this_turn.clear();
         player.skill_cooldowns.used_this_combat.clear();
+        apply_turn_start_site_mana(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1980,8 +1980,7 @@ pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
     }
 
     grant_mana_claim_sustained_tokens(state, player_idx);
-    apply_magical_glade_mana(state, player_idx);
-    apply_necropolis_mana(state, player_idx);
+    apply_turn_start_site_mana(state, player_idx);
 }
 
 /// Grant Mana Claim sustained tokens: for each ManaClaimSustained modifier owned by the player,
@@ -2011,44 +2010,33 @@ fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
     }
 }
 
-/// Magical Glade: gain gold (day) or black (night) mana token at turn start.
-fn apply_magical_glade_mana(state: &mut GameState, player_idx: usize) {
-    let on_glade = player_site_type(state, player_idx).is_some_and(acts_as_magical_glade)
-        && !player_hex(state, player_idx)
-            .and_then(|h| h.site.as_ref())
-            .is_some_and(|s| s.is_burned);
-
-    if !on_glade {
+/// Grant turn-start mana tokens for the site currently occupied by `player_idx`:
+/// - `SiteType::MagicalGlade` / `SiteType::HiddenValley`: Gold (Day) or Black (Night)
+/// - `SiteType::Necropolis` / `SiteType::Graveyard`: Black (Night only)
+pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usize) {
+    let Some(site_type) = player_site_type(state, player_idx) else {
+        return;
+    };
+    if player_hex(state, player_idx)
+        .and_then(|h| h.site.as_ref())
+        .is_some_and(|s| s.is_burned)
+    {
         return;
     }
 
     let mana_color = match state.time_of_day {
-        TimeOfDay::Day => ManaColor::Gold,
-        TimeOfDay::Night => ManaColor::Black,
+        TimeOfDay::Day if acts_as_magical_glade(site_type) => ManaColor::Gold,
+        TimeOfDay::Night
+            if acts_as_magical_glade(site_type)
+                || matches!(site_type, SiteType::Necropolis | SiteType::Graveyard) =>
+        {
+            ManaColor::Black
+        }
+        _ => return,
     };
 
     state.players[player_idx].pure_mana.push(ManaToken {
         color: mana_color,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
-}
-
-/// Necropolis (Imbued With Dark Magic): gain 1 black mana token when starting a turn here at Night.
-pub(crate) fn apply_necropolis_mana(state: &mut GameState, player_idx: usize) {
-    if state.time_of_day != TimeOfDay::Night {
-        return;
-    }
-    let on_necropolis = player_hex(state, player_idx)
-        .and_then(|h| h.site.as_ref())
-        .is_some_and(|s| s.site_type == SiteType::Necropolis && !s.is_burned);
-
-    if !on_necropolis {
-        return;
-    }
-
-    state.players[player_idx].pure_mana.push(ManaToken {
-        color: ManaColor::Black,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
