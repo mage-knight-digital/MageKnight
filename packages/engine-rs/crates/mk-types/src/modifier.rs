@@ -302,6 +302,14 @@ pub enum ModifierEffect {
         #[serde(default)]
         also_siege: bool,
     },
+    PossessPendingAttack {
+        possessed_enemy_id: String,
+        attack_amount: u32,
+        #[serde(default = "default_physical")]
+        element: Element,
+        #[serde(default)]
+        mana_overload_bonus: u32,
+    },
     AttackBlockCardBonus {
         attack_bonus: i32,
         block_bonus: i32,

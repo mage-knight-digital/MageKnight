@@ -780,15 +780,6 @@ pub(super) fn apply_end_combat_phase(
             let accumulator = &mut state.players[player_idx].combat_accumulator;
             accumulator.attack = AccumulatedAttack::default();
             accumulator.assigned_attack = AccumulatedAttack::default();
-            // Clear this player's Possess restrictions alongside the wiped attack pool
-            // so they cannot tax fresh Attack-phase attacks.
-            state.active_modifiers.retain(|m| {
-                !(crate::modifiers::modifier_applies_to_player(m, &player_id)
-                    && matches!(
-                        m.effect,
-                        mk_types::modifier::ModifierEffect::PossessAttackRestriction { .. }
-                    ))
-            });
 
             // Clear ranged/siege per-enemy bonuses (Forked Lightning, Sorcerers).
             // Rules: attack points don't carry across phases.
@@ -1026,6 +1017,10 @@ pub(super) fn apply_end_combat_phase(
             if combat_ref(state, "EndCombatPhase")?.has_paralyze_damage_to_hero {
                 discard_non_wounds_from_hand(&mut state.players[player_idx]);
             }
+
+            // Possess: grant deferred Attack-phase attacks before summon cleanup removes
+            // undefeated summoned enemies (defeated enemies are still forfeited).
+            crate::effect_queue::apply_pending_possess_attacks(state);
 
             // Remove undefeated summoned enemies (they don't persist to Attack phase)
             // and return all summon tokens (defeated or undefeated) to their color discard pile.

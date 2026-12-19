@@ -3241,6 +3241,7 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
                 | ModifierEffect::ConvertAttackElement { .. }
                 | ModifierEffect::SidewaysValue { .. }
                 | ModifierEffect::ShapeshiftActive { .. }
+                | ModifierEffect::PossessPendingAttack { .. }
                 | ModifierEffect::RuleOverride { .. }
         )
     }) {
