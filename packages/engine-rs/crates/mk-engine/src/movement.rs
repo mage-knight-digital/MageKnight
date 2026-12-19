@@ -1339,7 +1339,8 @@ pub fn execute_move(
             let optional_hexes = optional_adjacent_rampaging_hexes(state, target, &provoked_hexes);
             if optional_hexes.is_empty() {
                 // Enter assault combat immediately with merged enemies (+ adjacent face-up pursuers)
-                let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true);
+                let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
+                    .map_err(MoveError::CombatFailed)?;
                 let mut all_entries: Vec<CombatEnemyEntry> = site_entries
                     .into_iter()
                     .chain(provoked_entries)
@@ -1396,7 +1397,8 @@ pub fn execute_move(
                 optional_adjacent_rampaging_hexes(state, target, &prov.provoked_hexes);
             if optional_hexes.is_empty() {
                 let pursuit_snapshot =
-                    crate::pursuit::snapshot_pursuit_turn(state, player_idx, false);
+                    crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
+                        .map_err(MoveError::CombatFailed)?;
                 if let Some(ref snap) = pursuit_snapshot {
                     entries.extend(snap.attacking_entries.iter().cloned());
                 }

@@ -74,6 +74,8 @@ pub enum EndTurnError {
     MinimumTurnRequirementNotMet,
     /// Invalid player index.
     InvalidPlayerIndex,
+    /// Pursuit resolution failed before ending turn.
+    PursuitFailed(String),
 }
 
 // =============================================================================
@@ -127,8 +129,10 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                         | Ok(crate::pursuit::PursuitResolutionOutcome::Completed {
                             entered_combat: false,
                             ..
-                        })
-                        | Err(_) => {}
+                        }) => {}
+                        Err(e) => {
+                            return Err(EndTurnError::PursuitFailed(format!("{:?}", e)));
+                        }
                     }
                 }
                 let player = &mut state.players[player_idx];

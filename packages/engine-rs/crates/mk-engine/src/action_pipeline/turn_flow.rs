@@ -115,7 +115,8 @@ fn enter_rampaging_challenge_combat(
     match pending.origin {
         RampagingChallengeOrigin::Voluntary | RampagingChallengeOrigin::Provocation => {
             let mut entries = movement::collect_map_token_entries(state, &pending.selected_hexes, false);
-            let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, false);
+            let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
+                .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
             if let Some(ref snap) = pursuit_snapshot {
                 entries.extend(snap.attacking_entries.iter().cloned());
             }
@@ -150,7 +151,8 @@ fn enter_rampaging_challenge_combat(
             let site_entries = movement::collect_map_token_entries(state, &[target], true);
             let rampaging_entries =
                 movement::collect_map_token_entries(state, &pending.selected_hexes, false);
-            let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true);
+            let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
+                .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
             let mut all_entries: Vec<combat::CombatEnemyEntry> = site_entries
                 .into_iter()
                 .chain(rampaging_entries)
@@ -217,7 +219,12 @@ pub(super) fn apply_challenge_rampaging(
         .collect();
 
     if remaining.is_empty() {
-        let entries = movement::collect_map_token_entries(state, &[hex], false);
+        let mut entries = movement::collect_map_token_entries(state, &[hex], false);
+        let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
+            .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
+        if let Some(ref snap) = pursuit_snapshot {
+            entries.extend(snap.attacking_entries.iter().cloned());
+        }
         combat::execute_enter_combat_entries(
             state,
             player_idx,
@@ -227,6 +234,17 @@ pub(super) fn apply_challenge_rampaging(
             Default::default(),
         )
         .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
+        if let Some(snap) = pursuit_snapshot {
+            crate::pursuit::advance_pursuit_movers(
+                state,
+                player_idx,
+                snap.mover_ids,
+                false,
+                None,
+                true,
+                snap.unflipped_count,
+            );
+        }
     } else {
         state.players[player_idx].pending.active = Some(
             ActivePending::ChallengeRampagingSelection(PendingRampagingChallenge {

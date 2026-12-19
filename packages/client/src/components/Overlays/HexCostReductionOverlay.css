@@ -13,6 +13,7 @@
   transform: translateX(-50%);
 }
 
+.map-prompt--over-combat { z-index: 180; }
 .map-prompt__title { font-family: var(--font-title); font-size: 1.5em; font-weight: 400; line-height: 1.15; }
 .map-prompt__note { color: var(--text-secondary); }
 

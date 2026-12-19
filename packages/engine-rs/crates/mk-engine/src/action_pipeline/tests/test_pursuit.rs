@@ -492,3 +492,449 @@ fn multi_pursuer_tie_break_chains_and_resumes_deferred_action() {
         .flags
         .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN));
 }
+
+#[test]
+fn bfs_detours_around_keep_and_other_hero_and_unflips_stunned_pursuer() {
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.map.hexes.clear();
+
+    // Hero 0 at (0, 0), Keep at (0, 1) (shortest axial path length 2 is blocked!).
+    // Legal detour: (0, 2) -> (1, 1) -> (1, 0) -> (0, 0) (length 3).
+    let hero0 = HexCoord::new(0, 0);
+    let keep = HexCoord::new(0, 1);
+    let pursuer_pos = HexCoord::new(0, 2);
+    let detour_1 = HexCoord::new(1, 1);
+    let detour_2 = HexCoord::new(1, 0);
+    for (c, t, site) in [
+        (hero0, Terrain::Plains, None),
+        (keep, Terrain::Hills, Some(make_site(SiteType::Keep, false, false))),
+        (pursuer_pos, Terrain::Plains, None),
+        (detour_1, Terrain::Plains, None),
+        (detour_2, Terrain::Plains, None),
+    ] {
+        state.map.hexes.insert(c.key(), make_hex(c, t, site));
+    }
+    state.players[0].position = Some(hero0);
+    state.players[1].position = Some(HexCoord::new(-3, 0));
+    state.players[0].selected_tactic = Some(TacticId::from("early_bird"));
+    state.players[0].flags = PlayerFlags::empty();
+
+    let p0_id = state.players[0].id.clone();
+    let best = compute_pursuit_best_moves(&state, pursuer_pos, hero0, &p0_id);
+    assert_eq!(best, vec![detour_1]);
+
+    // Flipped pursuer in the same geometry must unflip because a legal detour exists.
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        pursuer_pos,
+        p0_id.clone(),
+    )
+    .unwrap();
+    state.pursuing_enemies[0].is_flipped = true;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndMovement, epoch).unwrap();
+    assert!(!state.pursuing_enemies[0].is_flipped);
+    assert_eq!(state.pursuing_enemies[0].coord, pursuer_pos);
+
+    // Same detour when the blocking hex contains another player's Hero instead of a Keep.
+    state.map.hexes.insert(keep.key(), make_hex(keep, Terrain::Plains, None));
+    state.players[1].position = Some(keep);
+    let best_around_hero = compute_pursuit_best_moves(&state, pursuer_pos, hero0, &p0_id);
+    assert_eq!(best_around_hero, vec![detour_1]);
+}
+
+#[test]
+fn defeating_pursuer_removes_and_discards_respecting_kept_token() {
+    let (mut state, mut undo) = setup_pursuit_game();
+    state.map.hexes.clear();
+    let hero_pos = HexCoord::new(0, 0);
+    let adj = HexCoord::new(0, 1);
+    for c in [hero_pos, adj] {
+        state.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+
+    let pid = state.players[0].id.clone();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        adj,
+        pid.clone(),
+    )
+    .unwrap();
+    state.enemy_tokens.green_discard.clear();
+
+    // Enter Pursuit combat, mark defeated, end combat -> removed & discarded once.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndMovement, epoch).unwrap();
+    let combat = state.combat.as_mut().unwrap();
+    combat.enemies[0].is_defeated = true;
+    combat.phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.pursuing_enemies.is_empty());
+    assert_eq!(
+        state
+            .enemy_tokens
+            .green_discard
+            .iter()
+            .filter(|t| t.as_str() == ORC_PROWLERS_TOKEN)
+            .count(),
+        1
+    );
+
+    // Repeat with kept_enemy_tokens holding the same token (Puppet Master) -> NOT discarded.
+    state.players[0]
+        .flags
+        .remove(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
+    state.enemy_tokens.green_discard.clear();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        adj,
+        pid,
+    )
+    .unwrap();
+    state.players[0].kept_enemy_tokens.push(KeptEnemyToken {
+        enemy_id: EnemyId::from("prowlers"),
+        token_id: Some(EnemyTokenId::from(ORC_PROWLERS_TOKEN)),
+        name: "Prowlers".to_string(),
+        attack: 4,
+        attack_element: Element::Physical,
+        armor: 3,
+    });
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndMovement, epoch).unwrap();
+    let combat = state.combat.as_mut().unwrap();
+    combat.enemies[0].is_defeated = true;
+    combat.phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.pursuing_enemies.is_empty());
+    assert!(state.enemy_tokens.green_discard.is_empty());
+}
+
+#[test]
+fn end_turn_triggers_pursuit_before_glade_wound_and_resumes_after_tie_break() {
+    let (mut state, mut undo) = setup_pursuit_game();
+    state.map.hexes.clear();
+    let glade = HexCoord::new(0, 0);
+    state.map.hexes.insert(
+        glade.key(),
+        make_hex(
+            glade,
+            Terrain::Forest,
+            Some(make_site(SiteType::MagicalGlade, false, false)),
+        ),
+    );
+    // Pursuer tied between (0, 1) and (1, 0) -> triggers PursuitMoveChoice with resume_end_turn.
+    for c in [HexCoord::new(1, 1), HexCoord::new(0, 1), HexCoord::new(1, 0)] {
+        state.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+    state.players[0].hand = vec![CardId::from("wound"), CardId::from("rage")];
+    state.players[0].discard = vec![CardId::from("wound")];
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let pid = state.players[0].id.clone();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        HexCoord::new(1, 1),
+        pid.clone(),
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active.as_ref(),
+        Some(ActivePending::PursuitMoveChoice(p)) if p.resume_end_turn
+    ));
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+
+    // Resolving the tie-break resumes EndTurn, which then opens GladeWoundChoice.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolvePursuitMove {
+            target: HexCoord::new(0, 1),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(matches!(
+        state.players[0].pending.active.as_ref(),
+        Some(ActivePending::GladeWoundChoice)
+    ));
+    assert_eq!(state.pursuing_enemies[0].coord, HexCoord::new(0, 1));
+
+    // When an adjacent pursuer attacks during EndTurn on a Magical Glade, combat supersedes GladeWoundChoice.
+    let (mut state2, mut undo2) = setup_pursuit_game();
+    state2.map.hexes.clear();
+    state2.map.hexes.insert(
+        glade.key(),
+        make_hex(
+            glade,
+            Terrain::Forest,
+            Some(make_site(SiteType::MagicalGlade, false, false)),
+        ),
+    );
+    state2
+        .map
+        .hexes
+        .insert(HexCoord::new(0, 1).key(), make_hex(HexCoord::new(0, 1), Terrain::Plains, None));
+    state2.players[0].hand = vec![CardId::from("wound"), CardId::from("rage")];
+    state2.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    assign_pursuer(
+        &mut state2,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        HexCoord::new(0, 1),
+        pid,
+    )
+    .unwrap();
+    let epoch = state2.action_epoch;
+    apply_legal_action(&mut state2, &mut undo2, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(matches!(
+        state2.combat.as_ref().map(|c| c.combat_context),
+        Some(CombatContext::Pursuit)
+    ));
+    assert!(state2.players[0].pending.active.is_none());
+    assert_eq!(state2.players[0].end_turn_step, EndTurnStage::Start);
+}
+
+#[test]
+fn multiplayer_pursuit_is_isolated_per_target_player() {
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.map.hexes.clear();
+    for c in [
+        HexCoord::new(0, 0),
+        HexCoord::new(0, 1),
+        HexCoord::new(0, 2),
+        HexCoord::new(3, 0),
+        HexCoord::new(3, 1),
+    ] {
+        state.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    state.players[1].position = Some(HexCoord::new(3, 0));
+    state.players[0].selected_tactic = Some(TacticId::from("early_bird"));
+    state.players[1].selected_tactic = Some(TacticId::from("planning"));
+    state.players[0].flags = PlayerFlags::empty();
+    state.players[1].flags = PlayerFlags::empty();
+
+    let p1_id = state.players[1].id.clone();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        HexCoord::new(3, 1),
+        p1_id,
+    )
+    .unwrap();
+
+    let undo = UndoStack::new();
+    let p0_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!p0_actions.actions.contains(&LegalAction::EndMovement));
+
+    // Even when player 0 also gets their own pursuer and resolves EndMovement, player 1's pursuer is untouched.
+    let p0_id = state.players[0].id.clone();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_DIGGERS_TOKEN),
+        HexCoord::new(0, 2),
+        p0_id,
+    )
+    .unwrap();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndMovement, epoch).unwrap();
+    assert!(state.combat.is_none());
+    assert_eq!(state.pursuing_enemies[0].coord, HexCoord::new(3, 1));
+    assert_eq!(state.pursuing_enemies[1].coord, HexCoord::new(0, 1));
+}
+
+#[test]
+fn challenge_rampaging_single_hex_joins_adjacent_pursuer_and_coincides_with_tie_break() {
+    let (mut state, mut undo) = setup_pursuit_game();
+    state.map.hexes.clear();
+    let hero_pos = HexCoord::new(0, 0);
+    let ramp_hex = HexCoord::new(1, 0);
+    let adj_pursuer_hex = HexCoord::new(0, 1);
+    let tied_pursuer_hex = HexCoord::new(-1, -1);
+    for c in [
+        hero_pos,
+        ramp_hex,
+        adj_pursuer_hex,
+        tied_pursuer_hex,
+        HexCoord::new(-1, 0),
+        HexCoord::new(0, -1),
+    ] {
+        state.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+
+    let ramp_entry = state.map.hexes.get_mut(&ramp_hex.key()).unwrap();
+    ramp_entry.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+    ramp_entry.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(ORC_DIGGERS_TOKEN),
+        color: EnemyColor::Green,
+        is_revealed: true,
+    });
+
+    let pid = state.players[0].id.clone();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        adj_pursuer_hex,
+        pid.clone(),
+    )
+    .unwrap();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from("wolf_riders_1"),
+        tied_pursuer_hex,
+        pid,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: ramp_hex },
+        epoch,
+    )
+    .unwrap();
+
+    // Both the rampaging enemy and adjacent pursuer joined combat (NOT dropped!),
+    // while the non-adjacent tied pursuer opened PursuitMoveChoice concurrently.
+    let combat = state.combat.as_ref().expect("rampaging + pursuer combat must start");
+    assert_eq!(combat.enemies.len(), 2);
+    assert!(combat
+        .enemies
+        .iter()
+        .any(|e| matches!(e.origin, CombatEnemyOrigin::MapToken { .. })));
+    assert!(combat
+        .enemies
+        .iter()
+        .any(|e| matches!(e.origin, CombatEnemyOrigin::Pursuer { .. })));
+    assert!(matches!(
+        state.players[0].pending.active.as_ref(),
+        Some(ActivePending::PursuitMoveChoice(_))
+    ));
+}
+
+#[test]
+fn sideways_move_blocked_after_end_movement_and_undo_checkpoint_semantics() {
+    let (mut state, mut undo) = setup_pursuit_game();
+    state.map.hexes.clear();
+    let monastery = HexCoord::new(0, 0);
+    state.map.hexes.insert(
+        monastery.key(),
+        make_hex(
+            monastery,
+            Terrain::Hills,
+            Some(make_site(SiteType::Monastery, false, false)),
+        ),
+    );
+    for c in [HexCoord::new(1, 1), HexCoord::new(0, 1), HexCoord::new(1, 0)] {
+        state.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+    let pid = state.players[0].id.clone();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        HexCoord::new(1, 1),
+        pid,
+    )
+    .unwrap();
+
+    // Before EndMovement, sideways Move is enumerated.
+    let pre = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(pre.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardSideways {
+            sideways_as: SidewaysAs::Move,
+            ..
+        }
+    )));
+
+    // Trigger tie-break via reversible BeginInteraction -> ResolvePursuitMove stays undoable.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolvePursuitMove {
+            target: HexCoord::new(0, 1),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+    assert!(undo.can_undo());
+
+    // After Pursuit resolves (outside interaction/maze), sideways Move must NOT be emitted.
+    state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
+    let post = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!post.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardSideways {
+            sideways_as: SidewaysAs::Move,
+            ..
+        }
+    )));
+
+    // Irreversible deferred action (BurnMonastery) escalates to checkpoint only after Ok.
+    let (mut state2, mut undo2) = setup_pursuit_game();
+    state2.map.hexes.clear();
+    state2.map.hexes.insert(
+        monastery.key(),
+        make_hex(
+            monastery,
+            Terrain::Hills,
+            Some(make_site(SiteType::Monastery, false, false)),
+        ),
+    );
+    for c in [HexCoord::new(1, 1), HexCoord::new(0, 1), HexCoord::new(1, 0)] {
+        state2.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+    state2.enemy_tokens.violet_draw.push(EnemyTokenId::from("cultists_1"));
+    let pid2 = state2.players[0].id.clone();
+    assign_pursuer(
+        &mut state2,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        HexCoord::new(1, 1),
+        pid2,
+    )
+    .unwrap();
+    let epoch = state2.action_epoch;
+    apply_legal_action(&mut state2, &mut undo2, 0, &LegalAction::BurnMonastery, epoch).unwrap();
+    let epoch = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::ResolvePursuitMove {
+            target: HexCoord::new(0, 1),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state2.combat.as_ref().map(|c| c.combat_context),
+        Some(CombatContext::BurnMonastery)
+    );
+    assert!(!undo2.can_undo());
+}

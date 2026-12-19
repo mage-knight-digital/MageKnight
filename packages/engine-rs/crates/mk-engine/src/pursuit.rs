@@ -113,11 +113,42 @@ pub fn is_pursuit_attackable_location(
     true
 }
 
+/// Whether a revealed hex may be entered or traversed by a pursuing enemy.
+///
+/// Mountains and lakes are passable; unrevealed hexes, Ocean, fortified sites, and hexes
+/// occupied by another player's Hero are impassable.
+fn is_pursuer_passable(
+    state: &GameState,
+    coord: HexCoord,
+    target_player_id: &PlayerId,
+) -> bool {
+    let Some(hex) = state.map.hexes.get(&coord.key()) else {
+        return false;
+    };
+    if hex.terrain == Terrain::Ocean {
+        return false;
+    }
+    if hex
+        .site
+        .as_ref()
+        .is_some_and(|s| is_fortified(s.site_type))
+    {
+        return false;
+    }
+    let has_other_hero = state
+        .players
+        .iter()
+        .any(|p| p.id != *target_player_id && p.position == Some(coord));
+    !has_other_hero
+}
+
 /// Compute all tied closest adjacent revealed hexes a pursuer at `from` can step into.
 ///
-/// Closeness is measured by BFS shortest-path length over revealed non-Ocean hexes (mountains and
-/// lakes are traversable). Candidate destinations cannot contain another player's Hero or a
-/// fortified site, and must be strictly closer than `from`. Results are sorted by `(q, r)`.
+/// Closeness is measured by BFS shortest-path length over revealed non-Ocean hexes that are
+/// passable to pursuing enemies (mountains and lakes are traversable; fortified sites and hexes
+/// occupied by another player's Hero are excluded during both BFS expansion and candidate
+/// selection, while `hero_pos` itself stays valid as the `dist = 0` seed). Results are sorted
+/// by `(q, r)`.
 pub fn compute_pursuit_best_moves(
     state: &GameState,
     from: HexCoord,
@@ -144,10 +175,7 @@ pub fn compute_pursuit_best_moves(
             if dist.contains_key(&key) {
                 continue;
             }
-            let Some(hex) = state.map.hexes.get(&next.key()) else {
-                continue;
-            };
-            if hex.terrain == Terrain::Ocean {
+            if !is_pursuer_passable(state, next, target_player_id) {
                 continue;
             }
             dist.insert(key, cur_dist + 1);
@@ -164,24 +192,7 @@ pub fn compute_pursuit_best_moves(
     let mut best_hexes = Vec::new();
 
     for cand in neighbors {
-        let Some(hex) = state.map.hexes.get(&cand.key()) else {
-            continue;
-        };
-        if hex.terrain == Terrain::Ocean {
-            continue;
-        }
-        if hex
-            .site
-            .as_ref()
-            .is_some_and(|s| is_fortified(s.site_type))
-        {
-            continue;
-        }
-        let has_other_hero = state
-            .players
-            .iter()
-            .any(|p| p.id != *target_player_id && p.position == Some(cand));
-        if has_other_hero {
+        if !is_pursuer_passable(state, cand, target_player_id) {
             continue;
         }
         let Some(&cand_dist) = dist.get(&(cand.q, cand.r)) else {
@@ -205,33 +216,33 @@ pub fn compute_pursuit_best_moves(
 /// Snapshot and classify all pursuers targeting `player_idx`, setting
 /// `PURSUIT_RESOLVED_THIS_TURN` and zeroing `move_points`.
 ///
+/// Validates every attacking pursuer's enemy definition before mutating state so errors never
+/// leave `PURSUIT_RESOLVED_THIS_TURN`, `move_points`, or `is_flipped` half-updated.
 /// Flipped (stunned) pursuers that would move or attack flip back face-up immediately and skip
-/// acting this turn. Returns `None` if already resolved this turn or if the player has no
+/// acting this turn. Returns `Ok(None)` if already resolved this turn or if the player has no
 /// pursuers or position.
 pub fn snapshot_pursuit_turn(
     state: &mut GameState,
     player_idx: usize,
     is_assaulting_site: bool,
-) -> Option<PursuitSnapshot> {
-    let player = state.players.get(player_idx)?;
+) -> Result<Option<PursuitSnapshot>, CombatError> {
+    let Some(player) = state.players.get(player_idx) else {
+        return Ok(None);
+    };
     if player
         .flags
         .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN)
     {
-        return None;
+        return Ok(None);
     }
     if !has_pursuers_for_player(state, player_idx) {
-        return None;
+        return Ok(None);
     }
-    let hero_pos = player.position?;
+    let Some(hero_pos) = player.position else {
+        return Ok(None);
+    };
     let target_player_id = player.id.clone();
     let can_attack = is_pursuit_attackable_location(state, player_idx, is_assaulting_site);
-
-    let player_mut = &mut state.players[player_idx];
-    player_mut
-        .flags
-        .insert(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
-    player_mut.move_points = 0;
 
     let mut indices: Vec<usize> = state
         .pursuing_enemies
@@ -256,6 +267,10 @@ pub fn snapshot_pursuit_turn(
                 to_unflip.push(idx);
             }
         } else if can_attack && is_adj {
+            let enemy_id_str = enemy_id_from_token(&p.token_id);
+            if get_enemy(&enemy_id_str).is_none() {
+                return Err(CombatError::UnknownEnemy(enemy_id_str));
+            }
             snapshot.attacking_entries.push(CombatEnemyEntry::pursuer(
                 p.id,
                 p.token_id.clone(),
@@ -266,12 +281,18 @@ pub fn snapshot_pursuit_turn(
         }
     }
 
+    let player_mut = &mut state.players[player_idx];
+    player_mut
+        .flags
+        .insert(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
+    player_mut.move_points = 0;
+
     for idx in to_unflip {
         state.pursuing_enemies[idx].is_flipped = false;
         snapshot.unflipped_count += 1;
     }
 
-    Some(snapshot)
+    Ok(Some(snapshot))
 }
 
 /// Process a list of non-attacking pursuers sequentially, pausing with
@@ -346,7 +367,7 @@ pub fn resolve_pursuit_end_of_movement(
     resume_end_turn: bool,
     deferred_action: Option<Box<LegalAction>>,
 ) -> Result<PursuitResolutionOutcome, CombatError> {
-    let Some(snapshot) = snapshot_pursuit_turn(state, player_idx, is_assaulting_site) else {
+    let Some(snapshot) = snapshot_pursuit_turn(state, player_idx, is_assaulting_site)? else {
         return Ok(PursuitResolutionOutcome::NotApplicable);
     };
 

@@ -179,7 +179,6 @@ fn dispatch_action(
     if matches!(
         action,
         LegalAction::EnterSite
-            | LegalAction::ChallengeRampaging { .. }
             | LegalAction::AltarTribute { .. }
             | LegalAction::BeginInteraction
             | LegalAction::BurnMonastery
@@ -352,17 +351,20 @@ fn dispatch_action(
                     events: Vec::new(),
                 }),
                 crate::pursuit::PursuitMoveApplyOutcome::ResumeEndTurn => {
+                    let res = turn_flow::apply_end_turn(state, player_idx)?;
                     undo_stack.set_checkpoint();
-                    turn_flow::apply_end_turn(state, player_idx)
+                    Ok(res)
                 }
                 crate::pursuit::PursuitMoveApplyOutcome::DispatchDeferred(deferred) => {
-                    if matches!(
+                    let needs_checkpoint = matches!(
                         undo_policy::UndoPolicy::classify(state, player_idx, &deferred, false),
                         undo_policy::UndoPolicy::Checkpoint
-                    ) {
+                    );
+                    let res = dispatch_action(state, undo_stack, player_idx, &deferred)?;
+                    if needs_checkpoint {
                         undo_stack.set_checkpoint();
                     }
-                    dispatch_action(state, undo_stack, player_idx, &deferred)
+                    Ok(res)
                 }
             }
         }

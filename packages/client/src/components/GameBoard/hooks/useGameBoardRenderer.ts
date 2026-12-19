@@ -670,14 +670,14 @@ export function useGameBoardRenderer({
               isCancelledOrReset
             );
             if (isCancelledOrReset()) return;
-            await renderPursuingEnemies(
+            const pursuerResult = await renderPursuingEnemies(
               layers,
               latestPursuingEnemiesRef.current,
               latestPlayersRef.current ?? [],
               isCancelledOrReset
             );
             if (isCancelledOrReset()) return;
-            enemyRenderIncomplete = !enemyResult.complete;
+            enemyRenderIncomplete = !enemyResult.complete || !pursuerResult.complete;
             // Record enemy swap before awaiting ruins so a cancelled ruins load during scrub-back
             // still tells the next frame to restore the enemy layer cleanly.
             if (prevMapSignaturesRef.current) {

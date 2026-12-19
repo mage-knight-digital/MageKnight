@@ -145,14 +145,14 @@ impl NormalPlayabilityContext {
     /// Normal sideways rules:
     /// - While resting or after rest: no sideways plays.
     /// - While interacting (or Peaceful Moment healing window): Influence only.
-    /// - After combat: skip sideways Move (nearly worthless to move 1 after combat).
+    /// - After combat or Pursuit movement end (outside Maze entry): skip sideways Move.
     /// - Otherwise: Move only (no influence outside site interaction).
     fn allowed_sideways(&self) -> Option<SidewaysAs> {
         if self.is_resting || self.has_rested {
             None
         } else if self.is_interacting {
             Some(SidewaysAs::Influence)
-        } else if self.has_combatted {
+        } else if self.has_combatted || (self.pursuit_resolved && !self.in_maze_entry) {
             None
         } else {
             Some(SidewaysAs::Move)

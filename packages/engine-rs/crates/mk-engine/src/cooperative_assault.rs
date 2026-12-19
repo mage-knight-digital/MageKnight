@@ -238,7 +238,10 @@ fn execute_agreement(
 
     // 4. Enter fortified combat for the proposer (initiator), including any adjacent
     //    face-up pursuers targeting the proposer.
-    let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, proposal.proposer_idx, true);
+    //    Note: is_assaulting_site is false for the proposer's *standing* hex (they are adjacent
+    //    to the target city, not standing on the assaulted site).
+    let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, proposal.proposer_idx, false)
+        .map_err(|e| ApplyError::InternalError(format!("CoopAssault: pursuit snapshot failed: {:?}", e)))?;
     let mut entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
         .iter()
         .map(|token| combat::CombatEnemyEntry::map_token(proposal.hex_coord, token.clone(), true))

@@ -44,9 +44,10 @@ export function buildPursuitMoveChoiceModel(
 }
 
 export function PursuitMoveChoiceOverlay() {
-  const { sendAction, legalActions, epoch } = useGame();
+  const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { isOverlayActive, hasDismissiblePanel } = useOverlay();
+  const isOverCombat = state?.combat != null;
 
   const { isActive, description, targets, undoAction } = useMemo(
     () => buildPursuitMoveChoiceModel(player, legalActions),
@@ -65,7 +66,11 @@ export function PursuitMoveChoiceOverlay() {
   if (!isActive) return null;
 
   return (
-    <div className="map-prompt" role="status" data-testid="pursuit-move-choice-overlay">
+    <div
+      className={isOverCombat ? "map-prompt map-prompt--over-combat" : "map-prompt"}
+      role="status"
+      data-testid="pursuit-move-choice-overlay"
+    >
       <h2 className="map-prompt__title">Move pursuing enemy</h2>
       <p className="map-prompt__note">{description}</p>
       <div className="map-prompt__actions">
