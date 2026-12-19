@@ -298,6 +298,11 @@ pub(super) fn enumerate_pending(
                 });
             }
         }
+        ActivePending::CrystalChoice { .. } => {
+            for color in mk_types::enums::ALL_BASIC_MANA_COLORS {
+                actions.push(LegalAction::ResolveCrystalRollColor { color });
+            }
+        }
         ActivePending::ChallengeRampagingSelection(ref pending) => {
             for &hex in &pending.available_hexes {
                 actions.push(LegalAction::AddRampagingHex { hex });

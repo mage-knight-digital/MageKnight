@@ -1527,7 +1527,7 @@ pub(crate) fn place_tile_on_map(
 /// For each hex on the tile:
 /// - For each rampaging enemy type, draw a token of the matching color.
 ///   Rampaging enemies are always face-up (revealed).
-/// - For sites with defenders (Keep, MageTower, Maze, Labyrinth), draw
+/// - For sites with defenders (Keep, MageTower), draw
 ///   tokens based on site_defender_config. Fortified sites are face-down.
 pub(crate) fn draw_enemies_on_tile(
     state: &mut GameState,

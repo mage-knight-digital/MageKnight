@@ -1537,11 +1537,24 @@ pub(crate) fn unit_is_healthy_for_damage(unit: &PlayerUnit) -> bool {
 /// Normally gated by `combat.units_allowed` (false in Dungeons, Tombs, and
 /// burning monasteries), except a unit bound to Norowas's Bonds of Loyalty
 /// slot may always participate.
+///
+/// In a Maze or Labyrinth (`CombatContext::MazeOrLabyrinth` or when
+/// `allowed_unit_instance_id` is set), only the single chosen unit may be used
+/// (and if no unit was chosen, no unit — including Bonds of Loyalty — may be used).
 pub(crate) fn is_unit_allowed_in_combat(
     combat: &CombatState,
     player: &PlayerState,
     unit_instance_id: &str,
 ) -> bool {
+    if combat.allowed_unit_instance_id.is_some()
+        || combat.combat_context == CombatContext::MazeOrLabyrinth
+    {
+        return combat.units_allowed
+            && combat
+                .allowed_unit_instance_id
+                .as_ref()
+                .is_some_and(|id| id.as_str() == unit_instance_id);
+    }
     combat.units_allowed
         || player
             .bonds_of_loyalty_unit_instance_id

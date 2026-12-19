@@ -268,7 +268,15 @@ pub(crate) fn execute_unit_ability(
                 });
         }
         UnitAbility::ReadyUnit { max_level } => {
-            let eligible = ready_unit_target_indices(&state.players[player_idx].units, max_level);
+            let mut eligible =
+                ready_unit_target_indices(&state.players[player_idx].units, max_level);
+            eligible.retain(|&i| {
+                crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    state.players[player_idx].units[i].instance_id.as_str(),
+                )
+            });
 
             match eligible.len() {
                 0 => {

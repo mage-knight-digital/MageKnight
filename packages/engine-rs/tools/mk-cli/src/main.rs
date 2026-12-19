@@ -940,6 +940,10 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             format!("Begin interaction with {}", site_name)
         }
         LegalAction::BeginPeacefulMomentHealing => "Begin Peaceful Moment healing".into(),
+        LegalAction::EnterMazePath { path } => {
+            format!("Enter {:?} path ({} Move)", path, path.move_cost())
+        }
+        LegalAction::AbandonMazeEntry => "Abandon Maze/Labyrinth entry".to_string(),
         LegalAction::EnterSite => {
             let site_name = player_site_name(state, player_idx);
             format!("Enter {}", site_name)

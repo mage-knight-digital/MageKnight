@@ -25,7 +25,17 @@ pub(super) fn apply_select_unit_for_modifier(
     duration: &ModifierDuration,
 ) -> ResolveResult {
     // Find eligible units (all units are either Ready or Spent — no Destroyed state)
-    let eligible: Vec<usize> = state.players[player_idx].units.iter().enumerate()
+    let eligible: Vec<usize> = state.players[player_idx]
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| {
+            crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                state,
+                player_idx,
+                u.instance_id.as_str(),
+            )
+        })
         .map(|(i, _)| i)
         .collect();
 

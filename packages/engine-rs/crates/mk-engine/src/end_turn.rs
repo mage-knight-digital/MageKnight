@@ -898,6 +898,7 @@ fn reset_player_turn_inner(
 
     // Clear combat accumulator
     player.combat_accumulator = CombatAccumulator::default();
+    player.maze_entry = None;
 
     // Clear turn tracking
     player.enemies_defeated_this_turn = 0;

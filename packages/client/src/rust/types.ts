@@ -60,6 +60,8 @@ export type {
   LobbySlot,
   LobbyState,
   ManaSourceInfo,
+  MazeEntryState,
+  MazePath,
   OverlayTileType,
   PlayerScoreResult,
   RoomBootstrapResponse,
@@ -89,6 +91,7 @@ export const PENDING_KIND_TOME_OF_ALL_SPELLS = "tome_of_all_spells" as const;
 export const PENDING_KIND_CIRCLET_OF_PROFICIENCY = "circlet_of_proficiency" as const;
 export const PENDING_KIND_MANA_SEARCH = "mana_search" as const;
 export const PENDING_KIND_SITE_REWARD_CHOICE = "site_reward_choice" as const;
+export const PENDING_KIND_CRYSTAL_CHOICE = "crystal_choice" as const;
 export const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction" as const;
 export const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION = "challenge_rampaging_selection" as const;
 
@@ -97,6 +100,8 @@ export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
 export const PENDING_PHASE_HEX_COST_REDUCTION = "hex" as const;
 export const PENDING_PHASE_TERRAIN_COST_REDUCTION = "terrain" as const;
 
+export const ACTION_ENTER_MAZE_PATH = "EnterMazePath" as const;
+export const ACTION_ABANDON_MAZE_ENTRY = "AbandonMazeEntry" as const;
 export const ACTION_PROPOSE_COOPERATIVE_ASSAULT = "ProposeCooperativeAssault" as const;
 export const ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL = "RespondToCooperativeProposal" as const;
 export const ACTION_CANCEL_COOPERATIVE_PROPOSAL = "CancelCooperativeProposal" as const;

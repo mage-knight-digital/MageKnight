@@ -10,6 +10,7 @@ import type { FactionTokenId } from "./FactionTokenId";
 import type { GladeWoundChoice } from "./GladeWoundChoice";
 import type { HexCoord } from "./HexCoord";
 import type { ManaSourceInfo } from "./ManaSourceInfo";
+import type { MazePath } from "./MazePath";
 import type { SidewaysAs } from "./SidewaysAs";
 import type { SkillId } from "./SkillId";
 import type { TacticDecisionData } from "./TacticDecisionData";
@@ -34,7 +35,7 @@ mana_color: BasicManaColor | null, } } | { "PlayCardSideways": { hand_index: num
 /**
  * Index of the hand card to decompose (must be BasicAction or AdvancedAction).
  */
-hand_index: number, } } | { "ChallengeRampaging": { hex: HexCoord, } } | { "AddRampagingHex": { hex: HexCoord, } } | "ConfirmRampagingChallenge" | { "DeclareBlock": { enemy_instance_id: CombatInstanceId, attack_index: number, } } | { "SpendMoveOnCumbersome": { enemy_instance_id: CombatInstanceId, } } | { "ResolveTacticDecision": { data: TacticDecisionData, } } | "ActivateTactic" | "InitiateManaSearch" | "BeginInteraction" | "BeginPeacefulMomentHealing" | "EnterSite" | { "InteractSite": { healing: number, } } | { "HealUnitAtSite": { unit_instance_id: UnitInstanceId, } } | { "SpendHealingOnUnit": { unit_instance_id: UnitInstanceId, } } | "PlunderSite" | "DeclinePlunder" | { "ResolveGladeWound": { choice: GladeWoundChoice, } } | { "RecruitUnit": { unit_id: UnitId, offer_index: number, influence_cost: number, } } | { "ActivateUnit": { unit_instance_id: UnitInstanceId, ability_index: number, } } | { "AssignDamageToHero": { enemy_index: number, attack_index: number, } } | { "AssignDamageToUnit": { enemy_index: number, attack_index: number, unit_instance_id: UnitInstanceId, } } | { "ChooseLevelUpSkill": { 
+hand_index: number, } } | { "ChallengeRampaging": { hex: HexCoord, } } | { "AddRampagingHex": { hex: HexCoord, } } | "ConfirmRampagingChallenge" | { "DeclareBlock": { enemy_instance_id: CombatInstanceId, attack_index: number, } } | { "SpendMoveOnCumbersome": { enemy_instance_id: CombatInstanceId, } } | { "ResolveTacticDecision": { data: TacticDecisionData, } } | "ActivateTactic" | "InitiateManaSearch" | "BeginInteraction" | "BeginPeacefulMomentHealing" | "EnterSite" | { "EnterMazePath": { path: MazePath, } } | "AbandonMazeEntry" | { "InteractSite": { healing: number, } } | { "HealUnitAtSite": { unit_instance_id: UnitInstanceId, } } | { "SpendHealingOnUnit": { unit_instance_id: UnitInstanceId, } } | "PlunderSite" | "DeclinePlunder" | { "ResolveGladeWound": { choice: GladeWoundChoice, } } | { "RecruitUnit": { unit_id: UnitId, offer_index: number, influence_cost: number, } } | { "ActivateUnit": { unit_instance_id: UnitInstanceId, ability_index: number, } } | { "AssignDamageToHero": { enemy_index: number, attack_index: number, } } | { "AssignDamageToUnit": { enemy_index: number, attack_index: number, unit_instance_id: UnitInstanceId, } } | { "ChooseLevelUpSkill": { 
 /**
  * Index into drawn_skills (if from_common_pool=false) or common_skills (if true).
  */

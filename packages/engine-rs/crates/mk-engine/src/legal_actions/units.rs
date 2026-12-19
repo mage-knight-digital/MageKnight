@@ -13,7 +13,7 @@ use mk_types::state::{CombatState, GameState, PlayerFlags};
 
 use crate::commerce;
 use crate::select_enemy::select_enemy_has_target;
-use crate::unit_eligibility::has_ready_unit_target;
+use crate::unit_eligibility::{has_allowed_ready_unit_target, has_allowed_wounded_unit};
 
 /// Enumerate actions to spend accumulated healing points on wounded units.
 ///
@@ -326,7 +326,11 @@ pub(crate) fn unit_combat_base_gate(
             &state.players[player_idx],
             id,
         ),
-        None => combat.units_allowed,
+        None => {
+            combat.units_allowed
+                && combat.allowed_unit_instance_id.is_none()
+                && combat.combat_context != mk_types::enums::CombatContext::MazeOrLabyrinth
+        }
     };
     if !allowed {
         return Err("units are not allowed in this combat");
@@ -380,9 +384,11 @@ pub(crate) fn unit_ability_usable_now(
     let has_target = match slot.ability {
         UnitAbility::Heal { .. } => {
             player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
-                || player.units.iter().any(|u| u.wounded)
+                || has_allowed_wounded_unit(state, player_idx)
         }
-        UnitAbility::ReadyUnit { max_level } => has_ready_unit_target(&player.units, max_level),
+        UnitAbility::ReadyUnit { max_level } => {
+            has_allowed_ready_unit_target(state, player_idx, max_level)
+        }
         UnitAbility::ScoutPeek { distance, .. } => {
             has_scout_peek_targets(state, player_idx, distance)
         }
@@ -429,6 +435,13 @@ pub(super) fn enumerate_unit_activations(
     for unit in &player.units {
         // Skip spent or wounded units
         if unit.state != UnitState::Ready || unit.wounded {
+            continue;
+        }
+        if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+            state,
+            player_idx,
+            unit.instance_id.as_str(),
+        ) {
             continue;
         }
 

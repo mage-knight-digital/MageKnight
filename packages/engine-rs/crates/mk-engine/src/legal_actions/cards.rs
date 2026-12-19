@@ -97,6 +97,7 @@ struct NormalPlayabilityContext {
     is_interacting: bool,
     has_taken_action: bool,
     has_combatted: bool,
+    in_maze_entry: bool,
 }
 
 impl NormalPlayabilityContext {
@@ -111,6 +112,7 @@ impl NormalPlayabilityContext {
             is_interacting,
             has_taken_action: player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
             has_combatted: player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN),
+            in_maze_entry: player.maze_entry.is_some(),
         }
     }
 
@@ -126,10 +128,11 @@ impl NormalPlayabilityContext {
             is_combat_only(categories)
         };
         (!self.is_interacting && is_influence_only(effect))
-            || ((self.is_interacting
-                || self.is_resting
-                || self.has_rested
-                || self.has_taken_action)
+            || (!self.in_maze_entry
+                && (self.is_interacting
+                    || self.is_resting
+                    || self.has_rested
+                    || self.has_taken_action)
                 && is_move_only(effect))
             || combat_only
     }

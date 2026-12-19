@@ -52,6 +52,7 @@ struct CombatEndSummary {
     all_volkare_troops_defeated: bool,
     city_shield_owners: Vec<PlayerId>,
     combat_hex_coord: Option<HexCoord>,
+    maze_path: Option<MazePath>,
     combat_context: CombatContext,
     fame_gained: u32,
     defeated_garrison_fame: u32,
@@ -70,6 +71,7 @@ struct CombatEndOutcomes {
     conquered_site_type: Option<SiteType>,
     burn_monastery_reward: bool,
     ruins_reward: Option<SiteReward>,
+    maze_reward: Option<SiteReward>,
     withdraw_to: Option<HexCoord>,
 }
 
@@ -197,6 +199,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         all_volkare_troops_defeated,
         city_shield_owners,
         combat_hex_coord: combat.combat_hex_coord,
+        maze_path: combat.maze_path,
         combat_context: combat.combat_context,
         fame_gained: combat.fame_gained,
         defeated_garrison_fame,
@@ -546,6 +549,44 @@ fn resolve_site_conquest(
                 crate::volkare::remove_volkare_from_map(state);
             }
         }
+        CombatContext::MazeOrLabyrinth => {
+            if summary.all_non_summoned_defeated {
+                if let (Some(hex_coord), Some(maze_path)) =
+                    (summary.combat_hex_coord, summary.maze_path)
+                {
+                    let hex_key = hex_coord.key();
+                    let site_type = state
+                        .map
+                        .hexes
+                        .get(&hex_key)
+                        .and_then(|h| h.site.as_ref())
+                        .map(|s| s.site_type);
+                    let path_shields = state
+                        .map
+                        .maze_path_shields
+                        .entry(hex_key.clone())
+                        .or_default();
+                    if let std::collections::btree_map::Entry::Vacant(e) =
+                        path_shields.entry(maze_path)
+                    {
+                        e.insert(player_id.clone());
+                        let all_conquered = path_shields.len() >= MazePath::ALL.len();
+                        if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
+                            hex.shield_tokens.push(player_id);
+                            if all_conquered {
+                                if let Some(ref mut site) = hex.site {
+                                    site.is_conquered = true;
+                                }
+                            }
+                        }
+                        if let Some(st) = site_type {
+                            outcomes.maze_reward =
+                                mk_data::sites::maze_labyrinth_reward(st, maze_path);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     outcomes
@@ -581,6 +622,9 @@ pub(super) fn end_combat(
         sites::queue_site_reward(state, player_idx, SiteReward::Artifact { count: 1 });
     }
     if let Some(reward) = outcomes.ruins_reward {
+        sites::queue_site_reward(state, player_idx, reward);
+    }
+    if let Some(reward) = outcomes.maze_reward {
         sites::queue_site_reward(state, player_idx, reward);
     }
     if let Some(site_type) = outcomes.conquered_site_type {

@@ -178,6 +178,8 @@ export function SitePanel({
         {scoutingInfo && (
           <SiteScoutingSections
             info={scoutingInfo}
+            site={hex?.site}
+            players={state?.players}
             enemies={hex?.enemies}
             shouldShowSpecial={shouldShowSpecial}
             recruitableUnits={recruitableUnits}

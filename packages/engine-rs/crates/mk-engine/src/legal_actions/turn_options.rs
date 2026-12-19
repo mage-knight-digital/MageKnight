@@ -200,7 +200,7 @@ fn can_initiate_mana_search(state: &GameState, player_idx: usize) -> bool {
 }
 
 /// Enumerate AssignBanner actions for banner cards in hand × eligible units.
-fn enumerate_banner_assignments(
+pub(super) fn enumerate_banner_assignments(
     state: &GameState,
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
@@ -217,6 +217,13 @@ fn enumerate_banner_assignments(
         }
         // For each unit that doesn't already have this banner attached
         for unit in &player.units {
+            if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                state,
+                player_idx,
+                unit.instance_id.as_str(),
+            ) {
+                continue;
+            }
             let already_attached = player
                 .attached_banners
                 .iter()
@@ -237,7 +244,7 @@ fn enumerate_banner_assignments(
 }
 
 /// Enumerate UseBannerCourage for spent units with unused courage banner.
-fn enumerate_banner_courage(
+pub(super) fn enumerate_banner_courage(
     state: &GameState,
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
@@ -245,6 +252,13 @@ fn enumerate_banner_courage(
     let player = &state.players[player_idx];
     for banner in &player.attached_banners {
         if banner.banner_id.as_str() != CARD_BANNER_OF_COURAGE || banner.is_used_this_round {
+            continue;
+        }
+        if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+            state,
+            player_idx,
+            banner.unit_instance_id.as_str(),
+        ) {
             continue;
         }
         // Find the attached unit — must be Spent

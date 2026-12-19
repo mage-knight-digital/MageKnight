@@ -9,7 +9,10 @@ use mk_types::pending::{CardManaPayment, CardManaSource};
 use mk_types::state::*;
 use super::utils::is_spell_targetable_enemy;
 
-use crate::unit_eligibility::{has_heal_unit_target, has_ready_unit_target};
+use crate::unit_eligibility::{
+    has_allowed_heal_unit_target, has_allowed_ready_unit_target, has_allowed_spent_unit,
+    has_allowed_wounded_unit,
+};
 use super::{
     eligible_action_hand_indices,
     eligible_crystal_gain_colors, eligible_hand_card_indices,
@@ -60,11 +63,11 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         | CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => state.combat.is_some(),
         CardEffect::ScheduleEndTurn { .. } => true,
 
-        // Need wounds in hand; healing is not usable during combat (MK rules).
+        // Need wounds in hand (or an allowed wounded unit); healing is not usable during combat (MK rules).
         CardEffect::GainHealing { .. } => {
             state.combat.is_none()
                 && (player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
-                    || player.units.iter().any(|u| u.wounded))
+                    || has_allowed_wounded_unit(state, player_idx))
         }
 
         // Need cards in deck
@@ -94,12 +97,12 @@ pub(crate) fn is_resolvable_excluding_hand_index(
 
         // ReadyUnit: only resolvable if there are spent units at or below max_level
         CardEffect::ReadyUnit { max_level } => {
-            has_ready_unit_target(&player.units, *max_level)
+            has_allowed_ready_unit_target(state, player_idx, *max_level)
         }
 
         // HealUnit: only resolvable if there are wounded units at or below max_level
         CardEffect::HealUnit { max_level } => {
-            has_heal_unit_target(&player.units, *max_level)
+            has_allowed_heal_unit_target(state, player_idx, *max_level)
         }
 
         // Mana Draw / Mana Pull powered: need a die still in the Source (depleted counts).
@@ -141,8 +144,15 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         // Disease: only in combat (sets armor for blocked enemies)
         CardEffect::Disease => state.combat.is_some(),
 
-        // Energy Flow: need at least one spent unit
-        CardEffect::EnergyFlow { .. } => player.units.iter().any(|u| u.state == UnitState::Spent),
+        // Energy Flow: need at least one spent (and allowed) unit
+        CardEffect::EnergyFlow { .. } => player.units.iter().any(|u| {
+            u.state == UnitState::Spent
+                && crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    u.instance_id.as_str(),
+                )
+        }),
 
         CardEffect::ManaBolt { .. } => super::spells::mana_bolt_payable_colors(state, |color| {
             crate::mana::can_afford_mana_cost(state, player_idx, color)
@@ -174,8 +184,14 @@ pub(crate) fn is_resolvable_excluding_hand_index(
 
         // === Advanced Action effects ===
         CardEffect::SelectUnitForModifier { .. } => {
-            // Resolvable if player has at least one unit
-            !player.units.is_empty()
+            // Resolvable if player has at least one allowed unit
+            player.units.iter().any(|u| {
+                crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    u.instance_id.as_str(),
+                )
+            })
         }
         CardEffect::SongOfWindPowered => true,
         CardEffect::RushOfAdrenaline { .. } => true,
@@ -242,14 +258,21 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             .is_some_and(|combat| combat.enemies.iter().any(is_spell_targetable_enemy)),
         CardEffect::Meditation { .. } => true,
         CardEffect::ReadyUnitsBudget { .. } => {
-            // Need at least one spent unit
-            player.units.iter().any(|u| u.state == UnitState::Spent)
+            // Need at least one spent (and allowed) unit
+            player.units.iter().any(|u| {
+                u.state == UnitState::Spent
+                    && crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                        state,
+                        player_idx,
+                        u.instance_id.as_str(),
+                    )
+            })
         }
         CardEffect::GrantWoundImmunity => true,
 
         // === Artifact effects ===
-        CardEffect::ReadyAllUnits => player.units.iter().any(|u| u.state == UnitState::Spent),
-        CardEffect::HealAllUnits => player.units.iter().any(|u| u.wounded),
+        CardEffect::ReadyAllUnits => has_allowed_spent_unit(state, player_idx),
+        CardEffect::HealAllUnits => has_allowed_wounded_unit(state, player_idx),
         CardEffect::ActivateBannerProtection => true,
         CardEffect::FamePerEnemyDefeated { .. } => state.combat.is_some(),
         CardEffect::RollDieForWound { .. } => true,

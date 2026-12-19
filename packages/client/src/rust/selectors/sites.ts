@@ -141,3 +141,29 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
 
   return info;
 }
+
+export interface MazePathOption {
+  readonly path: "short" | "medium" | "long";
+  readonly action: LegalAction;
+}
+
+export interface MazeEntryActions {
+  readonly pathOptions: readonly MazePathOption[];
+  readonly abandonAction?: LegalAction;
+}
+
+export function extractMazeEntryActions(actions: readonly LegalAction[]): MazeEntryActions {
+  const pathOptions: MazePathOption[] = [];
+  let abandonAction: LegalAction | undefined;
+  for (const action of actions) {
+    if (action === "AbandonMazeEntry") {
+      abandonAction = action;
+    } else if (typeof action === "object" && action !== null && "EnterMazePath" in action) {
+      const path = action.EnterMazePath.path;
+      if (path === "short" || path === "medium" || path === "long") {
+        pathOptions.push({ path, action });
+      }
+    }
+  }
+  return { pathOptions, abandonAction };
+}

@@ -1,0 +1,70 @@
+/* Outer wrapper stays click-through so hand cards and unit activations stay playable. */
+.maze-path-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.maze-path-banner {
+  position: relative;
+  left: auto;
+  transform: none;
+  max-width: min(92vw, 44em);
+  pointer-events: auto;
+}
+
+.maze-path__meta {
+  font-size: 0.92em;
+  color: var(--text-secondary);
+  margin-top: 0.3em;
+}
+
+.maze-path__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5em;
+  margin-top: 0.55em;
+}
+
+.maze-path__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.38em 0.85em;
+  font-family: var(--font-ui);
+  font-size: 0.95em;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.maze-path__btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.maze-path__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.maze-path__btn--ready {
+  color: var(--text-on-accent, #1b140d);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.maze-path__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  margin-top: 0.55em;
+}

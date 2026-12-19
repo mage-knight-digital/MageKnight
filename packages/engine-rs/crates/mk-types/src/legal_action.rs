@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::enums::{
     BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, ManaColor, ManaSourceType,
-    SidewaysAs, Terrain,
+    MazePath, SidewaysAs, Terrain,
 };
 use crate::hex::HexCoord;
 use crate::ids::{
@@ -144,6 +144,12 @@ pub enum LegalAction {
     /// into the PeacefulMomentConversion pending choice.
     BeginPeacefulMomentHealing,
     EnterSite,
+    /// Commit to a Maze/Labyrinth path during the pre-combat Move-spending sub-phase.
+    EnterMazePath {
+        path: MazePath,
+    },
+    /// Abandon Maze/Labyrinth entry without drawing an enemy or entering combat.
+    AbandonMazeEntry,
     InteractSite {
         healing: u32,
     },

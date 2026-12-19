@@ -375,10 +375,35 @@ describe("RewardSelection yields unit rewards to OfferView", () => {
     const crystal: LegalAction = { ResolveCrystalRollColor: { color: "blue" } };
     const crystalTable = ask(<RewardSelection />, { pending: pendingOf("crystal_roll_color") }, [crystal]);
     try {
+      expect(document.body.textContent).toContain("You rolled gold");
       crystalTable.press("Blue crystal");
       expect(crystalTable.sendAction).toHaveBeenCalledWith(crystal);
     } finally {
       crystalTable.unmount();
+    }
+
+    const crystalChoiceTable = ask(
+      <RewardSelection />,
+      {
+        pending: {
+          kind: "crystal_choice",
+          label: "Choose crystal color (2 remaining)",
+          options: [],
+          selected: [],
+          cardIds: [],
+          skillIds: [],
+        },
+      },
+      [crystal],
+    );
+    try {
+      expect(document.body.textContent).toContain("Choose crystal color (2 remaining)");
+      expect(document.body.textContent).not.toContain("You rolled gold");
+      expect(document.body.textContent).toContain("mana token instead");
+      crystalChoiceTable.press("Blue crystal");
+      expect(crystalChoiceTable.sendAction).toHaveBeenCalledWith(crystal);
+    } finally {
+      crystalChoiceTable.unmount();
     }
   });
 });

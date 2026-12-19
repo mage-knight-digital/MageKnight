@@ -1,10 +1,13 @@
 import type { SitePanelInfo } from "@mage-knight/shared";
-import type { ClientHexEnemy } from "../../rust";
+import type { ClientHexEnemy, ClientPlayer, ClientSite } from "../../rust";
 import { GameIcon } from "../Icons";
+import { MazePathSummary } from "../MazePathSummary";
 import { EnemyDetails } from "./SiteEnemyDetails";
 
 export interface SiteScoutingSectionsProps {
   info: SitePanelInfo;
+  site?: Pick<ClientSite, "siteType" | "mazePaths"> | null;
+  players?: readonly Pick<ClientPlayer, "id" | "hero">[];
   enemies?: readonly ClientHexEnemy[];
   shouldShowSpecial: boolean;
   recruitableUnits: Array<{ id: string; name: string }> | null;
@@ -16,6 +19,8 @@ export interface SiteScoutingSectionsProps {
 
 export function SiteScoutingSections({
   info,
+  site,
+  players,
   enemies,
   shouldShowSpecial,
   recruitableUnits,
@@ -124,6 +129,18 @@ export function SiteScoutingSections({
                 </p>
               );
             })}
+          </div>
+        </section>
+      )}
+
+      {site && (site.siteType === "maze" || site.siteType === "labyrinth") && (
+        <section className="site-panel__section">
+          <h3 className="site-panel__section-title">
+            <GameIcon type="fame" size={20} className="site-panel__section-icon" />
+            Paths
+          </h3>
+          <div className="site-panel__section-content">
+            <MazePathSummary site={site} players={players} />
           </div>
         </section>
       )}

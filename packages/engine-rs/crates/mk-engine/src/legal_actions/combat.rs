@@ -521,7 +521,11 @@ pub(super) fn enumerate_banner_fear(
         .iter()
         .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR && !b.is_used_this_round)
         .filter(|b| {
-            player
+            combat_resolution::is_unit_allowed_in_combat(
+                combat,
+                player,
+                b.unit_instance_id.as_str(),
+            ) && player
                 .units
                 .iter()
                 .any(|u| u.instance_id == b.unit_instance_id && u.state == UnitState::Ready)

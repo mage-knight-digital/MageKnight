@@ -108,6 +108,8 @@ impl UndoPolicy {
             | LegalAction::InitiateManaSearch
             | LegalAction::BeginInteraction
             | LegalAction::BeginPeacefulMomentHealing
+            | LegalAction::EnterSite
+            | LegalAction::AbandonMazeEntry
             | LegalAction::HealUnitAtSite { .. }
             | LegalAction::SpendHealingOnUnit { .. }
             | LegalAction::DeclinePlunder
@@ -153,7 +155,7 @@ impl UndoPolicy {
             | LegalAction::Explore { .. }
             | LegalAction::ResolveTacticDecision { .. }
             | LegalAction::ActivateTactic
-            | LegalAction::EnterSite
+            | LegalAction::EnterMazePath { .. }
             | LegalAction::InteractSite { .. }
             | LegalAction::PlunderSite
             | LegalAction::ChooseLevelUpSkill { .. }

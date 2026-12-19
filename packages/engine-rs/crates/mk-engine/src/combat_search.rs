@@ -2191,6 +2191,7 @@ fn build_combat_transposition_key(
         wounds_received_this_turn,
         time_bending_set_aside_cards,
         mysterious_box_state,
+        maze_entry,
         end_turn_step,
         scheduled_card_effects,
         flags,
@@ -2558,6 +2559,14 @@ fn build_combat_transposition_key(
         }
     }
 
+    enc.write_option(maze_entry, |e, entry| {
+        e.write_hex_coord(entry.hex_coord);
+        e.write_str(entry.site_type.as_str());
+        e.write_option(&entry.chosen_unit_instance_id, |e, id| {
+            e.write_str(id.as_str());
+        });
+        e.write_u32(entry.baseline_move_points);
+    });
     enc.write_option(combat, |e, combat_state| {
         use mk_types::enums::CombatContext;
         let mk_types::state::CombatState {
@@ -2569,6 +2578,8 @@ fn build_combat_transposition_key(
             is_at_fortified_site,
             is_wall_fortified,
             units_allowed,
+            allowed_unit_instance_id,
+            maze_path,
             night_mana_rules,
             assault_origin,
             combat_hex_coord,
@@ -2609,6 +2620,14 @@ fn build_combat_transposition_key(
         e.write_bool(*is_at_fortified_site);
         e.write_bool(*is_wall_fortified);
         e.write_bool(*units_allowed);
+        e.write_option(allowed_unit_instance_id, |e, id| e.write_str(id.as_str()));
+        e.write_option(maze_path, |e, p| {
+            e.write_u8(match p {
+                mk_types::enums::MazePath::Short => 0,
+                mk_types::enums::MazePath::Medium => 1,
+                mk_types::enums::MazePath::Long => 2,
+            });
+        });
         e.write_bool(*night_mana_rules);
         e.write_option(assault_origin, |e, h| e.write_hex_coord(*h));
         e.write_option(combat_hex_coord, |e, h| e.write_hex_coord(*h));
@@ -2621,6 +2640,7 @@ fn build_combat_transposition_key(
             CombatContext::AncientRuins => 3,
             CombatContext::OtherPlayerFortifiedSite => 4,
             CombatContext::Volkare => 5,
+            CombatContext::MazeOrLabyrinth => 6,
         });
 
         e.write_usize(per_enemy_attack.len());

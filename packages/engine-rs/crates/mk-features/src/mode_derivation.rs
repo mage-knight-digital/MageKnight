@@ -67,7 +67,8 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::TomeOfAllSpells(_) => "pending_choice",
             ActivePending::CircletOfProficiency(_) => "pending_choice",
             ActivePending::ArtifactSelection(_) => "pending_artifact_selection",
-            ActivePending::CrystalRollColorChoice { .. } => "pending_crystal_roll",
+            ActivePending::CrystalRollColorChoice { .. }
+            | ActivePending::CrystalChoice { .. } => "pending_crystal_roll",
             ActivePending::ChallengeRampagingSelection(_) => MODE_PENDING_RAMPAGING_CHALLENGE,
         };
     }

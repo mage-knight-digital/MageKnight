@@ -4168,6 +4168,7 @@ fn city_color_populated_on_tile_placement() {
         tile_slots: std::collections::BTreeMap::new(),
         walls: std::collections::BTreeSet::new(),
         overlay_tiles: std::collections::BTreeMap::new(),
+        maze_path_shields: std::collections::BTreeMap::new(),
     };
 
     let center = HexCoord::new(0, 0);
@@ -8878,7 +8879,8 @@ fn mine_liberation_enter_site_negative_gates_and_substitute_skipping() {
             .any(|a| matches!(a, LegalAction::EnterSite)),
         "EnterSite must NOT enumerate when only SUBSTITUTE_BROWN_TOKEN_ID remains and brown piles are empty"
     );
-    let err = super::sites::apply_enter_site(&mut state_only_sub, 0)
+    let mut undo_sub = UndoStack::new();
+    let err = super::sites::apply_enter_site(&mut state_only_sub, 0, &mut undo_sub)
         .expect_err("direct apply_enter_site should fail when no fightable guardian exists");
     assert!(
         matches!(err, ApplyError::InternalError(ref msg) if msg == "EnterSite: no mine guardians available to fight"),

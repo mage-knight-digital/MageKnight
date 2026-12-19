@@ -696,6 +696,30 @@ pub(crate) fn resolve_pending_choice_with_undo(
             );
             return Ok(());
         }
+        ChoiceResolution::MazeUnitSelect {
+            hex_coord,
+            site_type,
+            eligible_unit_indices,
+        } => {
+            let Some(&unit_idx_opt) = eligible_unit_indices.get(choice_index) else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            let chosen_unit_instance_id = unit_idx_opt.and_then(|idx| {
+                state.players[player_idx]
+                    .units
+                    .get(idx)
+                    .map(|u| u.instance_id.clone())
+            });
+            let baseline_move_points = state.players[player_idx].move_points;
+            state.players[player_idx].maze_entry = Some(MazeEntryState {
+                hex_coord: *hex_coord,
+                site_type: *site_type,
+                chosen_unit_instance_id,
+                baseline_move_points,
+            });
+            return Ok(());
+        }
     }
 
     let attribution = if let Some(card_id) = source_card_id.clone() {

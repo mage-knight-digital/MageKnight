@@ -27,7 +27,14 @@ pub(super) fn apply_energy_flow(state: &mut GameState, player_idx: usize, heal: 
         .units
         .iter()
         .enumerate()
-        .filter(|(_, u)| u.state == UnitState::Spent)
+        .filter(|(_, u)| {
+            u.state == UnitState::Spent
+                && crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    u.instance_id.as_str(),
+                )
+        })
         .map(|(i, _)| i)
         .collect();
 
@@ -1057,7 +1064,15 @@ fn resolve_ready_units_budget_step(
         .units
         .iter()
         .enumerate()
-        .filter(|(_, u)| u.state == UnitState::Spent && (u.level as u32) <= remaining_levels)
+        .filter(|(_, u)| {
+            u.state == UnitState::Spent
+                && (u.level as u32) <= remaining_levels
+                && crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    u.instance_id.as_str(),
+                )
+        })
         .map(|(i, _)| i)
         .collect();
 
