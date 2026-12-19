@@ -1,5 +1,6 @@
 //! Integration and edge-case tests for Shades of Tezla Faction Token core lifecycle (`#526`).
 
+use std::collections::BTreeMap;
 use super::*;
 use crate::legal_actions::enumerate_legal_actions;
 use arrayvec::ArrayVec;
@@ -1194,4 +1195,404 @@ fn interaction_discard_gating_rejects_combat_resting_and_non_interacting() {
         .actions
         .iter()
         .any(|a| matches!(a, LegalAction::DiscardFactionTokenForBonus { .. })));
+}
+
+// =============================================================================
+// Just Fame Variant (#528)
+// =============================================================================
+
+fn just_fame_sot_config(scenario_id: &str) -> ScenarioConfig {
+    let mut config = mk_data::scenarios::get_scenario(scenario_id).unwrap();
+    config.enabled_expansions = vec![ExpansionId::ShadesOfTezla];
+    config.just_fame_variant = true;
+    config
+}
+
+#[test]
+fn just_fame_setup_leaves_piles_empty_and_preserves_rng_solo_and_multiplayer() {
+    use mk_data::scenarios::{
+        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FULL_CONQUEST_2P, SCENARIO_SOLO_CONQUEST,
+    };
+
+    for scenario_id in [SCENARIO_FIRST_RECONNAISSANCE, SCENARIO_SOLO_CONQUEST] {
+        let base_cfg = mk_data::scenarios::get_scenario(scenario_id).unwrap();
+        let base = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            base_cfg,
+            scenario_id,
+        );
+        let jf_cfg = just_fame_sot_config(scenario_id);
+        assert!(crate::setup::is_just_fame_active(&jf_cfg));
+        assert!(!crate::setup::are_faction_tokens_enabled(&jf_cfg));
+        let jf = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            jf_cfg,
+            scenario_id,
+        );
+        assert!(jf.faction_tokens.elementalist_draw.is_empty());
+        assert!(jf.faction_tokens.elementalist_discard.is_empty());
+        assert!(jf.faction_tokens.dark_crusaders_draw.is_empty());
+        assert!(jf.faction_tokens.dark_crusaders_discard.is_empty());
+        assert_eq!(jf.rng, base.rng, "{scenario_id}: Just Fame must not perturb setup RNG");
+    }
+
+    let heroes = [Hero::Arythea, Hero::Tovak];
+    for scenario_id in [SCENARIO_FULL_CONQUEST_2P, SCENARIO_BLITZ_CONQUEST_2P] {
+        let base_cfg = mk_data::scenarios::get_scenario(scenario_id).unwrap();
+        let base = crate::setup::create_multiplayer_game(42, &heroes, base_cfg, scenario_id);
+        let jf_cfg = just_fame_sot_config(scenario_id);
+        let jf = crate::setup::create_multiplayer_game(42, &heroes, jf_cfg, scenario_id);
+        assert!(jf.faction_tokens.elementalist_draw.is_empty());
+        assert!(jf.faction_tokens.elementalist_discard.is_empty());
+        assert!(jf.faction_tokens.dark_crusaders_draw.is_empty());
+        assert!(jf.faction_tokens.dark_crusaders_discard.is_empty());
+        assert_eq!(jf.rng, base.rng, "{scenario_id}: Just Fame must not perturb setup RNG");
+    }
+}
+
+#[test]
+fn just_fame_multi_defeat_grants_plus_one_per_faction_enemy_keeps_undo_and_matches_events() {
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        77,
+        Hero::Arythea,
+        just_fame_sot_config(SCENARIO_FIRST_RECONNAISSANCE),
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    let mut undo = UndoStack::new();
+
+    enter_combat_with(
+        &mut state,
+        0,
+        &[ENEMY_CENTAUR_OUTRIDERS, ENEMY_VAMPIRE, ENEMY_PROWLERS],
+    );
+    let centaur_fame = mk_data::enemies::get_enemy(ENEMY_CENTAUR_OUTRIDERS).unwrap().fame;
+    let vampire_fame = mk_data::enemies::get_enemy(ENEMY_VAMPIRE).unwrap().fame;
+    let prowlers_fame = mk_data::enemies::get_enemy(ENEMY_PROWLERS).unwrap().fame;
+    let expected_total = centaur_fame + vampire_fame + prowlers_fame + 2;
+
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        combat.declared_attack_targets = Some(
+            combat
+                .enemies
+                .iter()
+                .map(|e| e.instance_id.clone())
+                .collect(),
+        );
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    let pre_fame = state.players[0].fame;
+    undo.save(&state);
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+        .unwrap();
+
+    assert_eq!(state.players[0].fame - pre_fame, expected_total);
+    assert!(state.players[0].faction_tokens.is_empty());
+    assert!(!res
+        .events
+        .iter()
+        .any(|e| matches!(e, GameEvent::FactionTokenDrawn { .. })));
+
+    let mut defeated_fames: Vec<(&str, Option<u32>)> = res
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            GameEvent::EnemyDefeated {
+                enemy_id,
+                fame_gained,
+                ..
+            } => Some((enemy_id.as_str(), *fame_gained)),
+            _ => None,
+        })
+        .collect();
+    defeated_fames.sort_unstable();
+    assert_eq!(
+        defeated_fames,
+        vec![
+            (ENEMY_CENTAUR_OUTRIDERS, Some(centaur_fame + 1)),
+            (ENEMY_PROWLERS, Some(prowlers_fame)),
+            (ENEMY_VAMPIRE, Some(vampire_fame + 1)),
+        ]
+    );
+
+    assert!(
+        undo.can_undo(),
+        "Just Fame defeats draw no hidden token so Undo must stay enabled"
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::Undo));
+    assert!(!legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::UseFactionToken { .. } | LegalAction::DiscardFactionTokenForBonus { .. })));
+
+    // Verify end-game scoring adds 0 unused-token fame under Just Fame.
+    let mut scoring_cfg = state.scenario_config.clone();
+    scoring_cfg.scoring_config = Some(ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: false,
+            mode: AchievementMode::Solo,
+            overrides: BTreeMap::new(),
+        },
+        modules: Vec::new(),
+    });
+    state.scenario_config = scoring_cfg;
+    let scores = crate::scoring::calculate_final_scores(&state);
+    assert_eq!(scores.player_results[0].base_score, state.players[0].fame as i32);
+}
+
+#[test]
+fn just_fame_summoned_faction_enemy_and_defeat_if_blocked_and_select_enemy() {
+    // 1. Summoned faction enemy with SummonedReturned (summoned_by_instance_id == None)
+    // grants 0 fame and 0 Just Fame bonus via ResolveAttack, verifying event_synthesis uses is_summoned().
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        78,
+        Hero::Arythea,
+        just_fame_sot_config(SCENARIO_FIRST_RECONNAISSANCE),
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let mut undo = UndoStack::new();
+    enter_combat_with(&mut state, 0, &[ENEMY_FIRE_ELEMENTAL]);
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        combat.enemies[0].summoned_by_instance_id = None;
+        combat.enemies[0].origin = CombatEnemyOrigin::SummonedReturned;
+        combat.declared_attack_targets = Some(vec![combat.enemies[0].instance_id.clone()]);
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    let pre_fame = state.players[0].fame;
+    undo.save(&state);
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+        .unwrap();
+    assert_eq!(state.players[0].fame, pre_fame);
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::EnemyDefeated {
+            fame_gained: Some(0),
+            ..
+        }
+    )));
+    assert!(undo.can_undo());
+
+    // 2. DefeatIfBlocked via EndCombatPhase grants def.fame + 1 and preserves undo.
+    let mut block_state = crate::setup::create_solo_game_with_scenario(
+        79,
+        Hero::Arythea,
+        just_fame_sot_config(SCENARIO_FIRST_RECONNAISSANCE),
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    block_state.round_phase = RoundPhase::PlayerTurns;
+    let mut block_undo = UndoStack::new();
+    enter_combat_with(&mut block_state, 0, &[ENEMY_SKELETAL_WARRIORS, ENEMY_PROWLERS]);
+    let skel_fame = mk_data::enemies::get_enemy(ENEMY_SKELETAL_WARRIORS).unwrap().fame;
+    {
+        let combat = block_state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Block;
+        combat.enemies[0].attacks_blocked[0] = true;
+        combat.enemies[0].is_blocked = true;
+    }
+    let player_id = block_state.players[0].id.clone();
+    block_state
+        .active_modifiers
+        .push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(TEST_MOD_DEFEAT_IF_BLOCKED),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_INSTANCE_0.to_string(),
+            },
+            effect: ModifierEffect::DefeatIfBlocked,
+            created_at_round: block_state.round,
+            created_by_player_id: player_id,
+        });
+    let pre_block_fame = block_state.players[0].fame;
+    block_undo.save(&block_state);
+    let block_epoch = block_state.action_epoch;
+    let block_res = apply_legal_action(
+        &mut block_state,
+        &mut block_undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        block_epoch,
+    )
+    .unwrap();
+    assert_eq!(block_state.players[0].fame - pre_block_fame, skel_fame + 1);
+    assert!(block_state.players[0].faction_tokens.is_empty());
+    assert!(block_undo.can_undo());
+    assert!(block_res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained,
+            ..
+        } if enemy_id.as_str() == ENEMY_SKELETAL_WARRIORS && *fame_gained == Some(skel_fame + 1)
+    )));
+    // 3. SelectCombatEnemy (template.defeat) with a 2nd surviving enemy grants def.fame + 1 and preserves undo.
+    let mut sel_state = crate::setup::create_solo_game_with_scenario(
+        80,
+        Hero::Arythea,
+        just_fame_sot_config(SCENARIO_FIRST_RECONNAISSANCE),
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    sel_state.round_phase = RoundPhase::PlayerTurns;
+    let mut sel_undo = UndoStack::new();
+    enter_combat_with(&mut sel_state, 0, &[ENEMY_AIR_ELEMENTAL, ENEMY_PROWLERS]);
+    let air_fame = mk_data::enemies::get_enemy(ENEMY_AIR_ELEMENTAL).unwrap().fame;
+    sel_state.players[0].pending.active = Some(mk_types::pending::ActivePending::SelectCombatEnemy {
+        eligible_enemy_ids: vec![TEST_ENEMY_INSTANCE_0.to_string()],
+        template: mk_types::pending::SelectEnemyTemplate {
+            defeat: true,
+            ..Default::default()
+        },
+        unit_instance_id: Some(UnitInstanceId::from(TEST_UNIT_INSTANCE_0)),
+        continuation: Vec::new(),
+    });
+    let pre_sel_fame = sel_state.players[0].fame;
+    sel_undo.save(&sel_state);
+    let sel_epoch = sel_state.action_epoch;
+    let sel_res = apply_legal_action(
+        &mut sel_state,
+        &mut sel_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        sel_epoch,
+    )
+    .unwrap();
+    assert_eq!(sel_state.players[0].fame - pre_sel_fame, air_fame + 1);
+    assert!(sel_state.players[0].faction_tokens.is_empty());
+    assert!(sel_undo.can_undo());
+    assert!(sel_res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained,
+            ..
+        } if enemy_id.as_str() == ENEMY_AIR_ELEMENTAL && *fame_gained == Some(air_fame + 1)
+    )));
+}
+
+#[test]
+fn just_fame_without_shades_of_tezla_awards_no_bonus_fame() {
+    let mut cfg = mk_data::scenarios::first_reconnaissance();
+    cfg.just_fame_variant = true;
+    assert!(!crate::setup::is_just_fame_active(&cfg));
+    assert!(!crate::setup::are_faction_tokens_enabled(&cfg));
+
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        81,
+        Hero::Arythea,
+        cfg,
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let mut undo = UndoStack::new();
+    enter_combat_with(&mut state, 0, &[ENEMY_VAMPIRE]);
+    let vampire_fame = mk_data::enemies::get_enemy(ENEMY_VAMPIRE).unwrap().fame;
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        combat.declared_attack_targets = Some(vec![combat.enemies[0].instance_id.clone()]);
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    let pre_fame = state.players[0].fame;
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+        .unwrap();
+    assert_eq!(state.players[0].fame - pre_fame, vampire_fame);
+    assert!(state.players[0].faction_tokens.is_empty());
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained,
+            ..
+        } if enemy_id.as_str() == ENEMY_VAMPIRE && *fame_gained == Some(vampire_fame)
+    )));
+}
+
+#[test]
+fn just_fame_keep_conquest_halving_includes_bonus_fame() {
+    use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
+
+    let mut state = crate::setup::create_multiplayer_game(
+        82,
+        &[Hero::Arythea, Hero::Tovak],
+        just_fame_sot_config(SCENARIO_FULL_CONQUEST_2P),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let mut undo = UndoStack::new();
+
+    // Two required faction garrison enemies + one non-required rampaging enemy.
+    enter_combat_with(
+        &mut state,
+        0,
+        &[ENEMY_CENTAUR_OUTRIDERS, ENEMY_SKELETAL_WARRIORS, ENEMY_PROWLERS],
+    );
+    let centaur_jf = mk_data::enemies::get_enemy(ENEMY_CENTAUR_OUTRIDERS).unwrap().fame + 1;
+    let skel_jf = mk_data::enemies::get_enemy(ENEMY_SKELETAL_WARRIORS).unwrap().fame + 1;
+    let prowlers_fame = mk_data::enemies::get_enemy(ENEMY_PROWLERS).unwrap().fame;
+    let expected_garrison = centaur_jf + skel_jf;
+    let expected_final_delta =
+        expected_garrison.div_ceil(2) + prowlers_fame;
+
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.combat_context = CombatContext::OtherPlayerKeep;
+        combat.enemies[0].is_required_for_conquest = true;
+        combat.enemies[1].is_required_for_conquest = true;
+        combat.enemies[2].is_required_for_conquest = false;
+        combat.phase = CombatPhase::Attack;
+        combat.declared_attack_targets = Some(
+            combat
+                .enemies
+                .iter()
+                .map(|e| e.instance_id.clone())
+                .collect(),
+        );
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    let pre_fame = state.players[0].fame;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    assert_eq!(
+        state.players[0].fame - pre_fame,
+        expected_garrison + prowlers_fame
+    );
+
+    let end_epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, end_epoch).unwrap();
+    assert!(state.combat.is_none());
+    assert_eq!(
+        state.players[0].fame - pre_fame,
+        expected_final_delta,
+        "OtherPlayerKeep conquest halving must include Just Fame +1 bonus on required faction garrison"
+    );
 }

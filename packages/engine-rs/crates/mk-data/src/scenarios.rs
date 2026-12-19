@@ -118,6 +118,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
@@ -173,6 +174,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -220,6 +222,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -267,6 +270,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -334,6 +338,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -381,6 +386,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -428,6 +434,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -495,6 +502,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -542,6 +550,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -590,6 +599,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -669,6 +679,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
@@ -736,6 +747,7 @@ fn mine_liberation_base(
         fixed_city_tiles: vec![TileId::Core8RedCity],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -836,6 +848,7 @@ fn full_cooperation_base(
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         tactic_removal_mode: TacticRemovalMode::VoteOne,
         dummy_tactic_order: DummyTacticOrder::BeforeHumans,
@@ -1022,6 +1035,11 @@ mod tests {
             assert!(config.city_levels.is_empty(), "{id}: city_levels should be empty");
             assert!(!config.remove_competitive_spells, "{id}");
             assert!(!config.remove_interactive_skills, "{id}");
+            assert!(!config.just_fame_variant, "{id}");
+        }
+        for &id in ALL_SCENARIO_IDS {
+            let config = get_scenario(id).unwrap();
+            assert!(!config.just_fame_variant, "{id}: just_fame_variant should default false");
         }
     }
 

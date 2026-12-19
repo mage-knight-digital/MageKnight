@@ -1298,6 +1298,10 @@ pub struct ScenarioConfig {
     /// Separate Elementalist and Dark Crusaders enemies into per-faction piles at setup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sort_enemies_by_faction: bool,
+    /// Shades of Tezla "Just Fame" variant: play without faction tokens and grant +1 Fame
+    /// when defeating a non-summoned faction enemy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub just_fame_variant: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

@@ -106,7 +106,7 @@ fn completed_combat(
     }
 }
 
-fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
+fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) -> CombatEndSummary {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
     let all_required_defeated = combat
         .enemies
@@ -177,7 +177,7 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
         .iter()
         .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned() && !e.is_volkare())
         .filter_map(crate::combat_resolution::enemy_definition)
-        .map(|def| def.fame)
+        .map(|def| crate::combat::enemy_defeat_fame(def, scenario_config))
         .sum();
 
     let participant_player_ids = combat
@@ -556,7 +556,10 @@ pub(super) fn end_combat(
     player_idx: usize,
 ) -> Option<crate::end_turn::EndTurnResult> {
     let fame_before_end_combat = state.players[player_idx].fame;
-    let summary = state.combat.as_deref().map(summarize_combat_end);
+    let summary = state
+        .combat
+        .as_deref()
+        .map(|combat| summarize_combat_end(combat, &state.scenario_config));
 
     let (outcomes, combat_context, participant_player_ids, eliminated_volkare_tokens) =
         if let Some(ref summary) = summary {

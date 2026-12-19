@@ -715,4 +715,87 @@ describe("day / night sequence setup", () => {
       dom.unmount();
     }
   });
+
+  it("gates createGameConfigForSetup justFameVariant on Shades of Tezla", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const withoutSot = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_LOST_LEGION],
+      undefined,
+      false,
+      true
+    );
+    expect(withoutSot?.justFameVariant).toBeUndefined();
+
+    const withSotOff = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      false
+    );
+    expect(withSotOff?.justFameVariant).toBeUndefined();
+
+    const withSotOn = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      true
+    );
+    expect(withSotOn?.justFameVariant).toBe(true);
+  });
+
+  it("shows Just Fame only with Shades of Tezla, resets on deselect, and summarizes in MarchReview", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden until Shades of Tezla is enabled.
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+
+      click("Shades of Tezla");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("false");
+      click("Just Fame (no faction tokens)");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("true");
+
+      // Disabling Shades of Tezla clears Just Fame so no stale flag leaks into GameConfig.
+      click("Shades of Tezla");
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.justFameVariant).toBeUndefined();
+
+      // Re-enabling Shades of Tezla starts with Just Fame reset to false.
+      click("IAdventure");
+      click("Shades of Tezla");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("false");
+      click("Just Fame (no faction tokens)");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain(
+        "<dt>Variant</dt><dd>Just Fame (no faction tokens)</dd>"
+      );
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.justFameVariant).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
 });

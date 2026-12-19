@@ -805,6 +805,11 @@ mod tests {
             join_req.contains("sessionToken?: string | null"),
             "JoinGameRequest.sessionToken must accept omission or null:\n{join_req}"
         );
+        let client_msg = &files["ClientMessage.ts"];
+        assert!(
+            client_msg.contains("justFameVariant?: boolean | null"),
+            "ClientMessage.NewGame must export justFameVariant?: boolean | null:\n{client_msg}"
+        );
 
         // 6. Transparent ID newtypes export as string aliases and match JSON serialization
         let sample_ruins_token_id: RuinsTokenId = all_ruins_token_ids()
