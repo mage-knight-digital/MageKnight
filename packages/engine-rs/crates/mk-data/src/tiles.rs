@@ -484,6 +484,25 @@ pub fn is_core_tile(tile_id: TileId) -> bool {
     )
 }
 
+/// Build the shuffled city color draw pool when `config.random_cities` is enabled.
+/// Returns an empty `Vec` without touching `rng` in standard mode.
+pub fn build_city_colors_pool(
+    config: &mk_types::state::ScenarioConfig,
+    rng: &mut mk_types::rng::RngState,
+) -> Vec<BasicManaColor> {
+    if !config.random_cities {
+        return Vec::new();
+    }
+    let mut city_colors = vec![
+        BasicManaColor::Green,
+        BasicManaColor::Blue,
+        BasicManaColor::White,
+        BasicManaColor::Red,
+    ];
+    rng.shuffle(&mut city_colors);
+    city_colors
+}
+
 /// Create a tile deck from scenario config.
 ///
 /// Countryside tiles are taken in numerical order (sorted by number per rules).
@@ -500,7 +519,12 @@ pub fn create_tile_deck(
         let mut core = config.predefined_core_tiles.clone();
         core.extend_from_slice(&config.fixed_city_tiles);
         rng.shuffle(&mut core);
-        return mk_types::state::TileDeck { countryside, core };
+        let city_colors = build_city_colors_pool(config, rng);
+        return mk_types::state::TileDeck {
+            countryside,
+            core,
+            city_colors,
+        };
     }
 
     let has_lost_legion = config
@@ -575,8 +599,13 @@ pub fn create_tile_deck(
     // Core deck: non-city tiles on top, city tiles at bottom (drawn last)
     let mut core = non_city;
     core.extend(cities);
+    let city_colors = build_city_colors_pool(config, rng);
 
-    mk_types::state::TileDeck { countryside, core }
+    mk_types::state::TileDeck {
+        countryside,
+        core,
+        city_colors,
+    }
 }
 
 // =============================================================================
@@ -1017,5 +1046,48 @@ mod tests {
         }
         assert!(saw_ll_cs, "Lost Legion countryside tiles 12..=14 should enter the deck");
         assert!(saw_ll_core, "Lost Legion core tiles 9..=10 should enter the deck");
+    }
+
+    #[test]
+    fn create_tile_deck_random_cities_pool_and_rng_parity() {
+        let std_cfg = crate::scenarios::full_conquest_4p();
+        let mut std_rng = mk_types::rng::RngState::new(12345);
+        let std_deck = create_tile_deck(&std_cfg, &mut std_rng);
+        assert!(std_deck.city_colors.is_empty());
+
+        let mut rand_cfg = std_cfg.clone();
+        rand_cfg.random_cities = true;
+        let mut rand_rng = mk_types::rng::RngState::new(12345);
+        let rand_deck = create_tile_deck(&rand_cfg, &mut rand_rng);
+        assert_eq!(rand_deck.countryside, std_deck.countryside);
+        assert_eq!(rand_deck.core, std_deck.core);
+        assert_eq!(rand_deck.city_colors.len(), 4);
+        assert_ne!(
+            std_rng.counter, rand_rng.counter,
+            "random_cities shuffles city_colors only when enabled"
+        );
+        for color in [
+            BasicManaColor::Green,
+            BasicManaColor::Blue,
+            BasicManaColor::White,
+            BasicManaColor::Red,
+        ] {
+            assert!(rand_deck.city_colors.contains(&color));
+        }
+
+        // Predefined tile pools (e.g. Conquer and Hold) also populate city_colors.
+        let mut ch_cfg = crate::scenarios::conquer_and_hold_2p_revealed();
+        ch_cfg.random_cities = true;
+        let mut ch_rng = mk_types::rng::RngState::new(99);
+        let ch_deck = create_tile_deck(&ch_cfg, &mut ch_rng);
+        assert_eq!(ch_deck.city_colors.len(), 4);
+        for color in [
+            BasicManaColor::Green,
+            BasicManaColor::Blue,
+            BasicManaColor::White,
+            BasicManaColor::Red,
+        ] {
+            assert!(ch_deck.city_colors.contains(&color));
+        }
     }
 }

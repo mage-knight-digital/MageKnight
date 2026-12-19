@@ -790,8 +790,34 @@ pub(crate) fn rotated_world_coord(center: HexCoord, local: HexCoord, rotation: u
     HexCoord::new(center.q + offset.q, center.r + offset.r)
 }
 
+/// Resolve the city color for a revealed tile.
+///
+/// Returns `None` if `tile_hexes` has no `SiteType::City` hex.
+/// When `state.scenario_config.random_cities` is enabled, pops the next color from
+/// `state.map.tile_deck.city_colors`, falling back to `city_color_for_tile(tile_id)`
+/// only if the pool is already empty.
+pub(crate) fn resolve_revealed_city_color(
+    state: &mut GameState,
+    tile_id: TileId,
+    tile_hexes: &[mk_data::tiles::TileHex],
+) -> Option<BasicManaColor> {
+    if !tile_hexes.iter().any(|h| h.site_type == Some(SiteType::City)) {
+        return None;
+    }
+    if state.scenario_config.random_cities {
+        return state
+            .map
+            .tile_deck
+            .city_colors
+            .pop()
+            .or_else(|| mk_data::tiles::city_color_for_tile(tile_id));
+    }
+    mk_data::tiles::city_color_for_tile(tile_id)
+}
+
 /// Record cities on a newly revealed tile, fixing each city's garrison level by
 /// reveal order (`scenario_config.city_levels[n]`, else `default_city_level`).
+#[cfg(test)]
 pub(crate) fn register_revealed_cities(
     state: &mut GameState,
     tile_id: TileId,
@@ -799,7 +825,22 @@ pub(crate) fn register_revealed_cities(
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
 ) {
-    let Some(color) = mk_data::tiles::city_color_for_tile(tile_id) else {
+    register_revealed_cities_with_color(state, tile_id, center, tile_hexes, rotation, None);
+}
+
+/// Record cities on a newly revealed tile using an explicit resolved `city_color`
+/// override when provided (used by the Random Cities variant so `Site.city_color`
+/// and `CityState.color` always agree).
+pub(crate) fn register_revealed_cities_with_color(
+    state: &mut GameState,
+    tile_id: TileId,
+    center: HexCoord,
+    tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
+    city_color_override: Option<BasicManaColor>,
+) {
+    let Some(color) = city_color_override.or_else(|| mk_data::tiles::city_color_for_tile(tile_id))
+    else {
         return;
     };
     for tile_hex in tile_hexes {
@@ -1468,12 +1509,26 @@ pub fn calculate_tile_placement(tile_center: HexCoord, direction: HexDirection) 
 }
 
 /// Place a tile's hexes onto the map at a given center coordinate and clockwise 60° rotation (`0..=5`).
+#[cfg(test)]
 pub(crate) fn place_tile_on_map(
     map: &mut MapState,
     tile_id: TileId,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
+) {
+    place_tile_on_map_with_city_color(map, tile_id, center, tile_hexes, rotation, None);
+}
+
+/// Place a tile's hexes onto the map using an explicit `city_color_override` for
+/// any `SiteType::City` hex (falling back to `city_color_for_tile(tile_id)` when `None`).
+pub(crate) fn place_tile_on_map_with_city_color(
+    map: &mut MapState,
+    tile_id: TileId,
+    center: HexCoord,
+    tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
+    city_color_override: Option<BasicManaColor>,
 ) {
     for tile_hex in tile_hexes {
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
@@ -1483,7 +1538,7 @@ pub(crate) fn place_tile_on_map(
             is_conquered: false,
             is_burned: false,
             city_color: if st == SiteType::City {
-                mk_data::tiles::city_color_for_tile(tile_id)
+                city_color_override.or_else(|| mk_data::tiles::city_color_for_tile(tile_id))
             } else {
                 None
             },
@@ -1808,9 +1863,26 @@ pub(crate) fn execute_explore_with_params(
     // Get tile definition
     let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;
 
+    // Resolve revealed city color once so Site.city_color and CityState.color never diverge.
+    let city_color = resolve_revealed_city_color(state, tile_id, tile_hexes);
+
     // Place hexes on the map
-    place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, rotation);
-    register_revealed_cities(state, tile_id, new_center, tile_hexes, rotation);
+    place_tile_on_map_with_city_color(
+        &mut state.map,
+        tile_id,
+        new_center,
+        tile_hexes,
+        rotation,
+        city_color,
+    );
+    register_revealed_cities_with_color(
+        state,
+        tile_id,
+        new_center,
+        tile_hexes,
+        rotation,
+        city_color,
+    );
 
     // Track tile placement
     state.map.tiles.push(TilePlacement {
@@ -4730,5 +4802,217 @@ pub(crate) mod tests {
             get_effective_hex_move_cost(&state, 0, HexCoord::new(42, -42)),
             None
         );
+    }
+
+    #[test]
+    fn random_cities_draws_all_four_distinct_colors_and_falls_back_on_fifth() {
+        let mut config = mk_data::scenarios::full_conquest_4p();
+        config.random_cities = true;
+        let mut state = crate::setup::create_solo_game(77, Hero::Arythea);
+        state.scenario_config = config;
+        state.map.tile_deck.city_colors = vec![
+            BasicManaColor::Red,
+            BasicManaColor::White,
+            BasicManaColor::Blue,
+            BasicManaColor::Green,
+        ];
+
+        let city_tiles = [
+            (TileId::Core5GreenCity, HexCoord::new(10, 0)),
+            (TileId::Core6BlueCity, HexCoord::new(20, 0)),
+            (TileId::Core7WhiteCity, HexCoord::new(30, 0)),
+            (TileId::Core8RedCity, HexCoord::new(40, 0)),
+        ];
+        let mut drawn_colors = Vec::new();
+        for (tile_id, center) in city_tiles {
+            let hexes = get_tile_hexes(tile_id).unwrap();
+            let color = resolve_revealed_city_color(&mut state, tile_id, hexes);
+            assert!(color.is_some());
+            place_tile_on_map_with_city_color(&mut state.map, tile_id, center, hexes, 0, color);
+            register_revealed_cities_with_color(&mut state, tile_id, center, hexes, 0, color);
+            let hex_color = state.map.hexes[&center.key()]
+                .site
+                .as_ref()
+                .and_then(|s| s.city_color);
+            assert_eq!(hex_color, color);
+            assert_eq!(state.cities[&center.key()].color, color.unwrap());
+            drawn_colors.push(color.unwrap());
+        }
+        assert!(state.map.tile_deck.city_colors.is_empty());
+        assert_eq!(
+            drawn_colors,
+            vec![
+                BasicManaColor::Green,
+                BasicManaColor::Blue,
+                BasicManaColor::White,
+                BasicManaColor::Red,
+            ]
+        );
+
+        // Synthetic 5th city tile safely falls back to printed tile color without panicking.
+        let fifth_hexes = get_tile_hexes(TileId::Core5GreenCity).unwrap();
+        assert_eq!(
+            resolve_revealed_city_color(&mut state, TileId::Core5GreenCity, fifth_hexes),
+            Some(BasicManaColor::Green)
+        );
+    }
+
+    #[test]
+    fn random_cities_swapped_color_drives_garrison_combat_bonus_and_commerce() {
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.random_cities = true;
+        state.scenario_config.cities_can_be_entered = true;
+        state.scenario_config.default_city_level = 5;
+        state.map.tile_deck.city_colors = vec![BasicManaColor::Red];
+        state.decks.artifact_deck = vec![CardId::from("banner_of_glory")];
+        state.offers.advanced_actions = vec![CardId::from("agility")];
+
+        // Reveal Core5GreenCity (printed Green) centered at (1, 0) with Red popped from city_colors.
+        let center = HexCoord::new(1, 0);
+        let tile_hexes = get_tile_hexes(TileId::Core5GreenCity).unwrap();
+        let resolved = resolve_revealed_city_color(&mut state, TileId::Core5GreenCity, tile_hexes);
+        assert_eq!(resolved, Some(BasicManaColor::Red));
+        place_tile_on_map_with_city_color(
+            &mut state.map,
+            TileId::Core5GreenCity,
+            center,
+            tile_hexes,
+            0,
+            resolved,
+        );
+        register_revealed_cities_with_color(
+            &mut state,
+            TileId::Core5GreenCity,
+            center,
+            tile_hexes,
+            0,
+            resolved,
+        );
+
+        // 1. Site & CityState agree on Red (not printed Green).
+        assert_eq!(
+            state.map.hexes[&center.key()].site.as_ref().unwrap().city_color,
+            Some(BasicManaColor::Red)
+        );
+        assert_eq!(state.cities[&center.key()].color, BasicManaColor::Red);
+
+        // 2. Assault via execute_move draws the Red garrison at level 5 and sets combat city_color=Red.
+        let result = execute_move(&mut state, 0, center).unwrap();
+        assert!(result.assault);
+        let expected_garrison = get_city_garrison(BasicManaColor::Red, 5);
+        let actual_garrison: Vec<EnemyColor> = state.map.hexes[&center.key()]
+            .enemies
+            .iter()
+            .map(|e| e.color)
+            .collect();
+        assert_eq!(actual_garrison.as_slice(), expected_garrison);
+        let combat_city_color = state.combat.as_ref().unwrap().city_color;
+        assert_eq!(combat_city_color, Some(BasicManaColor::Red));
+
+        // 3. Defender bonus applies Red Brutal on Physical, NOT Green Poison.
+        let dummy_enemy = mk_data::enemies::get_enemy("diggers").unwrap();
+        assert_eq!(dummy_enemy.attack_element, Element::Physical);
+        assert!(crate::combat_resolution::has_ability_with_city(
+            dummy_enemy,
+            EnemyAbilityType::Brutal,
+            combat_city_color,
+        ));
+        assert!(!crate::combat_resolution::has_ability_with_city(
+            dummy_enemy,
+            EnemyAbilityType::Poison,
+            combat_city_color,
+        ));
+
+        // 4. Conquering enables Red commerce (BuyArtifact), NOT Green (BuyCityAdvancedAction).
+        state.combat = None;
+        {
+            let hex = state.map.hexes.get_mut(&center.key()).unwrap();
+            hex.enemies.clear();
+            let site = hex.site.as_mut().unwrap();
+            site.is_conquered = true;
+            site.owner = Some(state.players[0].id.clone());
+        }
+        state.players[0].position = Some(center);
+        state.players[0].influence_points = 12;
+        state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+        let actions = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            actions.actions.iter().any(|a| matches!(a, LegalAction::BuyArtifact)),
+            "Swapped Red city on Core5GreenCity must offer BuyArtifact"
+        );
+        assert!(
+            !actions
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::BuyCityAdvancedAction { .. })),
+            "Swapped Red city on Core5GreenCity must NOT offer BuyCityAdvancedAction"
+        );
+    }
+
+    #[test]
+    fn random_cities_explore_sets_undo_checkpoint_and_place_initial_tiles_overrides() {
+        use mk_types::legal_action::LegalAction;
+
+        // Explore of a city tile with random_cities=true cannot be undone.
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        state.scenario_config.random_cities = true;
+        state.map.tile_deck.countryside.clear();
+        state.map.tile_deck.core = vec![TileId::Core5GreenCity];
+        state.map.tile_deck.city_colors = vec![BasicManaColor::Blue];
+        state.players[0].move_points = 10;
+        let target = HexCoord::new(0, -3);
+        state.players[0].position = Some(HexCoord::new(0, -1));
+        state.map.tile_slots.insert(
+            target.key(),
+            TileSlot {
+                coord: target,
+                row: 1,
+                column: 0,
+                filled: false,
+                slot_tier: None,
+            },
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+        assert!(undo.can_undo());
+
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Explore {
+                target_center: target,
+            },
+            epoch,
+        )
+        .expect("explore should succeed");
+        assert!(!undo.can_undo(), "exploring a random city must clear undo stack");
+        assert_eq!(
+            state.map.hexes[&target.key()].site.as_ref().unwrap().city_color,
+            Some(BasicManaColor::Blue)
+        );
+        assert_eq!(state.cities[&target.key()].color, BasicManaColor::Blue);
+
+        // Predefined revealed-map setup (Conquer and Hold Revealed) also uses city_colors.
+        let mut ch_cfg = mk_data::scenarios::conquer_and_hold_2p_revealed();
+        ch_cfg.random_cities = true;
+        let mut ch_state =
+            crate::setup::create_multiplayer_game(123, &[Hero::Arythea, Hero::Tovak], ch_cfg, "conquer_and_hold_2p_revealed");
+        ch_state.map.tile_deck.city_colors = vec![
+            BasicManaColor::Red,
+            BasicManaColor::Green,
+            BasicManaColor::Blue,
+            BasicManaColor::White,
+        ];
+        crate::setup::place_initial_tiles(&mut ch_state);
+        assert!(!ch_state.cities.is_empty());
+        assert!(ch_state.map.tile_deck.city_colors.len() < 4);
+        for (key, city) in &ch_state.cities {
+            let hex_color = ch_state.map.hexes[key].site.as_ref().unwrap().city_color;
+            assert_eq!(hex_color, Some(city.color));
+        }
     }
 }

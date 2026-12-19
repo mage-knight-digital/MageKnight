@@ -944,6 +944,9 @@ pub struct PredefinedSlotSpec {
 pub struct TileDeck {
     pub countryside: Vec<TileId>,
     pub core: Vec<TileId>,
+    /// Shuffled city color draw pool when `ScenarioConfig::random_cities` is enabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub city_colors: Vec<BasicManaColor>,
 }
 
 /// Full map state.
@@ -1388,6 +1391,10 @@ pub struct ScenarioConfig {
     /// when defeating a non-summoned faction enemy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub just_fame_variant: bool,
+    /// Random Cities variant: draw a random city color from `TileDeck::city_colors`
+    /// whenever a city tile is revealed, regardless of the printed tile color.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random_cities: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
