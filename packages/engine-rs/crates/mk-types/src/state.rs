@@ -1388,6 +1388,9 @@ pub struct ScenarioConfig {
     /// when defeating a non-summoned faction enemy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub just_fame_variant: bool,
+    /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allows_concede: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

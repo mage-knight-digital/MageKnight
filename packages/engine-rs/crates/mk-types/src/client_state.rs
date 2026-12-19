@@ -51,6 +51,9 @@ pub struct ClientGameState {
     pub scenario_id: Option<ScenarioId>,
     pub scenario_end_triggered: bool,
     pub game_ended: bool,
+    /// True when the viewer is currently permitted to concede the match.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub concede_allowed: bool,
     pub winning_player_id: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

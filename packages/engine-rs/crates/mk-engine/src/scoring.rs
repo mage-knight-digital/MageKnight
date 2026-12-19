@@ -949,6 +949,7 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
         rankings,
         is_tied,
         objective_completed,
+        conceded_by_player_id: None,
     }
 }
 
