@@ -16,7 +16,7 @@ use mk_data::enemy_piles::{
     SUBSTITUTE_BROWN_TOKEN_ID,
 };
 use mk_data::pile_helpers::TokenPileStore;
-use mk_data::sites::get_site_properties;
+use mk_data::sites::{get_overlay_properties, get_site_properties, OverlayMoveCost};
 use mk_data::tiles::{get_tile_hexes, is_core_tile};
 use mk_types::enums::*;
 use mk_types::hex::{
@@ -38,9 +38,84 @@ pub(crate) fn player_hex(state: &GameState, player_idx: usize) -> Option<&HexSta
 
 /// Site type on the hex currently occupied by `player_idx`, if any.
 pub(crate) fn player_site_type(state: &GameState, player_idx: usize) -> Option<SiteType> {
-    player_hex(state, player_idx)
+    let pos = state.players[player_idx].position?;
+    get_effective_site_type(state, pos)
+}
+
+// =============================================================================
+// Location Overlay Tiles (Shades of Tezla)
+// =============================================================================
+
+/// Errors returned when placing a location overlay tile on the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayPlacementError {
+    /// The target hex has not been revealed on `state.map.hexes`.
+    HexNotRevealed(HexCoord),
+    /// Another location overlay tile is already placed on this hex.
+    AlreadyOccupied(HexCoord),
+}
+
+/// Look up the placed location overlay tile at `coord`, if any.
+pub fn get_overlay_at(state: &GameState, coord: HexCoord) -> Option<&OverlayTile> {
+    state.map.overlay_tiles.get(&coord.key())
+}
+
+/// Effective site type at `coord`, giving precedence to any placed overlay tile.
+pub fn get_effective_site_type(state: &GameState, coord: HexCoord) -> Option<SiteType> {
+    if let Some(overlay) = get_overlay_at(state, coord) {
+        return Some(get_overlay_properties(overlay.overlay_type).site_type);
+    }
+    state
+        .map
+        .hexes
+        .get(&coord.key())
         .and_then(|h| h.site.as_ref())
         .map(|s| s.site_type)
+}
+
+/// Place a single-hex location overlay tile over a revealed map hex.
+///
+/// Replaces `hex.site` with the overlay's site type and clears covered base-hex
+/// encounter artifacts (`ruins_token`, `rampaging_enemies`, `enemies`, `shield_tokens`)
+/// so downstream location setup can spawn overlay-specific defenders afterwards.
+pub fn place_overlay_tile(
+    state: &mut GameState,
+    overlay_type: OverlayTileType,
+    coord: HexCoord,
+) -> Result<(), OverlayPlacementError> {
+    let key = coord.key();
+    if !state.map.hexes.contains_key(&key) {
+        return Err(OverlayPlacementError::HexNotRevealed(coord));
+    }
+    if state.map.overlay_tiles.contains_key(&key) {
+        return Err(OverlayPlacementError::AlreadyOccupied(coord));
+    }
+
+    let site_type = get_overlay_properties(overlay_type).site_type;
+    state
+        .map
+        .overlay_tiles
+        .insert(key.clone(), OverlayTile { overlay_type, coord });
+
+    let hex = state
+        .map
+        .hexes
+        .get_mut(&key)
+        .expect("target hex existence verified above");
+    hex.site = Some(Site {
+        site_type,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    hex.ruins_token = None;
+    hex.rampaging_enemies.clear();
+    hex.enemies.clear();
+    hex.shield_tokens.clear();
+    Ok(())
 }
 
 /// Whether moving `player_idx` onto `target` is blocked because `target` is a
@@ -211,7 +286,7 @@ fn terrain_cost_specificity(
 fn terrain_cost_matches(
     filter_terrain: mk_types::modifier::TerrainOrAll,
     filter_coord: Option<HexCoord>,
-    terrain: Terrain,
+    terrain: Option<Terrain>,
     coord: Option<HexCoord>,
 ) -> bool {
     if let Some(target) = filter_coord {
@@ -221,30 +296,19 @@ fn terrain_cost_matches(
     }
     match filter_terrain {
         mk_types::modifier::TerrainOrAll::All => true,
-        mk_types::modifier::TerrainOrAll::Specific(tt) => tt == terrain,
+        mk_types::modifier::TerrainOrAll::Specific(tt) => terrain == Some(tt),
     }
 }
 
-/// Get the effective movement cost for a terrain (and optional hex coordinate)
-/// after applying all matching `TerrainCost` modifiers.
-///
-/// - When `replace_cost` modifiers match, the highest-specificity tier wins
-///   (`Coordinate` > `Terrain` > `All`), breaking same-tier ties by lowest cost.
-/// - Normally-impassable terrains remain impassable (`None`) unless a matching
-///   `replace_cost` modifier exists.
-/// - Additive reductions apply from highest `minimum` to lowest so looser floors
-///   can apply after stricter floors regardless of modifier insertion order, and
-///   a reduction never raises a cost already at or below its `minimum`.
-pub fn get_effective_terrain_cost(
-    terrain: Terrain,
-    time_of_day: TimeOfDay,
+fn apply_terrain_cost_modifiers(
+    base_cost: Option<u32>,
+    terrain: Option<Terrain>,
     coord: Option<HexCoord>,
     modifiers: &[mk_types::modifier::ActiveModifier],
     player_id: &mk_types::ids::PlayerId,
 ) -> Option<u32> {
     use mk_types::modifier::ModifierEffect;
 
-    let base_cost = get_terrain_cost(terrain, time_of_day);
     let mut best_replace: Option<(TerrainModifierSpecificity, u32)> = None;
     let mut reductions: Vec<(i32, u32)> = Vec::new();
     let mut increases: i64 = 0;
@@ -296,6 +360,103 @@ pub fn get_effective_terrain_cost(
     Some(cost.clamp(0, i64::from(u32::MAX)) as u32)
 }
 
+/// Get the effective movement cost for a terrain (and optional hex coordinate)
+/// after applying all matching `TerrainCost` modifiers.
+///
+/// - When `replace_cost` modifiers match, the highest-specificity tier wins
+///   (`Coordinate` > `Terrain` > `All`), breaking same-tier ties by lowest cost.
+/// - Normally-impassable terrains remain impassable (`None`) unless a matching
+///   `replace_cost` modifier exists.
+/// - Additive reductions apply from highest `minimum` to lowest so looser floors
+///   can apply after stricter floors regardless of modifier insertion order, and
+///   a reduction never raises a cost already at or below its `minimum`.
+pub fn get_effective_terrain_cost(
+    terrain: Terrain,
+    time_of_day: TimeOfDay,
+    coord: Option<HexCoord>,
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
+) -> Option<u32> {
+    let base_cost = get_terrain_cost(terrain, time_of_day);
+    apply_terrain_cost_modifiers(base_cost, Some(terrain), coord, modifiers, player_id)
+}
+
+fn is_terrain_prohibited_by_modifiers(
+    terrain: Terrain,
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
+) -> bool {
+    use mk_types::modifier::ModifierEffect;
+    modifiers_for(modifiers, ModifierTarget::Player(player_id)).any(|modifier| {
+        matches!(
+            &modifier.effect,
+            ModifierEffect::TerrainProhibition {
+                prohibited_terrains
+            } if prohibited_terrains.contains(&terrain)
+        )
+    })
+}
+
+fn hex_move_cost_without_prohibition(
+    state: &GameState,
+    player_idx: usize,
+    coord: HexCoord,
+    hex: &HexState,
+) -> (Option<u32>, bool) {
+    let player_id = &state.players[player_idx].id;
+    let overlay_cost =
+        get_overlay_at(state, coord).map(|o| get_overlay_properties(o.overlay_type).move_cost);
+
+    match overlay_cost {
+        Some(OverlayMoveCost::Fixed(fixed_cost)) => {
+            // Fixed-cost overlays physically cover the printed terrain, so
+            // terrain-specific modifiers and TerrainProhibition do not apply.
+            let cost = apply_terrain_cost_modifiers(
+                Some(fixed_cost),
+                None,
+                Some(coord),
+                &state.active_modifiers,
+                player_id,
+            );
+            (cost, true)
+        }
+        None | Some(OverlayMoveCost::InheritTerrain) => {
+            let cost = get_effective_terrain_cost(
+                hex.terrain,
+                state.time_of_day,
+                Some(coord),
+                &state.active_modifiers,
+                player_id,
+            );
+            (cost, false)
+        }
+    }
+}
+
+/// Get the effective movement cost to enter `coord` for `player_idx`, respecting
+/// any placed location overlay tile and `TerrainProhibition` modifiers.
+///
+/// Returns `None` if the hex is not revealed, is impassable, or is prohibited.
+pub fn get_effective_hex_move_cost(
+    state: &GameState,
+    player_idx: usize,
+    coord: HexCoord,
+) -> Option<u32> {
+    let hex = state.map.hexes.get(&coord.key())?;
+    let (cost, is_fixed_overlay) = hex_move_cost_without_prohibition(state, player_idx, coord, hex);
+    let cost = cost?;
+    if !is_fixed_overlay
+        && is_terrain_prohibited_by_modifiers(
+            hex.terrain,
+            &state.active_modifiers,
+            &state.players[player_idx].id,
+        )
+    {
+        return None;
+    }
+    Some(cost)
+}
+
 /// Get the effective explore cost after applying ExploreCostReduction modifiers.
 pub fn get_effective_explore_cost(
     modifiers: &[mk_types::modifier::ActiveModifier],
@@ -337,14 +498,9 @@ pub fn evaluate_move_entry(
 
     let player_id = &state.players[player_idx].id;
 
-    // 2. Check terrain passability
-    let cost = match get_effective_terrain_cost(
-        hex.terrain,
-        state.time_of_day,
-        Some(coord),
-        &state.active_modifiers,
-        player_id,
-    ) {
+    // 2. Check terrain passability (overlay-aware)
+    let (cost, is_fixed_overlay) = hex_move_cost_without_prohibition(state, player_idx, coord, hex);
+    let cost = match cost {
         Some(c) => c,
         None => return MoveEntryResult::blocked(MoveBlockReason::Impassable),
     };
@@ -366,17 +522,12 @@ pub fn evaluate_move_entry(
         }
     }
 
-    // Terrain prohibition modifiers (e.g., Mist Form prohibits Hills/Mountain)
-    use mk_types::modifier::ModifierEffect;
-    for modifier in modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)) {
-        if let ModifierEffect::TerrainProhibition {
-            prohibited_terrains,
-        } = &modifier.effect
-        {
-            if prohibited_terrains.contains(&hex.terrain) {
-                return MoveEntryResult::blocked(MoveBlockReason::Impassable);
-            }
-        }
+    // Terrain prohibition modifiers (e.g., Mist Form prohibits Hills/Mountain).
+    // Fixed-cost overlays physically cover the printed terrain, so prohibitions do not apply.
+    if !is_fixed_overlay
+        && is_terrain_prohibited_by_modifiers(hex.terrain, &state.active_modifiers, player_id)
+    {
+        return MoveEntryResult::blocked(MoveBlockReason::Impassable);
     }
 
     MoveEntryResult::passable(cost)
@@ -4214,6 +4365,233 @@ pub(crate) mod tests {
         assert_eq!(
             state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len(),
             dc_len
+        );
+    }
+
+    fn create_test_state() -> GameState {
+        create_solo_game(42, Hero::Arythea)
+    }
+
+    fn push_player_modifier(
+        state: &mut GameState,
+        effect: mk_types::modifier::ModifierEffect,
+    ) {
+        let player_id = state.players[0].id.clone();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(format!("test_mod_{}", state.active_modifiers.len())),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MARCH),
+                player_id: player_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect,
+            created_at_round: state.round,
+            created_by_player_id: player_id,
+        });
+    }
+
+    #[test]
+    fn overlay_placement_validates_replaces_site_clears_encounters_and_roundtrips_undo() {
+        let mut state = create_test_state();
+        let mut undo = crate::undo::UndoStack::new();
+        let unrevealed = HexCoord::new(99, 99);
+        assert_eq!(
+            place_overlay_tile(&mut state, OverlayTileType::Necropolis, unrevealed),
+            Err(OverlayPlacementError::HexNotRevealed(unrevealed))
+        );
+
+        let coord = HexCoord::new(1, 0);
+        let ruins_token_id = state.ruins_tokens.draw[0].clone();
+        {
+            let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+            hex.site = Some(Site {
+                site_type: SiteType::AncientRuins,
+                owner: Some(state.players[0].id.clone()),
+                is_conquered: true,
+                is_burned: true,
+                city_color: Some(BasicManaColor::Blue),
+                mine_color: Some(BasicManaColor::Red),
+                deep_mine_colors: None,
+            });
+            hex.ruins_token = Some(RuinsToken {
+                token_id: ruins_token_id,
+                is_revealed: true,
+            });
+            hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            hex.enemies.push(HexEnemy {
+                token_id: mk_data::enemy_piles::format_enemy_token_id(mk_data::enemies::ENEMY_DIGGERS, 1).into(),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            });
+            hex.shield_tokens.push(state.players[0].id.clone());
+        }
+
+        undo.save(&state);
+        place_overlay_tile(&mut state, OverlayTileType::Necropolis, coord).unwrap();
+
+        assert_eq!(
+            get_overlay_at(&state, coord).map(|o| o.overlay_type),
+            Some(OverlayTileType::Necropolis)
+        );
+        assert_eq!(get_effective_site_type(&state, coord), Some(SiteType::Necropolis));
+        state.players[0].position = Some(coord);
+        assert_eq!(player_site_type(&state, 0), Some(SiteType::Necropolis));
+
+        let hex = state.map.hexes.get(&coord.key()).unwrap();
+        let site = hex.site.as_ref().unwrap();
+        assert_eq!(site.site_type, SiteType::Necropolis);
+        assert!(site.owner.is_none());
+        assert!(!site.is_conquered);
+        assert!(!site.is_burned);
+        assert!(site.city_color.is_none());
+        assert!(site.mine_color.is_none());
+        assert!(hex.ruins_token.is_none());
+        assert!(hex.rampaging_enemies.is_empty());
+        assert!(hex.enemies.is_empty());
+        assert!(hex.shield_tokens.is_empty());
+
+        // Second overlay on the same hex is rejected.
+        assert_eq!(
+            place_overlay_tile(&mut state, OverlayTileType::HiddenValley, coord),
+            Err(OverlayPlacementError::AlreadyOccupied(coord))
+        );
+
+        // Undo snapshot restores the pre-overlay state cleanly.
+        assert!(undo.restore_preserving_epoch(&mut state));
+        assert!(get_overlay_at(&state, coord).is_none());
+        assert_eq!(get_effective_site_type(&state, coord), Some(SiteType::AncientRuins));
+        let restored = state.map.hexes.get(&coord.key()).unwrap();
+        assert!(restored.ruins_token.is_some());
+        assert_eq!(restored.rampaging_enemies.len(), 1);
+        assert_eq!(restored.enemies.len(), 1);
+        assert_eq!(restored.shield_tokens.len(), 1);
+    }
+
+    #[test]
+    fn fixed_cost_overlay_overrides_terrain_blocks_specific_and_prohibition_but_keeps_all() {
+        let mut state = create_test_state();
+        let mountain_coord = HexCoord::new(1, 0);
+        let lake_coord = HexCoord::new(0, 1);
+        state.map.hexes.get_mut(&mountain_coord.key()).unwrap().terrain = Terrain::Mountain;
+        state.map.hexes.get_mut(&lake_coord.key()).unwrap().terrain = Terrain::Lake;
+
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), None);
+        assert_eq!(get_effective_hex_move_cost(&state, 0, lake_coord), None);
+
+        place_overlay_tile(&mut state, OverlayTileType::Necropolis, mountain_coord).unwrap();
+        place_overlay_tile(&mut state, OverlayTileType::HiddenValley, lake_coord).unwrap();
+
+        // Day and night: both fixed-cost overlays are enterable for 2.
+        state.time_of_day = TimeOfDay::Day;
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(2));
+        assert_eq!(evaluate_move_entry(&state, 0, mountain_coord).cost, Some(2));
+        assert_eq!(get_effective_hex_move_cost(&state, 0, lake_coord), Some(2));
+        state.time_of_day = TimeOfDay::Night;
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(2));
+        assert_eq!(get_effective_hex_move_cost(&state, 0, lake_coord), Some(2));
+
+        // Terrain-specific modifiers and TerrainProhibition must NOT affect fixed-cost overlays.
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::Specific(Terrain::Mountain),
+                amount: -2,
+                minimum: 0,
+                replace_cost: Some(0),
+                coordinate: None,
+            },
+        );
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainProhibition {
+                prohibited_terrains: vec![Terrain::Mountain, Terrain::Hills],
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(2));
+        assert_eq!(evaluate_move_entry(&state, 0, mountain_coord).cost, Some(2));
+
+        // TerrainOrAll::All modifiers (e.g., Weary +1, Wings of Night replace_cost: 1) MUST apply.
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::All,
+                amount: 1,
+                minimum: 0,
+                replace_cost: None,
+                coordinate: None,
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(3));
+        assert_eq!(evaluate_move_entry(&state, 0, mountain_coord).cost, Some(3));
+
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::All,
+                amount: 0,
+                minimum: 0,
+                replace_cost: Some(1),
+                coordinate: None,
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(2)); // replace 1 + Weary 1
+    }
+
+    #[test]
+    fn graveyard_overlay_inherits_terrain_costs_specific_modifiers_and_prohibition() {
+        let mut state = create_test_state();
+        let forest_coord = HexCoord::new(1, 0);
+        let hills_coord = HexCoord::new(0, 1);
+        state.map.hexes.get_mut(&forest_coord.key()).unwrap().terrain = Terrain::Forest;
+        state.map.hexes.get_mut(&hills_coord.key()).unwrap().terrain = Terrain::Hills;
+
+        place_overlay_tile(&mut state, OverlayTileType::Graveyard, forest_coord).unwrap();
+        place_overlay_tile(&mut state, OverlayTileType::Graveyard, hills_coord).unwrap();
+
+        // Day: Forest = 3, Hills = 3.
+        state.time_of_day = TimeOfDay::Day;
+        assert_eq!(get_effective_hex_move_cost(&state, 0, forest_coord), Some(3));
+        assert_eq!(evaluate_move_entry(&state, 0, forest_coord).cost, Some(3));
+
+        // Night: Forest = 5, Hills = 4.
+        state.time_of_day = TimeOfDay::Night;
+        assert_eq!(get_effective_hex_move_cost(&state, 0, forest_coord), Some(5));
+        assert_eq!(get_effective_hex_move_cost(&state, 0, hills_coord), Some(4));
+
+        // Specific Forest discount applies to Graveyard on Forest.
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::Specific(Terrain::Forest),
+                amount: -2,
+                minimum: 1,
+                replace_cost: None,
+                coordinate: None,
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, forest_coord), Some(3));
+
+        // Mist Form prohibiting Hills blocks Graveyard on Hills.
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainProhibition {
+                prohibited_terrains: vec![Terrain::Hills],
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, hills_coord), None);
+        assert_eq!(
+            evaluate_move_entry(&state, 0, hills_coord).block_reason,
+            Some(MoveBlockReason::Impassable)
+        );
+    }
+
+    #[test]
+    fn effective_hex_move_cost_returns_none_for_missing_hex() {
+        let state = create_test_state();
+        assert_eq!(
+            get_effective_hex_move_cost(&state, 0, HexCoord::new(42, -42)),
+            None
         );
     }
 }

@@ -87,6 +87,7 @@ export type { ModuleTitle } from "./ModuleTitle";
 export type { NewGamePlayer } from "./NewGamePlayer";
 export type { ObjectiveCompletionModuleConfig } from "./ObjectiveCompletionModuleConfig";
 export type { ObjectiveConfig } from "./ObjectiveConfig";
+export type { OverlayTileType } from "./OverlayTileType";
 export type { PlayerId } from "./PlayerId";
 export type { PlayerScoreResult } from "./PlayerScoreResult";
 export type { RampagingEnemyType } from "./RampagingEnemyType";

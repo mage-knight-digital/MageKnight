@@ -24,7 +24,8 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v6: Volkare attack decisions, sources and pending mode (`#489`)
 /// - v7: Krang Master of Chaos free start-of-turn rotation (`#1474`)
 /// - v8: Krang skill flip-back action & sources (`#1473`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 8;
+/// - v9: Shades of Tezla location overlay site types (`#520`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 9;
 
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
 pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
@@ -217,6 +218,9 @@ const fn site_type_ordinal(site_type: SiteType) -> usize {
         SiteType::Labyrinth => 15,
         SiteType::RefugeeCamp => 16,
         SiteType::VolkaresCamp => 17,
+        SiteType::HiddenValley => 18,
+        SiteType::Necropolis => 19,
+        SiteType::Graveyard => 20,
     }
 }
 
@@ -430,8 +434,8 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v8() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 8);
+    fn golden_vocab_fingerprints_match_v9() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 9);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
@@ -439,7 +443,7 @@ mod tests {
             (ACTION_TYPE_VOCAB_NAME, 79, 0xf6be_fa6c_9109_7104),
             (MODE_VOCAB_NAME, 27, 0x4d3b_e453_4efd_2a62),
             (SOURCE_VOCAB_NAME, 139, 0xf301_4859_0662_6815),
-            (SITE_VOCAB_NAME, 19, 0xe1e9_3950_b890_24ae),
+            (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
         ];
@@ -556,7 +560,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 8);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 9);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

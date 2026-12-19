@@ -9,10 +9,14 @@ import {
   MANA_GREEN,
   MANA_RED,
   MANA_WHITE,
+  SITE_GRAVEYARD,
+  SITE_HIDDEN_VALLEY,
+  SITE_NECROPOLIS,
   TIME_OF_DAY_NIGHT,
   type ManaColor,
   type TimeOfDay,
 } from "@mage-knight/shared";
+import type { OverlayTileType } from "../rust";
 
 /** Default web path for static game assets (served as `/assets` in dev and production). */
 const DEFAULT_ASSETS_BASE = "/assets";
@@ -110,6 +114,18 @@ export function tokenIdToEnemyId(tokenId: string): string {
 
 export function getTileImageUrl(tileId: string): string {
   return assetUrl(`tiles/${tileId}.png`);
+}
+
+export function getOverlayTileImageUrl(overlayType: OverlayTileType): string | null {
+  switch (overlayType) {
+    case SITE_NECROPOLIS:
+      return assetUrl("sites/necropolis.png");
+    case SITE_GRAVEYARD:
+      return assetUrl("sites/graveyard.png");
+    case SITE_HIDDEN_VALLEY:
+      // No sprite asset exists yet; renderer uses programmatic hex fallback.
+      return null;
+  }
 }
 
 export function getCardSheetUrl(sheet: "basic_actions" | "advanced_actions" | "spells" | "artifacts"): string {

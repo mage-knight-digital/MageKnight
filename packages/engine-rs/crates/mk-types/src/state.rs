@@ -912,6 +912,23 @@ pub struct MapState {
     pub tile_slots: BTreeMap<String, TileSlot>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub walls: BTreeSet<HexEdge>,
+    /// Placed single-hex location overlay tiles, keyed by `HexCoord::key()`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overlay_tiles: BTreeMap<String, OverlayTile>,
+}
+
+/// A single-hex location overlay tile placed over a revealed map hex.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayTile {
+    pub overlay_type: OverlayTileType,
+    pub coord: HexCoord,
+}
+
+/// Scenario-configured initial placement of a location overlay tile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScenarioOverlayPlacement {
+    pub overlay_type: OverlayTileType,
+    pub coord: HexCoord,
 }
 
 // =============================================================================
@@ -1272,6 +1289,9 @@ pub struct ScenarioConfig {
     /// Fixed city tiles placed in deck order instead of shuffling all city core tiles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixed_city_tiles: Vec<TileId>,
+    /// Location overlay tiles placed onto revealed hexes during initial map setup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_overlays: Vec<ScenarioOverlayPlacement>,
     /// Controls how Volkare's Camp enters the tile deck.
     #[serde(default, skip_serializing_if = "VolkareCampTileMode::is_excluded")]
     pub volkare_camp_tile: VolkareCampTileMode,

@@ -3,6 +3,7 @@ import type { ClientMapState, ClientPlayer } from "../../../rust";
 export interface MapRenderSignatures {
   readonly combined: string;
   readonly tiles: string;
+  readonly overlays: string;
   readonly tileSlots: string;
   readonly enemies: string;
   readonly ruins: string;
@@ -12,6 +13,7 @@ export interface MapRenderSignatures {
 export interface BoardLayerUpdatePlan {
   readonly renderBoardShape: boolean;
   readonly renderTiles: boolean;
+  readonly renderOverlays: boolean;
   readonly renderEnemies: boolean;
   readonly renderRuins: boolean;
   readonly renderShields: boolean;
@@ -28,6 +30,7 @@ export interface DeferEnemiesParams {
 const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   combined: "",
   tiles: "",
+  overlays: "",
   tileSlots: "",
   enemies: "",
   ruins: "",
@@ -65,6 +68,15 @@ export function computeMapRenderSignatures(
 
   const hexKeys = Object.keys(map.hexes).sort();
 
+  const overlays = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      if (!hex?.overlayTile) return "";
+      return `${k}:${hex.overlayTile}`;
+    })
+    .filter(Boolean)
+    .join("|");
+
   const enemies = hexKeys
     .map((k) => {
       const hex = map.hexes[k];
@@ -100,8 +112,9 @@ export function computeMapRenderSignatures(
     .join("|");
 
   return {
-    combined: `${tiles}#${tileSlots}#${enemies}#${ruins}#${shields}`,
+    combined: `${tiles}#${overlays}#${tileSlots}#${enemies}#${ruins}#${shields}`,
     tiles,
+    overlays,
     tileSlots,
     enemies,
     ruins,
@@ -120,6 +133,7 @@ export function planBoardLayerUpdates(
     return {
       renderBoardShape: true,
       renderTiles: true,
+      renderOverlays: true,
       renderEnemies: true,
       renderRuins: true,
       renderShields: true,
@@ -128,6 +142,7 @@ export function planBoardLayerUpdates(
 
   const renderBoardShape = prev.tileSlots !== next.tileSlots;
   const renderTiles = prev.tiles !== next.tiles;
+  const renderOverlays = prev.overlays !== next.overlays;
   const renderEnemies = prev.enemies !== next.enemies;
   // Enemies and ruins each own only their prefixed children (`enemy-*` vs `ruins-*`), so
   // unrelated enemy updates never clear ruins; shared-hex enemy presence is encoded in `ruins`.
@@ -137,6 +152,7 @@ export function planBoardLayerUpdates(
   return {
     renderBoardShape,
     renderTiles,
+    renderOverlays,
     renderEnemies,
     renderRuins,
     renderShields,
@@ -147,6 +163,7 @@ export const INCOMPLETE_LAYER_SIGNATURE = "__incomplete__";
 
 export interface PostRenderSignatureOptions {
   readonly deferEnemyCommit?: boolean;
+  readonly overlayRenderIncomplete?: boolean;
   readonly enemyRenderIncomplete?: boolean;
   readonly ruinsRenderIncomplete?: boolean;
 }
@@ -165,6 +182,9 @@ export function resolvePostRenderMapSignatures(
   options: PostRenderSignatureOptions = {}
 ): MapRenderSignatures {
   const deferEnemyCommit = Boolean(options.deferEnemyCommit);
+  const overlays = options.overlayRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : next.overlays;
   const enemies = options.enemyRenderIncomplete
     ? INCOMPLETE_LAYER_SIGNATURE
     : deferEnemyCommit && prev && layerPlan.renderEnemies
@@ -176,12 +196,17 @@ export function resolvePostRenderMapSignatures(
       ? prev.ruins
       : next.ruins;
 
-  if (enemies === next.enemies && ruins === next.ruins) {
+  if (
+    overlays === next.overlays &&
+    enemies === next.enemies &&
+    ruins === next.ruins
+  ) {
     return next;
   }
 
   return {
     ...next,
+    overlays,
     enemies,
     ruins,
   };

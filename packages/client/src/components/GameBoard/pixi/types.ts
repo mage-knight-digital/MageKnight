@@ -52,6 +52,8 @@ export interface WorldLayers {
   boardShape: Container;
   /** Background tile images */
   tiles: Container;
+  /** Single-hex location overlay tiles placed above base 7-hex tiles */
+  overlayTiles: Container;
   /** Drop shadows below tiles */
   shadows: Container;
   /** Particle effects */

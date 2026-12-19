@@ -27,7 +27,9 @@ export type SiteIconType =
   | "camp"
   | "monster_den"
   | "tomb"
-  | "dungeon";
+  | "dungeon"
+  | "necropolis"
+  | "graveyard";
 
 // Map site types to individual image files
 const site = (file: string): string => assetUrl(`sites/${file}`);
@@ -53,6 +55,8 @@ const SITE_IMAGE_PATHS: Record<SiteIconType, string> = {
   monster_den: site("orc_marauder.png"),
   tomb: site("tomb.png"),
   dungeon: site("deep_mine.png"), // Dungeon uses mine/cave image
+  necropolis: site("necropolis.png"),
+  graveyard: site("graveyard.png"),
 };
 
 export interface SiteIconProps {

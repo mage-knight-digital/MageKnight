@@ -314,6 +314,9 @@ pub struct ClientHexState {
     pub enemies: Vec<ClientHexEnemy>,
     pub ruins_token: Option<ClientRuinsToken>,
     pub shield_tokens: Vec<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub overlay_tile: Option<OverlayTileType>,
 }
 
 /// Filtered ruins token — token_id hidden when unrevealed.
