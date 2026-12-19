@@ -3089,6 +3089,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     #[test]
     fn possess_enemy_auto_resolves_single_eligible_enemy() {
+        // In RangedSiege (default phase): skips attack and queues PossessPendingAttack (0 attack now).
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState {
             enemies: vec![make_combat_enemy(
@@ -3102,10 +3103,52 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(CardEffect::PossessEnemy, None);
 
         assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
-        assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
         assert!(state.active_modifiers.iter().any(|modifier| matches!(
             &modifier.effect,
             ModifierEffect::EnemySkipAttack
+        )));
+        assert!(state.active_modifiers.iter().any(|modifier| matches!(
+            &modifier.effect,
+            ModifierEffect::PossessPendingAttack {
+                possessed_enemy_id,
+                attack_amount: 4,
+                element: Element::Physical,
+                mana_overload_bonus: 0,
+            } if possessed_enemy_id == TEST_ENEMY_INSTANCE_0
+        )));
+
+        // In Attack phase: skips attack and grants Melee attack immediately.
+        let mut attack_state = test_state();
+        attack_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![make_combat_enemy(
+                TEST_ENEMY_INSTANCE_0,
+                ENEMY_PROWLERS,
+                false,
+            )],
+            ..Default::default()
+        }));
+        let mut attack_queue = EffectQueue::new();
+        attack_queue.push(CardEffect::PossessEnemy, None);
+
+        assert!(matches!(
+            attack_queue.drain(&mut attack_state, 0),
+            DrainResult::Complete
+        ));
+        assert_eq!(attack_state.players[0].combat_accumulator.attack.normal, 4);
+        assert!(attack_state.active_modifiers.iter().any(|modifier| matches!(
+            &modifier.effect,
+            ModifierEffect::EnemySkipAttack
+        )));
+        assert!(attack_state.active_modifiers.iter().any(|modifier| matches!(
+            &modifier.effect,
+            ModifierEffect::PossessAttackRestriction {
+                possessed_enemy_id,
+                attack_amount: 4,
+                element: Element::Physical,
+                also_siege: false,
+            } if possessed_enemy_id == TEST_ENEMY_INSTANCE_0
         )));
     }
 

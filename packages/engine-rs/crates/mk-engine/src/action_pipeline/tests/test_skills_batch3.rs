@@ -1895,7 +1895,8 @@ fn mana_overload_possess_enemy_and_resume_continuation_spells_finalize_cleanly()
         epoch,
     )
     .unwrap();
-    // Choose Prowlers (index 0: attack 4 Physical) -> 4 + 4 = 8 Physical Melee.
+    // Choose Prowlers (index 0: attack 4 Physical) in RangedSiege -> Overload consumed,
+    // deferred until Attack phase where 4 + 4 = 8 Physical Melee is granted.
     let epoch = charm_state.action_epoch;
     apply_legal_action(
         &mut charm_state,
@@ -1905,11 +1906,77 @@ fn mana_overload_possess_enemy_and_resume_continuation_spells_finalize_cleanly()
         epoch,
     )
     .unwrap();
+    assert_eq!(charm_state.players[1].combat_accumulator.attack.normal, 0);
+    assert!(charm_state.interactive_skill_center.is_empty());
+    assert!(charm_state.players[1].pending.mana_overload.is_none());
+
+    // Advance RangedSiege -> Block -> AssignDamage -> Attack.
+    while charm_state.combat.as_ref().unwrap().phase != CombatPhase::Attack {
+        let epoch = charm_state.action_epoch;
+        apply_legal_action(
+            &mut charm_state,
+            &mut charm_undo,
+            1,
+            &LegalAction::EndCombatPhase,
+            epoch,
+        )
+        .unwrap();
+    }
     let atk = &charm_state.players[1].combat_accumulator.attack;
     assert_eq!(atk.normal, 8, "PossessEnemy Prowlers (4) + White Overload (4) = 8 Melee");
     assert_eq!(atk.normal_elements.physical, 8);
-    assert!(charm_state.interactive_skill_center.is_empty());
-    assert!(charm_state.players[1].pending.mana_overload.is_none());
+
+    // 1b. Casting Charm powered directly in Attack phase applies +4 immediately.
+    let (mut charm_atk_state, mut charm_atk_undo) =
+        setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    place_overload_in_center(&mut charm_atk_state, 0, ManaColor::White);
+    switch_to_player_1(&mut charm_atk_state);
+    charm_atk_state.source.dice.clear();
+    charm_atk_state.players[1].hand = vec![CardId::from(CARD_CHARM)];
+    push_mana_token(&mut charm_atk_state, 1, ManaColor::White);
+    push_mana_token(&mut charm_atk_state, 1, ManaColor::Black);
+    charm_atk_state.time_of_day = TimeOfDay::Night;
+    let tokens = [
+        mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+        mk_types::ids::EnemyTokenId::from(format!("{ENEMY_DIGGERS}_1")),
+    ];
+    crate::combat::execute_enter_combat(
+        &mut charm_atk_state,
+        1,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    charm_atk_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = charm_atk_state.action_epoch;
+    apply_legal_action(
+        &mut charm_atk_state,
+        &mut charm_atk_undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CHARM),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = charm_atk_state.action_epoch;
+    apply_legal_action(
+        &mut charm_atk_state,
+        &mut charm_atk_undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let atk = &charm_atk_state.players[1].combat_accumulator.attack;
+    assert_eq!(atk.normal, 8, "Attack-phase PossessEnemy (4) + White Overload (4) = 8 Melee");
+    assert_eq!(atk.normal_elements.physical, 8);
+    assert!(charm_atk_state.interactive_skill_center.is_empty());
+    assert!(charm_atk_state.players[1].pending.mana_overload.is_none());
 
     // 2. Mind Read (White spell with resume_continuation) must clear pending.mana_overload
     //    so a subsequent March basic does not steal White Overload.

@@ -796,9 +796,122 @@ pub(super) fn apply_possess_enemy(state: &mut GameState, player_idx: usize) -> R
     )
 }
 
+const MOD_POSSESS_SKIP: &str = "possess_skip";
 const MOD_POSSESS_ATTACK: &str = "possess_attack";
+const MOD_POSSESS_PENDING: &str = "possess_pending";
 
-/// Execute possess: skip attack + gain melee attack = enemy attack + restrict.
+fn grant_possess_attack_now(
+    state: &mut GameState,
+    player_idx: usize,
+    enemy_id: &str,
+    attack_amount: u32,
+    attack_element: Element,
+    record_overload: bool,
+    deferred_overload_bonus: u32,
+) {
+    let player_id = state.players[player_idx].id.clone();
+    let also_siege = crate::combat::has_add_siege_to_attacks(state, player_idx);
+    let effective_element = if record_overload {
+        // Route through apply_card_bonused_attack so attack modifiers and Mana Overload tracking apply.
+        super::atomic::apply_card_bonused_attack(
+            state,
+            player_idx,
+            attack_amount,
+            CombatType::Melee,
+            attack_element,
+            None,
+        )
+    } else {
+        let effective = crate::combat::apply_attack_with_modifiers(
+            state,
+            player_idx,
+            attack_amount,
+            CombatType::Melee,
+            attack_element,
+        );
+        if deferred_overload_bonus > 0 {
+            crate::combat::apply_attack_with_modifiers(
+                state,
+                player_idx,
+                deferred_overload_bonus,
+                CombatType::Melee,
+                effective,
+            );
+        }
+        effective
+    };
+    if attack_amount > 0 {
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            MOD_POSSESS_ATTACK,
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_CHARM),
+                player_id,
+            },
+            ModifierDuration::Combat,
+            ModifierScope::SelfScope,
+            ModifierEffect::PossessAttackRestriction {
+                possessed_enemy_id: enemy_id.to_string(),
+                attack_amount,
+                element: effective_element,
+                also_siege,
+            },
+        );
+    }
+}
+
+/// Apply all deferred *Possess* Attack-phase grants whose possessed enemy is still alive.
+pub(crate) fn apply_pending_possess_attacks(state: &mut GameState) {
+    let mut pending = Vec::new();
+    let mut kept = Vec::with_capacity(state.active_modifiers.len());
+    for modifier in state.active_modifiers.drain(..) {
+        match modifier.effect {
+            ModifierEffect::PossessPendingAttack {
+                possessed_enemy_id,
+                attack_amount,
+                element,
+                mana_overload_bonus,
+            } => {
+                pending.push((
+                    modifier.created_by_player_id,
+                    possessed_enemy_id,
+                    attack_amount,
+                    element,
+                    mana_overload_bonus,
+                ));
+            }
+            _ => kept.push(modifier),
+        }
+    }
+    state.active_modifiers = kept;
+
+    for (owner_id, possessed_enemy_id, attack_amount, element, mana_overload_bonus) in pending {
+        let target_alive = state.combat.as_ref().is_some_and(|combat| {
+            combat
+                .enemies
+                .iter()
+                .any(|e| e.instance_id.as_str() == possessed_enemy_id && !e.is_defeated)
+        });
+        if !target_alive {
+            continue;
+        }
+        let Some(owner_idx) = state.players.iter().position(|p| p.id == owner_id) else {
+            continue;
+        };
+        grant_possess_attack_now(
+            state,
+            owner_idx,
+            &possessed_enemy_id,
+            attack_amount,
+            element,
+            false,
+            mana_overload_bonus,
+        );
+    }
+}
+
+/// Execute possess: skip attack + grant melee attack (deferred until Attack phase if cast earlier).
 pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, enemy_id: &str) {
     let player_id = state.players[player_idx].id.clone();
 
@@ -821,7 +934,7 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
     crate::modifiers::push_modifier(
         state,
         player_idx,
-        "possess_skip",
+        MOD_POSSESS_SKIP,
         ModifierSource::Card {
             card_id: CardId::from(CARD_CHARM),
             player_id: player_id.clone(),
@@ -833,36 +946,49 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
         ModifierEffect::EnemySkipAttack,
     );
 
-    if state.combat.is_some() {
-        let also_siege = crate::combat::has_add_siege_to_attacks(state, player_idx);
-        // Route through apply_card_bonused_attack so attack modifiers and Mana Overload tracking apply.
-        let effective_element = super::atomic::apply_card_bonused_attack(
+    let phase = state.combat.as_ref().map(|c| c.phase);
+    if phase == Some(CombatPhase::Attack) {
+        grant_possess_attack_now(
             state,
             player_idx,
+            enemy_id,
             attack_amount,
-            CombatType::Melee,
             attack_element,
-            None,
+            true,
+            0,
         );
-        if attack_amount > 0 {
-            crate::modifiers::push_modifier(
-                state,
-                player_idx,
-                MOD_POSSESS_ATTACK,
-                ModifierSource::Card {
-                    card_id: CardId::from(CARD_CHARM),
-                    player_id,
-                },
-                ModifierDuration::Combat,
-                ModifierScope::SelfScope,
-                ModifierEffect::PossessAttackRestriction {
-                    possessed_enemy_id: enemy_id.to_string(),
-                    attack_amount,
-                    element: effective_element,
-                    also_siege,
-                },
-            );
-        }
+    } else if phase.is_some() && attack_amount > 0 {
+        let mana_overload_bonus = state.players[player_idx]
+            .pending
+            .mana_overload
+            .as_ref()
+            .map(|mo| mo.marked_color)
+            .filter(|&color| {
+                crate::skills::skills_interactive::consume_mana_overload_for_player(
+                    state,
+                    player_idx,
+                    color,
+                )
+            })
+            .map_or(0, |_| crate::skills::skills_interactive::MANA_OVERLOAD_BONUS);
+
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            MOD_POSSESS_PENDING,
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_CHARM),
+                player_id,
+            },
+            ModifierDuration::Combat,
+            ModifierScope::SelfScope,
+            ModifierEffect::PossessPendingAttack {
+                possessed_enemy_id: enemy_id.to_string(),
+                attack_amount,
+                element: attack_element,
+                mana_overload_bonus,
+            },
+        );
     }
 }
 

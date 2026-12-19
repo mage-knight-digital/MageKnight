@@ -52,6 +52,7 @@ mod multi_step;
 mod peaceful_moment;
 mod resolve;
 mod spells;
+pub(crate) use spells::apply_pending_possess_attacks;
 mod spell_forge;
 mod training;
 mod tome_of_all_spells;
