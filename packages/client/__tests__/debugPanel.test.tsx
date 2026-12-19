@@ -92,6 +92,7 @@ function mountDebugPanelWithGameProvider(options: {
   readonly gameConfig?: GameConfig;
   readonly onlineSession?: OnlineSessionParams;
   readonly seed?: number;
+  readonly devEnabled?: boolean;
   readonly onClientMessage?: (msg: ClientMessage, ctx: FakeSocketContext) => void;
 }) {
   let latestDisplaySettings: ReturnType<typeof useDebugDisplay>["settings"] | null = null;
@@ -112,7 +113,7 @@ function mountDebugPanelWithGameProvider(options: {
         >
           Send Test Action
         </button>
-        <DebugPanel />
+        <DebugPanel devEnabled={options.devEnabled} />
       </>
     );
   }
@@ -121,6 +122,7 @@ function mountDebugPanelWithGameProvider(options: {
     gameConfig: options.gameConfig,
     onlineSession: options.onlineSession,
     seed: options.seed,
+    devEnabled: options.devEnabled,
     onClientMessage: options.onClientMessage,
     children: (
       <DebugDisplayProvider>
@@ -1262,297 +1264,301 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
   });
 
   it("gates Playtest tab to dev local sessions and handles launches, inline errors, and stale-state resets", () => {
-    const prevDev = process.env["DEV"];
-    // Bun 1.5+ sets import.meta.env.DEV=true statically in test mode while Bun 1.3.x reads process.env.DEV.
-    delete process.env["DEV"];
-    try {
-      if (!import.meta.env.DEV) {
-        // 0. Hidden when import.meta.env.DEV is falsy even in local mode (production gate).
-        const prodLocalHarness = mountDebugPanelWithGameProvider({
-          gameConfig: SOLO_CONFIG,
-          onClientMessage: (msg, ctx) => {
-            if (msg.type === "new_game") {
-              ctx.deliver({
-                type: "state_update",
-                state: createWireState(),
-                legal_actions: ["EndTurn"],
-                epoch: 0,
-                events: [],
-              });
-            }
-          },
-        });
-        try {
-          prodLocalHarness.sockets[0]!.open();
-          prodLocalHarness.dom.clickText("button", "Debug");
-          expect(prodLocalHarness.dom.query("#debug-tab-playtest")).toBeNull();
-          expect(prodLocalHarness.getCtx()?.launchDevFixture).toBeUndefined();
-        } finally {
-          prodLocalHarness.dispose();
+    // 0. Unconditionally verify prod-disabled branch (devEnabled=false) on both Bun 1.3 and Bun 1.5+.
+    const prodLocalHarness = mountDebugPanelWithGameProvider({
+      gameConfig: SOLO_CONFIG,
+      devEnabled: false,
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "state_update",
+            state: createWireState(),
+            legal_actions: ["EndTurn"],
+            epoch: 0,
+            events: [],
+          });
         }
-        process.env["DEV"] = "true";
-      }
+      },
+    });
+    try {
+      prodLocalHarness.sockets[0]!.open();
+      prodLocalHarness.dom.clickText("button", "Debug");
+      expect(prodLocalHarness.dom.query("#debug-tab-playtest")).toBeNull();
+      expect(prodLocalHarness.getCtx()?.launchDevFixture).toBeUndefined();
+    } finally {
+      prodLocalHarness.dispose();
+    }
 
-      // 1. Hidden in online mode.
-      const onlineHarness = mountDebugPanelWithGameProvider({
-        onlineSession: {
+    // 1. Hidden in online mode even when devEnabled=true.
+    const onlineHarness = mountDebugPanelWithGameProvider({
+      devEnabled: true,
+      onlineSession: {
+        gameId: "ROOM_PT",
+        playerId: "player_0",
+        sessionToken: "tok-pt",
+        initialLobby: {
           gameId: "ROOM_PT",
-          playerId: "player_0",
-          sessionToken: "tok-pt",
-          initialLobby: {
-            gameId: "ROOM_PT",
-            scenarioId: SCENARIO_SOLO_CONQUEST,
-            playerCount: 1,
-            status: LOBBY_STATUS_STARTED,
-            slots: [{ playerId: "player_0", heroId: HERO_ARYTHEA, ready: true }],
-          },
+          scenarioId: SCENARIO_SOLO_CONQUEST,
+          playerCount: 1,
+          status: LOBBY_STATUS_STARTED,
+          slots: [{ playerId: "player_0", heroId: HERO_ARYTHEA, ready: true }],
         },
+      },
+    });
+    try {
+      onlineHarness.sockets[0]!.open();
+      onlineHarness.sockets[0]!.deliver({
+        type: "state_update",
+        state: createWireState(),
+        legal_actions: ["EndTurn"],
+        epoch: 0,
+        events: [],
       });
-      try {
-        onlineHarness.sockets[0]!.open();
-        onlineHarness.sockets[0]!.deliver({
-          type: "state_update",
-          state: createWireState(),
-          legal_actions: ["EndTurn"],
-          epoch: 0,
-          events: [],
-        });
-        onlineHarness.dom.clickText("button", "Debug");
-        expect(onlineHarness.dom.query("#debug-tab-playtest")).toBeNull();
-        expect(onlineHarness.getCtx()?.launchDevFixture).toBeUndefined();
-      } finally {
-        onlineHarness.dispose();
-      }
+      onlineHarness.dom.clickText("button", "Debug");
+      expect(onlineHarness.dom.query("#debug-tab-playtest")).toBeNull();
+      expect(onlineHarness.getCtx()?.launchDevFixture).toBeUndefined();
+    } finally {
+      onlineHarness.dispose();
+    }
 
-      // 2. Hidden in replay mode.
-      const artifact: ArtifactData = {
-        artifact_version: REPLAY_ARTIFACT_VERSION,
-        run: { seed: 42, outcome: "win", steps: 1 },
-        messageLog: [
-          {
-            player_id: "player_0",
-            message_type: "state_update",
-            payload: { state: createMinimalState(), legal_actions: ["EndTurn"] },
-          },
-        ],
-      };
-      const replayDom = mountInDom(
-        <ReplayProvider artifact={artifact} playerId="player_0">
-          <DebugDisplayProvider>
-            <DebugPanel />
-          </DebugDisplayProvider>
-        </ReplayProvider>
-      );
-      try {
-        replayDom.clickText("button", "Debug");
-        expect(replayDom.query("#debug-tab-playtest")).toBeNull();
-      } finally {
-        replayDom.unmount();
-      }
+    // 2. Hidden in replay mode even when devEnabled=true.
+    const artifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
+      run: { seed: 42, outcome: "win", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: createMinimalState(), legal_actions: ["EndTurn"] },
+        },
+      ],
+    };
+    const replayDom = mountInDom(
+      <ReplayProvider artifact={artifact} playerId="player_0">
+        <DebugDisplayProvider>
+          <DebugPanel devEnabled />
+        </DebugDisplayProvider>
+      </ReplayProvider>
+    );
+    try {
+      replayDom.clickText("button", "Debug");
+      expect(replayDom.query("#debug-tab-playtest")).toBeNull();
+    } finally {
+      replayDom.unmount();
+    }
 
-      // 3. Hotseat local session: launches, inline error rollback (no Session Lost overlay),
-      //    and mid-turn / pending-hotseat stale-state reset on fixture switch.
-      let deferFixtureResponse = false;
-      const sentFixtures: Array<Extract<ClientMessage, { type: "dev_launch_fixture" }>> = [];
-      const p0State = createWireState({
-        turnOrder: ["player_0", "player_1"],
-        currentPlayerId: "player_0",
-        viewerPlayerId: "player_0",
-        players: [
-          createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
-          createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [] }),
-        ],
-      });
-      const p1State = createWireState({
-        turnOrder: ["player_0", "player_1"],
-        currentPlayerId: "player_1",
-        viewerPlayerId: "player_1",
-        players: [
-          createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [] }),
-          createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
-        ],
-      });
+    // 3. Hotseat local session with devEnabled=true: launches, inline error rollback
+    //    (no Session Lost overlay), and mid-turn / pending-hotseat stale-state reset on fixture switch.
+    let deferFixtureResponse = false;
+    let throwOnFixtureSend = false;
+    const sentFixtures: Array<Extract<ClientMessage, { type: "dev_launch_fixture" }>> = [];
+    const p0State = createWireState({
+      turnOrder: ["player_0", "player_1"],
+      currentPlayerId: "player_0",
+      viewerPlayerId: "player_0",
+      players: [
+        createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+        createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [] }),
+      ],
+    });
+    const p1State = createWireState({
+      turnOrder: ["player_0", "player_1"],
+      currentPlayerId: "player_1",
+      viewerPlayerId: "player_1",
+      players: [
+        createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [] }),
+        createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+      ],
+    });
 
-      const harness = mountDebugPanelWithGameProvider({
-        gameConfig: HOTSEAT_CONFIG,
-        seed: 100,
-        onClientMessage: (msg, ctx) => {
-          if (msg.type === "new_game") {
+    const harness = mountDebugPanelWithGameProvider({
+      gameConfig: HOTSEAT_CONFIG,
+      seed: 100,
+      devEnabled: true,
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "local_session_created",
+            sessionId: "sess_initial",
+            sessionToken: "tok_initial",
+          });
+          ctx.deliver({
+            type: "state_update",
+            state: p0State,
+            legal_actions: [{ PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } }, "EndTurn"],
+            epoch: 2,
+            events: [{ type: RUST_EVENT_GAME_STARTED, seed: 100, hero: HERO_ARYTHEA }],
+          });
+        } else if (msg.type === "action") {
+          // Trigger pendingHotseatUpdate before fixture switch.
+          ctx.deliver({
+            type: "state_update",
+            state: p1State,
+            legal_actions: ["EndTurn"],
+            epoch: 3,
+            events: [{ type: "actionTaken", player_id: "player_1", action_type: "handoff" }],
+          });
+        } else if (msg.type === "dev_launch_fixture") {
+          if (throwOnFixtureSend) {
+            throw new Error("socket send boom");
+          }
+          sentFixtures.push(msg);
+          if (deferFixtureResponse) {
+            return;
+          }
+          if (msg.scenario?.includes("bogus_1")) {
+            ctx.deliver({
+              type: "error",
+              message: "Unknown enemy 'bogus'.",
+              errorCode: ERR_INVALID_PAYLOAD,
+            });
+          } else if (msg.seed === 999) {
+            ctx.deliver({
+              type: "error",
+              message: "Dev fixtures are unavailable.",
+              errorCode: ERR_DEBUG_UNAVAILABLE,
+            });
+          } else {
             ctx.deliver({
               type: "local_session_created",
-              sessionId: "sess_initial",
-              sessionToken: "tok_initial",
+              sessionId: "sess_fixture",
+              sessionToken: "tok_fixture",
             });
             ctx.deliver({
               type: "state_update",
-              state: p0State,
-              legal_actions: [{ PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } }, "EndTurn"],
-              epoch: 2,
-              events: [{ type: RUST_EVENT_GAME_STARTED, seed: 100, hero: HERO_ARYTHEA }],
-            });
-          } else if (msg.type === "action") {
-            // Trigger pendingHotseatUpdate before fixture switch.
-            ctx.deliver({
-              type: "state_update",
-              state: p1State,
+              state: createWireState({
+                currentPlayerId: "player_0",
+                viewerPlayerId: "player_0",
+                players: [createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA })],
+              }),
               legal_actions: ["EndTurn"],
-              epoch: 3,
-              events: [{ type: "actionTaken", player_id: "player_1", action_type: "handoff" }],
+              epoch: 0,
+              events: [
+                {
+                  type: RUST_EVENT_GAME_STARTED,
+                  seed: msg.seed ?? 555,
+                  hero: HERO_ARYTHEA,
+                },
+              ],
             });
-          } else if (msg.type === "dev_launch_fixture") {
-            sentFixtures.push(msg);
-            if (deferFixtureResponse) {
-              return;
-            }
-            if (msg.scenario?.includes("bogus_1")) {
-              ctx.deliver({
-                type: "error",
-                message: "Unknown enemy 'bogus'.",
-                errorCode: ERR_INVALID_PAYLOAD,
-              });
-            } else if (msg.seed === 999) {
-              ctx.deliver({
-                type: "error",
-                message: "Dev fixtures are unavailable.",
-                errorCode: ERR_DEBUG_UNAVAILABLE,
-              });
-            } else {
-              ctx.deliver({
-                type: "local_session_created",
-                sessionId: "sess_fixture",
-                sessionToken: "tok_fixture",
-              });
-              ctx.deliver({
-                type: "state_update",
-                state: createWireState({
-                  currentPlayerId: "player_0",
-                  viewerPlayerId: "player_0",
-                  players: [createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA })],
-                }),
-                legal_actions: ["EndTurn"],
-                epoch: 0,
-                events: [
-                  {
-                    type: RUST_EVENT_GAME_STARTED,
-                    seed: msg.seed ?? 555,
-                    hero: HERO_ARYTHEA,
-                  },
-                ],
-              });
-            }
           }
-        },
+        }
+      },
+    });
+
+    try {
+      harness.sockets[0]!.open();
+      harness.dom.clickText("button", "Debug");
+      expect(harness.dom.query("#debug-tab-playtest")).not.toBeNull();
+      harness.dom.clickText("button", "Playtest");
+
+      // Create actionLog entries and pending hotseat handoff.
+      act(() => {
+        harness.dom.query('[data-testid="send-test-action"]')?.click();
+      });
+      expect(harness.getCtx()?.actionLog.length).toBeGreaterThan(0);
+      expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
+
+      // In-game ERR_INVALID_PAYLOAD shows inline banner without Session Lost overlay.
+      harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "bogus_1");
+      harness.dom.clickButton("playtest-launch-combat-btn");
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Unknown enemy 'bogus'."
+      );
+      expect(harness.getCtx()?.state).not.toBeNull();
+      expect(harness.getCtx()?.epoch).toBe(2);
+
+      // New local validation error overrides stale server error, and repeated server error replaces it again.
+      harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "");
+      harness.dom.clickButton("playtest-restart-seed-btn");
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Enter a seed to restart with."
+      );
+      harness.dom.clickButton("playtest-launch-combat-btn");
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Unknown enemy 'bogus'."
+      );
+
+      // In-flight fixture launch blocks overlapping actions and fixture dispatches until rejected.
+      deferFixtureResponse = true;
+      harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "diggers_1");
+      harness.dom.clickButton("playtest-launch-combat-btn");
+      expect(harness.getCtx()?.sendAction("EndTurn")).toBe(false);
+      let secondDispatchAllowed = true;
+      act(() => {
+        secondDispatchAllowed = harness.getCtx()?.launchDevFixture?.({ seed: 111 }) ?? true;
+      });
+      expect(secondDispatchAllowed).toBe(false);
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Wait for the current action or fixture launch to finish."
+      );
+      deferFixtureResponse = false;
+      harness.sockets[0]!.deliver({
+        type: "error",
+        message: "Rejected in-flight fixture.",
+        errorCode: ERR_INVALID_PAYLOAD,
+      });
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Rejected in-flight fixture."
+      );
+
+      // In-game ERR_DEBUG_UNAVAILABLE also preserves the live session.
+      harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "999");
+      harness.dom.clickButton("playtest-restart-seed-btn");
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Dev fixtures are unavailable."
+      );
+      expect(harness.getCtx()?.epoch).toBe(2);
+
+      // Valid CombatDrill clears actionLog, pendingHotseatUpdate, and updates displayed seed/epoch.
+      harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "321");
+      harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "diggers_1");
+      harness.dom.clickButton("playtest-launch-combat-btn");
+      expect(harness.dom.query(".hotseat-pass")).toBeNull();
+      expect(harness.dom.query('[data-testid="playtest-active-seed"]')?.textContent).toBe("321");
+      expect(harness.dom.query('[data-testid="playtest-active-epoch"]')?.textContent).toBe("0");
+      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog[0]?.data).toEqual([
+        { type: RUST_EVENT_GAME_STARTED, seed: 321, hero: HERO_ARYTHEA },
+      ]);
+      expect(sentFixtures[sentFixtures.length - 1]).toMatchObject({
+        type: "dev_launch_fixture",
+        hero: HERO_ARYTHEA,
+        seed: 321,
       });
 
-      try {
-        harness.sockets[0]!.open();
-        harness.dom.clickText("button", "Debug");
-        expect(harness.dom.query("#debug-tab-playtest")).not.toBeNull();
-        harness.dom.clickText("button", "Playtest");
+      // Exploration preset launch & custom exploration launch.
+      harness.dom.clickButton("playtest-launch-preset-btn");
+      expect(sentFixtures[sentFixtures.length - 1]).toMatchObject({
+        type: "dev_launch_fixture",
+        scenario: "exploration",
+        seed: 321,
+      });
+      harness.dom.setInputValue('[data-testid="playtest-exploration-countryside"]', "3");
+      harness.dom.setInputValue('[data-testid="playtest-exploration-core"]', "1");
+      harness.dom.setInputValue('[data-testid="playtest-exploration-move"]', "12");
+      harness.dom.clickButton("playtest-launch-exploration-btn");
+      expect(JSON.parse(sentFixtures[sentFixtures.length - 1]?.scenario ?? "{}")).toEqual({
+        type: "ExplorationDrill",
+        countryside_count: 3,
+        core_tile_count: 1,
+        starting_move_points: 12,
+      });
 
-        // Create actionLog entries and pending hotseat handoff.
-        act(() => {
-          harness.dom.query('[data-testid="send-test-action"]')?.click();
-        });
-        expect(harness.getCtx()?.actionLog.length).toBeGreaterThan(0);
-        expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
-
-        // In-game ERR_INVALID_PAYLOAD shows inline banner without Session Lost overlay.
-        harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "bogus_1");
-        harness.dom.clickButton("playtest-launch-combat-btn");
-        expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
-        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
-          "Unknown enemy 'bogus'."
-        );
-        expect(harness.getCtx()?.state).not.toBeNull();
-        expect(harness.getCtx()?.epoch).toBe(2);
-
-        // New local validation error overrides stale server error, and repeated server error replaces it again.
-        harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "");
-        harness.dom.clickButton("playtest-restart-seed-btn");
-        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
-          "Enter a seed to restart with."
-        );
-        harness.dom.clickButton("playtest-launch-combat-btn");
-        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
-          "Unknown enemy 'bogus'."
-        );
-
-        // In-flight fixture launch blocks overlapping actions and fixture dispatches until rejected.
-        deferFixtureResponse = true;
-        harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "diggers_1");
-        harness.dom.clickButton("playtest-launch-combat-btn");
-        expect(harness.getCtx()?.sendAction("EndTurn")).toBe(false);
-        let secondDispatchAllowed = true;
-        act(() => {
-          secondDispatchAllowed = harness.getCtx()?.launchDevFixture?.({ seed: 111 }) ?? true;
-        });
-        expect(secondDispatchAllowed).toBe(false);
-        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
-          "Wait for the current action or fixture launch to finish."
-        );
-        deferFixtureResponse = false;
-        harness.sockets[0]!.deliver({
-          type: "error",
-          message: "Rejected in-flight fixture.",
-          errorCode: ERR_INVALID_PAYLOAD,
-        });
-        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
-          "Rejected in-flight fixture."
-        );
-
-        // In-game ERR_DEBUG_UNAVAILABLE also preserves the live session.
-        harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "999");
-        harness.dom.clickButton("playtest-restart-seed-btn");
-        expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
-        expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
-          "Dev fixtures are unavailable."
-        );
-        expect(harness.getCtx()?.epoch).toBe(2);
-
-        // Valid CombatDrill clears actionLog, pendingHotseatUpdate, and updates displayed seed/epoch.
-        harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "321");
-        harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "diggers_1");
-        harness.dom.clickButton("playtest-launch-combat-btn");
-        expect(harness.dom.query(".hotseat-pass")).toBeNull();
-        expect(harness.dom.query('[data-testid="playtest-active-seed"]')?.textContent).toBe("321");
-        expect(harness.dom.query('[data-testid="playtest-active-epoch"]')?.textContent).toBe("0");
-        expect(harness.getCtx()?.actionLog).toHaveLength(1);
-        expect(harness.getCtx()?.actionLog[0]?.data).toEqual([
-          { type: RUST_EVENT_GAME_STARTED, seed: 321, hero: HERO_ARYTHEA },
-        ]);
-        expect(sentFixtures[sentFixtures.length - 1]).toMatchObject({
-          type: "dev_launch_fixture",
-          hero: HERO_ARYTHEA,
-          seed: 321,
-        });
-
-        // Exploration preset launch & custom exploration launch.
-        harness.dom.clickButton("playtest-launch-preset-btn");
-        expect(sentFixtures[sentFixtures.length - 1]).toMatchObject({
-          type: "dev_launch_fixture",
-          scenario: "exploration",
-          seed: 321,
-        });
-        harness.dom.setInputValue('[data-testid="playtest-exploration-countryside"]', "3");
-        harness.dom.setInputValue('[data-testid="playtest-exploration-core"]', "1");
-        harness.dom.setInputValue('[data-testid="playtest-exploration-move"]', "12");
-        harness.dom.clickButton("playtest-launch-exploration-btn");
-        expect(JSON.parse(sentFixtures[sentFixtures.length - 1]?.scenario ?? "{}")).toEqual({
-          type: "ExplorationDrill",
-          countryside_count: 3,
-          core_tile_count: 1,
-          starting_move_points: 12,
-        });
-      } finally {
-        harness.dispose();
-      }
+      // Throwing ws.send during launchDevFixture clears in-flight guard and keeps sendAction usable (F2).
+      throwOnFixtureSend = true;
+      harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "456");
+      harness.dom.clickButton("playtest-restart-seed-btn");
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Not connected to an active local game session."
+      );
+      throwOnFixtureSend = false;
+      expect(harness.getCtx()?.sendAction("EndTurn")).toBe(true);
     } finally {
-      if (prevDev === undefined) {
-        delete process.env["DEV"];
-      } else {
-        process.env["DEV"] = prevDev;
-      }
+      harness.dispose();
     }
   });
 });

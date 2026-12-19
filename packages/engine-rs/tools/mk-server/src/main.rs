@@ -916,6 +916,14 @@ async fn handle_ws_text_frame(
             let allow_raw_json = dev_debug_enabled && slot.room_binding.is_none();
             if let Some(s) = scenario.as_deref() {
                 if !s.is_empty() && TrainingScenario::preset(s).is_none() && !allow_raw_json {
+                    if let Some((direct_responses, close_after_error)) =
+                        take_pending_room_close(slot)
+                    {
+                        return WsFrameOutcome {
+                            direct_responses,
+                            close_after_error,
+                        };
+                    }
                     return WsFrameOutcome {
                         direct_responses: vec![ServerMessage::error_with_code(
                             MSG_CUSTOM_SCENARIO_UNAVAILABLE,
@@ -958,10 +966,18 @@ async fn handle_ws_text_frame(
             scenario_id,
             players,
             enabled_expansions,
+            day_night_sequence,
+            balanced_development,
             abandon_session_id,
             abandon_session_token,
         } => {
             if !dev_debug_enabled || slot.local_binding.is_none() || slot.room_binding.is_some() {
+                if let Some((direct_responses, close_after_error)) = take_pending_room_close(slot) {
+                    return WsFrameOutcome {
+                        direct_responses,
+                        close_after_error,
+                    };
+                }
                 return WsFrameOutcome {
                     direct_responses: vec![ServerMessage::error_with_code(
                         MSG_DEV_DEBUG_UNAVAILABLE,
@@ -982,8 +998,8 @@ async fn handle_ws_text_frame(
                     scenario_id,
                     players,
                     enabled_expansions,
-                    day_night_sequence: None,
-                    balanced_development: None,
+                    day_night_sequence,
+                    balanced_development,
                     dev_debug_enabled: true,
                 },
                 abandon_session_id.as_deref(),

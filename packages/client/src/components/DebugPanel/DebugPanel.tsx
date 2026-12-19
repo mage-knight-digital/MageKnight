@@ -38,7 +38,11 @@ const PLAYTEST_TAB_ENTRY = { id: DEBUG_TAB.PLAYTEST, label: "Playtest" } as cons
 
 type TabId = (typeof BASE_TABS)[number]["id"] | typeof DEBUG_TAB.PLAYTEST;
 
-export function DebugPanel() {
+export interface DebugPanelProps {
+  readonly devEnabled?: boolean;
+}
+
+export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV) }: DebugPanelProps = {}) {
   const { state, sessionMode } = useGame();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>(DEBUG_TAB.CLIENT_STATE);
@@ -46,7 +50,7 @@ export function DebugPanel() {
 
   if (!state) return null;
 
-  const showPlaytestTab = import.meta.env.DEV && sessionMode === SESSION_MODE_LOCAL;
+  const showPlaytestTab = devEnabled && sessionMode === SESSION_MODE_LOCAL;
   const visibleTabs = showPlaytestTab ? [...BASE_TABS, PLAYTEST_TAB_ENTRY] : BASE_TABS;
   const effectiveTab: TabId =
     activeTab === DEBUG_TAB.PLAYTEST && !showPlaytestTab ? DEBUG_TAB.CLIENT_STATE : activeTab;

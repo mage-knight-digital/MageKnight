@@ -350,6 +350,11 @@ pub(crate) fn create_session_from_new_game(
             }
         }
         LaunchMode::Hotseat => {
+            if params.scenario.as_deref().is_some_and(|s| !s.is_empty()) {
+                return Err(LobbyError::InvalidPayload(
+                    "Hotseat new_game does not support training scenario overrides.".to_string(),
+                ));
+            }
             let scenario_id = params.scenario_id.ok_or_else(|| {
                 LobbyError::InvalidPayload("Hotseat new_game requires scenarioId.".to_string())
             })?;

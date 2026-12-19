@@ -63,6 +63,7 @@ interface GameProviderProps {
   onExitOnline?: () => void;
   onExitLocal?: () => void;
   onInvalidOnlineSession?: (gameId: string) => void;
+  devEnabled?: boolean;
 }
 
 interface GameUpdatePayload {
@@ -198,6 +199,7 @@ export function GameProvider(props: GameProviderProps) {
     onExitOnline,
     onExitLocal,
     onInvalidOnlineSession,
+    devEnabled = Boolean(import.meta.env.DEV),
   } = props;
 
   const isOnline = Boolean(onlineSession);
@@ -599,7 +601,7 @@ export function GameProvider(props: GameProviderProps) {
   const launchDevFixture = useCallback(
     (params: DevFixtureRequest): boolean => {
       if (
-        !import.meta.env.DEV ||
+        !devEnabled ||
         isOnline ||
         localProtocolMismatch ||
         !gameConfig ||
@@ -617,7 +619,12 @@ export function GameProvider(props: GameProviderProps) {
       }
       setDevFixtureError(null);
       devFixtureInFlightRef.current = true;
-      const sent = rustConnectionRef.current.sendDevFixture(gameConfig, params);
+      let sent = false;
+      try {
+        sent = rustConnectionRef.current.sendDevFixture(gameConfig, params);
+      } catch {
+        sent = false;
+      }
       if (!sent) {
         devFixtureInFlightRef.current = false;
         setDevFixtureError("Not connected to an active local game session.");
@@ -625,7 +632,7 @@ export function GameProvider(props: GameProviderProps) {
       }
       return true;
     },
-    [gameConfig, isOnline, localProtocolMismatch]
+    [devEnabled, gameConfig, isOnline, localProtocolMismatch]
   );
 
   const handleSelectLobbyHero = useCallback((heroId: HeroId) => {
@@ -701,7 +708,7 @@ export function GameProvider(props: GameProviderProps) {
       lobbyState?.scenarioId ?? onlineSession?.initialLobby?.scenarioId ?? gameConfig?.scenarioId,
     launchMode: isOnline ? GAME_LAUNCH_MODE_ONLINE : gameConfig?.launchMode,
     seed: resolvedSeed,
-    ...(import.meta.env.DEV && !isOnline
+    ...(devEnabled && !isOnline
       ? { launchDevFixture, devFixtureError }
       : {}),
   };

@@ -1025,6 +1025,8 @@ fn verify_inbound_omission_and_null_deserialization() {
         "scenarioId": null,
         "players": null,
         "enabledExpansions": null,
+        "dayNightSequence": null,
+        "balancedDevelopment": null,
         "abandonSessionId": null,
         "abandonSessionToken": null
     }))
@@ -1032,6 +1034,23 @@ fn verify_inbound_omission_and_null_deserialization() {
     assert!(matches!(
         dev_fixture_null,
         ClientMessage::DevLaunchFixture { .. }
+    ));
+
+    let dev_fixture_restart_opts: ClientMessage = serde_json::from_value(json!({
+        "type": "dev_launch_fixture",
+        "launchMode": "hotseat",
+        "scenarioId": "full_cooperation_2p",
+        "dayNightSequence": { "mode": "all_night" },
+        "balancedDevelopment": true
+    }))
+    .unwrap();
+    assert!(matches!(
+        dev_fixture_restart_opts,
+        ClientMessage::DevLaunchFixture {
+            day_night_sequence: Some(DayNightSequence::AllNight),
+            balanced_development: Some(true),
+            ..
+        }
     ));
 }
 
@@ -1972,6 +1991,70 @@ async fn dev_launch_fixture_and_raw_scenario_gating() {
         .any(|ev| ev["type"] == "gameStarted" && ev["seed"] == 7777);
     assert!(has_seed_event, "expected gameStarted event with seed 7777");
 
+    // Hotseat new_game and dev_launch_fixture reject non-empty training scenario overrides (F6).
+    for msg_type in ["new_game", "dev_launch_fixture"] {
+        ws_send_json(
+            &mut fresh_ws,
+            json!({
+                "type": msg_type,
+                "launchMode": "hotseat",
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "players": [
+                    { "playerId": "player_0", "hero": "arythea" },
+                    { "playerId": "player_1", "hero": "tovak" }
+                ],
+                "scenario": combat_json
+            }),
+        )
+        .await;
+        let err = ws_recv_json(&mut fresh_ws).await;
+        assert_eq!(err["type"], "error");
+        assert_eq!(err["errorCode"], ERR_INVALID_PAYLOAD);
+    }
+
+    // Custom-seed restart forwards dayNightSequence (F1).
+    ws_send_json(
+        &mut fresh_ws,
+        json!({
+            "type": "dev_launch_fixture",
+            "hero": "arythea",
+            "seed": 8888,
+            "dayNightSequence": { "mode": "all_night" }
+        }),
+    )
+    .await;
+    let created = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(created["type"], "local_session_created");
+    let night_snap = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(night_snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(night_snap["state"]["timeOfDay"], "night");
+    assert_eq!(
+        night_snap["state"]["dayNightSequence"],
+        json!({ "mode": "all_night" })
+    );
+
+    // Hotseat custom-seed restart forwards balancedDevelopment (F1).
+    ws_send_json(
+        &mut fresh_ws,
+        json!({
+            "type": "dev_launch_fixture",
+            "launchMode": "hotseat",
+            "scenarioId": mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P,
+            "players": [
+                { "playerId": "player_0", "hero": "arythea" },
+                { "playerId": "player_1", "hero": "tovak" }
+            ],
+            "seed": 9999,
+            "balancedDevelopment": true
+        }),
+    )
+    .await;
+    let created = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(created["type"], "local_session_created");
+    let coop_snap = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(coop_snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(coop_snap["state"]["players"].as_array().unwrap().len(), 2);
+
     enabled_server.abort();
 }
 
@@ -1984,25 +2067,35 @@ async fn new_game_preserves_pending_room_close_reasons() {
     let registry = Arc::new(Mutex::new(RoomRegistry::new()));
     let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
     let new_game_json = json!({ "type": "new_game", "hero": "arythea", "seed": 42 }).to_string();
+    let raw_scenario_new_game_json = json!({
+        "type": "new_game",
+        "hero": "arythea",
+        "seed": 42,
+        "scenario": r#"{"type":"CombatDrill","enemy_tokens":["diggers_1"],"is_fortified":false}"#
+    })
+    .to_string();
+    let dev_fixture_json =
+        json!({ "type": "dev_launch_fixture", "hero": "arythea", "seed": 42 }).to_string();
 
-    for (reason, expected_code) in [
-        (ConnectionCloseReason::Superseded, ERR_SESSION_SUPERSEDED),
-        (ConnectionCloseReason::SlowClient, ERR_SLOW_CLIENT),
-    ] {
-        let (close_tx, close_rx) = oneshot::channel();
-        close_tx.send(reason).unwrap();
-        let mut slot = SocketSessionSlot::new("caller-close-test".to_string());
-        slot.room_close_rx = Some(close_rx);
+    for payload in [&new_game_json, &raw_scenario_new_game_json, &dev_fixture_json] {
+        for (reason, expected_code) in [
+            (ConnectionCloseReason::Superseded, ERR_SESSION_SUPERSEDED),
+            (ConnectionCloseReason::SlowClient, ERR_SLOW_CLIENT),
+        ] {
+            let (close_tx, close_rx) = oneshot::channel();
+            close_tx.send(reason).unwrap();
+            let mut slot = SocketSessionSlot::new("caller-close-test".to_string());
+            slot.room_close_rx = Some(close_rx);
 
-        let outcome =
-            handle_ws_text_frame(&new_game_json, &registry, &local_sessions, &mut slot, false)
-                .await;
-        assert_eq!(outcome.close_after_error, Some(reason));
-        assert_eq!(outcome.direct_responses.len(), 1);
-        let resp = serde_json::to_value(&outcome.direct_responses[0]).unwrap();
-        assert_eq!(resp["type"], "error");
-        assert_eq!(resp["errorCode"], expected_code);
-        assert!(slot.local_binding.is_none());
+            let outcome =
+                handle_ws_text_frame(payload, &registry, &local_sessions, &mut slot, false).await;
+            assert_eq!(outcome.close_after_error, Some(reason));
+            assert_eq!(outcome.direct_responses.len(), 1);
+            let resp = serde_json::to_value(&outcome.direct_responses[0]).unwrap();
+            assert_eq!(resp["type"], "error");
+            assert_eq!(resp["errorCode"], expected_code);
+            assert!(slot.local_binding.is_none());
+        }
     }
 
     // Without a pending close, room-to-local transition succeeds.

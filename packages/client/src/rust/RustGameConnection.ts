@@ -471,6 +471,22 @@ export class RustGameConnection {
       return false;
     }
     const abandonCredentials = this.localSession;
+    const message = buildDevLaunchFixtureMessage(
+      config,
+      options?.seed,
+      options?.scenario,
+      abandonCredentials
+    );
+    const savedLocalSession = this.localSession;
+    const savedLastLocalEpoch = this.lastLocalEpoch;
+    const savedPreviousLocalSession = this.previousLocalSession;
+    const savedPreviousLocalEpoch = this.previousLocalEpoch;
+    const savedHasEstablishedLocalGame = this.hasEstablishedLocalGame;
+    const savedAwaitingLocalResume = this.awaitingLocalResume;
+    const savedAwaitingNewGameStart = this.awaitingNewGameStart;
+    const savedReplacementPendingReset = this.replacementPendingReset;
+    const savedReconnectAttempts = this.reconnectAttempts;
+
     this.previousLocalSession = abandonCredentials;
     this.previousLocalEpoch = this.lastLocalEpoch;
     this.localSession = null;
@@ -481,13 +497,25 @@ export class RustGameConnection {
     this.replacementPendingReset = false;
     this.reconnectAttempts = 0;
 
-    const message = buildDevLaunchFixtureMessage(
-      config,
-      options?.seed,
-      options?.scenario,
-      abandonCredentials
-    );
-    return this.sendRaw(message);
+    let sent = false;
+    try {
+      sent = this.sendRaw(message);
+    } catch {
+      sent = false;
+    }
+    if (!sent) {
+      this.localSession = savedLocalSession;
+      this.lastLocalEpoch = savedLastLocalEpoch;
+      this.previousLocalSession = savedPreviousLocalSession;
+      this.previousLocalEpoch = savedPreviousLocalEpoch;
+      this.hasEstablishedLocalGame = savedHasEstablishedLocalGame;
+      this.awaitingLocalResume = savedAwaitingLocalResume;
+      this.awaitingNewGameStart = savedAwaitingNewGameStart;
+      this.replacementPendingReset = savedReplacementPendingReset;
+      this.reconnectAttempts = savedReconnectAttempts;
+      return false;
+    }
+    return true;
   }
 
   sendSelectHero(heroId: Hero): void {
@@ -639,13 +667,18 @@ function extractSharedLaunchFields(
     config.enabledExpansions && config.enabledExpansions.length > 0
       ? [...config.enabledExpansions]
       : undefined;
+  const dayNightSequence = supportsDayNightSequence(config)
+    ? toWireDayNightSequence(config.dayNightSequence)
+    : undefined;
+  const balancedDevelopment =
+    config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
         abandonSessionToken: abandonCredentials.sessionToken,
       }
     : {};
-  return { enabledExpansions, abandonFields };
+  return { enabledExpansions, dayNightSequence, balancedDevelopment, abandonFields };
 }
 
 function buildDevLaunchFixtureMessage(
@@ -654,10 +687,8 @@ function buildDevLaunchFixtureMessage(
   scenario: string | undefined,
   abandonCredentials: LocalSessionCredentials
 ): DevLaunchFixtureMessage {
-  const { enabledExpansions, abandonFields } = extractSharedLaunchFields(
-    config,
-    abandonCredentials
-  );
+  const { enabledExpansions, dayNightSequence, balancedDevelopment, abandonFields } =
+    extractSharedLaunchFields(config, abandonCredentials);
   if (scenario !== undefined) {
     return {
       type: CLIENT_MSG_DEV_LAUNCH_FIXTURE,
@@ -679,6 +710,8 @@ function buildDevLaunchFixtureMessage(
         hero: seat.heroId,
       })),
       ...(enabledExpansions ? { enabledExpansions } : {}),
+      ...(dayNightSequence ? { dayNightSequence } : {}),
+      ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
       ...abandonFields,
     };
   }
@@ -689,6 +722,7 @@ function buildDevLaunchFixtureMessage(
     scenario: config.serverScenario,
     scenarioId: config.scenarioId,
     ...(enabledExpansions ? { enabledExpansions } : {}),
+    ...(dayNightSequence ? { dayNightSequence } : {}),
     ...abandonFields,
   };
 }
@@ -698,15 +732,8 @@ function buildNewGameMessage(
   seed?: number,
   abandonCredentials?: LocalSessionCredentials
 ): NewGameMessage {
-  const { enabledExpansions, abandonFields } = extractSharedLaunchFields(
-    config,
-    abandonCredentials
-  );
-  const dayNightSequence = supportsDayNightSequence(config)
-    ? toWireDayNightSequence(config.dayNightSequence)
-    : undefined;
-  const balancedDevelopment =
-    config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
+  const { enabledExpansions, dayNightSequence, balancedDevelopment, abandonFields } =
+    extractSharedLaunchFields(config, abandonCredentials);
 
   if (config.launchMode === GAME_LAUNCH_MODE_HOTSEAT) {
     return {

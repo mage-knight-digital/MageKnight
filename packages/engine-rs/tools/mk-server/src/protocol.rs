@@ -240,6 +240,12 @@ pub enum ClientMessage {
         #[serde(default, rename = "enabledExpansions")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         enabled_expansions: Option<Vec<ExpansionId>>,
+        #[serde(default, rename = "dayNightSequence")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        day_night_sequence: Option<DayNightSequence>,
+        #[serde(default, rename = "balancedDevelopment")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        balanced_development: Option<bool>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
