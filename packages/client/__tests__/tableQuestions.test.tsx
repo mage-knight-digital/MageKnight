@@ -39,7 +39,8 @@ import { FreeMoves, getFreeMoves } from "../src/components/TurnActions/FreeMoves
 import { TurnTally } from "../src/components/TurnActions/TurnTally";
 import { useIntroReveal } from "../src/hooks/useIntroReveal";
 import { extractSiteActions } from "../src/rust/legalActionUtils";
-import type { ClientPendingInfo, ClientPlayer, LegalAction } from "../src/rust/types";
+import { OfferView } from "../src/components/OfferView";
+import { PENDING_KIND_SITE_REWARD_CHOICE, type ClientPendingInfo, type ClientPlayer, type LegalAction } from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
@@ -68,7 +69,7 @@ function ask(question: ReactNode, player: Partial<ClientPlayer>, legalActions: L
     if (!button) throw new Error(`No button reads "${label}"`);
     click(button);
   };
-  return { sendAction, cards, click, press, unmount: dom.unmount };
+  return { sendAction, cards, click, press, query: dom.query, unmount: dom.unmount };
 }
 
 function pendingOf(kind: string, rest: Partial<ClientPendingInfo> = {}): ClientPendingInfo {
@@ -196,71 +197,188 @@ describe("resting", () => {
 });
 
 describe("a free Unit with every Command token in use", () => {
-  it("waits for the Unit that leaves before one can join", () => {
+  it("waits for the Unit that leaves before one can join in OfferView reward mode", () => {
     const swap: LegalAction = {
       DisbandUnitForReward: { unit_instance_id: "unit_1", reward_unit_id: UNIT_PEASANTS },
     };
+    const onClose = mock(() => {});
     const table = ask(
-      <RewardSelection />,
+      <OfferView isVisible isRewardMode onClose={onClose} />,
       {
         units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
-        pending: pendingOf("site_reward_choice"),
+        pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE),
       },
       [swap, "ForfeitUnitReward"]
     );
     try {
-      const [, waiting] = table.cards() as HTMLButtonElement[];
-      expect(waiting?.disabled).toBe(true);
-      table.click(table.cards()[0]);
-      table.click(table.cards()[1]);
+      const disbandBtn = table.query('[data-testid="disband-unit-unit_1"]') as HTMLButtonElement;
+      const offerCards = table.cards() as HTMLButtonElement[];
+      const offerPeasants = offerCards.find((card) => card !== disbandBtn)!;
+      expect(offerPeasants.disabled).toBe(true);
+      expect(offerPeasants.textContent).toContain("Disband first");
+
+      table.click(disbandBtn);
+      expect(disbandBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(offerPeasants.disabled).toBe(false);
+      expect(offerPeasants.textContent).toContain("Replace (Free)");
+
+      // Toggle off deselects and re-locks offer unit
+      table.click(disbandBtn);
+      expect(disbandBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(offerPeasants.disabled).toBe(true);
+
+      // Select again and pick offer unit (does not call onClose in reward mode)
+      table.click(disbandBtn);
+      table.click(offerPeasants);
       expect(table.sendAction).toHaveBeenCalledWith(swap);
-      table.press("Take no Unit");
+      expect(onClose).not.toHaveBeenCalled();
+
+      table.press("Forfeit Unit Reward");
       expect(table.sendAction).toHaveBeenLastCalledWith("ForfeitUnitReward");
+      expect(onClose).not.toHaveBeenCalled();
     } finally {
       table.unmount();
     }
   });
 
-  it("resets the leaving-Unit choice when a new reward decision starts", () => {
+  it("resets the leaving-Unit choice and active tab when a new reward decision starts", () => {
     const swap: LegalAction = {
       DisbandUnitForReward: { unit_instance_id: "unit_1", reward_unit_id: UNIT_PEASANTS },
     };
     const sendAction = mock((_action: LegalAction) => {});
+    const onClose = mock(() => {});
     const player = createMinimalPlayer({
       units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
-      pending: pendingOf("site_reward_choice"),
+      pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE),
     });
     const renderReward = (epoch: number, legalActions: LegalAction[]) => (
       <OverlayProvider>
         <GameContext.Provider
           value={createMockGameContext(createMinimalState({ players: [player] }), legalActions, sendAction, { epoch })}
         >
-          <RewardSelection />
+          <OfferView isVisible isRewardMode onClose={onClose} />
         </GameContext.Provider>
       </OverlayProvider>
     );
 
     const dom = mountInDom(renderReward(1, [swap, "ForfeitUnitReward"]));
     try {
-      const firstCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
-      expect(firstCards[0]?.textContent).toContain("Peasants");
-      expect(firstCards[1]?.textContent).toContain("Peasants");
-      act(() => firstCards[0]!.click());
-      expect((dom.queryAll("[data-card-id]")[1] as HTMLButtonElement).disabled).toBe(false);
+      const disbandBtn = () => dom.query('[data-testid="disband-unit-unit_1"]') as HTMLButtonElement;
+      const offerBtn = () =>
+        (dom.queryAll("[data-card-id]") as HTMLButtonElement[]).find((el) => el !== disbandBtn())!;
+      expect(disbandBtn().textContent).toContain("Peasants");
+      expect(offerBtn().textContent).toContain("Disband first");
+      act(() => disbandBtn().click());
+      expect(offerBtn().disabled).toBe(false);
 
-      // Reconnect resends a new legalActions array at the same epoch -> keep outgoing unit selected
+      // Q/W/E tabs stay inspectable while banner and forfeit stay visible; Escape/backdrop do not close.
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true }));
+      });
+      expect(dom.query('[data-testid="forfeit-unit-reward-btn"]')).not.toBeNull();
+      expect(dom.query(".offer-view__reward-title")?.textContent).toContain("Disband & Recruit");
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      });
+      act(() => (dom.query(".offer-view__away") as HTMLButtonElement).click());
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Switch back to Units tab and verify reconnect at same epoch keeps selection
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", code: "KeyQ", bubbles: true }));
+      });
       dom.render(renderReward(1, [{ ...swap }, "ForfeitUnitReward"]));
-      const reconnectedCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
-      expect(reconnectedCards[0]?.getAttribute("aria-pressed")).toBe("true");
-      expect(reconnectedCards[1]?.disabled).toBe(false);
+      expect(disbandBtn().getAttribute("aria-pressed")).toBe("true");
+      expect(offerBtn().disabled).toBe(false);
 
-      // Next reward decision starts (new epoch) -> reset selection
+      // Switch to Spells, then start next reward decision (new epoch) -> resets selection & returns to Units
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true }));
+      });
       dom.render(renderReward(2, [{ ...swap }, "ForfeitUnitReward"]));
-      const nextCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
-      expect(nextCards[0]?.getAttribute("aria-pressed")).toBe("false");
-      expect(nextCards[1]?.disabled).toBe(true);
+      expect(dom.query('[data-testid="disband-unit-unit_1"]')).not.toBeNull();
+      expect(disbandBtn().getAttribute("aria-pressed")).toBe("false");
+      expect(offerBtn().disabled).toBe(true);
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("shows Bonds-protected units as non-disbandable and exposes forfeit when none are eligible", () => {
+    const table = ask(
+      <OfferView isVisible isRewardMode onClose={() => {}} />,
+      {
+        commandTokens: 1,
+        units: [{ instanceId: "u_bonds", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
+        pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE),
+      },
+      ["ForfeitUnitReward"]
+    );
+    try {
+      const bondsCard = table.query('[data-testid="disband-unit-u_bonds"]') as HTMLButtonElement;
+      expect(bondsCard.disabled).toBe(true);
+      expect(bondsCard.textContent).toContain("Bonds (Protected)");
+      expect(table.query(".offer-view__reward-title")?.textContent).toBe("Unit Reward — Cannot Disband");
+      table.press("Forfeit Unit Reward");
+      expect(table.sendAction).toHaveBeenCalledWith("ForfeitUnitReward");
+    } finally {
+      table.unmount();
+    }
+  });
+});
+
+describe("RewardSelection yields unit rewards to OfferView", () => {
+  it("renders nothing for direct, disband, and forfeit-only unit rewards", () => {
+    const direct: LegalAction = {
+      SelectReward: { card_id: UNIT_PEASANTS, reward_index: 0, unit_id: UNIT_PEASANTS },
+    };
+    const disband: LegalAction = {
+      DisbandUnitForReward: { unit_instance_id: "unit_1", reward_unit_id: UNIT_PEASANTS },
+    };
+    for (const actions of [[direct, "ForfeitUnitReward"], [disband, "ForfeitUnitReward"], ["ForfeitUnitReward"]]) {
+      const table = ask(
+        <RewardSelection />,
+        { pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE) },
+        actions as LegalAction[],
+      );
+      try {
+        expect(table.query('[role="dialog"]')).toBeNull();
+      } finally {
+        table.unmount();
+      }
+    }
+  });
+
+  it("still renders artifact, crystal-roll, and spell/AA rewards", () => {
+    const spell: LegalAction = {
+      SelectReward: { card_id: "fireball", reward_index: 0, unit_id: null },
+    };
+    const spellTable = ask(<RewardSelection />, { pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE) }, [spell]);
+    try {
+      expect(spellTable.cards()).toHaveLength(1);
+      spellTable.click(spellTable.cards()[0]);
+      expect(spellTable.sendAction).toHaveBeenCalledWith(spell);
+    } finally {
+      spellTable.unmount();
+    }
+
+    const artifact: LegalAction = { SelectArtifact: { card_id: "banner_of_glory" } };
+    const artifactTable = ask(<RewardSelection />, { pending: pendingOf("artifact_selection") }, [artifact]);
+    try {
+      expect(artifactTable.cards()).toHaveLength(1);
+      artifactTable.click(artifactTable.cards()[0]);
+      expect(artifactTable.sendAction).toHaveBeenCalledWith(artifact);
+    } finally {
+      artifactTable.unmount();
+    }
+
+    const crystal: LegalAction = { ResolveCrystalRollColor: { color: "blue" } };
+    const crystalTable = ask(<RewardSelection />, { pending: pendingOf("crystal_roll_color") }, [crystal]);
+    try {
+      crystalTable.press("Blue crystal");
+      expect(crystalTable.sendAction).toHaveBeenCalledWith(crystal);
+    } finally {
+      crystalTable.unmount();
     }
   });
 });

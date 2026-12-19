@@ -3,6 +3,12 @@
  *
  * Q, W and E turn to units, spells and advanced actions. A card you can take
  * right now has a gold plate under it saying what it costs.
+ *
+ * When `isRewardMode` is true, OfferView is auto-opened above the corner plates
+ * for a mandatory free Unit reward (direct recruit, command-limit disband +
+ * replace, or forfeit-only). It is non-dismissible via Escape, backdrop click,
+ * or hand hotkeys until a reward unit is chosen or forfeited, while Q/W/E tabs
+ * remain inspectable with the reward banner and forfeit button always visible.
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
@@ -10,17 +16,20 @@ import { formatEntityName } from "@mage-knight/shared";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT } from "../PiecePicker";
 import {
   buildOfferPaneCards,
+  buildUnitRewardViewModel,
+  getUnitDisplayName,
   OFFER_PANE_ADVANCED_ACTIONS,
   OFFER_PANE_SPELLS,
   OFFER_PANE_UNITS,
   type OfferCardData,
   type OfferPane,
-} from "./offerCards";
+} from "./offerViewModel";
 import "./OfferView.css";
 
 export interface OfferViewProps {
@@ -28,6 +37,8 @@ export interface OfferViewProps {
   onClose: () => void;
   /** Optional initial tab to show when opening. Defaults to "units". */
   initialTab?: OfferPane;
+  /** Mandatory unit-reward mode: non-dismissible until selected or forfeited. */
+  isRewardMode?: boolean;
 }
 
 interface OfferDescription {
@@ -36,6 +47,12 @@ interface OfferDescription {
   readonly hotkey: string;
   readonly code: string;
   readonly note: string;
+}
+
+interface DisbandSelection {
+  readonly unitInstanceId: string;
+  readonly playerId: string;
+  readonly epoch: number;
 }
 
 const OFFERS: readonly OfferDescription[] = [
@@ -62,39 +79,138 @@ const OFFERS: readonly OfferDescription[] = [
   },
 ];
 
-function OfferTable({ onClose, initialTab = OFFER_PANE_UNITS }: Omit<OfferViewProps, "isVisible">) {
-  const { state, legalActions, sendAction } = useGame();
+function OfferTable({
+  onClose,
+  initialTab = OFFER_PANE_UNITS,
+  isRewardMode = false,
+}: Omit<OfferViewProps, "isVisible">) {
+  const { state, legalActions, sendAction, epoch } = useGame();
+  const player = useMyPlayer();
   const viewport = useViewport();
-  const [pane, setPane] = useState<OfferPane>(initialTab);
+  const [pane, setPane] = useState<OfferPane>(isRewardMode ? OFFER_PANE_UNITS : initialTab);
+  const [selection, setSelection] = useState<DisbandSelection | null>(null);
+  const [prevRewardEpoch, setPrevRewardEpoch] = useState<number | null>(
+    isRewardMode ? epoch : null,
+  );
   useRegisterOverlay(true);
   const heldKeyboard = useHeldKeyboard(".offer-view__tab[aria-pressed=true]");
+
+  // Always land on Units when entering reward mode or advancing to a new reward epoch,
+  // while preserving Q/W/E inspection within the same reward and across reconnects.
+  const currentRewardEpoch = isRewardMode ? epoch : null;
+  if (prevRewardEpoch !== currentRewardEpoch) {
+    setPrevRewardEpoch(currentRewardEpoch);
+    if (isRewardMode) setPane(OFFER_PANE_UNITS);
+  }
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isEditableHotkeyTarget(event.target)) return;
       const offer = OFFERS.find(({ hotkey, code }) => matchesHotkey(event, [hotkey], [code]));
       if (offer) setPane(offer.pane);
-      else if (matchesHotkey(event, ["escape"], ["Escape"])) onClose();
+      else if (!isRewardMode && matchesHotkey(event, ["escape"], ["Escape"])) onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [onClose, isRewardMode]);
+
+  const rawSelectedDisbandUnitId =
+    isRewardMode &&
+    player &&
+    selection &&
+    selection.epoch === epoch &&
+    selection.playerId === player.id
+      ? selection.unitInstanceId
+      : null;
+
+  const rewardModel = useMemo(
+    () =>
+      isRewardMode
+        ? buildUnitRewardViewModel(player, legalActions, rawSelectedDisbandUnitId)
+        : null,
+    [isRewardMode, player, legalActions, rawSelectedDisbandUnitId],
+  );
+
+  const effectiveDisbandUnitId = rewardModel?.effectiveDisbandUnitId ?? null;
 
   const cards = useMemo(
-    () => (state ? buildOfferPaneCards(pane, state, legalActions, sendAction) : []),
-    [pane, state, legalActions, sendAction],
+    () =>
+      state
+        ? buildOfferPaneCards(pane, state, legalActions, sendAction, effectiveDisbandUnitId)
+        : [],
+    [pane, state, legalActions, sendAction, effectiveDisbandUnitId],
   );
-  // Back to the table, where the new piece now lies.
+
+  // Back to the table once a normal offer card is bought; during reward mode the
+  // server state update closes the overlay (or advances to the next reward).
   const takeCard = (card: OfferCardData) => {
+    if (isRewardMode) setSelection(null);
     card.onAcquire?.();
-    onClose();
+    if (!isRewardMode) onClose();
   };
-  const height = getPieceHeight(viewport, [{ kind: PIECE_CARD, count: cards.length, hasHeading: false }]);
+
+  const handleForfeit = () => {
+    const forfeitAction = rewardModel?.forfeitAction;
+    if (!forfeitAction) return;
+    setSelection(null);
+    sendAction(forfeitAction);
+  };
+
+  const showDisbandRow =
+    isRewardMode &&
+    pane === OFFER_PANE_UNITS &&
+    rewardModel !== null &&
+    rewardModel.disbandUnits.length > 0;
+
+  const height = getPieceHeight(viewport, [
+    ...(showDisbandRow && rewardModel
+      ? [{ kind: PIECE_UNIT, count: rewardModel.disbandUnits.length, hasHeading: true }]
+      : []),
+    ...(cards.length > 0
+      ? [{ kind: PIECE_CARD, count: cards.length, hasHeading: showDisbandRow }]
+      : []),
+  ]);
+
   const current = OFFERS.find((offer) => offer.pane === pane);
+  const noteText =
+    cards.length === 0
+      ? "Nothing left in this offer."
+      : isRewardMode && pane === OFFER_PANE_UNITS
+        ? null
+        : current?.note ?? null;
+
+  const showForfeit = isRewardMode && rewardModel?.forfeitAction !== undefined;
+  const dialogLabel = isRewardMode && rewardModel ? rewardModel.banner.title : "Offers";
 
   return (
-    <div {...heldKeyboard} className="offer-view" role="dialog" aria-label="Offers">
-      <button type="button" className="offer-view__away" onClick={onClose} aria-label="Back to the map" />
+    <div
+      {...heldKeyboard}
+      className={`offer-view${isRewardMode ? " offer-view--reward" : ""}`}
+      role="dialog"
+      aria-label={dialogLabel}
+      aria-modal={isRewardMode || undefined}
+    >
+      <button
+        type="button"
+        className="offer-view__away"
+        onClick={
+          isRewardMode
+            ? (event) => {
+                event.stopPropagation();
+              }
+            : onClose
+        }
+        aria-label={isRewardMode ? undefined : "Back to the map"}
+        aria-hidden={isRewardMode || undefined}
+        tabIndex={isRewardMode ? -1 : undefined}
+        disabled={isRewardMode}
+      />
+      {isRewardMode && rewardModel && (
+        <header className="offer-view__reward-banner">
+          <h2 className="offer-view__reward-title">{rewardModel.banner.title}</h2>
+          <p className="offer-view__reward-subtitle">{rewardModel.banner.subtitle}</p>
+        </header>
+      )}
       <div className="offer-view__tabs" role="group" aria-label="Offer">
         {OFFERS.map((offer) => (
           <button
@@ -108,7 +224,59 @@ function OfferTable({ onClose, initialTab = OFFER_PANE_UNITS }: Omit<OfferViewPr
           </button>
         ))}
       </div>
-      <p className="offer-view__note">{cards.length > 0 ? current?.note : "Nothing left in this offer."}</p>
+      {noteText && <p className="offer-view__note">{noteText}</p>}
+      {showDisbandRow && rewardModel && player && (
+        <section className="offer-view__disband" aria-label="Your Units">
+          <h3 className="offer-view__heading">
+            {rewardModel.hasNoEligibleDisband
+              ? "Your Units — None Eligible to Disband"
+              : "Your Units — Choose 1 to Disband"}
+          </h3>
+          <ul className="offer-view__row piece-row" style={{ gap: PIECE_GAP }}>
+            {rewardModel.disbandUnits.map((unit, index) => {
+              const name = getUnitDisplayName(unit.unitId);
+              return (
+                <li key={unit.instanceId} style={{ "--deal-order": index } as CSSProperties}>
+                  <Piece
+                    kind={PIECE_UNIT}
+                    artId={unit.unitId}
+                    name={name}
+                    height={height}
+                    caption={
+                      unit.isDisbandable
+                        ? unit.isSelected
+                          ? `${name} (Disband)`
+                          : name
+                        : unit.statusLabel
+                    }
+                    detail={unit.isDisbandable ? undefined : name}
+                    hasGoldCaption={unit.isSelected}
+                    isPicked={unit.isSelected}
+                    testId={`disband-unit-${unit.instanceId}`}
+                    onPick={
+                      unit.isDisbandable
+                        ? () =>
+                            setSelection(
+                              unit.isSelected
+                                ? null
+                                : {
+                                    unitInstanceId: unit.instanceId,
+                                    playerId: player.id,
+                                    epoch,
+                                  },
+                            )
+                        : undefined
+                    }
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {showDisbandRow && cards.length > 0 && (
+        <h3 className="offer-view__heading offer-view__heading--offer">Unit Offer</h3>
+      )}
       {/* Keyed by pane so a fresh row is dealt when the offer changes. */}
       <ul className="offer-view__row piece-row" key={pane} style={{ gap: PIECE_GAP }}>
         {cards.map((card, index) => (
@@ -120,11 +288,28 @@ function OfferTable({ onClose, initialTab = OFFER_PANE_UNITS }: Omit<OfferViewPr
               height={height}
               caption={card.acquireLabel || undefined}
               hasGoldCaption={card.canAcquire}
+              isPicked={
+                isRewardMode && pane === OFFER_PANE_UNITS && !card.isAction && !card.canAcquire
+                  ? false
+                  : undefined
+              }
               onPick={card.canAcquire ? () => takeCard(card) : undefined}
             />
           </li>
         ))}
       </ul>
+      {showForfeit && (
+        <div className="offer-view__footer">
+          <button
+            type="button"
+            className="offer-view__forfeit"
+            onClick={handleForfeit}
+            data-testid="forfeit-unit-reward-btn"
+          >
+            Forfeit Unit Reward
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -87,6 +87,7 @@ export const PENDING_KIND_BOOK_OF_WISDOM = "book_of_wisdom" as const;
 export const PENDING_KIND_TOME_OF_ALL_SPELLS = "tome_of_all_spells" as const;
 export const PENDING_KIND_CIRCLET_OF_PROFICIENCY = "circlet_of_proficiency" as const;
 export const PENDING_KIND_MANA_SEARCH = "mana_search" as const;
+export const PENDING_KIND_SITE_REWARD_CHOICE = "site_reward_choice" as const;
 export const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
