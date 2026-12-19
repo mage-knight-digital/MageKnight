@@ -60,6 +60,7 @@ export type {
   LobbySlot,
   LobbyState,
   ManaSourceInfo,
+  OverlayTileType,
   PlayerScoreResult,
   RoomBootstrapResponse,
   RoomStateResponse,

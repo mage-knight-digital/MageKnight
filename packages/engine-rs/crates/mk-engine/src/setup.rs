@@ -240,6 +240,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         tile_deck: TileDeck::default(),
         tile_slots: BTreeMap::new(),
         walls: BTreeSet::new(),
+        overlay_tiles: BTreeMap::new(),
     }
 }
 
@@ -743,6 +744,17 @@ pub fn place_initial_tiles(state: &mut GameState) {
             crate::movement::draw_enemies_on_tile(state, tile_id, center, tile_hexes, 0);
             crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, 0);
         }
+    }
+
+    apply_scenario_initial_overlays(state);
+}
+
+/// Apply scenario-configured initial location overlay tiles onto revealed map hexes.
+pub fn apply_scenario_initial_overlays(state: &mut GameState) {
+    let placements = state.scenario_config.initial_overlays.clone();
+    for placement in placements {
+        crate::movement::place_overlay_tile(state, placement.overlay_type, placement.coord)
+            .expect("valid scenario initial overlay placement");
     }
 }
 
@@ -2260,5 +2272,49 @@ mod tests {
             SCENARIO_FIRST_RECONNAISSANCE,
         );
         assert!(mp_sorted.enemy_tokens.is_faction_sorted());
+    }
+
+    #[test]
+    fn place_initial_tiles_applies_scenario_initial_overlays() {
+        use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        let origin = HexCoord::new(0, 0);
+        let neighbor = HexCoord::new(1, 0);
+        cfg.initial_overlays = vec![
+            ScenarioOverlayPlacement {
+                overlay_type: OverlayTileType::HiddenValley,
+                coord: origin,
+            },
+            ScenarioOverlayPlacement {
+                overlay_type: OverlayTileType::Graveyard,
+                coord: neighbor,
+            },
+        ];
+
+        let mut state = create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert!(state.map.overlay_tiles.is_empty());
+
+        place_initial_tiles(&mut state);
+        assert_eq!(
+            crate::movement::get_overlay_at(&state, origin).map(|o| o.overlay_type),
+            Some(OverlayTileType::HiddenValley)
+        );
+        assert_eq!(
+            crate::movement::get_effective_site_type(&state, origin),
+            Some(SiteType::HiddenValley)
+        );
+        assert_eq!(
+            crate::movement::get_overlay_at(&state, neighbor).map(|o| o.overlay_type),
+            Some(OverlayTileType::Graveyard)
+        );
+        assert_eq!(
+            crate::movement::get_effective_site_type(&state, neighbor),
+            Some(SiteType::Graveyard)
+        );
     }
 }

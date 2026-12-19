@@ -3,8 +3,60 @@
 //! Pure functions returning static site data — fortification, inhabitance,
 //! adventure site status, enemy draws, and healing costs.
 
-use mk_types::enums::{EnemyColor, SiteType};
+use mk_types::enums::{EnemyColor, OverlayTileType, SiteType};
 use mk_types::pending::SiteReward;
+
+// =============================================================================
+// Overlay tile IDs & properties (Shades of Tezla)
+// =============================================================================
+
+pub const OVERLAY_HIDDEN_VALLEY: &str = "hidden_valley";
+pub const OVERLAY_NECROPOLIS: &str = "necropolis";
+pub const OVERLAY_GRAVEYARD: &str = "graveyard";
+
+/// Movement cost rule for a single-hex location overlay tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayMoveCost {
+    /// Replaces the covered hex's printed terrain cost regardless of day/night.
+    Fixed(u32),
+    /// Uses the covered hex's printed terrain cost and terrain modifiers.
+    InheritTerrain,
+}
+
+/// Static properties for a single-hex location overlay tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayProperties {
+    pub site_type: SiteType,
+    pub move_cost: OverlayMoveCost,
+}
+
+/// Get the static properties for a location overlay tile type.
+pub const fn get_overlay_properties(overlay_type: OverlayTileType) -> OverlayProperties {
+    match overlay_type {
+        OverlayTileType::HiddenValley => OverlayProperties {
+            site_type: SiteType::HiddenValley,
+            move_cost: OverlayMoveCost::Fixed(2),
+        },
+        OverlayTileType::Necropolis => OverlayProperties {
+            site_type: SiteType::Necropolis,
+            move_cost: OverlayMoveCost::Fixed(2),
+        },
+        OverlayTileType::Graveyard => OverlayProperties {
+            site_type: SiteType::Graveyard,
+            move_cost: OverlayMoveCost::InheritTerrain,
+        },
+    }
+}
+
+/// Return the effective `SiteType` represented by an overlay tile.
+pub const fn overlay_site_type(overlay_type: OverlayTileType) -> SiteType {
+    get_overlay_properties(overlay_type).site_type
+}
+
+/// Return the movement cost rule for an overlay tile.
+pub const fn overlay_move_cost(overlay_type: OverlayTileType) -> OverlayMoveCost {
+    get_overlay_properties(overlay_type).move_cost
+}
 
 // =============================================================================
 // Commerce costs
@@ -120,7 +172,8 @@ pub fn get_site_properties(site_type: SiteType) -> SiteProperties {
         },
         SiteType::MagicalGlade | SiteType::Mine | SiteType::DeepMine | SiteType::Portal
         | SiteType::AncientRuins | SiteType::Maze | SiteType::Labyrinth
-        | SiteType::VolkaresCamp => SiteProperties {
+        | SiteType::VolkaresCamp | SiteType::HiddenValley | SiteType::Necropolis
+        | SiteType::Graveyard => SiteProperties {
             fortified: false,
             inhabited: false,
             adventure_site: false,
@@ -352,5 +405,50 @@ mod tests {
             let parsed: SiteReward = serde_json::from_str(&json).unwrap();
             assert_eq!(reward, &parsed);
         }
+    }
+
+    #[test]
+    fn overlay_tile_properties_and_site_defaults() {
+        let hv = get_overlay_properties(OverlayTileType::HiddenValley);
+        assert_eq!(hv.site_type, SiteType::HiddenValley);
+        assert_eq!(hv.move_cost, OverlayMoveCost::Fixed(2));
+        assert_eq!(overlay_site_type(OverlayTileType::HiddenValley), SiteType::HiddenValley);
+        assert_eq!(overlay_move_cost(OverlayTileType::HiddenValley), OverlayMoveCost::Fixed(2));
+
+        let nec = get_overlay_properties(OverlayTileType::Necropolis);
+        assert_eq!(nec.site_type, SiteType::Necropolis);
+        assert_eq!(nec.move_cost, OverlayMoveCost::Fixed(2));
+        assert_eq!(overlay_site_type(OverlayTileType::Necropolis), SiteType::Necropolis);
+        assert_eq!(overlay_move_cost(OverlayTileType::Necropolis), OverlayMoveCost::Fixed(2));
+
+        let gy = get_overlay_properties(OverlayTileType::Graveyard);
+        assert_eq!(gy.site_type, SiteType::Graveyard);
+        assert_eq!(gy.move_cost, OverlayMoveCost::InheritTerrain);
+        assert_eq!(overlay_site_type(OverlayTileType::Graveyard), SiteType::Graveyard);
+        assert_eq!(overlay_move_cost(OverlayTileType::Graveyard), OverlayMoveCost::InheritTerrain);
+
+        for site_type in [
+            SiteType::HiddenValley,
+            SiteType::Necropolis,
+            SiteType::Graveyard,
+        ] {
+            let props = get_site_properties(site_type);
+            assert!(!props.fortified);
+            assert!(!props.inhabited);
+            assert!(!props.adventure_site);
+        }
+
+        assert_eq!(
+            serde_json::to_string(&OverlayTileType::HiddenValley).unwrap(),
+            format!("\"{OVERLAY_HIDDEN_VALLEY}\"")
+        );
+        assert_eq!(
+            serde_json::to_string(&OverlayTileType::Necropolis).unwrap(),
+            format!("\"{OVERLAY_NECROPOLIS}\"")
+        );
+        assert_eq!(
+            serde_json::to_string(&OverlayTileType::Graveyard).unwrap(),
+            format!("\"{OVERLAY_GRAVEYARD}\"")
+        );
     }
 }

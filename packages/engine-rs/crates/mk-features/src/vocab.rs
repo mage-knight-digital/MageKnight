@@ -14,7 +14,8 @@
 /// - v6: Volkare attack decisions, sources and pending mode (`#489`)
 /// - v7: Krang Master of Chaos free start-of-turn rotation (`#1474`)
 /// - v8: Krang skill flip-back action & sources (`#1473`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 8;
+/// - v9: location overlay tile site types (`#520`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 9;
 
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
 pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
@@ -688,7 +689,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
 );
 
 // =============================================================================
-// Site Vocabulary (18 entries)
+// Site Vocabulary (21 entries)
 // =============================================================================
 
 define_vocab!(SITE_VOCAB, SITE_VOCAB_NAME,
@@ -699,11 +700,14 @@ define_vocab!(SITE_VOCAB, SITE_VOCAB_NAME,
         "mine", "deep_mine", "portal",
         "city",
         "maze", "labyrinth", "refugee_camp", "volkares_camp",
+        "hidden_valley", "necropolis", "graveyard",
     ],
     sorted: [
         "ancient_ruins", "city", "deep_mine", "dungeon",
+        "graveyard", "hidden_valley",
         "keep", "labyrinth",
         "mage_tower", "magical_glade", "maze", "mine", "monastery", "monster_den",
+        "necropolis",
         "portal",
         "refugee_camp",
         "spawning_grounds",
@@ -900,7 +904,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 8);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 9);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }
@@ -914,7 +918,7 @@ mod tests {
 
     #[test]
     fn site_vocab_size() {
-        assert_eq!(SITE_VOCAB.size(), 19); // 18 entries + UNK
+        assert_eq!(SITE_VOCAB.size(), 22); // 21 entries + UNK
     }
 
     #[test]

@@ -946,6 +946,9 @@ fn site_type_to_str(site_type: SiteType) -> &'static str {
         SiteType::Labyrinth => "labyrinth",
         SiteType::RefugeeCamp => "refugee_camp",
         SiteType::VolkaresCamp => "volkares_camp",
+        SiteType::HiddenValley => "hidden_valley",
+        SiteType::Necropolis => "necropolis",
+        SiteType::Graveyard => "graveyard",
     }
 }
 

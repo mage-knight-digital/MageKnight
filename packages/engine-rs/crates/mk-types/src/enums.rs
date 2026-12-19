@@ -560,6 +560,23 @@ pub enum SiteType {
     Labyrinth,
     RefugeeCamp,
     VolkaresCamp,
+    HiddenValley,
+    Necropolis,
+    Graveyard,
+}
+
+// =============================================================================
+// Overlay Tile Type (Shades of Tezla)
+// =============================================================================
+
+/// Single-hex location overlay tiles placed on top of revealed map hexes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayTileType {
+    HiddenValley,
+    Necropolis,
+    Graveyard,
 }
 
 // =============================================================================

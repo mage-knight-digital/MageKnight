@@ -83,6 +83,7 @@ describe("boardRenderState", () => {
     expect(emptySig).toEqual({
       combined: "",
       tiles: "",
+      overlays: "",
       tileSlots: "",
       enemies: "",
       ruins: "",
@@ -96,6 +97,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(null, nextSig)).toEqual({
       renderBoardShape: true,
       renderTiles: true,
+      renderOverlays: true,
       renderEnemies: true,
       renderRuins: true,
       renderShields: true,
@@ -103,6 +105,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(emptySig, nextSig)).toEqual({
       renderBoardShape: true,
       renderTiles: true,
+      renderOverlays: true,
       renderEnemies: true,
       renderRuins: true,
       renderShields: true,
@@ -238,6 +241,7 @@ describe("boardRenderState", () => {
     expect(plan).toEqual({
       renderBoardShape: true,
       renderTiles: true,
+      renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: false,
@@ -282,6 +286,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -309,6 +314,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -333,6 +339,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -373,6 +380,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: true,
@@ -406,6 +414,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: true,
@@ -441,6 +450,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: true,
@@ -453,6 +463,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: true,
@@ -530,6 +541,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -584,6 +596,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(deferredSig, nextSig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -634,6 +647,7 @@ describe("boardRenderState", () => {
       expect(planBoardLayerUpdates(signatures[0]!, signatures[r]!)).toEqual({
         renderBoardShape: false,
         renderTiles: true,
+        renderOverlays: false,
         renderEnemies: false,
         renderRuins: false,
         renderShields: false,
@@ -688,6 +702,7 @@ describe("boardRenderState", () => {
       expect(planBoardLayerUpdates(prev, next)).toEqual({
         renderBoardShape: false,
         renderTiles: false,
+        renderOverlays: false,
         renderEnemies: false,
         renderRuins: true,
         renderShields: false,
@@ -708,6 +723,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(deferredRuinsSig, revealedSig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: false,
       renderRuins: true,
       renderShields: false,
@@ -732,6 +748,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: true,
       renderRuins: true,
       renderShields: false,
@@ -770,10 +787,75 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(incompleteEnemySig, enemySig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
     });
     expect(planBoardLayerUpdates(incompleteEnemySig, emptySig).renderEnemies).toBe(true);
+  });
+
+  it("isolates overlay tile signature updates and tracks incomplete overlay renders", () => {
+    const baseMap = createBaseMap();
+    const baseSig = computeMapRenderSignatures(baseMap);
+
+    const withOverlayMap: ClientMapState = {
+      ...baseMap,
+      hexes: {
+        ...baseMap.hexes,
+        "1,0": {
+          ...baseMap.hexes["1,0"]!,
+          overlayTile: "hidden_valley",
+        },
+      },
+    };
+    const withOverlaySig = computeMapRenderSignatures(withOverlayMap);
+    expect(withOverlaySig.overlays).toBe("1,0:hidden_valley");
+    expect(planBoardLayerUpdates(baseSig, withOverlaySig)).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderOverlays: true,
+      renderEnemies: false,
+      renderRuins: false,
+      renderShields: false,
+    });
+
+    const swappedOverlayMap: ClientMapState = {
+      ...baseMap,
+      hexes: {
+        ...baseMap.hexes,
+        "1,0": {
+          ...baseMap.hexes["1,0"]!,
+          overlayTile: "necropolis",
+        },
+      },
+    };
+    const swappedOverlaySig = computeMapRenderSignatures(swappedOverlayMap);
+    expect(planBoardLayerUpdates(withOverlaySig, swappedOverlaySig)).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderOverlays: true,
+      renderEnemies: false,
+      renderRuins: false,
+      renderShields: false,
+    });
+
+    // Incomplete overlay render forces retry on the next pass without affecting other layers.
+    const overlayPlan = planBoardLayerUpdates(baseSig, withOverlaySig);
+    const incompleteOverlaySig = resolvePostRenderMapSignatures(
+      baseSig,
+      withOverlaySig,
+      overlayPlan,
+      { overlayRenderIncomplete: true }
+    );
+    expect(planBoardLayerUpdates(incompleteOverlaySig, withOverlaySig)).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderOverlays: true,
+      renderEnemies: false,
+      renderRuins: false,
+      renderShields: false,
+    });
+    expect(planBoardLayerUpdates(incompleteOverlaySig, baseSig).renderOverlays).toBe(true);
   });
 });

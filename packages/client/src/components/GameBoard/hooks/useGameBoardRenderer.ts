@@ -35,6 +35,7 @@ import { hexToPixel, calculateBounds } from "../pixi/hexMath";
 import type { WorldLayers } from "../pixi/types";
 import {
   renderTiles,
+  renderOverlayTiles,
   renderStaticTileOutlines,
   renderEnemies,
   animateEnemyFlips,
@@ -696,6 +697,13 @@ export function useGameBoardRenderer({
                   );
                   if (isCancelledOrReset()) return;
 
+                  const introOverlaysResult = await renderOverlayTiles(
+                    layers,
+                    currentMap.hexes,
+                    isCancelledOrReset
+                  );
+                  if (isCancelledOrReset()) return;
+
                   const PHASE5_TILE_STAGGER = 200;
                   const PHASE5_SINGLE_TILE_TIME =
                     HEX_OUTLINE_DURATION_MS +
@@ -763,6 +771,9 @@ export function useGameBoardRenderer({
                   );
                   prevMapSignaturesRef.current = {
                     ...currentSignatures,
+                    overlays: introOverlaysResult.complete
+                      ? currentSignatures.overlays
+                      : INCOMPLETE_LAYER_SIGNATURE,
                     enemies: introEnemiesResult.complete
                       ? currentSignatures.enemies
                       : INCOMPLETE_LAYER_SIGNATURE,
@@ -1016,8 +1027,19 @@ export function useGameBoardRenderer({
           setRevealingUpdateCounter((c) => c + 1);
         }
 
+        let overlayRenderIncomplete = false;
         let enemyRenderIncomplete = false;
         let ruinsRenderIncomplete = false;
+
+        if (layerPlan.renderOverlays) {
+          const overlayResult = await renderOverlayTiles(
+            layers,
+            currentMap.hexes,
+            isCancelledOrReset
+          );
+          if (isCancelledOrReset()) return;
+          overlayRenderIncomplete = !overlayResult.complete;
+        }
 
         if (!deferredEnemiesToReveal && !wasFlipInProgress) {
           if (layerPlan.renderEnemies) {
@@ -1089,6 +1111,7 @@ export function useGameBoardRenderer({
           layerPlan,
           {
             deferEnemyCommit: wasFlipInProgress || deferredEnemiesToReveal,
+            overlayRenderIncomplete,
             enemyRenderIncomplete,
             ruinsRenderIncomplete,
           }

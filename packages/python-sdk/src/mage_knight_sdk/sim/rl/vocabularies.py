@@ -361,6 +361,7 @@ _SITE_IDS: tuple[str, ...] = (
     "mine", "deep_mine", "portal",
     "city",
     "maze", "labyrinth", "refugee_camp", "volkares_camp",
+    "hidden_valley", "necropolis", "graveyard",
 )
 
 SITE_VOCAB: Vocabulary = _build_vocab("site", _SITE_IDS)
