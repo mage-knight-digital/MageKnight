@@ -1238,23 +1238,24 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       );
       expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("tabindex")).toBe("0");
 
-      // Client State -> ArrowLeft wraps to Event Log
+      // Client State -> ArrowLeft wraps to the last visible tab (Playtest in DEV local, Event Log otherwise)
+      const lastTabId = import.meta.env.DEV ? "debug-tab-playtest" : "debug-tab-eventlog";
       sendKeyFromFocusedTab("ArrowLeft");
-      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-eventlog");
-      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("aria-selected")).toBe("true");
-      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("tabindex")).toBe("0");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe(lastTabId);
+      expect(harness.dom.query(`#${lastTabId}`)?.getAttribute("aria-selected")).toBe("true");
+      expect(harness.dom.query(`#${lastTabId}`)?.getAttribute("tabindex")).toBe("0");
 
-      // Event Log -> ArrowRight wraps to Client State
+      // Last tab -> ArrowRight wraps to Client State
       sendKeyFromFocusedTab("ArrowRight");
       expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-client-state");
       expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("aria-selected")).toBe(
         "true"
       );
 
-      // End -> Event Log
+      // End -> last visible tab
       sendKeyFromFocusedTab("End");
-      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-eventlog");
-      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("aria-selected")).toBe("true");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe(lastTabId);
+      expect(harness.dom.query(`#${lastTabId}`)?.getAttribute("aria-selected")).toBe("true");
     } finally {
       harness.dispose();
     }
@@ -1262,33 +1263,35 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
 
   it("gates Playtest tab to dev local sessions and handles launches, inline errors, and stale-state resets", () => {
     const prevDev = process.env["DEV"];
-    // 0. Hidden when import.meta.env.DEV is falsy even in local mode (production gate).
+    // Bun 1.5+ sets import.meta.env.DEV=true statically in test mode while Bun 1.3.x reads process.env.DEV.
     delete process.env["DEV"];
     try {
-      const prodLocalHarness = mountDebugPanelWithGameProvider({
-        gameConfig: SOLO_CONFIG,
-        onClientMessage: (msg, ctx) => {
-          if (msg.type === "new_game") {
-            ctx.deliver({
-              type: "state_update",
-              state: createWireState(),
-              legal_actions: ["EndTurn"],
-              epoch: 0,
-              events: [],
-            });
-          }
-        },
-      });
-      try {
-        prodLocalHarness.sockets[0]!.open();
-        prodLocalHarness.dom.clickText("button", "Debug");
-        expect(prodLocalHarness.dom.query("#debug-tab-playtest")).toBeNull();
-        expect(prodLocalHarness.getCtx()?.launchDevFixture).toBeUndefined();
-      } finally {
-        prodLocalHarness.dispose();
+      if (!import.meta.env.DEV) {
+        // 0. Hidden when import.meta.env.DEV is falsy even in local mode (production gate).
+        const prodLocalHarness = mountDebugPanelWithGameProvider({
+          gameConfig: SOLO_CONFIG,
+          onClientMessage: (msg, ctx) => {
+            if (msg.type === "new_game") {
+              ctx.deliver({
+                type: "state_update",
+                state: createWireState(),
+                legal_actions: ["EndTurn"],
+                epoch: 0,
+                events: [],
+              });
+            }
+          },
+        });
+        try {
+          prodLocalHarness.sockets[0]!.open();
+          prodLocalHarness.dom.clickText("button", "Debug");
+          expect(prodLocalHarness.dom.query("#debug-tab-playtest")).toBeNull();
+          expect(prodLocalHarness.getCtx()?.launchDevFixture).toBeUndefined();
+        } finally {
+          prodLocalHarness.dispose();
+        }
+        process.env["DEV"] = "true";
       }
-
-      process.env["DEV"] = "true";
 
       // 1. Hidden in online mode.
       const onlineHarness = mountDebugPanelWithGameProvider({
