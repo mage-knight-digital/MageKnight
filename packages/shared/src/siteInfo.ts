@@ -366,7 +366,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     panel: () => ({
       services: [
         "Start of turn: Gain gold mana (day) or black mana (night)",
-        "End of turn: Discard 1 Wound from hand",
+        "End of turn: Discard 1 Wound from hand or discard pile",
       ],
       sections: [
         {

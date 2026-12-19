@@ -557,23 +557,6 @@ function computeSiteInfo(
         services: ["End turn here: Gain 1 crystal (choose color)"],
       };
 
-    case "magical_glade":
-      return {
-        services: [
-          "Start of turn: Gain gold mana (day) or black mana (night)",
-          "End of turn: Discard 1 Wound from hand or discard pile",
-        ],
-      };
-
-    case SITE_HIDDEN_VALLEY:
-      return {
-        services: [
-          "Start of turn: Gain gold mana (day) or black mana (night)",
-          "End of turn: Discard 1 Wound from hand or discard pile",
-        ],
-        special: ["Move cost: 2"],
-      };
-
     case "maze":
       return {
         fight: `1 Brown enemy${enemyRevealNote}`,

@@ -657,17 +657,36 @@ fn hidden_valley_commerce_recruitment_matches_magical_glade() {
 }
 
 #[test]
-fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
+fn hidden_valley_overlay_over_ruins_uses_hidden_valley_recruit_helpers_when_interacting() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
     crate::movement::place_overlay_tile(&mut state, OverlayTileType::HiddenValley, coord).unwrap();
-    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    assert_eq!(
+        crate::movement::get_effective_site_type(&state, coord),
+        Some(SiteType::HiddenValley)
+    );
     state.players[0].influence_points = 10;
     state.players[0].reputation = 5;
     state.offers.units.clear();
     state.offers.units.push(UnitId::from(mk_data::units::UNIT_MAGIC_FAMILIARS));
 
+    // Pre-existing Magical Glade parity: both MagicalGlade and HiddenValley have
+    // `inhabited: false`, so `BeginInteraction` is currently gated out before
+    // `IS_INTERACTING` can be reached through normal play. That behavior is left
+    // unchanged by #521; this test explicitly sets `IS_INTERACTING` to verify
+    // the overlay's replaced site type feeds the recruitment helpers properly.
     let undo = UndoStack::new();
+    let before_interact = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !before_interact
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::BeginInteraction)),
+        "BeginInteraction remains gated by is_inhabited on HiddenValley (matching MagicalGlade)"
+    );
+
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let unit = mk_data::units::get_unit(mk_data::units::UNIT_MAGIC_FAMILIARS).unwrap();
     let recruit_action = legal
@@ -678,7 +697,7 @@ fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
             LegalAction::RecruitUnit { unit_id, offer_index: 0, .. }
                 if unit_id.as_str() == mk_data::units::UNIT_MAGIC_FAMILIARS
         ))
-        .expect("Hidden Valley overlay should enumerate Magic Familiars recruitment")
+        .expect("Hidden Valley overlay should enumerate Magic Familiars recruitment when interacting")
         .clone();
     assert_eq!(
         recruit_action,
@@ -697,7 +716,7 @@ fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
             .units
             .iter()
             .any(|u| u.unit_id.as_str() == mk_data::units::UNIT_MAGIC_FAMILIARS),
-        "Recruiting Magic Familiars on Hidden Valley overlay should add the unit"
+        "Recruiting Magic Familiars on Hidden Valley overlay should add the unit when interacting"
     );
 }
 
