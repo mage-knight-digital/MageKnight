@@ -207,6 +207,7 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
 
   const canUndo = turnOptions.canUndo;
   const canDeclareRest = turnOptions.canDeclareRest;
+  const canEndMovement = turnOptions.canEndMovement;
   const canAnnounceEndOfRound = turnOptions.canAnnounceEndOfRound;
   const combatSeal = state?.combat
     ? resolveCombatSealState(state.combat.phase, legalActions, isMyTurn, state.combat.isCombatWon)
@@ -239,6 +240,12 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
   const handleDeclareRest = () => {
     if (turnOptions.declareRestAction) {
       sendAction(turnOptions.declareRestAction, epoch);
+    }
+  };
+
+  const handleEndMovement = () => {
+    if (turnOptions.endMovementAction) {
+      sendAction(turnOptions.endMovementAction, epoch);
     }
   };
 
@@ -301,6 +308,17 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
               >
                 <TableGlyph name={TABLE_GLYPH_HEAL} />
                 Heal
+              </button>
+            )}
+            {canEndMovement && (
+              <button
+                className="turn-plate__btn"
+                onClick={handleEndMovement}
+                type="button"
+                title="End movement and resolve pursuing enemies"
+                data-testid="end-movement-btn"
+              >
+                End Movement
               </button>
             )}
             {canDeclareRest && (

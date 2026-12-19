@@ -17,6 +17,7 @@ This document describes all enemy abilities that appear on enemy tokens.
 | **Cumbersome** | In the Block phase, you may spend Move points; for each Move point spent, the attack is reduced by 1 for the rest of the turn. An attack reduced to 0 is considered successfully blocked. |
 | **Vampiric** | An enemy with the Vampiric ability has its Armor value increased by 1, for the rest of the combat, for each unit its attacks wound and for each wound its attacks cause to be added to a player's hand. |
 | **Ambush** | Enemies that Ambush may attack your Hero from up to 2 spaces away. Provoked when moving directly between two spaces within 2 spaces of the enemy, provided the destination is adjacent or has a revealed intervening space without Mountains, Lakes, or Oceans (and without crossing a wall in Lost Legion). Challenging remains adjacent-only, and non-provoking movement prevents Ambush. |
+| **Pursuit** | Shades of Tezla chasing enemies tracked in `GameState::pursuing_enemies` with a Hero's shield. At the end of the pursued Hero's movement, each face-up non-adjacent pursuer steps one revealed non-Ocean space closer via BFS (mountains and lakes allowed; skips fortified sites and other Heroes), with ties chosen via `ActivePending::PursuitMoveChoice`. Already-adjacent pursuers attack instead of moving when the Hero is not at a safe location (fortified sites are safe unless assaulted this turn; inhabited sites are safe unless burned; burned monasteries and magical glades are attackable), joining fortified assaults and rampaging provocations with `is_required_for_conquest: false`. Undefeated pursuers remain in place flipped (`is_flipped = true`) and flip back on the next turn they would move or attack. |
 
 ## Defensive Abilities
 
@@ -84,6 +85,7 @@ The following abilities are currently in the game code (`shared/src/enemies.ts`)
 - Fortified
 - Unfortified
 - Ambush
+- Pursuit (from Shades of Tezla)
 
 ### Not Yet Implemented
 

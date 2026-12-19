@@ -7,6 +7,7 @@ import type { ClientManaSource } from "./ClientManaSource";
 import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
 import type { ClientPlayer } from "./ClientPlayer";
+import type { ClientPursuingEnemy } from "./ClientPursuingEnemy";
 import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
 import type { FinalScoreResult } from "./FinalScoreResult";
@@ -35,4 +36,8 @@ darknessFallen?: boolean, dummyPlayer: ClientDummyPlayer | null, volkare?: Clien
 /**
  * Pending cooperative city assault proposal visible to participants and table.
  */
-pendingCooperativeAssault?: ClientCooperativeAssaultProposal, };
+pendingCooperativeAssault?: ClientCooperativeAssaultProposal, 
+/**
+ * Active pursuing enemies on the map (Shades of Tezla).
+ */
+pursuingEnemies: Array<ClientPursuingEnemy>, };

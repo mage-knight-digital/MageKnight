@@ -22,6 +22,7 @@ import { TIME_OF_DAY_NIGHT, hexKey } from "@mage-knight/shared";
 import type {
   ClientMapState,
   ClientPlayer,
+  ClientPursuingEnemy,
 } from "../../../rust";
 import type { CinematicSequence } from "../../../contexts/CinematicContext";
 import type { AnimationEvent } from "../../../contexts/AnimationDispatcherContext";
@@ -38,6 +39,7 @@ import {
   renderTiles,
   renderOverlayTiles,
   renderEnemies,
+  renderPursuingEnemies,
   renderRuinsTokens,
   renderShieldTokens,
   renderBoardShape,
@@ -87,6 +89,7 @@ interface UseGameBoardRendererParams {
   isInitialized: boolean;
   map: ClientMapState | null;
   players: readonly ClientPlayer[] | null;
+  pursuingEnemies?: readonly ClientPursuingEnemy[];
   timeOfDay: TimeOfDay | null;
   myPlayerId: string | null;
   exploreTargets: ExploreTarget[];
@@ -119,6 +122,7 @@ export function useGameBoardRenderer({
   isInitialized,
   map,
   players,
+  pursuingEnemies = [],
   timeOfDay,
   myPlayerId,
   exploreTargets,
@@ -165,7 +169,10 @@ export function useGameBoardRenderer({
   const [postFlipUpdateCounter, setPostFlipUpdateCounter] = useState(0);
   const [postIntroHeroCounter, setPostIntroHeroCounter] = useState(0);
 
-  const mapSignatures = useMemo(() => computeMapRenderSignatures(map), [map]);
+  const mapSignatures = useMemo(
+    () => computeMapRenderSignatures(map, pursuingEnemies),
+    [map, pursuingEnemies]
+  );
   const mapRenderSignature = mapSignatures.combined;
   const shieldRenderKey = useMemo(
     () => computeShieldRenderKey(mapSignatures.shields, players),
@@ -182,6 +189,7 @@ export function useGameBoardRenderer({
   const latestMapSignaturesRef = useRef(mapSignatures);
   const latestShieldRenderKeyRef = useRef(shieldRenderKey);
   const latestPlayersRef = useRef(players);
+  const latestPursuingEnemiesRef = useRef(pursuingEnemies);
   const latestMyPlayerIdRef = useRef(myPlayerId);
   const exploreTargetsRef = useRef(exploreTargets);
   const isInCinematicRef = useRef(isInCinematic);
@@ -195,6 +203,7 @@ export function useGameBoardRenderer({
     latestMapSignaturesRef.current = mapSignatures;
     latestShieldRenderKeyRef.current = shieldRenderKey;
     latestPlayersRef.current = players;
+    latestPursuingEnemiesRef.current = pursuingEnemies;
     latestMyPlayerIdRef.current = myPlayerId;
     exploreTargetsRef.current = exploreTargets;
     isInCinematicRef.current = isInCinematic;
@@ -206,6 +215,7 @@ export function useGameBoardRenderer({
     mapSignatures,
     shieldRenderKey,
     players,
+    pursuingEnemies,
     myPlayerId,
     exploreTargets,
     isInCinematic,
@@ -657,6 +667,13 @@ export function useGameBoardRenderer({
               },
               undefined,
               pendingFlipTokenIdsRef.current,
+              isCancelledOrReset
+            );
+            if (isCancelledOrReset()) return;
+            await renderPursuingEnemies(
+              layers,
+              latestPursuingEnemiesRef.current,
+              latestPlayersRef.current ?? [],
               isCancelledOrReset
             );
             if (isCancelledOrReset()) return;

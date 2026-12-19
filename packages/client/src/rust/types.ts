@@ -44,6 +44,7 @@ export type {
   ClientPendingInfo,
   ClientPlayer,
   ClientPlayerUnit,
+  ClientPursuingEnemy,
   ClientRuinsToken,
   ClientSite,
   ClientTilePlacement,
@@ -94,6 +95,7 @@ export const PENDING_KIND_SITE_REWARD_CHOICE = "site_reward_choice" as const;
 export const PENDING_KIND_CRYSTAL_CHOICE = "crystal_choice" as const;
 export const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction" as const;
 export const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION = "challenge_rampaging_selection" as const;
+export const PENDING_KIND_PURSUIT_MOVE_CHOICE = "pursuit_move_choice" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
 export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
@@ -118,6 +120,8 @@ export const ACTION_RESOLVE_TERRAIN_COST_REDUCTION = "ResolveTerrainCostReductio
 export const ACTION_CHALLENGE_RAMPAGING = "ChallengeRampaging" as const;
 export const ACTION_ADD_RAMPAGING_HEX = "AddRampagingHex" as const;
 export const ACTION_CONFIRM_RAMPAGING_CHALLENGE = "ConfirmRampagingChallenge" as const;
+export const ACTION_END_MOVEMENT = "EndMovement" as const;
+export const ACTION_RESOLVE_PURSUIT_MOVE = "ResolvePursuitMove" as const;
 
 export const SERVER_MSG_HELLO = "hello" as const;
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;

@@ -15,6 +15,7 @@ import {
   extractExploreTargets,
   extractChallengeTargets,
   extractHexCostReductionTargets,
+  extractPursuitMoveTargets,
 } from "../../../rust/legalActionUtils";
 
 interface UseGameBoardSelectorsParams {
@@ -29,6 +30,7 @@ interface UseGameBoardSelectorsReturn {
   reachableHexes: readonly ReachableHex[];
   challengeTargetHexes: readonly HexCoord[];
   hexCostReductionTargets: readonly HexCoord[];
+  pursuitMoveTargets: readonly HexCoord[];
   exploreTargets: ExploreTarget[];
   pathPreview: HexCoord[];
   isPathTerminal: boolean;
@@ -40,6 +42,8 @@ interface UseGameBoardSelectorsReturn {
   rustChallengeActions: Map<string, LegalAction>;
   /** Maps hex key "q,r" to the LegalAction for that hex cost reduction. */
   rustHexCostReductionActions: Map<string, LegalAction>;
+  /** Maps hex key "q,r" to the LegalAction for that Pursuit tie-break move. */
+  rustPursuitMoveActions: Map<string, LegalAction>;
 }
 
 export function useGameBoardSelectors({
@@ -69,6 +73,11 @@ export function useGameBoardSelectors({
     [legalActions]
   );
 
+  const pursuitMoveOptions = useMemo(
+    () => extractPursuitMoveTargets(legalActions),
+    [legalActions]
+  );
+
   // Memoized valid move targets
   const validMoveTargets = useMemo<readonly MoveTarget[]>(() => {
     return moveOptions.map(opt => ({
@@ -91,6 +100,11 @@ export function useGameBoardSelectors({
   const hexCostReductionTargets = useMemo<readonly HexCoord[]>(() => {
     return hexCostReductionOptions.map(opt => opt.coordinate);
   }, [hexCostReductionOptions]);
+
+  // Pursuit tie-break move targets
+  const pursuitMoveTargets = useMemo<readonly HexCoord[]>(() => {
+    return pursuitMoveOptions.map(opt => opt.target);
+  }, [pursuitMoveOptions]);
 
   const exploreTargets = useMemo<ExploreTarget[]>(() => {
     return exploreOptions.map(opt => ({
@@ -131,6 +145,14 @@ export function useGameBoardSelectors({
     return map;
   }, [hexCostReductionOptions]);
 
+  const rustPursuitMoveActions = useMemo(() => {
+    const map = new Map<string, LegalAction>();
+    for (const opt of pursuitMoveOptions) {
+      map.set(hexKey(opt.target), opt.action);
+    }
+    return map;
+  }, [pursuitMoveOptions]);
+
   // Path preview computation
   const pathPreview = useMemo<HexCoord[]>(() => {
     if (!hoveredHex || !playerPosition) return [];
@@ -165,6 +187,7 @@ export function useGameBoardSelectors({
     reachableHexes,
     challengeTargetHexes,
     hexCostReductionTargets,
+    pursuitMoveTargets,
     exploreTargets,
     pathPreview,
     isPathTerminal,
@@ -172,5 +195,6 @@ export function useGameBoardSelectors({
     rustExploreActions,
     rustChallengeActions,
     rustHexCostReductionActions,
+    rustPursuitMoveActions,
   };
 }

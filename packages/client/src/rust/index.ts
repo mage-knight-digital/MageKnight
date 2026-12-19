@@ -7,11 +7,13 @@ export {
   extractAddRampagingHexTargets,
   extractConfirmRampagingChallenge,
   extractHexCostReductionTargets,
+  extractPursuitMoveTargets,
   extractTerrainCostReductionOptions,
   type MoveOption,
   type ExploreOption,
   type ChallengeOption,
   type HexCostReductionOption,
+  type PursuitMoveOption,
   type TerrainCostReductionOption,
 } from "./selectors/movement";
 export {
