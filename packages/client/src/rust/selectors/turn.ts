@@ -1,4 +1,4 @@
-import { ACTION_UNDO, type LegalAction } from "../types";
+import { ACTION_END_MOVEMENT, ACTION_UNDO, type LegalAction } from "../types";
 
 export type TacticOptionKind = "select" | "remove";
 
@@ -83,7 +83,7 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
     } else if (action === "EndCombatPhase") {
       result.canEndCombatPhase = true;
       result.endCombatPhaseAction = action;
-    } else if (action === "EndMovement") {
+    } else if (action === ACTION_END_MOVEMENT) {
       result.canEndMovement = true;
       result.endMovementAction = action;
     }

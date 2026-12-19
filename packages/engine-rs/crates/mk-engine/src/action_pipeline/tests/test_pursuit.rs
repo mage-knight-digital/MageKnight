@@ -72,8 +72,8 @@ fn bfs_concave_map_uses_revealed_path_mountain_and_skips_keep() {
     //   (0, 2) -> (-1, 2) [Mountain, dist 2] -> (-1, 1) [Lake, dist 1] -> (0, 0) [dist 0]
     // Right route (keep on neighbor (1, 1), blocked as destination):
     //   (0, 2) -> (1, 1) [Keep - fortified, cannot enter] -> (1, 0) [Plains] -> (0, 0)
-    // Longer open route (path length 4):
-    //   (0, 2) -> (1, 2) [Plains, dist 3] -> (2, 1) [Plains, dist 2] -> (1, 0) [Plains, dist 1] -> (0, 0)
+    // Longer open route (path length 5):
+    //   (0, 2) -> (1, 2) [dist 4] -> (2, 1) [dist 3] -> (2, 0) [dist 2] -> (1, 0) [dist 1] -> (0, 0)
     let layout = [
         (HexCoord::new(0, 0), Terrain::Plains, None),
         (HexCoord::new(0, 2), Terrain::Plains, None),
@@ -86,6 +86,7 @@ fn bfs_concave_map_uses_revealed_path_mountain_and_skips_keep() {
         ),
         (HexCoord::new(1, 2), Terrain::Plains, None),
         (HexCoord::new(2, 1), Terrain::Plains, None),
+        (HexCoord::new(2, 0), Terrain::Plains, None),
         (HexCoord::new(1, 0), Terrain::Plains, None),
     ];
     for (coord, terrain, site) in layout {
@@ -158,13 +159,20 @@ fn already_adjacent_attacks_while_moved_adjacent_does_not() {
     assert!(has_pursuers_for_player(&state, 0));
 
     // Distance 2 -> moves to (0, 1) (distance 1) and does NOT attack this turn.
+    state.players[0].move_points = 5;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndMovement, epoch).unwrap();
     assert_eq!(state.pursuing_enemies[0].coord, HexCoord::new(0, 1));
     assert!(state.combat.is_none());
+    assert_eq!(state.players[0].move_points, 0);
     assert!(state.players[0]
         .flags
         .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN));
+    let post_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!post_actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::Move { .. } | LegalAction::Explore { .. })));
 
     // Undo restores reversibly.
     let epoch = state.action_epoch;

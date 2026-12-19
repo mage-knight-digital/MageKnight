@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useMemo } from "react";
+import type { HexCoord } from "@mage-knight/shared";
 import { useOverlay } from "../../contexts/OverlayContext";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
@@ -21,6 +22,7 @@ import "./HexCostReductionOverlay.css";
 export interface PursuitMoveChoiceViewModel {
   readonly isActive: boolean;
   readonly description: string;
+  readonly targets: readonly { readonly target: HexCoord; readonly action: LegalAction }[];
   readonly undoAction?: LegalAction;
 }
 
@@ -30,11 +32,13 @@ export function buildPursuitMoveChoiceModel(
 ): PursuitMoveChoiceViewModel {
   const pending = player?.pending;
   const isPursuitChoice = pending?.kind === PENDING_KIND_PURSUIT_MOVE_CHOICE;
-  const isActive = isPursuitChoice && extractPursuitMoveTargets(legalActions).length > 0;
+  const targets = isPursuitChoice ? extractPursuitMoveTargets(legalActions) : [];
+  const isActive = targets.length > 0;
 
   return {
     isActive,
     description: pending?.label ?? "Choose a space for the pursuing enemy to move into.",
+    targets,
     undoAction: isActive ? findAction(legalActions, ACTION_UNDO) : undefined,
   };
 }
@@ -44,7 +48,7 @@ export function PursuitMoveChoiceOverlay() {
   const player = useMyPlayer();
   const { isOverlayActive, hasDismissiblePanel } = useOverlay();
 
-  const { isActive, description, undoAction } = useMemo(
+  const { isActive, description, targets, undoAction } = useMemo(
     () => buildPursuitMoveChoiceModel(player, legalActions),
     [player, legalActions],
   );
@@ -64,6 +68,19 @@ export function PursuitMoveChoiceOverlay() {
     <div className="map-prompt" role="status" data-testid="pursuit-move-choice-overlay">
       <h2 className="map-prompt__title">Move pursuing enemy</h2>
       <p className="map-prompt__note">{description}</p>
+      <div className="map-prompt__actions">
+        {targets.map(({ target, action }) => (
+          <button
+            key={`${target.q},${target.r}`}
+            type="button"
+            className="map-prompt__undo"
+            onClick={() => sendAction(action, epoch)}
+            data-testid={`pursuit-move-target-${target.q}-${target.r}`}
+          >
+            ({target.q}, {target.r})
+          </button>
+        ))}
+      </div>
       {undoAction && (
         <button
           type="button"

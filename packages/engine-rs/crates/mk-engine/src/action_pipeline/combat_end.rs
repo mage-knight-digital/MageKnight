@@ -356,8 +356,8 @@ fn reconcile_combat_tokens(
                 .position(|p| p.id == *pursuer_id)
             {
                 state.pursuing_enemies.remove(pos);
+                to_discard.push((token_id.clone(), *color));
             }
-            to_discard.push((token_id.clone(), *color));
         }
         discard_unless_held(&mut state.enemy_tokens, &to_discard);
     }
