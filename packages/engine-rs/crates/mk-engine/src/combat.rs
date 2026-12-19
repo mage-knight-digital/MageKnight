@@ -874,9 +874,8 @@ pub(crate) fn apply_attack_with_modifiers(
         }
     }
 
-    // AddSiegeToAttacks: also add same amount to siege pool
-    if has_siege_add {
-        let acc = &mut state.players[player_idx].combat_accumulator.attack;
+    // AddSiegeToAttacks: mirror non-Siege attacks into the siege pool.
+    if has_siege_add && combat_type != CombatType::Siege {
         acc.siege += amount;
         add_to_elemental(&mut acc.siege_elements, effective_element, amount);
     }
@@ -1208,5 +1207,47 @@ mod tests {
             1,
             "player 0's ScoutFameBonus must remain intact when another player defeats the token"
         );
+    }
+
+    #[test]
+    fn apply_attack_with_modifiers_does_not_double_count_siege() {
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+
+        const MOD_ADD_SIEGE: &str = "add_siege";
+
+        let mut state = setup_playing_game();
+        let p0_id = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_ADD_SIEGE),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::AddSiegeToAttacks,
+            created_at_round: state.round,
+            created_by_player_id: p0_id,
+        });
+
+        let effective =
+            apply_attack_with_modifiers(&mut state, 0, 4, CombatType::Siege, Element::Fire);
+
+        assert_eq!(effective, Element::Fire);
+        let acc = &state.players[0].combat_accumulator.attack;
+        assert_eq!(acc.siege, 4);
+        assert_eq!(
+            acc.siege_elements,
+            ElementalValues {
+                fire: 4,
+                ..ElementalValues::default()
+            }
+        );
+        assert_eq!(acc.ranged, 0);
+        assert_eq!(acc.ranged_elements, ElementalValues::default());
+        assert_eq!(acc.normal, 0);
+        assert_eq!(acc.normal_elements, ElementalValues::default());
     }
 }
