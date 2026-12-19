@@ -303,13 +303,11 @@ interface VolkareDefeatModule {
   readonly multiplierByRaceLevel: readonly [number, number, number]; // [1, 1.5, 2]
 }
 
-// Victory Points Module (alternative to Fame)
+// Victory Points Module (alternative to Fame — implemented for Conquer and Hold #465)
 interface VictoryPointsModule {
   readonly type: "victory_points";
-  readonly sites: readonly {
-    readonly siteType: SiteType;
-    readonly points: number;
-  }[];
+  readonly keepPoints: number;       // Conquer and Hold: 3
+  readonly mageTowerPoints: number;  // Conquer and Hold: 2
 }
 
 type ScoringModuleConfig =

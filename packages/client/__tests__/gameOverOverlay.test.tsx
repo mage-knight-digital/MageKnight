@@ -10,11 +10,13 @@ import {
   ACHIEVEMENT_MODE_COMPETITIVE,
   ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   BASE_SCORE_INDIVIDUAL_FAME,
+  BASE_SCORE_VICTORY_POINTS,
   GAME_PHASE_END,
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
   SCORING_MODULE_CITY_CONQUEST,
+  SCORING_MODULE_VICTORY_POINTS,
 } from "@mage-knight/shared";
 import type { FinalScoreResult } from "../src/rust";
 import { GameContext } from "../src/context/GameContext";
@@ -631,6 +633,82 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
     );
     try {
       expect(dom.container.textContent).toContain("Achievements (Balanced Development)");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders Conquer and Hold Victory Points breakdown and No Winner (Tie) headline", () => {
+    const vpScore = (isTied: boolean): FinalScoreResult => ({
+      config: {
+        baseScoreMode: BASE_SCORE_VICTORY_POINTS,
+        achievements: {
+          enabled: false,
+          mode: ACHIEVEMENT_MODE_COMPETITIVE,
+          overrides: {},
+        },
+        modules: [
+          {
+            type: SCORING_MODULE_VICTORY_POINTS,
+            keepPoints: 3,
+            mageTowerPoints: 2,
+          },
+        ],
+      },
+      playerResults: [
+        {
+          playerId: "player_0",
+          baseScore: 0,
+          moduleResults: [
+            {
+              moduleType: SCORING_MODULE_VICTORY_POINTS,
+              points: isTied ? 12 : 10,
+              breakdown: [
+                { description: "Controlled Keeps", points: 6, quantity: 2 },
+                { description: "Controlled Mage Towers", points: isTied ? 6 : 4, quantity: isTied ? 3 : 2 },
+              ],
+            },
+          ],
+          totalScore: isTied ? 12 : 10,
+        },
+        {
+          playerId: "player_1",
+          baseScore: 0,
+          moduleResults: [
+            {
+              moduleType: SCORING_MODULE_VICTORY_POINTS,
+              points: isTied ? 12 : 5,
+              breakdown: [
+                { description: "Controlled Keeps", points: isTied ? 6 : 3, quantity: isTied ? 2 : 1 },
+                { description: "Controlled Mage Towers", points: isTied ? 6 : 2, quantity: isTied ? 3 : 1 },
+              ],
+            },
+          ],
+          totalScore: isTied ? 12 : 5,
+        },
+      ],
+      rankings: ["player_0", "player_1"],
+      isTied,
+    });
+
+    const tieState = {
+      ...createTwoOrThreePlayerEndedState({ gameEnded: true, isTied: true }),
+      winningPlayerId: null,
+      finalScoreResult: vpScore(true),
+    };
+    const tieCtx = createMockGameContext(tieState, [], () => {}, { myPlayerId: "player_0" });
+    const dom = mountInDom(
+      <GameContext.Provider value={tieCtx}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      expect(dom.query('[data-testid="game-over-headline"]')?.textContent).toBe("No Winner (Tie)");
+      expect(dom.container.textContent).toContain("Victory Points");
+      expect(dom.container.textContent).toContain("Controlled Keeps");
+      expect(dom.container.textContent).not.toContain("Base Fame");
     } finally {
       dom.unmount();
     }

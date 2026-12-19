@@ -2619,7 +2619,7 @@ fn build_combat_transposition_key(
             CombatContext::BurnMonastery => 1,
             CombatContext::CooperativeAssault => 2,
             CombatContext::AncientRuins => 3,
-            CombatContext::OtherPlayerKeep => 4,
+            CombatContext::OtherPlayerFortifiedSite => 4,
             CombatContext::Volkare => 5,
         });
 

@@ -63,6 +63,8 @@ interface AdventureStepProps {
   readonly onDayNightSequenceChange?: (sequence: DayNightSequenceConfig) => void;
   readonly balancedDevelopment?: boolean;
   readonly onToggleBalancedDevelopment?: () => void;
+  readonly revealedMap?: boolean;
+  readonly onToggleRevealedMap?: () => void;
   readonly justFameVariant?: boolean;
   readonly onToggleJustFameVariant?: () => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
@@ -86,6 +88,8 @@ export function AdventureStep({
   onDayNightSequenceChange,
   balancedDevelopment,
   onToggleBalancedDevelopment,
+  revealedMap,
+  onToggleRevealedMap,
   justFameVariant,
   onToggleJustFameVariant,
   onSelectScenario,
@@ -288,6 +292,20 @@ export function AdventureStep({
               aria-pressed={balancedDevelopment}
             >
               Balanced Development
+            </button>
+          </div>
+        )}
+
+        {revealedMap !== undefined && onToggleRevealedMap && (
+          <div className="setup-feature__option" role="group" aria-label="Map Variant">
+            <span className="setup-feature__option-label">Map Variant</span>
+            <button
+              type="button"
+              className={`setup-toggle ${revealedMap ? "is-on" : ""}`}
+              onClick={onToggleRevealedMap}
+              aria-pressed={revealedMap}
+            >
+              Revealed Map
             </button>
           </div>
         )}

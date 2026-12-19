@@ -32,6 +32,8 @@ export interface SiteTooltipContentProps {
   shieldTokens?: readonly string[];
   /** Players in game (for resolving hero names & shield colors) */
   players?: readonly Pick<ClientPlayer, "id" | "hero">[];
+  /** True in Conquer and Hold scenarios */
+  isConquerAndHold?: boolean;
 }
 
 interface SiteInfo {
@@ -53,11 +55,14 @@ function AllBasicCrystals() {
   );
 }
 
-function getSiteInfo(
-  site: ClientSite,
-  timeOfDay?: TimeOfDay,
-  enemies?: readonly ClientHexEnemy[],
-): SiteInfo {
+interface GetSiteInfoOptions {
+  site: ClientSite;
+  timeOfDay?: TimeOfDay;
+  enemies?: readonly ClientHexEnemy[];
+  isConquerAndHold?: boolean;
+}
+
+function getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold }: GetSiteInfoOptions): SiteInfo {
   const hasUnrevealedEnemies = enemies?.some((e) => !e.isRevealed) ?? false;
   const hasEnemies = (enemies?.length ?? 0) > 0;
 
@@ -70,6 +75,7 @@ function getSiteInfo(
     hasEnemies,
     mineColor: site.mineColor ?? undefined,
     cityColor: site.cityColor ?? undefined,
+    isConquerAndHold,
   });
 
   if (!sharedInfo) {
@@ -120,8 +126,9 @@ export function SiteTooltipContent({
   enemies,
   shieldTokens,
   players,
+  isConquerAndHold,
 }: SiteTooltipContentProps) {
-  const info = getSiteInfo(site, timeOfDay, enemies);
+  const info = getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold });
   const fightIndex = startIndex + 2;
   const rewardIndex = fightIndex + (info.fight ? 1 : 0);
   const interactionIndex = rewardIndex + (info.reward ? 1 : 0);

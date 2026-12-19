@@ -46,6 +46,9 @@ pub struct ClientGameState {
     pub combat: Option<ClientCombatState>,
 
     pub wound_pile_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub scenario_id: Option<ScenarioId>,
     pub scenario_end_triggered: bool,
     pub game_ended: bool,
     pub winning_player_id: Option<PlayerId>,

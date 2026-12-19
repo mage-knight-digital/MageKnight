@@ -5,9 +5,10 @@ import type { MineModuleConfig } from "./MineModuleConfig";
 import type { ObjectiveCompletionModuleConfig } from "./ObjectiveCompletionModuleConfig";
 import type { RelicModuleConfig } from "./RelicModuleConfig";
 import type { TimeEfficiencyModuleConfig } from "./TimeEfficiencyModuleConfig";
+import type { VictoryPointsModuleConfig } from "./VictoryPointsModuleConfig";
 import type { VolkareModuleConfig } from "./VolkareModuleConfig";
 
 /**
  * Tagged union of all scoring module configurations.
  */
-export type ScoringModuleConfig = { "type": "city_conquest" } & CityConquestModuleConfig | { "type": "time_efficiency" } & TimeEfficiencyModuleConfig | { "type": "objective_completion" } & ObjectiveCompletionModuleConfig | { "type": "mine" } & MineModuleConfig | { "type": "relic" } & RelicModuleConfig | { "type": "faction" } & FactionModuleConfig | { "type": "volkare" } & VolkareModuleConfig;
+export type ScoringModuleConfig = { "type": "city_conquest" } & CityConquestModuleConfig | { "type": "time_efficiency" } & TimeEfficiencyModuleConfig | { "type": "objective_completion" } & ObjectiveCompletionModuleConfig | { "type": "mine" } & MineModuleConfig | { "type": "relic" } & RelicModuleConfig | { "type": "faction" } & FactionModuleConfig | { "type": "volkare" } & VolkareModuleConfig | { "type": "victory_points" } & VictoryPointsModuleConfig;

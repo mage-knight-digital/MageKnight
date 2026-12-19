@@ -1561,7 +1561,7 @@ fn just_fame_keep_conquest_halving_includes_bonus_fame() {
 
     {
         let combat = state.combat.as_mut().unwrap();
-        combat.combat_context = CombatContext::OtherPlayerKeep;
+        combat.combat_context = CombatContext::OtherPlayerFortifiedSite;
         combat.enemies[0].is_required_for_conquest = true;
         combat.enemies[1].is_required_for_conquest = true;
         combat.enemies[2].is_required_for_conquest = false;

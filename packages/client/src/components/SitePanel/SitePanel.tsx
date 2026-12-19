@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
-import { getSitePanelInfo } from "@mage-knight/shared";
+import { getSitePanelInfo, isConquerAndHoldScenario } from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
@@ -33,7 +33,7 @@ import { SiteScoutingSections } from "./SiteScoutingSections";
 import { SiteArrivalSections } from "./SiteArrivalSections";
 import "./SitePanel.css";
 
-export { getRecruitSiteFromType };
+export { getRecruitSiteFromType, getUnitsRecruitableAtSite };
 
 export interface SitePanelProps {
   /** Whether the panel is open */
@@ -109,6 +109,7 @@ export function SitePanel({
   const siteName = siteOptions?.siteName ?? formatSiteName(siteType, site);
   const isConquered = siteOptions?.isConquered ?? site?.isConquered ?? false;
   const siteIconType = getSiteIconType(siteType, site?.cityColor);
+  const isConquerAndHold = isConquerAndHoldScenario(state?.scenarioId);
 
   const sharedPanelInfo = site
     ? getSitePanelInfo({
@@ -120,6 +121,7 @@ export function SitePanel({
         hasEnemies: (hex?.enemies?.length ?? 0) > 0,
         mineColor: site.mineColor ?? undefined,
         cityColor: site.cityColor ?? undefined,
+        isConquerAndHold,
       })
     : null;
 
@@ -132,7 +134,7 @@ export function SitePanel({
   const recruitSite = getRecruitSiteFromType(siteType);
   const recruitableUnits =
     recruitSite && state?.offers.units
-      ? getUnitsRecruitableAtSite(state.offers.units, recruitSite)
+      ? getUnitsRecruitableAtSite(state.offers.units, recruitSite, isConquerAndHold)
       : null;
 
   return (

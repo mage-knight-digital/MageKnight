@@ -893,6 +893,16 @@ pub struct TileSlot {
     pub row: u32,
     pub column: i32,
     pub filled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_tier: Option<PredefinedTileTier>,
+}
+
+/// Slot specification for `MapShape::Predefined` layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PredefinedSlotSpec {
+    pub coord: HexCoord,
+    pub tier: PredefinedTileTier,
+    pub revealed_at_setup: bool,
 }
 
 /// Tile draw piles.
@@ -1298,6 +1308,45 @@ pub struct ScenarioConfig {
     /// Separate Elementalist and Dark Crusaders enemies into per-faction piles at setup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sort_enemies_by_faction: bool,
+    /// Optional explicit starting tile override (falls back to shape default when `None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting_tile: Option<TileId>,
+    /// Explicit tile slots for `MapShape::Predefined` scenarios.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predefined_layout: Vec<PredefinedSlotSpec>,
+    /// Explicit Countryside tile pool for scenarios that fix exact tiles (e.g. Conquer and Hold).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predefined_countryside_tiles: Vec<TileId>,
+    /// Explicit Core tile pool (shuffled together with `fixed_city_tiles`) for fixed-pool scenarios.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predefined_core_tiles: Vec<TileId>,
+    /// Reveal every slot in `predefined_layout` during initial setup (Revealed Map variant).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reveal_all_tiles_at_setup: bool,
+    /// Exclude level 4 (city-only) units from the Elite unit deck at setup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_level_4_units: bool,
+    /// Round number at which Elite units begin alternating into the offer (overrides core reveal check).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elite_unlock_round: Option<u32>,
+    /// Skip the -1 Reputation penalty when assaulting Keeps or Mage Towers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_rep_loss_for_keeps_and_towers: bool,
+    /// Suppress the Spell reward when conquering an unconquered Mage Tower.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mage_tower_no_conquest_spell: bool,
+    /// Treat conquered Mage Towers as ownable fortified sites (assaultable by rivals).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mage_towers_are_ownable: bool,
+    /// Starting turn on/adjacent to a self-owned Mage Tower grants 1 Gold/Black mana per owned Mage Tower.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mage_tower_turn_start_mana: bool,
+    /// Allow recruiting Village units at Keeps and Monastery units at Mage Towers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cross_recruit_keep_village_and_tower_monastery: bool,
+    /// Scale garrison draw count on rival-owned Keeps/Mage Towers by round (`ceil(round / 2)`, max 3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scale_owned_site_garrison_by_round: bool,
     /// Shades of Tezla "Just Fame" variant: play without faction tokens and grant +1 Fame
     /// when defeating a non-summoned faction enemy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

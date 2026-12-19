@@ -153,6 +153,11 @@ export const SCORING_MODULE_FACTION = "faction" as const;
 export const SCORING_MODULE_VOLKARE = "volkare" as const;
 
 /**
+ * Victory Points - Controlled Keeps and Mage Towers (Conquer and Hold)
+ */
+export const SCORING_MODULE_VICTORY_POINTS = "victory_points" as const;
+
+/**
  * All scoring module types
  */
 export const ALL_SCORING_MODULE_TYPES = [
@@ -163,4 +168,5 @@ export const ALL_SCORING_MODULE_TYPES = [
   SCORING_MODULE_RELIC,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_VOLKARE,
+  SCORING_MODULE_VICTORY_POINTS,
 ] as const;

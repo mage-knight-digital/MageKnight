@@ -22,6 +22,12 @@ import {
   HERO_TOVAK,
   HERO_WOLFHAWK,
   SCENARIO_BLITZ_CONQUEST_3P,
+  SCENARIO_CONQUER_AND_HOLD_2P,
+  SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_3P,
+  SCENARIO_CONQUER_AND_HOLD_3P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_4P,
+  SCENARIO_CONQUER_AND_HOLD_4P_REVEALED,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_FULL_COOPERATION_2P,
@@ -101,6 +107,24 @@ describe("hotseat setup", () => {
       SCENARIO_FULL_COOPERATION_3P
     );
     expect(getSetupScenarioLaunchConfig("full_cooperation", 4)).toBeUndefined();
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 2)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_2P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 3)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_3P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_4P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 2, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 3, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_3P_REVEALED
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
+    );
   });
 
   it("maps solo conquest to a one-player solo launch", () => {
@@ -711,6 +735,35 @@ describe("day / night sequence setup", () => {
           balancedDevelopment: true,
         },
       ]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("toggles Revealed Map on Conquer and Hold and launches the revealed scenario variant", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_HOTSEAT}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain("Revealed Map");
+
+      click("Conquer and Hold");
+      expect(button("Revealed Map").getAttribute("aria-pressed")).toBe("false");
+      click("Revealed Map");
+      expect(button("Revealed Map").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.scenarioId).toBe(SCENARIO_CONQUER_AND_HOLD_2P_REVEALED);
     } finally {
       dom.unmount();
     }

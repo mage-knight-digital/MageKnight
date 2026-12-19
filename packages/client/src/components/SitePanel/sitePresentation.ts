@@ -40,12 +40,18 @@ export function getRecruitSiteFromType(siteType: string): RecruitSite | null {
 export function getUnitsRecruitableAtSite(
   unitOffer: readonly string[],
   recruitSite: RecruitSite,
+  isConquerAndHold = false,
 ): Array<{ id: string; name: string }> {
   return unitOffer.flatMap((unitId) => {
     const unit = getUnit(unitId);
-    return unit && canRecruitAt(unit, recruitSite)
-      ? [{ id: unit.id, name: unit.name }]
-      : [];
+    if (!unit) return [];
+    const eligible =
+      canRecruitAt(unit, recruitSite) ||
+      (isConquerAndHold &&
+        ((recruitSite === RECRUIT_SITE_KEEP && canRecruitAt(unit, RECRUIT_SITE_VILLAGE)) ||
+          (recruitSite === RECRUIT_SITE_MAGE_TOWER &&
+            canRecruitAt(unit, RECRUIT_SITE_MONASTERY))));
+    return eligible ? [{ id: unit.id, name: unit.name }] : [];
   });
 }
 

@@ -13,6 +13,7 @@ import type { FinalScoreResult } from "./FinalScoreResult";
 import type { GamePhase } from "./GamePhase";
 import type { PlayerId } from "./PlayerId";
 import type { RoundPhase } from "./RoundPhase";
+import type { ScenarioId } from "./ScenarioId";
 import type { TimeOfDay } from "./TimeOfDay";
 
 /**
@@ -22,7 +23,7 @@ export type ClientGameState = { phase: GamePhase, roundPhase: RoundPhase, timeOf
 /**
  * The player whose private view this filtered snapshot was built for.
  */
-viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: PlayerId | null, players: Array<ClientPlayer>, map: ClientMapState, source: ClientManaSource, offers: ClientOffers, deckCounts: ClientDeckCounts, combat: ClientCombatState | null, woundPileCount: number | null, scenarioEndTriggered: boolean, gameEnded: boolean, winningPlayerId: PlayerId | null, finalScoreResult?: FinalScoreResult, totalRounds: number, dayNightSequence?: DayNightSequence, 
+viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: PlayerId | null, players: Array<ClientPlayer>, map: ClientMapState, source: ClientManaSource, offers: ClientOffers, deckCounts: ClientDeckCounts, combat: ClientCombatState | null, woundPileCount: number | null, scenarioId?: ScenarioId, scenarioEndTriggered: boolean, gameEnded: boolean, winningPlayerId: PlayerId | null, finalScoreResult?: FinalScoreResult, totalRounds: number, dayNightSequence?: DayNightSequence, 
 /**
  * Resolved `TimeOfDay` for each round `1..=total_rounds`, projected from `scenario_config`.
  */
