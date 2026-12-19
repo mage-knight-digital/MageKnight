@@ -7,6 +7,10 @@ use mk_types::ids::SourceDieId;
 use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride};
 use mk_types::pending::{CardManaPayment, RegenerateManaSource};
 
+const DIE_GOLD: &str = "die_gold";
+const DIE_BLACK: &str = "die_black";
+const MOD_TEST_OVERRIDE: &str = "test_override";
+
 fn place_graveyard(state: &mut GameState, coord: HexCoord, terrain: Terrain) {
     let hex = state.map.hexes.get_mut(&coord.key()).expect("hex exists");
     hex.terrain = terrain;
@@ -29,7 +33,7 @@ fn find_adjacent_hex(state: &GameState, origin: HexCoord) -> HexCoord {
 fn push_rule_override(state: &mut GameState, player_idx: usize, rule: RuleOverride) {
     let player_id = state.players[player_idx].id.clone();
     state.active_modifiers.push(ActiveModifier {
-        id: mk_types::ids::ModifierId::from("test_override"),
+        id: mk_types::ids::ModifierId::from(MOD_TEST_OVERRIDE),
         source: ModifierSource::Card {
             card_id: CardId::from(CARD_MARCH),
             player_id: player_id.clone(),
@@ -94,13 +98,13 @@ fn graveyard_day_forest_cost_and_night_mana_rules_move_undo() {
     }];
     state.source.dice = vec![
         SourceDie {
-            id: SourceDieId::from("die_gold"),
+            id: SourceDieId::from(DIE_GOLD),
             color: ManaColor::Gold,
             is_depleted: false,
             taken_by_player_id: None,
         },
         SourceDie {
-            id: SourceDieId::from("die_black"),
+            id: SourceDieId::from(DIE_BLACK),
             color: ManaColor::Black,
             is_depleted: true,
             taken_by_player_id: None,
@@ -132,7 +136,7 @@ fn graveyard_day_forest_cost_and_night_mana_rules_move_undo() {
     let usable_ids: Vec<&str> = crate::mana::usable_source_dice(&state, 0)
         .map(|d| d.id.as_str())
         .collect();
-    assert_eq!(usable_ids, vec!["die_black"]);
+    assert_eq!(usable_ids, vec![DIE_BLACK]);
 
     // Regenerate must NOT offer Gold token or Gold Source die under Graveyard night rules.
     state.players[0].skills.push(SkillId::from(SKILL_KRANG_REGENERATE));
@@ -170,7 +174,7 @@ fn graveyard_day_forest_cost_and_night_mana_rules_move_undo() {
             CardManaPayment::WithBlack {
                 black: mk_types::pending::CardManaSource::Spend(info),
                 ..
-            } if info.die_id.as_deref() == Some("die_black")
+            } if info.die_id.as_deref() == Some(DIE_BLACK)
         )),
         "expected powered Spell payment using Day-depleted Black die"
     );
@@ -218,7 +222,7 @@ fn graveyard_day_forest_cost_and_night_mana_rules_move_undo() {
     let off_usable_ids: Vec<&str> = crate::mana::usable_source_dice(&state, 0)
         .map(|d| d.id.as_str())
         .collect();
-    assert_eq!(off_usable_ids, vec!["die_gold"]);
+    assert_eq!(off_usable_ids, vec![DIE_GOLD]);
 
     // Undoing the move back onto the Graveyard immediately restores Graveyard night rules.
     assert!(undo.restore_preserving_epoch(&mut state));
@@ -272,13 +276,13 @@ fn graveyard_day_polarization_and_night_conditions() {
     // Polarization on Graveyard during Day converts depleted Gold -> Black, ignores depleted Black.
     state.source.dice = vec![
         SourceDie {
-            id: SourceDieId::from("die_gold"),
+            id: SourceDieId::from(DIE_GOLD),
             color: ManaColor::Gold,
             is_depleted: true,
             taken_by_player_id: None,
         },
         SourceDie {
-            id: SourceDieId::from("die_black"),
+            id: SourceDieId::from(DIE_BLACK),
             color: ManaColor::Black,
             is_depleted: true,
             taken_by_player_id: None,
@@ -318,13 +322,13 @@ fn graveyard_multiplayer_hex_isolation() {
     state.players[1].position = Some(origin);
     state.source.dice = vec![
         SourceDie {
-            id: SourceDieId::from("die_gold"),
+            id: SourceDieId::from(DIE_GOLD),
             color: ManaColor::Gold,
             is_depleted: false,
             taken_by_player_id: None,
         },
         SourceDie {
-            id: SourceDieId::from("die_black"),
+            id: SourceDieId::from(DIE_BLACK),
             color: ManaColor::Black,
             is_depleted: true,
             taken_by_player_id: None,
@@ -338,7 +342,7 @@ fn graveyard_multiplayer_hex_isolation() {
         crate::mana::usable_source_dice(&state, 0)
             .map(|d| d.id.as_str())
             .collect::<Vec<_>>(),
-        vec!["die_black"]
+        vec![DIE_BLACK]
     );
 
     assert!(!crate::mana::is_night_mana_rules(&state, 1));
@@ -348,7 +352,7 @@ fn graveyard_multiplayer_hex_isolation() {
         crate::mana::usable_source_dice(&state, 1)
             .map(|d| d.id.as_str())
             .collect::<Vec<_>>(),
-        vec!["die_gold"]
+        vec![DIE_GOLD]
     );
 }
 
@@ -450,7 +454,22 @@ fn graveyard_round_transition_tactics_selection_and_extra_turns() {
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Black);
     assert!(!state.players[0].pure_mana[0].cannot_power_spells);
 
+    // The Right Moment extra turn on Graveyard during Day grants NO mana token.
+    state.time_of_day = TimeOfDay::Day;
+    state.players[0].pure_mana.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    state.players[0].tactic_state.extra_turn_pending = true;
+    let day_trm_res = crate::end_turn::end_turn(&mut state, 0).expect("day right moment end_turn");
+    assert!(matches!(
+        day_trm_res,
+        crate::end_turn::EndTurnResult::NextPlayer { next_player_idx: 0 }
+    ));
+    assert!(state.players[0].pure_mana.is_empty());
+
     // The Right Moment extra turn on Graveyard at Night grants Black token.
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].pure_mana.clear();
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].deck = vec![CardId::from(CARD_MARCH)];

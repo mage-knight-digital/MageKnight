@@ -30,7 +30,7 @@ describe("overlay tile site metadata", () => {
     const graveyardTooltip = getSiteTooltipInfo({ siteType: SITE_GRAVEYARD, isConquered: false });
     expect(graveyardTooltip?.interaction).toBe("Day: Night rules apply here");
     expect(graveyardTooltip?.special).toEqual([
-      "Night start: +1 Black mana",
+      "Night turn start: +1 Black mana token",
       "Move cost: Underlying terrain",
     ]);
 

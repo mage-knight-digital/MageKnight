@@ -121,7 +121,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     name: "Graveyard",
     tooltip: () => ({
       interaction: "Day: Night rules apply here",
-      special: ["Night start: +1 Black mana", "Move cost: Underlying terrain"],
+      special: ["Night turn start: +1 Black mana token", "Move cost: Underlying terrain"],
     }),
     panel: () => ({
       isFortified: false,
