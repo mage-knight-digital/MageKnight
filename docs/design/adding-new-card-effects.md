@@ -26,12 +26,15 @@ External / UI action (mk-server, CLI, RL)
           • NeedsChoice / NeedsChoiceWith            → save continuation in ActivePending::Choice
           • NeedsSelectCombatEnemy                   → save continuation in ActivePending::SelectCombatEnemy
           • PendingSet                               → park continuation in PendingQueue::continuation
-  → resolve_pending_choice_with_undo()              [mk-engine/src/effect_queue/choice_resolution.rs]
-      (pushes chosen option + saved continuation into a fresh EffectQueue and drains)
   → enumerate_legal_actions_with_undo()             [mk-engine/src/legal_actions/mod.rs]
       → enumerate_normal_cards() / enumerate_combat_cards()  [mk-engine/src/legal_actions/cards.rs]
           • Gate 1: classify_effect() (EffectLeafClass)
           • Gate 2: is_resolvable_excluding_hand_index()     [mk-engine/src/effect_queue/conditions.rs]
+      → (when paused) pending legal-action enumeration       [mk-engine/src/legal_actions/pending.rs]
+  → (second external action: ResolveChoice or custom pending LegalAction)
+      → resolve_pending_choice_with_undo()          [mk-engine/src/effect_queue/choice_resolution.rs]
+      → or custom handler + resume_custom_pending() [mk-engine/src/action_pipeline/mod.rs, effect_queue/continuation.rs]
+      (pushes chosen option + saved continuation into a fresh EffectQueue and drains)
   → Choice labels & public event narration
       • describe_choice_option() / describe_choice_resolution_semantics()  [mk-engine/src/choice_description.rs]
       • public_effect_description()                                        [mk-engine/src/public_choice_event.rs]
@@ -133,9 +136,16 @@ If your handler touches shared card/hand/choice logic, reuse helpers in `effect_
 
 **Files:**
 - `packages/engine-rs/crates/mk-engine/src/effect_queue/choice_resolution.rs` (`resolve_pending_choice_with_undo()`)
-- `packages/engine-rs/crates/mk-engine/src/effect_queue/continuation.rs` (`park_continuation()`, `PendingChoiceAttribution`, `ContinuationOutcome`)
+- `packages/engine-rs/crates/mk-engine/src/effect_queue/continuation.rs` (`park_continuation()`, `resume_custom_pending()`, `PendingChoiceAttribution`, `ContinuationOutcome`)
+- `packages/engine-rs/crates/mk-engine/src/action_pipeline/mod.rs` (`is_custom_pending_action()`)
 
-If you added a `ChoiceResolution` variant in Step 2, handle it in `resolve_pending_choice_with_undo()`. Note that `ActivePending::Choice` and `ActivePending::SelectCombatEnemy` own their continuations directly; custom `ActivePending` variants rely on `PendingQueue::continuation` (parked by `continuation::park_continuation()`) until they finish.
+If you added a `ChoiceResolution` variant in Step 2, handle it in `resolve_pending_choice_with_undo()`.
+
+For custom `ActivePending` variants, `PendingQueue::continuation` is **not** resumed automatically unless wired into the pipeline:
+- `apply_legal_action()` in `mk-engine/src/action_pipeline/mod.rs` calls `continuation::resume_custom_pending(state, player_idx, Some(undo_stack))` only when `is_custom_pending_action(action)` matches (or when a handler calls it directly, as in `mk-engine/src/action_pipeline/units.rs` for Call to Arms unit abilities).
+- Add any new custom pending `LegalAction` variant to `is_custom_pending_action()` (or call `resume_custom_pending()` at the end of its completion handler). If `pending.has_active()` is still true (multi-phase or nested pending), `resume_custom_pending()` re-parks the continuation via `park_continuation()`; otherwise it runs the remaining queue via `run_continuation()`.
+
+Note that `ActivePending::Choice` and `ActivePending::SelectCombatEnemy` own their continuations directly instead of using `PendingQueue::continuation`.
 
 ### Step 7: Handle Snapshot Undo and Dynamic Checkpoints
 
@@ -152,6 +162,7 @@ Update the presentation/projection layers as needed:
 - **Public broadcast events:** `packages/engine-rs/crates/mk-engine/src/public_choice_event.rs` (`public_effect_description()`, `public_card_source()`, `public_skill_source()`). Do not fall back to owner-facing labels or debug formatting — new choice resolutions must be explicitly classified so hidden hand/deck info is never leaked.
 - **Client state projection:** `packages/engine-rs/crates/mk-engine/src/client_state.rs` (if new `ChoiceResolution` or `ActivePending` fields must be serialized to clients)
 - **Pending legal actions:** `packages/engine-rs/crates/mk-engine/src/legal_actions/pending.rs` (if a new `ChoiceResolution` or `ActivePending` changes legal-action enumeration)
+- **Client overlays (custom `ActivePending` only):** `packages/client/` matches custom pending states by `player.pending.kind` rather than using a single generic renderer (see overlays under `packages/client/src/components/Overlays/` such as `MeditationDecision.tsx`, `TerrainCostReductionOverlay.tsx`, and `IndexedCardChoiceOverlay.tsx`, mounted in `packages/client/src/components/GameView.tsx`). Add or update an overlay if you introduce a new `ActivePending` kind.
 
 ### Step 9: Check RL Feature Encoding (`mk-features`)
 
@@ -193,11 +204,11 @@ Run `cargo test` across the full workspace if you modified `mk-types`, `mk-data`
 [ ] 3. mk-engine/src/legal_actions/cards.rs       - Classify in classify_effect() (Gate 1)
 [ ] 4. mk-engine/src/effect_queue/conditions.rs   - Handle in is_resolvable_excluding_hand_index() (Gate 2)
 [ ] 5. mk-engine/src/effect_queue/resolve.rs      - Dispatch in resolve_one() (+ handler submodule)
-[ ] 6. mk-engine/src/effect_queue/choice_resolution.rs - Handle new ChoiceResolution (if any)
+[ ] 6. mk-engine/src/effect_queue/choice_resolution.rs - Handle new ChoiceResolution (or add custom pending action to is_custom_pending_action() / call resume_custom_pending())
 [ ] 7. mk-engine/src/undo.rs / dynamic checkpoint - Call stack.set_checkpoint() if hidden info / RNG
 [ ] 8. mk-engine/src/choice_description.rs        - Add owner-facing descriptions (if new choice)
 [ ] 9. mk-engine/src/public_choice_event.rs       - Classify public broadcast narration (no leaks)
-[ ] 10. mk-engine/src/client_state.rs & legal_actions/pending.rs - If new pending/choice shape
+[ ] 10. mk-engine/src/client_state.rs, legal_actions/pending.rs, packages/client/src/components/Overlays/ - If new pending/choice shape
 [ ] 11. mk-features/src/{action_encoder,mode_derivation,source_derivation}.rs - If RL-relevant
 [ ] 12. mk-data/src/cards.rs                      - Wire into card definition using CARD_* constant
 [ ] 13. Tests                                     - Effect queue, legal actions, undo, choice/privacy
@@ -227,7 +238,7 @@ Instead of chaining internal TS effect types and tracking `resolvedEffect` for `
 |------|---------|
 | `packages/engine-rs/crates/mk-types/src/effect.rs` | `EffectType`, `CardEffect`, `EffectCondition`, `ScalingFactor` |
 | `packages/engine-rs/crates/mk-types/src/pending.rs` | `ChoiceResolution`, `ActivePending`, `PendingQueue`, `DeferredPending` |
-| `packages/engine-rs/crates/mk-engine/src/action_pipeline/mod.rs` | `apply_checked_action()`, `apply_legal_action()` |
+| `packages/engine-rs/crates/mk-engine/src/action_pipeline/mod.rs` | `apply_checked_action()`, `apply_legal_action()`, `is_custom_pending_action()` |
 | `packages/engine-rs/crates/mk-engine/src/action_pipeline/undo_policy.rs` | Exhaustive `UndoPolicy::classify()` (`Save`, `Checkpoint`, `NoOp`, `Restore`) |
 | `packages/engine-rs/crates/mk-engine/src/undo.rs` | Snapshot-based `UndoStack` (`save`, `set_checkpoint`, `restore_preserving_epoch`) |
 | `packages/engine-rs/crates/mk-engine/src/card_play.rs` | `play_card_with_undo()`, `play_card_sideways_with_value()` |
@@ -239,7 +250,7 @@ Instead of chaining internal TS effect types and tracking `resolvedEffect` for `
 | `packages/engine-rs/crates/mk-engine/src/effect_queue/resolve.rs` | `resolve_one()`, `resolve_choice()`, combat usefulness filtering |
 | `packages/engine-rs/crates/mk-engine/src/effect_queue/conditions.rs` | Gate 2: `is_resolvable()`, `is_resolvable_excluding_hand_index()` |
 | `packages/engine-rs/crates/mk-engine/src/effect_queue/choice_resolution.rs` | `resolve_pending_choice()`, `resolve_pending_choice_with_undo()` |
-| `packages/engine-rs/crates/mk-engine/src/effect_queue/continuation.rs` | `park_continuation()`, `PendingChoiceAttribution`, `ContinuationOutcome` |
+| `packages/engine-rs/crates/mk-engine/src/effect_queue/continuation.rs` | `park_continuation()`, `resume_custom_pending()`, `PendingChoiceAttribution`, `ContinuationOutcome` |
 | `packages/engine-rs/crates/mk-engine/src/effect_queue/atomic.rs` | Atomic effect handlers (including `apply_draw_cards()` checkpoint example) |
 | `packages/engine-rs/crates/mk-engine/src/effect_queue/multi_step.rs` | Multi-step handlers (`apply_convert_mana_to_crystal()`, `apply_mana_draw_powered()`) |
 | `packages/engine-rs/crates/mk-engine/src/effect_queue/utils.rs` | `resolve_choice_options()`, `resolve_eligible_noop_choice()`, crystal/offer helpers |
@@ -247,6 +258,8 @@ Instead of chaining internal TS effect types and tracking `resolvedEffect` for `
 | `packages/engine-rs/crates/mk-engine/src/choice_description.rs` | `describe_choice_option()`, `describe_choice_resolution_semantics()` |
 | `packages/engine-rs/crates/mk-engine/src/public_choice_event.rs` | Public-only narration (`public_effect_description()`, source visibility checks) |
 | `packages/engine-rs/crates/mk-engine/src/client_state.rs` | Client state projection |
+| `packages/client/src/components/GameView.tsx` | Mounts custom pending overlays |
+| `packages/client/src/components/Overlays/` | Per-`pending.kind` UI overlays (e.g., `MeditationDecision.tsx`, `TerrainCostReductionOverlay.tsx`, `IndexedCardChoiceOverlay.tsx`) |
 | `packages/engine-rs/crates/mk-data/src/cards.rs` | Card definitions and `CARD_*` constants (`define_card_group!`) |
 | `packages/engine-rs/crates/mk-features/src/action_encoder.rs` | RL action encoding and effect heuristics |
 | `packages/engine-rs/crates/mk-features/src/mode_derivation.rs` | RL choice/mode derivation |
