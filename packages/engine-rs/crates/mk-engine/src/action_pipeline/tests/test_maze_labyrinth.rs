@@ -300,7 +300,11 @@ fn labyrinth_partial_conquest_crystal_choice_overflow_aa_reward_and_failure_disc
     let client_view = crate::client_state::to_client_state(&state, &state.players[0].id);
     assert_eq!(
         client_view.players[0].pending.as_ref().map(|p| p.kind.as_str()),
-        Some("crystal_roll_color")
+        Some("crystal_choice")
+    );
+    assert_eq!(
+        client_view.players[0].pending.as_ref().map(|p| p.label.as_str()),
+        Some("Choose crystal color (2 remaining)")
     );
     let hex_view = &client_view.map.hexes[&coord.key()];
     assert_eq!(
@@ -316,6 +320,15 @@ fn labyrinth_partial_conquest_crystal_choice_overflow_aa_reward_and_failure_disc
         .pure_mana
         .iter()
         .any(|t| t.color == ManaColor::Red));
+    let client_view_after_first = crate::client_state::to_client_state(&state, &state.players[0].id);
+    assert_eq!(
+        client_view_after_first.players[0].pending.as_ref().map(|p| p.kind.as_str()),
+        Some("crystal_choice")
+    );
+    assert_eq!(
+        client_view_after_first.players[0].pending.as_ref().map(|p| p.label.as_str()),
+        Some("Choose crystal color (1 remaining)")
+    );
     apply_enumerated(&mut state, &mut undo, |a| {
         matches!(a, LegalAction::ResolveCrystalRollColor { color: BasicManaColor::Blue })
     });
@@ -479,4 +492,122 @@ fn empty_enemy_pile_blocks_entering_maze_and_labyrinth() {
     state.enemy_tokens.brown_discard.clear();
     let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
     assert!(!legal.actions.contains(&LegalAction::EnterSite));
+}
+
+#[test]
+fn maze_entry_restricts_ready_all_heal_all_herbalist_ready_unit_and_healing() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = HexCoord::new(0, 0);
+    place_player_on_site_for(&mut state, 0, coord, SiteType::Maze);
+
+    // Chosen unit: ready, unwounded Herbalist (has ReadyUnit(2) + Heal(2)).
+    let herbalist = make_unit("herb", UNIT_HERBALIST, 1, false);
+    // Non-chosen unit: spent AND wounded Peasants.
+    let mut blocked_unit = make_unit("blocked", UNIT_PEASANTS, 1, true);
+    blocked_unit.state = UnitState::Spent;
+    state.players[0].units.push(herbalist);
+    state.players[0].units.push(blocked_unit);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Die,
+        cannot_power_spells: false,
+    });
+    state.players[0].maze_entry = Some(MazeEntryState {
+        hex_coord: coord,
+        site_type: SiteType::Maze,
+        chosen_unit_instance_id: Some(UnitInstanceId::from("herb")),
+        baseline_move_points: 0,
+    });
+
+    // F1: ReadyAllUnits / HealAllUnits are unresolvable when only the blocked unit is spent/wounded.
+    assert!(!crate::effect_queue::is_resolvable(
+        &state,
+        0,
+        &CardEffect::ReadyAllUnits
+    ));
+    assert!(!crate::effect_queue::is_resolvable(
+        &state,
+        0,
+        &CardEffect::HealAllUnits
+    ));
+    // And direct resolution must leave the blocked unit spent and wounded.
+    let mut q_ready = crate::effect_queue::EffectQueue::new();
+    q_ready.push(CardEffect::ReadyAllUnits, None);
+    let _ = q_ready.drain(&mut state, 0);
+    assert_eq!(state.players[0].units[1].state, UnitState::Spent);
+    let mut q_heal = crate::effect_queue::EffectQueue::new();
+    q_heal.push(CardEffect::HealAllUnits, None);
+    let _ = q_heal.drain(&mut state, 0);
+    assert!(state.players[0].units[1].wounded);
+
+    // F3: GainHealing, ReadyUnit, HealUnit are unresolvable when only blocked_unit qualifies.
+    assert!(!crate::effect_queue::is_resolvable(
+        &state,
+        0,
+        &CardEffect::GainHealing { amount: 1 }
+    ));
+    assert!(!crate::effect_queue::is_resolvable(
+        &state,
+        0,
+        &CardEffect::ReadyUnit { max_level: 2 }
+    ));
+    assert!(!crate::effect_queue::is_resolvable(
+        &state,
+        0,
+        &CardEffect::HealUnit { max_level: 2 }
+    ));
+
+    // F2 + F3: Herbalist ReadyUnit and Heal abilities must not be offered when only blocked_unit qualifies.
+    let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    let herbalist_def = mk_data::units::get_unit(UNIT_HERBALIST).unwrap();
+    for (idx, slot) in herbalist_def.abilities.iter().enumerate() {
+        if matches!(
+            slot.ability,
+            mk_data::units::UnitAbility::ReadyUnit { .. }
+                | mk_data::units::UnitAbility::Heal { .. }
+        ) {
+            assert!(
+                !legal.actions.contains(&LegalAction::ActivateUnit {
+                    unit_instance_id: UnitInstanceId::from("herb"),
+                    ability_index: idx,
+                }),
+                "Herbalist ability {idx} must not be usable targeting blocked unit"
+            );
+        }
+    }
+
+    // With a wound in hand, GainHealing and Herbalist Heal become usable again.
+    state
+        .players[0]
+        .hand
+        .push(CardId::from(mk_data::cards::CARD_WOUND));
+    assert!(crate::effect_queue::is_resolvable(
+        &state,
+        0,
+        &CardEffect::GainHealing { amount: 1 }
+    ));
+    let legal_with_wound = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    let heal_idx = herbalist_def
+        .abilities
+        .iter()
+        .position(|s| matches!(s.ability, mk_data::units::UnitAbility::Heal { .. }))
+        .unwrap();
+    assert!(legal_with_wound.actions.contains(&LegalAction::ActivateUnit {
+        unit_instance_id: UnitInstanceId::from("herb"),
+        ability_index: heal_idx,
+    }));
+
+    // If the chosen unit itself is wounded, HealAllUnits becomes resolvable and heals ONLY the chosen unit.
+    state.players[0].hand.pop();
+    state.players[0].units[0].wounded = true;
+    assert!(crate::effect_queue::is_resolvable(
+        &state,
+        0,
+        &CardEffect::HealAllUnits
+    ));
+    let mut q_heal_chosen = crate::effect_queue::EffectQueue::new();
+    q_heal_chosen.push(CardEffect::HealAllUnits, None);
+    let _ = q_heal_chosen.drain(&mut state, 0);
+    assert!(!state.players[0].units[0].wounded);
+    assert!(state.players[0].units[1].wounded);
 }

@@ -17,6 +17,7 @@ pub const PENDING_PHASE_HEX_COST_REDUCTION: &str = "hex";
 pub const PENDING_PHASE_TERRAIN_COST_REDUCTION: &str = "terrain";
 
 const PENDING_KIND_VOLKARE_ATTACK: &str = "volkare_attack";
+const PENDING_KIND_CRYSTAL_CHOICE: &str = "crystal_choice";
 const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_selection";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
@@ -447,9 +448,8 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::TomeOfAllSpells(_) => "tome_of_all_spells",
         ActivePending::CircletOfProficiency(_) => "circlet_of_proficiency",
         ActivePending::ArtifactSelection(_) => "artifact_selection",
-        ActivePending::CrystalRollColorChoice { .. } | ActivePending::CrystalChoice { .. } => {
-            "crystal_roll_color"
-        }
+        ActivePending::CrystalRollColorChoice { .. } => "crystal_roll_color",
+        ActivePending::CrystalChoice { .. } => PENDING_KIND_CRYSTAL_CHOICE,
         ActivePending::ChallengeRampagingSelection(_) => {
             PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION
         }

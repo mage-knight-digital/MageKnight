@@ -326,19 +326,22 @@ pub const CIRCLET_OF_PROFICIENCY_LABEL: &str = "Circlet of Proficiency";
 
 /// Heading appropriate for a client viewer: owner gets phase/mode detail while
 /// opponents get base titles for Tome and Circlet.
-pub fn pending_label_for_viewer(active: &ActivePending, is_self: bool) -> &'static str {
+pub fn pending_label_for_viewer(active: &ActivePending, is_self: bool) -> std::borrow::Cow<'static, str> {
     if is_self {
         return pending_label(active);
     }
     match active {
-        ActivePending::TomeOfAllSpells(_) => TOME_OF_ALL_SPELLS_LABEL,
-        ActivePending::CircletOfProficiency(_) => CIRCLET_OF_PROFICIENCY_LABEL,
+        ActivePending::TomeOfAllSpells(_) => std::borrow::Cow::Borrowed(TOME_OF_ALL_SPELLS_LABEL),
+        ActivePending::CircletOfProficiency(_) => {
+            std::borrow::Cow::Borrowed(CIRCLET_OF_PROFICIENCY_LABEL)
+        }
         _ => pending_label(active),
     }
 }
 
 /// A short heading that does not require formatting individual options.
-pub fn pending_label(active: &ActivePending) -> &'static str {
+pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
+    use std::borrow::Cow;
     match active {
         ActivePending::Choice(choice) => {
             if matches!(
@@ -346,15 +349,15 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
                 ChoiceResolution::DiscardThenContinue { .. }
                     | ChoiceResolution::MagicTalentDiscardSelect { .. }
             ) {
-                "Choose a card to discard"
+                Cow::Borrowed("Choose a card to discard")
             } else {
-                "Choose an option"
+                Cow::Borrowed("Choose an option")
             }
         }
-        ActivePending::DiscardForBonus(_) => "Discard for bonus",
-        ActivePending::Decompose(_) => "Decompose a card",
-        ActivePending::MaximalEffect(_) => "Maximal effect choice",
-        ActivePending::BookOfWisdom(bow) => match bow.phase {
+        ActivePending::DiscardForBonus(_) => Cow::Borrowed("Discard for bonus"),
+        ActivePending::Decompose(_) => Cow::Borrowed("Decompose a card"),
+        ActivePending::MaximalEffect(_) => Cow::Borrowed("Maximal effect choice"),
+        ActivePending::BookOfWisdom(bow) => Cow::Borrowed(match bow.phase {
             mk_types::pending::BookOfWisdomPhase::SelectCard => {
                 "Book of Wisdom: Choose a card to throw away"
             }
@@ -362,8 +365,8 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
                 mk_types::pending::EffectMode::Basic => "Book of Wisdom: Choose an Advanced Action",
                 mk_types::pending::EffectMode::Powered => "Book of Wisdom: Choose a Spell",
             },
-        },
-        ActivePending::Training(t) => match t.phase {
+        }),
+        ActivePending::Training(t) => Cow::Borrowed(match t.phase {
             mk_types::pending::BookOfWisdomPhase::SelectCard => {
                 "Training: Choose a card to throw away"
             }
@@ -375,28 +378,28 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
                     "Training: Choose an Advanced Action (to hand)"
                 }
             },
-        },
-        ActivePending::TacticDecision(_) => "Tactic decision",
-        ActivePending::LevelUpReward(_) => "Level-up reward",
-        ActivePending::DeepMineChoice { .. } => "Deep mine crystal",
-        ActivePending::GladeWoundChoice => "Glade wound location",
-        ActivePending::BannerProtectionChoice => "Banner of Protection",
-        ActivePending::SourceOpeningReroll { .. } => "Source opening reroll",
-        ActivePending::Meditation(_) => "Meditation",
-        ActivePending::PlunderDecision => "Plunder decision",
-        ActivePending::VolkareAttack(_) => "Volkare attacks",
-        ActivePending::UnitMaintenance(_) => "Unit maintenance",
-        ActivePending::TerrainCostReduction(_) => "Terrain cost reduction",
-        ActivePending::CardEndTurnEffect(pending) => match pending.effect {
+        }),
+        ActivePending::TacticDecision(_) => Cow::Borrowed("Tactic decision"),
+        ActivePending::LevelUpReward(_) => Cow::Borrowed("Level-up reward"),
+        ActivePending::DeepMineChoice { .. } => Cow::Borrowed("Deep mine crystal"),
+        ActivePending::GladeWoundChoice => Cow::Borrowed("Glade wound location"),
+        ActivePending::BannerProtectionChoice => Cow::Borrowed("Banner of Protection"),
+        ActivePending::SourceOpeningReroll { .. } => Cow::Borrowed("Source opening reroll"),
+        ActivePending::Meditation(_) => Cow::Borrowed("Meditation"),
+        ActivePending::PlunderDecision => Cow::Borrowed("Plunder decision"),
+        ActivePending::VolkareAttack(_) => Cow::Borrowed("Volkare attacks"),
+        ActivePending::UnitMaintenance(_) => Cow::Borrowed("Unit maintenance"),
+        ActivePending::TerrainCostReduction(_) => Cow::Borrowed("Terrain cost reduction"),
+        ActivePending::CardEndTurnEffect(pending) => Cow::Borrowed(match pending.effect {
             mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. } => {
                 "Crystal joy reclaim"
             }
             mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. } => {
                 "Card end-turn effect"
             }
-        },
-        ActivePending::UnitAbilityChoice { .. } => "Unit ability choice",
-        ActivePending::SubsetSelection(ss) => match &ss.kind {
+        }),
+        ActivePending::UnitAbilityChoice { .. } => Cow::Borrowed("Unit ability choice"),
+        ActivePending::SubsetSelection(ss) => Cow::Borrowed(match &ss.kind {
             mk_types::pending::SubsetSelectionKind::ManaSearch { .. } => "Select dice to reroll",
             mk_types::pending::SubsetSelectionKind::AttackTargets { .. } => "Select attack targets",
             mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => {
@@ -404,9 +407,9 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
             }
             mk_types::pending::SubsetSelectionKind::Rethink
             | mk_types::pending::SubsetSelectionKind::MidnightMeditation => "Select cards",
-        },
-        ActivePending::SelectCombatEnemy { .. } => "Select combat enemy",
-        ActivePending::SiteRewardChoice { reward, .. } => match reward {
+        }),
+        ActivePending::SelectCombatEnemy { .. } => Cow::Borrowed("Select combat enemy"),
+        ActivePending::SiteRewardChoice { reward, .. } => Cow::Borrowed(match reward {
             mk_types::pending::SiteReward::Spell { .. } => "Select a spell from the offer",
             mk_types::pending::SiteReward::AdvancedAction { .. } => {
                 "Select an advanced action from the offer"
@@ -418,8 +421,8 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
             | mk_types::pending::SiteReward::Fame { .. }
             | mk_types::pending::SiteReward::Compound { .. }
             | mk_types::pending::SiteReward::DungeonRoll => "Select reward",
-        },
-        ActivePending::TomeOfAllSpells(tome) => match tome.phase {
+        }),
+        ActivePending::TomeOfAllSpells(tome) => Cow::Borrowed(match tome.phase {
             mk_types::pending::TomeOfAllSpellsPhase::SelectCard => {
                 "Tome of All Spells: Choose a card to discard"
             }
@@ -427,15 +430,17 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
                 EffectMode::Basic => "Tome of All Spells: Choose a Spell (basic)",
                 EffectMode::Powered => "Tome of All Spells: Choose a Spell (powered)",
             },
-        },
-        ActivePending::CircletOfProficiency(circlet) => match circlet.mode {
+        }),
+        ActivePending::CircletOfProficiency(circlet) => Cow::Borrowed(match circlet.mode {
             EffectMode::Basic => "Circlet of Proficiency: Choose a skill to use",
             EffectMode::Powered => "Circlet of Proficiency: Choose a skill to gain",
-        },
-        ActivePending::ArtifactSelection(_) => "Select artifact to keep",
-        ActivePending::CrystalRollColorChoice { .. } => "Choose crystal color",
-        ActivePending::CrystalChoice { .. } => "Choose crystal color",
-        ActivePending::ChallengeRampagingSelection(pending) => match pending.origin {
+        }),
+        ActivePending::ArtifactSelection(_) => Cow::Borrowed("Select artifact to keep"),
+        ActivePending::CrystalRollColorChoice { .. } => Cow::Borrowed("Choose crystal color"),
+        ActivePending::CrystalChoice { remaining } => {
+            Cow::Owned(format!("Choose crystal color ({remaining} remaining)"))
+        }
+        ActivePending::ChallengeRampagingSelection(pending) => Cow::Borrowed(match pending.origin {
             mk_types::pending::RampagingChallengeOrigin::Assault { .. } => {
                 "Challenge rampaging enemies adjacent to assault"
             }
@@ -443,7 +448,7 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
             | mk_types::pending::RampagingChallengeOrigin::Provocation => {
                 "Select additional rampaging enemies"
             }
-        },
+        }),
     }
 }
 

@@ -17,7 +17,11 @@ import {
   extractCrystalRollColorOptions,
   extractRewardSelectionActions,
 } from "../../rust/legalActionUtils";
-import { PENDING_KIND_SITE_REWARD_CHOICE, type LegalAction } from "../../rust/types";
+import {
+  PENDING_KIND_CRYSTAL_CHOICE,
+  PENDING_KIND_SITE_REWARD_CHOICE,
+  type LegalAction,
+} from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 import { TableQuestion } from "../TableQuestion";
@@ -25,6 +29,9 @@ import { TableQuestion } from "../TableQuestion";
 const PENDING_KIND_ARTIFACT_SELECTION = "artifact_selection";
 const PENDING_KIND_CRYSTAL_ROLL_COLOR = "crystal_roll_color";
 const DEFAULT_QUESTION = "Choose your reward";
+const CRYSTAL_ROLL_NOTE = "You rolled gold, so the color is yours to name.";
+const CRYSTAL_CHOICE_NOTE =
+  "Choose a crystal color. If you already have 3 of that color, you gain a mana token instead.";
 
 interface CardReward {
   readonly cardId: string;
@@ -68,14 +75,19 @@ export function RewardSelection() {
     return <CardRewardPicker question={question} rewards={artifacts} onTake={sendAction} />;
   }
 
-  if (pending.kind === PENDING_KIND_CRYSTAL_ROLL_COLOR) {
+  if (
+    pending.kind === PENDING_KIND_CRYSTAL_ROLL_COLOR ||
+    pending.kind === PENDING_KIND_CRYSTAL_CHOICE
+  ) {
     const colors = extractCrystalRollColorOptions(legalActions);
     if (colors.length === 0) return null;
+    const note =
+      pending.kind === PENDING_KIND_CRYSTAL_CHOICE ? CRYSTAL_CHOICE_NOTE : CRYSTAL_ROLL_NOTE;
     return (
       <TableQuestion>
         <ChoicePlates
           question={question}
-          note="You rolled gold, so the color is yours to name."
+          note={note}
           plates={colors.map(({ color }) => ({ id: color, text: `${formatEntityName(color)} crystal` }))}
           onSelect={(id) => {
             const option = colors.find(({ color }) => color === id);
