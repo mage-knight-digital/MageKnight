@@ -1163,9 +1163,12 @@ fn broadcast_state_updates(entry: &mut RoomEntry, events: &[GameEvent], clock: &
 mod tests {
     use super::*;
     use mk_data::scenarios::{
-        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P,
-        SCENARIO_FULL_CONQUEST_4P, SCENARIO_MINE_LIBERATION_2P, SCENARIO_MINE_LIBERATION_3P,
-        SCENARIO_MINE_LIBERATION_4P,
+        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_CONQUER_AND_HOLD_2P,
+        SCENARIO_CONQUER_AND_HOLD_2P_REVEALED, SCENARIO_CONQUER_AND_HOLD_3P,
+        SCENARIO_CONQUER_AND_HOLD_3P_REVEALED, SCENARIO_CONQUER_AND_HOLD_4P,
+        SCENARIO_CONQUER_AND_HOLD_4P_REVEALED, SCENARIO_FULL_CONQUEST_2P,
+        SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P, SCENARIO_MINE_LIBERATION_2P,
+        SCENARIO_MINE_LIBERATION_3P, SCENARIO_MINE_LIBERATION_4P,
     };
     use mk_types::ids::TacticId;
 
@@ -1297,6 +1300,21 @@ mod tests {
                 false,
             );
         assert!(matches!(mine_mismatch, Err(LobbyError::InvalidScenario(_))));
+
+        for (count, scenario_id) in [
+            (2, SCENARIO_CONQUER_AND_HOLD_2P),
+            (3, SCENARIO_CONQUER_AND_HOLD_3P),
+            (4, SCENARIO_CONQUER_AND_HOLD_4P),
+            (2, SCENARIO_CONQUER_AND_HOLD_2P_REVEALED),
+            (3, SCENARIO_CONQUER_AND_HOLD_3P_REVEALED),
+            (4, SCENARIO_CONQUER_AND_HOLD_4P_REVEALED),
+        ] {
+            let room = reg
+                .create_room_with_balanced(count, Some(scenario_id.to_string()), Some(42), None, None, false)
+                .unwrap();
+            assert_eq!(room.lobby.scenario_id, scenario_id);
+            assert_eq!(room.lobby.slots.len(), count);
+        }
 
         let mismatch = reg.create_room_with_balanced(
             2,

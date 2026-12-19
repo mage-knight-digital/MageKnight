@@ -14,6 +14,15 @@ fn is_village_recruitable(id: &str) -> bool {
     get_unit(id).is_some_and(|u| u.recruit_sites.contains(&RecruitSite::Village))
 }
 
+/// Options controlling unit deck construction during game setup.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnitDeckOptions {
+    pub elite_units_enabled: bool,
+    pub guarantee_village_unit: bool,
+    /// Exclude level 4 (city-only) units from the Elite deck (e.g. Conquer and Hold).
+    pub remove_level_4_units: bool,
+}
+
 /// Create the unit decks (regular + elite) and initial offer.
 ///
 /// Pool: `copies` instances of each unit type, shuffled.
@@ -27,6 +36,23 @@ pub fn create_unit_deck_and_offer(
     elite_units_enabled: bool,
     guarantee_village_unit: bool,
 ) -> (Vec<UnitId>, Vec<UnitId>, Vec<UnitId>) {
+    create_unit_deck_and_offer_with_options(
+        rng,
+        player_count,
+        UnitDeckOptions {
+            elite_units_enabled,
+            guarantee_village_unit,
+            remove_level_4_units: false,
+        },
+    )
+}
+
+/// Create the unit decks (regular + elite) and initial offer using explicit `UnitDeckOptions`.
+pub fn create_unit_deck_and_offer_with_options(
+    rng: &mut RngState,
+    player_count: usize,
+    options: UnitDeckOptions,
+) -> (Vec<UnitId>, Vec<UnitId>, Vec<UnitId>) {
     // Build regular pool
     let mut regular_pool: Vec<UnitId> = Vec::new();
     for &id in all_regular_unit_ids() {
@@ -39,9 +65,13 @@ pub fn create_unit_deck_and_offer(
 
     // Build elite pool (only if enabled)
     let mut elite_pool: Vec<UnitId> = Vec::new();
-    if elite_units_enabled {
+    if options.elite_units_enabled {
         for &id in all_elite_unit_ids() {
-            let copies = get_unit(id).map(|u| u.copies).unwrap_or(1);
+            let def = get_unit(id);
+            if options.remove_level_4_units && def.is_some_and(|u| u.level >= 4) {
+                continue;
+            }
+            let copies = def.map(|u| u.copies).unwrap_or(1);
             for _ in 0..copies {
                 elite_pool.push(UnitId::from(id));
             }
@@ -54,7 +84,7 @@ pub fn create_unit_deck_and_offer(
     let mut offer: Vec<UnitId> = regular_pool.drain(..offer_size).collect();
 
     // Guarantee at least one village-recruitable unit in the offer
-    if guarantee_village_unit && !offer.iter().any(|u| is_village_recruitable(u.as_str())) {
+    if options.guarantee_village_unit && !offer.iter().any(|u| is_village_recruitable(u.as_str())) {
         if let Some(pos) = regular_pool.iter().position(|u| is_village_recruitable(u.as_str())) {
             let village_unit = regular_pool.remove(pos);
             let displaced = std::mem::replace(&mut offer[0], village_unit);

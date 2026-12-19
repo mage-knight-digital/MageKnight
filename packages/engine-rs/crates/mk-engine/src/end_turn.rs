@@ -1494,6 +1494,17 @@ fn has_core_tile_revealed(state: &GameState) -> bool {
         .any(|tp| tp.revealed && mk_data::tiles::is_core_tile(tp.tile_id))
 }
 
+/// Whether the upcoming round (`state.round + 1`) should alternate Elite and Regular units.
+fn should_deal_elite_units(state: &GameState) -> bool {
+    if !state.scenario_config.elite_units_enabled {
+        return false;
+    }
+    match state.scenario_config.elite_unlock_round {
+        Some(unlock_round) => state.round + 1 >= unlock_round,
+        None => has_core_tile_revealed(state),
+    }
+}
+
 /// Count unburned monasteries on the map.
 fn count_unburned_monasteries(
     hexes: &std::collections::BTreeMap<String, HexState>,
@@ -1657,15 +1668,14 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
     );
     // Unit offer: clear and redraw (player_count + 2)
     let unit_offer_size = state.players.len() + 2;
-    let core_revealed = has_core_tile_revealed(state);
-    let elite_enabled = state.scenario_config.elite_units_enabled;
+    let deal_elites = should_deal_elite_units(state);
     mk_data::unit_offers::refresh_unit_offer(
         &mut state.offers.units,
         &mut state.decks.unit_deck,
         &mut state.decks.elite_unit_deck,
         unit_offer_size,
-        core_revealed,
-        elite_enabled,
+        deal_elites,
+        deal_elites,
     );
 
     // Monastery AA offer refresh: return old → draw new per unburned monastery
@@ -2013,33 +2023,69 @@ fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
 /// Grant turn-start mana tokens for the site currently occupied by `player_idx`:
 /// - `SiteType::MagicalGlade` / `SiteType::HiddenValley`: Gold (Day) or Black (Night)
 /// - `SiteType::Necropolis` / `SiteType::Graveyard`: Black (Night only)
+/// - Conquer and Hold (`mage_tower_turn_start_mana`): standing on or adjacent to a
+///   self-owned conquered Mage Tower grants 1 Gold (Day) / Black (Night) token per
+///   conquered Mage Tower owned by `player_idx` anywhere on the map (stacks with above).
 pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usize) {
-    let Some(site_type) = player_site_type(state, player_idx) else {
-        return;
-    };
-    if player_hex(state, player_idx)
-        .and_then(|h| h.site.as_ref())
-        .is_some_and(|s| s.is_burned)
-    {
-        return;
+    if let Some(site_type) = player_site_type(state, player_idx) {
+        let is_burned = player_hex(state, player_idx)
+            .and_then(|h| h.site.as_ref())
+            .is_some_and(|s| s.is_burned);
+        if !is_burned {
+            let mana_color = match state.time_of_day {
+                TimeOfDay::Day if acts_as_magical_glade(site_type) => Some(ManaColor::Gold),
+                TimeOfDay::Night
+                    if acts_as_magical_glade(site_type)
+                        || matches!(site_type, SiteType::Necropolis | SiteType::Graveyard) =>
+                {
+                    Some(ManaColor::Black)
+                }
+                _ => None,
+            };
+            if let Some(color) = mana_color {
+                state.players[player_idx].pure_mana.push(ManaToken {
+                    color,
+                    source: ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                });
+            }
+        }
     }
 
-    let mana_color = match state.time_of_day {
-        TimeOfDay::Day if acts_as_magical_glade(site_type) => ManaColor::Gold,
-        TimeOfDay::Night
-            if acts_as_magical_glade(site_type)
-                || matches!(site_type, SiteType::Necropolis | SiteType::Graveyard) =>
-        {
-            ManaColor::Black
+    if state.scenario_config.mage_tower_turn_start_mana {
+        let Some(pos) = state.players[player_idx].position else {
+            return;
+        };
+        let player_id = &state.players[player_idx].id;
+        let mut near_own_tower = false;
+        let mut owned_tower_count = 0usize;
+        for hex in state.map.hexes.values() {
+            let is_own_tower = hex.site.as_ref().is_some_and(|s| {
+                s.site_type == SiteType::MageTower
+                    && s.is_conquered
+                    && s.owner.as_ref() == Some(player_id)
+            });
+            if is_own_tower {
+                owned_tower_count += 1;
+                if pos.distance(hex.coord) <= 1 {
+                    near_own_tower = true;
+                }
+            }
         }
-        _ => return,
-    };
-
-    state.players[player_idx].pure_mana.push(ManaToken {
-        color: mana_color,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
+        if near_own_tower && owned_tower_count > 0 {
+            let color = match state.time_of_day {
+                TimeOfDay::Day => ManaColor::Gold,
+                TimeOfDay::Night => ManaColor::Black,
+            };
+            for _ in 0..owned_tower_count {
+                state.players[player_idx].pure_mana.push(ManaToken {
+                    color,
+                    source: ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                });
+            }
+        }
+    }
 }
 
 /// Plunder decision: if player starts turn at an unconquered, unburned Village.

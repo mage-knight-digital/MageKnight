@@ -8,6 +8,7 @@ import {
   ACHIEVEMENT_GREATEST_LOOT,
   ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   ALL_ACHIEVEMENT_CATEGORIES,
+  BASE_SCORE_VICTORY_POINTS,
   HERO_NAMES,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
@@ -15,6 +16,7 @@ import {
   SCORING_MODULE_OBJECTIVE_COMPLETION,
   SCORING_MODULE_RELIC,
   SCORING_MODULE_TIME_EFFICIENCY,
+  SCORING_MODULE_VICTORY_POINTS,
   SCORING_MODULE_VOLKARE,
 } from "@mage-knight/shared";
 import type {
@@ -47,6 +49,7 @@ const MODULE_LABELS: Record<ScoringModuleType, string> = {
   [SCORING_MODULE_RELIC]: "Relic Hunting",
   [SCORING_MODULE_FACTION]: "Faction Standing",
   [SCORING_MODULE_VOLKARE]: "Volkare's Defeat",
+  [SCORING_MODULE_VICTORY_POINTS]: "Victory Points",
 };
 
 export interface GameOverOverlayProps {
@@ -226,18 +229,30 @@ function GameOverScoreboard({
 
   const objectiveBanner = finalScore ? formatObjectiveBanner(finalScore) : null;
 
+  const isVictoryPointsMode =
+    finalScore?.config.baseScoreMode === BASE_SCORE_VICTORY_POINTS;
   let headline = "Game Over";
   let subheadline: string | null = null;
   if (isSoloFailure) {
     const soloName = resolvePlayerName(players[0]!.id, players);
     headline = `Defeat — ${soloName}`;
   } else if (finalScore?.isTied) {
-    headline = "Shared Victory (Tie)";
-    const tiedNames = rankedEntries
-      .filter((entry) => entry.isWinner)
-      .map((entry) => entry.playerName);
-    if (tiedNames.length > 0) {
-      subheadline = `${tiedNames.join(" & ")} tied for highest total score`;
+    if (isVictoryPointsMode) {
+      headline = "No Winner (Tie)";
+      const tiedNames = rankedEntries
+        .filter((entry) => entry.isWinner)
+        .map((entry) => entry.playerName);
+      if (tiedNames.length > 0) {
+        subheadline = `${tiedNames.join(" & ")} tied on Victory Points`;
+      }
+    } else {
+      headline = "Shared Victory (Tie)";
+      const tiedNames = rankedEntries
+        .filter((entry) => entry.isWinner)
+        .map((entry) => entry.playerName);
+      if (tiedNames.length > 0) {
+        subheadline = `${tiedNames.join(" & ")} tied for highest total score`;
+      }
     }
   } else if (winningPlayerId) {
     const winnerName = resolvePlayerName(winningPlayerId, players);
@@ -288,6 +303,7 @@ function GameOverScoreboard({
     }
   }
   const hasModules = moduleTypes.length > 0;
+  const hideBaseColumn = isVictoryPointsMode && moduleTypes.includes(SCORING_MODULE_VICTORY_POINTS);
 
   return (
     <div
@@ -333,9 +349,17 @@ function GameOverScoreboard({
                   <tr>
                     <th>Rank</th>
                     <th>Hero</th>
-                    <th className="game-over-table__num">Base Fame</th>
+                    {!hideBaseColumn && (
+                      <th className="game-over-table__num">
+                        {isVictoryPointsMode ? "Victory Points" : "Base Fame"}
+                      </th>
+                    )}
                     {hasAchievements && <th className="game-over-table__num">Achievements</th>}
-                    {hasModules && <th className="game-over-table__num">Scenario Bonus</th>}
+                    {hasModules && (
+                      <th className="game-over-table__num">
+                        {hideBaseColumn ? "Victory Points" : "Scenario Bonus"}
+                      </th>
+                    )}
                     <th className="game-over-table__num">Total</th>
                   </tr>
                 </thead>
@@ -363,7 +387,9 @@ function GameOverScoreboard({
                             </span>
                           )}
                         </td>
-                        <td className="game-over-table__num">{entry.score.baseScore}</td>
+                        {!hideBaseColumn && (
+                          <td className="game-over-table__num">{entry.score.baseScore}</td>
+                        )}
                         {hasAchievements && (
                           <td className="game-over-table__num">
                             {formatSignedPoints(achievementTotal)}

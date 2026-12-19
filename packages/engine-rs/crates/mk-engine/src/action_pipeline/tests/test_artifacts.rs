@@ -986,7 +986,7 @@ fn sword_of_justice_other_player_keep_half_fame_and_undo_parity() {
         epoch,
     )
     .unwrap();
-    assert_eq!(state.combat.as_ref().unwrap().combat_context, CombatContext::OtherPlayerKeep);
+    assert_eq!(state.combat.as_ref().unwrap().combat_context, CombatContext::OtherPlayerFortifiedSite);
     assert!(state.combat.as_ref().unwrap().enemies[0].is_required_for_conquest);
 
     // Defeat Shocktroops in RangedSiege with Siege attack

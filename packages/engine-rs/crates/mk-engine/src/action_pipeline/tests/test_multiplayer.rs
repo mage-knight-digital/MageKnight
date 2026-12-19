@@ -1021,7 +1021,7 @@ fn assault_other_player_keep_draws_grey_enemy() {
     // Combat should be entered
     assert!(state.combat.is_some(), "Moving to other player's Keep should trigger combat");
     let combat = state.combat.as_ref().unwrap();
-    assert_eq!(combat.combat_context, CombatContext::OtherPlayerKeep);
+    assert_eq!(combat.combat_context, CombatContext::OtherPlayerFortifiedSite);
     assert_eq!(combat.enemies.len(), 1, "Should have exactly 1 grey enemy drawn");
     assert!(combat.is_at_fortified_site, "Combat should be fortified");
 }
@@ -1381,6 +1381,7 @@ fn faq_s16_three_player_step8_and_multi_skip_clears_flags_skills_and_modifiers()
         mk_data::scenarios::first_reconnaissance_2p(),
         SCENARIO_FIRST_RECONNAISSANCE_3P,
     );
+    state.scenario_config.cities_can_be_entered = true;
     state.phase = GamePhase::Round;
     state.round_phase = RoundPhase::PlayerTurns;
     let p0_id = state.players[0].id.clone();
@@ -1524,6 +1525,7 @@ fn faq_s17_cooperative_city_conquest_skips_flipped_final_turns() {
     let mut cfg = mk_data::scenarios::first_reconnaissance_2p();
     cfg.end_trigger = ScenarioEndTrigger::CityConquered;
     cfg.city_tile_count = 1;
+    cfg.cities_can_be_entered = true;
     let mut state = crate::setup::create_multiplayer_game(
         42,
         &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],

@@ -6337,7 +6337,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
             2,
             CombatPhase::Attack,
         );
-        state.combat.as_mut().unwrap().combat_context = CombatContext::OtherPlayerKeep;
+        state.combat.as_mut().unwrap().combat_context = CombatContext::OtherPlayerFortifiedSite;
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
         assert!(legal
             .actions
@@ -6361,7 +6361,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
             let combat = ctx_only.combat.as_mut().unwrap();
             combat.is_at_fortified_site = false;
             combat.assault_origin = None;
-            combat.combat_context = CombatContext::OtherPlayerKeep;
+            combat.combat_context = CombatContext::OtherPlayerFortifiedSite;
         }
         let mut ctx_undo = UndoStack::new();
         let legal_ctx = enumerate_legal_actions_with_undo(&ctx_only, 0, &ctx_undo);

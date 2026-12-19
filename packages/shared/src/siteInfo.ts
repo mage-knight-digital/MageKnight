@@ -17,6 +17,8 @@ export interface SiteInfoContext {
   hasEnemies?: boolean;
   /** For mines: the color of crystal this mine produces */
   mineColor?: "white" | "green" | "red" | "blue";
+  /** True in Conquer and Hold scenarios (ownable Mage Towers, cross-recruit, 0 rep loss, VP) */
+  isConquerAndHold?: boolean;
 }
 
 export interface SiteTooltipInfo {
@@ -184,32 +186,57 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     name: "Keep",
     tooltip: (context) => {
       if (context.isConquered) {
-        return {
-          interaction: "Recruit units",
-          special: ["+1 Hand limit (end turn here)"],
-        };
+        return context.isConquerAndHold
+          ? {
+              interaction: "Recruit Keep & Village units",
+              special: ["3 VP", "+1 Hand limit (end turn here)"],
+            }
+          : {
+              interaction: "Recruit units",
+              special: ["+1 Hand limit (end turn here)"],
+            };
       }
       const revealNote = getEnemyRevealNote(context);
-      return {
-        fight: `1 Grey enemy${revealNote}`,
-        special: ["Fortified (Siege required)", "Assault: −1 Reputation"],
-      };
+      return context.isConquerAndHold
+        ? {
+            fight: `1 Grey enemy${revealNote}`,
+            special: ["Fortified (Siege required)", "3 VP · No Reputation loss"],
+          }
+        : {
+            fight: `1 Grey enemy${revealNote}`,
+            special: ["Fortified (Siege required)", "Assault: −1 Reputation"],
+          };
     },
     panel: (context) => {
       if (context.isConquered) {
-        return {
-          services: ["Recruit units"],
-          special: ["+1 Hand limit when ending turn here"],
-          sections: [
-            {
-              title: "Services",
-              body: [
-                "Recruit units with the keep icon.",
-                "End your turn on or adjacent to a keep you own to increase hand limit by 1.",
+        return context.isConquerAndHold
+          ? {
+              services: ["Recruit Keep & Village units"],
+              special: ["3 Victory Points", "+1 Hand limit when ending turn here"],
+              sections: [
+                {
+                  title: "Services",
+                  body: [
+                    "Recruit units with the keep or village icon.",
+                    "End your turn on or adjacent to a keep you own to increase hand limit by 1.",
+                    "Worth 3 Victory Points at the end of the game.",
+                  ],
+                },
               ],
-            },
-          ],
-        };
+            }
+          : {
+              services: ["Recruit units"],
+              special: ["+1 Hand limit when ending turn here"],
+              sections: [
+                {
+                  title: "Services",
+                  body: [
+                    "Recruit units with the keep icon.",
+                    "End your turn on or adjacent to a keep you own to increase hand limit by 1.",
+                  ],
+                },
+              ],
+            };
       }
       const revealNote = getEnemyRevealNote(context);
       return {
@@ -226,10 +253,15 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
               : []),
             {
               title: "Assault",
-              body: [
-                "Assaulting costs −1 Reputation.",
-                "If you defeat the defenders, mark the keep with your Shield.",
-              ],
+              body: context.isConquerAndHold
+                ? [
+                    "No Reputation loss for assaulting keeps in Conquer and Hold.",
+                    "If you defeat the defenders, mark the keep with your Shield (worth 3 VP).",
+                  ]
+                : [
+                    "Assaulting costs −1 Reputation.",
+                    "If you defeat the defenders, mark the keep with your Shield.",
+                  ],
             },
           ];
         })(),
@@ -240,36 +272,68 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     name: "Mage Tower",
     tooltip: (context) => {
       if (context.isConquered) {
-        return {
-          interaction: "Buy Spells: 7 Influence + mana matching spell",
-        };
+        return context.isConquerAndHold
+          ? {
+              interaction: "Buy Spells (7 Inf + mana) · Recruit Tower & Monastery units",
+              special: ["2 VP", "Start turn near: +1 Gold/Black per owned tower"],
+            }
+          : {
+              interaction: "Buy Spells: 7 Influence + mana matching spell",
+            };
       }
       const revealNote = getEnemyRevealNote(context);
-      return {
-        fight: `1 Violet enemy${revealNote}`,
-        reward: "1 Spell",
-        special: ["Fortified (Siege required)", "Assault: −1 Reputation"],
-      };
+      return context.isConquerAndHold
+        ? {
+            fight: `1 Violet enemy${revealNote}`,
+            special: ["Fortified (Siege required)", "2 VP · No Spell reward · No Reputation loss"],
+          }
+        : {
+            fight: `1 Violet enemy${revealNote}`,
+            reward: "1 Spell",
+            special: ["Fortified (Siege required)", "Assault: −1 Reputation"],
+          };
     },
     panel: (context) => {
       if (context.isConquered) {
-        return {
-          services: ["Buy Spells: 7 Influence + mana matching spell color"],
-          sections: [
-            {
-              title: "Services",
-              body: [
-                "Buy spells for 7 Influence + mana matching the spell color.",
-                "Recruit units with the mage tower icon.",
+        return context.isConquerAndHold
+          ? {
+              services: [
+                "Buy Spells: 7 Influence + mana matching spell color",
+                "Recruit Mage Tower & Monastery units",
               ],
-            },
-          ],
-        };
+              special: [
+                "2 Victory Points",
+                "Start turn on/adjacent: +1 Gold (Day) / Black (Night) per owned Mage Tower",
+              ],
+              sections: [
+                {
+                  title: "Services",
+                  body: [
+                    "Buy spells for 7 Influence + mana matching the spell color.",
+                    "Recruit units with the mage tower or monastery icon.",
+                    "Start your turn on or adjacent to your mage tower to gain 1 Gold (Day) or Black (Night) mana per mage tower you own.",
+                    "Worth 2 Victory Points at the end of the game.",
+                  ],
+                },
+              ],
+            }
+          : {
+              services: ["Buy Spells: 7 Influence + mana matching spell color"],
+              sections: [
+                {
+                  title: "Services",
+                  body: [
+                    "Buy spells for 7 Influence + mana matching the spell color.",
+                    "Recruit units with the mage tower icon.",
+                  ],
+                },
+              ],
+            };
       }
       const revealNote = getEnemyRevealNote(context);
       return {
         fight: `1 Violet enemy${revealNote}`,
-        reward: "1 Spell",
+        ...(context.isConquerAndHold ? {} : { reward: "1 Spell" }),
         isFortified: true,
         sections: (() => {
           const revealBody = getFortifiedRevealBody(context);
@@ -282,10 +346,15 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
               : []),
             {
               title: "Assault",
-              body: [
-                "Assaulting costs −1 Reputation.",
-                "If you defeat it, mark the tower with your Shield and claim the reward.",
-              ],
+              body: context.isConquerAndHold
+                ? [
+                    "No Reputation loss and no Spell reward on conquest in Conquer and Hold.",
+                    "If you defeat it, mark the tower with your Shield (worth 2 VP).",
+                  ]
+                : [
+                    "Assaulting costs −1 Reputation.",
+                    "If you defeat it, mark the tower with your Shield and claim the reward.",
+                  ],
             },
           ];
         })(),

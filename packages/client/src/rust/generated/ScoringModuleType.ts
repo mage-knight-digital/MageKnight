@@ -3,4 +3,4 @@
 /**
  * Types of optional scoring modules.
  */
-export type ScoringModuleType = "city_conquest" | "time_efficiency" | "objective_completion" | "mine" | "relic" | "faction" | "volkare";
+export type ScoringModuleType = "city_conquest" | "time_efficiency" | "objective_completion" | "mine" | "relic" | "faction" | "volkare" | "victory_points";

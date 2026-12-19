@@ -14,7 +14,6 @@ use mk_data::enemy_piles::create_enemy_token_piles_with_options;
 use mk_data::faction_tokens::create_faction_token_piles;
 use mk_data::offers::{create_aa_deck_and_offer, create_spell_deck_and_offer_excluding};
 use mk_data::tactics::get_tactics_for_time;
-use mk_data::unit_offers::create_unit_deck_and_offer;
 use mk_data::tiles::{find_portal, get_tile_hexes, starting_tile_hexes};
 use mk_types::enums::*;
 use mk_types::hex::{HexCoord, HexDirection, TILE_PLACEMENT_OFFSETS};
@@ -328,8 +327,8 @@ pub fn create_solo_game_with_scenario(
 ) -> GameState {
     let mut rng = RngState::new(seed);
 
-    // Place starting tile (StartingA for Wedge, StartingB for Open* shapes)
-    let starting_tile_id = starting_tile_for_shape(scenario_config.map_shape);
+    // Place starting tile (explicit override, else StartingA for Wedge, StartingB for Open*/Predefined)
+    let starting_tile_id = starting_tile_for_config(&scenario_config);
     let mut map = place_starting_tile(starting_tile_id);
 
     // Create tile deck from scenario config
@@ -337,7 +336,7 @@ pub fn create_solo_game_with_scenario(
 
     // Generate tile slots for map shape constraints
     let total_tiles = 1 + map.tile_deck.countryside.len() as u32 + map.tile_deck.core.len() as u32;
-    map.tile_slots = generate_tile_slots(scenario_config.map_shape, total_tiles);
+    map.tile_slots = generate_tile_slots_for_config(&scenario_config, total_tiles);
 
     // Find portal hex for player start position
     let hexes_def_for_portal = starting_tile_hexes(starting_tile_id).unwrap();
@@ -380,7 +379,15 @@ pub fn create_solo_game_with_scenario(
     let (spell_deck, spell_offer) =
         create_spell_deck_and_offer_excluding(&mut rng, scenario_excluded_spells(&scenario_config));
     let (unit_deck, elite_unit_deck, unit_offer) =
-        create_unit_deck_and_offer(&mut rng, 1 + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
+        mk_data::unit_offers::create_unit_deck_and_offer_with_options(
+            &mut rng,
+            1 + scenario_config.extra_unit_offer_slots as usize,
+            mk_data::unit_offers::UnitDeckOptions {
+                elite_units_enabled: scenario_config.elite_units_enabled,
+                guarantee_village_unit: scenario_config.guarantee_village_unit_in_offer,
+                remove_level_4_units: scenario_config.remove_level_4_units,
+            },
+        );
 
     // Create dummy player for solo mode
     let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
@@ -526,8 +533,8 @@ pub fn create_multiplayer_game(
 
     let mut rng = RngState::new(seed);
 
-    // Place starting tile (StartingA for Wedge, StartingB for Open* shapes)
-    let starting_tile_id = starting_tile_for_shape(scenario_config.map_shape);
+    // Place starting tile (explicit override, else StartingA for Wedge, StartingB for Open*/Predefined)
+    let starting_tile_id = starting_tile_for_config(&scenario_config);
     let mut map = place_starting_tile(starting_tile_id);
 
     // Create tile deck from scenario config
@@ -535,7 +542,7 @@ pub fn create_multiplayer_game(
 
     // Generate tile slots for map shape constraints
     let total_tiles = 1 + map.tile_deck.countryside.len() as u32 + map.tile_deck.core.len() as u32;
-    map.tile_slots = generate_tile_slots(scenario_config.map_shape, total_tiles);
+    map.tile_slots = generate_tile_slots_for_config(&scenario_config, total_tiles);
 
     // Find portal hex for player start position
     let hexes_def_for_portal = starting_tile_hexes(starting_tile_id).unwrap();
@@ -584,7 +591,15 @@ pub fn create_multiplayer_game(
     let (spell_deck, spell_offer) =
         create_spell_deck_and_offer_excluding(&mut rng, scenario_excluded_spells(&scenario_config));
     let (unit_deck, elite_unit_deck, unit_offer) =
-        create_unit_deck_and_offer(&mut rng, player_count + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
+        mk_data::unit_offers::create_unit_deck_and_offer_with_options(
+            &mut rng,
+            player_count + scenario_config.extra_unit_offer_slots as usize,
+            mk_data::unit_offers::UnitDeckOptions {
+                elite_units_enabled: scenario_config.elite_units_enabled,
+                guarantee_village_unit: scenario_config.guarantee_village_unit_in_offer,
+                remove_level_4_units: scenario_config.remove_level_4_units,
+            },
+        );
 
     // Initial tactics matching Round 1 time of day
     let mut available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
@@ -729,48 +744,80 @@ pub fn create_two_player_game(seed: u32, hero1: Hero, hero2: Hero) -> GameState 
 /// at NE and E from origin. Should be called after `create_solo_game()` for
 /// games that need the full starting map (e.g., the UI server).
 pub fn place_initial_tiles(state: &mut GameState) {
-    let initial_directions = initial_tile_directions(state.scenario_config.map_shape);
-    let starting_center = HexCoord::new(0, 0);
-
     let mut placements: Vec<(TileId, HexCoord)> = Vec::new();
-    for &dir in initial_directions {
-        // Draw from countryside deck
-        let tile_id = if !state.map.tile_deck.countryside.is_empty() {
-            state.map.tile_deck.countryside.remove(0)
-        } else {
-            continue;
-        };
-
-        // Calculate placement position
-        let offset = TILE_PLACEMENT_OFFSETS
-            .iter()
-            .find(|(d, _)| *d == dir)
-            .map(|(_, off)| *off)
-            .expect("Invalid direction");
-        let new_center = HexCoord::new(starting_center.q + offset.q, starting_center.r + offset.r);
-
-        // Place tile hexes on map
-        if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-            crate::movement::place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, 0);
+    if state.scenario_config.map_shape == MapShape::Predefined {
+        let reveal_all = state.scenario_config.reveal_all_tiles_at_setup;
+        let layout = state.scenario_config.predefined_layout.clone();
+        for spec in layout {
+            if !spec.revealed_at_setup && !reveal_all {
+                continue;
+            }
+            let deck = match spec.tier {
+                PredefinedTileTier::Countryside => &mut state.map.tile_deck.countryside,
+                PredefinedTileTier::Core => &mut state.map.tile_deck.core,
+            };
+            if deck.is_empty() {
+                continue;
+            }
+            let tile_id = deck.remove(0);
+            if let Some(tile_hexes) = get_tile_hexes(tile_id) {
+                crate::movement::place_tile_on_map(&mut state.map, tile_id, spec.coord, tile_hexes, 0);
+                crate::movement::register_revealed_cities(state, tile_id, spec.coord, tile_hexes, 0);
+            }
+            state.map.tiles.push(TilePlacement {
+                tile_id,
+                center_coord: spec.coord,
+                revealed: true,
+                rotation: 0,
+            });
+            if let Some(slot) = state.map.tile_slots.get_mut(&spec.coord.key()) {
+                slot.filled = true;
+            }
+            placements.push((tile_id, spec.coord));
         }
+    } else {
+        let initial_directions = initial_tile_directions(state.scenario_config.map_shape);
+        let starting_center = HexCoord::new(0, 0);
 
-        // Track tile placement
-        state.map.tiles.push(TilePlacement {
-            tile_id,
-            center_coord: new_center,
-            revealed: true,
-            rotation: 0,
-        });
+        for &dir in initial_directions {
+            // Draw from countryside deck
+            let tile_id = if !state.map.tile_deck.countryside.is_empty() {
+                state.map.tile_deck.countryside.remove(0)
+            } else {
+                continue;
+            };
 
-        // Mark tile slot as filled
-        if let Some(slot) = state.map.tile_slots.get_mut(&new_center.key()) {
-            slot.filled = true;
+            // Calculate placement position
+            let offset = TILE_PLACEMENT_OFFSETS
+                .iter()
+                .find(|(d, _)| *d == dir)
+                .map(|(_, off)| *off)
+                .expect("Invalid direction");
+            let new_center = HexCoord::new(starting_center.q + offset.q, starting_center.r + offset.r);
+
+            // Place tile hexes on map
+            if let Some(tile_hexes) = get_tile_hexes(tile_id) {
+                crate::movement::place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, 0);
+            }
+
+            // Track tile placement
+            state.map.tiles.push(TilePlacement {
+                tile_id,
+                center_coord: new_center,
+                revealed: true,
+                rotation: 0,
+            });
+
+            // Mark tile slot as filled
+            if let Some(slot) = state.map.tile_slots.get_mut(&new_center.key()) {
+                slot.filled = true;
+            }
+
+            placements.push((tile_id, new_center));
         }
-
-        placements.push((tile_id, new_center));
     }
 
-    // Draw enemies and ruins tokens onto initial countryside tiles (requires full state for RNG + token piles)
+    // Draw enemies and ruins tokens onto initial tiles (requires full state for RNG + token piles)
     for (tile_id, center) in placements {
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
             crate::movement::draw_enemies_on_tile(state, tile_id, center, tile_hexes, 0);
@@ -827,6 +874,7 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
             row: 0,
             column: 0,
             filled: true,
+            slot_tier: None,
         },
     );
 
@@ -863,6 +911,7 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
                     row,
                     column: col as i32,
                     filled: false,
+                    slot_tier: None,
                 },
             );
         }
@@ -871,20 +920,31 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
     slots
 }
 
-/// Starting tile ID for a given map shape (Rulebook: Wedge uses Side A, Open maps use Side B).
+/// Starting tile ID for a scenario config (uses explicit override if set).
+pub(crate) fn starting_tile_for_config(config: &ScenarioConfig) -> TileId {
+    config
+        .starting_tile
+        .unwrap_or_else(|| starting_tile_for_shape(config.map_shape))
+}
+
+/// Starting tile ID for a given map shape (Rulebook: Wedge uses Side A, Open/Predefined use Side B).
 pub(crate) fn starting_tile_for_shape(shape: MapShape) -> TileId {
     match shape {
         MapShape::Wedge => TileId::StartingA,
-        MapShape::Open | MapShape::Open3 | MapShape::Open4 | MapShape::Open5 => TileId::StartingB,
+        MapShape::Open
+        | MapShape::Open3
+        | MapShape::Open4
+        | MapShape::Open5
+        | MapShape::Predefined => TileId::StartingB,
     }
 }
 
 /// Inclusive `(min_col, max_col)` column bounds for Open map shapes on the
 /// `(NE, E)` flower lattice (`col = -i`, where `NE` is col `-1`, `E` is col `0`,
-/// `SE` is col `+1`). Returns `None` for `MapShape::Wedge`.
+/// `SE` is col `+1`). Returns `None` for `MapShape::Wedge` and `MapShape::Predefined`.
 pub(crate) fn open_map_col_bounds(shape: MapShape) -> Option<(i32, i32)> {
     match shape {
-        MapShape::Wedge => None,
+        MapShape::Wedge | MapShape::Predefined => None,
         MapShape::Open3 => Some((-1, 1)),
         MapShape::Open4 => Some((-1, 2)),
         MapShape::Open5 | MapShape::Open => Some((-2, 2)),
@@ -921,6 +981,7 @@ fn insert_open_slot_rows(
                 row,
                 column: col,
                 filled: row == 0 && col == 0,
+                slot_tier: None,
             });
         }
     }
@@ -989,6 +1050,51 @@ pub(crate) fn ensure_open_slot_frontier(map: &mut MapState, shape: MapShape) {
     }
 }
 
+/// Generate tile slots for a scenario config (handles `MapShape::Predefined` layouts).
+pub fn generate_tile_slots_for_config(
+    config: &ScenarioConfig,
+    total_tiles: u32,
+) -> BTreeMap<String, TileSlot> {
+    if config.map_shape == MapShape::Predefined {
+        return generate_predefined_slots(&config.predefined_layout);
+    }
+    generate_tile_slots(config.map_shape, total_tiles)
+}
+
+/// Generate exact tile slots from a `MapShape::Predefined` layout using the Chiral-A lattice.
+fn generate_predefined_slots(layout: &[PredefinedSlotSpec]) -> BTreeMap<String, TileSlot> {
+    let mut slots = BTreeMap::new();
+    let origin = HexCoord::new(0, 0);
+    slots.insert(
+        origin.key(),
+        TileSlot {
+            coord: origin,
+            row: 0,
+            column: 0,
+            filled: true,
+            slot_tier: None,
+        },
+    );
+    for spec in layout {
+        // Exact inverse of coord = i * (1, -3) + j * (3, -2) (det = 7).
+        let i = (-2 * spec.coord.q - 3 * spec.coord.r).div_euclid(7);
+        let j = (3 * spec.coord.q + spec.coord.r).div_euclid(7);
+        let row = (2 * j + i).max(0) as u32;
+        let column = -i;
+        slots.insert(
+            spec.coord.key(),
+            TileSlot {
+                coord: spec.coord,
+                row,
+                column,
+                filled: false,
+                slot_tier: Some(spec.tier),
+            },
+        );
+    }
+    slots
+}
+
 /// Generate tile slots for a map shape.
 pub fn generate_tile_slots(shape: MapShape, total_tiles: u32) -> BTreeMap<String, TileSlot> {
     if let Some((min_col, max_col)) = open_map_col_bounds(shape) {
@@ -1003,9 +1109,11 @@ pub fn generate_tile_slots(shape: MapShape, total_tiles: u32) -> BTreeMap<String
 fn initial_tile_directions(shape: MapShape) -> &'static [HexDirection] {
     match shape {
         MapShape::Wedge => &[HexDirection::NE, HexDirection::E],
-        MapShape::Open | MapShape::Open3 | MapShape::Open4 | MapShape::Open5 => {
-            &[HexDirection::NE, HexDirection::E, HexDirection::SE]
-        }
+        MapShape::Open
+        | MapShape::Open3
+        | MapShape::Open4
+        | MapShape::Open5
+        | MapShape::Predefined => &[HexDirection::NE, HexDirection::E, HexDirection::SE],
     }
 }
 

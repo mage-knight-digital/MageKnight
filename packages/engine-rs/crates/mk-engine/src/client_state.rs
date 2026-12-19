@@ -65,6 +65,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         combat: state.combat.as_ref().map(|c| to_client_combat(c, state, &current_player_id)),
 
         wound_pile_count: state.wound_pile_count,
+        scenario_id: Some(state.scenario_id.clone()),
         scenario_end_triggered: state.scenario_end_triggered,
         game_ended: state.game_ended,
         winning_player_id: if state.game_ended {

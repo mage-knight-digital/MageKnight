@@ -25,6 +25,7 @@ import {
   getSiteTooltipInfo,
   getUnit,
   canRecruitAt,
+  isConquerAndHoldScenario,
   RECRUIT_SITE_VILLAGE,
   RECRUIT_SITE_KEEP,
   RECRUIT_SITE_MAGE_TOWER,
@@ -451,7 +452,8 @@ interface ComputedSiteInfo {
 function computeSiteInfo(
   site: ClientSite,
   enemies?: readonly ClientHexEnemy[],
-  timeOfDay?: TimeOfDay
+  timeOfDay?: TimeOfDay,
+  isConquerAndHold?: boolean
 ): ComputedSiteInfo {
   const isNight = timeOfDay === TIME_OF_DAY_NIGHT;
   const hasUnrevealedEnemies = enemies?.some(e => !e.isRevealed) ?? false;
@@ -464,6 +466,7 @@ function computeSiteInfo(
     hasUnrevealedEnemies,
     hasEnemies,
     mineColor: site.mineColor ?? undefined,
+    isConquerAndHold,
   });
   if (sharedInfo) {
     return sharedInfo;
@@ -731,8 +734,9 @@ export function SitePanel({
   const siteIconType = getSiteIconType(siteType, site?.cityColor);
 
   // Compute site info for scouting mode (when siteOptions is unavailable)
+  const isConquerAndHold = isConquerAndHoldScenario(state?.scenarioId);
   const computedInfo = site && !siteOptions
-    ? computeSiteInfo(site, hex?.enemies, timeOfDay)
+    ? computeSiteInfo(site, hex?.enemies, timeOfDay, isConquerAndHold)
     : null;
   const sharedPanelInfo = site
     ? getSitePanelInfo({
@@ -742,6 +746,7 @@ export function SitePanel({
       hasUnrevealedEnemies: hex?.enemies?.some(e => !e.isRevealed) ?? false,
       hasEnemies: (hex?.enemies?.length ?? 0) > 0,
       mineColor: site.mineColor ?? undefined,
+      isConquerAndHold,
     })
     : null;
   const panelSections = computedInfo?.sections ?? sharedPanelInfo?.sections ?? null;

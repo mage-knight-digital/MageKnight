@@ -105,7 +105,10 @@ pub(super) fn enumerate_cooperative_actions(
             None => continue,
         };
 
-        if site.site_type != SiteType::City || site.is_conquered {
+        if site.site_type != SiteType::City
+            || site.is_conquered
+            || !state.scenario_config.cities_can_be_entered
+        {
             continue;
         }
 
