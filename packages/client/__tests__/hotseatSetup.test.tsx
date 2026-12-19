@@ -890,9 +890,6 @@ describe("day / night sequence setup", () => {
       const inc = dom.container.querySelector(
         'button[aria-label="Increase city level"]'
       ) as HTMLButtonElement;
-      const dec = dom.container.querySelector(
-        'button[aria-label="Decrease city level"]'
-      ) as HTMLButtonElement;
       act(() => {
         inc.click();
       });
@@ -930,7 +927,10 @@ describe("day / night sequence setup", () => {
       }
       expect(dom.container.textContent).toContain("Level 11");
       expect(incSolo().disabled).toBe(true);
-      expect(dec).toBeTruthy();
+      const decSolo = dom.container.querySelector(
+        'button[aria-label="Decrease city level"]'
+      ) as HTMLButtonElement;
+      expect(decSolo.disabled).toBe(false);
 
       click("Take your seats");
       click("Review the muster");

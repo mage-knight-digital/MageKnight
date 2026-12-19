@@ -109,8 +109,9 @@ pub fn apply_balanced_development(
 
 /// Validates and applies an optional city level override (`1..=11`).
 ///
-/// Clears `city_levels` when overriding so scenarios with per-reveal defaults
-/// (e.g. `solo_conquest`'s `[5, 8]`) apply `level` uniformly to every city.
+/// Rejects scenarios where cities cannot be entered or are friendly (no assaultable
+/// garrison). Clears `city_levels` when overriding so scenarios with per-reveal
+/// defaults (e.g. `solo_conquest`'s `[5, 8]`) apply `level` uniformly to every city.
 pub fn apply_city_level_override(
     config: &mut ScenarioConfig,
     city_level: Option<u32>,
@@ -120,6 +121,12 @@ pub fn apply_city_level_override(
     };
     if !mk_data::city_garrison::is_valid_city_level(level) {
         return Err(LobbyError::InvalidCityLevel(level));
+    }
+    if !config.cities_can_be_entered || config.cities_friendly_no_leader {
+        return Err(LobbyError::InvalidScenario(
+            "City level override is only available for scenarios with assaultable cities."
+                .to_string(),
+        ));
     }
     config.default_city_level = level;
     config.city_levels.clear();
@@ -2670,6 +2677,54 @@ mod tests {
         assert_eq!(game.state.scenario_config.default_city_level, 9);
         assert!(game.state.scenario_config.city_levels.is_empty());
         assert_eq!(game.state.city_level, 9);
+    }
+
+    #[test]
+    fn create_room_rejects_city_level_on_non_assaultable_scenarios_and_accepts_conquest() {
+        use mk_data::scenarios::{
+            SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_CONQUER_AND_HOLD_2P,
+            SCENARIO_FIRST_RECONNAISSANCE_2P, SCENARIO_FULL_CONQUEST_2P,
+            SCENARIO_FULL_COOPERATION_2P, SCENARIO_MINE_LIBERATION_2P,
+        };
+
+        let mut reg = RoomRegistry::new();
+
+        for rejected in [
+            SCENARIO_FIRST_RECONNAISSANCE_2P,
+            SCENARIO_CONQUER_AND_HOLD_2P,
+            SCENARIO_MINE_LIBERATION_2P,
+        ] {
+            let err = reg
+                .create_room_with_options(CreateRoomOptions {
+                    player_count: 2,
+                    scenario_id: Some(rejected.to_string()),
+                    seed: Some(42),
+                    hero_id: Some(Hero::Arythea),
+                    city_level: Some(9),
+                    ..Default::default()
+                })
+                .unwrap_err();
+            assert_eq!(err.code(), ERR_INVALID_SCENARIO, "{rejected}");
+            assert_eq!(err.http_status(), axum::http::StatusCode::BAD_REQUEST, "{rejected}");
+        }
+
+        for accepted in [
+            SCENARIO_FULL_CONQUEST_2P,
+            SCENARIO_BLITZ_CONQUEST_2P,
+            SCENARIO_FULL_COOPERATION_2P,
+        ] {
+            let room = reg
+                .create_room_with_options(CreateRoomOptions {
+                    player_count: 2,
+                    scenario_id: Some(accepted.to_string()),
+                    seed: Some(42),
+                    hero_id: Some(Hero::Arythea),
+                    city_level: Some(9),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(room.lobby.city_level, Some(9), "{accepted}");
+        }
     }
 
     // Silence unused-import warning when TacticId is only used in match arms or future tests.

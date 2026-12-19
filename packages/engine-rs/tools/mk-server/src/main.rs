@@ -7525,19 +7525,86 @@ mod tests {
         assert_eq!(second_client_site.site_type, SiteType::City);
         assert_eq!(second_client_site.city_level, Some(9));
 
-        // Assault both cities and verify both draw level-9 garrisons (not 5 and 8).
+        // Assault both cities and verify both draw level-9 garrisons (not 5 and 8),
+        // comparing sorted color multisets because Blue level 8 and 9 share length 4.
+        let sorted_colors = |colors: Vec<mk_types::enums::EnemyColor>| {
+            let mut sorted = colors;
+            sorted.sort_by_key(|c| format!("{c:?}"));
+            sorted
+        };
         state.players[0].position = Some(HexCoord::new(first_center.q - 1, first_center.r));
         state.players[0].move_points = 100;
         mk_engine::movement::execute_move(state, 0, first_center).unwrap();
-        let expected_green = get_city_garrison(BasicManaColor::Green, 9).len();
-        assert_eq!(state.map.hexes[&first_center.key()].enemies.len(), expected_green);
+        let actual_green = sorted_colors(
+            state.map.hexes[&first_center.key()]
+                .enemies
+                .iter()
+                .map(|e| e.color)
+                .collect(),
+        );
+        let expected_green = sorted_colors(get_city_garrison(BasicManaColor::Green, 9).to_vec());
+        assert_eq!(actual_green, expected_green);
 
         state.combat = None;
         state.players[0].position = Some(HexCoord::new(second_center.q - 1, second_center.r));
         state.players[0].move_points = 100;
         mk_engine::movement::execute_move(state, 0, second_center).unwrap();
-        let expected_blue = get_city_garrison(BasicManaColor::Blue, 9).len();
-        assert_eq!(state.map.hexes[&second_center.key()].enemies.len(), expected_blue);
+        let actual_blue = sorted_colors(
+            state.map.hexes[&second_center.key()]
+                .enemies
+                .iter()
+                .map(|e| e.color)
+                .collect(),
+        );
+        let expected_blue = sorted_colors(get_city_garrison(BasicManaColor::Blue, 9).to_vec());
+        let blue_level_8 = sorted_colors(get_city_garrison(BasicManaColor::Blue, 8).to_vec());
+        assert_eq!(actual_blue, expected_blue);
+        assert_ne!(actual_blue, blue_level_8);
+
+        // 6. Reject cityLevel on non-assaultable scenarios via HTTP POST /games and Solo NewGame.
+        for rejected in [
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+            mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+            mk_data::scenarios::SCENARIO_MINE_LIBERATION_2P,
+        ] {
+            let bad_req = Request::builder()
+                .method("POST")
+                .uri("/games")
+                .header("content-type", "application/json")
+                .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                .body(Body::from(
+                    serde_json::json!({
+                        "playerCount": 2,
+                        "scenarioId": rejected,
+                        "cityLevel": 9
+                    })
+                    .to_string(),
+                ))
+                .unwrap();
+            let bad_resp = build_router(registry.clone(), local_sessions.clone(), None, false)
+                .oneshot(bad_req)
+                .await
+                .unwrap();
+            assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST, "{rejected}");
+            let bad_body: serde_json::Value = serde_json::from_slice(
+                &axum::body::to_bytes(bad_resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(bad_body["error"], protocol::ERR_INVALID_SCENARIO, "{rejected}");
+        }
+
+        let solo_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            city_level: Some(9),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(solo_err.code(), protocol::ERR_INVALID_SCENARIO);
 
         server_task.abort();
     }

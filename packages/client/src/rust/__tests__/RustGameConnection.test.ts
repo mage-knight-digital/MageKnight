@@ -415,7 +415,10 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const missingMonasteryOffers: ClientOffers = { units: [], advancedActions: [], spells: [] };
     export const nullMonasteryOffers: ClientOffers["monasteryAdvancedActions"] = null;
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(11);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(12);
+  expect(badDiagnostics.join("\n")).toContain(
+    "Type 'null' is not assignable to type 'number | undefined'."
+  );
 });
 
 test("sendNewGame forwards cityLevel for solo and hotseat and decodeServerMessage validates lobby cityLevel", () => {

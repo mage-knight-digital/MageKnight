@@ -86,17 +86,17 @@ impl GameSession {
         enabled_expansions: &[ExpansionId],
         just_fame_variant: bool,
         city_level: Option<u32>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, LobbyError> {
         let mut result = try_create_training_game_with_options(
             seed,
             hero,
             scenario,
             enabled_expansions,
             just_fame_variant,
-        )?;
+        )
+        .map_err(LobbyError::InvalidPayload)?;
         if let Some(level) = city_level {
-            apply_city_level_override(&mut result.state.scenario_config, Some(level))
-                .map_err(|e| e.message())?;
+            apply_city_level_override(&mut result.state.scenario_config, Some(level))?;
             result.state.city_level = level;
         }
         let events = initial_events(&result.state, seed, hero);
@@ -130,6 +130,7 @@ impl GameSession {
             just_fame_variant,
             None,
         )
+        .map_err(|e| e.message())
     }
 
     pub(crate) fn new_solo_scenario_with_city_level(
@@ -140,24 +141,26 @@ impl GameSession {
         day_night_sequence: DayNightSequence,
         just_fame_variant: bool,
         city_level: Option<u32>,
-    ) -> Result<Self, String> {
-        day_night_sequence.validate()?;
+    ) -> Result<Self, LobbyError> {
+        day_night_sequence
+            .validate()
+            .map_err(LobbyError::InvalidPayload)?;
         let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
-            .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
+            .ok_or_else(|| LobbyError::InvalidPayload(format!("Unknown scenarioId '{scenario_id}'.")))?;
         if scenario_config.min_players > 1 {
-            return Err(format!(
+            return Err(LobbyError::InvalidPayload(format!(
                 "Scenario '{scenario_id}' requires {}-{} players, got 1.",
                 scenario_config.min_players, scenario_config.max_players
-            ));
+            )));
         }
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
         scenario_config.just_fame_variant = just_fame_variant;
-        apply_city_level_override(&mut scenario_config, city_level).map_err(|e| e.message())?;
+        apply_city_level_override(&mut scenario_config, city_level)?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
         place_initial_tiles(&mut state);
         let events = initial_events(&state, seed, hero);
         Ok(Self {
@@ -418,7 +421,6 @@ pub(crate) fn create_session_from_new_game(
                         just_fame_variant,
                         city_level,
                     )
-                    .map_err(LobbyError::InvalidPayload)
                 }
                 (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario_with_city_level(
                     seed,
@@ -428,8 +430,7 @@ pub(crate) fn create_session_from_new_game(
                     day_night_sequence,
                     just_fame_variant,
                     city_level,
-                )
-                .map_err(LobbyError::InvalidPayload),
+                ),
                 _ => GameSession::new_solo_scenario_with_city_level(
                     seed,
                     hero,
@@ -438,8 +439,7 @@ pub(crate) fn create_session_from_new_game(
                     day_night_sequence,
                     just_fame_variant,
                     city_level,
-                )
-                .map_err(LobbyError::InvalidPayload),
+                ),
             }
         }
         LaunchMode::Hotseat => {
