@@ -62,6 +62,8 @@ pub enum EndTurnResult {
     AwaitingLevelUpRewards,
     /// End-turn artifact choice pending (Crystal Joy, Steady Tempo, Banner Protection).
     AwaitingEndTurnChoice,
+    /// Cooperative round ended; host player must remove one human-used tactic (`VoteOne`).
+    AwaitingTacticRemoval,
 }
 
 /// Errors from end turn.
@@ -69,6 +71,8 @@ pub enum EndTurnResult {
 pub enum EndTurnError {
     /// Player hasn't played or discarded any card this turn (minimum turn requirement).
     MinimumTurnRequirementNotMet,
+    /// Cannot end turn on a non-City, non-Portal hex occupied by an ally in cooperative mode.
+    CannotEndTurnOnAllyHex,
     /// Invalid player index.
     InvalidPlayerIndex,
 }
@@ -99,6 +103,10 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 {
                     return Err(EndTurnError::MinimumTurnRequirementNotMet);
                 }
+                if crate::movement::is_blocked_from_ending_turn_by_ally(state, player_idx) {
+                    return Err(EndTurnError::CannotEndTurnOnAllyHex);
+                }
+                let player = &mut state.players[player_idx];
 
                 player.end_turn_step = EndTurnStage::ScheduledEffects;
                 // Any unanswered cooperative assault proposal expires when the proposer ends turn.
@@ -585,6 +593,26 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
     let mut hexes_to_check = vec![player_pos];
     hexes_to_check.extend_from_slice(&player_pos.neighbors());
 
+    let is_coop = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    let owned_keep_count = if is_coop {
+        state
+            .map
+            .hexes
+            .values()
+            .filter(|h| {
+                h.site.as_ref().is_some_and(|s| {
+                    s.site_type == SiteType::Keep
+                        && s.is_conquered
+                        && (s.owner.as_ref() == Some(player_id)
+                            || h.shield_tokens.contains(player_id))
+                })
+            })
+            .count()
+    } else {
+        0
+    };
+    let mut adjacent_to_friendly_keep = false;
+
     let mut bonus = 0usize;
     for coord in &hexes_to_check {
         let key = coord.key();
@@ -594,6 +622,12 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     continue;
                 }
                 match site.site_type {
+                    SiteType::Keep
+                        if is_coop
+                            && (site.owner.is_some() || !hex_state.shield_tokens.is_empty()) =>
+                    {
+                        adjacent_to_friendly_keep = true;
+                    }
                     SiteType::Keep if hex_state.shield_tokens.contains(player_id) => {
                         bonus += 1;
                     }
@@ -608,6 +642,9 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                 }
             }
         }
+    }
+    if adjacent_to_friendly_keep {
+        bonus += owned_keep_count;
     }
     bonus
 }
@@ -1099,8 +1136,29 @@ fn consume_final_turn(state: &mut GameState) -> bool {
     false
 }
 
-/// Finalize the current round and return the resulting `EndTurnResult`.
+/// Finalize the current round, entering `RoundPhase::TacticRemoval` first under
+/// `TacticRemovalMode::VoteOne` on rounds `1..=(total_rounds - 2)`.
 fn finish_round(state: &mut GameState) -> EndTurnResult {
+    let reached_round_limit = state.round >= state.scenario_config.total_rounds;
+    let should_end_from_final_turns =
+        state.scenario_end_triggered && state.final_turns_remaining.is_some_and(|r| r > 0);
+
+    if !reached_round_limit
+        && !should_end_from_final_turns
+        && state.scenario_config.tactic_removal_mode == TacticRemovalMode::VoteOne
+        && state.round <= state.scenario_config.total_rounds.saturating_sub(2)
+        && !crate::action_pipeline::eligible_removable_tactics(state).is_empty()
+    {
+        state.round_phase = RoundPhase::TacticRemoval;
+        state.current_tactic_selector = state.players.first().map(|p| p.id.clone());
+        return EndTurnResult::AwaitingTacticRemoval;
+    }
+
+    finish_round_after_tactic_removal(state)
+}
+
+/// Complete the round transition after tactic removal (or immediately when skipped).
+pub(crate) fn finish_round_after_tactic_removal(state: &mut GameState) -> EndTurnResult {
     let darkness_check = end_round(state);
     if state.game_ended {
         EndTurnResult::GameEnded
@@ -1403,12 +1461,13 @@ fn finalize_game_end(state: &mut GameState) {
     let result = crate::scoring::calculate_final_scores(state);
 
     // Determine winning player from rankings.
-    // In solo conquest scenarios, failing to conquer all cities is a defeat
-    // even though the player still calculates their score.
-    let solo_conquest_failed = state.players.len() == 1
+    // In solo or cooperative conquest scenarios, failing to conquer all cities is
+    // a defeat even though the score is still calculated.
+    let conquest_failed = (state.players.len() == 1
+        || mk_data::scenarios::is_cooperative_scenario(&state.scenario_config))
         && state.scenario_config.end_trigger == ScenarioEndTrigger::CityConquered
         && result.objective_completed == Some(false);
-    state.winning_player_id = if result.is_tied || solo_conquest_failed {
+    state.winning_player_id = if result.is_tied || conquest_failed {
         None
     } else {
         result
@@ -1662,13 +1721,22 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
                     tactic_ids.iter().map(|&s| TacticId::from(s)).collect();
             }
         }
-        TacticRemovalMode::None | TacticRemovalMode::VoteOne | TacticRemovalMode::RemoveOne | TacticRemovalMode::RemoveTwo => {
+        TacticRemovalMode::VoteOne => {
+            state
+                .available_tactics
+                .retain(|t| !state.removed_tactics.contains(t));
+        }
+        TacticRemovalMode::None | TacticRemovalMode::RemoveOne | TacticRemovalMode::RemoveTwo => {
             // None: tactics recycled each round
-            // VoteOne: cooperative mode, not yet implemented
             // RemoveTwo/RemoveOne: handled during tactic selection, not between rounds
         }
     }
     state.dummy_player_tactic = None;
+    if state.dummy_player.is_some()
+        && state.scenario_config.dummy_tactic_order == DummyTacticOrder::BeforeHumans
+    {
+        crate::action_pipeline::assign_dummy_tactic(state);
+    }
     if let Some(ref mut volkare) = state.volkare {
         volkare.selected_tactic = None;
         volkare.round_order_token_flipped = false;

@@ -197,6 +197,7 @@ pub(crate) fn end_turn_result_to_apply(
             })
         }
         Ok(end_turn::EndTurnResult::VolkareInteraction
+        | end_turn::EndTurnResult::AwaitingTacticRemoval
         | end_turn::EndTurnResult::AwaitingLevelUpRewards
         | end_turn::EndTurnResult::AwaitingEndTurnChoice) => Ok(ApplyResult {
             needs_reenumeration: true,

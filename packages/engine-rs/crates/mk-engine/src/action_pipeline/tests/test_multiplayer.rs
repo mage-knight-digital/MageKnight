@@ -1863,3 +1863,639 @@ fn four_player_competitive_removes_tactic_on_selection() {
     assert_eq!(state.available_tactics.len(), 1);
 }
 
+// =============================================================================
+// Full Cooperation (#462)
+// =============================================================================
+
+fn create_full_coop_2p(seed: u32) -> GameState {
+    let mut state = crate::setup::create_multiplayer_game(
+        seed,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::full_cooperation_2p(),
+        mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state
+}
+
+#[test]
+fn full_cooperation_setup_starting_b_removals_dummy_and_city_levels() {
+    use mk_data::offers::COMPETITIVE_SPELL_IDS;
+    use mk_data::scenarios::{
+        full_cooperation_3p, SCENARIO_FULL_COOPERATION_3P,
+    };
+
+    let state_2p = create_full_coop_2p(42);
+    // StartingB + 3 initial countryside tiles (NE, E, SE)
+    assert_eq!(state_2p.map.tiles[0].tile_id, TileId::StartingB);
+    assert_eq!(state_2p.map.tiles.len(), 4);
+    assert_eq!(state_2p.map.hexes.len(), 28);
+
+    // Dummy active with distinct unused hero
+    let dummy = state_2p.dummy_player.as_ref().expect("2p coop must spawn dummy");
+    assert_ne!(dummy.hero, Hero::Arythea);
+    assert_ne!(dummy.hero, Hero::Tovak);
+    assert!(state_2p
+        .turn_order
+        .iter()
+        .any(|id| crate::dummy_player::is_dummy_player(id.as_str())));
+
+    // BeforeHumans: Dummy already picked a Round 1 tactic before humans choose
+    let dummy_r1 = state_2p
+        .dummy_player_tactic
+        .as_ref()
+        .expect("dummy must pick tactic before humans in Round 1");
+    assert_eq!(state_2p.available_tactics.len(), 5);
+    assert!(!state_2p.available_tactics.contains(dummy_r1));
+
+    // All 4 competitive spells removed
+    for card in state_2p
+        .decks
+        .spell_deck
+        .iter()
+        .chain(state_2p.offers.spells.iter())
+    {
+        assert!(
+            !COMPETITIVE_SPELL_IDS.contains(&card.as_str()),
+            "competitive spell {} must be removed",
+            card.as_str()
+        );
+    }
+
+    // Interactive skills removed from each player's remaining skill deck
+    for player in &state_2p.players {
+        assert!(
+            player
+                .remaining_hero_skills
+                .iter()
+                .all(|s| !mk_data::skills::is_interactive_skill(s.as_str())),
+            "interactive skills must be removed for {}",
+            player.id.as_str()
+        );
+    }
+
+    // 3p Wolfhawk has 1 interactive skill (wolfs_howl) removed; dummy distinct from all 3 humans
+    let mut cfg_3p = full_cooperation_3p();
+    cfg_3p.enabled_expansions = vec![mk_types::scoring::ExpansionId::LostLegion];
+    let state_3p = crate::setup::create_multiplayer_game(
+        99,
+        &[Hero::Arythea, Hero::Tovak, Hero::Wolfhawk],
+        cfg_3p,
+        SCENARIO_FULL_COOPERATION_3P,
+    );
+    let wolfhawk = &state_3p.players[2];
+    assert_eq!(wolfhawk.hero, Hero::Wolfhawk);
+    let expected_wolfhawk_count = mk_data::skills::get_hero_skill_ids(Hero::Wolfhawk)
+        .iter()
+        .filter(|id| !mk_data::skills::is_interactive_skill(id))
+        .count();
+    assert_eq!(wolfhawk.remaining_hero_skills.len(), expected_wolfhawk_count);
+    assert!(wolfhawk
+        .remaining_hero_skills
+        .iter()
+        .all(|s| !mk_data::skills::is_interactive_skill(s.as_str())));
+    let dummy_3p = state_3p.dummy_player.as_ref().expect("3p coop must spawn dummy");
+    assert!(!matches!(
+        dummy_3p.hero,
+        Hero::Arythea | Hero::Tovak | Hero::Wolfhawk
+    ));
+
+    // City levels follow reveal order [5, 5, 8] (2p) and [5, 5, 5, 11] (3p)
+    // regardless of which city tile is revealed last.
+    let mut city_test_2p = create_full_coop_2p(7);
+    let city_tiles = [
+        TileId::Core8RedCity,
+        TileId::Core6BlueCity,
+        TileId::Core5GreenCity,
+    ];
+    for (i, &tile_id) in city_tiles.iter().enumerate() {
+        let center = HexCoord::new(10 + i as i32 * 5, 0);
+        let hexes = mk_data::tiles::get_tile_hexes(tile_id).unwrap();
+        crate::movement::register_revealed_cities(&mut city_test_2p, tile_id, center, hexes, 0);
+    }
+    let levels_2p: Vec<u32> = city_tiles
+        .iter()
+        .enumerate()
+        .map(|(i, _)| crate::movement::city_level_at(&city_test_2p, HexCoord::new(10 + i as i32 * 5, 0)))
+        .collect();
+    assert_eq!(levels_2p, vec![5, 5, 8]);
+
+    let mut city_test_3p = crate::setup::create_multiplayer_game(
+        7,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        full_cooperation_3p(),
+        SCENARIO_FULL_COOPERATION_3P,
+    );
+    let city_tiles_3p = [
+        TileId::Core7WhiteCity,
+        TileId::Core5GreenCity,
+        TileId::Core6BlueCity,
+        TileId::Core8RedCity,
+    ];
+    for (i, &tile_id) in city_tiles_3p.iter().enumerate() {
+        let center = HexCoord::new(10 + i as i32 * 5, 0);
+        let hexes = mk_data::tiles::get_tile_hexes(tile_id).unwrap();
+        crate::movement::register_revealed_cities(&mut city_test_3p, tile_id, center, hexes, 0);
+    }
+    let levels_3p: Vec<u32> = city_tiles_3p
+        .iter()
+        .enumerate()
+        .map(|(i, _)| crate::movement::city_level_at(&city_test_3p, HexCoord::new(10 + i as i32 * 5, 0)))
+        .collect();
+    assert_eq!(levels_3p, vec![5, 5, 5, 11]);
+}
+
+#[test]
+fn full_cooperation_dummy_first_turn_auto_executes_when_lowest_tactic() {
+    use mk_data::tactics::TACTIC_GREAT_START;
+
+    let mut state = create_full_coop_2p(42);
+    // Force Dummy to hold Early Bird (#1) so it acts before both humans.
+    state.dummy_player_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+    state.available_tactics = vec![
+        TacticId::from(TACTIC_PLANNING),
+        TacticId::from(TACTIC_GREAT_START),
+        TacticId::from(TACTIC_THE_RIGHT_MOMENT),
+    ];
+    let dummy_deck_before = state.dummy_player.as_ref().unwrap().deck.len();
+    let mut undo = UndoStack::new();
+
+    // Tactic selector order is reversed in multiplayer (player_1 picks first, then player_0).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_GREAT_START),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_PLANNING),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+    assert_eq!(state.turn_order[0].as_str(), crate::dummy_player::DUMMY_PLAYER_ID);
+    assert_eq!(state.turn_order[1].as_str(), "player_0");
+    // Dummy already auto-executed its first turn upon entering PlayerTurns!
+    assert!(
+        state.dummy_player.as_ref().unwrap().deck.len() < dummy_deck_before,
+        "Dummy should have flipped cards on its leading turn"
+    );
+    assert_eq!(state.current_player_index, 1);
+    assert_eq!(
+        crate::legal_actions::active_player_id(&state).map(|id| id.as_str()),
+        Some("player_0")
+    );
+}
+
+#[test]
+fn full_cooperation_dummy_empty_deck_does_not_overwrite_human_eor_announcement() {
+    let mut state = create_full_coop_2p(42);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![
+        PlayerId::from("player_0"),
+        PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
+        PlayerId::from("player_1"),
+    ];
+    state.current_player_index = 0;
+    state.players[0].deck.clear();
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    // Empty Dummy deck and advance precomputed_turns so Dummy's next turn announces End of Round.
+    let dummy = state.dummy_player.as_mut().unwrap();
+    dummy.deck.clear();
+    dummy.current_turn_index = dummy.precomputed_turns.len();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AnnounceEndOfRound, epoch).unwrap();
+    assert_eq!(
+        state.end_of_round_announced_by.as_ref().map(|id| id.as_str()),
+        Some("player_0")
+    );
+    assert_eq!(state.players_with_final_turn, vec![PlayerId::from("player_1")]);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    // Dummy ran and had an empty deck, but must NOT overwrite announcer or final turns.
+    assert_eq!(
+        state.end_of_round_announced_by.as_ref().map(|id| id.as_str()),
+        Some("player_0")
+    );
+    assert_eq!(state.players_with_final_turn, vec![PlayerId::from("player_1")]);
+    assert_eq!(
+        crate::legal_actions::active_player_id(&state).map(|id| id.as_str()),
+        Some("player_1")
+    );
+}
+
+#[test]
+fn full_cooperation_vote_one_rounds_1_to_4_and_skips_round_5() {
+    let mut state = create_full_coop_2p(42);
+    let mut undo = UndoStack::new();
+
+    for round in 1..=4u32 {
+        assert_eq!(state.round, round);
+        let dummy_tactic = state
+            .dummy_player_tactic
+            .clone()
+            .expect("BeforeHumans must set dummy tactic each round");
+        assert!(!state.available_tactics.contains(&dummy_tactic));
+
+        // Pick tactics for both humans directly from currently available tactics.
+        let p0_tactic = state.available_tactics[0].clone();
+        let p1_tactic = state.available_tactics[1].clone();
+        state.players[0].selected_tactic = Some(p0_tactic.clone());
+        state.players[1].selected_tactic = Some(p1_tactic.clone());
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![
+            PlayerId::from("player_0"),
+            PlayerId::from("player_1"),
+            PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
+        ];
+        state.current_player_index = 0;
+
+        // End round cleanly via human 0 announcing EoR and human 1 finishing final turn.
+        state.end_of_round_announced_by = Some(PlayerId::from("player_0"));
+        state.players_with_final_turn = vec![PlayerId::from("player_0")];
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.round_phase, RoundPhase::TacticRemoval);
+        assert_eq!(
+            crate::legal_actions::turn_owner_player_id(&state).map(|id| id.as_str()),
+            Some("player_0")
+        );
+        // Non-host player 1 has no legal actions during TacticRemoval.
+        assert!(crate::legal_actions::enumerate_legal_actions(&state, 1)
+            .actions
+            .is_empty());
+
+        let legal_p0 = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        let removable: Vec<TacticId> = legal_p0
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                LegalAction::RemoveTactic { tactic_id } => Some(tactic_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(removable.len(), legal_p0.actions.len());
+        assert!(removable.contains(&p0_tactic));
+        assert!(removable.contains(&p1_tactic));
+        assert!(!removable.contains(&dummy_tactic));
+
+        // Remove p0's tactic -> appended to removed_tactics, advances to round+1 BeforeHumans.
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RemoveTactic {
+                tactic_id: p0_tactic.clone(),
+            },
+            epoch,
+        )
+        .unwrap();
+
+        assert!(state.removed_tactics.contains(&p0_tactic));
+        assert_eq!(state.round, round + 1);
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        assert!(state.dummy_player_tactic.is_some());
+        assert!(!state.available_tactics.contains(&p0_tactic));
+        assert!(!state
+            .available_tactics
+            .contains(state.dummy_player_tactic.as_ref().unwrap()));
+    }
+
+    // Round 5 (total_rounds - 1): skips TacticRemoval completely -> straight to Round 6!
+    assert_eq!(state.round, 5);
+    state.players[0].selected_tactic = Some(state.available_tactics[0].clone());
+    state.players[1].selected_tactic = Some(state.available_tactics[1].clone());
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.end_of_round_announced_by = Some(PlayerId::from("player_0"));
+    state.players_with_final_turn = vec![PlayerId::from("player_0")];
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(state.round, 6);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+}
+
+#[test]
+fn full_cooperation_team_rules_ally_keep_and_hex_sharing() {
+    let mut state = create_full_coop_2p(42);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![
+        PlayerId::from("player_0"),
+        PlayerId::from("player_1"),
+        PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
+    ];
+    state.current_player_index = 0;
+
+    let origin = HexCoord::new(0, 0);
+    let ally_keep = HexCoord::new(1, 0);
+    let own_keep_a = HexCoord::new(5, 0);
+    let own_keep_b = HexCoord::new(6, 0);
+    let plain_hex = HexCoord::new(0, 1);
+
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+
+    // Ensure target hexes exist as plains
+    for coord in [ally_keep, own_keep_a, own_keep_b, plain_hex] {
+        state
+            .map
+            .hexes
+            .entry(coord.key())
+            .or_insert_with(|| HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingB,
+                site: None,
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            })
+            .terrain = Terrain::Plains;
+    }
+
+    // Set up ally's empty conquered Keep
+    if let Some(hex) = state.map.hexes.get_mut(&ally_keep.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(p1_id.clone()),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.shield_tokens = vec![p1_id.clone()];
+        hex.enemies.clear();
+        hex.rampaging_enemies.clear();
+    }
+
+    // Player 0 moves onto empty ally Keep: NO assault, NO rep penalty, CAN recruit.
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 5;
+    state.players[1].position = Some(HexCoord::new(-1, 0));
+    let initial_rep = state.players[0].reputation;
+    crate::movement::execute_move(&mut state, 0, ally_keep).unwrap();
+    assert!(state.combat.is_none(), "coop must not assault allied Keep");
+    assert_eq!(state.players[0].reputation, initial_rep);
+
+    let keep_site = state.map.hexes.get(&ally_keep.key()).unwrap().site.as_ref().unwrap();
+    assert!(crate::commerce::site_accessible_for_recruitment(keep_site, &p0_id, true));
+
+    // Hand limit bonus on ally Keep = K (Keeps owned by active player themselves):
+    // 0 when player_0 owns none, 2 when player_0 owns two elsewhere.
+    assert_eq!(crate::end_turn::count_adjacent_site_hand_bonus(&state, 0), 0);
+    for coord in [own_keep_a, own_keep_b] {
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(p0_id.clone()),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.shield_tokens = vec![p0_id.clone()];
+    }
+    assert_eq!(crate::end_turn::count_adjacent_site_hand_bonus(&state, 0), 2);
+
+    // Sharing a Portal is allowed for ending turn.
+    state.players[0].position = Some(origin);
+    state.players[1].position = Some(origin);
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    assert!(!crate::movement::is_blocked_from_ending_turn_by_ally(&state, 0));
+    assert!(crate::legal_actions::enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&LegalAction::EndTurn));
+
+    // Sharing a non-City, non-Portal hex blocks ending turn.
+    if let Some(hex) = state.map.hexes.get_mut(&plain_hex.key()) {
+        hex.site = None;
+    }
+    state.players[0].position = Some(plain_hex);
+    state.players[1].position = Some(plain_hex);
+    assert!(crate::movement::is_blocked_from_ending_turn_by_ally(&state, 0));
+    assert!(!crate::legal_actions::enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&LegalAction::EndTurn));
+    assert_eq!(
+        crate::end_turn::end_turn(&mut state, 0).unwrap_err(),
+        crate::end_turn::EndTurnError::CannotEndTurnOnAllyHex
+    );
+
+    // Sharing a conquered City IS allowed for ending turn.
+    if let Some(hex) = state.map.hexes.get_mut(&plain_hex.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::City,
+            owner: Some(p0_id),
+            is_conquered: true,
+            is_burned: false,
+            city_color: Some(BasicManaColor::Blue),
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    assert!(!crate::movement::is_blocked_from_ending_turn_by_ally(&state, 0));
+}
+
+#[test]
+fn full_cooperation_final_turns_skips_dummy_and_gives_both_humans_one_last_turn() {
+    let mut state = create_full_coop_2p(42);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![
+        PlayerId::from("player_0"),
+        PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
+        PlayerId::from("player_1"),
+    ];
+    state.current_player_index = 0;
+    state.scenario_end_triggered = true;
+    state.final_turns_remaining = Some(state.players.len() as u32 + 1); // 3
+    let dummy_deck_before = state.dummy_player.as_ref().unwrap().deck.len();
+
+    let mut undo = UndoStack::new();
+
+    // 1. Conqueror (player_0) finishes conquering turn -> 2 remaining, Dummy skipped -> player_1.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(!state.game_ended);
+    assert_eq!(state.final_turns_remaining, Some(2));
+    assert_eq!(state.dummy_player.as_ref().unwrap().deck.len(), dummy_deck_before);
+    assert_eq!(
+        crate::legal_actions::active_player_id(&state).map(|id| id.as_str()),
+        Some("player_1")
+    );
+
+    // 2. Ally (player_1) takes 1 final turn -> 1 remaining -> back to player_0.
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(!state.game_ended);
+    assert_eq!(state.final_turns_remaining, Some(1));
+    assert_eq!(
+        crate::legal_actions::active_player_id(&state).map(|id| id.as_str()),
+        Some("player_0")
+    );
+
+    // 3. Conqueror (player_0) takes 1 final turn -> game ends!
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(state.game_ended);
+    assert_eq!(state.dummy_player.as_ref().unwrap().deck.len(), dummy_deck_before);
+}
+
+#[test]
+fn full_cooperation_scoring_coop_best_only_city_leader_and_timeout() {
+    use mk_types::scoring::AchievementCategory;
+
+    let mut state = create_full_coop_2p(42);
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+
+    // Base score: LowestFame (10 vs 40 -> 10)
+    state.players[0].fame = 10;
+    state.players[1].fame = 40;
+
+    // Clear decks so achievements are deterministic:
+    // p0: 1 spell (+2 knowledge), 2 wounds (-4 beating)
+    // p1: 1 artifact (+2 loot), 0 wounds (0 beating)
+    state.players[0].hand = vec![
+        CardId::from(mk_data::cards::CARD_WOUND),
+        CardId::from(mk_data::cards::CARD_WOUND),
+        CardId::from(mk_data::cards::CARD_FIREBALL),
+    ];
+    state.players[0].deck.clear();
+    state.players[0].discard.clear();
+    state.players[0].play_area.clear();
+    state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_GOLDEN_GRAIL)];
+    state.players[1].deck.clear();
+    state.players[1].discard.clear();
+    state.players[1].play_area.clear();
+
+    // Add 1 conquered city with shields [p0, p0, p1] -> ONLY p0 leads!
+    let c1 = HexCoord::new(10, 0);
+    state.map.hexes.insert(
+        c1.key(),
+        HexState {
+            coord: c1,
+            terrain: Terrain::Plains,
+            tile_id: TileId::Core6BlueCity,
+            site: Some(Site {
+                site_type: SiteType::City,
+                owner: Some(p0_id.clone()),
+                is_conquered: true,
+                is_burned: false,
+                city_color: Some(BasicManaColor::Blue),
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: vec![p0_id.clone(), p0_id.clone(), p1_id.clone()],
+        },
+    );
+
+    // Timeout at Round 6 with 1/3 cities conquered -> objective_completed = Some(false)
+    state.round = 6;
+    state.end_of_round_announced_by = None;
+    let res_fail = crate::scoring::calculate_final_scores(&state);
+    assert_eq!(res_fail.objective_completed, Some(false));
+    assert!(!res_fail.is_tied, "coop team score must never be marked tied");
+    assert_eq!(res_fail.player_results[0].base_score, 10);
+    assert_eq!(res_fail.player_results[1].base_score, 10);
+    assert_eq!(
+        res_fail.player_results[0].total_score,
+        res_fail.player_results[1].total_score
+    );
+
+    let ach = res_fail.player_results[0].achievements.as_ref().unwrap();
+    for cat in &ach.category_scores {
+        assert_eq!(cat.title_bonus, 0, "no titles in coop");
+        assert!(!cat.has_title, "no titles in coop");
+        match cat.category {
+            AchievementCategory::GreatestKnowledge => assert_eq!(cat.base_points, 2),
+            AchievementCategory::GreatestLoot => assert_eq!(cat.base_points, 2),
+            // Rulebook: -2 per wound (no -3 title penalty in coop)
+            AchievementCategory::GreatestBeating => assert_eq!(cat.base_points, -4),
+            _ => assert_eq!(cat.base_points, 0),
+        }
+    }
+    // 1 conquered city = +10; p1 does NOT lead any city so NO +10 bonus; NO +15; NO time bonuses.
+    assert_eq!(res_fail.player_results[0].module_results[0].points, 10);
+    assert_eq!(res_fail.player_results[0].module_results[1].points, 0);
+    // base 10 + ach (2 + 2 - 4 = 0) + modules (10 + 0) = 20
+    assert_eq!(res_fail.player_results[0].total_score, 20);
+
+    // Conquering all 3 cities with p1 leading c2 -> +10*3 + 15 + 10 = 55, plus time efficiency!
+    let c2 = HexCoord::new(15, 0);
+    let c3 = HexCoord::new(20, 0);
+    for (coord, leader) in [(c2, &p1_id), (c3, &p0_id)] {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::Core8RedCity,
+                site: Some(Site {
+                    site_type: SiteType::City,
+                    owner: Some(leader.clone()),
+                    is_conquered: true,
+                    is_burned: false,
+                    city_color: Some(BasicManaColor::Red),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: vec![leader.clone()],
+            },
+        );
+    }
+    state.round = 4; // 2 early rounds -> +60
+    let dummy_cards = state.dummy_player.as_ref().unwrap().deck.len() as i32;
+    let res_win = crate::scoring::calculate_final_scores(&state);
+    assert_eq!(res_win.objective_completed, Some(true));
+    assert!(!res_win.is_tied);
+    assert_eq!(res_win.player_results[0].module_results[0].points, 55);
+    assert_eq!(
+        res_win.player_results[0].module_results[1].points,
+        60 + dummy_cards + 5
+    );
+}
+

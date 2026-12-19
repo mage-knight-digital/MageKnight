@@ -550,7 +550,10 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
 
     if site.is_conquered {
         // Other-player keep assault: conquered Keep owned by someone else
-        if site.site_type == SiteType::Keep {
+        // (forbidden against teammates in cooperative scenarios).
+        if site.site_type == SiteType::Keep
+            && !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
+        {
             if let Some(ref owner) = site.owner {
                 let current_player_id = &state.players[player_idx].id;
                 if owner != current_player_id {
@@ -711,6 +714,35 @@ pub(crate) fn enter_assault_combat(
     )
 }
 
+/// Whether multiple heroes may share `hex` at the end of a turn (Portal or conquered City).
+pub(crate) fn allows_hero_stacking(hex: &HexState) -> bool {
+    hex.site.as_ref().is_some_and(|s| {
+        s.site_type == SiteType::Portal || (s.site_type == SiteType::City && s.is_conquered)
+    })
+}
+
+/// Whether `player_idx` is blocked from ending their turn because they share a
+/// non-City, non-Portal hex with an ally in a cooperative scenario.
+pub(crate) fn is_blocked_from_ending_turn_by_ally(state: &GameState, player_idx: usize) -> bool {
+    if !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config) {
+        return false;
+    }
+    let Some(pos) = state.players[player_idx].position else {
+        return false;
+    };
+    let Some(hex) = state.map.hexes.get(&pos.key()) else {
+        return false;
+    };
+    if allows_hero_stacking(hex) {
+        return false;
+    }
+    state
+        .players
+        .iter()
+        .enumerate()
+        .any(|(idx, p)| idx != player_idx && p.position == Some(pos))
+}
+
 /// Whether `coord` is a safe space for `player_idx` to end movement on.
 ///
 /// Requires the hex to be revealed, passable (`get_terrain_cost` is `Some` or an
@@ -751,10 +783,7 @@ pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoor
     if detect_assault(state, player_idx, coord).is_some() {
         return false;
     }
-    let allows_hero_stacking = hex.site.as_ref().is_some_and(|s| {
-        s.site_type == SiteType::Portal || (s.site_type == SiteType::City && s.is_conquered)
-    });
-    if !allows_hero_stacking
+    if !allows_hero_stacking(hex)
         && state
             .players
             .iter()

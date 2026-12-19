@@ -181,6 +181,18 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
+    // Cooperative end-of-round tactic removal phase (`VoteOne`, host = player 0).
+    if state.round_phase == RoundPhase::TacticRemoval {
+        for tactic_id in crate::action_pipeline::eligible_removable_tactics(state) {
+            actions.push(LegalAction::RemoveTactic { tactic_id });
+        }
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+
     let player = &state.players[player_idx];
 
     // Pending choice blocks everything else (turn-start tactic pendings reach here;
@@ -355,6 +367,7 @@ pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize>
 pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
     match state.round_phase {
         RoundPhase::TacticsSelection => state.current_tactic_selector.as_ref(),
+        RoundPhase::TacticRemoval => state.players.first().map(|p| &p.id),
         RoundPhase::PlayerTurns => {
             if let Some(idx) = crate::volkare::volkare_attack_active_player(state) {
                 return state.players.get(idx).map(|p| &p.id);

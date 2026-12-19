@@ -53,6 +53,7 @@ pub(super) fn enumerate_turn_options(
     let rule_5a_exception = player.hand.is_empty() && !player.deck.is_empty();
     if !is_resting
         && !player.pending.has_active()
+        && !crate::movement::is_blocked_from_ending_turn_by_ally(state, player_idx)
         && (rule_5a_exception
             || player
                 .flags

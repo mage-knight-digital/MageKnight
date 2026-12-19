@@ -848,6 +848,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::SelectTactic { tactic_id } => {
             format!("Select tactic: {}", tactic_display(tactic_id.as_str()))
         }
+        LegalAction::RemoveTactic { tactic_id } => {
+            format!("Remove tactic: {}", tactic_display(tactic_id.as_str()))
+        }
         LegalAction::PlayCardBasic { card_id, .. } => {
             format!("Play {} (basic)", card_name(card_id.as_str()))
         }

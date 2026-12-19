@@ -26,7 +26,7 @@ import type { VolkareAttackDecision } from "./VolkareAttackDecision";
  * lookups or validation required. Enumerated by `enumerate_legal_actions()`
  * in mk-engine, consumed by `apply_legal_action()`.
  */
-export type LegalAction = { "SelectTactic": { tactic_id: TacticId, } } | { "PlayCardBasic": { hand_index: number, card_id: CardId, } } | { "PlayCardPowered": { hand_index: number, card_id: CardId, 
+export type LegalAction = { "SelectTactic": { tactic_id: TacticId, } } | { "RemoveTactic": { tactic_id: TacticId, } } | { "PlayCardBasic": { hand_index: number, card_id: CardId, } } | { "PlayCardPowered": { hand_index: number, card_id: CardId, 
 /**
  * Mana color used to power. `None` for free-powered artifacts.
  */
