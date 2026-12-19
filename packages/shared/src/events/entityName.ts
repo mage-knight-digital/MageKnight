@@ -11,6 +11,11 @@ const APOSTROPHE_WORDS: ReadonlyMap<string, string> = new Map([
   ["wolfs", "Wolf's"],
 ]);
 
+/** "EndTurn" reads as "End Turn". */
+export function splitPascalCase(name: string): string {
+  return name.replace(/([a-z])([A-Z])/g, "$1 $2");
+}
+
 /** "arythea_power_of_pain" reads as "Power of Pain". */
 export function formatEntityName(id: string): string {
   return id

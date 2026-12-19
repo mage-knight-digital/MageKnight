@@ -119,6 +119,7 @@ describe("the cards in front of you", () => {
       for (const count of [1, 2, 12]) {
         const cards = getPlayedCards(many.slice(0, count), [], ME);
         const slots = getPlayedCardSlots(cards, viewport, "board");
+        expect(slots).toHaveLength(cards.length);
         for (const slot of slots) {
           const halfWidth = (baseWidth * slot.scale) / 2;
           expect(Number.isFinite(slot.x)).toBe(true);
@@ -141,7 +142,9 @@ describe("the cards in front of you", () => {
     for (const viewport of [{ width: 650, height: 720 }, SMALL_LAPTOP, DESKTOP]) {
       const { left, width } = getTableMiddle(viewport);
       const height = getPlayedCardHeight(viewport);
-      getPlayedCardSlots(cards, viewport, "board").forEach((slot, index) => {
+      const slots = getPlayedCardSlots(cards, viewport, "board");
+      expect(slots).toHaveLength(cards.length);
+      slots.forEach((slot, index) => {
         const halfWidth = ((cards[index]?.isSideways ? height : height * CARD_ASPECT) * slot.scale) / 2;
         expect(slot.x - halfWidth).toBeGreaterThanOrEqual(left - 0.01);
         expect(slot.x + halfWidth).toBeLessThanOrEqual(left + width + 0.01);
