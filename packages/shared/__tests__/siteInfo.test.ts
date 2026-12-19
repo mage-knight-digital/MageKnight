@@ -3,6 +3,8 @@ import {
   SITE_GRAVEYARD,
   SITE_HIDDEN_VALLEY,
   SITE_NECROPOLIS,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
   getSitePanelInfo,
   getSiteTooltipInfo,
 } from "../src/index.js";
@@ -77,5 +79,170 @@ describe("overlay tile site metadata", () => {
       "Healing Essence",
       "Movement",
     ]);
+  });
+});
+
+const ALL_15_BOARD_SITES = [
+  "keep",
+  "mage_tower",
+  "tomb",
+  "ancient_ruins",
+  "magical_glade",
+  "mine",
+  "village",
+  "monastery",
+  "dungeon",
+  "monster_den",
+  "spawning_grounds",
+  "city",
+  "deep_mine",
+  "maze",
+  "labyrinth",
+] as const;
+
+describe("all 15 board site definitions", () => {
+  it("returns non-null tooltip and panel metadata for every board site type", () => {
+    for (const siteType of ALL_15_BOARD_SITES) {
+      for (const isConquered of [false, true]) {
+        for (const timeOfDay of [TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT]) {
+          const ctx = {
+            siteType,
+            isConquered,
+            timeOfDay,
+            hasUnrevealedEnemies: !isConquered,
+            hasEnemies: !isConquered,
+            mineColor: "red" as const,
+            cityColor: "green" as const,
+          };
+          const tooltip = getSiteTooltipInfo(ctx);
+          const panel = getSitePanelInfo(ctx);
+          expect(tooltip, `${siteType} tooltip`).not.toBeNull();
+          expect(tooltip!.name.length, `${siteType} name`).toBeGreaterThan(0);
+          expect(panel, `${siteType} panel`).not.toBeNull();
+        }
+      }
+    }
+  });
+
+  it("treats monastery with isBurned=true as burned even when isConquered=false", () => {
+    const ctx = { siteType: "monastery", isConquered: false, isBurned: true };
+    const tooltip = getSiteTooltipInfo(ctx);
+    const panel = getSitePanelInfo(ctx);
+
+    expect(tooltip?.name).toBe("Burned Monastery");
+    expect(tooltip?.interaction).toBe("Destroyed - no services available");
+    expect(tooltip?.special).toBeUndefined();
+    expect(panel?.services).toBeUndefined();
+    expect(panel?.sections?.[0]?.title).toBe("Destroyed");
+  });
+
+  it("formats city colors and switches between garrison assault and full services", () => {
+    for (const color of ["white", "green", "red", "blue"] as const) {
+      const expectedName = `${color[0]!.toUpperCase()}${color.slice(1)} City`;
+      const unconqueredNight = {
+        siteType: "city",
+        isConquered: false,
+        cityColor: color,
+        timeOfDay: TIME_OF_DAY_NIGHT,
+        hasUnrevealedEnemies: true,
+      };
+      expect(getSiteTooltipInfo(unconqueredNight)).toEqual({
+        name: expectedName,
+        fight: "City garrison (revealed on assault)",
+        special: ["Fortified (Siege required)", "Assault: −1 Reputation"],
+      });
+      expect(getSitePanelInfo(unconqueredNight)).toEqual({
+        fight: "City garrison (revealed on assault)",
+        isFortified: true,
+        special: ["Assault: −1 Reputation"],
+      });
+
+      const conquered = { siteType: "city", isConquered: true, cityColor: color };
+      expect(getSiteTooltipInfo(conquered)).toEqual({
+        name: expectedName,
+        interaction: "Full city services",
+      });
+      expect(getSitePanelInfo(conquered)).toEqual({
+        services: ["Full city services available"],
+      });
+    }
+
+    // Defaults to Blue City when cityColor is omitted
+    expect(getSiteTooltipInfo({ siteType: "city", isConquered: false })?.name).toBe("Blue City");
+  });
+
+  it("preserves special bullets without sections for all 7 migrated sites", () => {
+    const cases = [
+      {
+        siteType: "dungeon",
+        unconqueredReward: "Spell (gold/black die) or Artifact (color die)",
+        expectedSpecial: ["Night mana rules (no gold, black available)", "No units allowed"],
+      },
+      {
+        siteType: "monster_den",
+        unconqueredReward: "2 Crystal rolls",
+        expectedSpecial: ["Undefeated enemy remains"],
+      },
+      {
+        siteType: "spawning_grounds",
+        unconqueredReward: "1 Artifact + 3 Crystal rolls",
+        expectedSpecial: ["Undefeated enemies remain"],
+      },
+      {
+        siteType: "maze",
+        unconqueredReward: "Varies by path (2/4/6 Move cost)",
+        expectedSpecial: ["One unit allowed", "Enemy discarded after combat"],
+      },
+      {
+        siteType: "labyrinth",
+        unconqueredReward: "Varies by path + Advanced Action",
+        expectedSpecial: ["One unit allowed", "Enemy discarded after combat"],
+      },
+    ];
+
+    for (const c of cases) {
+      const panelDay = getSitePanelInfo({
+        siteType: c.siteType,
+        isConquered: false,
+        timeOfDay: TIME_OF_DAY_DAY,
+        hasUnrevealedEnemies: true,
+      });
+      expect(panelDay?.sections).toBeUndefined();
+      expect(panelDay?.reward).toBe(c.unconqueredReward);
+      expect(panelDay?.special).toEqual(c.expectedSpecial);
+
+      const panelNight = getSitePanelInfo({
+        siteType: c.siteType,
+        isConquered: false,
+        timeOfDay: TIME_OF_DAY_NIGHT,
+        hasUnrevealedEnemies: true,
+      });
+      expect(panelNight?.fight).toContain("(revealed on assault)");
+    }
+
+    const conqueredDungeon = getSitePanelInfo({ siteType: "dungeon", isConquered: true });
+    expect(conqueredDungeon?.reward).toBe("Fame only");
+
+    const deepMinePanel = getSitePanelInfo({ siteType: "deep_mine", isConquered: false });
+    expect(deepMinePanel).toEqual({
+      services: ["End turn here: Gain 1 crystal (choose color)"],
+    });
+    expect(getSiteTooltipInfo({ siteType: "deep_mine", isConquered: false })).toEqual({
+      name: "Deep Mine",
+      interaction: "End turn: Gain crystal (choose color)",
+    });
+  });
+
+  it("formats mine colors for occupied and liberated mines", () => {
+    for (const color of ["white", "green", "red", "blue"] as const) {
+      const expectedName = `${color[0]!.toUpperCase()}${color.slice(1)} Mine`;
+      const liberated = getSiteTooltipInfo({
+        siteType: "mine",
+        isConquered: true,
+        mineColor: color,
+      });
+      expect(liberated?.name).toBe(expectedName);
+      expect(liberated?.interaction).toBe(`End turn: Gain ${color} crystal`);
+    }
   });
 });

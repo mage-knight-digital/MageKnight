@@ -765,6 +765,7 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
       sessionMode: SESSION_MODE_REPLAY,
       connectionStatus: null,
       seed: replaySeed,
+      lastActionError: null,
     }),
     [currentState, accumulatedEvents, playerId, replayActionLog, replaySeed]
   );
