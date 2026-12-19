@@ -1,5 +1,5 @@
 import { useContext } from "react";
-import { GameContext, type GameContextValue } from "../context/GameContext";
+import { GameContext, type GameContextValue } from "../contexts/GameContext";
 
 export function useGame(): GameContextValue {
   const context = useContext(GameContext);

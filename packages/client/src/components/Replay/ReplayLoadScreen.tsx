@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect, type ChangeEvent } from "react";
 import {
   validateReplayArtifact,
   type ArtifactData,
-} from "../../context/ReplayProvider";
+} from "../../contexts/ReplayProvider";
 import "./ReplayLoadScreen.css";
 
 interface ArtifactListEntry {

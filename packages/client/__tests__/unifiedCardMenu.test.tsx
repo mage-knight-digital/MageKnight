@@ -6,7 +6,7 @@ import {
   type CardId,
   type PlayableCard,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { getHeldPlayedCardId } from "../src/components/CardInteraction/cardPlayAnswer";
 import {

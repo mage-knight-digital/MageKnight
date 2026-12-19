@@ -19,7 +19,7 @@ import {
   SCORING_MODULE_VICTORY_POINTS,
 } from "@mage-knight/shared";
 import type { FinalScoreResult } from "../src/rust";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider, useOverlay } from "../src/contexts/OverlayContext";
 import { GameOverOverlay } from "../src/components/Overlays/GameOverOverlay";
 import { WaitingOverlay } from "../src/components/WaitingOverlay";

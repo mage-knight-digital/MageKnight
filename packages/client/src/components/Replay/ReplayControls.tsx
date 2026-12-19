@@ -1,6 +1,6 @@
 import { useEffect, useCallback, type ChangeEvent } from "react";
 import { useReplay } from "../../hooks/useReplay";
-import { SPEED_OPTIONS } from "../../context/ReplayProvider";
+import { SPEED_OPTIONS } from "../../contexts/ReplayProvider";
 import "./ReplayControls.css";
 
 export function ReplayControls() {

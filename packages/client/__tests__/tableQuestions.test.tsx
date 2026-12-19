@@ -10,7 +10,7 @@ import {
   UNIT_STATE_SPENT,
   type CardId,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import {
   AnimationDispatcherProvider,
   useAnimationDispatcher,
