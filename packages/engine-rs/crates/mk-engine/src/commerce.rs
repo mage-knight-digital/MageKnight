@@ -194,21 +194,32 @@ pub(crate) fn site_accessible_for_interaction(site: &Site) -> bool {
     }
 }
 
+/// Whether the current unit offer contains a unit recruitable at a Magical Glade
+/// (or Hidden Valley, which acts as a Magical Glade).
+pub(crate) fn has_glade_recruitable_unit_in_offer(state: &GameState) -> bool {
+    state.offers.units.iter().any(|u| {
+        get_unit(u.as_str())
+            .is_some_and(|def| def.recruit_sites.contains(&RecruitSite::MagicalGlade))
+    })
+}
+
 /// Whether the player can start an interaction window (`BeginInteraction`) at `site`.
-pub(crate) fn can_begin_interaction(player: &PlayerState, site: &Site) -> bool {
+pub(crate) fn can_begin_interaction(state: &GameState, player: &PlayerState, site: &Site) -> bool {
     let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
     let is_healing = player
         .flags
         .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+    let site_supports_interaction = is_inhabited(site.site_type)
+        || (acts_as_magical_glade(site.site_type) && has_glade_recruitable_unit_in_offer(state));
 
     !is_interacting
         && !is_healing
-        && is_inhabited(site.site_type)
+        && site_supports_interaction
         && !player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
         && site_accessible_for_interaction(site)
-        && (site.site_type != SiteType::Monastery || !site.is_burned)
+        && !site.is_burned
 }
 
 /// Common preconditions for all commerce and recruitment actions:

@@ -71,6 +71,7 @@ function getFortifiedRevealBody(context: SiteInfoContext): string[] | null {
 }
 
 export const SITE_VOLKARES_CAMP = "volkares_camp" as const;
+export const SITE_MAGICAL_GLADE = "magical_glade" as const;
 export const SITE_HIDDEN_VALLEY = "hidden_valley" as const;
 export const SITE_NECROPOLIS = "necropolis" as const;
 export const SITE_GRAVEYARD = "graveyard" as const;

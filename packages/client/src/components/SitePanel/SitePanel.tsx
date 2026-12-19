@@ -14,6 +14,7 @@ import {
   TIME_OF_DAY_NIGHT,
   SITE_GRAVEYARD,
   SITE_HIDDEN_VALLEY,
+  SITE_MAGICAL_GLADE,
   SITE_NECROPOLIS,
   SITE_VOLKARES_CAMP,
   ENEMIES,
@@ -29,6 +30,7 @@ import {
   RECRUIT_SITE_MAGE_TOWER,
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_CITY,
+  RECRUIT_SITE_MAGICAL_GLADE,
   type Element,
 } from "@mage-knight/shared";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
@@ -51,13 +53,16 @@ import "./SitePanel.css";
 /**
  * Map site type string to RecruitSite constant
  */
-function getRecruitSiteFromType(siteType: string): RecruitSite | null {
+export function getRecruitSiteFromType(siteType: string): RecruitSite | null {
   switch (siteType) {
     case "village": return RECRUIT_SITE_VILLAGE;
     case "keep": return RECRUIT_SITE_KEEP;
     case "mage_tower": return RECRUIT_SITE_MAGE_TOWER;
     case "monastery": return RECRUIT_SITE_MONASTERY;
     case "city": return RECRUIT_SITE_CITY;
+    case SITE_MAGICAL_GLADE:
+    case SITE_HIDDEN_VALLEY:
+      return RECRUIT_SITE_MAGICAL_GLADE;
     default: return null;
   }
 }
