@@ -4,6 +4,7 @@ import {
   RUST_EVENT_GAME_STARTED,
   type ClientGameState,
   type ConnectionStatus,
+  type DevFixtureRequest,
   type LegalAction,
   type SessionMode,
 } from "../rust";
@@ -47,6 +48,10 @@ export interface GameContextValue {
   launchMode?: string;
   /** Game seed when known, or null when redacted/unavailable. */
   seed: number | null;
+  /** Dev-local playtest fixture launcher (undefined outside dev local sessions). */
+  launchDevFixture?: (params: DevFixtureRequest) => boolean;
+  /** Latest inline error from a rejected dev fixture launch. */
+  devFixtureError?: string | null;
 }
 
 /** Keep at most the most recent `maxEntries` action log items. */

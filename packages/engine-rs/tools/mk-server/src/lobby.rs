@@ -19,7 +19,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::protocol::{
     default_multiplayer_scenario_id, LobbySlot, LobbyState, LobbyStatus, RoomBootstrapResponse,
-    ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_GAME_ALREADY_STARTED,
+    ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_DEBUG_UNAVAILABLE,
+    ERR_GAME_ALREADY_STARTED,
     ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN,
     ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PAYLOAD, ERR_INVALID_PLAYER_COUNT,
     ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
@@ -155,6 +156,7 @@ pub enum LobbyError {
     InvalidPlayerCount(usize),
     InvalidPayload(String),
     InvalidScenario(String),
+    DebugUnavailable(String),
     GameNotFound(String),
     GameAlreadyStarted(String),
     GameNotStarted(String),
@@ -190,6 +192,7 @@ impl LobbyError {
             Self::InvalidPlayerCount(_) => ERR_INVALID_PLAYER_COUNT,
             Self::InvalidPayload(_) => ERR_INVALID_PAYLOAD,
             Self::InvalidScenario(_) => ERR_INVALID_SCENARIO,
+            Self::DebugUnavailable(_) => ERR_DEBUG_UNAVAILABLE,
             Self::GameNotFound(_) => ERR_GAME_NOT_FOUND,
             Self::GameAlreadyStarted(_) => ERR_GAME_ALREADY_STARTED,
             Self::GameNotStarted(_) => ERR_GAME_NOT_STARTED,
@@ -215,7 +218,9 @@ impl LobbyError {
                     "Online games require {MIN_ONLINE_PLAYERS}-{MAX_ONLINE_PLAYERS} players, got {count}."
                 )
             }
-            Self::InvalidPayload(reason) | Self::InvalidScenario(reason) => reason.clone(),
+            Self::InvalidPayload(reason)
+            | Self::InvalidScenario(reason)
+            | Self::DebugUnavailable(reason) => reason.clone(),
             Self::GameNotFound(game_id) => {
                 format!("Game '{game_id}' was not found or has expired.")
             }
@@ -256,6 +261,7 @@ impl LobbyError {
             | Self::NotInLobby
             | Self::ActionNotLegal => StatusCode::BAD_REQUEST,
             Self::InvalidSession => StatusCode::UNAUTHORIZED,
+            Self::DebugUnavailable(_) => StatusCode::FORBIDDEN,
             Self::GameNotFound(_) | Self::PlayerNotInRoom => StatusCode::NOT_FOUND,
             Self::GameAlreadyStarted(_)
             | Self::GameNotStarted(_)

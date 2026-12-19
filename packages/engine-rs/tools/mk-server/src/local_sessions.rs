@@ -11,7 +11,7 @@ use mk_engine::setup::{
     place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
 };
 use mk_engine::undo::UndoStack;
-use mk_env::training_scenario::{create_training_game_with_expansions, TrainingScenario};
+use mk_env::training_scenario::{try_create_training_game_with_expansions, TrainingScenario};
 use mk_types::enums::{DayNightSequence, Hero};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
@@ -36,12 +36,16 @@ pub const DEFAULT_MAX_LOCAL_SESSIONS_PER_CALLER: usize = 8;
 pub const DEFAULT_DISCONNECTED_TTL: Duration = Duration::from_secs(15 * 60);
 const MAX_RETAINED_EVENT_BATCHES: usize = 64;
 
-/// Parse a scenario string: either a named preset or raw JSON.
-fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
+/// Parse a scenario string: either a public named preset or (when dev debug is
+/// enabled) a raw JSON `TrainingScenario`.
+fn parse_scenario_string(s: &str, dev_debug_enabled: bool) -> Result<TrainingScenario, LobbyError> {
     match TrainingScenario::preset(s) {
         Some(preset) => Ok(preset),
+        None if !dev_debug_enabled => Err(LobbyError::DebugUnavailable(
+            "Custom scenarios are unavailable for this server or session.".to_string(),
+        )),
         None => serde_json::from_str(s)
-            .map_err(|e| format!("Unknown preset '{s}' and invalid JSON: {e}")),
+            .map_err(|e| LobbyError::InvalidPayload(format!("Unknown preset '{s}' and invalid JSON: {e}"))),
     }
 }
 
@@ -80,11 +84,11 @@ impl GameSession {
         hero: Hero,
         scenario: &TrainingScenario,
         enabled_expansions: &[ExpansionId],
-    ) -> Self {
+    ) -> Result<Self, String> {
         let result =
-            create_training_game_with_expansions(seed, hero, scenario, enabled_expansions);
+            try_create_training_game_with_expansions(seed, hero, scenario, enabled_expansions)?;
         let events = initial_events(&result.state, seed, hero);
-        Self {
+        Ok(Self {
             state: result.state,
             undo_stack: result.undo_stack,
             view: SessionView::Solo {
@@ -92,7 +96,7 @@ impl GameSession {
             },
             pending_events: events,
             retained_event_batches: VecDeque::new(),
-        }
+        })
     }
 
     /// Solo game for a named engine scenario (e.g. `solo_conquest`).
@@ -294,6 +298,7 @@ pub(crate) struct NewGameParams {
     pub(crate) enabled_expansions: Option<Vec<ExpansionId>>,
     pub(crate) day_night_sequence: Option<DayNightSequence>,
     pub(crate) balanced_development: Option<bool>,
+    pub(crate) dev_debug_enabled: bool,
 }
 
 pub(crate) fn create_session_from_new_game(
@@ -322,13 +327,9 @@ pub(crate) fn create_session_from_new_game(
                     validate_hero_available(hero, &enabled_expansions)
                         .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
                     let training_scenario =
-                        parse_scenario_string(s).map_err(LobbyError::InvalidPayload)?;
-                    Ok(GameSession::new_solo(
-                        seed,
-                        hero,
-                        &training_scenario,
-                        &enabled_expansions,
-                    ))
+                        parse_scenario_string(s, params.dev_debug_enabled)?;
+                    GameSession::new_solo(seed, hero, &training_scenario, &enabled_expansions)
+                        .map_err(LobbyError::InvalidPayload)
                 }
                 (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario(
                     seed,

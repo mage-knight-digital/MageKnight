@@ -120,7 +120,7 @@ mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
 ### Tool Binaries
 
 - **mk-cli** (`tools/mk-cli/`): CLI game runner with random and human play modes
-- **mk-server** (`tools/mk-server/`): WebSocket server bridging Rust engine to React client
+- **mk-server** (`tools/mk-server/`): WebSocket server bridging Rust engine to React client (dev playtest fixtures via `dev_launch_fixture` / raw JSON `scenario` require `MK_DEV_DEBUG=1` plus debug build or `--features dev-debug`)
 - **mk-combat-search** (`tools/mk-combat-search/`): Exhaustive combat tree search benchmark (DFS vs MCTS)
 
 ### Other Packages

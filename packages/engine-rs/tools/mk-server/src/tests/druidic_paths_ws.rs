@@ -84,7 +84,7 @@ fn action_payload(epoch: u64, action: &LegalAction) -> Value {
 async fn druidic_paths_full_stack_websocket_roundtrip() {
     let registry = Arc::new(Mutex::new(RoomRegistry::new()));
     let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-    let app = build_router(registry, local_sessions, None);
+    let app = build_router(registry, local_sessions, None, false);
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind ephemeral port");

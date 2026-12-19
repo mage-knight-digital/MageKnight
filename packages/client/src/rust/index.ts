@@ -41,6 +41,7 @@ export {
 export {
   RustGameConnection,
   type ConnectionStatus,
+  type DevFixtureRequest,
   type RustGameConnectionOptions,
 } from "./RustGameConnection";
 export {
@@ -61,6 +62,7 @@ export {
   ERR_HERO_NOT_AVAILABLE,
   ERR_NOT_IN_LOBBY,
   ERR_INVALID_PAYLOAD,
+  ERR_DEBUG_UNAVAILABLE,
   ERR_SERVER_AT_CAPACITY,
   ERR_PROTOCOL_MISMATCH,
   ERR_NETWORK,

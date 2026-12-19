@@ -762,3 +762,44 @@
   padding-left: 0.25rem;
   border-left: 2px solid var(--border-default);
 }
+
+/* ============================================
+   Playtest Tab (dev + local only)
+   ============================================ */
+
+.playtest-tab__field-row {
+  margin-top: 0.5rem;
+}
+
+.playtest-tab__label {
+  width: 100%;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.playtest-tab__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.playtest-tab__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.playtest-tab__crystals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.playtest-tab__grid-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
