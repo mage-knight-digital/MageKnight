@@ -397,6 +397,12 @@ pub enum LegalAction {
         token_id: FactionTokenId,
         bonus: FactionTokenDiscardBonus,
     },
+    /// Explicitly end the movement phase when pursued (allows combat-only hands to trigger Pursuit).
+    EndMovement,
+    /// Choose the tied closest hex for a pursuing enemy token to move into.
+    ResolvePursuitMove {
+        target: HexCoord,
+    },
     ResolveVolkareAttack {
         decision: VolkareAttackDecision,
     },

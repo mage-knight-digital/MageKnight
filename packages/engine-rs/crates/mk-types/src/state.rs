@@ -87,6 +87,7 @@ bitflags! {
         const PEACEFUL_MOMENT_ALLOW_REFRESH    = 1 << 21;
         const IS_OUT_OF_TURN_LIMITED_COMBAT     = 1 << 22;
         const TOOK_TURN_IN_ADVANCE              = 1 << 23;
+        const PURSUIT_RESOLVED_THIS_TURN        = 1 << 24;
     }
 }
 
@@ -561,6 +562,12 @@ pub enum CombatEnemyOrigin {
     VolkareTroop { token_id: EnemyTokenId },
     /// General Volkare's personal attack participant (untargetable, immune to special effects).
     VolkarePersonal { die_color: ManaColor },
+    /// Pursuing enemy token tracked in `GameState::pursuing_enemies` (Shades of Tezla).
+    Pursuer {
+        pursuer_id: u64,
+        token_id: EnemyTokenId,
+        color: EnemyColor,
+    },
 }
 
 impl Default for CombatEnemyOrigin {
@@ -612,7 +619,8 @@ impl CombatEnemy {
         match &self.origin {
             CombatEnemyOrigin::MapToken { token_id, .. }
             | CombatEnemyOrigin::Summoned { token_id, .. }
-            | CombatEnemyOrigin::VolkareTroop { token_id } => Some(token_id),
+            | CombatEnemyOrigin::VolkareTroop { token_id }
+            | CombatEnemyOrigin::Pursuer { token_id, .. } => Some(token_id),
             CombatEnemyOrigin::EncounterOnly { token_id } => token_id.as_ref(),
             CombatEnemyOrigin::SummonedReturned | CombatEnemyOrigin::VolkarePersonal { .. } => None,
         }
@@ -1252,6 +1260,19 @@ impl VolkareArmyState {
     }
 }
 
+/// A pursuing enemy token marked with a Hero's shield (Shades of Tezla).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PursuingEnemy {
+    pub id: u64,
+    pub token_id: EnemyTokenId,
+    pub enemy_id: EnemyId,
+    pub color: EnemyColor,
+    pub target_player_id: PlayerId,
+    pub coord: HexCoord,
+    /// True after surviving combat undefeated (flips back on the next turn it would move or attack).
+    pub is_flipped: bool,
+}
+
 /// Volkare entity state (Lost Legion antagonist).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolkareState {
@@ -1497,6 +1518,10 @@ pub struct GameState {
     // Lost Legion antagonist
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare: Option<VolkareState>,
+
+    // Shades of Tezla pursuing enemies
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pursuing_enemies: Vec<PursuingEnemy>,
 
     /// Monotonically increasing turn counter (incremented each time a real player starts a turn).
     /// Used for solo interactive skill self-return window tracking.

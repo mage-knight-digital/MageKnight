@@ -63,6 +63,8 @@ struct CombatEndSummary {
     failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)>,
     summoned_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
     defeated_volkare_tokens: Vec<EnemyTokenId>,
+    defeated_pursuers: Vec<(u64, EnemyTokenId, EnemyColor)>,
+    surviving_pursuer_ids: Vec<u64>,
     participant_player_ids: Vec<PlayerId>,
 }
 
@@ -124,7 +126,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         });
     let all_non_summoned_defeated = non_summoned_count > 0 && all_non_summoned_defeated;
     let all_volkare_troops_defeated = combat.all_volkare_troops_defeated();
-    let site_conquered = if combat.is_volkare_combat() {
+    let site_conquered = if combat.is_volkare_combat() || combat.combat_context == CombatContext::Pursuit {
         false
     } else {
         (has_any_required && all_required_defeated)
@@ -137,6 +139,8 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     let mut failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
     let mut summoned_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
     let mut defeated_volkare_tokens: Vec<EnemyTokenId> = Vec::new();
+    let mut defeated_pursuers: Vec<(u64, EnemyTokenId, EnemyColor)> = Vec::new();
+    let mut surviving_pursuer_ids: Vec<u64> = Vec::new();
 
     for enemy in &combat.enemies {
         match &enemy.origin {
@@ -166,6 +170,17 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
             CombatEnemyOrigin::VolkareTroop { token_id } => {
                 if enemy.is_defeated {
                     defeated_volkare_tokens.push(token_id.clone());
+                }
+            }
+            CombatEnemyOrigin::Pursuer {
+                pursuer_id,
+                token_id,
+                color,
+            } => {
+                if enemy.is_defeated {
+                    defeated_pursuers.push((*pursuer_id, token_id.clone(), *color));
+                } else {
+                    surviving_pursuer_ids.push(*pursuer_id);
                 }
             }
             CombatEnemyOrigin::VolkarePersonal { .. }
@@ -210,6 +225,8 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         failure_discard_tokens_by_hex,
         summoned_tokens_to_discard,
         defeated_volkare_tokens,
+        defeated_pursuers,
+        surviving_pursuer_ids,
         participant_player_ids,
     }
 }
@@ -328,7 +345,33 @@ fn reconcile_combat_tokens(
         state.enemy_tokens.discard_token(*color, token_id);
     }
 
-    // 4. Permanently remove defeated Volkare troops from Volkare's army and discard them
+    // 4. Remove defeated pursuing enemies & discard their tokens (unless kept for Puppet Master);
+    //    flip surviving pursuing enemies face-down in place so they recover next turn.
+    if !summary.defeated_pursuers.is_empty() {
+        let mut to_discard = Vec::with_capacity(summary.defeated_pursuers.len());
+        for (pursuer_id, token_id, color) in &summary.defeated_pursuers {
+            if let Some(pos) = state
+                .pursuing_enemies
+                .iter()
+                .position(|p| p.id == *pursuer_id)
+            {
+                state.pursuing_enemies.remove(pos);
+                to_discard.push((token_id.clone(), *color));
+            }
+        }
+        discard_unless_held(&mut state.enemy_tokens, &to_discard);
+    }
+    for &pursuer_id in &summary.surviving_pursuer_ids {
+        if let Some(p) = state
+            .pursuing_enemies
+            .iter_mut()
+            .find(|p| p.id == pursuer_id)
+        {
+            p.is_flipped = true;
+        }
+    }
+
+    // 5. Permanently remove defeated Volkare troops from Volkare's army and discard them
     //    unless kept/keepable for Puppet Master.
     if summary.defeated_volkare_tokens.is_empty() {
         Vec::new()
@@ -548,6 +591,9 @@ fn resolve_site_conquest(
             {
                 crate::volkare::remove_volkare_from_map(state);
             }
+        }
+        CombatContext::Pursuit => {
+            // Standalone Pursuit combat never conquers a site or withdraws the Hero.
         }
         CombatContext::MazeOrLabyrinth => {
             if summary.all_non_summoned_defeated {

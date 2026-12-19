@@ -31,11 +31,13 @@ import {
   extractDamageToUnitOptions,
   extractHexCostReductionTargets,
   extractMazeEntryActions,
+  extractPursuitMoveTargets,
   extractRewardSelectionActions,
   extractSiteActions,
   extractTerrainCostReductionOptions,
   extractThugsDamagePayment,
   extractTomeOfAllSpellsOptions,
+  extractTurnOptions,
   getEnemyDamageAssignment,
   getSiteHealingCost,
   groupCardActions,
@@ -45,6 +47,7 @@ import {
 } from "../legalActionUtils";
 import {
   PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION,
+  PENDING_KIND_PURSUIT_MOVE_CHOICE,
   type ClientCombatState,
   type ClientGameState,
   type ClientPlayer,
@@ -765,5 +768,21 @@ describe("multi-hex rampaging challenge helpers", () => {
     expect(extractConfirmRampagingChallenge([addA, confirm])).toBe(confirm);
     expect(extractConfirmRampagingChallenge([addA, "Undo"])).toBeUndefined();
     expect(PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION).toBe("challenge_rampaging_selection");
+  });
+});
+
+describe("Pursuit legal action helpers", () => {
+  it("extracts ResolvePursuitMove targets and EndMovement turn option", () => {
+    const moveA: LegalAction = { ResolvePursuitMove: { target: { q: -1, r: 1 } } };
+    const moveB: LegalAction = { ResolvePursuitMove: { target: { q: 1, r: 1 } } };
+
+    expect(extractPursuitMoveTargets(["Undo", moveA, "EndMovement", moveB])).toEqual([
+      { target: { q: -1, r: 1 }, action: moveA },
+      { target: { q: 1, r: 1 }, action: moveB },
+    ]);
+    const turnOptions = extractTurnOptions(["Undo", "EndMovement"]);
+    expect(turnOptions.canEndMovement).toBe(true);
+    expect(turnOptions.endMovementAction).toBe("EndMovement");
+    expect(PENDING_KIND_PURSUIT_MOVE_CHOICE).toBe("pursuit_move_choice");
   });
 });

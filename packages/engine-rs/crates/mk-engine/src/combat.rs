@@ -258,6 +258,19 @@ impl CombatEnemyEntry {
             is_required_for_conquest,
         }
     }
+
+    /// Construct a pursuing enemy entry linked to `GameState::pursuing_enemies` (`#515`).
+    pub fn pursuer(pursuer_id: u64, token_id: EnemyTokenId, color: EnemyColor) -> Self {
+        Self {
+            origin: CombatEnemyOrigin::Pursuer {
+                pursuer_id,
+                token_id: token_id.clone(),
+                color,
+            },
+            token_id,
+            is_required_for_conquest: false,
+        }
+    }
 }
 
 // =============================================================================
@@ -681,7 +694,8 @@ pub(crate) fn settle_defeated_enemies(
                 if record_keepable {
                     let pile_token_id = match &enemy.origin {
                         CombatEnemyOrigin::MapToken { token_id, .. }
-                        | CombatEnemyOrigin::VolkareTroop { token_id } => Some(token_id.clone()),
+                        | CombatEnemyOrigin::VolkareTroop { token_id }
+                        | CombatEnemyOrigin::Pursuer { token_id, .. } => Some(token_id.clone()),
                         CombatEnemyOrigin::EncounterOnly { .. }
                         | CombatEnemyOrigin::Summoned { .. }
                         | CombatEnemyOrigin::SummonedReturned

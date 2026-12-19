@@ -77,6 +77,8 @@ pub enum EndTurnError {
     MinimumTurnRequirementNotMet,
     /// Invalid player index.
     InvalidPlayerIndex,
+    /// Pursuit resolution failed before ending turn.
+    PursuitFailed(String),
 }
 
 // =============================================================================
@@ -106,8 +108,36 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                     return Err(EndTurnError::MinimumTurnRequirementNotMet);
                 }
                 // Rulebook "End of the Turn" step 2 (Forced Withdrawal) runs before
-                // step 4 site benefits so benefits apply to the destination space.
+                // Pursuit / step 4 site benefits so they apply to the destination space.
                 crate::movement::apply_forced_withdrawal_from_ally_hex(state, player_idx);
+
+                let is_coop_step8_invitee = state
+                    .pending_cooperative_assault_end_turn
+                    .as_ref()
+                    .is_some_and(|coop| coop.proposer_idx != player_idx);
+                if !is_coop_step8_invitee {
+                    match crate::pursuit::resolve_pursuit_end_of_movement(
+                        state, player_idx, false, false, true, None,
+                    ) {
+                        Ok(crate::pursuit::PursuitResolutionOutcome::Completed {
+                            entered_combat: true,
+                            ..
+                        })
+                        | Ok(crate::pursuit::PursuitResolutionOutcome::AwaitingMoveChoice {
+                            ..
+                        }) => {
+                            return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                        }
+                        Ok(crate::pursuit::PursuitResolutionOutcome::NotApplicable)
+                        | Ok(crate::pursuit::PursuitResolutionOutcome::Completed {
+                            entered_combat: false,
+                            ..
+                        }) => {}
+                        Err(e) => {
+                            return Err(EndTurnError::PursuitFailed(format!("{:?}", e)));
+                        }
+                    }
+                }
                 let player = &mut state.players[player_idx];
 
                 player.end_turn_step = EndTurnStage::ScheduledEffects;
@@ -868,6 +898,7 @@ fn reset_player_turn_inner(
     player.flags.remove(PlayerFlags::HAS_MOVED_THIS_TURN);
     player.flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     player.flags.remove(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    player.flags.remove(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
     player
         .flags
         .remove(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);

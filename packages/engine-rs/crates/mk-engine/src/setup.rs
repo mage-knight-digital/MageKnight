@@ -479,6 +479,7 @@ pub fn create_solo_game_with_scenario(
 
         pending_cooperative_assault: None,
         pending_cooperative_assault_end_turn: None,
+        pursuing_enemies: Vec::new(),
         pending_volkare_attack: None,
         last_volkare_attack_outcome: None,
         final_score_result: None,
@@ -715,6 +716,7 @@ pub fn create_multiplayer_game(
 
         pending_cooperative_assault: None,
         pending_cooperative_assault_end_turn: None,
+        pursuing_enemies: Vec::new(),
         pending_volkare_attack: None,
         last_volkare_attack_outcome: None,
         final_score_result: None,

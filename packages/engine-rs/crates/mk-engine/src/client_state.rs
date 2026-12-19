@@ -109,6 +109,19 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .pending_cooperative_assault
             .as_ref()
             .and_then(|proposal| to_client_cooperative_assault(proposal, state)),
+        pursuing_enemies: state
+            .pursuing_enemies
+            .iter()
+            .map(|p| ClientPursuingEnemy {
+                id: p.id,
+                token_id: p.token_id.clone(),
+                enemy_id: p.enemy_id.clone(),
+                color: p.color,
+                target_player_id: p.target_player_id.clone(),
+                coord: p.coord,
+                is_flipped: p.is_flipped,
+            })
+            .collect(),
     }
 }
 
@@ -460,6 +473,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::ChallengeRampagingSelection(_) => {
             PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION
         }
+        ActivePending::PursuitMoveChoice(_) => "pursuit_move_choice",
     }
 }
 

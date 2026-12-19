@@ -200,6 +200,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         | LegalAction::HealUnitAtSite { .. }
         | LegalAction::SpendHealingOnUnit { .. } => "INTERACT",
         LegalAction::PlunderSite => "PLUNDER_VILLAGE",
+        LegalAction::EndMovement => crate::vocab::ACTION_END_MOVEMENT,
+        LegalAction::ResolvePursuitMove { .. } => crate::vocab::ACTION_RESOLVE_PURSUIT_MOVE,
         LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
@@ -443,6 +445,13 @@ fn populate_action_features(
                 entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
             }
             scalars[SLOT_HAS_UNIT] = 1.0;
+        }
+        LegalAction::ResolvePursuitMove { target } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((target.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((target.r - pos.r) as f32, 10.0);
         }
         LegalAction::ChallengeRampaging { hex } | LegalAction::AddRampagingHex { hex } => {
             let pos = player
@@ -731,6 +740,7 @@ fn populate_action_features(
         | LegalAction::ForfeitUnitReward
         | LegalAction::DisbandUnitForReward { .. }
         | LegalAction::ConfirmRampagingChallenge
+        | LegalAction::EndMovement
         | LegalAction::ForfeitTurn
         | LegalAction::UseFactionToken { .. }
         | LegalAction::Undo => {}
@@ -1438,6 +1448,8 @@ mod tests {
             LegalAction::ChallengeRampaging { hex },
             LegalAction::AddRampagingHex { hex },
             LegalAction::ConfirmRampagingChallenge,
+            LegalAction::EndMovement,
+            LegalAction::ResolvePursuitMove { target: hex },
             LegalAction::DeclareBlock { enemy_instance_id: enemy_inst.clone(), attack_index: 0 },
             LegalAction::ResolveAttack,
             LegalAction::SpendMoveOnCumbersome { enemy_instance_id: enemy_inst.clone() },

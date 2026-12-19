@@ -36,6 +36,7 @@ export type { ClientOffers } from "./ClientOffers";
 export type { ClientPendingInfo } from "./ClientPendingInfo";
 export type { ClientPlayer } from "./ClientPlayer";
 export type { ClientPlayerUnit } from "./ClientPlayerUnit";
+export type { ClientPursuingEnemy } from "./ClientPursuingEnemy";
 export type { ClientRuinsToken } from "./ClientRuinsToken";
 export type { ClientSite } from "./ClientSite";
 export type { ClientSourceDie } from "./ClientSourceDie";

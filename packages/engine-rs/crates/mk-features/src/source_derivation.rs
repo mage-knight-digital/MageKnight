@@ -11,9 +11,10 @@ use mk_types::state::GameState;
 
 use crate::vocab::{
     SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
-    SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_RAMPAGING_CHALLENGE_ADD,
-    SOURCE_RAMPAGING_CHALLENGE_CONFIRM, SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB,
-    SOURCE_VOLKARE_FLEE, SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
+    SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_PURSUIT_MOVE_CHOICE,
+    SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
+    SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
+    SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
 
 /// Derive the source string for a legal action and return its SOURCE_VOCAB index.
@@ -31,6 +32,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::Move { .. } => "normal.move",
         LegalAction::Explore { .. } => "normal.explore",
         LegalAction::ChallengeRampaging { .. } => "normal.challenge",
+        LegalAction::EndMovement => SOURCE_NORMAL_END_MOVEMENT,
+        LegalAction::ResolvePursuitMove { .. } => SOURCE_PURSUIT_MOVE_CHOICE,
         LegalAction::AddRampagingHex { .. } => SOURCE_RAMPAGING_CHALLENGE_ADD,
         LegalAction::ConfirmRampagingChallenge => SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
 
@@ -578,6 +581,8 @@ mod tests {
             LegalAction::ResolveHexCostReduction { coordinate: hex },
             LegalAction::AddRampagingHex { hex },
             LegalAction::ConfirmRampagingChallenge,
+            LegalAction::EndMovement,
+            LegalAction::ResolvePursuitMove { target: hex },
             LegalAction::ResolveTerrainCostReduction {
                 terrain: Terrain::Plains,
             },

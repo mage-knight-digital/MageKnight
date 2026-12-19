@@ -4,6 +4,7 @@ import {
   ACTION_CHALLENGE_RAMPAGING,
   ACTION_CONFIRM_RAMPAGING_CHALLENGE,
   ACTION_RESOLVE_HEX_COST_REDUCTION,
+  ACTION_RESOLVE_PURSUIT_MOVE,
   ACTION_RESOLVE_TERRAIN_COST_REDUCTION,
   type LegalAction,
 } from "../types";
@@ -95,6 +96,26 @@ export function extractAddRampagingHexTargets(
 export interface HexCostReductionOption {
   readonly coordinate: HexCoord;
   readonly action: LegalAction;
+}
+
+export interface PursuitMoveOption {
+  readonly target: HexCoord;
+  readonly action: LegalAction;
+}
+
+export function extractPursuitMoveTargets(
+  actions: readonly LegalAction[],
+): PursuitMoveOption[] {
+  const result: PursuitMoveOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && ACTION_RESOLVE_PURSUIT_MOVE in action) {
+      result.push({
+        target: action.ResolvePursuitMove.target,
+        action,
+      });
+    }
+  }
+  return result;
 }
 
 export function extractHexCostReductionTargets(

@@ -97,6 +97,7 @@ struct NormalPlayabilityContext {
     is_interacting: bool,
     has_taken_action: bool,
     has_combatted: bool,
+    pursuit_resolved: bool,
     in_maze_entry: bool,
 }
 
@@ -112,6 +113,9 @@ impl NormalPlayabilityContext {
             is_interacting,
             has_taken_action: player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
             has_combatted: player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN),
+            pursuit_resolved: player
+                .flags
+                .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
             in_maze_entry: player.maze_entry.is_some(),
         }
     }
@@ -132,7 +136,8 @@ impl NormalPlayabilityContext {
                 && (self.is_interacting
                     || self.is_resting
                     || self.has_rested
-                    || self.has_taken_action)
+                    || self.has_taken_action
+                    || self.pursuit_resolved)
                 && is_move_only(effect))
             || combat_only
     }
@@ -140,14 +145,14 @@ impl NormalPlayabilityContext {
     /// Normal sideways rules:
     /// - While resting or after rest: no sideways plays.
     /// - While interacting (or Peaceful Moment healing window): Influence only.
-    /// - After combat: skip sideways Move (nearly worthless to move 1 after combat).
+    /// - After combat or Pursuit movement end (outside Maze entry): skip sideways Move.
     /// - Otherwise: Move only (no influence outside site interaction).
     fn allowed_sideways(&self) -> Option<SidewaysAs> {
         if self.is_resting || self.has_rested {
             None
         } else if self.is_interacting {
             Some(SidewaysAs::Influence)
-        } else if self.has_combatted {
+        } else if self.has_combatted || (self.pursuit_resolved && !self.in_maze_entry) {
             None
         } else {
             Some(SidewaysAs::Move)

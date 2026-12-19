@@ -47,6 +47,18 @@ pub(super) fn enumerate_turn_options(
         actions.push(LegalAction::BeginPeacefulMomentHealing);
     }
 
+    // EndMovement — ONLY when the player has pursuing enemies and hasn't resolved Pursuit yet.
+    if crate::pursuit::has_pursuers_for_player(state, player_idx)
+        && !player
+            .flags
+            .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN)
+        && !is_resting
+        && state.combat.is_none()
+        && !player.pending.has_active()
+    {
+        actions.push(LegalAction::EndMovement);
+    }
+
     // Category 9: EndTurn — available after playing a card, resting, or completing combat.
     // Rule 5a exception: if hand is empty but deed deck has cards, EndTurn is
     // available even without playing/discarding a card.

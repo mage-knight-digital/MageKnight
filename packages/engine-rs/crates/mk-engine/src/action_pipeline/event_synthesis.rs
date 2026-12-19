@@ -750,6 +750,8 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::PayHeroesAssaultInfluence => "PayHeroesAssaultInfluence".to_string(),
         LegalAction::PayThugsDamageInfluence { .. } => "PayThugsDamageInfluence".to_string(),
         LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance".to_string(),
+        LegalAction::EndMovement => "EndMovement".to_string(),
+        LegalAction::ResolvePursuitMove { .. } => "ResolvePursuitMove".to_string(),
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction".to_string(),
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction".to_string(),
         LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor".to_string(),
@@ -779,6 +781,9 @@ fn action_type_label(action: &LegalAction) -> String {
 fn action_detail(action: &LegalAction) -> Option<String> {
     match action {
         LegalAction::ResolveTerrainCostReduction { terrain } => Some(format!("{terrain:?}")),
+        LegalAction::ResolvePursuitMove { target } => {
+            Some(format!("hex ({}, {})", target.q, target.r))
+        }
         LegalAction::ResolveHexCostReduction { coordinate } => {
             Some(format!("hex ({}, {})", coordinate.q, coordinate.r))
         }

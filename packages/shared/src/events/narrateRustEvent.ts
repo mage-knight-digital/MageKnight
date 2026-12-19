@@ -155,6 +155,10 @@ function describeAction(actionType: string): string | null {
       return "stole a mana die (Mana Steal)";
     case "EndCombatPhase":
       return "ended combat phase";
+    case "EndMovement":
+      return "ended movement";
+    case "ResolvePursuitMove":
+      return "moved pursuing enemy";
     case "ResolveAttack":
       return "resolved attack";
     case "ActivateTactic":

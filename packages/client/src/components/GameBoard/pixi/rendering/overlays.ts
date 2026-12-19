@@ -19,7 +19,7 @@ import { HEX_SIZE } from "../types";
 /**
  * Movement highlight types
  */
-export type MoveHighlightType = "none" | "adjacent" | "reachable" | "terminal" | "challenge" | "cost_reduction";
+export type MoveHighlightType = "none" | "adjacent" | "reachable" | "terminal" | "challenge" | "cost_reduction" | "pursuit_move";
 
 /**
  * Movement highlight data for a hex
@@ -38,6 +38,7 @@ const HIGHLIGHT_COLORS: Record<MoveHighlightType | "hover", number> = {
   terminal: 0xffa500,    // Orange - triggers combat
   challenge: 0xff4444,   // Red - challenge rampaging enemies
   cost_reduction: 0x9966ff, // Purple - terrain cost reduction
+  pursuit_move: 0xff8833, // Amber - pursuing enemy tie-break move
   hover: 0xffffff,       // White - hover highlight
   none: 0x000000,        // Black - no highlight
 };
@@ -126,12 +127,13 @@ export function renderHexOverlays(
     let strokeWidth = 1;
     let strokeAlpha = 0.3;
 
-    if (highlight.type === "cost_reduction") {
+    if (highlight.type === "cost_reduction" || highlight.type === "pursuit_move") {
       // Per-hex fill and border so individually selectable targets stand out
       // without merging around excluded interior hexes (e.g. player hex, lakes).
-      fillColor = HIGHLIGHT_COLORS.cost_reduction;
+      const color = HIGHLIGHT_COLORS[highlight.type];
+      fillColor = color;
       fillAlpha = isHovered ? 0.32 : 0.18;
-      strokeColor = HIGHLIGHT_COLORS.cost_reduction;
+      strokeColor = color;
       strokeWidth = isHovered ? 3 : 2;
       strokeAlpha = isHovered ? 0.95 : 0.75;
     } else if (highlight.type !== "none") {

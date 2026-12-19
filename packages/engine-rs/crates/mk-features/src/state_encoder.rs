@@ -891,6 +891,24 @@ fn extract_map_enemies(
         }
     }
 
+    // Pursuing enemies (always visible; `!is_flipped` in the is_revealed slot)
+    for pursuer in &state.pursuing_enemies {
+        let dist = pos.distance(pursuer.coord) as f32;
+        let dq = (pursuer.coord.q - pos.q) as f32;
+        let dr = (pursuer.coord.r - pos.r) as f32;
+        let color_oh = enemy_color_one_hot(pursuer.color);
+        let eid = ENEMY_VOCAB.encode(pursuer.enemy_id.as_str());
+        enemy_ids.push(eid);
+        let mut s = Vec::with_capacity(11);
+        s.extend_from_slice(&color_oh);
+        s.push(scale(dist, 15.0));
+        s.push(scale(dq, 10.0));
+        s.push(scale(dr, 10.0));
+        s.push(if pursuer.is_flipped { 0.0 } else { 1.0 });
+        s.push(0.0); // is_rampaging
+        enemy_scalars.push(s);
+    }
+
     (enemy_ids, enemy_scalars)
 }
 

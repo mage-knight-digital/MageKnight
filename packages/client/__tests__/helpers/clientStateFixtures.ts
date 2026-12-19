@@ -212,6 +212,7 @@ export function createMinimalState(
       units: 20,
     },
     combat: null,
+    pursuingEnemies: [],
     woundPileCount: 16,
     scenarioEndTriggered: false,
     gameEnded: false,

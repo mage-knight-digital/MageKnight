@@ -103,7 +103,7 @@ mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
 
 - **rl-core**: Generic vectorized RL environment framework for turn-based games
 
-- **mk-types**: Core types — 13 branded ID newtypes (`CardId`, `SkillId`, `UnitId`, `EnemyId`, etc.), all game enums (`ManaColor`, `Element`, `Terrain`, `GamePhase`, `CombatPhase`, `Hero`, etc.), hex coordinates, `LegalAction` enum, `GameState`/`PlayerState`/`CombatState`/`MapState`, `PlayerFlags` bitfield (u32, 24 flags), `ActivePending` (27 variants, including `ChallengeRampagingSelection` for multi-hex rampaging challenges) + `DeferredPending` (4 variants), `EffectType` (100+ discriminants), `CardEffect` enum, `ModifierEffect` (50+ variants), `ActiveModifier`, Mulberry32 RNG (seed-parity with TS)
+- **mk-types**: Core types — 13 branded ID newtypes (`CardId`, `SkillId`, `UnitId`, `EnemyId`, etc.), all game enums (`ManaColor`, `Element`, `Terrain`, `GamePhase`, `CombatPhase`, `Hero`, etc.), hex coordinates, `LegalAction` enum, `GameState`/`PlayerState`/`CombatState`/`MapState`, `PlayerFlags` bitfield (u32, 25 flags), `ActivePending` (28 variants, including `ChallengeRampagingSelection` for multi-hex rampaging challenges and `PursuitMoveChoice` for Pursuit tie-breaks) + `DeferredPending` (4 variants), `EffectType` (100+ discriminants), `CardEffect` enum, `ModifierEffect` (50+ variants), `ActiveModifier`, Mulberry32 RNG (seed-parity with TS)
 
 - **mk-data**: Static game data — 120+ card definitions (basic actions, advanced actions, artifacts, spells), 31 unit definitions with 16 ability variants, 72 enemy definitions, 70 skill definitions with passive modifiers, 25 artifact cards, tile layouts (starting tiles + countryside + core), site properties, ruins tokens, hero decks, fame/level thresholds, tactic IDs
 
@@ -241,7 +241,10 @@ Mulberry32 PRNG with seed-for-seed parity with the TS engine.
 **BTreeMap** everywhere instead of HashMap for deterministic iteration order. `ManaColor` derives `PartialOrd + Ord` for use as BTreeMap key.
 
 ### PlayerFlags Bitfield
-24 boolean fields packed into `PlayerFlags(u32)` using `bitflags!`. Manual serde (serialize as u32).
+25 boolean fields packed into `PlayerFlags(u32)` using `bitflags!`. Manual serde (serialize as u32). Includes `PURSUIT_RESOLVED_THIS_TURN = 1 << 24` for Shades of Tezla Pursuit movement-end gating.
+
+### Pursuit (Shades of Tezla)
+Tracked in `GameState::pursuing_enemies: Vec<PursuingEnemy>` (projected to `ClientGameState::pursuing_enemies`) rather than `HexState::enemies`, with combat provenance `CombatEnemyOrigin::Pursuer { pursuer_id, token_id, color }` (`is_required_for_conquest: false`) and standalone `CombatContext::Pursuit`. Core helpers live in `mk-engine::pursuit` (`assign_pursuer`, `has_pursuit_ability`, `has_pursuers_for_player`, `is_pursuit_attackable_location`, BFS `compute_pursuit_best_moves`, `snapshot_pursuit_turn`, `advance_pursuit_movers`, `resolve_pursuit_end_of_movement`, `apply_resolve_pursuit_move`). `LegalAction::EndMovement` is emitted only when pursued and `!PURSUIT_RESOLVED_THIS_TURN`.
 
 ### Boxed CombatState
 `GameState.combat` is `Option<Box<CombatState>>` — boxed because CombatState is large and combat is uncommon.

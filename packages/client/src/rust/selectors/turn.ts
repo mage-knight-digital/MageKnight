@@ -1,4 +1,4 @@
-import { ACTION_UNDO, type LegalAction } from "../types";
+import { ACTION_END_MOVEMENT, ACTION_UNDO, type LegalAction } from "../types";
 
 export type TacticOptionKind = "select" | "remove";
 
@@ -37,6 +37,7 @@ export interface TurnOptions {
   canUndo: boolean;
   canActivateTactic: boolean;
   canEndCombatPhase: boolean;
+  canEndMovement: boolean;
   endTurnAction?: LegalAction;
   forfeitTurnAction?: LegalAction;
   announceEndOfRoundAction?: LegalAction;
@@ -44,6 +45,7 @@ export interface TurnOptions {
   undoAction?: LegalAction;
   activateTacticAction?: LegalAction;
   endCombatPhaseAction?: LegalAction;
+  endMovementAction?: LegalAction;
 }
 
 export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
@@ -55,6 +57,7 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
     canUndo: false,
     canActivateTactic: false,
     canEndCombatPhase: false,
+    canEndMovement: false,
   };
 
   for (const action of actions) {
@@ -80,6 +83,9 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
     } else if (action === "EndCombatPhase") {
       result.canEndCombatPhase = true;
       result.endCombatPhaseAction = action;
+    } else if (action === ACTION_END_MOVEMENT) {
+      result.canEndMovement = true;
+      result.endMovementAction = action;
     }
   }
 

@@ -449,6 +449,12 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
                 "Select additional rampaging enemies"
             }
         }),
+        ActivePending::PursuitMoveChoice(pending) => Cow::Owned(format!(
+            "Choose hex for pursuing {} to move into",
+            mk_data::enemies::get_enemy(pending.enemy_id.as_str())
+                .map(|d| d.name)
+                .unwrap_or(pending.enemy_id.as_str())
+        )),
     }
 }
 
@@ -604,7 +610,8 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. }
         | ActivePending::CrystalChoice { .. }
-        | ActivePending::ChallengeRampagingSelection(_) => Vec::new(),
+        | ActivePending::ChallengeRampagingSelection(_)
+        | ActivePending::PursuitMoveChoice(_) => Vec::new(),
     }
 }
 
@@ -824,7 +831,8 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. }
         | ActivePending::CrystalChoice { .. }
-        | ActivePending::ChallengeRampagingSelection(_) => None,
+        | ActivePending::ChallengeRampagingSelection(_)
+        | ActivePending::PursuitMoveChoice(_) => None,
     }
 }
 

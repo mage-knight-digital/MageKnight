@@ -1,4 +1,4 @@
-import type { ClientMapState, ClientPlayer } from "../../../rust";
+import type { ClientMapState, ClientPlayer, ClientPursuingEnemy } from "../../../rust";
 import { shouldRenderCityMarker } from "../pixi/rendering/cityMarkers";
 
 export interface MapRenderSignatures {
@@ -46,7 +46,8 @@ const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
  * Used to prevent full board re-renders when unrelated game state changes across JSON updates.
  */
 export function computeMapRenderSignatures(
-  map: ClientMapState | null | undefined
+  map: ClientMapState | null | undefined,
+  pursuingEnemies: readonly ClientPursuingEnemy[] = []
 ): MapRenderSignatures {
   if (!map) return EMPTY_MAP_SIGNATURES;
 
@@ -102,6 +103,12 @@ export function computeMapRenderSignatures(
     .filter(Boolean)
     .join("|");
 
+  const pursuerSig = pursuingEnemies
+    .map((p) => `${p.id}:${p.coord.q},${p.coord.r}:${p.targetPlayerId}:${p.isFlipped ? 1 : 0}:${p.tokenId}`)
+    .sort()
+    .join("|");
+  const combinedEnemies = pursuerSig ? `${enemies}::p:${pursuerSig}` : enemies;
+
   const ruins = hexKeys
     .map((k) => {
       const hex = map.hexes[k];
@@ -125,12 +132,12 @@ export function computeMapRenderSignatures(
     .join("|");
 
   return {
-    combined: `${tiles}#${cityMarkers}#${overlays}#${tileSlots}#${enemies}#${ruins}#${shields}`,
+    combined: `${tiles}#${cityMarkers}#${overlays}#${tileSlots}#${combinedEnemies}#${ruins}#${shields}`,
     tiles,
     cityMarkers,
     overlays,
     tileSlots,
-    enemies,
+    enemies: combinedEnemies,
     ruins,
     shields,
   };

@@ -1379,11 +1379,16 @@ pub fn execute_move(
         if !site_entries.is_empty() || !provoked_entries.is_empty() {
             let optional_hexes = optional_adjacent_rampaging_hexes(state, target, &provoked_hexes);
             if optional_hexes.is_empty() {
-                // Enter assault combat immediately with merged enemies
-                let all_entries: Vec<CombatEnemyEntry> = site_entries
+                // Enter assault combat immediately with merged enemies (+ adjacent face-up pursuers)
+                let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
+                    .map_err(MoveError::CombatFailed)?;
+                let mut all_entries: Vec<CombatEnemyEntry> = site_entries
                     .into_iter()
                     .chain(provoked_entries)
                     .collect();
+                if let Some(ref snap) = pursuit_snapshot {
+                    all_entries.extend(snap.attacking_entries.iter().cloned());
+                }
 
                 enter_assault_combat(
                     state,
@@ -1395,6 +1400,17 @@ pub fn execute_move(
                     info.is_other_player_fortified_site,
                 )
                 .map_err(MoveError::CombatFailed)?;
+                if let Some(snap) = pursuit_snapshot {
+                    crate::pursuit::advance_pursuit_movers(
+                        state,
+                        player_idx,
+                        snap.mover_ids,
+                        false,
+                        None,
+                        true,
+                        snap.unflipped_count,
+                    );
+                }
             } else {
                 state.players[player_idx].pending.active =
                     Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(
@@ -1416,11 +1432,17 @@ pub fn execute_move(
         }
     } else if let Some(ref prov) = provocation {
         // No assault — rampaging enemy provocation (collect enemies from ALL provoked hexes)
-        let entries = collect_map_token_entries(state, &prov.provoked_hexes, false);
+        let mut entries = collect_map_token_entries(state, &prov.provoked_hexes, false);
         if !entries.is_empty() {
             let optional_hexes =
                 optional_adjacent_rampaging_hexes(state, target, &prov.provoked_hexes);
             if optional_hexes.is_empty() {
+                let pursuit_snapshot =
+                    crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
+                        .map_err(MoveError::CombatFailed)?;
+                if let Some(ref snap) = pursuit_snapshot {
+                    entries.extend(snap.attacking_entries.iter().cloned());
+                }
                 combat::execute_enter_combat_entries(
                     state,
                     player_idx,
@@ -1430,6 +1452,17 @@ pub fn execute_move(
                     Default::default(),
                 )
                 .map_err(MoveError::CombatFailed)?;
+                if let Some(snap) = pursuit_snapshot {
+                    crate::pursuit::advance_pursuit_movers(
+                        state,
+                        player_idx,
+                        snap.mover_ids,
+                        false,
+                        None,
+                        true,
+                        snap.unflipped_count,
+                    );
+                }
             } else {
                 state.players[player_idx].pending.active =
                     Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(

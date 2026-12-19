@@ -29,6 +29,7 @@ import { CrystalJoyReclaimDecision } from "./Overlays/CrystalJoyReclaimDecision"
 import { MeditationDecision } from "./Overlays/MeditationDecision";
 import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
 import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
+import { PursuitMoveChoiceOverlay } from "./Overlays/PursuitMoveChoiceOverlay";
 import { RampagingChallengeOverlay } from "./Overlays/RampagingChallengeOverlay";
 import { MazePathOverlay } from "./Overlays/MazePathOverlay";
 import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOverlay";
@@ -155,6 +156,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         isHealingOpen={isHealingOverlayOpen}
       />
       <HexCostReductionOverlay />
+      <PursuitMoveChoiceOverlay />
       <RampagingChallengeOverlay />
       <MazePathOverlay />
       <TerrainCostReductionOverlay />
