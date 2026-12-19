@@ -656,6 +656,51 @@ fn hidden_valley_commerce_recruitment_matches_magical_glade() {
     assert_eq!(hv_cost, unit.influence_cost);
 }
 
+#[test]
+fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
+    crate::movement::place_overlay_tile(&mut state, OverlayTileType::HiddenValley, coord).unwrap();
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 10;
+    state.players[0].reputation = 5;
+    state.offers.units.clear();
+    state.offers.units.push(UnitId::from(mk_data::units::UNIT_MAGIC_FAMILIARS));
+
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let unit = mk_data::units::get_unit(mk_data::units::UNIT_MAGIC_FAMILIARS).unwrap();
+    let recruit_action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, offer_index: 0, .. }
+                if unit_id.as_str() == mk_data::units::UNIT_MAGIC_FAMILIARS
+        ))
+        .expect("Hidden Valley overlay should enumerate Magic Familiars recruitment")
+        .clone();
+    assert_eq!(
+        recruit_action,
+        LegalAction::RecruitUnit {
+            unit_id: UnitId::from(mk_data::units::UNIT_MAGIC_FAMILIARS),
+            offer_index: 0,
+            influence_cost: unit.influence_cost,
+        }
+    );
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch).unwrap();
+    assert!(
+        state.players[0]
+            .units
+            .iter()
+            .any(|u| u.unit_id.as_str() == mk_data::units::UNIT_MAGIC_FAMILIARS),
+        "Recruiting Magic Familiars on Hidden Valley overlay should add the unit"
+    );
+}
+
 // =========================================================================
 // Site Commerce Tests
 // =========================================================================
