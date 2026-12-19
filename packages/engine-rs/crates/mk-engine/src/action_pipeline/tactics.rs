@@ -200,6 +200,16 @@ pub(super) fn apply_select_tactic(
     end_turn::advance_past_non_player_turns(state, &mut next_turn_idx, None);
     state.current_player_index = next_turn_idx as u32;
 
+    if let Some(first_player_id) = state.turn_order.get(next_turn_idx) {
+        if let Some(first_player_idx) = state
+            .players
+            .iter()
+            .position(|p| &p.id == first_player_id)
+        {
+            end_turn::apply_turn_start_site_mana(state, first_player_idx);
+        }
+    }
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,

@@ -1210,6 +1210,7 @@ fn advance_turn_with_round_end_candidates(
         state.turn_number += 1;
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
+        apply_turn_start_site_mana(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1228,6 +1229,7 @@ fn advance_turn_with_round_end_candidates(
         // Refresh once-per-turn skill cooldowns (but NOT once-per-round)
         player.skill_cooldowns.used_this_turn.clear();
         player.skill_cooldowns.used_this_combat.clear();
+        apply_turn_start_site_mana(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1976,7 +1978,7 @@ pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
     }
 
     grant_mana_claim_sustained_tokens(state, player_idx);
-    apply_magical_glade_mana(state, player_idx);
+    apply_turn_start_site_mana(state, player_idx);
 }
 
 /// Grant Mana Claim sustained tokens: for each ManaClaimSustained modifier owned by the player,
@@ -2006,19 +2008,24 @@ fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
     }
 }
 
-/// Magical Glade: gain gold (day) or black (night) mana token at turn start.
-fn apply_magical_glade_mana(state: &mut GameState, player_idx: usize) {
-    let on_glade = player_hex(state, player_idx)
+/// Grant turn-start mana tokens for the site currently occupied by `player_idx`:
+/// - `SiteType::MagicalGlade`: Gold (Day) or Black (Night)
+/// - `SiteType::Graveyard`: Black (Night only)
+pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usize) {
+    let Some(site_type) = crate::movement::player_site_type(state, player_idx) else {
+        return;
+    };
+    if player_hex(state, player_idx)
         .and_then(|h| h.site.as_ref())
-        .is_some_and(|s| s.site_type == SiteType::MagicalGlade && !s.is_burned);
-
-    if !on_glade {
+        .is_some_and(|s| s.is_burned)
+    {
         return;
     }
 
-    let mana_color = match state.time_of_day {
-        TimeOfDay::Day => ManaColor::Gold,
-        TimeOfDay::Night => ManaColor::Black,
+    let mana_color = match (site_type, state.time_of_day) {
+        (SiteType::MagicalGlade, TimeOfDay::Day) => ManaColor::Gold,
+        (SiteType::MagicalGlade | SiteType::Graveyard, TimeOfDay::Night) => ManaColor::Black,
+        _ => return,
     };
 
     state.players[player_idx].pure_mana.push(ManaToken {

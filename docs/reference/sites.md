@@ -252,9 +252,13 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Site Type:** Special terrain
 
-**Imbued With Dark Magic:** If you start your turn on a necropolis or graveyard during the day, night rules apply. If you start your turn on a necropolis or graveyard during the night, you gain a black mana token.
+**Imbued With Dark Magic:**
+- **Necropolis:** If you start your turn on a necropolis during the day, night rules apply. If you start your turn on a necropolis during the night, you gain a black mana token.
+- **Graveyard:** During the day, night rules apply while you are in a graveyard (whether you started your turn there or moved onto it mid-turn, ending immediately if you leave). At night, if you start your turn in a graveyard, you gain a black mana token.
 
-**Necropolis Move Cost:** The Move Cost of the necropolis space is 2.
+**Move Cost:**
+- **Necropolis:** The move cost of the necropolis space is fixed at `2`.
+- **Graveyard:** Inherits the move cost of the underlying terrain (unaffected by night-rules-during-day, so entering a Graveyard on a Forest during the day still costs `3`, not `5`).
 
 ---
 

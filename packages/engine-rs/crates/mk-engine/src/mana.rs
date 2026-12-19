@@ -407,45 +407,48 @@ pub fn gain_crystal(player: &mut PlayerState, color: BasicManaColor) -> bool {
 // Shared mana payment planning & execution
 // =============================================================================
 
-/// Whether Night mana rules currently apply (Night round or Dungeon/Tomb combat).
-pub(crate) fn is_night_mana_rules(state: &GameState) -> bool {
+/// Whether Night mana rules currently apply for `player_idx`:
+/// Night round, Dungeon/Tomb combat (`combat.night_mana_rules`), or occupying a Graveyard hex.
+pub(crate) fn is_night_mana_rules(state: &GameState, player_idx: usize) -> bool {
     state.time_of_day == TimeOfDay::Night
         || state
             .combat
             .as_ref()
             .is_some_and(|combat| combat.night_mana_rules)
+        || crate::movement::player_site_type(state, player_idx) == Some(SiteType::Graveyard)
 }
 
 /// Whether Gold mana (token or Source die) may stand in for a basic mana color.
 pub(crate) fn is_gold_mana_allowed(state: &GameState, player_idx: usize) -> bool {
-    !is_night_mana_rules(state)
+    !is_night_mana_rules(state, player_idx)
         || is_rule_active(state, player_idx, RuleOverride::AllowGoldAtNight)
 }
 
 /// Whether Black mana (token or Source die) may be spent right now.
 pub(crate) fn is_black_mana_allowed(state: &GameState, player_idx: usize) -> bool {
-    is_night_mana_rules(state)
+    is_night_mana_rules(state, player_idx)
         || is_rule_active(state, player_idx, RuleOverride::AllowBlackAtDay)
 }
 
-/// Whether a Source die face is usable under current depletion, Dungeon/Tomb
-/// night rules, and rule overrides (`AllowGoldAtNight`, `AllowBlackAtDay`).
+/// Whether a Source die face is usable under current depletion, night rules
+/// (Night round, Dungeon/Tomb combat, or Graveyard), and rule overrides
+/// (`AllowGoldAtNight`, `AllowBlackAtDay`).
 pub(crate) fn is_die_usable_for_payment(
     die: &SourceDie,
     state: &GameState,
     player_idx: usize,
 ) -> bool {
+    if !is_mana_color_allowed(state, player_idx, die.color) {
+        return false;
+    }
     if is_die_available_with_overrides(die, state, player_idx) {
         return true;
     }
-    // During Day inside a Dungeon/Tomb, Black dice in the Source are marked
-    // depleted by the Day clock, yet Night mana rules make Black dice usable.
+    // During Day under night rules (Dungeon/Tomb/Graveyard), Black dice in the
+    // Source are marked depleted by the Day clock, yet Night rules make them usable.
     die.color == ManaColor::Black
         && state.time_of_day == TimeOfDay::Day
-        && state
-            .combat
-            .as_ref()
-            .is_some_and(|combat| combat.night_mana_rules)
+        && is_night_mana_rules(state, player_idx)
 }
 
 /// A concrete mana source selected to pay one unit of mana.

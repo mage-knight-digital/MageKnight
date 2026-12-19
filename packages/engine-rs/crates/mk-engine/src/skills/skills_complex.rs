@@ -1603,7 +1603,7 @@ pub(crate) fn apply_polarization(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::{ChoiceResolution, PolarizationOption, PolarizationSourceType};
 
-    let is_day = !crate::mana::is_night_mana_rules(state);
+    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
 
     fn opposite_basic(c: ManaColor) -> Option<ManaColor> {
         match c {
@@ -1786,7 +1786,7 @@ pub(crate) fn execute_polarization(
 ) -> bool {
     use mk_types::pending::PolarizationSourceType;
 
-    let is_day = !crate::mana::is_night_mana_rules(state);
+    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
 
     match opt.source_type {
         PolarizationSourceType::Token => {
@@ -2456,7 +2456,7 @@ pub(crate) fn know_your_prey_targets<'a>(
 /// Short-circuit check for polarization options (used by enumeration gate).
 pub(crate) fn has_polarization_options(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
-    let is_day = !crate::mana::is_night_mana_rules(state);
+    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
 
     fn is_basic(c: ManaColor) -> bool {
         matches!(c, ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White)
