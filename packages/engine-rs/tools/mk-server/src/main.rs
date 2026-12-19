@@ -7431,6 +7431,7 @@ mod tests {
 
         // Clear combat -> non-active player_1 concedes immediately
         registry.lock().await.mutate_room_game_and_broadcast(&game_id, |state, _| {
+            assert_eq!(state.action_epoch, combat_epoch);
             state.combat = None;
         });
         let _ = ws_recv_json(&mut ws0).await;

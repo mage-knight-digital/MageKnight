@@ -18,7 +18,7 @@ import {
 import { GameOverOverlay } from "../src/components/Overlays/GameOverOverlay";
 import { RoundBoard } from "../src/components/RoundBoard";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
@@ -414,7 +414,7 @@ describe("RoundBoard Concede control", () => {
       harness.dom.clickButton("topbar-concede-btn");
       harness.dom.clickButton("concede-confirm-btn");
 
-      expect(harness.dom.query(".hotseat-pass-screen")).toBeNull();
+      expect(harness.dom.query(".hotseat-pass")).toBeNull();
       expect(harness.dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
       expect(harness.dom.query('[data-testid="game-over-headline"]')?.textContent).toBe(
         "Tovak Wins!"

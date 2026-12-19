@@ -32,12 +32,12 @@ import {
   deriveSeedFromEvents,
   type ActionLogEntry,
   type GameContextValue,
-} from "../src/context/GameContext";
+} from "../src/contexts/GameContext";
 import {
   REPLAY_ARTIFACT_VERSION,
   ReplayProvider,
   type ArtifactData,
-} from "../src/context/ReplayProvider";
+} from "../src/contexts/ReplayProvider";
 import { DebugDisplayProvider, useDebugDisplay } from "../src/contexts/DebugDisplayContext";
 import { useReplay } from "../src/hooks/useReplay";
 import {

@@ -15,7 +15,7 @@ import {
   UNIT_PEASANTS,
   type HexCoord,
 } from "@mage-knight/shared";
-import type { GameContextValue } from "../../src/context/GameContext";
+import type { GameContextValue } from "../../src/contexts/GameContext";
 import {
   SESSION_MODE_LOCAL,
   type CardId,

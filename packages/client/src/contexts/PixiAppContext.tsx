@@ -7,8 +7,8 @@
  *
  * Architecture:
  * - PixiHexGrid creates the Application and provides it via this context
- * - Other components (FloatingHand, the combat tokens) add Containers to stage.ui
- * - Screen-space overlays are managed via registerOverlay/unregisterOverlay
+ * - Screen-space overlay components (PixiFloatingHand, PixiPlayArea, combat overlays)
+ *   attach Containers to overlayLayer via the usePixiOverlay hook
  */
 
 import {
@@ -16,6 +16,7 @@ import {
   useContext,
   useState,
   useCallback,
+  useMemo,
   type ReactNode,
 } from "react";
 import type { Application, Container } from "pixi.js";
@@ -25,10 +26,6 @@ interface PixiAppContextValue {
   app: Application | null;
   /** Register the Application (called by PixiHexGrid) */
   setApp: (app: Application | null) => void;
-  /** Register a screen-space overlay container */
-  registerOverlay: (id: string, container: Container) => void;
-  /** Unregister a screen-space overlay container */
-  unregisterOverlay: (id: string) => void;
   /** The screen-space overlay layer (added last to stage for topmost z-order) */
   overlayLayer: Container | null;
   /** Set the overlay layer (called by PixiHexGrid) */
@@ -44,7 +41,6 @@ interface PixiAppProviderProps {
 export function PixiAppProvider({ children }: PixiAppProviderProps) {
   const [app, setAppState] = useState<Application | null>(null);
   const [overlayLayer, setOverlayLayerState] = useState<Container | null>(null);
-  const [overlays] = useState<Map<string, Container>>(new Map());
 
   const setApp = useCallback((newApp: Application | null) => {
     setAppState(newApp);
@@ -54,32 +50,15 @@ export function PixiAppProvider({ children }: PixiAppProviderProps) {
     setOverlayLayerState(layer);
   }, []);
 
-  const registerOverlay = useCallback((id: string, container: Container) => {
-    if (overlayLayer) {
-      overlays.set(id, container);
-      overlayLayer.addChild(container);
-    }
-  }, [overlayLayer, overlays]);
-
-  const unregisterOverlay = useCallback((id: string) => {
-    const container = overlays.get(id);
-    if (container) {
-      overlays.delete(id);
-      if (container.parent) {
-        container.parent.removeChild(container);
-      }
-      container.destroy({ children: true });
-    }
-  }, [overlays]);
-
-  const value: PixiAppContextValue = {
-    app,
-    setApp,
-    registerOverlay,
-    unregisterOverlay,
-    overlayLayer,
-    setOverlayLayer,
-  };
+  const value = useMemo<PixiAppContextValue>(
+    () => ({
+      app,
+      setApp,
+      overlayLayer,
+      setOverlayLayer,
+    }),
+    [app, setApp, overlayLayer, setOverlayLayer]
+  );
 
   return (
     <PixiAppContext.Provider value={value}>

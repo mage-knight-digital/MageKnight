@@ -7,7 +7,7 @@ import {
   HERO_GOLDYX,
   HERO_TOVAK,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { HexTooltip } from "../src/components/HexTooltip/HexTooltip";
 import { SiteTooltipContent } from "../src/components/HexTooltip/SiteTooltipContent";

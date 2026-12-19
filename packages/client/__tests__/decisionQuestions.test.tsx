@@ -18,7 +18,7 @@ import { PreparationDecision } from "../src/components/Overlays/PreparationDecis
 import { PENDING_KIND_TACTIC_DECISION } from "../src/components/Overlays/tacticDecision";
 import { TerrainCostReductionOverlay } from "../src/components/Overlays/TerrainCostReductionOverlay";
 import { TABLE_GLYPH_ATTACK } from "../src/components/TableGlyph";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";

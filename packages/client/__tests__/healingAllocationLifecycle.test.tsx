@@ -12,7 +12,7 @@ import {
   type GameConfig,
 } from "@mage-knight/shared";
 import { HealingAllocationOverlay } from "../src/components/Overlays/HealingAllocationOverlay";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import type { ClientGameState, LegalAction, ServerMessage } from "../src/rust";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
