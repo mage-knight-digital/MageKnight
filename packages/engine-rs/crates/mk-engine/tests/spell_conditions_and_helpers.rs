@@ -2304,11 +2304,26 @@ fn possess_pending_attack_transposition_key_and_combat_search_soundness() {
             make_enemy(ENEMY_1, ENEMY_DIGGERS),  // armor 3
         ],
     );
-    let mut with_pending = base.clone();
-    with_pending.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     let mut base_assign = base;
     base_assign.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
-    let pid = with_pending.players[0].id.clone();
+    let pid = base_assign.players[0].id.clone();
+    let skip_modifier = ActiveModifier {
+        id: ModifierId::from(MOD_POSSESS_SKIP_TEST),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHARM),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_0.to_string(),
+        },
+        effect: ModifierEffect::EnemySkipAttack,
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    };
+    base_assign.active_modifiers.push(skip_modifier.clone());
+
+    let mut with_pending = base_assign.clone();
     with_pending.active_modifiers.push(ActiveModifier {
         id: ModifierId::from(MOD_POSSESS_PENDING_TEST),
         source: ModifierSource::Card {
@@ -2323,20 +2338,6 @@ fn possess_pending_attack_transposition_key_and_combat_search_soundness() {
             element: Element::Physical,
             mana_overload_bonus: 0,
         },
-        created_at_round: 1,
-        created_by_player_id: pid.clone(),
-    });
-    with_pending.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from(MOD_POSSESS_SKIP_TEST),
-        source: ModifierSource::Card {
-            card_id: CardId::from(CARD_CHARM),
-            player_id: pid.clone(),
-        },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::OneEnemy {
-            enemy_id: ENEMY_0.to_string(),
-        },
-        effect: ModifierEffect::EnemySkipAttack,
         created_at_round: 1,
         created_by_player_id: pid,
     });
