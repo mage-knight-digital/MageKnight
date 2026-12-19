@@ -59,7 +59,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .map(|p| to_client_player(p, p.id == *for_player_id, state))
             .collect(),
 
-        map: to_client_map(&state.map),
+        map: to_client_map(state),
         source: to_client_source(&state.source, &state.players),
         offers: to_client_offers(&state.offers),
         deck_counts: to_client_deck_counts(&state.decks),
@@ -473,7 +473,8 @@ pub(crate) fn to_client_hex_enemy(enemy: &HexEnemy) -> ClientHexEnemy {
     }
 }
 
-fn to_client_map(map: &MapState) -> ClientMapState {
+fn to_client_map(state: &GameState) -> ClientMapState {
+    let map = &state.map;
     ClientMapState {
         hexes: map
             .hexes
@@ -485,20 +486,25 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                     coord: hex.coord,
                     terrain: hex.terrain,
                     tile_id: hex.tile_id,
-                    site: hex.site.as_ref().map(|s| ClientSite {
-                        site_type: overlay_tile
+                    site: hex.site.as_ref().map(|s| {
+                        let site_type = overlay_tile
                             .map(mk_data::sites::overlay_site_type)
-                            .unwrap_or(s.site_type),
-                        owner: s.owner.clone(),
-                        is_conquered: s.is_conquered,
-                        is_burned: s.is_burned,
-                        city_color: s.city_color,
-                        mine_color: s.mine_color,
-                        maze_paths: map
-                            .maze_path_shields
-                            .get(&key)
-                            .cloned()
-                            .unwrap_or_default(),
+                            .unwrap_or(s.site_type);
+                        ClientSite {
+                            site_type,
+                            owner: s.owner.clone(),
+                            is_conquered: s.is_conquered,
+                            is_burned: s.is_burned,
+                            city_color: s.city_color,
+                            city_level: (site_type == SiteType::City)
+                                .then(|| crate::movement::city_level_at(state, hex.coord)),
+                            mine_color: s.mine_color,
+                            maze_paths: map
+                                .maze_path_shields
+                                .get(&key)
+                                .cloned()
+                                .unwrap_or_default(),
+                        }
                     }),
                     rampaging_enemies: hex.rampaging_enemies.to_vec(),
                     enemies: hex.enemies.iter().map(to_client_hex_enemy).collect(),
