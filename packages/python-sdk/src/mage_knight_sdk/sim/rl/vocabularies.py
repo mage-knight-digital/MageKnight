@@ -84,14 +84,14 @@ def _load_native_vocabularies() -> dict[str, Vocabulary]:
     except ImportError as exc:
         raise ImportError(
             "mk_python native extension is required to load RL vocabularies. "
-            "Build it with: cd packages/engine-rs && maturin develop --release"
+            "Build it from the repository root with: cd packages/engine-rs && maturin develop --release"
         ) from exc
 
     get_vocabularies = getattr(mk_python, "get_vocabularies", None)
     if not callable(get_vocabularies):
         raise ImportError(
             "Installed mk_python native extension is missing get_vocabularies(). "
-            "Rebuild it with: cd packages/engine-rs && maturin develop --release"
+            "Rebuild it from the repository root with: cd packages/engine-rs && maturin develop --release"
         )
 
     raw_vocabs = get_vocabularies()

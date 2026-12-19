@@ -90,7 +90,7 @@ All core game systems are implemented:
 
 | Module | What's in it |
 |--------|-------------|
-| `cards/` | Basic actions (by color), advanced actions, artifact cards, spell definitions, `all_card_ids()` (feeding `mk-features::vocab`) |
+| `cards.rs` | Basic actions (by color), advanced actions, artifact cards, spell definitions, `all_card_ids()` (feeding `mk-features::vocab`) |
 | `heroes.rs` | Standard deck, per-hero replacements, `build_starting_deck()`, `select_unused_hero()`, starting stats |
 | `tiles.rs` | Tile hex layouts (starting, countryside, core), portals, rampaging enemies |
 | `enemies.rs` | 72 enemy definitions with abilities, resistances, attacks, `all_enemy_ids()` |

@@ -575,9 +575,9 @@ mod tests {
         assert!(!CARD_VOCAB.contains("fake_card"));
         assert!(UNIT_VOCAB.encode(mk_data::units::UNIT_PEASANTS) > 0);
         assert!(ENEMY_VOCAB.encode(mk_data::enemies::ENEMY_FIRE_DRAGON) > 0);
-        assert!(ACTION_TYPE_VOCAB.encode("PLAY_CARD") > 0);
-        assert!(MODE_VOCAB.encode("combat") > 0);
-        assert!(SOURCE_VOCAB.encode("normal.move") > 0);
+        assert!(ACTION_TYPE_VOCAB.encode(ACTION_FLIP_SKILL_BACK) > 0);
+        assert!(MODE_VOCAB.encode(MODE_PENDING_VOLKARE_ATTACK) > 0);
+        assert!(SOURCE_VOCAB.encode(SOURCE_NORMAL_FLIP_SKILL_BACK) > 0);
         assert!(SITE_VOCAB.encode(SiteType::Village.as_str()) > 0);
         assert!(TERRAIN_VOCAB.encode(Terrain::Plains.as_str()) > 0);
         assert!(SKILL_VOCAB.encode(mk_data::skills::SKILL_ARYTHEA_DARK_PATHS) > 0);
