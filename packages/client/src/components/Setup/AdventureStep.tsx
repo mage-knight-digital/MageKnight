@@ -23,6 +23,7 @@ import {
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   EXPANSION_DISPLAY_NAMES,
+  EXPANSION_SHADES_OF_TEZLA,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   expandDayNightSequencePreview,
@@ -64,6 +65,8 @@ interface AdventureStepProps {
   readonly onToggleBalancedDevelopment?: () => void;
   readonly revealedMap?: boolean;
   readonly onToggleRevealedMap?: () => void;
+  readonly justFameVariant?: boolean;
+  readonly onToggleJustFameVariant?: () => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -87,6 +90,8 @@ export function AdventureStep({
   onToggleBalancedDevelopment,
   revealedMap,
   onToggleRevealedMap,
+  justFameVariant,
+  onToggleJustFameVariant,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -260,6 +265,22 @@ export function AdventureStep({
             })}
           </div>
         )}
+
+        {enabledExpansions?.includes(EXPANSION_SHADES_OF_TEZLA) &&
+          justFameVariant !== undefined &&
+          onToggleJustFameVariant && (
+            <div className="setup-feature__option" role="group" aria-label="Shades of Tezla Variant">
+              <span className="setup-feature__option-label">Variant</span>
+              <button
+                type="button"
+                className={`setup-toggle ${justFameVariant ? "is-on" : ""}`}
+                onClick={onToggleJustFameVariant}
+                aria-pressed={justFameVariant}
+              >
+                Just Fame (no faction tokens)
+              </button>
+            </div>
+          )}
 
         {balancedDevelopment !== undefined && onToggleBalancedDevelopment && (
           <div className="setup-feature__option" role="group" aria-label="Scoring Variant">

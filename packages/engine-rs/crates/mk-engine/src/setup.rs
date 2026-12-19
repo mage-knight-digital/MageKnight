@@ -269,7 +269,13 @@ pub fn create_solo_game(seed: u32, hero: Hero) -> GameState {
 
 /// Whether Shades of Tezla faction tokens are active for `config`.
 pub fn are_faction_tokens_enabled(config: &ScenarioConfig) -> bool {
-    config.enabled_expansions.contains(&ExpansionId::ShadesOfTezla)
+    config.enabled_expansions.contains(&ExpansionId::ShadesOfTezla) && !config.just_fame_variant
+}
+
+/// Whether the Shades of Tezla "Just Fame" variant (no faction tokens, +1 Fame on
+/// non-summoned faction enemy defeat) is active for `config`.
+pub fn is_just_fame_active(config: &ScenarioConfig) -> bool {
+    config.enabled_expansions.contains(&ExpansionId::ShadesOfTezla) && config.just_fame_variant
 }
 
 fn init_faction_tokens(config: &ScenarioConfig, rng: &mut RngState) -> FactionTokenPiles {

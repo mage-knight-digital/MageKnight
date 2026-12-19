@@ -125,6 +125,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -193,6 +194,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -253,6 +255,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -313,6 +316,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -393,6 +397,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -453,6 +458,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -513,6 +519,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -593,6 +600,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -653,6 +661,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -714,6 +723,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -806,6 +816,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -886,6 +897,7 @@ fn mine_liberation_base(
         fixed_city_tiles: vec![TileId::Core8RedCity],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -999,6 +1011,7 @@ fn full_cooperation_base(
         fixed_city_tiles: vec![],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
         predefined_layout: Vec::new(),
@@ -1113,6 +1126,7 @@ fn conquer_and_hold_base(
         fixed_city_tiles: vec![TileId::Core7WhiteCity],
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
+        just_fame_variant: false,
         initial_overlays: Vec::new(),
         starting_tile: Some(TileId::StartingB),
         predefined_layout: conquer_and_hold_layout(),
@@ -1330,6 +1344,11 @@ mod tests {
             assert!(config.city_levels.is_empty(), "{id}: city_levels should be empty");
             assert!(!config.remove_competitive_spells, "{id}");
             assert!(!config.remove_interactive_skills, "{id}");
+            assert!(!config.just_fame_variant, "{id}");
+        }
+        for &id in ALL_SCENARIO_IDS {
+            let config = get_scenario(id).unwrap();
+            assert!(!config.just_fame_variant, "{id}: just_fame_variant should default false");
         }
     }
 

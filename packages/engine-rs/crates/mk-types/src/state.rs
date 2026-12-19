@@ -1347,6 +1347,10 @@ pub struct ScenarioConfig {
     /// Scale garrison draw count on rival-owned Keeps/Mage Towers by round (`ceil(round / 2)`, max 3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scale_owned_site_garrison_by_round: bool,
+    /// Shades of Tezla "Just Fame" variant: play without faction tokens and grant +1 Fame
+    /// when defeating a non-summoned faction enemy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub just_fame_variant: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

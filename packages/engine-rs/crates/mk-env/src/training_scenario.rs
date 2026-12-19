@@ -153,18 +153,22 @@ pub fn create_training_game(
     hero: Hero,
     scenario: &TrainingScenario,
 ) -> ScenarioSetupResult {
-    create_training_game_with_expansions(seed, hero, scenario, &[])
+    create_training_game_with_options(seed, hero, scenario, &[], false)
 }
 
-/// Create a game state configured for the given training scenario and enabled expansions.
-pub fn create_training_game_with_expansions(
+/// Create a game state configured for the given training scenario, enabled expansions,
+/// and optional Shades of Tezla "Just Fame" variant.
+pub fn create_training_game_with_options(
     seed: u32,
     hero: Hero,
     scenario: &TrainingScenario,
     enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
 ) -> ScenarioSetupResult {
     match scenario {
-        TrainingScenario::FullGame => setup_full_game(seed, hero, enabled_expansions),
+        TrainingScenario::FullGame => {
+            setup_full_game(seed, hero, enabled_expansions, just_fame_variant)
+        }
         TrainingScenario::CombatDrill {
             enemy_tokens,
             is_fortified,
@@ -183,7 +187,7 @@ pub fn create_training_game_with_expansions(
                 skills: skills.as_deref(),
                 crystals: crystals.as_ref(),
             };
-            setup_combat_drill(seed, hero, &config, enabled_expansions)
+            setup_combat_drill(seed, hero, &config, enabled_expansions, just_fame_variant)
         }
         TrainingScenario::ExplorationDrill {
             countryside_count,
@@ -199,18 +203,20 @@ pub fn create_training_game_with_expansions(
                 extra_cards: extra_cards.as_deref(),
                 starting_move_points: *starting_move_points,
             };
-            setup_exploration_drill(seed, hero, &config, enabled_expansions)
+            setup_exploration_drill(seed, hero, &config, enabled_expansions, just_fame_variant)
         }
     }
 }
 
-fn create_solo_game_for_expansions(
+fn create_solo_game_for_options(
     seed: u32,
     hero: Hero,
     enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
 ) -> GameState {
     let mut config = mk_data::scenarios::first_reconnaissance();
     config.enabled_expansions = enabled_expansions.to_vec();
+    config.just_fame_variant = just_fame_variant;
     create_solo_game_with_scenario(
         seed,
         hero,
@@ -223,8 +229,10 @@ fn setup_full_game(
     seed: u32,
     hero: Hero,
     enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
 ) -> ScenarioSetupResult {
-    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
+    let mut state =
+        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
     place_initial_tiles(&mut state);
     let undo_stack = UndoStack::new();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
@@ -250,8 +258,10 @@ fn setup_combat_drill(
     hero: Hero,
     config: &CombatDrillConfig<'_>,
     enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
 ) -> ScenarioSetupResult {
-    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
+    let mut state =
+        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
     // Don't place initial tiles — no exploration in combat drills.
 
     // Extra cards: return hand to deck, add extras, reshuffle, redraw 5.
@@ -390,8 +400,10 @@ fn setup_exploration_drill(
     hero: Hero,
     config: &ExplorationDrillConfig<'_>,
     enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
 ) -> ScenarioSetupResult {
-    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
+    let mut state =
+        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
 
     // Override scenario config for a smaller exploration-only map.
     state.scenario_config.countryside_tile_count = config.countryside_count;

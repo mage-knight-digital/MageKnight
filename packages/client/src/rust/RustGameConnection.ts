@@ -604,6 +604,7 @@ function buildNewGameMessage(
     : undefined;
   const balancedDevelopment =
     config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
+  const justFameVariant = config.justFameVariant === true;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -624,6 +625,7 @@ function buildNewGameMessage(
       ...(enabledExpansions ? { enabledExpansions } : {}),
       ...(dayNightSequence ? { dayNightSequence } : {}),
       ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
+      ...(justFameVariant ? { justFameVariant: true } : {}),
       ...abandonFields,
     };
   }
@@ -636,6 +638,7 @@ function buildNewGameMessage(
     scenarioId: config.scenarioId,
     ...(enabledExpansions ? { enabledExpansions } : {}),
     ...(dayNightSequence ? { dayNightSequence } : {}),
+    ...(justFameVariant ? { justFameVariant: true } : {}),
     ...abandonFields,
   };
 }

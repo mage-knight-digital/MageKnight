@@ -11,12 +11,15 @@ import { TIME_OF_DAY_NIGHT } from "./stateConstants.js";
 export interface SiteInfoContext {
   siteType: string;
   isConquered: boolean;
+  isBurned?: boolean;
   timeOfDay?: TimeOfDay;
   hasUnrevealedEnemies?: boolean;
   /** Whether enemy tokens are currently guarding this hex */
   hasEnemies?: boolean;
   /** For mines: the color of crystal this mine produces */
   mineColor?: "white" | "green" | "red" | "blue";
+  /** For cities: the color of this city */
+  cityColor?: "white" | "green" | "red" | "blue";
   /** True in Conquer and Hold scenarios (ownable Mage Towers, cross-recruit, 0 rep loss, VP) */
   isConquerAndHold?: boolean;
 }
@@ -596,10 +599,114 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
       ],
     }),
   },
-  monastery: {
-    name: (context) => context.isConquered ? "Burned Monastery" : "Monastery",
+  dungeon: {
+    name: "Dungeon",
+    tooltip: (context) => ({
+      fight: "1 Brown Enemy",
+      reward: context.isConquered
+        ? "Fame only"
+        : "Spell (gold/black) or Artifact (color)",
+      special: ["Night rules", "No units"],
+    }),
+    panel: (context) => ({
+      fight: `1 Brown enemy${getEnemyRevealNote(context)}`,
+      reward: context.isConquered
+        ? "Fame only"
+        : "Spell (gold/black die) or Artifact (color die)",
+      special: ["Night mana rules (no gold, black available)", "No units allowed"],
+    }),
+  },
+  monster_den: {
+    name: "Monster Den",
+    tooltip: () => ({
+      fight: "1 Brown Enemy",
+      reward: "2 crystals (roll)",
+      special: ["Undefeated enemy stays"],
+    }),
+    panel: (context) => ({
+      fight: `1 Brown enemy${getEnemyRevealNote(context)}`,
+      reward: "2 Crystal rolls",
+      special: ["Undefeated enemy remains"],
+    }),
+  },
+  spawning_grounds: {
+    name: "Spawning Grounds",
+    tooltip: () => ({
+      fight: "2 Brown Enemies",
+      reward: "Artifact + 3 crystals",
+      special: ["Undefeated enemies stay"],
+    }),
+    panel: (context) => ({
+      fight: `2 Brown enemies${getEnemyRevealNote(context)}`,
+      reward: "1 Artifact + 3 Crystal rolls",
+      special: ["Undefeated enemies remain"],
+    }),
+  },
+  city: {
+    name: (context) => `${capitalize(context.cityColor || "blue")} City`,
     tooltip: (context) => {
       if (context.isConquered) {
+        return {
+          interaction: "Full city services",
+        };
+      }
+      return {
+        fight: `City garrison${getEnemyRevealNote(context)}`,
+        special: ["Fortified (Siege required)", "Assault: −1 Reputation"],
+      };
+    },
+    panel: (context) => {
+      if (context.isConquered) {
+        return {
+          services: ["Full city services available"],
+        };
+      }
+      return {
+        fight: `City garrison${getEnemyRevealNote(context)}`,
+        isFortified: true,
+        special: ["Assault: −1 Reputation"],
+      };
+    },
+  },
+  deep_mine: {
+    name: "Deep Mine",
+    tooltip: () => ({
+      interaction: "End turn: Gain crystal (choose color)",
+    }),
+    panel: () => ({
+      services: ["End turn here: Gain 1 crystal (choose color)"],
+    }),
+  },
+  maze: {
+    name: "Maze",
+    tooltip: () => ({
+      fight: "1 Brown Enemy",
+      reward: "Path reward (2/4/6 Move cost)",
+      special: ["One unit allowed", "Enemy discarded after"],
+    }),
+    panel: (context) => ({
+      fight: `1 Brown enemy${getEnemyRevealNote(context)}`,
+      reward: "Varies by path (2/4/6 Move cost)",
+      special: ["One unit allowed", "Enemy discarded after combat"],
+    }),
+  },
+  labyrinth: {
+    name: "Labyrinth",
+    tooltip: () => ({
+      fight: "1 Red Draconum",
+      reward: "Path reward + AA (2/4/6 Move)",
+      special: ["One unit allowed", "Enemy discarded after"],
+    }),
+    panel: (context) => ({
+      fight: `1 Red Draconum${getEnemyRevealNote(context)}`,
+      reward: "Varies by path + Advanced Action",
+      special: ["One unit allowed", "Enemy discarded after combat"],
+    }),
+  },
+  monastery: {
+    name: (context) => (context.isBurned || context.isConquered ? "Burned Monastery" : "Monastery"),
+    tooltip: (context) => {
+      if (context.isBurned || context.isConquered) {
         return {
           interaction: "Destroyed - no services available",
         };
@@ -610,7 +717,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
       };
     },
     panel: (context) => {
-      if (context.isConquered) {
+      if (context.isBurned || context.isConquered) {
         return {
           sections: [
             {

@@ -258,7 +258,13 @@ fn search_combat_impl(
                 .iter()
                 .map(|e| {
                     crate::combat_resolution::enemy_definition(e)
-                        .map(|d| d.fame)
+                        .map(|d| {
+                            crate::combat::combat_enemy_defeat_fame(
+                                e,
+                                d,
+                                &state.scenario_config,
+                            )
+                        })
                         .unwrap_or(0)
                 })
                 .sum()
@@ -1048,7 +1054,9 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
         } else {
             armor
         };
-        candidates.push((f64::from(physical_cost.max(1)), f64::from(definition.fame)));
+        let enemy_fame =
+            crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+        candidates.push((f64::from(physical_cost.max(1)), f64::from(enemy_fame)));
     }
     candidates.sort_by(|(left_cost, left_fame), (right_cost, right_fame)| {
         (right_fame / right_cost).total_cmp(&(left_fame / left_cost))
@@ -1108,7 +1116,9 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
                     enemy_id: enemy.enemy_id.as_str().to_owned(),
                 }
             })?;
-            Ok(total + f64::from(definition.fame))
+            let enemy_fame =
+                crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+            Ok(total + f64::from(enemy_fame))
         });
     }
 
@@ -1139,7 +1149,9 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
         } else {
             (f64::from(effective_attack) / f64::from(armor)).min(1.0)
         };
-        best = best.max(progress * f64::from(definition.fame));
+        let enemy_fame =
+            crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+        best = best.max(progress * f64::from(enemy_fame));
     }
     Ok(best)
 }
@@ -3561,7 +3573,9 @@ fn upper_bound(
                 } else {
                     current_armor
                 };
-                Some((min_armor, def.fame))
+                let enemy_fame =
+                    crate::combat::combat_enemy_defeat_fame(e, def, &state.scenario_config);
+                Some((min_armor, enemy_fame))
             })
             .collect();
 
@@ -6728,5 +6742,109 @@ mod tests {
             combat_transposition_key_with_root(&with_dc_empty, &root),
             "transposition key must distinguish remaining DarkCrusaders green tokens"
         );
+    }
+
+    #[test]
+    fn combat_oracle_handles_just_fame_variant_soundly() {
+        use mk_data::cards::CARD_RAGE;
+        use mk_data::enemies::ENEMY_CENTAUR_OUTRIDERS;
+        use mk_types::scoring::ExpansionId;
+
+        let token_id = format!("{ENEMY_CENTAUR_OUTRIDERS}_1");
+        let mut state = setup_combat_state(
+            &[token_id.as_str()],
+            vec![CARD_RAGE, CARD_RAGE, CARD_RAGE],
+        );
+        state.scenario_config.enabled_expansions = vec![ExpansionId::ShadesOfTezla];
+        state.scenario_config.just_fame_variant = true;
+
+        let base_fame = mk_data::enemies::get_enemy(ENEMY_CENTAUR_OUTRIDERS)
+            .unwrap()
+            .fame;
+        let expected_fame = base_fame + 1;
+        let pre = PreCombatSnapshot::from_state(&state);
+        let weights = CombatEvalWeights::default();
+
+        let bound = upper_bound(&state, &pre, 0, &weights);
+        assert!(
+            bound >= expected_fame as f64 * weights.fame,
+            "upper bound {bound} must cover Just Fame defeat value {expected_fame}"
+        );
+
+        let result = search_combat(
+            &state,
+            &CombatSearchConfig {
+                node_limit: 5_000,
+                seed_rollouts: 4,
+                ..Default::default()
+            },
+        );
+        assert_eq!(result.fame_gained, expected_fame);
+    }
+
+    #[test]
+    fn combat_search_fame_estimates_exclude_summoned_faction_enemies() {
+        use mk_data::cards::CARD_RAGE;
+        use mk_data::enemies::ENEMY_CENTAUR_OUTRIDERS;
+        use mk_types::enums::EnemyColor;
+        use mk_types::scoring::ExpansionId;
+        use mk_types::state::CombatEnemyOrigin;
+
+        let token_id = format!("{ENEMY_CENTAUR_OUTRIDERS}_1");
+        let mut state = setup_combat_state(&[token_id.as_str()], vec![CARD_RAGE, CARD_RAGE]);
+        state.scenario_config.enabled_expansions = vec![ExpansionId::ShadesOfTezla];
+        state.scenario_config.just_fame_variant = true;
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.enemies[0].origin = CombatEnemyOrigin::Summoned {
+                token_id: EnemyTokenId::from(token_id.as_str()),
+                color: EnemyColor::Green,
+            };
+        }
+
+        // projected_future_attack_fame (Block/RangedSiege) must ignore summoned enemy.
+        assert_eq!(projected_future_attack_fame(&state).unwrap(), 0.0);
+
+        // upper_bound must assign 0 fame to the summoned enemy.
+        let pre = PreCombatSnapshot::from_state(&state);
+        let weights = CombatEvalWeights::default();
+        let expected_cards_only = state.players[0].hand.len() as f64 * weights.cards_remaining;
+        assert_eq!(
+            upper_bound(&state, &pre, 0, &weights),
+            expected_cards_only,
+            "upper_bound must exclude summoned enemy fame"
+        );
+
+        // projected_attack_fame progress branch (Attack phase, no declared targets).
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].combat_accumulator.attack.normal = 1;
+        state.players[0].combat_accumulator.attack.normal_elements.physical = 1;
+        assert_eq!(projected_attack_fame(&state).unwrap(), 0.0);
+
+        // projected_attack_fame declared-sufficient branch.
+        let inst = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        state.combat.as_mut().unwrap().declared_attack_targets = Some(vec![inst]);
+        state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+        state.players[0].combat_accumulator.attack.normal = 20;
+        state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+        assert_eq!(projected_attack_fame(&state).unwrap(), 0.0);
+
+        // Full oracle search yields 0 fame.
+        let mut fresh = setup_combat_state(&[token_id.as_str()], vec![CARD_RAGE, CARD_RAGE]);
+        fresh.scenario_config.enabled_expansions = vec![ExpansionId::ShadesOfTezla];
+        fresh.scenario_config.just_fame_variant = true;
+        fresh.combat.as_mut().unwrap().enemies[0].origin = CombatEnemyOrigin::Summoned {
+            token_id: EnemyTokenId::from(token_id.as_str()),
+            color: EnemyColor::Green,
+        };
+        let result = search_combat(
+            &fresh,
+            &CombatSearchConfig {
+                node_limit: 5_000,
+                seed_rollouts: 2,
+                ..Default::default()
+            },
+        );
+        assert_eq!(result.fame_gained, 0);
     }
 }
