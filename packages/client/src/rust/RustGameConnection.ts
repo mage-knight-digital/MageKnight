@@ -82,6 +82,7 @@ const CLIENT_MSG_DEV_LAUNCH_FIXTURE = "dev_launch_fixture" as const;
 const CLIENT_MSG_RESUME_LOCAL_GAME = "resume_local_game" as const;
 const CLIENT_MSG_SELECT_HERO = "select_hero" as const;
 const CLIENT_MSG_ACTION = "action" as const;
+const CLIENT_MSG_CONCEDE = "concede" as const;
 const CLIENT_MSG_PING = "ping" as const;
 
 type NewGameMessage = Extract<ClientMessage, { type: "new_game" }>;
@@ -532,6 +533,13 @@ export class RustGameConnection {
       return false;
     }
     return this.sendRaw({ type: CLIENT_MSG_ACTION, action, epoch });
+  }
+
+  sendConcede(): boolean {
+    if (!this.protocolVerified) {
+      return false;
+    }
+    return this.sendRaw({ type: CLIENT_MSG_CONCEDE });
   }
 
   private sendRaw(msg: ClientMessage): boolean {

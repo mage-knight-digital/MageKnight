@@ -62,6 +62,8 @@ Six categories with base calculation + optional title bonuses:
 | `coop_lowest_only` | Score only lowest player per category (most negative for Greatest Beating), no titles | Co-op Balanced Development variant (`#1370`) |
 
 > **Implementation status (`#462`):** Implemented in `mk-engine/src/scoring.rs` for `full_cooperation_2p` / `full_cooperation_3p`. Every human player receives the identical team score (`BaseScoreMode::LowestFame`, team-best achievement category points with `title_bonus: 0` / `has_title: false`, objective completion using `resolve_city_leader` for the `+10` every-player-leads bonus, and time efficiency gated on `objective_completed == Some(true)`), with `FinalScoreResult.is_tied = false` and `winning_player_id = None` when `objective_completed == Some(false)`.
+>
+> **Early concession (`#1371`):** When a player concedes early in a two-sided competitive scenario (`ScenarioConfig::allows_concede`), `concede_game()` calls `finalize_game_end()`, overrides `winning_player_id` to the opposing side via `resolve_concede_winner()`, forces `FinalScoreResult.is_tied = false` (even for 0–0 ties or when the conceder leads on score), and records `FinalScoreResult.conceded_by_player_id` while preserving calculated `player_results` and score-ordered `rankings`.
 
 ### Pattern 3: City Conquest Module
 
