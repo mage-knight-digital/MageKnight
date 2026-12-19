@@ -4434,12 +4434,41 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(matches!(result, DrainResult::Complete));
     }
 
+    fn assert_song_of_wind_terrain_mods(state: &GameState) {
+        let expected = [Terrain::Plains, Terrain::Desert, Terrain::Wasteland];
+        assert_eq!(
+            state.active_modifiers.len(),
+            expected.len(),
+            "expected exactly {} active modifiers, got {:?}",
+            expected.len(),
+            state.active_modifiers
+        );
+        let terrains: Vec<Terrain> = state
+            .active_modifiers
+            .iter()
+            .map(|m| match &m.effect {
+                ModifierEffect::TerrainCost {
+                    terrain: TerrainOrAll::Specific(terrain),
+                    ..
+                } => *terrain,
+                other => panic!("expected TerrainCost for specific terrain, got {other:?}"),
+            })
+            .collect();
+        for terrain in expected {
+            assert!(
+                terrains.contains(&terrain),
+                "missing terrain modifier for {terrain:?}; got {terrains:?}"
+            );
+        }
+    }
+
     #[test]
     fn song_of_wind_powered_terrain_mods_turn_duration() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SongOfWindPowered, None);
         queue.drain(&mut state, 0);
+        assert_song_of_wind_terrain_mods(&state);
         for m in &state.active_modifiers {
             assert!(matches!(m.duration, ModifierDuration::Turn));
             assert!(matches!(m.scope, ModifierScope::SelfScope));
@@ -4452,10 +4481,16 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SongOfWindPowered, None);
         queue.drain(&mut state, 0);
+        assert_song_of_wind_terrain_mods(&state);
         for m in &state.active_modifiers {
-            if let ModifierEffect::TerrainCost { amount, minimum, .. } = &m.effect {
-                assert_eq!(*amount, -2);
-                assert_eq!(*minimum, 0);
+            match &m.effect {
+                ModifierEffect::TerrainCost {
+                    amount, minimum, ..
+                } => {
+                    assert_eq!(*amount, -2);
+                    assert_eq!(*minimum, 0);
+                }
+                other => panic!("expected TerrainCost modifier, got {other:?}"),
             }
         }
     }
