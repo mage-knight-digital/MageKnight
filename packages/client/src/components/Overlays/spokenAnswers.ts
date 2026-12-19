@@ -2,14 +2,12 @@
  * Words for the questions the engine asks without wording the answers itself.
  */
 
+import { DISCARD_FOR_BONUS_EFFECTS } from "../../rust/generated/discardForBonusEffects";
 import { formatUnitDisplayName } from "../../rust/legalActionUtils";
 import { ACTION_RESOLVE_CARD_END_TURN, actionData, actionType, type ClientPlayer, type LegalAction } from "../../rust/types";
 
 const PENDING_KIND_CARD_END_TURN = "card_end_turn_effect";
 const END_TURN_DECISION_ACCEPT = "accept";
-
-/** Stout Resolve is the only card that asks this. Its effects, in the order printed on it. */
-const DISCARD_FOR_BONUS_EFFECTS = ["Move", "Influence", "Attack", "Block"];
 
 export interface SpokenAnswer {
   readonly text: string;

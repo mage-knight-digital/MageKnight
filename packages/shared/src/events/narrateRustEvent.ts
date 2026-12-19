@@ -16,7 +16,7 @@ import {
   COMBAT_PHASE_RANGED_SIEGE,
 } from "../combatPhases.js";
 import { EVENT_CATEGORY, type EventCategory } from "./categories.js";
-import { formatEntityName } from "./entityName.js";
+import { formatEntityName, splitPascalCase } from "./entityName.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "../stateConstants.js";
 
 // ============================================================================
@@ -261,11 +261,6 @@ function describeAction(actionType: string): string | null {
     default:
       return null;
   }
-}
-
-/** "SomethingAddedLater" as "something added later". */
-function splitPascalCase(id: string): string {
-  return id.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
 }
 
 const MANA_PAYMENT = /^Spend (.+)$/i;
@@ -845,7 +840,7 @@ export function narrateRustEvent(
       const label = actionTypeStr ? describeAction(actionTypeStr) : "took an action";
       const suffix = detail ? `: ${detail}` : "";
       return msg(
-        label ? `${name} ${label}${suffix}` : `${name}: ${splitPascalCase(actionTypeStr ?? "")}${suffix}`,
+        label ? `${name} ${label}${suffix}` : `${name}: ${splitPascalCase(actionTypeStr ?? "").toLowerCase()}${suffix}`,
         EVENT_CATEGORY.LIFECYCLE,
         pid,
       );

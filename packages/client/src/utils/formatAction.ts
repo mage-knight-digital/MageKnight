@@ -1,4 +1,4 @@
-import { formatEntityName } from "@mage-knight/shared";
+import { formatEntityName, splitPascalCase } from "@mage-knight/shared";
 import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
@@ -11,11 +11,6 @@ import {
   actionData,
   actionType,
 } from "../rust/types";
-
-/** Insert spaces before capitals in PascalCase: "EndTurn" → "End Turn". */
-function humanizeVariant(name: string): string {
-  return name.replace(/([a-z])([A-Z])/g, "$1 $2");
-}
 
 /** Format a LegalAction into a concise human-readable label. */
 export function formatAction(action: LegalAction): string {
@@ -34,7 +29,7 @@ export function formatAction(action: LegalAction): string {
       case ACTION_CANCEL_COOPERATIVE_PROPOSAL:
         return "Cancel cooperative assault";
       default:
-        return humanizeVariant(action);
+        return splitPascalCase(action);
     }
   }
 
@@ -114,7 +109,7 @@ export function formatAction(action: LegalAction): string {
   // Fallback: humanize variant name + first string field value
   const type = actionType(action);
   const data = actionData(action);
-  const label = humanizeVariant(type);
+  const label = splitPascalCase(type);
   if (data) {
     const firstVal = Object.values(data).find((v) => typeof v === "string");
     if (firstVal) return `${label}: ${formatEntityName(firstVal)}`;
