@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::enums::*;
 use crate::hex::HexCoord;
 use crate::ids::*;
+use crate::state::ElementalValues;
 
 // =============================================================================
 // Duration
@@ -296,17 +297,27 @@ pub enum ModifierEffect {
     },
     PossessAttackRestriction {
         possessed_enemy_id: String,
+        #[serde(default)]
         attack_amount: u32,
         #[serde(default = "default_physical")]
         element: Element,
+        /// Per-element restricted attack totals (takes precedence over legacy
+        /// `(attack_amount, element)` when `Some`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elements: Option<ElementalValues>,
         #[serde(default)]
         also_siege: bool,
     },
     PossessPendingAttack {
         possessed_enemy_id: String,
+        #[serde(default)]
         attack_amount: u32,
         #[serde(default = "default_physical")]
         element: Element,
+        /// Per-element deferred attack totals (takes precedence over legacy
+        /// `(attack_amount, element)` when `Some`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elements: Option<ElementalValues>,
         #[serde(default)]
         mana_overload_bonus: u32,
     },

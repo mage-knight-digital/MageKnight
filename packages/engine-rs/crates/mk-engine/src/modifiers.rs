@@ -297,6 +297,20 @@ pub(crate) fn consume_leadership_bonus(
     }
 }
 
+pub(crate) fn possess_restricted_elements(
+    attack_amount: u32,
+    element: Element,
+    elements: Option<ElementalValues>,
+) -> ElementalValues {
+    if let Some(ev) = elements {
+        ev
+    } else {
+        let mut ev = ElementalValues::default();
+        crate::combat::add_to_elemental(&mut ev, element, attack_amount);
+        ev
+    }
+}
+
 /// Sum `(normal, siege)` attack elements granted by *Possess* restrictions that
 /// cannot be spent against `targets`.
 pub(crate) fn possess_excluded_elements(
@@ -311,6 +325,7 @@ pub(crate) fn possess_excluded_elements(
             possessed_enemy_id,
             attack_amount,
             element,
+            elements,
             also_siege,
         } = &modifier.effect
         {
@@ -318,9 +333,13 @@ pub(crate) fn possess_excluded_elements(
                 .iter()
                 .any(|id| id.as_str() == possessed_enemy_id.as_str())
             {
-                crate::combat::add_to_elemental(&mut excluded_normal, *element, *attack_amount);
+                let restricted =
+                    possess_restricted_elements(*attack_amount, *element, *elements);
+                excluded_normal =
+                    crate::combat_resolution::add_elements(&excluded_normal, &restricted);
                 if *also_siege {
-                    crate::combat::add_to_elemental(&mut excluded_siege, *element, *attack_amount);
+                    excluded_siege =
+                        crate::combat_resolution::add_elements(&excluded_siege, &restricted);
                 }
             }
         }

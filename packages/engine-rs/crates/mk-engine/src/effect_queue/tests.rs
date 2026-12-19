@@ -3114,6 +3114,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 possessed_enemy_id,
                 attack_amount: 4,
                 element: Element::Physical,
+                elements: Some(ElementalValues {
+                    physical: 4,
+                    fire: 0,
+                    ice: 0,
+                    cold_fire: 0,
+                }),
                 mana_overload_bonus: 0,
             } if possessed_enemy_id == TEST_ENEMY_INSTANCE_0
         )));
@@ -3147,6 +3153,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 possessed_enemy_id,
                 attack_amount: 4,
                 element: Element::Physical,
+                elements: Some(ElementalValues {
+                    physical: 4,
+                    fire: 0,
+                    ice: 0,
+                    cold_fire: 0,
+                }),
                 also_siege: false,
             } if possessed_enemy_id == TEST_ENEMY_INSTANCE_0
         )));
