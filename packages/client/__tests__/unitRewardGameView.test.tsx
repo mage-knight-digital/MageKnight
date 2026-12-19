@@ -4,7 +4,7 @@ import { act } from "react";
 import { TACTIC_EARLY_BIRD, UNIT_PEASANTS, UNIT_STATE_READY } from "@mage-knight/shared";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { GameView } from "../src/components/GameView";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { CinematicProvider } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";

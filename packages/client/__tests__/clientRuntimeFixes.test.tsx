@@ -10,7 +10,7 @@ import {
   UNIT_UTEM_CROSSBOWMEN,
   UNIT_UTEM_SWORDSMEN,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import {
   UnitAbilityMenu,

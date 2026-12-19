@@ -10,7 +10,7 @@ import {
 import { SiteTooltipContent } from "../src/components/HexTooltip/SiteTooltipContent";
 import { SiteActionList } from "../src/components/SiteActionList/SiteActionList";
 import { SitePanel } from "../src/components/SitePanel/SitePanel";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import type { ClientHexState, ClientSite, LegalAction } from "../src/rust";
 import { extractSiteActions } from "../src/rust/selectors/sites";

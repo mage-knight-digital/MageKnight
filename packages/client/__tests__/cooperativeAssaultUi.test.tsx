@@ -17,8 +17,8 @@ import {
   TERRAIN_PLAINS,
   type GameConfig,
 } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
-import { evaluateActionDispatch } from "../src/context/GameProvider";
+import { GameContext, type GameContextValue } from "../src/contexts/GameContext";
+import { evaluateActionDispatch } from "../src/contexts/GameProvider";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";

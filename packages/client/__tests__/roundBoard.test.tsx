@@ -7,7 +7,7 @@ import {
   TIME_OF_DAY_NIGHT,
 } from "@mage-knight/shared";
 import { RoundBoard } from "../src/components/RoundBoard";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
