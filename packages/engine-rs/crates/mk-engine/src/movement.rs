@@ -1010,6 +1010,14 @@ pub fn execute_move(
             draw_city_defenders(state, target, info.city_color, info.city_level);
         }
 
+        // Reveal all defenders on the assaulted hex before either entering combat
+        // or pausing in ChallengeRampagingSelection behind a reveal checkpoint.
+        if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
+            for enemy in &mut hex.enemies {
+                enemy.is_revealed = true;
+            }
+        }
+
         // Apply -1 reputation penalty for assault
         let player = &mut state.players[player_idx];
         player.reputation = (player.reputation - 1).max(-7);

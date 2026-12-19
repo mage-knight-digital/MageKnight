@@ -496,6 +496,14 @@ fn city_assault_reveal_checkpoint_blocks_undo_past_reveal_but_allows_undo_of_opt
     // City defender reveal sets checkpoint — cannot undo back past the city move.
     let legal_after_move = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(!legal_after_move.actions.contains(&LegalAction::Undo));
+    // All drawn city defenders must already be revealed before deciding on optional rampaging hexes.
+    let city_enemies = &state.map.hexes[&city_hex.key()].enemies;
+    assert!(!city_enemies.is_empty());
+    assert!(city_enemies.iter().all(|e| e.is_revealed));
+    let client_after_move = to_client_state(&state, &PlayerId::from(PLAYER_ID));
+    let client_city_enemies = &client_after_move.map.hexes[&city_hex.key()].enemies;
+    assert_eq!(client_city_enemies.len(), city_enemies.len());
+    assert!(client_city_enemies.iter().all(|e| e.is_revealed && e.token_id.is_some()));
     assert!(matches!(
         &state.players[0].pending.active,
         Some(ActivePending::ChallengeRampagingSelection(p))
@@ -515,6 +523,58 @@ fn city_assault_reveal_checkpoint_blocks_undo_past_reveal_but_allows_undo_of_opt
         Some(ActivePending::ChallengeRampagingSelection(p))
             if p.available_hexes == vec![opt_b, opt_a]
     ));
+}
+
+#[test]
+fn unrevealed_keep_assault_reveals_garrison_before_rampaging_selection() {
+    let (mut state, mut undo) = base_state();
+    let keep_hex = HexCoord::new(1, 0);
+    let optional_hex = HexCoord::new(2, 0);
+
+    let hex = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
+    hex.site = Some(Site {
+        site_type: SiteType::Keep,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_SWORDSMEN, 1)),
+        color: EnemyColor::Gray,
+        is_revealed: false,
+    });
+    place_rampaging(
+        &mut state,
+        optional_hex,
+        RampagingEnemyType::OrcMarauder,
+        ENEMY_PROWLERS,
+        1,
+        EnemyColor::Green,
+    );
+    state.players[0].move_points = 4;
+
+    apply(&mut state, &mut undo, LegalAction::Move { target: keep_hex, cost: 2 });
+
+    // Moving onto an unrevealed Keep sets a reveal checkpoint, so defenders must be visible
+    // while choosing whether to add optional adjacent rampaging enemies.
+    let legal_after_move = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal_after_move.actions.contains(&LegalAction::Undo));
+    assert!(matches!(
+        &state.players[0].pending.active,
+        Some(ActivePending::ChallengeRampagingSelection(p))
+            if p.available_hexes == vec![optional_hex]
+    ));
+    let keep_enemies = &state.map.hexes[&keep_hex.key()].enemies;
+    assert_eq!(keep_enemies.len(), 1);
+    assert!(keep_enemies[0].is_revealed);
+    let client = to_client_state(&state, &PlayerId::from(PLAYER_ID));
+    let client_keep_enemies = &client.map.hexes[&keep_hex.key()].enemies;
+    assert_eq!(client_keep_enemies.len(), 1);
+    assert!(client_keep_enemies[0].is_revealed);
+    assert!(client_keep_enemies[0].token_id.is_some());
 }
 
 #[test]
