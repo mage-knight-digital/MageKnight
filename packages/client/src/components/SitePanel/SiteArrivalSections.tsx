@@ -86,32 +86,28 @@ export function SiteArrivalSections({
           </h3>
           <div className="site-panel__section-content">
             {siteOptions.interactOptions.canHeal && (
-              <div
-                className={`site-panel__service ${canHealNow && onOpenHealing ? "site-panel__service--clickable" : ""}`}
-                onClick={
-                  canHealNow && onOpenHealing
-                    ? () => {
-                        onClose();
-                        onOpenHealing();
-                      }
-                    : undefined
-                }
-              >
+              <div className="site-panel__service">
                 <GameIcon type="heal" size={20} className="site-panel__service-icon" />
                 <div className="site-panel__service-text">
                   <strong>Healing</strong>
                   <span>{siteOptions.interactOptions.healCost} Influence = 1 HP</span>
                   {canHealNow && onOpenHealing && (
-                    <span className="site-panel__view-offer-link">Allocate Healing</span>
+                    <button
+                      type="button"
+                      className="site-panel__view-offer-link"
+                      onClick={() => {
+                        onClose();
+                        onOpenHealing();
+                      }}
+                    >
+                      Allocate Healing
+                    </button>
                   )}
                 </div>
               </div>
             )}
             {siteOptions.interactOptions.canRecruit && (
-              <div
-                className={`site-panel__service ${onNavigateToUnitOffer ? "site-panel__service--clickable" : ""}`}
-                onClick={onNavigateToUnitOffer}
-              >
+              <div className="site-panel__service">
                 <GameIcon type="block" size={20} className="site-panel__service-icon" />
                 <div className="site-panel__service-text">
                   <strong>Recruit Units</strong>
@@ -126,7 +122,13 @@ export function SiteArrivalSections({
                         ))}
                       </ul>
                       {onNavigateToUnitOffer && (
-                        <span className="site-panel__view-offer-link">View in Offer</span>
+                        <button
+                          type="button"
+                          className="site-panel__view-offer-link"
+                          onClick={onNavigateToUnitOffer}
+                        >
+                          View in Offer
+                        </button>
                       )}
                     </>
                   ) : recruitableUnits ? (

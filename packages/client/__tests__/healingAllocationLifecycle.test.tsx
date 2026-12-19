@@ -12,9 +12,11 @@ import {
   type GameConfig,
 } from "@mage-knight/shared";
 import { HealingAllocationOverlay } from "../src/components/Overlays/HealingAllocationOverlay";
+import { GameContext } from "../src/context/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import type { ClientGameState, LegalAction, ServerMessage } from "../src/rust";
-import { createMinimalPlayer, createMinimalState } from "./helpers/clientStateFixtures";
+import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
+import { mountInDom } from "./helpers/domTestHarness";
 import { type FakeSocketContext } from "./helpers/fakeWebSocketHarness";
 import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 
@@ -397,6 +399,8 @@ describe("HealingAllocationOverlay lifecycle with GameProvider", () => {
       const alert = harness.dom.query('[data-testid="healing-error"]');
       expect(alert).not.toBeNull();
       expect(alert?.textContent).toContain("Connection lost");
+      expect(harness.dom.query('[data-testid="unit-heal-count-u_poison"]')?.textContent).toBe("0");
+      expect(harness.dom.query('[data-testid="hero-heal-count"]')?.textContent).toBe("0");
       expect(cancel.disabled).toBe(false);
       expect(onClose).toHaveBeenCalledTimes(0);
 
@@ -445,6 +449,75 @@ describe("HealingAllocationOverlay lifecycle with GameProvider", () => {
       expect(onClose).toHaveBeenCalledTimes(0);
     } finally {
       harness.dispose();
+    }
+  });
+
+  it("un-wedges and retains remaining draft when a follow-up sendAction returns false", async () => {
+    const onClose = mock(() => {});
+    const poolAction: LegalAction = { SpendHealingOnUnit: { unit_instance_id: "u_poison" } };
+    const heroAction: LegalAction = { InteractSite: { healing: 1 } };
+    let callCount = 0;
+    const sendAction = mock((_action: LegalAction) => {
+      callCount += 1;
+      return callCount !== 2;
+    });
+
+    const renderOverlay = (epoch: number, state: ClientGameState, legalActions: LegalAction[]) => (
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(state, legalActions, sendAction, { epoch })}
+        >
+          <HealingAllocationOverlay isOpen onClose={onClose} />
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+
+    const dom = mountInDom(
+      renderOverlay(
+        5,
+        makeMonasteryState({ healingPoints: 2, influencePoints: 4, unitWoundCount: 1, heroWounds: 1 }),
+        [poolAction, heroAction],
+      ),
+    );
+    try {
+      clickPlusFor(dom, "Utem Guardsmen");
+      clickPlusFor(dom, "1 Wound in your hand");
+      const confirm = dom.query('[data-testid="confirm-healing-btn"]') as HTMLButtonElement;
+      const cancel = dom.queryAll("button.healing__button").find((b) =>
+        b.textContent?.includes("Not now"),
+      ) as HTMLButtonElement;
+
+      act(() => confirm.click());
+      expect(sendAction).toHaveBeenCalledTimes(1);
+
+      // Advance epoch to trigger follow-up dispatch which returns false
+      dom.render(
+        renderOverlay(
+          6,
+          makeMonasteryState({ healingPoints: 0, influencePoints: 4, unitWoundCount: 0, heroWounds: 1 }),
+          [heroAction],
+        ),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(sendAction).toHaveBeenCalledTimes(2);
+      const alert = dom.query('[data-testid="healing-error"]');
+      expect(alert).not.toBeNull();
+      expect(alert?.textContent).toContain("Could not send the next healing action");
+      expect(cancel.disabled).toBe(false);
+      expect(confirm.disabled).toBe(false);
+      expect(dom.query('[data-testid="hero-heal-count"]')?.textContent).toBe("1");
+      expect(onClose).toHaveBeenCalledTimes(0);
+
+      // Retry succeeds and closes
+      act(() => confirm.click());
+      expect(sendAction).toHaveBeenCalledTimes(3);
+      expect(sendAction.mock.calls[2]?.[0]).toEqual(heroAction);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.unmount();
     }
   });
 

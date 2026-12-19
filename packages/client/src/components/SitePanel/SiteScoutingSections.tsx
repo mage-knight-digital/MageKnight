@@ -62,11 +62,7 @@ export function SiteScoutingSections({
               const isRecruitService = service.toLowerCase().includes("recruit");
               if (isRecruitService && recruitableUnits) {
                 return (
-                  <div
-                    key={i}
-                    className={`site-panel__service ${onNavigateToUnitOffer ? "site-panel__service--clickable" : ""}`}
-                    onClick={onNavigateToUnitOffer}
-                  >
+                  <div key={i} className="site-panel__service">
                     <GameIcon type="block" size={20} className="site-panel__service-icon" />
                     <div className="site-panel__service-text">
                       <strong>Recruit Units</strong>
@@ -81,7 +77,13 @@ export function SiteScoutingSections({
                             ))}
                           </ul>
                           {onNavigateToUnitOffer && (
-                            <span className="site-panel__view-offer-link">View in Offer</span>
+                            <button
+                              type="button"
+                              className="site-panel__view-offer-link"
+                              onClick={onNavigateToUnitOffer}
+                            >
+                              View in Offer
+                            </button>
                           )}
                         </>
                       ) : (
@@ -95,24 +97,22 @@ export function SiteScoutingSections({
               if (isHealService) {
                 const clickable = canHealNow && Boolean(onOpenHealing);
                 return (
-                  <div
-                    key={i}
-                    className={`site-panel__service ${clickable ? "site-panel__service--clickable" : ""}`}
-                    onClick={
-                      clickable
-                        ? () => {
-                            onClose();
-                            onOpenHealing?.();
-                          }
-                        : undefined
-                    }
-                  >
+                  <div key={i} className="site-panel__service">
                     <GameIcon type="heal" size={20} className="site-panel__service-icon" />
                     <div className="site-panel__service-text">
                       <strong>Healing</strong>
                       <span>{service}</span>
                       {clickable && (
-                        <span className="site-panel__view-offer-link">Allocate Healing</span>
+                        <button
+                          type="button"
+                          className="site-panel__view-offer-link"
+                          onClick={() => {
+                            onClose();
+                            onOpenHealing?.();
+                          }}
+                        >
+                          Allocate Healing
+                        </button>
                       )}
                     </div>
                   </div>

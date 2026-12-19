@@ -229,13 +229,16 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
     );
 
     try {
-      const healLink = panelDom.queryAll(".site-panel__service--clickable")[0] as HTMLElement;
-      const recruitLink = panelDom.queryAll(".site-panel__service--clickable")[1] as HTMLElement;
-      act(() => healLink.click());
+      const actionButtons = panelDom.queryAll("button.site-panel__view-offer-link") as HTMLButtonElement[];
+      expect(actionButtons.map((b) => b.textContent?.trim())).toEqual([
+        "Allocate Healing",
+        "View in Offer",
+      ]);
+      act(() => actionButtons[0]!.click());
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onOpenHealing).toHaveBeenCalledTimes(1);
 
-      act(() => recruitLink.click());
+      act(() => actionButtons[1]!.click());
       expect(onNavigateToUnitOffer).toHaveBeenCalledTimes(1);
 
       act(() => {

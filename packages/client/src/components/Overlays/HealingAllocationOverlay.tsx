@@ -125,8 +125,12 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
       setSubmission(null);
       setActionError(lastActionError.message);
     } else if (connectionStatus !== null && connectionStatus !== "connected") {
+      // Drop the uncertain draft because the server may have accepted the in-flight heal before disconnecting.
       setSubmission(null);
-      setActionError("Connection lost while applying healing. Reconnect and try again.");
+      setDraft(EMPTY_DRAFT);
+      setActionError(
+        "Connection lost while applying healing. Check your wounds and select any remaining heals after reconnecting.",
+      );
     } else if (submission.dispatchedEpoch !== epoch) {
       if (!hasRemainingSteps(submission.remainingPlan)) {
         setSubmission(null);
@@ -164,7 +168,18 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
     const dispatchKey = `${submission.submitId}:${submission.dispatchedEpoch}`;
     if (lastSentKeyRef.current === dispatchKey) return;
     lastSentKeyRef.current = dispatchKey;
-    sendAction(submission.queuedAction);
+    if (sendAction(submission.queuedAction) === false) {
+      let cancelled = false;
+      const failedSubmitId = submission.submitId;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setSubmission((prev) => (prev?.submitId === failedSubmitId ? null : prev));
+        setActionError("Could not send the next healing action. Please try again.");
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
   }, [submission, sendAction]);
 
   const canIncrementHero = useMemo(() => {
