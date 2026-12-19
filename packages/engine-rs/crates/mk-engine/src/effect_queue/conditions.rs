@@ -494,9 +494,7 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
             crate::skills::skills_complex::has_strictly_lowest_fame(state, player_idx)
         }
 
-        EffectCondition::IsNightOrUnderground => {
-            crate::mana::is_night_mana_rules(state, player_idx)
-        }
+        EffectCondition::IsNightOrUnderground => crate::mana::is_night_mana_rules(state, player_idx),
 
         EffectCondition::InInteraction => {
             // Simplified: check if player is at a site (full check needs site properties)
@@ -512,7 +510,8 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
         }
 
         EffectCondition::AtMagicalGlade => {
-            crate::movement::player_site_type(state, player_idx) == Some(SiteType::MagicalGlade)
+            crate::movement::player_site_type(state, player_idx)
+                .is_some_and(mk_data::sites::acts_as_magical_glade)
         }
     }
 }

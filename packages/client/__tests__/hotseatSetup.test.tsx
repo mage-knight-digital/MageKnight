@@ -633,4 +633,86 @@ describe("day / night sequence setup", () => {
       dom.unmount();
     }
   });
+
+  it("toggles Balanced Development on Full Cooperation and resets it when switching to Full Conquest", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_HOTSEAT}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden on competitive scenarios by default.
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain("Balanced Development");
+
+      // Shown and toggleable on Full Cooperation.
+      click("Full Cooperation");
+      expect(button("Balanced Development").getAttribute("aria-pressed")).toBe("false");
+      click("Balanced Development");
+      expect(button("Balanced Development").getAttribute("aria-pressed")).toBe("true");
+
+      // Switching back to Full Conquest hides and resets the flag (no leakage on launch).
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain("Balanced Development");
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      expect(dom.container.textContent).not.toContain("Balanced Development");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.scenarioId).toBe(SCENARIO_FULL_CONQUEST_2P);
+      expect(launched[0]?.balancedDevelopment).toBeUndefined();
+
+      // Re-selecting Full Cooperation starts with Balanced Development reset to false,
+      // and toggling it on surfaces Variant in MarchReview and launches with balancedDevelopment: true.
+      click("IAdventure");
+      click("Full Cooperation");
+      expect(button("Balanced Development").getAttribute("aria-pressed")).toBe("false");
+      click("Balanced Development");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain("<dt>Variant</dt><dd>Balanced Development</dd>");
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.scenarioId).toBe(SCENARIO_FULL_COOPERATION_2P);
+      expect(launched[1]?.balancedDevelopment).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("forwards balancedDevelopment when creating an online Full Cooperation room", () => {
+    const created: unknown[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      click("Full Cooperation");
+      click("Balanced Development");
+      expect(button("Balanced Development").getAttribute("aria-pressed")).toBe("true");
+      click("Choose your hero");
+      click("Arythea");
+      click("Create room");
+      expect(created).toEqual([
+        {
+          playerCount: 2,
+          scenarioId: SCENARIO_FULL_COOPERATION_2P,
+          heroId: HERO_ARYTHEA,
+          balancedDevelopment: true,
+        },
+      ]);
+    } finally {
+      dom.unmount();
+    }
+  });
 });

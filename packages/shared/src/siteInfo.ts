@@ -88,15 +88,35 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
   [SITE_HIDDEN_VALLEY]: {
     name: "Hidden Valley",
     tooltip: () => ({
-      special: ["Move cost: 2", "Location overlay tile"],
+      interaction: "Start: Gold/black mana. End: Discard wound",
+      special: ["Move cost: 2"],
     }),
     panel: () => ({
       isFortified: false,
-      special: ["Move cost: 2 (overrides underlying terrain)"],
+      services: [
+        "Start of turn: Gain gold mana (day) or black mana (night)",
+        "End of turn: Discard 1 Wound from hand or discard pile",
+      ],
+      special: ["Move cost: 2 (fixed, ignores underlying terrain)"],
       sections: [
         {
+          title: "Imbued With Magic",
+          body: [
+            "Start your turn here: gain gold mana by day or black mana by night.",
+          ],
+        },
+        {
+          title: "Healing Essence",
+          body: [
+            "End your turn here to discard one Wound from hand or discard pile.",
+            "This is not healing and cannot be combined with healing effects.",
+          ],
+        },
+        {
           title: "Movement",
-          body: ["Move cost is always 2 regardless of day/night or the underlying terrain."],
+          body: [
+            "The move cost of the Hidden Valley space is 2, regardless of the underlying terrain.",
+          ],
         },
       ],
     }),
@@ -104,15 +124,27 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
   [SITE_NECROPOLIS]: {
     name: "Necropolis",
     tooltip: () => ({
-      special: ["Move cost: 2", "Location overlay tile"],
+      interaction: "Night rules by day; Black mana by night",
+      special: ["Move cost: 2"],
     }),
     panel: () => ({
       isFortified: false,
+      services: [
+        "Day: Night rules apply while here",
+        "Night: Start turn here to gain 1 Black mana token",
+      ],
       special: ["Move cost: 2 (overrides underlying terrain)"],
       sections: [
         {
+          title: "Imbued With Dark Magic",
+          body: [
+            "During the day, night rules apply while in a Necropolis.",
+            "At night, if you start your turn there, gain a Black mana token.",
+          ],
+        },
+        {
           title: "Movement",
-          body: ["Move cost is always 2 regardless of day/night or the underlying terrain."],
+          body: ["The move cost of the Necropolis space is 2."],
         },
       ],
     }),
@@ -360,7 +392,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     panel: () => ({
       services: [
         "Start of turn: Gain gold mana (day) or black mana (night)",
-        "End of turn: Discard 1 Wound from hand",
+        "End of turn: Discard 1 Wound from hand or discard pile",
       ],
       sections: [
         {

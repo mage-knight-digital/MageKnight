@@ -3739,6 +3739,17 @@ fn beguile_at_magical_glade_influence_4() {
 }
 
 #[test]
+fn beguile_at_hidden_valley_influence_4() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_BEGUILE);
+    let pos = mk_types::hex::HexCoord { q: 0, r: 0 };
+    state.players[0].position = Some(pos);
+    crate::movement::place_overlay_tile(&mut state, OverlayTileType::HiddenValley, pos).unwrap();
+    let before = state.players[0].influence_points;
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_BEGUILE);
+    assert_eq!(state.players[0].influence_points, before + 4);
+}
+
+#[test]
 fn beguile_at_fortified_site_influence_2() {
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_BEGUILE);
     let pos = mk_types::hex::HexCoord { q: 0, r: 0 };

@@ -7,6 +7,7 @@ import {
   ACHIEVEMENT_GREATEST_LOOT,
   ACHIEVEMENT_MODE_COMPETITIVE,
   ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+  ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   ACHIEVEMENT_MODE_SOLO,
   ALL_ACHIEVEMENT_CATEGORIES,
   ALL_SCORING_MODULE_TYPES,
@@ -36,6 +37,7 @@ import {
   ROUND_PHASE_TACTICS_SELECTION,
   SCENARIO_FIRST_RECONNAISSANCE,
   SCENARIO_FULL_CONQUEST_2P,
+  SCENARIO_FULL_COOPERATION_2P,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_MINE,
@@ -234,7 +236,9 @@ export type WireContractParityChecks = [
   Assert<Equal<ClientGameState["darknessFallen"], boolean | undefined>>,
   Assert<Equal<ClientOffers["monasteryAdvancedActions"], CardId[]>>,
   Assert<Equal<LobbyState["dayNightSequence"], DayNightSequence | undefined>>,
+  Assert<Equal<LobbyState["balancedDevelopment"], boolean | undefined>>,
   Assert<Equal<CreateGameRequest["dayNightSequence"], DayNightSequence | null | undefined>>,
+  Assert<Equal<CreateGameRequest["balancedDevelopment"], boolean | null | undefined>>,
   Assert<Equal<DayNightMode, DayNightSequence["mode"]>>,
   Assert<
     Equal<
@@ -249,7 +253,8 @@ export type WireContractParityChecks = [
     Equal<
       | typeof ACHIEVEMENT_MODE_COMPETITIVE
       | typeof ACHIEVEMENT_MODE_SOLO
-      | typeof ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+      | typeof ACHIEVEMENT_MODE_COOP_BEST_ONLY
+      | typeof ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
       AchievementMode
     >
   >,
@@ -885,8 +890,9 @@ test("shared scoring wire constants match ts-rs generated unions without duplica
     ACHIEVEMENT_MODE_COMPETITIVE,
     ACHIEVEMENT_MODE_SOLO,
     ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+    ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   ];
-  expect(new Set(achievementModes).size).toBe(3);
+  expect(new Set(achievementModes).size).toBe(4);
 
   const expectedAchievementCategories = [
     ACHIEVEMENT_GREATEST_KNOWLEDGE,
@@ -1731,6 +1737,79 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
   } finally {
     solo.connection.disconnect();
     online.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards balancedDevelopment only on co-op hotseat and decodeServerMessage validates lobby flag", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Co-op hotseat forwards balancedDevelopment: true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_COOPERATION_2P,
+        balancedDevelopment: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).toMatchObject({
+      type: "new_game",
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      balancedDevelopment: true,
+    });
+
+    // 2. Competitive hotseat omits balancedDevelopment even if accidentally set.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        balancedDevelopment: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).not.toHaveProperty("balancedDevelopment");
+
+    // 3. decodeServerMessage accepts boolean lobby.balancedDevelopment and rejects non-boolean.
+    const baseLobby = {
+      gameId: "ROOM42",
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, balancedDevelopment: true },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls[0]?.[0].balancedDevelopment).toBe(true);
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, balancedDevelopment: "yes" },
+      })
+    );
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+  } finally {
+    conn.connection.disconnect();
   }
 });
 

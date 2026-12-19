@@ -557,14 +557,6 @@ function computeSiteInfo(
         services: ["End turn here: Gain 1 crystal (choose color)"],
       };
 
-    case "magical_glade":
-      return {
-        services: [
-          "Start of turn: Gain gold mana (day) or black mana (night)",
-          "End of turn: Discard 1 Wound from hand",
-        ],
-      };
-
     case "maze":
       return {
         fight: `1 Brown enemy${enemyRevealNote}`,
@@ -657,7 +649,7 @@ function getSiteIconType(siteType: string, cityColor?: string | null): SiteIconT
     case "labyrinth": return "labyrinth";
     case SITE_NECROPOLIS: return "necropolis";
     case SITE_GRAVEYARD: return "graveyard";
-    case SITE_HIDDEN_VALLEY: return null;
+    case SITE_HIDDEN_VALLEY: return "magical_glade";
     case "city":
       // Return color-specific city sprite
       if (cityColor === "blue") return "blue_city";

@@ -10,6 +10,7 @@ use mk_types::enums::{DayNightSequence, Hero};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
+use mk_types::scoring::AchievementMode;
 use mk_types::state::{GameState, ScenarioConfig};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -20,8 +21,8 @@ use crate::protocol::{
     default_multiplayer_scenario_id, LobbySlot, LobbyState, LobbyStatus, RoomBootstrapResponse,
     ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_GAME_ALREADY_STARTED,
     ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN,
-    ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO,
-    ERR_INVALID_SESSION, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
+    ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PAYLOAD, ERR_INVALID_PLAYER_COUNT,
+    ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
     ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, ERR_STALE_EPOCH,
     MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX, PROTOCOL_VERSION, REDACTED_ONLINE_SEED,
 };
@@ -84,6 +85,27 @@ pub fn validate_multiplayer_scenario(
     Ok(config)
 }
 
+/// Validates and applies the Balanced Development scoring variant (`CoopLowestOnly`).
+///
+/// Only cooperative scenarios (`AchievementMode::is_coop()`) may enable Balanced Development.
+pub fn apply_balanced_development(
+    config: &mut ScenarioConfig,
+    balanced_development: bool,
+) -> Result<(), LobbyError> {
+    if !balanced_development {
+        return Ok(());
+    }
+    if let Some(scoring) = config.scoring_config.as_mut() {
+        if scoring.achievements.mode.is_coop() {
+            scoring.achievements.mode = AchievementMode::CoopLowestOnly;
+            return Ok(());
+        }
+    }
+    Err(LobbyError::InvalidScenario(
+        "Balanced Development scoring is only available for cooperative scenarios.".to_string(),
+    ))
+}
+
 pub fn build_multiplayer_initial_events(
     state: &GameState,
     seed: u32,
@@ -131,6 +153,7 @@ pub fn make_player_state_update(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LobbyError {
     InvalidPlayerCount(usize),
+    InvalidPayload(String),
     InvalidScenario(String),
     GameNotFound(String),
     GameAlreadyStarted(String),
@@ -165,6 +188,7 @@ impl LobbyError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidPlayerCount(_) => ERR_INVALID_PLAYER_COUNT,
+            Self::InvalidPayload(_) => ERR_INVALID_PAYLOAD,
             Self::InvalidScenario(_) => ERR_INVALID_SCENARIO,
             Self::GameNotFound(_) => ERR_GAME_NOT_FOUND,
             Self::GameAlreadyStarted(_) => ERR_GAME_ALREADY_STARTED,
@@ -191,7 +215,7 @@ impl LobbyError {
                     "Online games require {MIN_ONLINE_PLAYERS}-{MAX_ONLINE_PLAYERS} players, got {count}."
                 )
             }
-            Self::InvalidScenario(reason) => reason.clone(),
+            Self::InvalidPayload(reason) | Self::InvalidScenario(reason) => reason.clone(),
             Self::GameNotFound(game_id) => {
                 format!("Game '{game_id}' was not found or has expired.")
             }
@@ -225,6 +249,7 @@ impl LobbyError {
     pub fn http_status(&self) -> StatusCode {
         match self {
             Self::InvalidPlayerCount(_)
+            | Self::InvalidPayload(_)
             | Self::InvalidScenario(_)
             | Self::HeroAlreadyTaken(_)
             | Self::HeroNotAvailable(_)
@@ -404,6 +429,7 @@ struct GameRoom {
     player_count: usize,
     seed: u32,
     day_night_sequence: DayNightSequence,
+    balanced_development: bool,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -418,6 +444,7 @@ impl GameRoom {
             status: self.status,
             slots: self.slots.iter().map(RoomSlot::to_lobby_slot).collect(),
             day_night_sequence: self.day_night_sequence.as_non_standard(),
+            balanced_development: self.balanced_development,
         }
     }
 
@@ -478,6 +505,8 @@ impl GameRoom {
         let mut scenario_config = mk_data::scenarios::get_scenario(&self.scenario_id)
             .expect("validated scenario must exist");
         scenario_config.day_night_sequence = self.day_night_sequence.clone();
+        apply_balanced_development(&mut scenario_config, self.balanced_development)
+            .expect("validated balanced_development must apply");
 
         let mut state =
             create_multiplayer_game(self.seed, &heroes, scenario_config, &self.scenario_id);
@@ -629,21 +658,23 @@ impl RoomRegistry {
         }
     }
 
-    pub fn create_room(
+    pub fn create_room_with_balanced(
         &mut self,
         player_count: usize,
         scenario_id: Option<String>,
         seed: Option<u32>,
         hero_id: Option<Hero>,
         day_night_sequence: Option<DayNightSequence>,
+        balanced_development: bool,
     ) -> Result<RoomBootstrapResponse, LobbyError> {
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
             .validate()
             .map_err(LobbyError::InvalidScenario)?;
         let scenario_id = GameRoom::resolve_scenario_id(player_count, scenario_id.as_deref())?;
-        let scenario_config = mk_data::scenarios::get_scenario(&scenario_id)
+        let mut scenario_config = mk_data::scenarios::get_scenario(&scenario_id)
             .expect("validated scenario must exist");
+        apply_balanced_development(&mut scenario_config, balanced_development)?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
@@ -680,6 +711,7 @@ impl RoomRegistry {
             player_count,
             seed: resolve_seed(seed),
             day_night_sequence,
+            balanced_development,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,
@@ -1206,11 +1238,11 @@ mod tests {
         let mut reg = RoomRegistry::new();
 
         assert_eq!(
-            reg.create_room(1, None, Some(42), None, None).unwrap_err(),
+            reg.create_room_with_balanced(1, None, Some(42), None, None, false).unwrap_err(),
             LobbyError::InvalidPlayerCount(1)
         );
         assert_eq!(
-            reg.create_room(5, None, Some(42), None, None).unwrap_err(),
+            reg.create_room_with_balanced(5, None, Some(42), None, None, false).unwrap_err(),
             LobbyError::InvalidPlayerCount(5)
         );
 
@@ -1219,7 +1251,7 @@ mod tests {
             (3, SCENARIO_FULL_CONQUEST_3P),
             (4, SCENARIO_FULL_CONQUEST_4P),
         ] {
-            let boot = reg.create_room(count, None, Some(42), None, None).unwrap();
+            let boot = reg.create_room_with_balanced(count, None, Some(42), None, None, false).unwrap();
             assert_eq!(boot.player_id, DEFAULT_PLAYER_ID);
             assert_eq!(boot.lobby.player_count, count);
             assert_eq!(boot.lobby.scenario_id, expected_scenario);
@@ -1233,12 +1265,13 @@ mod tests {
         }
 
         let blitz = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()),
                 Some(42),
                 None,
                 None,
+                false,
             )
             .unwrap();
         assert_eq!(blitz.lobby.scenario_id, SCENARIO_BLITZ_CONQUEST_2P);
@@ -1249,28 +1282,30 @@ mod tests {
             (4, SCENARIO_MINE_LIBERATION_4P),
         ] {
             let room = reg
-                .create_room(count, Some(scenario_id.to_string()), Some(42), None, None)
+                .create_room_with_balanced(count, Some(scenario_id.to_string()), Some(42), None, None, false)
                 .unwrap();
             assert_eq!(room.lobby.scenario_id, scenario_id);
             assert_eq!(room.lobby.slots.len(), count);
         }
 
-        let mine_mismatch = reg.create_room(
+        let mine_mismatch = reg.create_room_with_balanced(
             3,
             Some(SCENARIO_MINE_LIBERATION_2P.to_string()),
             Some(42),
             None,
             None,
-        );
+                false,
+            );
         assert!(matches!(mine_mismatch, Err(LobbyError::InvalidScenario(_))));
 
-        let mismatch = reg.create_room(
+        let mismatch = reg.create_room_with_balanced(
             2,
             Some(SCENARIO_FULL_CONQUEST_3P.to_string()),
             Some(42),
             None,
             None,
-        );
+                false,
+            );
         assert!(matches!(mismatch, Err(LobbyError::InvalidScenario(_))));
     }
 
@@ -1278,7 +1313,7 @@ mod tests {
     fn create_room_with_initial_hero_marks_creator_ready() {
         let mut reg = RoomRegistry::new();
         let boot = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
 
         assert_eq!(boot.lobby.slots[0].hero_id, Some(Hero::Arythea));
@@ -1290,7 +1325,7 @@ mod tests {
     #[test]
     fn join_broadcasts_lobby_update_and_hero_selection_enforces_uniqueness() {
         let mut reg = RoomRegistry::new();
-        let p0 = reg.create_room(2, None, Some(42), None, None).unwrap();
+        let p0 = reg.create_room_with_balanced(2, None, Some(42), None, None, false).unwrap();
 
         let (tx0, mut rx0) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
         let (c0, _close_rx0) = reg
@@ -1366,7 +1401,7 @@ mod tests {
     fn auto_start_broadcasts_per_player_filtered_state_and_redacts_seed() {
         let mut reg = RoomRegistry::new();
         let p0 = reg
-            .create_room(2, None, Some(42), Some(Hero::Tovak), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Tovak), None, false)
             .unwrap();
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
 
@@ -1435,7 +1470,7 @@ mod tests {
     fn late_joins_and_lobby_phase_actions_are_rejected() {
         let mut reg = RoomRegistry::new();
         let p0 = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
         let (c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
 
@@ -1493,7 +1528,7 @@ mod tests {
     fn superseded_connection_is_rejected_and_stale_detach_is_ignored() {
         let mut reg = RoomRegistry::new();
         let p0 = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
 
         // Idempotent rejoin in lobby does not consume slot 1
@@ -1589,7 +1624,7 @@ mod tests {
     fn online_gameplay_enforces_turns_stale_epoch_and_monotonic_undo() {
         let mut reg = RoomRegistry::new();
         let p0 = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
 
@@ -1878,12 +1913,12 @@ mod tests {
     fn dead_receivers_are_pruned_and_room_capacity_is_enforced() {
         let mut reg = RoomRegistry::with_max_rooms(1);
         let p0 = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
 
         // 2nd room hits capacity
         assert_eq!(
-            reg.create_room(2, None, Some(43), Some(Hero::Tovak), None)
+            reg.create_room_with_balanced(2, None, Some(43), Some(Hero::Tovak), None, false)
                 .unwrap_err(),
             LobbyError::ServerAtCapacity
         );
@@ -1927,7 +1962,7 @@ mod tests {
         }
 
         let new_room = reg
-            .create_room(2, None, Some(44), Some(Hero::Goldyx), None)
+            .create_room_with_balanced(2, None, Some(44), Some(Hero::Goldyx), None, false)
             .unwrap();
         assert!(reg.get_lobby(&new_room.game_id).is_ok());
         assert_eq!(
@@ -1944,7 +1979,7 @@ mod tests {
         ] {
             let mut reg = RoomRegistry::new();
             let creator = reg
-                .create_room(count, None, Some(100), Some(heroes[0]), None)
+                .create_room_with_balanced(count, None, Some(100), Some(heroes[0]), None, false)
                 .unwrap();
 
             let mut sessions = vec![creator.clone()];
@@ -1994,24 +2029,26 @@ mod tests {
     fn online_room_rejects_unavailable_expansion_heroes() {
         let mut reg = RoomRegistry::new();
         let err = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Wolfhawk),
                 None,
+                false,
             )
             .unwrap_err();
         assert!(matches!(err, LobbyError::HeroNotAvailable(_)));
         assert_eq!(err.code(), ERR_HERO_NOT_AVAILABLE);
 
         let p0 = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Arythea),
                 None,
+                false,
             )
             .unwrap();
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
@@ -2028,7 +2065,7 @@ mod tests {
     fn full_outbound_queue_is_distinguished_from_session_superseded() {
         let mut reg = RoomRegistry::new();
         let p0 = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
 
@@ -2117,14 +2154,14 @@ mod tests {
         let mut reg = RoomRegistry::with_config_and_clock(config, clock.clone());
 
         let r1 = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
 
         // Just before grace expires: room survives, read polling does not extend grace, cap holds.
         clock.advance(Duration::from_secs(59));
         assert!(reg.get_lobby(&r1.game_id).is_ok());
         assert_eq!(
-            reg.create_room(2, None, Some(43), Some(Hero::Tovak), None)
+            reg.create_room_with_balanced(2, None, Some(43), Some(Hero::Tovak), None, false)
                 .unwrap_err(),
             LobbyError::ServerAtCapacity
         );
@@ -2133,7 +2170,7 @@ mod tests {
         clock.advance(Duration::from_secs(1));
         assert_eq!(reg.rooms.len(), 1);
         let r2 = reg
-            .create_room(2, None, Some(44), Some(Hero::Goldyx), None)
+            .create_room_with_balanced(2, None, Some(44), Some(Hero::Goldyx), None, false)
             .unwrap();
         assert_eq!(
             reg.get_lobby(&r1.game_id).unwrap_err(),
@@ -2162,7 +2199,7 @@ mod tests {
 
         // Room 1: started game with 1 live connection (p0 connected, p1 disconnected).
         let live_p0 = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
         let (live_p1, _) = reg.join_or_rejoin_room(&live_p0.game_id, None).unwrap();
         let (_live_c0, _live_rx0) =
@@ -2181,7 +2218,7 @@ mod tests {
 
         // Room 2: started game where all players disconnect.
         let idle_p0 = reg
-            .create_room(2, None, Some(43), Some(Hero::Goldyx), None)
+            .create_room_with_balanced(2, None, Some(43), Some(Hero::Goldyx), None, false)
             .unwrap();
         let (idle_p1, _) = reg.join_or_rejoin_room(&idle_p0.game_id, None).unwrap();
         let (idle_c0, _idle_rx0) =
@@ -2201,7 +2238,7 @@ mod tests {
         // Past abandoned_lobby_ttl and ended_game_ttl: both rooms survive and block new allocation.
         clock.advance(Duration::from_secs(40));
         assert_eq!(
-            reg.create_room(2, None, Some(44), Some(Hero::Arythea), None)
+            reg.create_room_with_balanced(2, None, Some(44), Some(Hero::Arythea), None, false)
                 .unwrap_err(),
             LobbyError::ServerAtCapacity
         );
@@ -2230,7 +2267,7 @@ mod tests {
         clock.advance(Duration::from_secs(600));
         assert!(reg.get_lobby(&live_p0.game_id).is_ok());
         let replacement = reg
-            .create_room(2, None, Some(45), Some(Hero::Goldyx), None)
+            .create_room_with_balanced(2, None, Some(45), Some(Hero::Goldyx), None, false)
             .unwrap();
         assert!(reg.get_lobby(&replacement.game_id).is_ok());
     }
@@ -2248,7 +2285,7 @@ mod tests {
         let mut reg = RoomRegistry::with_config_and_clock(config, clock.clone());
 
         let p0 = reg
-            .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
             .unwrap();
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
         let (_c0, rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
@@ -2295,12 +2332,13 @@ mod tests {
 
         // Empty custom pattern is rejected with InvalidScenario (400 / invalid_scenario).
         let empty_err = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 None,
                 Some(42),
                 Some(Hero::Arythea),
                 Some(DayNightSequence::Custom { pattern: vec![] }),
+                false,
             )
             .unwrap_err();
         assert!(matches!(empty_err, LobbyError::InvalidScenario(_)));
@@ -2309,7 +2347,7 @@ mod tests {
 
         // Overlong custom pattern (> 16) is rejected.
         let too_long_err = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 None,
                 Some(42),
@@ -2317,30 +2355,33 @@ mod tests {
                 Some(DayNightSequence::Custom {
                     pattern: vec![TimeOfDay::Day; MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN + 1],
                 }),
+                false,
             )
             .unwrap_err();
         assert!(matches!(too_long_err, LobbyError::InvalidScenario(_)));
 
         // Standard sequence omits day_night_sequence from LobbyState.
         let standard = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 None,
                 Some(42),
                 Some(Hero::Arythea),
                 Some(DayNightSequence::Standard),
+                false,
             )
             .unwrap();
         assert_eq!(standard.lobby.day_night_sequence, None);
 
         // Non-standard sequence (AllNight) surfaces in LobbyState and starts the game at Night.
         let p0 = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 None,
                 Some(42),
                 Some(Hero::Arythea),
                 Some(DayNightSequence::AllNight),
+                false,
             )
             .unwrap();
         assert_eq!(p0.lobby.day_night_sequence, Some(DayNightSequence::AllNight));
@@ -2368,6 +2409,85 @@ mod tests {
             a,
             LegalAction::SelectTactic { tactic_id } if tactic_id.as_str() == TACTIC_FROM_THE_DUSK
         )));
+    }
+
+    #[test]
+    fn create_room_with_balanced_validates_coop_and_applies_coop_lowest_only() {
+        use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_COOPERATION_2P};
+
+        let mut reg = RoomRegistry::new();
+
+        // Competitive scenario rejects balanced_development = true.
+        let err = reg
+            .create_room_with_balanced(
+                2,
+                Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(42),
+                Some(Hero::Arythea),
+                None,
+                true,
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), ERR_INVALID_SCENARIO);
+
+        // Standard Full Cooperation leaves balanced_development = false and omits it from JSON.
+        let standard = reg
+            .create_room_with_balanced(
+                2,
+                Some(SCENARIO_FULL_COOPERATION_2P.to_string()),
+                Some(42),
+                Some(Hero::Arythea),
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(!standard.lobby.balanced_development);
+        let standard_json = serde_json::to_value(&standard.lobby).unwrap();
+        assert!(standard_json.get("balancedDevelopment").is_none());
+
+        // Balanced Development Full Cooperation exposes flag in lobby and applies CoopLowestOnly on start.
+        let p0 = reg
+            .create_room_with_balanced(
+                2,
+                Some(SCENARIO_FULL_COOPERATION_2P.to_string()),
+                Some(42),
+                Some(Hero::Arythea),
+                None,
+                true,
+            )
+            .unwrap();
+        assert!(p0.lobby.balanced_development);
+        let balanced_json = serde_json::to_value(&p0.lobby).unwrap();
+        assert_eq!(balanced_json["balancedDevelopment"], serde_json::json!(true));
+
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        assert!(p1.lobby.balanced_development);
+        let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+
+        let started_lobby = reg.get_lobby(&p0.game_id).unwrap();
+        assert_eq!(started_lobby.status, LobbyStatus::Started);
+        assert!(started_lobby.balanced_development);
+        let game = reg
+            .rooms
+            .get(&p0.game_id)
+            .unwrap()
+            .room
+            .started_game
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            game.state
+                .scenario_config
+                .scoring_config
+                .as_ref()
+                .unwrap()
+                .achievements
+                .mode,
+            AchievementMode::CoopLowestOnly
+        );
     }
 
     // Silence unused-import warning when TacticId is only used in match arms or future tests.

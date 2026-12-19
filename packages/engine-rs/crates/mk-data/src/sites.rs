@@ -193,6 +193,11 @@ pub fn is_inhabited(site_type: SiteType) -> bool {
     get_site_properties(site_type).inhabited
 }
 
+/// Returns true for sites that behave as a Magical Glade (Magical Glade and Hidden Valley).
+pub fn acts_as_magical_glade(site_type: SiteType) -> bool {
+    matches!(site_type, SiteType::MagicalGlade | SiteType::HiddenValley)
+}
+
 // =============================================================================
 // Adventure site enemy draws
 // =============================================================================
@@ -450,5 +455,29 @@ mod tests {
             serde_json::to_string(&OverlayTileType::Graveyard).unwrap(),
             format!("\"{OVERLAY_GRAVEYARD}\"")
         );
+    }
+
+    #[test]
+    fn acts_as_magical_glade_matches_glade_and_hidden_valley_only() {
+        assert!(acts_as_magical_glade(SiteType::MagicalGlade));
+        assert!(acts_as_magical_glade(SiteType::HiddenValley));
+
+        for non_glade in [
+            SiteType::Village,
+            SiteType::Monastery,
+            SiteType::Keep,
+            SiteType::MageTower,
+            SiteType::City,
+            SiteType::AncientRuins,
+            SiteType::Mine,
+            SiteType::DeepMine,
+            SiteType::Necropolis,
+            SiteType::Graveyard,
+        ] {
+            assert!(
+                !acts_as_magical_glade(non_glade),
+                "expected {non_glade:?} not to act as a Magical Glade"
+            );
+        }
     }
 }

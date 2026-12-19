@@ -785,8 +785,20 @@ mod tests {
             create_req.contains("scenarioId?: string | null")
                 && create_req.contains("seed?: number | null")
                 && create_req.contains("heroId?: Hero | null")
-                && create_req.contains("dayNightSequence?: DayNightSequence | null"),
+                && create_req.contains("dayNightSequence?: DayNightSequence | null")
+                && create_req.contains("balancedDevelopment?: boolean | null"),
             "CreateGameRequest optional fields must accept omission or null:\n{create_req}"
+        );
+        let achievement_mode = &files["AchievementMode.ts"];
+        assert!(
+            achievement_mode.contains("\"coop_lowest_only\""),
+            "AchievementMode must include coop_lowest_only:\n{achievement_mode}"
+        );
+        let lobby_state = &files["LobbyState.ts"];
+        assert!(
+            lobby_state.contains("balancedDevelopment?: boolean,")
+                && !lobby_state.contains("balancedDevelopment?: boolean | null"),
+            "LobbyState.balancedDevelopment must be optional without null:\n{lobby_state}"
         );
         let join_req = &files["JoinGameRequest.ts"];
         assert!(

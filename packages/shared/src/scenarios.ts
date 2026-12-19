@@ -72,6 +72,14 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_FULL_COOPERATION_3P]: "Full Cooperation",
 };
 
+/** Returns `true` for scenarios that support the Balanced Development scoring variant. */
+export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
+  return (
+    scenarioId === SCENARIO_FULL_COOPERATION_2P ||
+    scenarioId === SCENARIO_FULL_COOPERATION_3P
+  );
+}
+
 // === Expansion IDs ===
 export const EXPANSION_LOST_LEGION = "lost_legion" as const;
 export const EXPANSION_KRANG = "krang" as const;

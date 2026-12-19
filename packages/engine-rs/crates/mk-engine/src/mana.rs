@@ -408,14 +408,18 @@ pub fn gain_crystal(player: &mut PlayerState, color: BasicManaColor) -> bool {
 // =============================================================================
 
 /// Whether Night mana rules currently apply for `player_idx`:
-/// Night round, Dungeon/Tomb combat (`combat.night_mana_rules`), or occupying a Graveyard hex.
+/// Night round, Dungeon/Tomb combat (`combat.night_mana_rules`), or occupying a
+/// Necropolis or Graveyard hex.
 pub(crate) fn is_night_mana_rules(state: &GameState, player_idx: usize) -> bool {
     state.time_of_day == TimeOfDay::Night
         || state
             .combat
             .as_ref()
             .is_some_and(|combat| combat.night_mana_rules)
-        || crate::movement::player_site_type(state, player_idx) == Some(SiteType::Graveyard)
+        || matches!(
+            crate::movement::player_site_type(state, player_idx),
+            Some(SiteType::Necropolis | SiteType::Graveyard)
+        )
 }
 
 /// Whether Gold mana (token or Source die) may stand in for a basic mana color.
@@ -431,8 +435,8 @@ pub(crate) fn is_black_mana_allowed(state: &GameState, player_idx: usize) -> boo
 }
 
 /// Whether a Source die face is usable under current depletion, night rules
-/// (Night round, Dungeon/Tomb combat, or Graveyard), and rule overrides
-/// (`AllowGoldAtNight`, `AllowBlackAtDay`).
+/// (Night round, Dungeon/Tomb combat, or Necropolis/Graveyard), and rule
+/// overrides (`AllowGoldAtNight`, `AllowBlackAtDay`).
 pub(crate) fn is_die_usable_for_payment(
     die: &SourceDie,
     state: &GameState,
@@ -441,14 +445,10 @@ pub(crate) fn is_die_usable_for_payment(
     if !is_mana_color_allowed(state, player_idx, die.color) {
         return false;
     }
-    if is_die_available_with_overrides(die, state, player_idx) {
-        return true;
-    }
-    // During Day under night rules (Dungeon/Tomb/Graveyard), Black dice in the
-    // Source are marked depleted by the Day clock, yet Night rules make them usable.
-    die.color == ManaColor::Black
-        && state.time_of_day == TimeOfDay::Day
-        && is_night_mana_rules(state, player_idx)
+    is_die_available_with_overrides(die, state, player_idx)
+        || (die.color == ManaColor::Black
+            && state.time_of_day == TimeOfDay::Day
+            && is_night_mana_rules(state, player_idx))
 }
 
 /// A concrete mana source selected to pay one unit of mana.
@@ -1429,5 +1429,55 @@ mod tests {
         );
         assert!(can_afford_mana_cost(&state, 0, ManaColor::Blue));
         assert!(!can_afford_mana_cost(&state, 0, ManaColor::Red));
+    }
+
+    #[test]
+    fn is_die_usable_for_payment_blocks_undepleted_gold_under_night_rules() {
+        let mut state = crate::setup::create_solo_game(42, Hero::Tovak);
+        state.time_of_day = TimeOfDay::Day;
+        let necro = state
+            .map
+            .hexes
+            .values()
+            .find(|h| h.terrain == Terrain::Plains && h.site.is_none())
+            .expect("empty plains hex")
+            .coord;
+        crate::movement::place_overlay_tile(&mut state, OverlayTileType::Necropolis, necro)
+            .unwrap();
+        state.players[0].position = Some(necro);
+
+        let gold = SourceDie {
+            id: SourceDieId::from("die_gold"),
+            color: ManaColor::Gold,
+            is_depleted: false,
+            taken_by_player_id: None,
+        };
+        let black = SourceDie {
+            id: SourceDieId::from("die_black"),
+            color: ManaColor::Black,
+            is_depleted: true,
+            taken_by_player_id: None,
+        };
+
+        assert!(is_night_mana_rules(&state, 0));
+        assert!(!is_die_usable_for_payment(&gold, &state, 0));
+        assert!(is_die_usable_for_payment(&black, &state, 0));
+
+        // AllowGoldAtNight override restores Gold die usability in Necropolis during Day.
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("mod_gold_override"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_AMULET_OF_THE_SUN),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::AllowGoldAtNight,
+            },
+            created_at_round: state.round,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        assert!(is_die_usable_for_payment(&gold, &state, 0));
     }
 }

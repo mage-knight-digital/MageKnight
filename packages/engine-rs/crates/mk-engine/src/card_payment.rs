@@ -12,9 +12,7 @@ use mk_types::state::{GameState, PlayerState};
 
 use crate::mana;
 
-use crate::card_play::{
-    consume_specific_mana_source_with, is_die_available_with_overrides, to_basic_mana_color,
-};
+use crate::card_play::{consume_specific_mana_source_with, to_basic_mana_color};
 use crate::modifiers::modifier_applies_to_player;
 
 #[derive(Clone, Copy)]
@@ -227,7 +225,6 @@ fn sources(
     budget: mana::SourceDiceBudget,
 ) -> impl Iterator<Item = CardManaSource> + '_ {
     let player = &state.players[player_idx];
-    let night = mana::is_night_mana_rules(state, player_idx);
     let gold_available = mana::is_gold_mana_allowed(state, player_idx);
     let black_available = mana::is_black_mana_allowed(state, player_idx);
     let can_use_color = color != ManaColor::Black || black_available;
@@ -269,9 +266,7 @@ fn sources(
     ];
     let dice = mana::spendable_source_dice(state, player_idx, budget)
         .filter(move |die| {
-            is_matching(die.color)
-                && (is_die_available_with_overrides(die, state, player_idx)
-                    || (is_spell && night && die.color == ManaColor::Black))
+            is_matching(die.color) && mana::is_die_usable_for_payment(die, state, player_idx)
         })
         .map(|die| {
             CardManaSource::Spend(ManaSourceInfo {

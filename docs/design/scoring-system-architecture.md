@@ -59,6 +59,7 @@ Six categories with base calculation + optional title bonuses:
 | `competitive` | Award titles, compare all players | Most multiplayer scenarios |
 | `solo` | Calculate base scores, no titles | Solo scenarios |
 | `coop_best_only` | Score only best player per category (most negative for Greatest Beating), no titles | Co-op scenarios |
+| `coop_lowest_only` | Score only lowest player per category (most negative for Greatest Beating), no titles | Co-op Balanced Development variant (`#1370`) |
 
 > **Implementation status (`#462`):** Implemented in `mk-engine/src/scoring.rs` for `full_cooperation_2p` / `full_cooperation_3p`. Every human player receives the identical team score (`BaseScoreMode::LowestFame`, team-best achievement category points with `title_bonus: 0` / `has_title: false`, objective completion using `resolve_city_leader` for the `+10` every-player-leads bonus, and time efficiency gated on `objective_completed == Some(true)`), with `FinalScoreResult.is_tied = false` and `winning_player_id = None` when `objective_completed == Some(false)`.
 
@@ -201,11 +202,13 @@ type BaseScoreMode =
 const ACHIEVEMENT_MODE_COMPETITIVE = "competitive" as const;
 const ACHIEVEMENT_MODE_SOLO = "solo" as const;
 const ACHIEVEMENT_MODE_COOP_BEST_ONLY = "coop_best_only" as const;
+const ACHIEVEMENT_MODE_COOP_LOWEST_ONLY = "coop_lowest_only" as const;
 
 type AchievementMode =
   | typeof ACHIEVEMENT_MODE_COMPETITIVE
   | typeof ACHIEVEMENT_MODE_SOLO
-  | typeof ACHIEVEMENT_MODE_COOP_BEST_ONLY;
+  | typeof ACHIEVEMENT_MODE_COOP_BEST_ONLY
+  | typeof ACHIEVEMENT_MODE_COOP_LOWEST_ONLY;
 
 // Standard achievement categories
 const ACHIEVEMENT_GREATEST_KNOWLEDGE = "greatest_knowledge" as const;

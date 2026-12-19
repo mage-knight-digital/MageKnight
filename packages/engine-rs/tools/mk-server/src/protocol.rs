@@ -93,6 +93,8 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub day_night_sequence: Option<DayNightSequence>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub balanced_development: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +132,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub day_night_sequence: Option<DayNightSequence>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub balanced_development: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -200,6 +205,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "dayNightSequence")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         day_night_sequence: Option<DayNightSequence>,
+        #[serde(default, rename = "balancedDevelopment")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        balanced_development: Option<bool>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -227,6 +235,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "dayNightSequence")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         day_night_sequence: Option<DayNightSequence>,
+        #[serde(default, rename = "balancedDevelopment")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        balanced_development: Option<bool>,
     },
     JoinGame {
         #[serde(rename = "gameId")]
