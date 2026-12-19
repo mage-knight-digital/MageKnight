@@ -26,6 +26,10 @@ pub enum ModifierDuration {
 // Scope
 // =============================================================================
 
+fn default_physical() -> Element {
+    Element::Physical
+}
+
 /// What a modifier applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -293,6 +297,10 @@ pub enum ModifierEffect {
     PossessAttackRestriction {
         possessed_enemy_id: String,
         attack_amount: u32,
+        #[serde(default = "default_physical")]
+        element: Element,
+        #[serde(default)]
+        also_siege: bool,
     },
     AttackBlockCardBonus {
         attack_bonus: i32,

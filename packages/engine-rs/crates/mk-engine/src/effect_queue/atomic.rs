@@ -35,14 +35,14 @@ fn record_mana_overload_target(
     }
 }
 
-fn apply_card_bonused_attack(
+pub(super) fn apply_card_bonused_attack(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
     combat_type: CombatType,
     element: Element,
     source_card_id: Option<&CardId>,
-) {
+) -> Element {
     let bonus = if source_card_id.is_some() {
         crate::card_play::consume_attack_card_bonus(state, player_idx)
     } else {
@@ -66,6 +66,7 @@ fn apply_card_bonused_attack(
             },
         );
     }
+    effective_element
 }
 
 fn add_block_to_accumulator(

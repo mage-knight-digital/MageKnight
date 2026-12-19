@@ -831,32 +831,37 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
         ModifierEffect::EnemySkipAttack,
     );
 
-    // Grant melee attack + restrict attack on possessed enemy
-    crate::modifiers::push_modifier(
-        state,
-        player_idx,
-        "possess_attack",
-        ModifierSource::Card {
-            card_id: CardId::from(CARD_CHARM),
-            player_id,
-        },
-        ModifierDuration::Combat,
-        ModifierScope::SelfScope,
-        ModifierEffect::PossessAttackRestriction {
-            possessed_enemy_id: enemy_id.to_string(),
+    if state.combat.is_some() {
+        let also_siege = crate::combat::has_add_siege_to_attacks(state, player_idx);
+        // Route through apply_card_bonused_attack so attack modifiers and Mana Overload tracking apply.
+        let effective_element = super::atomic::apply_card_bonused_attack(
+            state,
+            player_idx,
             attack_amount,
-        },
-    );
-
-    // Route through apply_gain_attack so attack modifiers and Mana Overload tracking apply.
-    super::atomic::apply_gain_attack(
-        state,
-        player_idx,
-        attack_amount,
-        CombatType::Melee,
-        attack_element,
-        None,
-    );
+            CombatType::Melee,
+            attack_element,
+            None,
+        );
+        if attack_amount > 0 {
+            crate::modifiers::push_modifier(
+                state,
+                player_idx,
+                "possess_attack",
+                ModifierSource::Card {
+                    card_id: CardId::from(CARD_CHARM),
+                    player_id,
+                },
+                ModifierDuration::Combat,
+                ModifierScope::SelfScope,
+                ModifierEffect::PossessAttackRestriction {
+                    possessed_enemy_id: enemy_id.to_string(),
+                    attack_amount,
+                    element: effective_element,
+                    also_siege,
+                },
+            );
+        }
+    }
 }
 
 /// Ready Units Budget: iteratively ready spent units up to total_levels.
