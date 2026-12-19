@@ -108,14 +108,15 @@ async fn create_game_handler(
 ) -> HttpApiResult<RoomBootstrapResponse> {
     let mut registry = state.registry.lock().await;
     let resp = registry
-        .create_room_with_balanced(
-            req.player_count,
-            req.scenario_id,
-            req.seed,
-            req.hero_id,
-            req.day_night_sequence,
-            req.balanced_development.unwrap_or(false),
-        )
+        .create_room_with_options(lobby::CreateRoomOptions {
+            player_count: req.player_count,
+            scenario_id: req.scenario_id,
+            seed: req.seed,
+            hero_id: req.hero_id,
+            day_night_sequence: req.day_night_sequence,
+            balanced_development: req.balanced_development.unwrap_or(false),
+            random_cities: req.random_cities.unwrap_or(false),
+        })
         .map_err(lobby_http_error)?;
     Ok((StatusCode::CREATED, Json(resp)))
 }
@@ -911,6 +912,7 @@ async fn handle_ws_text_frame(
             day_night_sequence,
             balanced_development,
             just_fame_variant,
+            random_cities,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -950,6 +952,7 @@ async fn handle_ws_text_frame(
                     balanced_development,
                     dev_debug_enabled: allow_raw_json,
                     just_fame_variant,
+                    random_cities,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1004,6 +1007,7 @@ async fn handle_ws_text_frame(
                     balanced_development,
                     dev_debug_enabled: true,
                     just_fame_variant: None,
+                    random_cities: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1061,16 +1065,18 @@ async fn handle_ws_text_frame(
             hero_id,
             day_night_sequence,
             balanced_development,
+            random_cities,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
-                reg.create_room_with_balanced(
+                reg.create_room_with_options(lobby::CreateRoomOptions {
                     player_count,
                     scenario_id,
                     seed,
                     hero_id,
                     day_night_sequence,
-                    balanced_development.unwrap_or(false),
-                )
+                    balanced_development: balanced_development.unwrap_or(false),
+                    random_cities: random_cities.unwrap_or(false),
+                })
             })
             .await;
             let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
@@ -1854,6 +1860,7 @@ mod tests {
                 hero_id,
                 day_night_sequence,
                 balanced_development,
+                random_cities,
             } => {
                 assert_eq!(player_count, 3);
                 assert_eq!(scenario_id.as_deref(), Some(SCENARIO_BLITZ_CONQUEST_3P));
@@ -1861,6 +1868,7 @@ mod tests {
                 assert_eq!(hero_id, Some(Hero::Goldyx));
                 assert!(day_night_sequence.is_none());
                 assert!(balanced_development.is_none());
+                assert!(random_cities.is_none());
             }
             _ => panic!("expected create_room"),
         }
@@ -1909,6 +1917,7 @@ mod tests {
             ],
             day_night_sequence: None,
             balanced_development: false,
+            random_cities: false,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -7299,6 +7308,134 @@ mod tests {
             hotseat.state.scenario_config.scoring_config.as_ref().unwrap().achievements.mode,
             AchievementMode::CoopLowestOnly
         );
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn random_cities_propagates_over_http_ws_solo_and_hotseat() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        // 1. Solo new_game propagates random_cities and populates tile_deck.city_colors.
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            random_cities: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.random_cities);
+        assert_eq!(solo.state.map.tile_deck.city_colors.len(), 4);
+
+        // 2. Hotseat new_game propagates random_cities and populates tile_deck.city_colors.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            random_cities: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.random_cities);
+        assert_eq!(hotseat.state.map.tile_deck.city_colors.len(), 4);
+
+        // 3. HTTP POST /games accepts randomCities: true and exposes it on LobbyState.
+        let http_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "randomCities": true
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let http_resp = app.clone().oneshot(http_req).await.unwrap();
+        assert_eq!(http_resp.status(), StatusCode::CREATED);
+        let http_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(http_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(http_body["lobby"]["randomCities"], serde_json::json!(true));
+
+        // 4. Default HTTP POST /games omits randomCities from LobbyState JSON.
+        let default_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let default_resp = app.clone().oneshot(default_req).await.unwrap();
+        assert_eq!(default_resp.status(), StatusCode::CREATED);
+        let default_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(default_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(default_body["lobby"].get("randomCities").is_none());
+
+        // 5. WS create_room propagates randomCities: true.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "heroId": "arythea",
+                "randomCities": true
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(joined["lobby"]["randomCities"], serde_json::json!(true));
 
         server_task.abort();
     }

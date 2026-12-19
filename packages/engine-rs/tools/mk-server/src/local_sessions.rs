@@ -78,21 +78,34 @@ enum SessionView {
     Hotseat,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct SessionVariantOptions {
+    pub(crate) just_fame_variant: bool,
+    pub(crate) random_cities: bool,
+}
+
 impl GameSession {
-    pub(crate) fn new_solo(
+    pub(crate) fn new_solo_with_options(
         seed: u32,
         hero: Hero,
         scenario: &TrainingScenario,
         enabled_expansions: &[ExpansionId],
-        just_fame_variant: bool,
+        variants: SessionVariantOptions,
     ) -> Result<Self, String> {
-        let result = try_create_training_game_with_options(
+        let mut result = try_create_training_game_with_options(
             seed,
             hero,
             scenario,
             enabled_expansions,
-            just_fame_variant,
+            variants.just_fame_variant,
         )?;
+        if variants.random_cities {
+            result.state.scenario_config.random_cities = true;
+            result.state.map.tile_deck.city_colors = mk_data::tiles::build_city_colors_pool(
+                &result.state.scenario_config,
+                &mut result.state.rng,
+            );
+        }
         let events = initial_events(&result.state, seed, hero);
         Ok(Self {
             state: result.state,
@@ -106,6 +119,7 @@ impl GameSession {
     }
 
     /// Solo game for a named engine scenario (e.g. `solo_conquest`).
+    #[cfg(test)]
     pub(crate) fn new_solo_scenario(
         seed: u32,
         hero: Hero,
@@ -113,6 +127,27 @@ impl GameSession {
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
         just_fame_variant: bool,
+    ) -> Result<Self, String> {
+        Self::new_solo_scenario_with_options(
+            seed,
+            hero,
+            scenario_id,
+            enabled_expansions,
+            day_night_sequence,
+            SessionVariantOptions {
+                just_fame_variant,
+                random_cities: false,
+            },
+        )
+    }
+
+    pub(crate) fn new_solo_scenario_with_options(
+        seed: u32,
+        hero: Hero,
+        scenario_id: &str,
+        enabled_expansions: &[ExpansionId],
+        day_night_sequence: DayNightSequence,
+        variants: SessionVariantOptions,
     ) -> Result<Self, String> {
         day_night_sequence.validate()?;
         let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
@@ -126,7 +161,8 @@ impl GameSession {
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
-        scenario_config.just_fame_variant = just_fame_variant;
+        scenario_config.just_fame_variant = variants.just_fame_variant;
+        scenario_config.random_cities = variants.random_cities;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
                 .map_err(|e| e.to_string())?;
@@ -143,6 +179,7 @@ impl GameSession {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn new_hotseat(
         seed: u32,
         scenario_id: &str,
@@ -151,6 +188,29 @@ impl GameSession {
         day_night_sequence: DayNightSequence,
         balanced_development: Option<bool>,
         just_fame_variant: bool,
+    ) -> Result<Self, LobbyError> {
+        Self::new_hotseat_with_options(
+            seed,
+            scenario_id,
+            players,
+            enabled_expansions,
+            day_night_sequence,
+            balanced_development,
+            SessionVariantOptions {
+                just_fame_variant,
+                random_cities: false,
+            },
+        )
+    }
+
+    pub(crate) fn new_hotseat_with_options(
+        seed: u32,
+        scenario_id: &str,
+        players: &[NewGamePlayer],
+        enabled_expansions: &[ExpansionId],
+        day_night_sequence: DayNightSequence,
+        balanced_development: Option<bool>,
+        variants: SessionVariantOptions,
     ) -> Result<Self, LobbyError> {
         day_night_sequence
             .validate()
@@ -178,7 +238,8 @@ impl GameSession {
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
-        scenario_config.just_fame_variant = just_fame_variant;
+        scenario_config.just_fame_variant = variants.just_fame_variant;
+        scenario_config.random_cities = variants.random_cities;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
@@ -310,6 +371,7 @@ pub(crate) struct NewGameParams {
     pub(crate) balanced_development: Option<bool>,
     pub(crate) dev_debug_enabled: bool,
     pub(crate) just_fame_variant: Option<bool>,
+    pub(crate) random_cities: Option<bool>,
 }
 
 pub(crate) fn create_session_from_new_game(
@@ -319,7 +381,10 @@ pub(crate) fn create_session_from_new_game(
     let enabled_expansions = params.enabled_expansions.unwrap_or_default();
     let day_night_sequence = params.day_night_sequence.unwrap_or_default();
     let balanced_development = params.balanced_development;
-    let just_fame_variant = params.just_fame_variant.unwrap_or(false);
+    let variants = SessionVariantOptions {
+        just_fame_variant: params.just_fame_variant.unwrap_or(false),
+        random_cities: params.random_cities.unwrap_or(false),
+    };
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {
@@ -340,31 +405,31 @@ pub(crate) fn create_session_from_new_game(
                         .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
                     let training_scenario =
                         parse_scenario_string(s, params.dev_debug_enabled)?;
-                    GameSession::new_solo(
+                    GameSession::new_solo_with_options(
                         seed,
                         hero,
                         &training_scenario,
                         &enabled_expansions,
-                        just_fame_variant,
+                        variants,
                     )
                     .map_err(LobbyError::InvalidPayload)
                 }
-                (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario(
+                (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario_with_options(
                     seed,
                     hero,
                     id,
                     &enabled_expansions,
                     day_night_sequence,
-                    just_fame_variant,
+                    variants,
                 )
                 .map_err(LobbyError::InvalidPayload),
-                _ => GameSession::new_solo_scenario(
+                _ => GameSession::new_solo_scenario_with_options(
                     seed,
                     hero,
                     mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                     &enabled_expansions,
                     day_night_sequence,
-                    just_fame_variant,
+                    variants,
                 )
                 .map_err(LobbyError::InvalidPayload),
             }
@@ -381,14 +446,14 @@ pub(crate) fn create_session_from_new_game(
             let players = params.players.ok_or_else(|| {
                 LobbyError::InvalidPayload("Hotseat new_game requires players.".to_string())
             })?;
-            GameSession::new_hotseat(
+            GameSession::new_hotseat_with_options(
                 seed,
                 &scenario_id,
                 &players,
                 &enabled_expansions,
                 day_night_sequence,
                 balanced_development,
-                just_fame_variant,
+                variants,
             )
         }
         LaunchMode::Online => Err(LobbyError::InvalidPayload(

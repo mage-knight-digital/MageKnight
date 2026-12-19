@@ -920,6 +920,7 @@ fn verify_inbound_omission_and_null_deserialization() {
         "enabledExpansions": null,
         "dayNightSequence": null,
         "justFameVariant": null,
+        "randomCities": null,
         "abandonSessionId": null,
         "abandonSessionToken": null
     }))
@@ -1363,6 +1364,7 @@ async fn websocket_contract_fixture() {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
         }),
         balanced_development: false,
+        random_cities: false,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

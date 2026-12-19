@@ -422,6 +422,16 @@ impl RoomSlot {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CreateRoomOptions {
+    pub player_count: usize,
+    pub scenario_id: Option<String>,
+    pub seed: Option<u32>,
+    pub hero_id: Option<Hero>,
+    pub day_night_sequence: Option<DayNightSequence>,
+    pub balanced_development: bool,
+    pub random_cities: bool,
+}
 #[derive(Debug)]
 struct StartedRoomGame {
     state: GameState,
@@ -436,6 +446,7 @@ struct GameRoom {
     seed: u32,
     day_night_sequence: DayNightSequence,
     balanced_development: bool,
+    random_cities: bool,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -451,6 +462,7 @@ impl GameRoom {
             slots: self.slots.iter().map(RoomSlot::to_lobby_slot).collect(),
             day_night_sequence: self.day_night_sequence.as_non_standard(),
             balanced_development: self.balanced_development,
+            random_cities: self.random_cities,
         }
     }
 
@@ -511,6 +523,7 @@ impl GameRoom {
         let mut scenario_config = mk_data::scenarios::get_scenario(&self.scenario_id)
             .expect("validated scenario must exist");
         scenario_config.day_night_sequence = self.day_night_sequence.clone();
+        scenario_config.random_cities = self.random_cities;
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
 
@@ -664,6 +677,7 @@ impl RoomRegistry {
         }
     }
 
+    #[cfg(test)]
     pub fn create_room_with_balanced(
         &mut self,
         player_count: usize,
@@ -673,6 +687,30 @@ impl RoomRegistry {
         day_night_sequence: Option<DayNightSequence>,
         balanced_development: bool,
     ) -> Result<RoomBootstrapResponse, LobbyError> {
+        self.create_room_with_options(CreateRoomOptions {
+            player_count,
+            scenario_id,
+            seed,
+            hero_id,
+            day_night_sequence,
+            balanced_development,
+            random_cities: false,
+        })
+    }
+
+    pub fn create_room_with_options(
+        &mut self,
+        opts: CreateRoomOptions,
+    ) -> Result<RoomBootstrapResponse, LobbyError> {
+        let CreateRoomOptions {
+            player_count,
+            scenario_id,
+            seed,
+            hero_id,
+            day_night_sequence,
+            balanced_development,
+            random_cities,
+        } = opts;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
             .validate()
@@ -718,6 +756,7 @@ impl RoomRegistry {
             seed: resolve_seed(seed),
             day_night_sequence,
             balanced_development,
+            random_cities,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,
