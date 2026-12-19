@@ -546,7 +546,7 @@ pub(super) fn apply_terrain_based_block(
         TimeOfDay::Night => Element::Ice,
     };
 
-    apply_gain_block(state, player_idx, cost as u32, element)
+    apply_gain_block(state, player_idx, cost as u32, element, None)
 }
 
 // =============================================================================

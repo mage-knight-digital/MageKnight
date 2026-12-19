@@ -35,6 +35,7 @@ pub use event_synthesis::initial_events;
 pub use sites::try_negate_wound_with_fortitude;
 pub use crate::select_enemy::apply_select_enemy_effects_pub;
 pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
+pub(crate) use choices::on_skill_acquired;
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use combat_end::check_mines_liberation_scenario_end;
@@ -361,7 +362,7 @@ fn dispatch_action(
         LegalAction::AnnounceEndOfRound => turn_flow::apply_announce_end_of_round(state, player_idx),
         LegalAction::ForfeitTurn => turn_flow::apply_forfeit_turn(state, player_idx),
         LegalAction::UseFactionToken { token_id } => {
-            crate::faction_tokens::apply_use_faction_token(state, player_idx, token_id)
+            crate::faction_tokens::apply_use_faction_token(state, player_idx, token_id, undo_stack)
         }
         LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
             crate::faction_tokens::apply_discard_faction_token_for_bonus(

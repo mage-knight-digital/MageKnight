@@ -838,8 +838,22 @@ pub(crate) fn has_transform_attacks_cold_fire(state: &GameState, player_id: &Pla
     .any(|m| matches!(&m.effect, mk_types::modifier::ModifierEffect::TransformAttacksColdFire))
 }
 
-/// Apply attack to accumulator, respecting `TransformAttacksColdFire` and
-/// `AddSiegeToAttacks` modifiers. Returns the effective element applied.
+/// Combine a base attack/block element with an added element (Fire + Ice → ColdFire).
+pub(crate) fn combine_elements(base: Element, added: Element) -> Element {
+    match (base, added) {
+        (Element::Fire, Element::Ice)
+        | (Element::Ice, Element::Fire)
+        | (Element::ColdFire, _)
+        | (_, Element::ColdFire) => Element::ColdFire,
+        (Element::Physical, other) | (other, Element::Physical) => other,
+        (Element::Fire, Element::Fire) => Element::Fire,
+        (Element::Ice, Element::Ice) => Element::Ice,
+    }
+}
+
+/// Apply attack to accumulator, respecting `TransformAttacksColdFire`,
+/// `PhysicalAttackSourceBonus` (*Vial of Toxin*), and `AddSiegeToAttacks` modifiers.
+/// Returns the effective element applied.
 pub(crate) fn apply_attack_with_modifiers(
     state: &mut GameState,
     player_idx: usize,
@@ -847,9 +861,9 @@ pub(crate) fn apply_attack_with_modifiers(
     combat_type: CombatType,
     element: Element,
 ) -> Element {
-    let player_id = &state.players[player_idx].id;
+    let player_id = state.players[player_idx].id.clone();
 
-    let has_coldfire_transform = has_transform_attacks_cold_fire(state, player_id);
+    let has_coldfire_transform = has_transform_attacks_cold_fire(state, &player_id);
     let has_siege_add = has_add_siege_to_attacks(state, player_idx);
 
     let effective_element = if has_coldfire_transform {
@@ -858,26 +872,56 @@ pub(crate) fn apply_attack_with_modifiers(
         element
     };
 
+    // Vial of Toxin: one-shot bonus on the next single source of physical attack;
+    // lost (and consumed) if the attack ceases to be physical.
+    let mut total_amount = amount;
+    if amount > 0 {
+        let toxin_pos = state.active_modifiers.iter().position(|m| {
+            crate::modifiers::modifier_applies_to_player(m, &player_id)
+                && matches!(
+                    m.effect,
+                    mk_types::modifier::ModifierEffect::PhysicalAttackSourceBonus { .. }
+                )
+        });
+        if let Some(pos) = toxin_pos {
+            let removed = state.active_modifiers.remove(pos);
+            if effective_element == Element::Physical {
+                if let mk_types::modifier::ModifierEffect::PhysicalAttackSourceBonus {
+                    melee_bonus,
+                    ranged_bonus,
+                    siege_bonus,
+                } = removed.effect
+                {
+                    total_amount += match combat_type {
+                        CombatType::Melee => melee_bonus,
+                        CombatType::Ranged => ranged_bonus,
+                        CombatType::Siege => siege_bonus,
+                    };
+                }
+            }
+        }
+    }
+
     let acc = &mut state.players[player_idx].combat_accumulator.attack;
     match combat_type {
         CombatType::Melee => {
-            acc.normal += amount;
-            add_to_elemental(&mut acc.normal_elements, effective_element, amount);
+            acc.normal += total_amount;
+            add_to_elemental(&mut acc.normal_elements, effective_element, total_amount);
         }
         CombatType::Ranged => {
-            acc.ranged += amount;
-            add_to_elemental(&mut acc.ranged_elements, effective_element, amount);
+            acc.ranged += total_amount;
+            add_to_elemental(&mut acc.ranged_elements, effective_element, total_amount);
         }
         CombatType::Siege => {
-            acc.siege += amount;
-            add_to_elemental(&mut acc.siege_elements, effective_element, amount);
+            acc.siege += total_amount;
+            add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
         }
     }
 
     // AddSiegeToAttacks: mirror non-Siege attacks into the siege pool.
     if has_siege_add && combat_type != CombatType::Siege {
-        acc.siege += amount;
-        add_to_elemental(&mut acc.siege_elements, effective_element, amount);
+        acc.siege += total_amount;
+        add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
     }
 
     effective_element

@@ -46,6 +46,22 @@ fn has_attack_conversion_modifier(state: &GameState, player_idx: usize) -> bool 
     })
 }
 
+/// Check if the player has an active `SingleCardRanged` modifier (*Ghostly Elixir*).
+fn has_single_card_ranged_modifier(state: &GameState, player_idx: usize) -> bool {
+    has_player_modifier(state, player_idx, |effect| {
+        matches!(effect, ModifierEffect::SingleCardRanged)
+    })
+}
+
+/// Whether `card_id` is a standalone Action card eligible for *Ghostly Elixir* in `RangedSiege`.
+fn is_ghostly_elixir_card(card_def: &CardDefinition, card_id: &CardId) -> bool {
+    matches!(
+        card_def.card_type,
+        DeedCardType::BasicAction | DeedCardType::AdvancedAction
+    ) && card_id.as_str() != mk_data::cards::CARD_CONCENTRATION
+        && card_id.as_str() != mk_data::cards::CARD_MAXIMAL_EFFECT
+}
+
 /// Check if the player has an active modifier that converts/mirrors Ranged attacks
 /// into Siege attacks during `RangedSiege` (`AddSiegeToAttacks` or `BowAttackTransformation`).
 fn has_ranged_to_siege_modifier(state: &GameState, player_idx: usize) -> bool {
@@ -141,6 +157,8 @@ impl NormalPlayabilityContext {
 pub(crate) struct CombatPlayabilityContext {
     phase: CombatPhase,
     has_attack_conversion: bool,
+    has_single_card_ranged: bool,
+    allow_single_card_ranged: bool,
     has_cumbersome_enemy: bool,
     has_ranged_hittable_enemy: bool,
     has_non_arcane_immune_enemy: bool,
@@ -188,6 +206,9 @@ impl CombatPlayabilityContext {
             phase,
             has_attack_conversion: in_ranged_siege
                 && has_attack_conversion_modifier(state, player_idx),
+            has_single_card_ranged: in_ranged_siege
+                && has_single_card_ranged_modifier(state, player_idx),
+            allow_single_card_ranged: false,
             has_cumbersome_enemy: in_block && has_cumbersome_enemy(state, player_idx),
             has_ranged_hittable_enemy,
             has_non_arcane_immune_enemy,
@@ -229,6 +250,17 @@ impl CardEnumerationMode {
         match self {
             Self::Normal(_) => None,
             Self::Combat(ctx) => Some(ctx),
+        }
+    }
+
+    fn for_card(self, card_def: &CardDefinition, card_id: &CardId) -> Self {
+        match self {
+            Self::Normal(ctx) => Self::Normal(ctx),
+            Self::Combat(mut ctx) => {
+                ctx.allow_single_card_ranged =
+                    ctx.has_single_card_ranged && is_ghostly_elixir_card(card_def, card_id);
+                Self::Combat(ctx)
+            }
         }
     }
 
@@ -317,8 +349,10 @@ fn enumerate_hand_cards(
                 &card_def.basic_effect,
             );
 
+            let card_mode = mode.for_card(&card_def, card_id);
+
             // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
-            if !mode.is_effect_dominated(
+            if !card_mode.is_effect_dominated(
                 &basic_effect,
                 card_def.basic_categories,
                 matches!(basic_effect, std::borrow::Cow::Owned(_)),
@@ -335,7 +369,7 @@ fn enumerate_hand_cards(
                 player_idx,
                 hand_index,
                 &basic_effect,
-                mode.combat_ctx(),
+                card_mode.combat_ctx(),
             ) {
                 basic_actions.push(LegalAction::PlayCardBasic {
                     hand_index,
@@ -344,7 +378,7 @@ fn enumerate_hand_cards(
             }
 
             // Category 3: PlayCardPowered — allowed during rest (FAQ S3).
-            enumerate_powered_card(state, player_idx, &entry, mode, &mut powered_actions);
+            enumerate_powered_card(state, player_idx, &entry, card_mode, &mut powered_actions);
         }
 
         // Category 4: PlayCardSideways.
@@ -797,7 +831,9 @@ impl EffectLeafClass {
         match ctx.phase {
             CombatPhase::RangedSiege => match self {
                 Self::Attack(CombatType::Ranged | CombatType::Siege) => true,
-                Self::Attack(CombatType::Melee) => ctx.has_attack_conversion,
+                Self::Attack(CombatType::Melee) => {
+                    ctx.has_attack_conversion || ctx.allow_single_card_ranged
+                }
                 Self::RangedOrMeleeSpellAttack
                 | Self::SkipEnemyAttack
                 | Self::ResourceFlow
@@ -912,7 +948,9 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         CardEffect::GainBlock { .. } | CardEffect::GainBlockElement { .. } => {
             ClassifiedEffect::Leaf(EffectLeafClass::Block)
         }
-        CardEffect::GainHealing { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Healing),
+        CardEffect::GainHealing { .. } | CardEffect::ThrowAwayWoundFromDiscard => {
+            ClassifiedEffect::Leaf(EffectLeafClass::Healing)
+        }
         CardEffect::Disease => ClassifiedEffect::Leaf(EffectLeafClass::Disease),
         CardEffect::WingsOfNight => ClassifiedEffect::Leaf(EffectLeafClass::SkipEnemyAttack),
         CardEffect::SelectCombatEnemy { template } => {

@@ -1372,19 +1372,45 @@ pub(crate) fn execute_explore_with_rotation(
     target_center: HexCoord,
     rotation: u8,
 ) -> Result<TileId, ExploreError> {
+    let explore_cost =
+        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
+    let explore_distance =
+        if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) {
+            2
+        } else {
+            1
+        };
+    execute_explore_with_params(
+        state,
+        player_idx,
+        target_center,
+        rotation,
+        explore_distance,
+        explore_cost,
+    )
+}
+
+/// Execute a tile reveal at `target_center` with explicit `(explore_distance, explore_cost)`.
+///
+/// Reused by normal exploration and *Mystical Map* (`distance = 3, cost = 0`).
+pub(crate) fn execute_explore_with_params(
+    state: &mut GameState,
+    player_idx: usize,
+    target_center: HexCoord,
+    rotation: u8,
+    explore_distance: u32,
+    explore_cost: u32,
+) -> Result<TileId, ExploreError> {
     let rotation = rotation % 6;
     let pos = state.players[player_idx]
         .position
         .ok_or(ExploreError::NoPosition)?;
 
-    let explore_cost =
-        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
     if state.players[player_idx].move_points < explore_cost {
         return Err(ExploreError::InsufficientMovePoints);
     }
 
     // Validate player is near the target tile
-    let explore_distance = if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) { 2 } else { 1 };
     let player_nearby = TILE_HEX_OFFSETS.iter().any(|offset| {
         let hex = HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
         pos.distance(hex) <= explore_distance

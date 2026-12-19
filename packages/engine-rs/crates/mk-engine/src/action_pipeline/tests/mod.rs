@@ -194,6 +194,7 @@ mod test_multiplayer;
 mod test_banners;
 mod test_artifacts;
 mod test_faction_tokens;
+mod test_faction_token_abilities;
 mod test_roster_events;
 mod test_pipeline_contracts;
 mod volkare_attack;
