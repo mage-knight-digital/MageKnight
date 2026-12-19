@@ -38,6 +38,7 @@ import {
   SCENARIO_SOLO_CONQUEST,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_RANDOM_CITIES,
   getAvailableHeroes,
   isHeroAvailable,
   type GameConfig,
@@ -849,6 +850,87 @@ describe("day / night sequence setup", () => {
       expect(launched[1]?.justFameVariant).toBe(true);
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("propagates randomCities through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false
+    );
+    expect(offConfig?.randomCities).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      true
+    );
+    expect(onConfig?.randomCities).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with randomCities: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(localControls.button(VARIANT_LABEL_RANDOM_CITIES).getAttribute("aria-pressed")).toBe(
+        "false"
+      );
+      localControls.click(VARIANT_LABEL_RANDOM_CITIES);
+      expect(localControls.button(VARIANT_LABEL_RANDOM_CITIES).getAttribute("aria-pressed")).toBe(
+        "true"
+      );
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_RANDOM_CITIES}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.randomCities).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives randomCities: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_LABEL_RANDOM_CITIES);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.randomCities).toBe(true);
+    } finally {
+      onlineDom.unmount();
     }
   });
 

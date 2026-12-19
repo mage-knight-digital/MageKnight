@@ -2220,6 +2220,113 @@ test("sendNewGame forwards justFameVariant for solo and hotseat and typechecks a
   }
 });
 
+test("sendNewGame forwards randomCities for solo and hotseat and typechecks against generated wire types", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Omitted when false/undefined.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("randomCities");
+
+    // 2. Forwarded for Solo when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        randomCities: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      randomCities: true,
+    });
+
+    // 3. Forwarded for Hotseat when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        randomCities: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      randomCities: true,
+    });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage, CreateGameRequest, LobbyState } from "${importPath}";
+      export const msgTrue: ClientMessage = { type: "new_game", randomCities: true };
+      export const msgNull: ClientMessage = { type: "new_game", randomCities: null };
+      export const roomTrue: ClientMessage = { type: "create_room", playerCount: 2, randomCities: true };
+      export const reqTrue: CreateGameRequest = { playerCount: 2, randomCities: true };
+      export const reqNull: CreateGameRequest = { playerCount: 2, randomCities: null };
+      export const lobbyFlag: LobbyState["randomCities"] = true;
+      export const lobbyOmitted: LobbyState["randomCities"] = undefined;
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const badType: ClientMessage = { type: "new_game", randomCities: "yes" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+
+    // F1: decodeServerMessage accepts boolean lobby.randomCities and rejects non-boolean.
+    const baseLobby = {
+      gameId: "ROOM01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: "lobby" as const,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const beforeValid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: { ...baseLobby, randomCities: true },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls[beforeValid]?.[0].randomCities).toBe(true);
+
+    const beforeInvalid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: { ...baseLobby, randomCities: "yes" },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls.length).toBe(beforeInvalid);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+
 test("sendConcede sends out-of-band concede message and generated types accept optional fields", () => {
   const conn = openConnection(SESSION_MODE_ONLINE, { autoHello: false });
   try {

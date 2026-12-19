@@ -112,6 +112,7 @@ function isLobby(value: unknown): boolean {
     value["playerCount"] === value["slots"].length &&
     (value["dayNightSequence"] === undefined || isDayNightSequence(value["dayNightSequence"])) &&
     (value["balancedDevelopment"] === undefined || typeof value["balancedDevelopment"] === "boolean") &&
+    (value["randomCities"] === undefined || typeof value["randomCities"] === "boolean") &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     value["slots"].every((slot: unknown) =>

@@ -28,6 +28,7 @@ import {
   MIN_CITY_LEVEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_RANDOM_CITIES,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -69,6 +70,8 @@ interface AdventureStepProps {
   readonly onToggleRevealedMap?: () => void;
   readonly justFameVariant?: boolean;
   readonly onToggleJustFameVariant?: () => void;
+  readonly randomCities?: boolean;
+  readonly onToggleRandomCities?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -97,6 +100,8 @@ export function AdventureStep({
   onToggleRevealedMap,
   justFameVariant,
   onToggleJustFameVariant,
+  randomCities,
+  onToggleRandomCities,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -314,6 +319,20 @@ export function AdventureStep({
               aria-pressed={revealedMap}
             >
               Revealed Map
+            </button>
+          </div>
+        )}
+
+        {randomCities !== undefined && onToggleRandomCities && (
+          <div className="setup-feature__option" role="group" aria-label="Variants">
+            <span className="setup-feature__option-label">Variants</span>
+            <button
+              type="button"
+              className={`setup-toggle ${randomCities ? "is-on" : ""}`}
+              onClick={onToggleRandomCities}
+              aria-pressed={randomCities}
+            >
+              {VARIANT_LABEL_RANDOM_CITIES}
             </button>
           </div>
         )}

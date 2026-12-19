@@ -12,6 +12,7 @@ export function createWorldLayers(): { world: Container; layers: WorldLayers } {
     boardShape: new Container(),
     shadows: new Container(),
     tiles: new Container(),
+    cityMarkers: new Container(),
     overlayTiles: new Container(),
     particles: new Container(),
     hexOverlays: new Container(),
@@ -27,6 +28,9 @@ export function createWorldLayers(): { world: Container; layers: WorldLayers } {
   layers.boardShape.label = "boardShape";
   layers.shadows.label = "shadows";
   layers.tiles.label = "tiles";
+  layers.cityMarkers.label = "cityMarkers";
+  layers.cityMarkers.eventMode = "none";
+  layers.cityMarkers.interactiveChildren = false;
   layers.overlayTiles.label = "overlayTiles";
   layers.overlayTiles.eventMode = "none";
   layers.overlayTiles.interactiveChildren = false;
@@ -45,6 +49,7 @@ export function createWorldLayers(): { world: Container; layers: WorldLayers } {
   world.addChild(layers.boardShape);
   world.addChild(layers.shadows);
   world.addChild(layers.tiles);
+  world.addChild(layers.cityMarkers);
   world.addChild(layers.overlayTiles);
   world.addChild(layers.particles);
   world.addChild(layers.hexOverlays);

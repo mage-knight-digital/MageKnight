@@ -769,8 +769,24 @@ pub fn place_initial_tiles(state: &mut GameState) {
             }
             let tile_id = deck.remove(0);
             if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-                crate::movement::place_tile_on_map(&mut state.map, tile_id, spec.coord, tile_hexes, 0);
-                crate::movement::register_revealed_cities(state, tile_id, spec.coord, tile_hexes, 0);
+                let city_color =
+                    crate::movement::resolve_revealed_city_color(state, tile_id, tile_hexes);
+                crate::movement::place_tile_on_map_with_city_color(
+                    &mut state.map,
+                    tile_id,
+                    spec.coord,
+                    tile_hexes,
+                    0,
+                    city_color,
+                );
+                crate::movement::register_revealed_cities_with_color(
+                    state,
+                    tile_id,
+                    spec.coord,
+                    tile_hexes,
+                    0,
+                    city_color,
+                );
             }
             state.map.tiles.push(TilePlacement {
                 tile_id,
@@ -805,7 +821,24 @@ pub fn place_initial_tiles(state: &mut GameState) {
 
             // Place tile hexes on map
             if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-                crate::movement::place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, 0);
+                let city_color =
+                    crate::movement::resolve_revealed_city_color(state, tile_id, tile_hexes);
+                crate::movement::place_tile_on_map_with_city_color(
+                    &mut state.map,
+                    tile_id,
+                    new_center,
+                    tile_hexes,
+                    0,
+                    city_color,
+                );
+                crate::movement::register_revealed_cities_with_color(
+                    state,
+                    tile_id,
+                    new_center,
+                    tile_hexes,
+                    0,
+                    city_color,
+                );
             }
 
             // Track tile placement

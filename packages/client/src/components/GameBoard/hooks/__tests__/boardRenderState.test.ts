@@ -10,6 +10,7 @@ import {
 } from "@mage-knight/shared";
 import type { ClientMapState, ClientPlayer } from "../../../../rust";
 import {
+  INCOMPLETE_LAYER_SIGNATURE,
   computeHeroRenderSignature,
   computeHeroVisualKey,
   computeMapRenderSignatures,
@@ -83,6 +84,7 @@ describe("boardRenderState", () => {
     expect(emptySig).toEqual({
       combined: "",
       tiles: "",
+      cityMarkers: "",
       overlays: "",
       tileSlots: "",
       enemies: "",
@@ -97,6 +99,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(null, nextSig)).toEqual({
       renderBoardShape: true,
       renderTiles: true,
+      renderCityMarkers: true,
       renderOverlays: true,
       renderEnemies: true,
       renderRuins: true,
@@ -105,6 +108,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(emptySig, nextSig)).toEqual({
       renderBoardShape: true,
       renderTiles: true,
+      renderCityMarkers: true,
       renderOverlays: true,
       renderEnemies: true,
       renderRuins: true,
@@ -241,6 +245,7 @@ describe("boardRenderState", () => {
     expect(plan).toEqual({
       renderBoardShape: true,
       renderTiles: true,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
@@ -286,6 +291,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
@@ -314,6 +320,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
@@ -339,6 +346,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
@@ -359,6 +367,7 @@ describe("boardRenderState", () => {
         ...baseMap.hexes,
         [ORIGIN_HEX]: {
           ...baseMap.hexes[ORIGIN_HEX]!,
+          tileId: "core_6_blue_city",
           site: {
             siteType: SITE_TYPE_CITY,
             owner: null,
@@ -380,6 +389,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
@@ -414,6 +424,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
@@ -450,6 +461,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
@@ -463,6 +475,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: false,
       renderRuins: false,
@@ -541,6 +554,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
@@ -596,6 +610,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(deferredSig, nextSig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
@@ -647,6 +662,7 @@ describe("boardRenderState", () => {
       expect(planBoardLayerUpdates(signatures[0]!, signatures[r]!)).toEqual({
         renderBoardShape: false,
         renderTiles: true,
+        renderCityMarkers: false,
         renderOverlays: false,
         renderEnemies: false,
         renderRuins: false,
@@ -702,6 +718,7 @@ describe("boardRenderState", () => {
       expect(planBoardLayerUpdates(prev, next)).toEqual({
         renderBoardShape: false,
         renderTiles: false,
+        renderCityMarkers: false,
         renderOverlays: false,
         renderEnemies: false,
         renderRuins: true,
@@ -723,6 +740,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(deferredRuinsSig, revealedSig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: false,
       renderRuins: true,
@@ -748,6 +766,7 @@ describe("boardRenderState", () => {
     ).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: true,
       renderRuins: true,
@@ -787,6 +806,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(incompleteEnemySig, enemySig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: false,
       renderEnemies: true,
       renderRuins: false,
@@ -814,6 +834,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(baseSig, withOverlaySig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: true,
       renderEnemies: false,
       renderRuins: false,
@@ -834,6 +855,7 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(withOverlaySig, swappedOverlaySig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: true,
       renderEnemies: false,
       renderRuins: false,
@@ -851,11 +873,72 @@ describe("boardRenderState", () => {
     expect(planBoardLayerUpdates(incompleteOverlaySig, withOverlaySig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
+      renderCityMarkers: false,
       renderOverlays: true,
       renderEnemies: false,
       renderRuins: false,
       renderShields: false,
     });
     expect(planBoardLayerUpdates(incompleteOverlaySig, baseSig).renderOverlays).toBe(true);
+  });
+
+  it("tracks cityMarkers cityColor changes and keeps non-map updates invariant", () => {
+    const baseMap = createBaseMap();
+    const greenCityMap = {
+      ...baseMap,
+      hexes: {
+        ...baseMap.hexes,
+        "2,0": {
+          coord: { q: 2, r: 0 },
+          terrain: "plains" as const,
+          tileId: "core_5_green_city" as const,
+          site: {
+            siteType: "city" as const,
+            owner: null,
+            isConquered: false,
+            isBurned: false,
+            cityColor: "green" as const,
+            mineColor: null,
+          },
+          rampagingEnemies: [],
+          enemies: [],
+          ruinsToken: null,
+          shieldTokens: [],
+        },
+      },
+    };
+    const redCityOnGreenTileMap = {
+      ...greenCityMap,
+      hexes: {
+        ...greenCityMap.hexes,
+        "2,0": {
+          ...greenCityMap.hexes["2,0"],
+          site: {
+            ...greenCityMap.hexes["2,0"].site,
+            cityColor: "red" as const,
+          },
+        },
+      },
+    };
+
+    const greenSig = computeMapRenderSignatures(greenCityMap);
+    const clonedGreenSig = computeMapRenderSignatures(
+      JSON.parse(JSON.stringify(greenCityMap))
+    );
+    const redSig = computeMapRenderSignatures(redCityOnGreenTileMap);
+
+    expect(clonedGreenSig.cityMarkers).toBe(greenSig.cityMarkers);
+    expect(planBoardLayerUpdates(greenSig, clonedGreenSig).renderCityMarkers).toBe(false);
+
+    const swapPlan = planBoardLayerUpdates(greenSig, redSig);
+    expect(swapPlan.renderCityMarkers).toBe(true);
+    expect(swapPlan.renderTiles).toBe(false);
+    expect(swapPlan.renderOverlays).toBe(false);
+
+    const incompleteCitySig = resolvePostRenderMapSignatures(greenSig, redSig, swapPlan, {
+      cityMarkersRenderIncomplete: true,
+    });
+    expect(incompleteCitySig.cityMarkers).toBe(INCOMPLETE_LAYER_SIGNATURE);
+    expect(planBoardLayerUpdates(incompleteCitySig, redSig).renderCityMarkers).toBe(true);
   });
 });

@@ -181,6 +181,7 @@ export function App() {
         heroId: params.heroId,
         ...(dayNightSequence ? { dayNightSequence } : {}),
         ...(params.balancedDevelopment ? { balancedDevelopment: true } : {}),
+        ...(params.randomCities ? { randomCities: true } : {}),
         ...(params.cityLevel !== undefined ? { cityLevel: params.cityLevel } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
