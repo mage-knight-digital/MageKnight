@@ -41,6 +41,15 @@ pub enum AchievementMode {
     Solo,
     /// No titles, score only best player per category (co-op).
     CoopBestOnly,
+    /// No titles, score only lowest player per category (co-op Balanced Development).
+    CoopLowestOnly,
+}
+
+impl AchievementMode {
+    /// Returns `true` for cooperative team-achievement modes.
+    pub const fn is_coop(self) -> bool {
+        matches!(self, Self::CoopBestOnly | Self::CoopLowestOnly)
+    }
 }
 
 // =============================================================================
@@ -458,5 +467,18 @@ mod tests {
             }
             _ => panic!("Expected CityConquest"),
         }
+    }
+
+    #[test]
+    fn achievement_mode_is_coop_and_coop_lowest_only_serde() {
+        assert!(!AchievementMode::Competitive.is_coop());
+        assert!(!AchievementMode::Solo.is_coop());
+        assert!(AchievementMode::CoopBestOnly.is_coop());
+        assert!(AchievementMode::CoopLowestOnly.is_coop());
+
+        let json = serde_json::to_string(&AchievementMode::CoopLowestOnly).unwrap();
+        assert_eq!(json, "\"coop_lowest_only\"");
+        let parsed: AchievementMode = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, AchievementMode::CoopLowestOnly);
     }
 }

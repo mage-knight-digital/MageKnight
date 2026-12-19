@@ -260,7 +260,7 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 ### Hidden Valley
 
-**Site Type:** Special terrain (Lost Legion expansion)
+**Site Type:** Special terrain (Shades of Tezla expansion)
 
 **Healing Essence:** If you end your turn on the hidden valley, you can throw away one Wound card from your hand or discard pile. This is not the same as Healing and the effect cannot be combined with other Healing effects.
 

@@ -106,12 +106,13 @@ async fn create_game_handler(
 ) -> HttpApiResult<RoomBootstrapResponse> {
     let mut registry = state.registry.lock().await;
     let resp = registry
-        .create_room(
+        .create_room_with_balanced(
             req.player_count,
             req.scenario_id,
             req.seed,
             req.hero_id,
             req.day_night_sequence,
+            req.balanced_development.unwrap_or(false),
         )
         .map_err(lobby_http_error)?;
     Ok((StatusCode::CREATED, Json(resp)))
@@ -768,6 +769,7 @@ async fn handle_ws_text_frame(
             players,
             enabled_expansions,
             day_night_sequence,
+            balanced_development,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -819,6 +821,7 @@ async fn handle_ws_text_frame(
                         players,
                         enabled_expansions,
                         day_night_sequence,
+                        balanced_development,
                     }) {
                         Ok(s) => {
                             let create_res = local_sessions.lock().await.create_session_for_owner(
@@ -859,9 +862,9 @@ async fn handle_ws_text_frame(
                                 }
                             }
                         }
-                        Err(e) => vec![ServerMessage::error_with_code(
-                            format!("Invalid new_game: {e}"),
-                            ERR_INVALID_PAYLOAD,
+                        Err(err) => vec![ServerMessage::error_with_code(
+                            format!("Invalid new_game: {}", err.message()),
+                            err.code(),
                         )],
                     }
                 }
@@ -914,9 +917,17 @@ async fn handle_ws_text_frame(
             seed,
             hero_id,
             day_night_sequence,
+            balanced_development,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
-                reg.create_room(player_count, scenario_id, seed, hero_id, day_night_sequence)
+                reg.create_room_with_balanced(
+                    player_count,
+                    scenario_id,
+                    seed,
+                    hero_id,
+                    day_night_sequence,
+                    balanced_development.unwrap_or(false),
+                )
             })
             .await;
             let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
@@ -1276,7 +1287,7 @@ mod tests {
             ..Default::default()
         });
 
-        assert!(result.unwrap_err().contains("requires 2-2 players"));
+        assert!(result.unwrap_err().message().contains("requires 2-2 players"));
     }
 
     #[test]
@@ -1289,7 +1300,7 @@ mod tests {
             ..Default::default()
         });
 
-        assert!(result.unwrap_err().contains("Unknown scenarioId"));
+        assert!(result.unwrap_err().message().contains("Unknown scenarioId"));
     }
 
     #[test]
@@ -1311,7 +1322,7 @@ mod tests {
             ..Default::default()
         });
 
-        assert!(result.unwrap_err().contains("Unknown scenarioId"));
+        assert!(result.unwrap_err().message().contains("Unknown scenarioId"));
     }
 
     #[test]
@@ -1333,7 +1344,7 @@ mod tests {
             ..Default::default()
         });
 
-        assert!(result.unwrap_err().contains("requires 3-3 players"));
+        assert!(result.unwrap_err().message().contains("requires 3-3 players"));
     }
 
     #[test]
@@ -1469,7 +1480,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap_err();
-        assert!(err.contains("LostLegion"));
+        assert!(err.message().contains("LostLegion"));
 
         let ok = create_session_from_new_game(NewGameParams {
             hero: Some(Hero::Wolfhawk),
@@ -1538,7 +1549,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap_err();
-        assert!(err.contains("Krang"));
+        assert!(err.message().contains("Krang"));
 
         let ok = create_session_from_new_game(NewGameParams {
             seed: Some(42),
@@ -1571,7 +1582,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap_err();
-        assert!(err.contains("LostLegion"));
+        assert!(err.message().contains("LostLegion"));
 
         let ok = create_session_from_new_game(NewGameParams {
             hero: Some(Hero::Wolfhawk),
@@ -1602,12 +1613,14 @@ mod tests {
                 seed,
                 hero_id,
                 day_night_sequence,
+                balanced_development,
             } => {
                 assert_eq!(player_count, 3);
                 assert_eq!(scenario_id.as_deref(), Some(SCENARIO_BLITZ_CONQUEST_3P));
                 assert_eq!(seed, Some(77));
                 assert_eq!(hero_id, Some(Hero::Goldyx));
                 assert!(day_night_sequence.is_none());
+                assert!(balanced_development.is_none());
             }
             _ => panic!("expected create_room"),
         }
@@ -1655,6 +1668,7 @@ mod tests {
                 },
             ],
             day_night_sequence: None,
+            balanced_development: false,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -1977,6 +1991,7 @@ mod tests {
             &players,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            None,
         )
         .expect("hotseat session should initialize");
         assert!(
@@ -2004,6 +2019,7 @@ mod tests {
             &players,
             &[],
             mk_types::enums::DayNightSequence::Standard,
+            None,
         )
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
@@ -2618,7 +2634,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
+        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
         mp.state.round_phase = RoundPhase::PlayerTurns;
         mp.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         mp.state.current_player_index = 0;
@@ -2686,7 +2702,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2772,7 +2788,7 @@ mod tests {
             },
         ];
         let mut session =
-            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2876,7 +2892,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -2958,7 +2974,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -3213,7 +3229,7 @@ mod tests {
         let (p0_boot, p1_boot) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, Some(SCENARIO_FULL_CONQUEST_2P.to_string()), Some(42), None, None)
+                .create_room_with_balanced(2, Some(SCENARIO_FULL_CONQUEST_2P.to_string()), Some(42), None, None, false)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -4495,12 +4511,13 @@ mod tests {
     async fn issue_1243_online_room_reattach_preserves_game_and_state() {
         let mut reg = RoomRegistry::new();
         let p0 = reg
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Arythea),
                 None,
+                false,
             )
             .unwrap();
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
@@ -4748,7 +4765,7 @@ mod tests {
         let (p0, p1) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+                .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -5154,7 +5171,7 @@ mod tests {
         let (p0, p1) = {
             let mut reg = registry.lock().await;
             let p0 = reg
-                .create_room(2, None, Some(42), Some(Hero::Arythea), None)
+                .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
                 .unwrap();
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             (p0, p1)
@@ -5669,7 +5686,7 @@ mod tests {
             },
         ];
         let mut session =
-            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![
             PlayerId::from(DEFAULT_PLAYER_ID),
@@ -5822,7 +5839,7 @@ mod tests {
         } else {
             SCENARIO_FULL_CONQUEST_3P
         };
-        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[], mk_types::enums::DayNightSequence::Standard).unwrap();
+        let mut session = GameSession::new_hotseat(42, scenario_id, &players, &[], mk_types::enums::DayNightSequence::Standard, None).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = players
             .iter()
@@ -6307,12 +6324,13 @@ mod tests {
         // from player_1's bound socket while player_0 is the active turn owner.
         let mut registry = RoomRegistry::new();
         let created = registry
-            .create_room(
+            .create_room_with_balanced(
                 2,
                 Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Norowas),
                 None,
+                false,
             )
             .unwrap();
         let (joined, _) = registry
@@ -6534,7 +6552,7 @@ mod tests {
         let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
         let p0 = {
             let mut reg = registry.lock().await;
-            reg.create_room(2, None, Some(42), Some(Hero::Arythea), None)
+            reg.create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
                 .unwrap()
         };
 
@@ -6817,6 +6835,154 @@ mod tests {
             DayNightSequence::Custom {
                 pattern: vec![TimeOfDay::Night, TimeOfDay::Day],
             }
+        );
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn balanced_development_validates_and_propagates_over_http_ws_and_hotseat() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P;
+        use mk_types::scoring::AchievementMode;
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None);
+
+        // 1. HTTP POST /games rejects balancedDevelopment: true on competitive scenario.
+        let bad_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "balancedDevelopment": true
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let bad_resp = app.clone().oneshot(bad_req).await.unwrap();
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+        let bad_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(bad_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bad_body["error"], protocol::ERR_INVALID_SCENARIO);
+
+        // 2. HTTP POST /games accepts balancedDevelopment: true on full_cooperation_2p.
+        let ok_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_COOPERATION_2P,
+                    "balancedDevelopment": true
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let ok_resp = app.clone().oneshot(ok_req).await.unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::CREATED);
+        let ok_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ok_body["lobby"]["balancedDevelopment"], serde_json::json!(true));
+
+        // 3. WS create_room and new_game reject balancedDevelopment: true on competitive/solo.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "balancedDevelopment": true
+            }),
+        )
+        .await;
+        let err_room = ws_recv_json(&mut ws).await;
+        assert_eq!(err_room["type"], "error");
+        assert_eq!(err_room["errorCode"], protocol::ERR_INVALID_SCENARIO);
+
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "new_game",
+                "launchMode": "hotseat",
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "players": [
+                    { "playerId": DEFAULT_PLAYER_ID, "hero": "arythea" },
+                    { "playerId": TEST_PLAYER_1, "hero": "tovak" }
+                ],
+                "balancedDevelopment": true
+            }),
+        )
+        .await;
+        let err_new_game = ws_recv_json(&mut ws).await;
+        assert_eq!(err_new_game["type"], "error");
+        assert_eq!(err_new_game["errorCode"], protocol::ERR_INVALID_SCENARIO);
+
+        // Solo rejects balancedDevelopment: true with invalid_scenario.
+        let solo_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            balanced_development: Some(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(solo_err.code(), protocol::ERR_INVALID_SCENARIO);
+
+        // 4. Hotseat Full Cooperation with balanced_development = true applies CoopLowestOnly.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_COOPERATION_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            balanced_development: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            hotseat.state.scenario_config.scoring_config.as_ref().unwrap().achievements.mode,
+            AchievementMode::CoopLowestOnly
         );
 
         server_task.abort();

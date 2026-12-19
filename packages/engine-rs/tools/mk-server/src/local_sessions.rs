@@ -20,14 +20,15 @@ use mk_types::scoring::ExpansionId;
 use mk_types::state::GameState;
 
 use crate::lobby::{
-    build_multiplayer_initial_events, constant_time_eq, generate_opaque_token,
-    make_player_state_update, resolve_seed, validate_multiplayer_scenario,
+    apply_balanced_development, build_multiplayer_initial_events, constant_time_eq,
+    generate_opaque_token, make_player_state_update, resolve_seed, validate_multiplayer_scenario,
+    LobbyError,
 };
 use crate::protocol::{
     LaunchMode, NewGamePlayer, ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL,
-    ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
-    ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS,
-    MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX,
+    ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND, ERR_SERVER_AT_CAPACITY,
+    ERR_SESSION_SUPERSEDED, ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS,
+    PLAYER_ID_PREFIX,
 };
 
 pub const DEFAULT_MAX_LOCAL_SESSIONS: usize = 1024;
@@ -136,39 +137,45 @@ impl GameSession {
         players: &[NewGamePlayer],
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
-    ) -> Result<Self, String> {
-        day_night_sequence.validate()?;
+        balanced_development: Option<bool>,
+    ) -> Result<Self, LobbyError> {
+        day_night_sequence
+            .validate()
+            .map_err(LobbyError::InvalidPayload)?;
         let player_count = players.len();
         if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
-            return Err(format!(
+            return Err(LobbyError::InvalidPayload(format!(
                 "Hotseat requires {MIN_ONLINE_PLAYERS}-{MAX_ONLINE_PLAYERS} players, got {player_count}."
-            ));
+            )));
         }
 
         for (index, player) in players.iter().enumerate() {
             let expected_player_id = format!("{PLAYER_ID_PREFIX}{index}");
             if player.player_id != expected_player_id {
-                return Err(format!(
+                return Err(LobbyError::InvalidPayload(format!(
                     "Hotseat player at seat {} must use playerId '{}'.",
                     index + 1,
                     expected_player_id
-                ));
+                )));
             }
         }
 
-        let mut scenario_config =
-            validate_multiplayer_scenario(player_count, scenario_id).map_err(|e| e.message())?;
+        let mut scenario_config = validate_multiplayer_scenario(player_count, scenario_id)
+            .map_err(|e| LobbyError::InvalidPayload(e.message()))?;
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
+        apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
         place_initial_tiles(&mut state);
         let first_hero = heroes
             .first()
             .copied()
-            .ok_or_else(|| "Hotseat requires at least one hero.".to_string())?;
+            .ok_or_else(|| {
+                LobbyError::InvalidPayload("Hotseat requires at least one hero.".to_string())
+            })?;
         let events = build_multiplayer_initial_events(&state, seed, first_hero);
 
         Ok(Self {
@@ -286,25 +293,36 @@ pub(crate) struct NewGameParams {
     pub(crate) players: Option<Vec<NewGamePlayer>>,
     pub(crate) enabled_expansions: Option<Vec<ExpansionId>>,
     pub(crate) day_night_sequence: Option<DayNightSequence>,
+    pub(crate) balanced_development: Option<bool>,
 }
 
-pub(crate) fn create_session_from_new_game(params: NewGameParams) -> Result<GameSession, String> {
+pub(crate) fn create_session_from_new_game(
+    params: NewGameParams,
+) -> Result<GameSession, LobbyError> {
     let seed = resolve_seed(params.seed);
     let enabled_expansions = params.enabled_expansions.unwrap_or_default();
     let day_night_sequence = params.day_night_sequence.unwrap_or_default();
+    let balanced_development = params.balanced_development;
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {
+            if balanced_development.unwrap_or(false) {
+                return Err(LobbyError::InvalidScenario(
+                    "Balanced Development scoring is only available for cooperative scenarios."
+                        .to_string(),
+                ));
+            }
             let hero = params
                 .hero
-                .ok_or_else(|| "Solo new_game requires hero.".to_string())?;
+                .ok_or_else(|| LobbyError::InvalidPayload("Solo new_game requires hero.".to_string()))?;
             // A training preset (drills) takes precedence; otherwise a named
             // engine scenario; otherwise the default full game.
             match (params.scenario.as_deref(), params.scenario_id.as_deref()) {
                 (Some(s), _) if !s.is_empty() => {
                     validate_hero_available(hero, &enabled_expansions)
-                        .map_err(|e| e.to_string())?;
-                    let training_scenario = parse_scenario_string(s)?;
+                        .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
+                    let training_scenario =
+                        parse_scenario_string(s).map_err(LobbyError::InvalidPayload)?;
                     Ok(GameSession::new_solo(
                         seed,
                         hero,
@@ -318,34 +336,37 @@ pub(crate) fn create_session_from_new_game(params: NewGameParams) -> Result<Game
                     id,
                     &enabled_expansions,
                     day_night_sequence,
-                ),
+                )
+                .map_err(LobbyError::InvalidPayload),
                 _ => GameSession::new_solo_scenario(
                     seed,
                     hero,
                     mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                     &enabled_expansions,
                     day_night_sequence,
-                ),
+                )
+                .map_err(LobbyError::InvalidPayload),
             }
         }
         LaunchMode::Hotseat => {
-            let scenario_id = params
-                .scenario_id
-                .ok_or_else(|| "Hotseat new_game requires scenarioId.".to_string())?;
-            let players = params
-                .players
-                .ok_or_else(|| "Hotseat new_game requires players.".to_string())?;
+            let scenario_id = params.scenario_id.ok_or_else(|| {
+                LobbyError::InvalidPayload("Hotseat new_game requires scenarioId.".to_string())
+            })?;
+            let players = params.players.ok_or_else(|| {
+                LobbyError::InvalidPayload("Hotseat new_game requires players.".to_string())
+            })?;
             GameSession::new_hotseat(
                 seed,
                 &scenario_id,
                 &players,
                 &enabled_expansions,
                 day_night_sequence,
+                balanced_development,
             )
         }
-        LaunchMode::Online => {
-            Err("Online launch mode uses POST /games or create_room / join_game.".into())
-        }
+        LaunchMode::Online => Err(LobbyError::InvalidPayload(
+            "Online launch mode uses POST /games or create_room / join_game.".into(),
+        )),
     }
 }
 

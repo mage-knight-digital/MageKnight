@@ -53,6 +53,7 @@ export function usePixiAppLifecycle({
 
     const container = containerRef.current;
     let destroyed = false;
+    let handleResize: (() => void) | null = null;
 
     const initPixi = async () => {
       // Fresh initialization
@@ -96,7 +97,7 @@ export function usePixiAppLifecycle({
 
       world.visible = false;
 
-      const handleResize = () => {
+      handleResize = () => {
         if (backgroundRef.current) {
           backgroundRef.current.resize(app.screen.width, app.screen.height);
         }
@@ -155,6 +156,10 @@ export function usePixiAppLifecycle({
       particleManagerRef.current?.detach();
       particleManagerRef.current = null;
       cleanupGhostHexEffects();
+      if (handleResize && appRef.current) {
+        appRef.current.renderer.off("resize", handleResize);
+        handleResize = null;
+      }
       if (backgroundRef.current && appRef.current) {
         backgroundRef.current.detach(appRef.current.ticker);
         backgroundRef.current.destroy();

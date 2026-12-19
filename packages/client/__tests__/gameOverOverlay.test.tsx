@@ -8,6 +8,7 @@ import {
   ACHIEVEMENT_GREATEST_LEADER,
   ACHIEVEMENT_GREATEST_LOOT,
   ACHIEVEMENT_MODE_COMPETITIVE,
+  ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   BASE_SCORE_INDIVIDUAL_FAME,
   GAME_PHASE_END,
   HERO_ARYTHEA,
@@ -598,6 +599,38 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
       dom.clickButton("game-over-show-scoreboard");
       const reopenedDialog = dom.query('[data-testid="game-over-overlay"]')!;
       expect(Object.is(dom.happyWindow.document.activeElement, reopenedDialog)).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("labels the Achievements section for Balanced Development when mode is coop_lowest_only", () => {
+    const baseScore = createFullConquestFinalScore({ isTied: false });
+    const balancedScore: FinalScoreResult = {
+      ...baseScore,
+      config: {
+        ...baseScore.config,
+        achievements: {
+          ...baseScore.config.achievements,
+          mode: ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
+        },
+      },
+    };
+    const state = {
+      ...createTwoOrThreePlayerEndedState({ gameEnded: true }),
+      finalScoreResult: balancedScore,
+    };
+    const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      expect(dom.container.textContent).toContain("Achievements (Balanced Development)");
     } finally {
       dom.unmount();
     }

@@ -24,6 +24,7 @@ interface MarchReviewProps {
   readonly mapTiles: readonly ScenarioMapTile[] | undefined;
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly dayNightSequence?: DayNightSequenceConfig;
+  readonly balancedDevelopment?: boolean;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -35,6 +36,7 @@ export function MarchReview({
   mapTiles,
   enabledExpansions = [],
   dayNightSequence,
+  balancedDevelopment = false,
   isLaunchable,
   onBack,
   onLaunch,
@@ -65,6 +67,12 @@ export function MarchReview({
             <div>
               <dt>Cycle</dt>
               <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
+            </div>
+          )}
+          {balancedDevelopment && (
+            <div>
+              <dt>Variant</dt>
+              <dd>Balanced Development</dd>
             </div>
           )}
         </dl>
