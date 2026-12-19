@@ -816,6 +816,7 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
     // can change reachable attack values dynamically. Unrelated leftover modifiers (e.g.,
     // March -> Block with empty hand) must keep feasibility pruning active.
     if hand_has_transforming_attack_for_phase(state, combat.phase)
+        || has_active_or_owned_attack_faction_token(state)
         || state.players[0]
             .hand
             .iter()
@@ -1152,6 +1153,7 @@ fn has_hero_damage_mitigation_or_redirect(state: &GameState) -> bool {
             matches!(
                 m.effect,
                 mk_types::modifier::ModifierEffect::HeroDamageReduction { .. }
+                    | mk_types::modifier::ModifierEffect::IgnoreNextWound
             )
         })
 }
@@ -1263,6 +1265,9 @@ fn projected_incoming_damage_skipping(
             &remaining_modifiers,
         );
         if let Some(mod_id) = res.consumed_damage_reduction_id {
+            remaining_modifiers.retain(|m| m.id != mod_id);
+        }
+        if let Some(mod_id) = res.consumed_ignore_next_wound_id {
             remaining_modifiers.retain(|m| m.id != mod_id);
         }
         if res.wound_immunity_consumed {
@@ -1975,6 +1980,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
     let mut dueling_count = 0usize;
     let mut attack_conversion_count = 0usize;
     let mut hero_damage_reduction_count = 0usize;
+    let mut faction_token_mod_count = 0usize;
     let mut shapeshift_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
@@ -2000,6 +2006,10 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
             ModifierEffect::ConvertAttackElement { .. } => attack_conversion_count += 1,
             ModifierEffect::HeroDamageReduction { .. } => hero_damage_reduction_count += 1,
             ModifierEffect::ShapeshiftActive { .. } => shapeshift_count += 1,
+            ModifierEffect::SingleCardElement { .. }
+            | ModifierEffect::SingleCardRanged
+            | ModifierEffect::PhysicalAttackSourceBonus { .. }
+            | ModifierEffect::IgnoreNextWound => faction_token_mod_count += 1,
             _ => {}
         }
 
@@ -2026,6 +2036,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
         && dueling_count <= 1
         && attack_conversion_count <= 1
         && hero_damage_reduction_count <= 1
+        && faction_token_mod_count <= 1
         && shapeshift_count <= 1
     {
         encoded.sort_unstable();
@@ -3250,26 +3261,40 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     }
 
     // Active modifiers that can defeat enemies or turn non-hand actions into extra attack
-    if state.active_modifiers.iter().any(|m| {
-        matches!(
-            &m.effect,
-            ModifierEffect::BurningShieldActive { .. }
-                | ModifierEffect::DefeatIfBlocked
-                | ModifierEffect::DiseaseArmor { .. }
-                | ModifierEffect::MoveToAttackConversion { .. }
-                | ModifierEffect::AttackBlockCardBonus { .. }
-                | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
-                | ModifierEffect::ShieldBashArmorReduction
-                | ModifierEffect::AddSiegeToAttacks
-                | ModifierEffect::BowAttackTransformation
-                | ModifierEffect::DoublePhysicalAttacks
-                | ModifierEffect::TransformAttacksColdFire
-                | ModifierEffect::ConvertAttackElement { .. }
-                | ModifierEffect::SidewaysValue { .. }
-                | ModifierEffect::ShapeshiftActive { .. }
-                | ModifierEffect::PossessPendingAttack { .. }
-                | ModifierEffect::RuleOverride { .. }
-        )
+    if has_active_or_owned_attack_faction_token(state)
+        || state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                ModifierEffect::BurningShieldActive { .. }
+                    | ModifierEffect::DefeatIfBlocked
+                    | ModifierEffect::DiseaseArmor { .. }
+                    | ModifierEffect::MoveToAttackConversion { .. }
+                    | ModifierEffect::AttackBlockCardBonus { .. }
+                    | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
+                    | ModifierEffect::ShieldBashArmorReduction
+                    | ModifierEffect::AddSiegeToAttacks
+                    | ModifierEffect::BowAttackTransformation
+                    | ModifierEffect::DoublePhysicalAttacks
+                    | ModifierEffect::TransformAttacksColdFire
+                    | ModifierEffect::ConvertAttackElement { .. }
+                    | ModifierEffect::SidewaysValue { .. }
+                    | ModifierEffect::ShapeshiftActive { .. }
+                    | ModifierEffect::PossessPendingAttack { .. }
+                    | ModifierEffect::RuleOverride { .. }
+                    | ModifierEffect::IgnoreNextWound
+            )
+        })
+    {
+        return true;
+    }
+
+    // Usable Cloak of Shielding token can prevent a wound in combat.
+    if player.faction_tokens.iter().any(|t| {
+        !t.acquired_this_turn
+            && !player.used_faction_tokens_this_turn.contains(&t.token_id)
+            && mk_data::faction_tokens::get_faction_token(t.token_id.as_str()).is_some_and(|def| {
+                def.timing == mk_data::faction_tokens::FactionTokenTiming::AnyCombatPhase
+            })
     }) {
         return true;
     }
@@ -3584,8 +3609,35 @@ fn upper_bound(
 // Action ordering
 // =============================================================================
 
+fn has_active_or_owned_attack_faction_token(state: &GameState) -> bool {
+    let player = &state.players[0];
+    let has_active_mod = state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::SingleCardElement { .. }
+                | mk_types::modifier::ModifierEffect::SingleCardRanged
+                | mk_types::modifier::ModifierEffect::PhysicalAttackSourceBonus { .. }
+        )
+    });
+    if has_active_mod {
+        return true;
+    }
+    player.faction_tokens.iter().any(|t| {
+        !t.acquired_this_turn
+            && !player.used_faction_tokens_this_turn.contains(&t.token_id)
+            && mk_data::faction_tokens::get_faction_token(t.token_id.as_str()).is_some_and(|def| {
+                matches!(
+                    def.timing,
+                    mk_data::faction_tokens::FactionTokenTiming::CombatAction
+                        | mk_data::faction_tokens::FactionTokenTiming::CombatAttack
+                )
+            })
+    })
+}
+
 fn action_priority(action: &LegalAction) -> u32 {
     match action {
+        LegalAction::UseFactionToken { .. } => 0,
         LegalAction::PlayCardPowered { .. } => 0,
         LegalAction::PlayCardBasic { .. } => 1,
         LegalAction::PlayCardSideways { .. } => 2,

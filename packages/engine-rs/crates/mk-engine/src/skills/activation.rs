@@ -819,6 +819,25 @@ pub fn push_passive_skill_modifiers(
     }
 }
 
+/// Remove passive (Permanent) modifiers previously pushed for `skill_id` owned by `player_idx`.
+pub fn remove_passive_skill_modifiers(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) {
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.retain(|m| {
+        !(m.duration == mk_types::modifier::ModifierDuration::Permanent
+            && matches!(
+                &m.source,
+                mk_types::modifier::ModifierSource::Skill {
+                    skill_id: sid,
+                    player_id: pid,
+                } if sid == skill_id && pid == player_id
+            ))
+    });
+}
+
 
 /// Push a modifier with Skill source for the current player.
 pub(crate) fn push_skill_modifier(

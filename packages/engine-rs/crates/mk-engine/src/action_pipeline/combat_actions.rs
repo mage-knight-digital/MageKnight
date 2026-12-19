@@ -1363,6 +1363,9 @@ pub(super) fn apply_assign_damage_to_hero(
     if let Some(mod_id) = resolution.consumed_damage_reduction_id {
         state.active_modifiers.retain(|m| m.id != mod_id);
     }
+    if let Some(mod_id) = resolution.consumed_ignore_next_wound_id {
+        state.active_modifiers.retain(|m| m.id != mod_id);
+    }
 
     // Apply wounds to hero
     let player = &mut state.players[player_idx];

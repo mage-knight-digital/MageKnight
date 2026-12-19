@@ -1,8 +1,8 @@
 //! Faction token legal action enumeration.
 //!
-//! Emits deduplicated `DiscardFactionTokenForBonus` (`Fame` / `Influence` while
-//! interacting). `#527` will enumerate `LegalAction::UseFactionToken` once
-//! individual token abilities are implemented.
+//! Emits deduplicated `LegalAction::UseFactionToken` (`#527`) and
+//! `LegalAction::DiscardFactionTokenForBonus` (`#526`, `Fame` / `Influence`
+//! while interacting).
 
 use std::collections::BTreeSet;
 
@@ -11,7 +11,7 @@ use mk_types::ids::FactionTokenId;
 use mk_types::legal_action::LegalAction;
 use mk_types::state::GameState;
 
-use crate::faction_tokens::can_discard_faction_token_for_bonus;
+use crate::faction_tokens::{can_discard_faction_token_for_bonus, can_use_faction_token};
 
 /// Enumerate all legal faction token actions for `player_idx`.
 pub(super) fn enumerate_faction_token_actions(
@@ -26,6 +26,11 @@ pub(super) fn enumerate_faction_token_actions(
         .collect();
 
     for token_id in unique_ids {
+        if can_use_faction_token(state, player_idx, &token_id) {
+            actions.push(LegalAction::UseFactionToken {
+                token_id: token_id.clone(),
+            });
+        }
         if can_discard_faction_token_for_bonus(state, player_idx, &token_id) {
             actions.push(LegalAction::DiscardFactionTokenForBonus {
                 token_id: token_id.clone(),
