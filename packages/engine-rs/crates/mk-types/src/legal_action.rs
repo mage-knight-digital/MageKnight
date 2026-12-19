@@ -114,6 +114,12 @@ pub enum LegalAction {
     ChallengeRampaging {
         hex: HexCoord,
     },
+    /// Add one remaining adjacent rampaging hex during `ChallengeRampagingSelection`.
+    AddRampagingHex {
+        hex: HexCoord,
+    },
+    /// Confirm the current rampaging challenge selection and enter combined combat.
+    ConfirmRampagingChallenge,
     DeclareBlock {
         enemy_instance_id: CombatInstanceId,
         attack_index: usize,

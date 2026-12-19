@@ -4,7 +4,10 @@ use mk_data::cards::CARD_WOUND;
 use mk_data::skills::SKILL_KRANG_BATTLE_FRENZY;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
-use mk_types::pending::{ActivePending, SubsetSelectionKind, SubsetSelectionState};
+use mk_types::pending::{
+    ActivePending, PendingRampagingChallenge, RampagingChallengeOrigin, SubsetSelectionKind,
+    SubsetSelectionState,
+};
 use mk_types::state::*;
 
 use crate::{card_play, combat, end_turn, movement};
@@ -104,32 +107,167 @@ pub(super) fn apply_explore(
         .map_err(|e| ApplyError::InternalError(format!("execute_explore failed: {:?}", e)))
 }
 
+fn enter_rampaging_challenge_combat(
+    state: &mut GameState,
+    player_idx: usize,
+    pending: &PendingRampagingChallenge,
+) -> Result<(), ApplyError> {
+    match pending.origin {
+        RampagingChallengeOrigin::Voluntary | RampagingChallengeOrigin::Provocation => {
+            let entries = movement::collect_map_token_entries(state, &pending.selected_hexes, false);
+            combat::execute_enter_combat_entries(
+                state,
+                player_idx,
+                &entries,
+                false,
+                pending.selected_hexes.first().copied(),
+                Default::default(),
+            )
+            .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))
+        }
+        RampagingChallengeOrigin::Assault {
+            assault_origin,
+            target,
+            city_color,
+            is_other_player_keep,
+        } => {
+            let site_entries = movement::collect_map_token_entries(state, &[target], true);
+            let rampaging_entries =
+                movement::collect_map_token_entries(state, &pending.selected_hexes, false);
+            let all_entries: Vec<combat::CombatEnemyEntry> = site_entries
+                .into_iter()
+                .chain(rampaging_entries)
+                .collect();
+            movement::enter_assault_combat(
+                state,
+                player_idx,
+                &all_entries,
+                assault_origin,
+                target,
+                city_color,
+                is_other_player_keep,
+            )
+            .map_err(|e| {
+                ApplyError::InternalError(format!("enter_assault_combat failed: {:?}", e))
+            })
+        }
+    }
+}
+
 pub(super) fn apply_challenge_rampaging(
     state: &mut GameState,
     player_idx: usize,
     hex: mk_types::hex::HexCoord,
 ) -> Result<ApplyResult, ApplyError> {
+    let pos = state.players[player_idx]
+        .position
+        .ok_or_else(|| ApplyError::InternalError("ChallengeRampaging: player has no position".into()))?;
+    if pos.distance(hex) != 1 {
+        return Err(ApplyError::InternalError(
+            "ChallengeRampaging: target hex is not adjacent".into(),
+        ));
+    }
+
     let hex_state = state
         .map
         .hexes
         .get(&hex.key())
         .ok_or_else(|| ApplyError::InternalError("ChallengeRampaging: hex not found".into()))?;
+    if hex_state.rampaging_enemies.is_empty() || hex_state.enemies.is_empty() {
+        return Err(ApplyError::InternalError(
+            "ChallengeRampaging: hex has no active rampaging enemies".into(),
+        ));
+    }
 
-    let entries: Vec<combat::CombatEnemyEntry> = hex_state
-        .enemies
-        .iter()
-        .map(|e| combat::CombatEnemyEntry::map_token(hex, e.token_id.clone(), false))
+    let remaining: Vec<mk_types::hex::HexCoord> = movement::find_adjacent_rampaging_hexes(state, pos)
+        .into_iter()
+        .filter(|&h| h != hex)
         .collect();
 
-    combat::execute_enter_combat_entries(
-        state,
-        player_idx,
-        &entries,
-        false,
-        Some(hex),
-        Default::default(),
-    )
-    .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
+    if remaining.is_empty() {
+        let entries = movement::collect_map_token_entries(state, &[hex], false);
+        combat::execute_enter_combat_entries(
+            state,
+            player_idx,
+            &entries,
+            false,
+            Some(hex),
+            Default::default(),
+        )
+        .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
+    } else {
+        state.players[player_idx].pending.active = Some(
+            ActivePending::ChallengeRampagingSelection(PendingRampagingChallenge {
+                selected_hexes: vec![hex],
+                available_hexes: remaining,
+                origin: RampagingChallengeOrigin::Voluntary,
+            }),
+        );
+    }
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn apply_add_rampaging_hex(
+    state: &mut GameState,
+    player_idx: usize,
+    hex: mk_types::hex::HexCoord,
+) -> Result<ApplyResult, ApplyError> {
+    let mut pending = match state.players[player_idx].pending.active.take() {
+        Some(ActivePending::ChallengeRampagingSelection(p)) => p,
+        other => {
+            state.players[player_idx].pending.active = other;
+            return Err(ApplyError::InternalError(
+                "AddRampagingHex: active pending is not ChallengeRampagingSelection".into(),
+            ));
+        }
+    };
+
+    let Some(idx) = pending.available_hexes.iter().position(|&h| h == hex) else {
+        state.players[player_idx].pending.active =
+            Some(ActivePending::ChallengeRampagingSelection(pending));
+        return Err(ApplyError::InternalError(
+            "AddRampagingHex: hex not in available_hexes".into(),
+        ));
+    };
+
+    pending.available_hexes.remove(idx);
+    pending.selected_hexes.push(hex);
+
+    if pending.available_hexes.is_empty() {
+        enter_rampaging_challenge_combat(state, player_idx, &pending)?;
+    } else {
+        state.players[player_idx].pending.active =
+            Some(ActivePending::ChallengeRampagingSelection(pending));
+    }
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn apply_confirm_rampaging_challenge(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    let pending = match state.players[player_idx].pending.active.take() {
+        Some(ActivePending::ChallengeRampagingSelection(p)) => p,
+        other => {
+            state.players[player_idx].pending.active = other;
+            return Err(ApplyError::InternalError(
+                "ConfirmRampagingChallenge: active pending is not ChallengeRampagingSelection"
+                    .into(),
+            ));
+        }
+    };
+
+    enter_rampaging_challenge_combat(state, player_idx, &pending)?;
 
     Ok(ApplyResult {
         needs_reenumeration: true,

@@ -1,6 +1,8 @@
 import { formatEntityName, splitPascalCase } from "@mage-knight/shared";
 import {
+  ACTION_ADD_RAMPAGING_HEX,
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
+  ACTION_CONFIRM_RAMPAGING_CHALLENGE,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
@@ -14,6 +16,9 @@ import {
 
 /** Format a LegalAction into a concise human-readable label. */
 export function formatAction(action: LegalAction): string {
+  if (action === ACTION_CONFIRM_RAMPAGING_CHALLENGE) {
+    return "Enter Combat";
+  }
   if (typeof action === "string") {
     switch (action) {
       case "EndTurn":
@@ -79,6 +84,10 @@ export function formatAction(action: LegalAction): string {
   }
   if ("ChallengeRampaging" in action) {
     return "Challenge rampaging";
+  }
+  if (ACTION_ADD_RAMPAGING_HEX in action) {
+    const h = action.AddRampagingHex.hex;
+    return `Add rampaging (${h.q},${h.r})`;
   }
   if ("UseSkill" in action) {
     return `Skill: ${formatEntityName(action.UseSkill.skill_id)}`;

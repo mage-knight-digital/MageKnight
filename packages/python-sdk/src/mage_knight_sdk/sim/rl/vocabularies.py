@@ -181,7 +181,7 @@ ENEMY_VOCAB: Vocabulary = _build_vocab("enemy", _ENEMY_IDS)
 # ---------------------------------------------------------------------------
 
 _ACTION_TYPE_IDS: tuple[str, ...] = (
-    "ACTIVATE_TACTIC", "ACTIVATE_UNIT", "ALTAR_TRIBUTE",
+    "ACTIVATE_TACTIC", "ACTIVATE_UNIT", "ADD_RAMPAGING_HEX", "ALTAR_TRIBUTE",
     "ANNOUNCE_END_OF_ROUND", "APPLY_BLOCK_BOOST",
     "ASSIGN_BANNER", "ASSIGN_DAMAGE",
     "BEGIN_INTERACTION", "BEGIN_PEACEFUL_MOMENT_HEALING",
@@ -189,6 +189,7 @@ _ACTION_TYPE_IDS: tuple[str, ...] = (
     "BUY_SPELL",
     "CANCEL_COOPERATIVE_PROPOSAL", "CHALLENGE_RAMPAGING",
     "CHOOSE_LEVEL_UP_AA", "CHOOSE_LEVEL_UP_SKILL", "COMPLETE_REST",
+    "CONFIRM_RAMPAGING_CHALLENGE",
     "CONVERT_INFLUENCE_TO_BLOCK", "CONVERT_MOVE_TO_ATTACK",
     "DECLARE_ATTACK_TARGETS", "DECLARE_BLOCK", "DECLARE_REST",
     "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
@@ -244,6 +245,7 @@ _MODE_IDS: tuple[str, ...] = (
     "pending_hex_cost_reduction", "pending_level_up",
     "pending_maximal_effect", "pending_meditation",
     "pending_plunder_decision",
+    "pending_rampaging_challenge",
     "pending_reward",
     "pending_source_opening_reroll", "pending_steady_tempo",
     "pending_tactic_decision", "pending_terrain_cost_reduction",
@@ -313,6 +315,7 @@ _SOURCE_IDS: tuple[str, ...] = (
     "pending_choice.compound", "pending_choice.conditional",
     "pending_choice.scaling",
     "pending_reward.card",
+    "rampaging_challenge.add", "rampaging_challenge.confirm",
     "source_opening.keep", "source_opening.reroll",
     "pending_tactic_decision.card", "pending_tactic_decision.cards.0",
     "pending_tactic_decision.cards.1", "pending_tactic_decision.cards.2",

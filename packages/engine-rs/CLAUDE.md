@@ -64,7 +64,7 @@ All core game systems are implemented:
 | `hex.rs` | HexCoord {q,r}, HexDirection, HexEdge (canonicalized wall/edge pair), `rotate_hex_offset()`, tile placement offsets |
 | `legal_action.rs` | Executable `LegalAction` enum and payload types, including `ManaSourceInfo` and `LegalAction::ResolveVolkareAttack` |
 | `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`, `VolkareArmyState`, `deed_deck`/`deed_discard`), PlayerFlags bitfield (24 bools → u32, including `IS_OUT_OF_TURN_LIMITED_COMBAT` and `TOOK_TURN_IN_ADVANCE`) |
-| `pending.rs` | ActivePending (26 variants including `ActivePending::VolkareAttack`) + DeferredPending (4 variants) + PendingQueue |
+| `pending.rs` | ActivePending (27 variants including `ActivePending::VolkareAttack` and `ActivePending::ChallengeRampagingSelection` for multi-hex rampaging challenges) + DeferredPending (4 variants) + PendingQueue |
 | `effect.rs` | EffectType enum (100+ discriminants), CardEffect enum, EffectCondition, ScalingFactor |
 | `modifier.rs` | ModifierEffect union (50+ variants), ActiveModifier, ModifierDuration/Scope/Source, RuleOverride (21 variants) |
 | `rng.rs` | RngState + Mulberry32 PRNG (parity-verified against TS), shuffle, random_int, random_index |

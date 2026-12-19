@@ -677,6 +677,64 @@ fn draw_city_defenders(
     }
 }
 
+/// Find all hexes adjacent to `center` containing active rampaging enemies, sorted by `(q, r)`.
+pub(crate) fn find_adjacent_rampaging_hexes(state: &GameState, center: HexCoord) -> Vec<HexCoord> {
+    let mut hexes = Vec::new();
+    for dir in &HexDirection::ALL {
+        let neighbor = center.neighbor(*dir);
+        if let Some(hex) = state.map.hexes.get(&neighbor.key()) {
+            // Hex must have both rampaging_enemies (type slots) and drawn enemies.
+            if !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty() {
+                hexes.push(neighbor);
+            }
+        }
+    }
+    hexes.sort_by(|a, b| a.q.cmp(&b.q).then(a.r.cmp(&b.r)));
+    hexes
+}
+
+/// Collect `CombatEnemyEntry::map_token` entries for every enemy token on `hexes`.
+pub(crate) fn collect_map_token_entries(
+    state: &GameState,
+    hexes: &[HexCoord],
+    is_required_for_conquest: bool,
+) -> Vec<CombatEnemyEntry> {
+    hexes
+        .iter()
+        .flat_map(|&hex_coord| {
+            state
+                .map
+                .hexes
+                .get(&hex_coord.key())
+                .map(|h| {
+                    h.enemies
+                        .iter()
+                        .map(|e| {
+                            CombatEnemyEntry::map_token(
+                                hex_coord,
+                                e.token_id.clone(),
+                                is_required_for_conquest,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Return adjacent rampaging hexes around `target` that are not already in `excluded`.
+fn optional_adjacent_rampaging_hexes(
+    state: &GameState,
+    target: HexCoord,
+    excluded: &[HexCoord],
+) -> Vec<HexCoord> {
+    find_adjacent_rampaging_hexes(state, target)
+        .into_iter()
+        .filter(|h| !excluded.contains(h))
+        .collect()
+}
+
 /// Enter combat for a fortified site assault.
 ///
 /// Creates combat with `is_fortified=true`, sets `assault_origin`, and preserves
@@ -957,99 +1015,79 @@ pub fn execute_move(
         player.reputation = (player.reputation - 1).max(-7);
 
         // Collect site defender entries (required for conquest, linked to target hex)
-        let site_entries: Vec<CombatEnemyEntry> = state
-            .map
-            .hexes
-            .get(&target.key())
-            .map(|h| {
-                h.enemies
-                    .iter()
-                    .map(|e| CombatEnemyEntry::map_token(target, e.token_id.clone(), true))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let site_entries = collect_map_token_entries(state, &[target], true);
 
         // Collect provoked rampaging enemy entries (linked to each provoked hex)
-        let provoked_entries: Vec<CombatEnemyEntry> = provocation
+        let provoked_hexes = provocation
             .as_ref()
-            .map(|p| {
-                p.provoked_hexes
-                    .iter()
-                    .flat_map(|&hex_coord| {
-                        state
-                            .map
-                            .hexes
-                            .get(&hex_coord.key())
-                            .map(|h| {
-                                h.enemies
-                                    .iter()
-                                    .map(|e| {
-                                        CombatEnemyEntry::map_token(
-                                            hex_coord,
-                                            e.token_id.clone(),
-                                            false,
-                                        )
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default()
-                    })
-                    .collect()
-            })
+            .map(|p| p.provoked_hexes.clone())
             .unwrap_or_default();
+        let provoked_entries = collect_map_token_entries(state, &provoked_hexes, false);
 
-        // Enter assault combat with merged enemies
-        let all_entries: Vec<CombatEnemyEntry> = site_entries
-            .into_iter()
-            .chain(provoked_entries)
-            .collect();
+        if !site_entries.is_empty() || !provoked_entries.is_empty() {
+            let optional_hexes = optional_adjacent_rampaging_hexes(state, target, &provoked_hexes);
+            if optional_hexes.is_empty() {
+                // Enter assault combat immediately with merged enemies
+                let all_entries: Vec<CombatEnemyEntry> = site_entries
+                    .into_iter()
+                    .chain(provoked_entries)
+                    .collect();
 
-        if !all_entries.is_empty() {
-            enter_assault_combat(
-                state,
-                player_idx,
-                &all_entries,
-                from,
-                target,
-                info.city_color,
-                info.is_other_player_keep,
-            )
-            .map_err(MoveError::CombatFailed)?;
+                enter_assault_combat(
+                    state,
+                    player_idx,
+                    &all_entries,
+                    from,
+                    target,
+                    info.city_color,
+                    info.is_other_player_keep,
+                )
+                .map_err(MoveError::CombatFailed)?;
+            } else {
+                state.players[player_idx].pending.active =
+                    Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(
+                        mk_types::pending::PendingRampagingChallenge {
+                            selected_hexes: provoked_hexes,
+                            available_hexes: optional_hexes,
+                            origin: mk_types::pending::RampagingChallengeOrigin::Assault {
+                                assault_origin: from,
+                                target,
+                                city_color: info.city_color,
+                                is_other_player_keep: info.is_other_player_keep,
+                            },
+                        },
+                    ));
+            }
 
             // Rule 4a: Entering an unconquered fortified site immediately ends movement.
             state.players[player_idx].move_points = 0;
         }
     } else if let Some(ref prov) = provocation {
         // No assault — rampaging enemy provocation (collect enemies from ALL provoked hexes)
-        let entries: Vec<CombatEnemyEntry> = prov
-            .provoked_hexes
-            .iter()
-            .flat_map(|&hex_coord| {
-                state
-                    .map
-                    .hexes
-                    .get(&hex_coord.key())
-                    .map(|h| {
-                        h.enemies
-                            .iter()
-                            .map(|e| {
-                                CombatEnemyEntry::map_token(hex_coord, e.token_id.clone(), false)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            })
-            .collect();
+        let entries = collect_map_token_entries(state, &prov.provoked_hexes, false);
         if !entries.is_empty() {
-            combat::execute_enter_combat_entries(
-                state,
-                player_idx,
-                &entries,
-                false,
-                prov.provoked_hexes.first().copied(),
-                Default::default(),
-            )
-            .map_err(MoveError::CombatFailed)?;
+            let optional_hexes =
+                optional_adjacent_rampaging_hexes(state, target, &prov.provoked_hexes);
+            if optional_hexes.is_empty() {
+                combat::execute_enter_combat_entries(
+                    state,
+                    player_idx,
+                    &entries,
+                    false,
+                    prov.provoked_hexes.first().copied(),
+                    Default::default(),
+                )
+                .map_err(MoveError::CombatFailed)?;
+            } else {
+                state.players[player_idx].pending.active =
+                    Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(
+                        mk_types::pending::PendingRampagingChallenge {
+                            selected_hexes: prov.provoked_hexes.clone(),
+                            available_hexes: optional_hexes,
+                            origin: mk_types::pending::RampagingChallengeOrigin::Provocation,
+                        },
+                    ));
+            }
 
             // Rule 4c: Provocation immediately ends movement.
             state.players[player_idx].move_points = 0;
@@ -2693,13 +2731,32 @@ pub(crate) mod tests {
             mk_types::modifier::RuleOverride::IgnoreRampagingProvoke,
         );
 
-        // Assault + no provocation → only site defender in combat
+        // Assault + no provocation → adjacent rampaging is offered as optional (not forced)
         let result = execute_move(&mut state, 0, HexCoord::new(1, -1)).unwrap();
         assert!(result.assault);
         assert!(
             result.provocation.is_none(),
             "No provocation with IgnoreRampagingProvoke"
         );
+        assert!(state.combat.is_none());
+        assert!(matches!(
+            &state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(p))
+                if p.selected_hexes.is_empty()
+                    && p.available_hexes == vec![HexCoord::new(0, -1)]
+        ));
+
+        // Confirming without adding the optional hex enters combat with only the site defender.
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ConfirmRampagingChallenge,
+            epoch,
+        )
+        .unwrap();
         let combat = state.combat.as_ref().unwrap();
         assert_eq!(
             combat.enemies.len(),

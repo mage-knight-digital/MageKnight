@@ -359,7 +359,8 @@ pub(crate) fn public_choice_description(
         | ActivePending::TomeOfAllSpells(_)
         | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
-        | ActivePending::CrystalRollColorChoice { .. } => None,
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_) => None,
     }
 }
 

@@ -19,6 +19,9 @@ import {
 import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_ADD_RAMPAGING_HEX,
+  ACTION_CHALLENGE_RAMPAGING,
+  ACTION_CONFIRM_RAMPAGING_CHALLENGE,
   ACTION_RESOLVE_HEX_COST_REDUCTION,
   ACTION_RESOLVE_TERRAIN_COST_REDUCTION,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
@@ -373,12 +376,35 @@ export interface ChallengeOption {
 export function extractChallengeTargets(actions: LegalAction[]): ChallengeOption[] {
   const result: ChallengeOption[] = [];
   for (const action of actions) {
-    if (actionType(action) !== "ChallengeRampaging") continue;
-    const data = actionData(action)!;
+    const type = actionType(action);
+    if (type !== ACTION_CHALLENGE_RAMPAGING && type !== ACTION_ADD_RAMPAGING_HEX) continue;
+    const data = actionData(action);
+    if (!data) continue;
     result.push({
       hex: data["hex"] as { q: number; r: number },
       action,
     });
+  }
+  return result;
+}
+
+export function extractConfirmRampagingChallenge(
+  actions: readonly LegalAction[],
+): LegalAction | undefined {
+  return findAction(actions, ACTION_CONFIRM_RAMPAGING_CHALLENGE);
+}
+
+export function extractAddRampagingHexTargets(
+  actions: readonly LegalAction[],
+): ChallengeOption[] {
+  const result: ChallengeOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && ACTION_ADD_RAMPAGING_HEX in action) {
+      result.push({
+        hex: action.AddRampagingHex.hex,
+        action,
+      });
+    }
   }
   return result;
 }

@@ -916,6 +916,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ChallengeRampaging { hex } => {
             format!("Challenge rampaging enemies at ({},{})", hex.q, hex.r)
         }
+        LegalAction::AddRampagingHex { hex } => {
+            format!("Add rampaging enemies at ({},{}) to combat", hex.q, hex.r)
+        }
+        LegalAction::ConfirmRampagingChallenge => {
+            "Confirm rampaging challenge and enter combat".into()
+        }
         LegalAction::DeclareBlock {
             enemy_instance_id,
             attack_index,

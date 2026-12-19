@@ -11,6 +11,7 @@ use mk_types::state::GameState;
 
 use crate::vocab::{
     SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_NORMAL_FLIP_SKILL_BACK,
+    SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
     SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
@@ -30,6 +31,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::Move { .. } => "normal.move",
         LegalAction::Explore { .. } => "normal.explore",
         LegalAction::ChallengeRampaging { .. } => "normal.challenge",
+        LegalAction::AddRampagingHex { .. } => SOURCE_RAMPAGING_CHALLENGE_ADD,
+        LegalAction::ConfirmRampagingChallenge => SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
 
         // === Card Play — context-dependent ===
         LegalAction::PlayCardBasic { .. } => {
@@ -567,6 +570,8 @@ mod tests {
                 new_mana_token_color: None,
             },
             LegalAction::ResolveHexCostReduction { coordinate: hex },
+            LegalAction::AddRampagingHex { hex },
+            LegalAction::ConfirmRampagingChallenge,
             LegalAction::ResolveTerrainCostReduction {
                 terrain: Terrain::Plains,
             },

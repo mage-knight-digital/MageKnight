@@ -997,6 +997,37 @@ pub enum ActivePending {
     CrystalRollColorChoice {
         remaining_rolls: u32,
     },
+    /// Player is selecting additional adjacent rampaging enemy hexes to include in one combat.
+    ChallengeRampagingSelection(PendingRampagingChallenge),
+}
+
+/// How a multi-hex rampaging challenge selection was triggered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RampagingChallengeOrigin {
+    /// Player initiated `ChallengeRampaging` voluntarily from their current hex.
+    Voluntary,
+    /// Move provoked rampaging enemies and additional adjacent rampaging hexes exist.
+    Provocation,
+    /// Move entered an unconquered fortified site (or other-player Keep) and additional
+    /// adjacent rampaging hexes exist.
+    Assault {
+        assault_origin: crate::hex::HexCoord,
+        target: crate::hex::HexCoord,
+        city_color: Option<BasicManaColor>,
+        is_other_player_keep: bool,
+    },
+}
+
+/// Pending state for selecting additional adjacent rampaging enemy hexes into a single combat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingRampagingChallenge {
+    /// Rampaging hexes already locked into this combat (initial challenge or provoked hexes).
+    pub selected_hexes: Vec<crate::hex::HexCoord>,
+    /// Remaining adjacent rampaging hexes that may still be added, sorted by `(q, r)`.
+    pub available_hexes: Vec<crate::hex::HexCoord>,
+    /// Combat context determining how combat is constructed on confirmation.
+    pub origin: RampagingChallengeOrigin,
 }
 
 impl ActivePending {

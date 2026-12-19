@@ -180,6 +180,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ResolveDiscardForBonus { .. } => "RESOLVE_DISCARD_FOR_BONUS",
         LegalAction::ResolveDecompose { .. } => "RESOLVE_DECOMPOSE",
         LegalAction::ChallengeRampaging { .. } => "CHALLENGE_RAMPAGING",
+        LegalAction::AddRampagingHex { .. } => crate::vocab::ACTION_ADD_RAMPAGING_HEX,
+        LegalAction::ConfirmRampagingChallenge => crate::vocab::ACTION_CONFIRM_RAMPAGING_CHALLENGE,
         LegalAction::DeclareBlock { .. } => "DECLARE_BLOCK",
         LegalAction::ResolveAttack => "RESOLVE_ATTACK",
         LegalAction::SpendMoveOnCumbersome { .. } => "SPEND_MOVE_ON_CUMBERSOME",
@@ -437,7 +439,7 @@ fn populate_action_features(
             }
             scalars[SLOT_HAS_UNIT] = 1.0;
         }
-        LegalAction::ChallengeRampaging { hex } => {
+        LegalAction::ChallengeRampaging { hex } | LegalAction::AddRampagingHex { hex } => {
             let pos = player
                 .position
                 .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
@@ -721,6 +723,7 @@ fn populate_action_features(
         | LegalAction::ResolveCrystalRollColor { .. }
         | LegalAction::ForfeitUnitReward
         | LegalAction::DisbandUnitForReward { .. }
+        | LegalAction::ConfirmRampagingChallenge
         | LegalAction::ForfeitTurn
         | LegalAction::UseFactionToken { .. }
         | LegalAction::Undo => {}
@@ -1426,6 +1429,8 @@ mod tests {
             LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: 1 },
             LegalAction::ResolveDecompose { hand_index: 0 },
             LegalAction::ChallengeRampaging { hex },
+            LegalAction::AddRampagingHex { hex },
+            LegalAction::ConfirmRampagingChallenge,
             LegalAction::DeclareBlock { enemy_instance_id: enemy_inst.clone(), attack_index: 0 },
             LegalAction::ResolveAttack,
             LegalAction::SpendMoveOnCumbersome { enemy_instance_id: enemy_inst.clone() },

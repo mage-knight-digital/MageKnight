@@ -14,12 +14,18 @@
 /// - v6: Volkare attack decisions, sources and pending mode (`#489`)
 /// - v7: Krang Master of Chaos free start-of-turn rotation (`#1474`)
 /// - v8: Krang skill flip-back action & sources (`#1473`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 8;
+/// - v9: multi-hex rampaging challenge actions, mode, and sources (`#1027`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 9;
 
+pub(crate) const ACTION_ADD_RAMPAGING_HEX: &str = "ADD_RAMPAGING_HEX";
+pub(crate) const ACTION_CONFIRM_RAMPAGING_CHALLENGE: &str = "CONFIRM_RAMPAGING_CHALLENGE";
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
 pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
 pub(crate) const ACTION_FLIP_SKILL_BACK: &str = "FLIP_SKILL_BACK";
+pub(crate) const MODE_PENDING_RAMPAGING_CHALLENGE: &str = "pending_rampaging_challenge";
 pub(crate) const MODE_PENDING_VOLKARE_ATTACK: &str = "pending_volkare_attack";
+pub(crate) const SOURCE_RAMPAGING_CHALLENGE_ADD: &str = "rampaging_challenge.add";
+pub(crate) const SOURCE_RAMPAGING_CHALLENGE_CONFIRM: &str = "rampaging_challenge.confirm";
 pub(crate) const SOURCE_VOLKARE_FLEE: &str = "volkare_attack.flee";
 pub(crate) const SOURCE_VOLKARE_FULL_TURN: &str = "volkare_attack.full_turn";
 pub(crate) const SOURCE_VOLKARE_LIMITED: &str = "volkare_attack.limited";
@@ -347,18 +353,21 @@ define_vocab!(ENEMY_VOCAB, ENEMY_VOCAB_NAME,
 );
 
 // =============================================================================
-// Action Type Vocabulary (78 entries)
+// Action Type Vocabulary (80 entries)
 // =============================================================================
 
 define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
     ordered: [
-        "ACTIVATE_TACTIC", "ACTIVATE_UNIT", "ALTAR_TRIBUTE",
+        "ACTIVATE_TACTIC", "ACTIVATE_UNIT",
+        ACTION_ADD_RAMPAGING_HEX,
+        "ALTAR_TRIBUTE",
         "ANNOUNCE_END_OF_ROUND", "APPLY_BLOCK_BOOST",
         "ASSIGN_BANNER", "ASSIGN_DAMAGE",
         "BEGIN_INTERACTION", "BEGIN_PEACEFUL_MOMENT_HEALING",
         "BURN_MONASTERY", "BUY_SPELL",
         "CANCEL_COOPERATIVE_PROPOSAL", "CHALLENGE_RAMPAGING",
         "CHOOSE_LEVEL_UP_AA", "CHOOSE_LEVEL_UP_SKILL", "COMPLETE_REST",
+        ACTION_CONFIRM_RAMPAGING_CHALLENGE,
         "CONVERT_INFLUENCE_TO_BLOCK", "CONVERT_MOVE_TO_ATTACK",
         "DECLARE_ATTACK_TARGETS", "DECLARE_BLOCK", "DECLARE_REST",
         "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
@@ -398,6 +407,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
     ],
     sorted: [
         "ACTIVATE_TACTIC", "ACTIVATE_UNIT", "ADD_ELITE_TO_OFFER",
+        ACTION_ADD_RAMPAGING_HEX,
         "ALTAR_TRIBUTE",
         "ANNOUNCE_END_OF_ROUND", "APPLY_BLOCK_BOOST",
         "ASSIGN_BANNER", "ASSIGN_DAMAGE",
@@ -407,6 +417,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
         "BUY_SPELL",
         "CANCEL_COOPERATIVE_PROPOSAL", "CHALLENGE_RAMPAGING",
         "CHOOSE_LEVEL_UP_AA", "CHOOSE_LEVEL_UP_SKILL", "COMPLETE_REST",
+        ACTION_CONFIRM_RAMPAGING_CHALLENGE,
         "CONVERT_INFLUENCE_TO_BLOCK", "CONVERT_MOVE_TO_ATTACK",
         "DECLARE_ATTACK_TARGETS", "DECLARE_BLOCK", "DECLARE_REST",
         "DECLINE_PLUNDER", "DISBAND_UNIT_FOR_REWARD", "DISCARD_FACTION_TOKEN_FOR_BONUS",
@@ -448,7 +459,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
 );
 
 // =============================================================================
-// Mode Vocabulary (26 entries)
+// Mode Vocabulary (27 entries)
 // =============================================================================
 
 define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME,
@@ -465,6 +476,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME,
         "pending_hex_cost_reduction", "pending_level_up",
         "pending_maximal_effect", "pending_meditation",
         "pending_plunder_decision",
+        MODE_PENDING_RAMPAGING_CHALLENGE,
         "pending_reward",
         "pending_source_opening_reroll", "pending_steady_tempo",
         "pending_tactic_decision", "pending_terrain_cost_reduction",
@@ -484,6 +496,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME,
         "pending_hex_cost_reduction", "pending_level_up",
         "pending_maximal_effect", "pending_meditation",
         "pending_plunder_decision",
+        MODE_PENDING_RAMPAGING_CHALLENGE,
         "pending_reward",
         "pending_source_opening_reroll", "pending_steady_tempo",
         "pending_tactic_decision", "pending_terrain_cost_reduction",
@@ -493,7 +506,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME,
 );
 
 // =============================================================================
-// Source Vocabulary (138 entries)
+// Source Vocabulary (140 entries)
 // =============================================================================
 
 define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
@@ -565,6 +578,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "pending_choice.scaling",
         "pending_choice.scout_peek_hex", "pending_choice.scout_peek_pile",
         "pending_reward.card",
+        SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
         "source_opening.keep", "source_opening.reroll",
         "pending_tactic_decision.card", "pending_tactic_decision.cards.0",
         "pending_tactic_decision.cards.1", "pending_tactic_decision.cards.2",
@@ -675,6 +689,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
         "pending_tactic_decision.die",
         "pending_tactic_decision.sparing.stash", "pending_tactic_decision.sparing.take",
         "plunder_decision.decline", "plunder_decision.plunder",
+        SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
         "source_opening.keep", "source_opening.reroll",
         "tactics.available",
         "terrain_cost_reduction.terrain",
@@ -829,17 +844,17 @@ mod tests {
 
     #[test]
     fn action_type_vocab_size() {
-        assert_eq!(ACTION_TYPE_VOCAB.size(), 79); // 78 entries + UNK
+        assert_eq!(ACTION_TYPE_VOCAB.size(), 81); // 80 entries + UNK
     }
 
     #[test]
     fn mode_vocab_size() {
-        assert_eq!(MODE_VOCAB.size(), 27); // 26 entries + UNK
+        assert_eq!(MODE_VOCAB.size(), 28); // 27 entries + UNK
     }
 
     #[test]
     fn source_vocab_size() {
-        assert_eq!(SOURCE_VOCAB.size(), 139); // 138 entries + UNK
+        assert_eq!(SOURCE_VOCAB.size(), 141); // 140 entries + UNK
     }
 
     #[test]
@@ -900,7 +915,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 8);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 9);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

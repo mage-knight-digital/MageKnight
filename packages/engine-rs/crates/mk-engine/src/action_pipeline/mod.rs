@@ -206,6 +206,12 @@ fn dispatch_action(
         LegalAction::ChallengeRampaging { hex } => {
             turn_flow::apply_challenge_rampaging(state, player_idx, *hex)
         }
+        LegalAction::AddRampagingHex { hex } => {
+            turn_flow::apply_add_rampaging_hex(state, player_idx, *hex)
+        }
+        LegalAction::ConfirmRampagingChallenge => {
+            turn_flow::apply_confirm_rampaging_challenge(state, player_idx)
+        }
         LegalAction::DeclareBlock {
             enemy_instance_id,
             attack_index,
@@ -645,6 +651,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::SelectArtifact { .. }
         | LegalAction::ForfeitUnitReward
         | LegalAction::DisbandUnitForReward { .. }
+        | LegalAction::AddRampagingHex { .. }
+        | LegalAction::ConfirmRampagingChallenge
         | LegalAction::ResolveGladeWound { .. } => false,
     }
 }

@@ -14,6 +14,8 @@ export {
   extractManaSearchOptions,
   extractUnitActions,
   extractChallengeTargets,
+  extractAddRampagingHexTargets,
+  extractConfirmRampagingChallenge,
   extractHexCostReductionTargets,
   extractTerrainCostReductionOptions,
   extractCooperativeAssaultActions,

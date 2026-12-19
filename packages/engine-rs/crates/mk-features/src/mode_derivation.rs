@@ -1,4 +1,4 @@
-//! Mode derivation — maps game state to one of 26 mode strings.
+//! Mode derivation — maps game state to one of 27 mode strings.
 //!
 //! The mode tells the network what "phase" the game is in, which determines
 //! what kinds of actions are available.
@@ -7,7 +7,7 @@ use mk_types::enums::RoundPhase;
 use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
-use crate::vocab::{MODE_PENDING_VOLKARE_ATTACK, MODE_VOCAB};
+use crate::vocab::{MODE_PENDING_RAMPAGING_CHALLENGE, MODE_PENDING_VOLKARE_ATTACK, MODE_VOCAB};
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
 pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
@@ -64,6 +64,7 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::CircletOfProficiency(_) => "pending_choice",
             ActivePending::ArtifactSelection(_) => "pending_artifact_selection",
             ActivePending::CrystalRollColorChoice { .. } => "pending_crystal_roll",
+            ActivePending::ChallengeRampagingSelection(_) => MODE_PENDING_RAMPAGING_CHALLENGE,
         };
     }
 
@@ -330,6 +331,16 @@ mod tests {
                     remaining_rolls: 1,
                 },
                 "pending_crystal_roll",
+            ),
+            (
+                ActivePending::ChallengeRampagingSelection(
+                    mk_types::pending::PendingRampagingChallenge {
+                        selected_hexes: vec![],
+                        available_hexes: vec![],
+                        origin: mk_types::pending::RampagingChallengeOrigin::Voluntary,
+                    },
+                ),
+                MODE_PENDING_RAMPAGING_CHALLENGE,
             ),
         ];
 

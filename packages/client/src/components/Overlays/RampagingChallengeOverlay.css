@@ -1,0 +1,82 @@
+/* Outer wrapper stays click-through so PixiHexGrid hexes remain clickable. */
+.rampaging-challenge-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.rampaging-challenge-banner {
+  position: relative;
+  left: auto;
+  transform: none;
+  max-width: min(92vw, 42em);
+  pointer-events: auto;
+}
+
+.rampaging-challenge__targets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45em;
+  margin-top: 0.55em;
+}
+
+.rampaging-challenge__target-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.35em 0.75em;
+  font-family: var(--font-ui);
+  font-size: 0.95em;
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.rampaging-challenge__target-btn:hover {
+  border-color: var(--accent);
+}
+
+.rampaging-challenge__target-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rampaging-challenge__coord {
+  color: var(--text-secondary);
+  font-size: 0.9em;
+}
+
+.rampaging-challenge__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  margin-top: 0.55em;
+}
+
+.rampaging-challenge__confirm-btn {
+  padding: 0.38em 1em;
+  font-family: var(--font-ui);
+  font-size: 1em;
+  font-weight: 600;
+  color: var(--text-on-accent, #1b140d);
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.rampaging-challenge__confirm-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rampaging-challenge__undo-btn {
+  margin-top: 0;
+}
