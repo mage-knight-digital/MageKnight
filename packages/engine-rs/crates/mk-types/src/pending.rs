@@ -1031,6 +1031,22 @@ pub enum ActivePending {
     },
     /// Player is selecting additional adjacent rampaging enemy hexes to include in one combat.
     ChallengeRampagingSelection(PendingRampagingChallenge),
+    /// Player is choosing which tied closest revealed hex a pursuing enemy moves into.
+    PursuitMoveChoice(PendingPursuitMoveChoice),
+}
+
+/// Pending tie-break hex choice for a pursuing enemy token's end-of-movement step.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPursuitMoveChoice {
+    pub pursuer_id: u64,
+    pub enemy_id: EnemyId,
+    pub from: crate::hex::HexCoord,
+    pub candidate_hexes: Vec<crate::hex::HexCoord>,
+    pub remaining_pursuer_ids: Vec<u64>,
+    #[serde(default)]
+    pub resume_end_turn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_action: Option<Box<crate::legal_action::LegalAction>>,
 }
 
 /// How a multi-hex rampaging challenge selection was triggered.

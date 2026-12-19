@@ -423,6 +423,7 @@ pub enum CombatContext {
     OtherPlayerFortifiedSite,
     Volkare,
     MazeOrLabyrinth,
+    Pursuit,
 }
 
 // =============================================================================
@@ -565,6 +566,7 @@ pub enum EnemyAbilityType {
     Assassination,
     Defend,
     Ambush,
+    Pursuit,
 }
 
 /// Resistance element (subset of Element — no ColdFire).
@@ -595,6 +597,7 @@ pub enum EnemyAbility {
     ArcaneImmunity,
     Assassination,
     Defend,
+    Pursuit,
     Resistance { element: ResistanceElement },
 }
 

@@ -74,6 +74,24 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub pending_cooperative_assault: Option<ClientCooperativeAssaultProposal>,
+    /// Active pursuing enemies on the map (Shades of Tezla).
+    #[serde(default)]
+    pub pursuing_enemies: Vec<ClientPursuingEnemy>,
+}
+
+/// Client-visible pursuing enemy token marked with a Hero's shield.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientPursuingEnemy {
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub id: u64,
+    pub token_id: EnemyTokenId,
+    pub enemy_id: EnemyId,
+    pub color: EnemyColor,
+    pub target_player_id: PlayerId,
+    pub coord: HexCoord,
+    pub is_flipped: bool,
 }
 
 /// Filtered cooperative city assault proposal visible to all players.
