@@ -796,6 +796,8 @@ pub(super) fn apply_possess_enemy(state: &mut GameState, player_idx: usize) -> R
     )
 }
 
+const MOD_POSSESS_ATTACK: &str = "possess_attack";
+
 /// Execute possess: skip attack + gain melee attack = enemy attack + restrict.
 pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, enemy_id: &str) {
     let player_id = state.players[player_idx].id.clone();
@@ -846,7 +848,7 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
             crate::modifiers::push_modifier(
                 state,
                 player_idx,
-                "possess_attack",
+                MOD_POSSESS_ATTACK,
                 ModifierSource::Card {
                     card_id: CardId::from(CARD_CHARM),
                     player_id,

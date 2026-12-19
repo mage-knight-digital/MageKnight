@@ -780,6 +780,15 @@ pub(super) fn apply_end_combat_phase(
             let accumulator = &mut state.players[player_idx].combat_accumulator;
             accumulator.attack = AccumulatedAttack::default();
             accumulator.assigned_attack = AccumulatedAttack::default();
+            // Clear this player's Possess restrictions alongside the wiped attack pool
+            // so they cannot tax fresh Attack-phase attacks.
+            state.active_modifiers.retain(|m| {
+                !(crate::modifiers::modifier_applies_to_player(m, &player_id)
+                    && matches!(
+                        m.effect,
+                        mk_types::modifier::ModifierEffect::PossessAttackRestriction { .. }
+                    ))
+            });
 
             // Clear ranged/siege per-enemy bonuses (Forked Lightning, Sorcerers).
             // Rules: attack points don't carry across phases.

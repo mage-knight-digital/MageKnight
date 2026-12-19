@@ -1458,9 +1458,12 @@ fn possess_attack_cannot_target_possessed_enemy_solo_or_grouped() {
         "Possess attack must not be usable against the possessed enemy alone"
     );
 
-    // Group [Prowlers, Diggers]: must not apply when possessed enemy is in the group.
+    // Group [Prowlers, Diggers] (armor 6): add 3 unrestricted Physical so ignoring
+    // Prowlers' restriction leaves 7 >= 6 (exposing a regression), while enforcing leaves 3 < 6.
     let mut group = state.clone();
     let mut group_undo = undo.clone();
+    group.players[0].combat_accumulator.attack.normal += 3;
+    group.players[0].combat_accumulator.attack.normal_elements.physical += 3;
     declare_targets(&mut group, &mut group_undo, 0, &[0, 1]);
     assert!(
         !has_resolve_attack(&group, 0),
@@ -1647,8 +1650,12 @@ fn possess_add_siege_to_attacks_blocks_and_preserves_siege_in_ranged_siege() {
     declare_targets(&mut solo, &mut solo_undo, 0, &[0]);
     assert!(!has_resolve_attack(&solo, 0));
 
+    // Add 3 unrestricted Siege so ignoring Prowlers' restriction on [enemy_0, enemy_1]
+    // (armor 6) leaves 7 >= 6, while enforcing leaves 3 < 6.
     let mut group = state.clone();
     let mut group_undo = undo.clone();
+    group.players[0].combat_accumulator.attack.siege += 3;
+    group.players[0].combat_accumulator.attack.siege_elements.physical += 3;
     declare_targets(&mut group, &mut group_undo, 0, &[0, 1]);
     assert!(!has_resolve_attack(&group, 0));
 
@@ -1744,9 +1751,12 @@ fn possess_two_casts_in_three_enemy_combat_and_zero_attack_skip() {
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 7);
     assert_eq!(possess_restriction_count(&state), 2);
 
-    // [A, B] excludes both (0 usable).
+    // [A, B] (armor 6) with 3 unrestricted Physical added: excluding only A leaves 6 >= 6,
+    // excluding only B leaves 7 >= 6, while excluding both leaves 3 < 6.
     let mut ab = state.clone();
     let mut ab_undo = undo.clone();
+    ab.players[0].combat_accumulator.attack.normal += 3;
+    ab.players[0].combat_accumulator.attack.normal_elements.physical += 3;
     declare_targets(&mut ab, &mut ab_undo, 0, &[0, 1]);
     assert!(!has_resolve_attack(&ab, 0));
 
@@ -1904,4 +1914,41 @@ fn possess_attack_restriction_deserializes_legacy_two_field_json() {
             also_siege: false,
         }
     );
+}
+
+#[test]
+fn possess_restriction_cleared_on_ranged_siege_to_block_transition() {
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS), // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),  // armor 3
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(possess_restriction_count(&state), 1);
+
+    // Transition RangedSiege -> Block wipes combat_accumulator.attack and must clear
+    // the player's Possess restriction so fresh Attack-phase attack is not taxed.
+    apply_action(&mut state, &mut undo, &LegalAction::EndCombatPhase);
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(possess_restriction_count(&state), 0);
+
+    // Advance Block -> Attack (enemy_0's attack is skipped; enemy_1 deals damage or we skip).
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].combat_accumulator.attack.normal = 3;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(
+        has_resolve_attack(&state, 0),
+        "fresh 3 Physical in Attack phase must not be taxed by a wiped RangedSiege Possess grant"
+    );
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
 }
