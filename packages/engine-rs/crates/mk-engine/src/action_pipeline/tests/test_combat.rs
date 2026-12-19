@@ -1,8 +1,9 @@
 use super::*;
 use mk_data::cards::{
     CARD_AMBUSH, CARD_BURNING_SHIELD, CARD_CHILL, CARD_DEMOLISH, CARD_DIPLOMACY, CARD_EXPOSE,
-    CARD_FORCE_OF_NATURE, CARD_GOLDEN_GRAIL, CARD_MARCH, CARD_RAGE, CARD_SHIELD_BASH, CARD_STAMINA,
-    CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_WHIRLWIND, CARD_WOUND,
+    CARD_FORCE_OF_NATURE, CARD_GOLDEN_GRAIL, CARD_MANA_DRAW, CARD_MARCH, CARD_RAGE,
+    CARD_SHIELD_BASH, CARD_STAMINA, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TRANQUILITY,
+    CARD_WHIRLWIND, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_AIR_ELEMENTAL, ENEMY_CORRUPTED_PRIESTS, ENEMY_CRYPT_WORM, ENEMY_CRYSTAL_SPRITES,
@@ -1731,10 +1732,13 @@ fn all_damage_blocked_flag_false_when_one_unblocked() {
 }
 
 #[test]
-fn all_damage_blocked_flag_true_when_all_defeated() {
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
-    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
-    state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+fn all_damage_blocked_flag_true_when_remaining_enemies_blocked() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    combat.enemies[0].is_defeated = true;
+    combat.enemies[1].is_blocked = true;
+    combat.enemies[1].attacks_blocked.fill(true);
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -6523,11 +6527,12 @@ fn defeat_if_blocked_with_sword_of_justice_awards_bonus_fame_after_fire_resist_r
         matches!(action, LegalAction::EndCombatPhase)
     });
 
-    let combat = state.combat.as_ref().unwrap();
-    assert!(combat.enemies[0].is_defeated);
+    assert!(state.combat.is_none());
+    let completed = state.completed_combat.as_ref().unwrap();
+    assert!(completed.victory);
     // Base fame (1) + Sword of Justice (+1) = 2
     assert_eq!(state.players[0].fame, 2);
-    assert_eq!(combat.fame_gained, 2);
+    assert_eq!(completed.fame_gained, 2);
     assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
 }
 
@@ -6717,10 +6722,11 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
             matches!(action, LegalAction::EndCombatPhase)
         });
 
-        let combat = state.combat.as_ref().unwrap();
-        assert!(combat.enemies[0].is_defeated);
+        assert!(state.combat.is_none());
+        let completed = state.completed_combat.as_ref().unwrap();
+        assert!(completed.victory);
         assert_eq!(state.players[0].fame, 0);
-        assert_eq!(combat.fame_gained, 0);
+        assert_eq!(completed.fame_gained, 0);
         assert_eq!(state.players[0].reputation, 0);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
     }
@@ -6948,10 +6954,11 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
             matches!(action, LegalAction::EndCombatPhase)
         });
 
-        let combat = state.combat.as_ref().unwrap();
-        assert!(combat.enemies[0].is_defeated);
+        assert!(state.combat.is_none());
+        let completed = state.completed_combat.as_ref().unwrap();
+        assert!(completed.victory);
         assert_eq!(state.players[0].fame, expected_fame);
-        assert_eq!(combat.fame_gained, expected_fame);
+        assert_eq!(completed.fame_gained, expected_fame);
         assert_eq!(state.players[0].reputation, expected_rep);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
     }
@@ -7189,4 +7196,373 @@ fn summon_green_prefers_same_faction_returns_to_faction_discard_and_falls_back()
     let nf_client =
         crate::client_state::to_client_state(&non_faction_state, &non_faction_state.players[0].id);
     assert_eq!(nf_client.combat.as_ref().unwrap().enemies[0].faction, None);
+}
+
+// =========================================================================
+// Issue #35: Auto-advance / collapse combat phases when combat is won
+// =========================================================================
+
+const ENEMY_INST_0: &str = "enemy_0";
+const ENEMY_INST_1: &str = "enemy_1";
+const TEST_DEFEAT_IF_BLOCKED_MOD: &str = "issue35_defeat_if_blocked";
+
+#[test]
+fn ranged_siege_full_clear_allows_optional_play_and_collapses_in_one_click() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![
+        CardId::from(CARD_MANA_DRAW),
+        CardId::from(CARD_TRANQUILITY),
+        CardId::from(CARD_WOUND),
+    ];
+    state.players[0].deck.clear();
+    state.players[0].discard.clear();
+    state.players[0].combat_accumulator.attack.ranged = 3;
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+
+    // Combat remains open in RangedSiege so optional plays and Undo are preserved.
+    assert!(state.combat.is_some());
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::RangedSiege);
+    assert!(
+        crate::client_state::to_client_state(&state, &state.players[0].id)
+            .combat
+            .as_ref()
+            .unwrap()
+            .is_combat_won
+    );
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_DRAW
+        )),
+        "Optional non-attack combat card must stay legal after last enemy defeated"
+    );
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TRANQUILITY
+        )),
+        "Healing card must remain illegal while still inside combat"
+    );
+    assert!(
+        legal.actions.contains(&LegalAction::Undo),
+        "Undo must remain legal before EndCombatPhase commits checkpoint"
+    );
+
+    // Play optional non-attack card before exiting combat.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_DRAW)
+    });
+    assert!(state.combat.is_some());
+
+    // Single EndCombatPhase collapses directly to end_combat without intermediate phases.
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+
+    assert!(state.combat.is_none(), "Single EndCombatPhase must exit combat");
+    assert!(
+        !res.events
+            .iter()
+            .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. })),
+        "Direct collapse must not emit fake intermediate CombatPhaseChanged events"
+    );
+    assert!(
+        res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::CombatEnded {
+                victory: Some(true),
+                total_fame_gained: Some(2),
+                enemies_defeated: Some(1),
+                ..
+            }
+        )),
+        "Expected CombatEnded victory with exact fame 2"
+    );
+    assert!(!undo.can_undo(), "Collapsing EndCombatPhase must commit checkpoint");
+
+    // Healing card is immediately legal once out of combat.
+    let post_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        post_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TRANQUILITY
+        )),
+        "Healing card must become legal immediately after 1-click combat exit"
+    );
+}
+
+#[test]
+fn ranged_siege_full_clear_supports_undo_before_exit() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.players[0].combat_accumulator.attack.ranged = 3;
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
+
+    let mut undo = UndoStack::new();
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(state.combat.is_some());
+    assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn block_destroy_full_clear_collapses_in_one_click() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // no fire resist, no arcane immune
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_burning_shield_modifier(
+        &mut state,
+        0,
+        mk_types::modifier::BurningShieldMode::Destroy,
+        0,
+    );
+    state.players[0].combat_accumulator.block_elements.physical = 5;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(ENEMY_INST_0),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+    assert!(state.combat.is_none(), "Single EndCombatPhase from Block must exit combat");
+    assert!(
+        !res.events
+            .iter()
+            .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. })),
+        "Direct collapse from Block must not emit CombatPhaseChanged"
+    );
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::CombatEnded {
+            victory: Some(true),
+            total_fame_gained: Some(2),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn defeat_if_blocked_full_clear_collapses_in_one_click_and_counts_fame_once() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // fame 2, armor 3, attack 4 phys
+    state.players[0].fame = 0;
+    let pid = state.players[0].id.clone();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from(TEST_DEFEAT_IF_BLOCKED_MOD),
+        source: mk_types::modifier::ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_DUELING),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: ENEMY_INST_0.to_string(),
+        },
+        effect: mk_types::modifier::ModifierEffect::DefeatIfBlocked,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state.players[0].combat_accumulator.block_elements.physical = 5;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(ENEMY_INST_0),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+
+    assert!(state.combat.is_none(), "DefeatIfBlocked clearing last enemy must exit combat in 1 click");
+    assert_eq!(state.players[0].fame, 2, "Prowlers fame (2) must be awarded exactly once");
+    assert!(
+        !res.events
+            .iter()
+            .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. })),
+        "Direct collapse after DefeatIfBlocked must not emit CombatPhaseChanged"
+    );
+    assert!(
+        res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::CombatEnded {
+                victory: Some(true),
+                total_fame_gained: Some(2),
+                enemies_defeated: Some(1),
+                ..
+            }
+        )),
+        "CombatEnded must count DefeatIfBlocked fame (2) once, not doubled"
+    );
+    assert!(!undo.can_undo(), "Dynamic collapse after DefeatIfBlocked must commit checkpoint");
+}
+
+#[test]
+fn hidden_summoner_token_destroy_does_not_collapse_combat() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    // Ensure a non-fire-resistant, non-arcane-immune brown enemy is on top of the draw pile.
+    state.enemy_tokens.brown_draw.push(EnemyTokenId::from(
+        format_enemy_token_id(ENEMY_DIGGERS, 1),
+    ));
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    // RangedSiege -> Block (spawns summoned brown token and hides summoner)
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_summoner_hidden);
+
+    let summoned_id = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| e.summoned_by_instance_id.is_some())
+        .expect("Summoned token must exist")
+        .instance_id
+        .clone();
+
+    push_burning_shield_modifier(
+        &mut state,
+        0,
+        mk_types::modifier::BurningShieldMode::Destroy,
+        0,
+    );
+    state.players[0].combat_accumulator.block_elements.physical = 20;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: summoned_id,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        !crate::client_state::to_client_state(&state, &state.players[0].id)
+            .combat
+            .as_ref()
+            .unwrap()
+            .is_combat_won,
+        "Hidden summoner must keep is_combat_won false after summoned token is destroyed"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(
+        state.combat.as_ref().unwrap().phase,
+        CombatPhase::AssignDamage,
+        "Combat must advance to AssignDamage while hidden summoner remains alive"
+    );
+}
+
+#[test]
+fn cooperative_assault_partial_defeat_does_not_collapse_combat() {
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    let p0 = state.players[0].id.clone();
+    let p1 = state.players[1].id.clone();
+    let mut assignments = std::collections::BTreeMap::new();
+    assignments.insert(p0.as_str().to_string(), vec![ENEMY_INST_0.to_string()]);
+    assignments.insert(p1.as_str().to_string(), vec![ENEMY_INST_1.to_string()]);
+
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        combat_context: CombatContext::CooperativeAssault,
+        enemies: vec![
+            crate::combat::build_combat_enemy(
+                CombatInstanceId::from(ENEMY_INST_0),
+                mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+                1,
+                true,
+                None,
+                CombatEnemyOrigin::default(),
+            ),
+            crate::combat::build_combat_enemy(
+                CombatInstanceId::from(ENEMY_INST_1),
+                mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+                1,
+                true,
+                None,
+                CombatEnemyOrigin::default(),
+            ),
+        ],
+        enemy_assignments: Some(assignments),
+        ..CombatState::default()
+    }));
+    // Player 0 defeats only their own assigned enemy.
+    state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+
+    assert!(
+        !crate::client_state::to_client_state(&state, &p0)
+            .combat
+            .as_ref()
+            .unwrap()
+            .is_combat_won,
+        "Cooperative assault must not report combat won while Player 1's enemy survives"
+    );
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(
+        state.combat.as_ref().unwrap().phase,
+        CombatPhase::Block,
+        "Cooperative assault must step to Block while Player 1's enemy survives"
+    );
+}
+
+#[test]
+fn assign_damage_all_defeated_collapses_in_one_click() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::AssignDamage;
+    combat.enemies[0].is_defeated = true;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+    assert!(state.combat.is_none(), "Single EndCombatPhase from AssignDamage must exit combat");
+    assert!(
+        !res.events
+            .iter()
+            .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. })),
+        "Direct collapse from AssignDamage must not emit CombatPhaseChanged"
+    );
 }

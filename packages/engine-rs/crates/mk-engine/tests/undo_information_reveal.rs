@@ -1440,14 +1440,19 @@ fn combat_summon_reveal_sets_checkpoint_while_non_drawing_summoners_stay_undoabl
     assert!(undo.is_checkpoint_active());
     assert_undo_blocked(&state, &undo, "SummonGreen discard reshuffle at RangedSiege -> Block");
 
-    // 3. Summoner defeated in RangedSiege via ResolveAttack: RangedSiege -> Block stays
-    //    undoable back into RangedSiege and further back past ResolveAttack.
+    // 3. Summoner defeated in RangedSiege via ResolveAttack with another enemy still alive:
+    //    RangedSiege -> Block skips summoning and stays undoable back into RangedSiege and
+    //    further back past ResolveAttack (when the summoner is the only enemy, #35 collapses
+    //    directly to end_combat with an irreversible checkpoint).
     let mut state = base_playing_state(Hero::Arythea);
     state.enemy_tokens.brown_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_GARGOYLE, 1))];
     execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))],
+        &[
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_GARGOYLE, 2)),
+        ],
         false,
         None,
         Default::default(),
@@ -1473,7 +1478,7 @@ fn combat_summon_reveal_sets_checkpoint_while_non_drawing_summoners_stay_undoabl
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
-    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 1);
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 2);
     assert!(!undo.is_checkpoint_active());
     assert_undo_allowed(&state, &undo, "RangedSiege -> Block after summoner defeated");
 

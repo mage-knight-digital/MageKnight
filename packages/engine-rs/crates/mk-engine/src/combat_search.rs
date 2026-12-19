@@ -3961,6 +3961,31 @@ mod tests {
     }
 
     #[test]
+    fn greedy_search_ends_ranged_siege_lethal_with_single_end_combat_phase() {
+        let mut state = setup_combat_state(
+            &[&format_enemy_token_id(ENEMY_PROWLERS, 1)],
+            vec![],
+        );
+        state.players[0].combat_accumulator.attack.ranged = 5;
+        state.players[0].combat_accumulator.attack.ranged_elements.physical = 5;
+
+        let result = search_combat_greedy(&state, &GreedyCombatConfig::default()).unwrap();
+        let replay = replay_combat(&state, &result.actions);
+        assert!(replay.combat.is_none(), "greedy path must exit combat");
+        let end_phase_count = result
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::EndCombatPhase))
+            .count();
+        assert_eq!(
+            end_phase_count, 1,
+            "RangedSiege full clear must end combat with a single EndCombatPhase: {:?}",
+            result.actions
+        );
+        assert!(matches!(result.actions.last(), Some(LegalAction::EndCombatPhase)));
+    }
+
+    #[test]
     fn greedy_search_rejects_unsafe_or_exhausted_budgets() {
         let state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA]);
         let unsafe_limit = GreedyCombatConfig {

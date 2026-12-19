@@ -820,11 +820,12 @@ pub(super) fn apply_end_combat_phase(
                 }
             }
 
-            // Volkare Ranged/Siege wipeout: if all Volkare troops were defeated in
-            // RangedSiege, Volkare's personal attack is skipped immediately. When no
-            // provoked rampagers survive, end combat right away (irreversible checkpoint);
-            // otherwise cancel Volkare's attack and proceed to Block for the rampagers.
-            if combat_ref(state, "EndCombatPhase")?.volkare_wipeout_ends_combat() {
+            // Early combat collapse: once `CombatState::is_won()` holds (all enemies
+            // defeated in standard combat, or Volkare Ranged/Siege troop wipeout with no
+            // surviving rampagers), end combat right away (irreversible checkpoint);
+            // in Volkare combat with surviving rampagers, cancel Volkare's attack and
+            // proceed to Block for the rampagers.
+            if combat_ref(state, "EndCombatPhase")?.is_won() {
                 undo_stack.set_checkpoint();
                 return finish_combat_phase(state, player_idx);
             }
@@ -925,6 +926,16 @@ pub(super) fn apply_end_combat_phase(
                     Some(undo_stack),
                     settlement.faction_tokens_drawn,
                 );
+            }
+
+            // Early combat collapse: if all enemies are already defeated (e.g. via
+            // BurningShieldMode::Destroy, SelectCombatEnemy defeat, or DefeatIfBlocked
+            // above), or Volkare's attack is blocked/cancelled/zeroed with no living
+            // non-Volkare enemies, end combat directly instead of stepping through empty
+            // AssignDamage and Attack phases.
+            if combat_ref(state, "EndCombatPhase")?.is_won() {
+                undo_stack.set_checkpoint();
+                return finish_combat_phase(state, player_idx);
             }
 
             // Clear block accumulator
@@ -1028,6 +1039,13 @@ pub(super) fn apply_end_combat_phase(
             // discard all non-wound cards from hand
             if combat_ref(state, "EndCombatPhase")?.has_paralyze_damage_to_hero {
                 discard_non_wounds_from_hand(&mut state.players[player_idx]);
+            }
+
+            // Early combat collapse: skip empty Attack phase once combat is won (after
+            // applying any Paralyze hand discard above).
+            if combat_ref(state, "EndCombatPhase")?.is_won() {
+                undo_stack.set_checkpoint();
+                return finish_combat_phase(state, player_idx);
             }
 
             // Possess: grant deferred Attack-phase attacks before summon cleanup removes
