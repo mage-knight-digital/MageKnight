@@ -257,9 +257,13 @@ fn search_combat_impl(
             c.enemies
                 .iter()
                 .map(|e| {
-                    crate::combat_resolution::enemy_definition(e)
-                        .map(|d| d.fame)
-                        .unwrap_or(0)
+                    if e.is_summoned() {
+                        0
+                    } else {
+                        crate::combat_resolution::enemy_definition(e)
+                            .map(|d| crate::combat::enemy_defeat_fame(d, &state.scenario_config))
+                            .unwrap_or(0)
+                    }
                 })
                 .sum()
         })
@@ -1048,7 +1052,12 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
         } else {
             armor
         };
-        candidates.push((f64::from(physical_cost.max(1)), f64::from(definition.fame)));
+        let enemy_fame = if enemy.is_summoned() {
+            0
+        } else {
+            crate::combat::enemy_defeat_fame(definition, &state.scenario_config)
+        };
+        candidates.push((f64::from(physical_cost.max(1)), f64::from(enemy_fame)));
     }
     candidates.sort_by(|(left_cost, left_fame), (right_cost, right_fame)| {
         (right_fame / right_cost).total_cmp(&(left_fame / left_cost))
@@ -1108,7 +1117,12 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
                     enemy_id: enemy.enemy_id.as_str().to_owned(),
                 }
             })?;
-            Ok(total + f64::from(definition.fame))
+            let enemy_fame = if enemy.is_summoned() {
+                0
+            } else {
+                crate::combat::enemy_defeat_fame(definition, &state.scenario_config)
+            };
+            Ok(total + f64::from(enemy_fame))
         });
     }
 
@@ -1139,7 +1153,12 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
         } else {
             (f64::from(effective_attack) / f64::from(armor)).min(1.0)
         };
-        best = best.max(progress * f64::from(definition.fame));
+        let enemy_fame = if enemy.is_summoned() {
+            0
+        } else {
+            crate::combat::enemy_defeat_fame(definition, &state.scenario_config)
+        };
+        best = best.max(progress * f64::from(enemy_fame));
     }
     Ok(best)
 }
@@ -3561,7 +3580,12 @@ fn upper_bound(
                 } else {
                     current_armor
                 };
-                Some((min_armor, def.fame))
+                let enemy_fame = if e.is_summoned() {
+                    0
+                } else {
+                    crate::combat::enemy_defeat_fame(def, &state.scenario_config)
+                };
+                Some((min_armor, enemy_fame))
             })
             .collect();
 
@@ -6728,5 +6752,43 @@ mod tests {
             combat_transposition_key_with_root(&with_dc_empty, &root),
             "transposition key must distinguish remaining DarkCrusaders green tokens"
         );
+    }
+
+    #[test]
+    fn combat_oracle_handles_just_fame_variant_soundly() {
+        use mk_data::cards::CARD_RAGE;
+        use mk_data::enemies::ENEMY_CENTAUR_OUTRIDERS;
+        use mk_types::scoring::ExpansionId;
+
+        let token_id = format!("{ENEMY_CENTAUR_OUTRIDERS}_1");
+        let mut state = setup_combat_state(
+            &[token_id.as_str()],
+            vec![CARD_RAGE, CARD_RAGE, CARD_RAGE],
+        );
+        state.scenario_config.enabled_expansions = vec![ExpansionId::ShadesOfTezla];
+        state.scenario_config.just_fame_variant = true;
+
+        let base_fame = mk_data::enemies::get_enemy(ENEMY_CENTAUR_OUTRIDERS)
+            .unwrap()
+            .fame;
+        let expected_fame = base_fame + 1;
+        let pre = PreCombatSnapshot::from_state(&state);
+        let weights = CombatEvalWeights::default();
+
+        let bound = upper_bound(&state, &pre, expected_fame, &weights);
+        assert!(
+            bound >= expected_fame as f64 * weights.fame,
+            "upper bound {bound} must cover Just Fame defeat value {expected_fame}"
+        );
+
+        let result = search_combat(
+            &state,
+            &CombatSearchConfig {
+                node_limit: 5_000,
+                seed_rollouts: 4,
+                ..Default::default()
+            },
+        );
+        assert_eq!(result.fame_gained, expected_fame);
     }
 }

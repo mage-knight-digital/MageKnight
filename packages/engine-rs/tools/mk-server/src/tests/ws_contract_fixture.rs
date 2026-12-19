@@ -917,6 +917,7 @@ fn verify_inbound_omission_and_null_deserialization() {
         "players": null,
         "enabledExpansions": null,
         "dayNightSequence": null,
+        "justFameVariant": null,
         "abandonSessionId": null,
         "abandonSessionToken": null
     }))

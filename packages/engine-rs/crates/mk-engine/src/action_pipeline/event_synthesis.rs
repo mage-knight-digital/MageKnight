@@ -263,10 +263,12 @@ impl EventContext {
         if let Some(combat) = &state.combat {
             for enemy in &combat.enemies {
                 if enemy.is_defeated && !self.pre_defeated.contains(&enemy.instance_id) {
-                    let fame = if enemy.summoned_by_instance_id.is_some() {
+                    let fame = if enemy.is_summoned() {
                         Some(0)
                     } else {
-                        crate::combat_resolution::enemy_definition(enemy).map(|def| def.fame)
+                        crate::combat_resolution::enemy_definition(enemy).map(|def| {
+                            crate::combat::enemy_defeat_fame(def, &state.scenario_config)
+                        })
                     };
                     delta_events.push(GameEvent::EnemyDefeated {
                         player_id: self.player_id.clone(),

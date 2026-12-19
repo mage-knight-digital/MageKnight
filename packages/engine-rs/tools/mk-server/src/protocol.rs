@@ -208,6 +208,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "balancedDevelopment")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         balanced_development: Option<bool>,
+        #[serde(default, rename = "justFameVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        just_fame_variant: Option<bool>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,

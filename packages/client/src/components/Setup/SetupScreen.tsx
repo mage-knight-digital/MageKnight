@@ -25,6 +25,7 @@ import {
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
+  EXPANSION_SHADES_OF_TEZLA,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -339,7 +340,8 @@ export function createGameConfigForSetup(
   launchConfig: SetupScenarioLaunchConfig,
   enabledExpansions: readonly ExpansionId[] = [],
   dayNightSequence?: DayNightSequenceConfig,
-  balancedDevelopment = false
+  balancedDevelopment = false,
+  justFameVariant = false
 ): GameConfig | null {
   const heroIds = selectedHeroes.slice(0, playerCount);
   if (
@@ -363,6 +365,8 @@ export function createGameConfigForSetup(
     : undefined;
   const effectiveBalanced =
     balancedDevelopment && supportsBalancedDevelopment(launchConfig.scenarioId);
+  const effectiveJustFame =
+    justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -374,6 +378,7 @@ export function createGameConfigForSetup(
     ...(enabledExpansions.length > 0 ? { enabledExpansions } : {}),
     ...(nonStandardDayNight ? { dayNightSequence: nonStandardDayNight } : {}),
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
+    ...(effectiveJustFame ? { justFameVariant: true } : {}),
   };
 }
 
@@ -462,6 +467,7 @@ export function SetupScreen({
     DEFAULT_CUSTOM_DAY_NIGHT_PATTERN
   );
   const [balancedDevelopment, setBalancedDevelopment] = useState(false);
+  const [justFameVariant, setJustFameVariant] = useState(false);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -497,6 +503,10 @@ export function SetupScreen({
     launchConfig && supportsBalancedDevelopment(launchConfig.scenarioId)
   );
   const effectiveBalanced = supportsBalanced && balancedDevelopment;
+  const effectiveJustFame =
+    !isOnlineCreate &&
+    enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
+    justFameVariant;
   const mapTiles = getSetupScenarioMap(selectedScenarioKey, playerCount);
 
   const resizeSeats = useCallback(
@@ -526,6 +536,10 @@ export function SetupScreen({
 
   const handleToggleBalancedDevelopment = useCallback(() => {
     setBalancedDevelopment((prev) => !prev);
+  }, []);
+
+  const handleToggleJustFameVariant = useCallback(() => {
+    setJustFameVariant((prev) => !prev);
   }, []);
 
   const handlePlayerCountChange = useCallback(
@@ -622,6 +636,9 @@ export function SetupScreen({
         (hero) => hero !== null && !nextAvailable.includes(hero)
       );
       setEnabledExpansions(nextExpansions);
+      if (!nextSet.has(EXPANSION_SHADES_OF_TEZLA)) {
+        setJustFameVariant(false);
+      }
       if (hasDisallowed) {
         const nextSeats = selectedHeroes.map((hero) =>
           hero && !nextAvailable.includes(hero) ? null : hero
@@ -647,13 +664,15 @@ export function SetupScreen({
       launchConfig,
       enabledExpansions,
       dayNightSequence,
-      effectiveBalanced
+      effectiveBalanced,
+      effectiveJustFame
     );
     if (config) onComplete(config);
   }, [
     allSelected,
     dayNightSequence,
     effectiveBalanced,
+    effectiveJustFame,
     enabledExpansions,
     launchConfig,
     playerCount,
@@ -695,6 +714,8 @@ export function SetupScreen({
           onToggleBalancedDevelopment={
             supportsBalanced ? handleToggleBalancedDevelopment : undefined
           }
+          justFameVariant={!isOnlineCreate ? justFameVariant : undefined}
+          onToggleJustFameVariant={!isOnlineCreate ? handleToggleJustFameVariant : undefined}
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}
@@ -725,6 +746,7 @@ export function SetupScreen({
           enabledExpansions={enabledExpansions}
           dayNightSequence={effectiveDayNightSequence}
           balancedDevelopment={effectiveBalanced}
+          justFameVariant={effectiveJustFame}
           isLaunchable={isLaunchable}
           onBack={enterParty}
           onLaunch={handleLaunch}
