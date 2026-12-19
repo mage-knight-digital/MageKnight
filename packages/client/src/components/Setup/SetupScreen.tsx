@@ -52,6 +52,7 @@ import {
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   isHeroAvailable,
+  isValidCityLevel,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
@@ -132,6 +133,11 @@ export const SETUP_CATEGORY_LABELS: Record<SetupScenarioCategory, string> = {
   [SETUP_CATEGORY_DRILLS]: "Training Grounds",
 };
 
+export interface SetupCityLevelInfo {
+  readonly defaultLevel: number;
+  readonly defaultLabel: string;
+}
+
 export interface SetupScenarioOption {
   readonly key: SetupScenarioKey;
   readonly category: SetupScenarioCategory;
@@ -143,6 +149,9 @@ export interface SetupScenarioOption {
   readonly launchConfig?: SetupScenarioLaunchConfig;
   readonly launchVariants?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
   readonly launchVariantsRevealed?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
+  /** Present on scenarios where cities can be assaulted (excludes friendly/closed cities). */
+  readonly cityLevelInfo?: SetupCityLevelInfo;
+  readonly cityLevelVariants?: Partial<Record<SetupPlayerCount, SetupCityLevelInfo>>;
   readonly minPlayers: number;
   readonly maxPlayers: number;
   /** Numeric round count for timed scenarios, or descriptive length label for drills. */
@@ -178,6 +187,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     premise:
       "You ride alone, but the Council still needs its cities taken. Race the Dummy player's clock across three days and nights, then storm a level 5 and a level 8 city. Finish early for a hefty bonus.",
     launchConfig: { scenarioId: SCENARIO_SOLO_CONQUEST },
+    cityLevelInfo: { defaultLevel: 5, defaultLabel: "5 / 8" },
     minPlayers: 1,
     maxPlayers: 1,
     rounds: 6,
@@ -196,6 +206,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
       3: { scenarioId: SCENARIO_FULL_CONQUEST_3P },
       4: { scenarioId: SCENARIO_FULL_CONQUEST_4P },
     },
+    cityLevelInfo: { defaultLevel: 4, defaultLabel: "4" },
     minPlayers: 2,
     maxPlayers: 4,
     rounds: 6,
@@ -212,6 +223,10 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     launchVariants: {
       2: { scenarioId: SCENARIO_FULL_COOPERATION_2P },
       3: { scenarioId: SCENARIO_FULL_COOPERATION_3P },
+    },
+    cityLevelVariants: {
+      2: { defaultLevel: 5, defaultLabel: "5 / 5 / 8" },
+      3: { defaultLevel: 5, defaultLabel: "5 / 5 / 5 / 11" },
     },
     minPlayers: 2,
     maxPlayers: 3,
@@ -231,6 +246,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
       3: { scenarioId: SCENARIO_BLITZ_CONQUEST_3P },
       4: { scenarioId: SCENARIO_BLITZ_CONQUEST_4P },
     },
+    cityLevelInfo: { defaultLevel: 3, defaultLabel: "3" },
     minPlayers: 2,
     maxPlayers: 4,
     rounds: 4,
@@ -373,6 +389,14 @@ export function getSetupScenarioMap(
   return launchConfig && SCENARIO_MAPS[launchConfig.serverScenario ?? launchConfig.scenarioId];
 }
 
+export function getSetupScenarioCityLevelInfo(
+  scenario: SetupScenarioOption,
+  playerCount: number
+): SetupCityLevelInfo | undefined {
+  const count = toSetupPlayerCount(playerCount);
+  return scenario.cityLevelVariants?.[count] ?? scenario.cityLevelInfo;
+}
+
 export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
@@ -381,8 +405,12 @@ export function createGameConfigForSetup(
   dayNightSequence?: DayNightSequenceConfig,
   balancedDevelopment = false,
   justFameVariant = false,
+  cityLevel?: number,
   randomCities = false
 ): GameConfig | null {
+  if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
+    return null;
+  }
   const heroIds = selectedHeroes.slice(0, playerCount);
   if (
     heroIds.length !== playerCount ||
@@ -420,6 +448,7 @@ export function createGameConfigForSetup(
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
     ...(effectiveJustFame ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
+    ...(cityLevel !== undefined ? { cityLevel } : {}),
   };
 }
 
@@ -430,6 +459,7 @@ export interface CreateOnlineRoomParams {
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly balancedDevelopment?: boolean;
   readonly randomCities?: boolean;
+  readonly cityLevel?: number;
 }
 
 interface SetupScreenProps {
@@ -512,6 +542,7 @@ export function SetupScreen({
   const [revealedMap, setRevealedMap] = useState(false);
   const [justFameVariant, setJustFameVariant] = useState(false);
   const [randomCities, setRandomCities] = useState(false);
+  const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -552,6 +583,8 @@ export function SetupScreen({
     !isOnlineCreate &&
     enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
     justFameVariant;
+  const cityLevelInfo = getSetupScenarioCityLevelInfo(scenario, playerCount);
+  const effectiveCityLevel = cityLevelInfo ? cityLevelOverride : undefined;
   const mapTiles = getSetupScenarioMap(
     selectedScenarioKey,
     playerCount,
@@ -582,6 +615,7 @@ export function SetupScreen({
       if (!next.launchVariantsRevealed) {
         setRevealedMap(false);
       }
+      setCityLevelOverride(undefined);
     },
     [playerCount, resizeSeats]
   );
@@ -657,6 +691,7 @@ export function SetupScreen({
         ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
         ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
         ...(randomCities ? { randomCities: true } : {}),
+        ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
       });
       return;
     }
@@ -665,6 +700,7 @@ export function SetupScreen({
     setMaxStep((m) => Math.max(m, 2));
   }, [
     effectiveBalanced,
+    effectiveCityLevel,
     effectiveDayNightSequence,
     isOnlineCreate,
     launchConfig,
@@ -728,6 +764,7 @@ export function SetupScreen({
       dayNightSequence,
       effectiveBalanced,
       effectiveJustFame,
+      effectiveCityLevel,
       randomCities
     );
     if (config) onComplete(config);
@@ -735,6 +772,7 @@ export function SetupScreen({
     allSelected,
     dayNightSequence,
     effectiveBalanced,
+    effectiveCityLevel,
     effectiveJustFame,
     enabledExpansions,
     launchConfig,
@@ -784,6 +822,9 @@ export function SetupScreen({
           onToggleJustFameVariant={!isOnlineCreate ? handleToggleJustFameVariant : undefined}
           randomCities={randomCities}
           onToggleRandomCities={handleToggleRandomCities}
+          cityLevelInfo={cityLevelInfo}
+          cityLevel={effectiveCityLevel}
+          onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}
@@ -816,6 +857,7 @@ export function SetupScreen({
           balancedDevelopment={effectiveBalanced}
           justFameVariant={effectiveJustFame}
           randomCities={randomCities}
+          cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}
           onLaunch={handleLaunch}

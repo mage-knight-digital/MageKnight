@@ -1,7 +1,7 @@
 import { useContext, type ReactNode } from "react";
 import type { GameConfig } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../../src/context/GameContext";
-import { GameProvider, type OnlineSessionParams } from "../../src/context/GameProvider";
+import { GameContext, type GameContextValue } from "../../src/contexts/GameContext";
+import { GameProvider, type OnlineSessionParams } from "../../src/contexts/GameProvider";
 import type { ClientMessage } from "../../src/rust";
 import { mountInDom, type MountedDom } from "./domTestHarness";
 import { installFakeWebSocket, type FakeSocketContext } from "./fakeWebSocketHarness";

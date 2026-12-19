@@ -13,7 +13,7 @@ import type { RustEvent } from "@mage-knight/shared";
 import {
   ACTION_LOG_TYPE_ACTION,
   type ActionLogEntry,
-} from "../../context/GameContext";
+} from "../../contexts/GameContext";
 import { useGame } from "../../hooks/useGame";
 import { SESSION_MODE_REPLAY, type LegalAction } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";

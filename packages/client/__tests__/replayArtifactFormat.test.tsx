@@ -24,9 +24,9 @@ import {
   ReplayProvider,
   validateReplayArtifact,
   type ArtifactData,
-} from "../src/context/ReplayProvider";
-import { GameContext } from "../src/context/GameContext";
-import { ReplayContext } from "../src/context/ReplayContext";
+} from "../src/contexts/ReplayProvider";
+import { GameContext } from "../src/contexts/GameContext";
+import { ReplayContext } from "../src/contexts/ReplayContext";
 import { ActivityFeed } from "../src/components/ActivityFeed/ActivityFeed";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { ChoiceSelection } from "../src/components/Overlays/ChoiceSelection";

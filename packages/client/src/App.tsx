@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
-import { GameProvider, type OnlineSessionParams } from "./context/GameProvider";
-import { ReplayProvider, type ArtifactData } from "./context/ReplayProvider";
+import { GameProvider, type OnlineSessionParams } from "./contexts/GameProvider";
+import { ReplayProvider, type ArtifactData } from "./contexts/ReplayProvider";
 import { CardInteractionProvider } from "./components/CardInteraction";
 import { GameIntroProvider } from "./contexts/GameIntroContext";
 import { AnimationDispatcherProvider } from "./contexts/AnimationDispatcherContext";
@@ -182,6 +182,7 @@ export function App() {
         ...(dayNightSequence ? { dayNightSequence } : {}),
         ...(params.balancedDevelopment ? { balancedDevelopment: true } : {}),
         ...(params.randomCities ? { randomCities: true } : {}),
+        ...(params.cityLevel !== undefined ? { cityLevel: params.cityLevel } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

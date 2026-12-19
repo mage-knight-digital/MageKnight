@@ -7,7 +7,11 @@ import type { SiteType } from "./SiteType";
 /**
  * Filtered site — no deep mine colors (communicated via pending).
  */
-export type ClientSite = { siteType: SiteType, owner: PlayerId | null, isConquered: boolean, isBurned: boolean, cityColor: BasicManaColor | null, mineColor: BasicManaColor | null, 
+export type ClientSite = { siteType: SiteType, owner: PlayerId | null, isConquered: boolean, isBurned: boolean, cityColor: BasicManaColor | null, 
+/**
+ * Effective city level (reveal-order or scenario default). Only set for cities.
+ */
+cityLevel?: number, mineColor: BasicManaColor | null, 
 /**
  * Per-path shield ownership for Maze/Labyrinth sites.
  */

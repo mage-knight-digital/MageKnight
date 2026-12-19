@@ -45,6 +45,7 @@ pub const ERR_HERO_NOT_AVAILABLE: &str = "hero_not_available";
 pub const ERR_NOT_IN_LOBBY: &str = "not_in_lobby";
 pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
 pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
+pub const ERR_CONCEDE_NOT_ALLOWED: &str = "concede_not_allowed";
 pub const ERR_STALE_EPOCH: &str = "stale_epoch";
 pub const ERR_INVALID_PAYLOAD: &str = "invalid_payload";
 pub const ERR_DEBUG_UNAVAILABLE: &str = "debug_unavailable";
@@ -98,6 +99,9 @@ pub struct LobbyState {
     pub balanced_development: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_cities: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub city_level: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +145,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub random_cities: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub city_level: Option<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -220,6 +227,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "randomCities")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         random_cities: Option<bool>,
+        #[serde(default, rename = "cityLevel")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        city_level: Option<u32>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -268,6 +278,8 @@ pub enum ClientMessage {
         action: LegalAction,
         epoch: u64,
     },
+    /// Out-of-band early concession for two-sided competitive matches (no epoch).
+    Concede,
     Ping,
     CreateRoom {
         #[serde(rename = "playerCount")]
@@ -290,6 +302,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "randomCities")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         random_cities: Option<bool>,
+        #[serde(default, rename = "cityLevel")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        city_level: Option<u32>,
     },
     JoinGame {
         #[serde(rename = "gameId")]

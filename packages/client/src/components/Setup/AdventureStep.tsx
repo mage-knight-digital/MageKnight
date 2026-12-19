@@ -24,6 +24,8 @@ import {
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   EXPANSION_DISPLAY_NAMES,
   EXPANSION_SHADES_OF_TEZLA,
+  MAX_CITY_LEVEL,
+  MIN_CITY_LEVEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_RANDOM_CITIES,
@@ -35,7 +37,7 @@ import {
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
-import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
+import type { SetupCityLevelInfo, SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
 const DEFAULT_PREVIEW_ROUNDS = 6;
 
@@ -70,6 +72,9 @@ interface AdventureStepProps {
   readonly onToggleJustFameVariant?: () => void;
   readonly randomCities?: boolean;
   readonly onToggleRandomCities?: () => void;
+  readonly cityLevelInfo?: SetupCityLevelInfo;
+  readonly cityLevel?: number;
+  readonly onCityLevelChange?: (level: number | undefined) => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -97,6 +102,9 @@ export function AdventureStep({
   onToggleJustFameVariant,
   randomCities,
   onToggleRandomCities,
+  cityLevelInfo,
+  cityLevel,
+  onCityLevelChange,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -328,6 +336,50 @@ export function AdventureStep({
             </button>
           </div>
         )}
+
+        {cityLevelInfo && onCityLevelChange && (() => {
+          const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;
+          return (
+            <div className="setup-feature__option" role="group" aria-label="City level">
+              <span className="setup-feature__option-label">City level</span>
+              <button
+                type="button"
+                className={`setup-toggle ${cityLevel === undefined ? "is-on" : ""}`}
+                onClick={() => onCityLevelChange(undefined)}
+                aria-pressed={cityLevel === undefined}
+              >
+                Default ({cityLevelInfo.defaultLabel})
+              </button>
+              <button
+                type="button"
+                className="setup-toggle setup-day-night__step"
+                onClick={() => onCityLevelChange(Math.max(MIN_CITY_LEVEL, effectiveLevel - 1))}
+                disabled={effectiveLevel <= MIN_CITY_LEVEL}
+                aria-label="Decrease city level"
+              >
+                −
+              </button>
+              <span
+                className={`setup-city-level__value ${cityLevel !== undefined ? "is-custom" : ""}`}
+                aria-live="polite"
+              >
+                Level {effectiveLevel}
+              </span>
+              <button
+                type="button"
+                className="setup-toggle setup-day-night__step"
+                onClick={() => onCityLevelChange(Math.min(MAX_CITY_LEVEL, effectiveLevel + 1))}
+                disabled={effectiveLevel >= MAX_CITY_LEVEL}
+                aria-label="Increase city level"
+              >
+                +
+              </button>
+              <p className="setup-city-level__note">
+                Higher levels add tougher garrison defenders ({MIN_CITY_LEVEL}–{MAX_CITY_LEVEL}; higher levels suit cooperative assaults).
+              </p>
+            </div>
+          );
+        })()}
 
         {dayNightSequence && onDayNightSequenceChange && (
           <div className="setup-feature__option" role="group" aria-label="Day / Night">

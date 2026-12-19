@@ -109,6 +109,68 @@
 .round-board__help:hover { color: var(--text-primary); background: var(--table-lit); }
 .round-board__help:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+.round-board__concede { color: var(--alert-text); }
+.round-board__concede:hover { color: var(--alert-text); background: var(--alert-bg); }
+
+.concede-dialog__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: var(--scrim-overlay);
+}
+
+.concede-dialog__modal {
+  box-sizing: border-box;
+  width: min(92vw, 26rem);
+  padding: 1.4rem 1.6rem;
+  background: var(--table-ground);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elev-3);
+}
+.concede-dialog__modal:focus { outline: none; }
+
+.concede-dialog__title {
+  margin: 0 0 0.6rem;
+  font-family: var(--font-title);
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 1.15;
+}
+
+.concede-dialog__body {
+  margin: 0 0 1.25rem;
+  font-size: 1rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.concede-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+}
+
+.concede-dialog__btn {
+  padding: 0.45rem 1rem;
+  font-family: var(--font-ui);
+  font-size: 0.95rem;
+  font-weight: 600;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.concede-dialog__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.concede-dialog__btn--cancel {
+  color: var(--text-primary);
+  background: var(--table-lit);
+}
+.concede-dialog__btn--confirm {
+  color: var(--alert-text);
+  background: var(--alert-bg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .round-board--arriving { animation: none; }
 }

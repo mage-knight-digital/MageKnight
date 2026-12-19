@@ -121,6 +121,7 @@ export function SitePanel({
         hasEnemies: (hex?.enemies?.length ?? 0) > 0,
         mineColor: site.mineColor ?? undefined,
         cityColor: site.cityColor ?? undefined,
+        cityLevel: site.cityLevel ?? undefined,
         isConquerAndHold,
       })
     : null;

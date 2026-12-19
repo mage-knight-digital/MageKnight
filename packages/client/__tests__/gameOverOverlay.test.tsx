@@ -19,7 +19,7 @@ import {
   SCORING_MODULE_VICTORY_POINTS,
 } from "@mage-knight/shared";
 import type { FinalScoreResult } from "../src/rust";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider, useOverlay } from "../src/contexts/OverlayContext";
 import { GameOverOverlay } from "../src/components/Overlays/GameOverOverlay";
 import { WaitingOverlay } from "../src/components/WaitingOverlay";
@@ -711,6 +711,58 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
       expect(dom.container.textContent).not.toContain("Base Fame");
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("prioritizes winningPlayerId and Conceded badge over tie when conceded with equal or higher score", () => {
+    const concededScore = (p0Score: number, p1Score: number, isTied: boolean): FinalScoreResult => ({
+      config: {
+        baseScoreMode: BASE_SCORE_VICTORY_POINTS,
+        achievements: {
+          enabled: false,
+          mode: ACHIEVEMENT_MODE_COMPETITIVE,
+          overrides: {},
+        },
+        modules: [],
+      },
+      playerResults: [
+        { playerId: "player_0", baseScore: p0Score, moduleResults: [], totalScore: p0Score },
+        { playerId: "player_1", baseScore: p1Score, moduleResults: [], totalScore: p1Score },
+      ],
+      rankings: ["player_0", "player_1"],
+      isTied,
+      concededByPlayerId: "player_0",
+    });
+
+    for (const [p0, p1, isTied] of [
+      [0, 0, true],
+      [12, 5, false],
+    ] as const) {
+      const state = {
+        ...createTwoOrThreePlayerEndedState({ gameEnded: true, isTied }),
+        winningPlayerId: "player_1",
+        finalScoreResult: concededScore(p0, p1, isTied),
+      };
+      const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+      const dom = mountInDom(
+        <GameContext.Provider value={ctx}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        expect(dom.query('[data-testid="game-over-headline"]')?.textContent).toBe("Tovak Wins!");
+        expect(dom.query(".game-over-card__subheadline")?.textContent).toBe("Arythea conceded");
+        const p0Row = dom.query('[data-testid="game-over-standing-player_0"]');
+        const p1Row = dom.query('[data-testid="game-over-standing-player_1"]');
+        expect(p0Row?.querySelector(".game-over-badge--conceded")?.textContent).toBe("Conceded");
+        expect(p0Row?.querySelector(".game-over-badge--winner")).toBeNull();
+        expect(p1Row?.querySelector(".game-over-badge--winner")?.textContent).toBe("Winner");
+        expect(p1Row?.querySelector(".game-over-badge--conceded")).toBeNull();
+      } finally {
+        dom.unmount();
+      }
     }
   });
 });

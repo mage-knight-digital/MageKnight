@@ -119,6 +119,7 @@ export function LobbyScreen({
             {getScenarioDisplayTitle(lobby.scenarioId)}
             {lobby.balancedDevelopment ? " · Balanced Development" : ""}
             {lobby.randomCities ? ` · ${VARIANT_LABEL_RANDOM_CITIES}` : ""}
+            {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}

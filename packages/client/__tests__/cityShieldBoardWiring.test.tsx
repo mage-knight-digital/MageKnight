@@ -20,7 +20,7 @@ import {
   getRuinsTokenFaceUrl,
 } from "../src/assets/assetPaths";
 import { preloadIntroAssets } from "../src/components/GameBoard/pixi/preloadIntroAssets";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import {
   AnimationDispatcherProvider,
   useAnimationDispatcher,

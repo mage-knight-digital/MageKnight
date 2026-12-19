@@ -82,6 +82,7 @@ const CLIENT_MSG_DEV_LAUNCH_FIXTURE = "dev_launch_fixture" as const;
 const CLIENT_MSG_RESUME_LOCAL_GAME = "resume_local_game" as const;
 const CLIENT_MSG_SELECT_HERO = "select_hero" as const;
 const CLIENT_MSG_ACTION = "action" as const;
+const CLIENT_MSG_CONCEDE = "concede" as const;
 const CLIENT_MSG_PING = "ping" as const;
 
 type NewGameMessage = Extract<ClientMessage, { type: "new_game" }>;
@@ -534,6 +535,13 @@ export class RustGameConnection {
     return this.sendRaw({ type: CLIENT_MSG_ACTION, action, epoch });
   }
 
+  sendConcede(): boolean {
+    if (!this.protocolVerified) {
+      return false;
+    }
+    return this.sendRaw({ type: CLIENT_MSG_CONCEDE });
+  }
+
   private sendRaw(msg: ClientMessage): boolean {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
@@ -674,6 +682,7 @@ function extractSharedLaunchFields(
     config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
   const justFameVariant = config.justFameVariant === true;
   const randomCities = config.randomCities === true;
+  const cityLevel = config.cityLevel;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -686,6 +695,7 @@ function extractSharedLaunchFields(
     balancedDevelopment,
     justFameVariant,
     randomCities,
+    cityLevel,
     abandonFields,
   };
 }
@@ -747,6 +757,7 @@ function buildNewGameMessage(
     balancedDevelopment,
     justFameVariant,
     randomCities,
+    cityLevel,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -765,6 +776,7 @@ function buildNewGameMessage(
       ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
       ...(justFameVariant ? { justFameVariant: true } : {}),
       ...(randomCities ? { randomCities: true } : {}),
+      ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...abandonFields,
     };
   }
@@ -779,6 +791,7 @@ function buildNewGameMessage(
     ...(dayNightSequence ? { dayNightSequence } : {}),
     ...(justFameVariant ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
+    ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...abandonFields,
   };
 }

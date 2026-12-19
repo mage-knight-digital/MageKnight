@@ -787,7 +787,8 @@ mod tests {
                 && create_req.contains("heroId?: Hero | null")
                 && create_req.contains("dayNightSequence?: DayNightSequence | null")
                 && create_req.contains("balancedDevelopment?: boolean | null")
-                && create_req.contains("randomCities?: boolean | null"),
+                && create_req.contains("randomCities?: boolean | null")
+                && create_req.contains("cityLevel?: number | null"),
             "CreateGameRequest optional fields must accept omission or null:\n{create_req}"
         );
         let achievement_mode = &files["AchievementMode.ts"];

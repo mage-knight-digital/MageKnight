@@ -120,7 +120,7 @@ mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
 ### Tool Binaries
 
 - **mk-cli** (`tools/mk-cli/`): CLI game runner with random and human play modes
-- **mk-server** (`tools/mk-server/`): WebSocket server bridging Rust engine to React client (dev playtest fixtures via `dev_launch_fixture` / raw JSON `scenario` require `MK_DEV_DEBUG=1` plus debug build or `--features dev-debug`)
+- **mk-server** (`tools/mk-server/`): WebSocket server bridging Rust engine to React client (dev playtest fixtures via `dev_launch_fixture` / raw JSON `scenario` require `MK_DEV_DEBUG=1` plus debug build or `--features dev-debug`; early two-sided concession uses out-of-band `ClientMessage::Concede` without `LegalAction` or a wire `epoch` field (still increments `state.action_epoch`) via `RoomRegistry::concede` / `LocalSessionRegistry::concede`, gated by `ScenarioConfig::allows_concede` and `mk_engine::end_turn::resolve_concede_winner` seam for `#445` teams)
 - **mk-combat-search** (`tools/mk-combat-search/`): Exhaustive combat tree search benchmark (DFS vs MCTS)
 
 ### Other Packages

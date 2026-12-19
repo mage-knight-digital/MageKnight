@@ -28,6 +28,7 @@ interface MarchReviewProps {
   readonly balancedDevelopment?: boolean;
   readonly justFameVariant?: boolean;
   readonly randomCities?: boolean;
+  readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -42,6 +43,7 @@ export function MarchReview({
   balancedDevelopment = false,
   justFameVariant = false,
   randomCities = false,
+  cityLevel,
   isLaunchable,
   onBack,
   onLaunch,
@@ -90,6 +92,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_RANDOM_CITIES}</dd>
+            </div>
+          )}
+          {cityLevel !== undefined && (
+            <div>
+              <dt>Cities</dt>
+              <dd>Level {cityLevel}</dd>
             </div>
           )}
         </dl>

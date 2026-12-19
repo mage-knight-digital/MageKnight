@@ -7,11 +7,25 @@ use mk_types::enums::{BasicManaColor, EnemyColor};
 
 use EnemyColor::*;
 
+/// Minimum valid standard city level.
+pub const MIN_CITY_LEVEL: u32 = 1;
+/// Maximum valid standard city level (Megapolis 2-24 is out of scope).
+pub const MAX_CITY_LEVEL: u32 = 11;
+
+/// Returns whether `level` is a valid standard city level (`1..=11`).
+pub const fn is_valid_city_level(level: u32) -> bool {
+    level >= MIN_CITY_LEVEL && level <= MAX_CITY_LEVEL
+}
+
 /// Get the garrison composition for a city by color and level (1-11).
 ///
 /// Returns the list of enemy colors to draw from their respective piles.
 /// Panics if level is outside 1..=11.
 pub fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [EnemyColor] {
+    assert!(
+        is_valid_city_level(level),
+        "Invalid city level: {level} (valid: {MIN_CITY_LEVEL}-{MAX_CITY_LEVEL})"
+    );
     match city_color {
         BasicManaColor::Blue => match level {
             1 => &[Gray, Violet],
@@ -25,7 +39,7 @@ pub fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [En
             9 => &[Violet, White, White, White],
             10 => &[Gray, Violet, Violet, White, White],
             11 => &[Violet, Violet, White, White, White],
-            _ => panic!("Invalid city level: {level} (valid: 1-11)"),
+            _ => unreachable!("validated city level range {MIN_CITY_LEVEL}..={MAX_CITY_LEVEL}"),
         },
         BasicManaColor::Green => match level {
             1 => &[Gray, Brown],
@@ -39,7 +53,7 @@ pub fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [En
             9 => &[Gray, Brown, Brown, Brown, White],
             10 => &[Gray, Brown, Brown, White, White],
             11 => &[Brown, Brown, White, White, White],
-            _ => panic!("Invalid city level: {level} (valid: 1-11)"),
+            _ => unreachable!("validated city level range {MIN_CITY_LEVEL}..={MAX_CITY_LEVEL}"),
         },
         BasicManaColor::Red => match level {
             1 => &[White],
@@ -53,7 +67,7 @@ pub fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [En
             9 => &[Brown, Brown, Violet, Violet, White],
             10 => &[Brown, Brown, Violet, White, White],
             11 => &[Brown, Violet, White, White, White],
-            _ => panic!("Invalid city level: {level} (valid: 1-11)"),
+            _ => unreachable!("validated city level range {MIN_CITY_LEVEL}..={MAX_CITY_LEVEL}"),
         },
         BasicManaColor::White => match level {
             1 => &[White],
@@ -67,7 +81,7 @@ pub fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [En
             9 => &[Gray, Gray, Gray, White, White],
             10 => &[Gray, Gray, White, White, White],
             11 => &[Gray, White, White, White, White],
-            _ => panic!("Invalid city level: {level} (valid: 1-11)"),
+            _ => unreachable!("validated city level range {MIN_CITY_LEVEL}..={MAX_CITY_LEVEL}"),
         },
     }
 }
@@ -119,5 +133,13 @@ mod tests {
                 EnemyColor::White,
             ]
         );
+    }
+
+    #[test]
+    fn valid_city_level_bounds() {
+        assert!(!is_valid_city_level(0));
+        assert!(is_valid_city_level(MIN_CITY_LEVEL));
+        assert!(is_valid_city_level(MAX_CITY_LEVEL));
+        assert!(!is_valid_city_level(MAX_CITY_LEVEL + 1));
     }
 }

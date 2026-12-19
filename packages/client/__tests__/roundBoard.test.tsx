@@ -1,27 +1,48 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
+import { act } from "react";
 import {
+  ACHIEVEMENT_MODE_COMPETITIVE,
+  BASE_SCORE_VICTORY_POINTS,
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+  GAME_LAUNCH_MODE_HOTSEAT,
+  GAME_PHASE_END,
+  GAME_SEAT_CONTROLLER_LOCAL,
+  HERO_ARYTHEA,
+  HERO_TOVAK,
+  SCENARIO_CONQUER_AND_HOLD_2P,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
 } from "@mage-knight/shared";
+import { GameOverOverlay } from "../src/components/Overlays/GameOverOverlay";
 import { RoundBoard } from "../src/components/RoundBoard";
-import { GameContext } from "../src/context/GameContext";
+import { TurnActions } from "../src/components/TurnActions/TurnActions";
+import { GameContext } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
-import { createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
+import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { createMinimalState, createMockGameContext, createWirePlayer, createWireState } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
+import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 
-function mountRoundBoard(overrides: Parameters<typeof createMinimalState>[0]) {
+function mountRoundBoard(
+  overrides: Parameters<typeof createMinimalState>[0],
+  concedeGame?: () => boolean | void
+) {
   const state = createMinimalState(overrides);
-  const ctx = createMockGameContext(state, []);
+  const ctx = {
+    ...createMockGameContext(state, []),
+    ...(concedeGame ? { concedeGame } : {}),
+  };
   return mountInDom(
     <AnimationDispatcherProvider>
       <GameIntroProvider initialComplete>
-        <GameContext.Provider value={ctx}>
-          <RoundBoard />
-        </GameContext.Provider>
+        <OverlayProvider>
+          <GameContext.Provider value={ctx}>
+            <RoundBoard />
+          </GameContext.Provider>
+        </OverlayProvider>
       </GameIntroProvider>
     </AnimationDispatcherProvider>
   );
@@ -193,6 +214,308 @@ describe("RoundBoard day/night sequence track", () => {
       );
     } finally {
       dom.unmount();
+    }
+  });
+});
+
+describe("RoundBoard Concede control", () => {
+  it("hides Concede when concedeAllowed is false/absent, gameEnded is true, or concedeGame is absent", () => {
+    const concedeFn = mock(() => true);
+    const dom = mountRoundBoard({ concedeAllowed: false }, concedeFn);
+    try {
+      expect(dom.queryButton("topbar-concede-btn")).toBeNull();
+    } finally {
+      dom.unmount();
+    }
+
+    const domEnded = mountRoundBoard({ concedeAllowed: true, gameEnded: true }, concedeFn);
+    try {
+      expect(domEnded.queryButton("topbar-concede-btn")).toBeNull();
+    } finally {
+      domEnded.unmount();
+    }
+
+    const domNoHandler = mountRoundBoard({ concedeAllowed: true });
+    try {
+      expect(domNoHandler.queryButton("topbar-concede-btn")).toBeNull();
+    } finally {
+      domNoHandler.unmount();
+    }
+  });
+
+  it("opens accessible confirmation dialog, supports Cancel and Escape, and dispatches Confirm once", () => {
+    const concedeFn = mock(() => true);
+    const dom = mountRoundBoard({ concedeAllowed: true }, concedeFn);
+    try {
+      expect(dom.queryButton("topbar-concede-btn")).not.toBeNull();
+      expect(dom.query('[data-testid="concede-confirm-dialog"]')).toBeNull();
+
+      dom.clickButton("topbar-concede-btn");
+      const dialog = dom.query('[data-testid="concede-confirm-dialog"]');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.getAttribute("role")).toBe("dialog");
+      expect(dialog?.getAttribute("aria-modal")).toBe("true");
+
+      // Cancel closes without calling concedeGame
+      dom.clickButton("concede-cancel-btn");
+      expect(dom.query('[data-testid="concede-confirm-dialog"]')).toBeNull();
+      expect(concedeFn).toHaveBeenCalledTimes(0);
+
+      // Escape closes without calling concedeGame
+      dom.clickButton("topbar-concede-btn");
+      expect(dom.query('[data-testid="concede-confirm-dialog"]')).not.toBeNull();
+      act(() => {
+        dom.happyWindow.dispatchEvent(
+          new dom.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        );
+      });
+      expect(dom.query('[data-testid="concede-confirm-dialog"]')).toBeNull();
+      expect(concedeFn).toHaveBeenCalledTimes(0);
+
+      // Confirm dispatches concedeGame once and closes dialog
+      dom.clickButton("topbar-concede-btn");
+      dom.clickButton("concede-confirm-btn");
+      expect(dom.query('[data-testid="concede-confirm-dialog"]')).toBeNull();
+      expect(concedeFn).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("auto-closes open confirmation dialog when concedeAllowed clears or gameEnded becomes true", () => {
+    const concedeFn = mock(() => true);
+    const openState = createMinimalState({ concedeAllowed: true, gameEnded: false });
+    const endedState = createMinimalState({ concedeAllowed: false, gameEnded: true });
+    const openCtx = { ...createMockGameContext(openState, []), concedeGame: concedeFn };
+    const endedCtx = { ...createMockGameContext(endedState, []), concedeGame: concedeFn };
+
+    const dom = mountInDom(
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete>
+          <OverlayProvider>
+            <GameContext.Provider value={openCtx}>
+              <RoundBoard />
+            </GameContext.Provider>
+          </OverlayProvider>
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    );
+    try {
+      dom.clickButton("topbar-concede-btn");
+      expect(dom.query('[data-testid="concede-confirm-dialog"]')).not.toBeNull();
+
+      // Simulate opponent conceding while modal is open
+      dom.render(
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <OverlayProvider>
+              <GameContext.Provider value={endedCtx}>
+                <RoundBoard />
+              </GameContext.Provider>
+            </OverlayProvider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      );
+      expect(dom.query('[data-testid="concede-confirm-dialog"]')).toBeNull();
+      expect(dom.queryButton("topbar-concede-btn")).toBeNull();
+      expect(concedeFn).toHaveBeenCalledTimes(0);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("bypasses HotseatPassScreen and opens GameOverOverlay immediately when conceding in hotseat", () => {
+    const harness = mountGameProviderHarness({
+      children: (
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <OverlayProvider>
+              <RoundBoard />
+              <GameOverOverlay />
+            </OverlayProvider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      ),
+      gameConfig: {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        scenarioId: SCENARIO_CONQUER_AND_HOLD_2P,
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        playerIds: ["player_0", "player_1"],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+      },
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "local_session_created",
+            sessionId: "hs_concede_1",
+            sessionToken: "hs_concede_tok",
+          });
+          ctx.deliver({
+            type: "state_update",
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              players: [
+                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+                createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+              ],
+              concedeAllowed: true,
+            }),
+            legal_actions: ["EndTurn"],
+            epoch: 0,
+            events: [],
+          });
+        } else if (msg.type === "concede") {
+          ctx.deliver({
+            type: "state_update",
+            state: createWireState({
+              phase: GAME_PHASE_END,
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_1",
+              viewerPlayerId: "player_1",
+              players: [
+                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+                createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+              ],
+              gameEnded: true,
+              winningPlayerId: "player_1",
+              finalScoreResult: {
+                config: {
+                  baseScoreMode: BASE_SCORE_VICTORY_POINTS,
+                  achievements: {
+                    enabled: false,
+                    mode: ACHIEVEMENT_MODE_COMPETITIVE,
+                    overrides: {},
+                  },
+                  modules: [],
+                },
+                playerResults: [
+                  { playerId: "player_0", baseScore: 0, moduleResults: [], totalScore: 0 },
+                  { playerId: "player_1", baseScore: 0, moduleResults: [], totalScore: 0 },
+                ],
+                rankings: ["player_0", "player_1"],
+                isTied: false,
+                concededByPlayerId: "player_0",
+              },
+            }),
+            legal_actions: [],
+            epoch: 1,
+            events: [{ type: "gameEnded", reason: "player_conceded" }],
+          });
+        }
+      },
+    });
+    try {
+      harness.sockets[0]!.open();
+      harness.dom.clickButton("topbar-concede-btn");
+      harness.dom.clickButton("concede-confirm-btn");
+
+      expect(harness.dom.query(".hotseat-pass")).toBeNull();
+      expect(harness.dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
+      expect(harness.dom.query('[data-testid="game-over-headline"]')?.textContent).toBe(
+        "Tovak Wins!"
+      );
+      expect(harness.dom.query(".game-over-card__subheadline")?.textContent).toBe(
+        "Arythea conceded"
+      );
+      expect(harness.dom.queryButton("topbar-concede-btn")).toBeNull();
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("blocks hotseat concede while an action is in-flight to prevent attributing loss to the next seat", () => {
+    const sentTypes: string[] = [];
+    let pendingDeliver: (() => void) | null = null;
+    const harness = mountGameProviderHarness({
+      children: (
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <OverlayProvider>
+              <RoundBoard />
+              <TurnActions />
+            </OverlayProvider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      ),
+      gameConfig: {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        scenarioId: SCENARIO_CONQUER_AND_HOLD_2P,
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        playerIds: ["player_0", "player_1"],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+      },
+      onClientMessage: (msg, ctx) => {
+        sentTypes.push(msg.type);
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "local_session_created",
+            sessionId: "hs_race_1",
+            sessionToken: "hs_race_tok",
+          });
+          ctx.deliver({
+            type: "state_update",
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              players: [
+                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+                createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+              ],
+              concedeAllowed: true,
+            }),
+            legal_actions: ["EndTurn"],
+            epoch: 0,
+            events: [],
+          });
+        } else if (msg.type === "action") {
+          pendingDeliver = () => {
+            ctx.deliver({
+              type: "state_update",
+              state: createWireState({
+                turnOrder: ["player_0", "player_1"],
+                currentPlayerId: "player_1",
+                viewerPlayerId: "player_1",
+                players: [
+                  createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+                  createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+                ],
+                concedeAllowed: true,
+              }),
+              legal_actions: ["EndTurn"],
+              epoch: 1,
+              events: [],
+            });
+          };
+        }
+      },
+    });
+    try {
+      harness.sockets[0]!.open();
+      // Dispatch EndTurn without server response yet (in-flight).
+      harness.dom.clickButton("end-turn-btn");
+      expect(sentTypes).toEqual(["new_game", "action"]);
+
+      // Attempting to concede while EndTurn is in-flight must be dropped.
+      harness.dom.clickButton("topbar-concede-btn");
+      harness.dom.clickButton("concede-confirm-btn");
+      expect(sentTypes).toEqual(["new_game", "action"]);
+
+      // Server responds switching viewer to player_1; pending hotseat handoff blocks concede.
+      pendingDeliver!();
+      harness.dom.clickButton("topbar-concede-btn");
+      harness.dom.clickButton("concede-confirm-btn");
+      expect(sentTypes).toEqual(["new_game", "action"]);
+    } finally {
+      harness.dispose();
     }
   });
 });

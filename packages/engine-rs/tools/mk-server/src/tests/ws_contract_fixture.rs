@@ -1365,6 +1365,7 @@ async fn websocket_contract_fixture() {
         }),
         balanced_development: false,
         random_cities: false,
+        city_level: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

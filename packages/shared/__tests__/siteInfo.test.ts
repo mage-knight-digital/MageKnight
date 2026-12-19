@@ -169,6 +169,23 @@ describe("all 15 board site definitions", () => {
 
     // Defaults to Blue City when cityColor is omitted
     expect(getSiteTooltipInfo({ siteType: "city", isConquered: false })?.name).toBe("Blue City");
+
+    // Includes effective cityLevel in unconquered garrison label
+    const leveledCity = {
+      siteType: "city",
+      isConquered: false,
+      cityColor: "green" as const,
+      cityLevel: 9,
+      timeOfDay: TIME_OF_DAY_NIGHT,
+      hasUnrevealedEnemies: true,
+    };
+    expect(getSiteTooltipInfo(leveledCity)?.fight).toBe(
+      "Level 9 City garrison (revealed on assault)"
+    );
+    expect(getSitePanelInfo(leveledCity)?.fight).toBe(
+      "Level 9 City garrison (revealed on assault)"
+    );
+    expect(getSiteTooltipInfo(leveledCity)?.name).toBe("Green City");
   });
 
   it("preserves special bullets without sections for all 7 migrated sites", () => {

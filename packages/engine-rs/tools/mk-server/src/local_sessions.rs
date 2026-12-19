@@ -6,6 +6,7 @@ use tokio::sync::oneshot;
 
 use mk_data::heroes::validate_hero_available;
 use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedApplyError};
+use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::interactive_player_id;
 use mk_engine::setup::{
     place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
@@ -20,13 +21,14 @@ use mk_types::scoring::ExpansionId;
 use mk_types::state::GameState;
 
 use crate::lobby::{
-    apply_balanced_development, build_multiplayer_initial_events, constant_time_eq,
-    generate_opaque_token, make_player_state_update, resolve_seed, validate_multiplayer_scenario,
-    LobbyError,
+    apply_balanced_development, apply_city_level_override, build_multiplayer_initial_events,
+    constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
+    validate_multiplayer_scenario, LobbyError,
 };
 use crate::protocol::{
     LaunchMode, NewGamePlayer, ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL,
-    ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND, ERR_SERVER_AT_CAPACITY,
+    ERR_CONCEDE_NOT_ALLOWED, ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
+    ERR_SERVER_AT_CAPACITY,
     ERR_SESSION_SUPERSEDED, ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS,
     PLAYER_ID_PREFIX,
 };
@@ -78,28 +80,32 @@ enum SessionView {
     Hotseat,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct SessionVariantOptions {
-    pub(crate) just_fame_variant: bool,
-    pub(crate) random_cities: bool,
-}
-
 impl GameSession {
     pub(crate) fn new_solo_with_options(
         seed: u32,
         hero: Hero,
         scenario: &TrainingScenario,
         enabled_expansions: &[ExpansionId],
-        variants: SessionVariantOptions,
-    ) -> Result<Self, String> {
+        options: LocalSessionOptions,
+    ) -> Result<Self, LobbyError> {
+        let LocalSessionOptions {
+            just_fame_variant,
+            city_level,
+            random_cities,
+        } = options;
         let mut result = try_create_training_game_with_options(
             seed,
             hero,
             scenario,
             enabled_expansions,
-            variants.just_fame_variant,
-        )?;
-        if variants.random_cities {
+            just_fame_variant,
+        )
+        .map_err(LobbyError::InvalidPayload)?;
+        if let Some(level) = city_level {
+            apply_city_level_override(&mut result.state.scenario_config, Some(level))?;
+            result.state.city_level = level;
+        }
+        if random_cities {
             result.state.scenario_config.random_cities = true;
             result.state.map.tile_deck.city_colors = mk_data::tiles::build_city_colors_pool(
                 &result.state.scenario_config,
@@ -134,11 +140,13 @@ impl GameSession {
             scenario_id,
             enabled_expansions,
             day_night_sequence,
-            SessionVariantOptions {
+            LocalSessionOptions {
                 just_fame_variant,
+                city_level: None,
                 random_cities: false,
             },
         )
+        .map_err(|e| e.message())
     }
 
     pub(crate) fn new_solo_scenario_with_options(
@@ -147,25 +155,33 @@ impl GameSession {
         scenario_id: &str,
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
-        variants: SessionVariantOptions,
-    ) -> Result<Self, String> {
-        day_night_sequence.validate()?;
+        options: LocalSessionOptions,
+    ) -> Result<Self, LobbyError> {
+        let LocalSessionOptions {
+            just_fame_variant,
+            city_level,
+            random_cities,
+        } = options;
+        day_night_sequence
+            .validate()
+            .map_err(LobbyError::InvalidPayload)?;
         let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
-            .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
+            .ok_or_else(|| LobbyError::InvalidPayload(format!("Unknown scenarioId '{scenario_id}'.")))?;
         if scenario_config.min_players > 1 {
-            return Err(format!(
+            return Err(LobbyError::InvalidPayload(format!(
                 "Scenario '{scenario_id}' requires {}-{} players, got 1.",
                 scenario_config.min_players, scenario_config.max_players
-            ));
+            )));
         }
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
-        scenario_config.just_fame_variant = variants.just_fame_variant;
-        scenario_config.random_cities = variants.random_cities;
+        scenario_config.just_fame_variant = just_fame_variant;
+        scenario_config.random_cities = random_cities;
+        apply_city_level_override(&mut scenario_config, city_level)?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
         place_initial_tiles(&mut state);
         let events = initial_events(&state, seed, hero);
         Ok(Self {
@@ -196,8 +212,9 @@ impl GameSession {
             enabled_expansions,
             day_night_sequence,
             balanced_development,
-            SessionVariantOptions {
+            LocalSessionOptions {
                 just_fame_variant,
+                city_level: None,
                 random_cities: false,
             },
         )
@@ -210,8 +227,13 @@ impl GameSession {
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
         balanced_development: Option<bool>,
-        variants: SessionVariantOptions,
+        options: LocalSessionOptions,
     ) -> Result<Self, LobbyError> {
+        let LocalSessionOptions {
+            just_fame_variant,
+            city_level,
+            random_cities,
+        } = options;
         day_night_sequence
             .validate()
             .map_err(LobbyError::InvalidPayload)?;
@@ -238,9 +260,10 @@ impl GameSession {
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
-        scenario_config.just_fame_variant = variants.just_fame_variant;
-        scenario_config.random_cities = variants.random_cities;
+        scenario_config.just_fame_variant = just_fame_variant;
+        scenario_config.random_cities = random_cities;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
+        apply_city_level_override(&mut scenario_config, city_level)?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
             .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
@@ -330,6 +353,13 @@ impl GameSession {
         Ok(())
     }
 
+    pub(crate) fn concede(&mut self) -> Result<(), ConcedeError> {
+        let player_idx = self.view_player_idx();
+        let events = concede_game(&mut self.state, &mut self.undo_stack, player_idx)?;
+        self.pending_events = events;
+        Ok(())
+    }
+
     pub(crate) fn view_player_idx(&self) -> usize {
         let player_id = match &self.view {
             SessionView::Solo { player_id } => player_id.clone(),
@@ -358,6 +388,13 @@ impl GameSession {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct LocalSessionOptions {
+    pub(crate) just_fame_variant: bool,
+    pub(crate) city_level: Option<u32>,
+    pub(crate) random_cities: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct NewGameParams {
     pub(crate) hero: Option<Hero>,
@@ -372,17 +409,24 @@ pub(crate) struct NewGameParams {
     pub(crate) dev_debug_enabled: bool,
     pub(crate) just_fame_variant: Option<bool>,
     pub(crate) random_cities: Option<bool>,
+    pub(crate) city_level: Option<u32>,
 }
 
 pub(crate) fn create_session_from_new_game(
     params: NewGameParams,
 ) -> Result<GameSession, LobbyError> {
+    if let Some(level) = params.city_level {
+        if !mk_data::city_garrison::is_valid_city_level(level) {
+            return Err(LobbyError::InvalidCityLevel(level));
+        }
+    }
     let seed = resolve_seed(params.seed);
     let enabled_expansions = params.enabled_expansions.unwrap_or_default();
     let day_night_sequence = params.day_night_sequence.unwrap_or_default();
     let balanced_development = params.balanced_development;
-    let variants = SessionVariantOptions {
+    let options = LocalSessionOptions {
         just_fame_variant: params.just_fame_variant.unwrap_or(false),
+        city_level: params.city_level,
         random_cities: params.random_cities.unwrap_or(false),
     };
 
@@ -410,9 +454,8 @@ pub(crate) fn create_session_from_new_game(
                         hero,
                         &training_scenario,
                         &enabled_expansions,
-                        variants,
+                        options,
                     )
-                    .map_err(LobbyError::InvalidPayload)
                 }
                 (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario_with_options(
                     seed,
@@ -420,18 +463,16 @@ pub(crate) fn create_session_from_new_game(
                     id,
                     &enabled_expansions,
                     day_night_sequence,
-                    variants,
-                )
-                .map_err(LobbyError::InvalidPayload),
+                    options,
+                ),
                 _ => GameSession::new_solo_scenario_with_options(
                     seed,
                     hero,
                     mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                     &enabled_expansions,
                     day_night_sequence,
-                    variants,
-                )
-                .map_err(LobbyError::InvalidPayload),
+                    options,
+                ),
             }
         }
         LaunchMode::Hotseat => {
@@ -453,7 +494,7 @@ pub(crate) fn create_session_from_new_game(
                 &enabled_expansions,
                 day_night_sequence,
                 balanced_development,
-                variants,
+                options,
             )
         }
         LaunchMode::Online => Err(LobbyError::InvalidPayload(
@@ -479,6 +520,7 @@ pub(crate) enum LocalSessionError {
     SessionSuperseded,
     StaleEpoch { expected: u64, got: u64 },
     ActionNotLegal,
+    ConcedeNotAllowed(ConcedeError),
     ServerAtCapacity,
     Internal(String),
 }
@@ -503,6 +545,7 @@ impl LocalSessionError {
             Self::SessionSuperseded => ERR_SESSION_SUPERSEDED,
             Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
             Self::ActionNotLegal => ERR_ACTION_NOT_LEGAL,
+            Self::ConcedeNotAllowed(_) => ERR_CONCEDE_NOT_ALLOWED,
             Self::ServerAtCapacity => ERR_SERVER_AT_CAPACITY,
             Self::Internal(_) => ERR_INTERNAL,
         }
@@ -519,6 +562,7 @@ impl LocalSessionError {
                 format!("Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions.")
             }
             Self::ActionNotLegal => "Action is not legal in the current state.".to_string(),
+            Self::ConcedeNotAllowed(err) => err.to_string(),
             Self::ServerAtCapacity => {
                 "The game server is currently at local session capacity. Please try again in a moment."
                     .to_string()
@@ -823,6 +867,29 @@ impl LocalSessionRegistry {
         }
 
         entry.session.apply_action(action, epoch)?;
+        Ok(entry.session.make_update())
+    }
+
+    pub(crate) fn concede(
+        &mut self,
+        binding: &AttachedLocalSession,
+        now: Instant,
+    ) -> Result<ServerMessage, LocalSessionError> {
+        self.prune_expired(now);
+
+        let entry = self
+            .sessions
+            .get_mut(&binding.session_id)
+            .ok_or(LocalSessionError::NotFound)?;
+
+        if entry.active_conn_id != Some(binding.conn_id) {
+            return Err(LocalSessionError::SessionSuperseded);
+        }
+
+        entry
+            .session
+            .concede()
+            .map_err(LocalSessionError::ConcedeNotAllowed)?;
         Ok(entry.session.make_update())
     }
 

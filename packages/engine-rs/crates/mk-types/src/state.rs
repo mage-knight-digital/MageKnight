@@ -1395,6 +1395,9 @@ pub struct ScenarioConfig {
     /// whenever a city tile is revealed, regardless of the printed tile color.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_cities: bool,
+    /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allows_concede: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
