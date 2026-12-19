@@ -589,6 +589,22 @@ pub(crate) fn enemy_defeat_fame(
     def.fame + u32::from(crate::setup::is_just_fame_active(config) && def.faction.is_some())
 }
 
+/// Fame awarded for defeating a specific combat enemy instance under `config`.
+///
+/// Returns `0` for summoned enemies and delegates non-summoned enemies to
+/// [`enemy_defeat_fame`].
+pub(crate) fn combat_enemy_defeat_fame(
+    enemy: &CombatEnemy,
+    def: &mk_data::enemies::EnemyDefinition,
+    config: &ScenarioConfig,
+) -> u32 {
+    if enemy.is_summoned() {
+        0
+    } else {
+        enemy_defeat_fame(def, config)
+    }
+}
+
 /// Settle one or more enemies defeated in combat across all defeat paths
 /// (`ResolveAttack`, `BurningShieldMode::Destroy`, `DefeatIfBlocked`, and
 /// `SelectCombatEnemy` `template.defeat`).

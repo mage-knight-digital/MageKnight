@@ -1354,7 +1354,8 @@ fn just_fame_multi_defeat_grants_plus_one_per_faction_enemy_keeps_undo_and_match
 
 #[test]
 fn just_fame_summoned_faction_enemy_and_defeat_if_blocked_and_select_enemy() {
-    // 1. Summoned faction enemy grants 0 fame and 0 Just Fame bonus via ResolveAttack.
+    // 1. Summoned faction enemy with SummonedReturned (summoned_by_instance_id == None)
+    // grants 0 fame and 0 Just Fame bonus via ResolveAttack, verifying event_synthesis uses is_summoned().
     let mut state = crate::setup::create_solo_game_with_scenario(
         78,
         Hero::Arythea,
@@ -1367,12 +1368,8 @@ fn just_fame_summoned_faction_enemy_and_defeat_if_blocked_and_select_enemy() {
     {
         let combat = state.combat.as_mut().unwrap();
         combat.phase = CombatPhase::Attack;
-        combat.enemies[0].summoned_by_instance_id =
-            Some(CombatInstanceId::from(TEST_SUMMONER_INSTANCE));
-        combat.enemies[0].origin = CombatEnemyOrigin::Summoned {
-            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_FIRE_ELEMENTAL, 1)),
-            color: EnemyColor::Brown,
-        };
+        combat.enemies[0].summoned_by_instance_id = None;
+        combat.enemies[0].origin = CombatEnemyOrigin::SummonedReturned;
         combat.declared_attack_targets = Some(vec![combat.enemies[0].instance_id.clone()]);
         combat.declared_attack_type = Some(CombatType::Melee);
     }
@@ -1534,4 +1531,68 @@ fn just_fame_without_shades_of_tezla_awards_no_bonus_fame() {
             ..
         } if enemy_id.as_str() == ENEMY_VAMPIRE && *fame_gained == Some(vampire_fame)
     )));
+}
+
+#[test]
+fn just_fame_keep_conquest_halving_includes_bonus_fame() {
+    use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
+
+    let mut state = crate::setup::create_multiplayer_game(
+        82,
+        &[Hero::Arythea, Hero::Tovak],
+        just_fame_sot_config(SCENARIO_FULL_CONQUEST_2P),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let mut undo = UndoStack::new();
+
+    // Two required faction garrison enemies + one non-required rampaging enemy.
+    enter_combat_with(
+        &mut state,
+        0,
+        &[ENEMY_CENTAUR_OUTRIDERS, ENEMY_SKELETAL_WARRIORS, ENEMY_PROWLERS],
+    );
+    let centaur_jf = mk_data::enemies::get_enemy(ENEMY_CENTAUR_OUTRIDERS).unwrap().fame + 1;
+    let skel_jf = mk_data::enemies::get_enemy(ENEMY_SKELETAL_WARRIORS).unwrap().fame + 1;
+    let prowlers_fame = mk_data::enemies::get_enemy(ENEMY_PROWLERS).unwrap().fame;
+    let expected_garrison = centaur_jf + skel_jf;
+    let expected_final_delta =
+        expected_garrison.div_ceil(2) + prowlers_fame;
+
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.combat_context = CombatContext::OtherPlayerKeep;
+        combat.enemies[0].is_required_for_conquest = true;
+        combat.enemies[1].is_required_for_conquest = true;
+        combat.enemies[2].is_required_for_conquest = false;
+        combat.phase = CombatPhase::Attack;
+        combat.declared_attack_targets = Some(
+            combat
+                .enemies
+                .iter()
+                .map(|e| e.instance_id.clone())
+                .collect(),
+        );
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    let pre_fame = state.players[0].fame;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    assert_eq!(
+        state.players[0].fame - pre_fame,
+        expected_garrison + prowlers_fame
+    );
+
+    let end_epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, end_epoch).unwrap();
+    assert!(state.combat.is_none());
+    assert_eq!(
+        state.players[0].fame - pre_fame,
+        expected_final_delta,
+        "OtherPlayerKeep conquest halving must include Just Fame +1 bonus on required faction garrison"
+    );
 }
