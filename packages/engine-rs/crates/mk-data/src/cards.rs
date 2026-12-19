@@ -115,6 +115,18 @@ pub struct CardDefinition {
     pub powered_categories: &'static [CardCategory],
 }
 
+/// All 122 deed card IDs (basic actions including wound, hero cards, advanced actions, spells, and artifacts).
+pub fn all_card_ids() -> Vec<&'static str> {
+    BASIC_ACTION_IDS
+        .iter()
+        .chain(HERO_CARD_IDS.iter())
+        .chain(ADVANCED_ACTION_IDS.iter())
+        .chain(SPELL_IDS.iter())
+        .chain(ARTIFACT_IDS.iter())
+        .copied()
+        .collect()
+}
+
 /// Look up any card by ID (basic action, hero-specific, advanced action, spell, or artifact).
 pub fn get_card(id: &str) -> Option<CardDefinition> {
     get_basic_action_card(id)
@@ -6742,6 +6754,17 @@ mod tests {
         for &banner_id in &BANNER_CARD_IDS {
             let def = get_artifact_card(banner_id).expect("banner constant must resolve as artifact");
             assert!(def.basic_categories.contains(&CardCategory::Banner));
+        }
+    }
+
+    #[test]
+    fn all_card_ids_covers_unique_resolvable_deed_cards() {
+        let ids = all_card_ids();
+        assert_eq!(ids.len(), 122);
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate ID in all_card_ids()");
+        for id in ids {
+            assert!(get_card(id).is_some(), "all_card_ids() entry '{id}' failed get_card()");
         }
     }
 }

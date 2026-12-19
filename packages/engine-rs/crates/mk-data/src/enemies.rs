@@ -855,6 +855,14 @@ define_enemy_ids!(
     ],
 );
 
+/// All 72 enemy IDs across every `EnemyColor`.
+pub fn all_enemy_ids() -> Vec<&'static str> {
+    mk_types::enums::ALL_ENEMY_COLORS
+        .into_iter()
+        .flat_map(|color| all_enemy_ids_for_color(color).iter().copied())
+        .collect()
+}
+
 /// All enemy IDs for a given color.
 pub fn all_enemy_ids_for_color(color: EnemyColor) -> &'static [&'static str] {
     match color {
@@ -1250,6 +1258,17 @@ mod tests {
                 assert!(elem.is_empty());
                 assert!(dc.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn all_enemy_ids_covers_unique_resolvable_enemies() {
+        let ids = all_enemy_ids();
+        assert_eq!(ids.len(), 72);
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate ID in all_enemy_ids()");
+        for id in ids {
+            assert!(get_enemy(id).is_some(), "all_enemy_ids() entry '{id}' failed get_enemy()");
         }
     }
 }
