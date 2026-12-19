@@ -153,7 +153,7 @@ Unlike the deleted TS engine, there is **no `reverseEffect()` function** and no 
 
 - `UndoPolicy::classify()` in `packages/engine-rs/crates/mk-engine/src/action_pipeline/undo_policy.rs` classifies every `LegalAction` exhaustively. `PlayCardBasic`, `PlayCardPowered`, `PlayCardSideways`, and `ResolveChoice` use `UndoPolicy::Save`, which takes a speculative `GameState::clone()` snapshot before execution.
 - Reversible effects automatically support undo — no extra code is needed.
-- **Irreversible effects** (revealing hidden information such as drawing from a deck, consuming RNG, or mutating another player's state) **must** call `stack.set_checkpoint()` dynamically via the `undo: &mut Option<&mut UndoStack>` parameter passed into `resolve_one()`. See `apply_draw_cards()` in `packages/engine-rs/crates/mk-engine/src/effect_queue/atomic.rs` for the standard pattern.
+- **Irreversible effects** (revealing hidden information such as drawing from a deck, consuming RNG, or mutating another player's state) **must** call `stack.set_checkpoint()` at the operation that performs the irreversible change — including inside choice-resolution and custom pending completion handlers, not only in `resolve_one()`. Because `ResolveChoice` itself enters under `UndoPolicy::Save` and pushes a fresh snapshot, a checkpoint taken before the pause does not prevent undoing a reveal that happens during choice resolution. Thread `undo: &mut Option<&mut UndoStack>` down to the mutation site (see `apply_draw_cards()` in `packages/engine-rs/crates/mk-engine/src/effect_queue/atomic.rs`).
 
 ### Step 8: Descriptions, Client Projection, and Broadcast Privacy
 
@@ -224,7 +224,7 @@ Instead of chaining internal TS effect types and tracking `resolvedEffect` for `
 
 ## Common Pitfalls
 
-1. **Forgetting `stack.set_checkpoint()` for irreversible effects:** Because undo is snapshot-based, a handler that draws cards, rolls dice, or touches hidden state stays undoable unless you thread `undo` from `resolve_one()` and call `set_checkpoint()`.
+1. **Forgetting `stack.set_checkpoint()` at the irreversible operation:** Because undo is snapshot-based (and `ResolveChoice` pushes a fresh snapshot), a handler that draws cards, rolls dice, or touches hidden state stays undoable unless you thread `undo` all the way to the mutation site (including inside choice-resolution and custom pending handlers) and call `set_checkpoint()` there.
 2. **Ignoring `excluded_hand_index` in Gate 2:** During legal-action enumeration the played card is still in `player.hand`. Forgetting to skip `excluded_hand_index` can make a card appear playable by discarding or targeting itself.
 3. **Wrong `EffectLeafClass` in `classify_effect()`:** Putting a combat-only effect in `Neutral` or a pure-move effect in `SpecialAlwaysPlayable` causes bogus legal actions or hides genuinely playable cards.
 4. **Hiding nested effects inside a leaf classification:** Wrapper variants should return structural `ClassifiedEffect` variants so recursive playability and combat-phase filters inspect inner effects.
