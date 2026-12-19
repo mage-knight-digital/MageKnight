@@ -172,6 +172,7 @@ When resolution pauses, remaining queue entries become a source-attributed conti
 - Enemy abilities: Fortified, Unfortified, Swift, Brutal, Poison, Paralyze, Summon, SummonGreen, Cumbersome, Vampiric, ColdFireAttack, IceAttack, FireAttack, Elusive, ArcaneImmunity, Assassination, Defend, Resistance
 - Instance IDs: `"enemy_0"`, `"enemy_1"` (not token-based); General Volkare's personal attack uses `VOLKARE_COMBAT_INSTANCE_ID` (`"volkare_0"`) with `CombatEnemyOrigin::VolkarePersonal { die_color }`
 - Volkare combat (`CombatContext::Volkare`): entered via `combat::execute_enter_volkare_combat()` with `VolkareCombatOptions`, using `combat_resolution::enemy_definition()` (backed by 6 compile-time profiles in `mk_data::volkare_attack`), stronger Arcane Immunity (untargetable by attacks and immune to all special effects including `Disintegrate`/`Curse`/`Weaken`/`Chilling Stare`/`Taunt`), site/wall fortification up to `Triple` on `VolkareTroop`s only, Ranged/Siege troop-wipeout short-circuit, and `CompletedCombat::volkare_outcome` (`VolkareCombatOutcome`) retained until the next combat entry
+- Early combat exit (`#35`): `EndCombatPhase` collapses directly to `combat_end::end_combat()` (irreversible checkpoint, no intermediate `CombatPhaseChanged`) whenever `CombatState::is_won()` holds (`RangedSiege`, `Block` after `DefeatIfBlocked`/zeroed attacks, or `AssignDamage` after Paralyze discard), keeping combat open beforehand for optional non-healing plays and `Undo`
 
 ### Action Pipeline
 

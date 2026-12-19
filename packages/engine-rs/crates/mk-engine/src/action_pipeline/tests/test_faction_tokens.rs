@@ -709,7 +709,9 @@ fn other_defeat_paths_set_checkpoint_and_interaction_discard_is_reversible_via_u
         let end_res =
             apply_legal_action(&mut state_one, &mut undo_one, 0, &LegalAction::EndCombatPhase, epoch)
                 .unwrap();
-        assert!(state_one.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert!(state_one.combat.is_none());
+        assert!(state_one.completed_combat.as_ref().unwrap().victory);
+        assert_eq!(state_one.completed_combat.as_ref().unwrap().enemies_defeated, 1);
         assert_eq!(state_one.players[0].faction_tokens.len(), 1);
         assert!(end_res.events.iter().any(|e| matches!(
             e,

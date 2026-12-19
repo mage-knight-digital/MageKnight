@@ -1423,11 +1423,19 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
             )),
             "Shield Bash must not push an armor modifier onto Volkare"
         );
-        // End Block phase: DefeatIfBlocked must also NOT defeat Volkare.
+        // End Block phase: DefeatIfBlocked must also NOT defeat Volkare (combat collapses cleanly
+        // because the troop was already defeated and Volkare's attack is blocked).
+        let fame_before_end = s_bs.players[0].fame;
         apply(&mut s_bs, &mut u, LegalAction::EndCombatPhase);
-        assert!(
-            !s_bs.combat.as_ref().unwrap().enemies[1].is_defeated,
-            "DefeatIfBlocked must not defeat Volkare"
+        assert!(s_bs.combat.is_none(), "Won Volkare Block phase must collapse on EndCombatPhase");
+        assert_eq!(
+            s_bs.players[0].fame, fame_before_end,
+            "DefeatIfBlocked must not defeat Volkare or award extra fame"
+        );
+        assert_eq!(
+            s_bs.completed_combat.as_ref().unwrap().enemies_defeated,
+            1,
+            "DefeatIfBlocked must not count Volkare among defeated enemies"
         );
 
         // Burning Shield (Attack mode) IS a player self-buff and still grants Fire Attack when blocking Volkare!
@@ -2166,6 +2174,18 @@ fn volkare_combat_search_does_not_skip_unblocked_volkare_in_block_phase() {
             .unwrap()
             .is_combat_won,
         "Block phase must report is_combat_won=true once Volkare's attack is blocked"
+    );
+    let end_events = apply(&mut after_block, &mut bu, LegalAction::EndCombatPhase);
+    assert!(
+        after_block.combat.is_none(),
+        "EndCombatPhase from won Volkare Block phase must collapse directly to end_combat"
+    );
+    assert!(
+        !end_events
+            .iter()
+            .any(|e| matches!(e, mk_types::events::GameEvent::CombatPhaseChanged { .. })),
+        "Direct collapse from Volkare Block must not emit CombatPhaseChanged: {:?}",
+        end_events
     );
 
     // Case 2: Same state with 0 block -> search must advance out of Block so auto-assigned
