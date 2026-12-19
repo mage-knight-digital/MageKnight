@@ -1466,8 +1466,8 @@ pub(crate) fn resolve_next_round_time_of_day(
                 state.time_of_day = TimeOfDay::Night;
                 return None;
             }
-            let die_1 = mana::roll_die_color(&mut state.rng);
-            let die_2 = mana::roll_die_color(&mut state.rng);
+            let die_1 = ManaColor::roll(&mut state.rng);
+            let die_2 = ManaColor::roll(&mut state.rng);
             let darkness_fallen = die_1 == ManaColor::Black || die_2 == ManaColor::Black;
             if darkness_fallen {
                 state.darkness_fallen = true;
@@ -6875,8 +6875,8 @@ mod tests {
 
             // Capture RNG right before EndTurn to assert exact 2-die -> create_mana_source ordering.
             let mut expected_rng = state.rng;
-            let expected_die_1 = mana::roll_die_color(&mut expected_rng);
-            let expected_die_2 = mana::roll_die_color(&mut expected_rng);
+            let expected_die_1 = ManaColor::roll(&mut expected_rng);
+            let expected_die_2 = ManaColor::roll(&mut expected_rng);
             assert_ne!(expected_die_1, ManaColor::Black);
             assert_ne!(expected_die_2, ManaColor::Black);
             let expected_source = create_mana_source(
@@ -7039,8 +7039,8 @@ mod tests {
 
         // Predict exact RNG sequence: 2 Darkness Check dice -> create_mana_source(Night).
         let mut expected_r1_rng = state.rng;
-        let expected_die_1 = mana::roll_die_color(&mut expected_r1_rng);
-        let expected_die_2 = mana::roll_die_color(&mut expected_r1_rng);
+        let expected_die_1 = ManaColor::roll(&mut expected_r1_rng);
+        let expected_die_2 = ManaColor::roll(&mut expected_r1_rng);
         assert!(
             expected_die_1 == ManaColor::Black || expected_die_2 == ManaColor::Black,
             "at least one die must be Black"

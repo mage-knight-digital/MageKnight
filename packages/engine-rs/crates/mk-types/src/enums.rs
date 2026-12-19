@@ -55,6 +55,12 @@ impl ManaColor {
             _ => None,
         }
     }
+
+    /// Roll a single 6-sided mana die uniformly across [`ALL_MANA_COLORS`].
+    pub fn roll(rng: &mut crate::rng::RngState) -> Self {
+        let index = (rng.next_f64() * ALL_MANA_COLORS.len() as f64) as usize;
+        ALL_MANA_COLORS[index]
+    }
 }
 
 impl From<BasicManaColor> for ManaColor {
@@ -430,12 +436,27 @@ pub enum Hero {
 // Faction (Shades of Tezla)
 // =============================================================================
 
+/// Shades of Tezla enemy factions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Faction {
     Elementalist,
     DarkCrusaders,
+}
+
+/// All Shades of Tezla factions in canonical order.
+pub const ALL_FACTIONS: [Faction; 2] = [Faction::Elementalist, Faction::DarkCrusaders];
+
+impl Faction {
+    /// Map a rolled mana die color to a Shades of Tezla faction per the rulebook:
+    /// Gold, Green, White -> Elementalist; Black, Red, Blue -> DarkCrusaders.
+    pub const fn from_mana_die(color: ManaColor) -> Self {
+        match color {
+            ManaColor::Gold | ManaColor::Green | ManaColor::White => Self::Elementalist,
+            ManaColor::Black | ManaColor::Red | ManaColor::Blue => Self::DarkCrusaders,
+        }
+    }
 }
 
 // =============================================================================
@@ -1054,6 +1075,30 @@ mod tests {
                 reroll_initial_mana: true,
             }
         );
+    }
+
+    #[test]
+    fn faction_from_mana_die_maps_all_six_colors() {
+        assert_eq!(Faction::from_mana_die(ManaColor::Gold), Faction::Elementalist);
+        assert_eq!(Faction::from_mana_die(ManaColor::Green), Faction::Elementalist);
+        assert_eq!(Faction::from_mana_die(ManaColor::White), Faction::Elementalist);
+        assert_eq!(Faction::from_mana_die(ManaColor::Black), Faction::DarkCrusaders);
+        assert_eq!(Faction::from_mana_die(ManaColor::Red), Faction::DarkCrusaders);
+        assert_eq!(Faction::from_mana_die(ManaColor::Blue), Faction::DarkCrusaders);
+    }
+
+    #[test]
+    fn mana_color_roll_covers_all_colors_and_is_deterministic() {
+        let mut rng_a = crate::rng::RngState::new(123);
+        let mut rng_b = crate::rng::RngState::new(123);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..200 {
+            let a = ManaColor::roll(&mut rng_a);
+            let b = ManaColor::roll(&mut rng_b);
+            assert_eq!(a, b);
+            seen.insert(a);
+        }
+        assert_eq!(seen.len(), ALL_MANA_COLORS.len());
     }
 }
 

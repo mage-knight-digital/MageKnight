@@ -418,19 +418,7 @@ fn setup_exploration_drill(
     }
 
     // Drain all enemy token piles — no enemies will appear on revealed tiles.
-    let t = &mut state.enemy_tokens;
-    t.green_draw.clear();
-    t.green_discard.clear();
-    t.red_draw.clear();
-    t.red_discard.clear();
-    t.brown_draw.clear();
-    t.brown_discard.clear();
-    t.violet_draw.clear();
-    t.violet_discard.clear();
-    t.gray_draw.clear();
-    t.gray_discard.clear();
-    t.white_draw.clear();
-    t.white_discard.clear();
+    state.enemy_tokens.clear();
 
     // Place initial tiles (with empty enemy piles, no enemies are drawn).
     place_initial_tiles(&mut state);
@@ -868,6 +856,7 @@ mod tests {
         assert!(t.gray_discard.is_empty());
         assert!(t.white_draw.is_empty());
         assert!(t.white_discard.is_empty());
+        assert!(t.faction_piles.is_empty());
     }
 
     #[test]

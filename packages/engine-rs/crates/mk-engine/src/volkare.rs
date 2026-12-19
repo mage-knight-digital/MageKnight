@@ -64,7 +64,7 @@ pub fn spawn_volkare(
             state.enemy_tokens.discard_token(token.color, &token.token_id);
         }
     }
-    let mana_die = crate::mana::roll_die_color(&mut state.rng);
+    let mana_die = ManaColor::roll(&mut state.rng);
     state.volkare = Some(VolkareState {
         position,
         movement_mode,
@@ -102,7 +102,7 @@ pub fn remove_volkare_from_map(state: &mut GameState) {
 /// Roll Volkare's dedicated 6-sided mana die via `state.rng` and store the result.
 pub fn roll_volkare_mana_die(state: &mut GameState) -> Option<ManaColor> {
     let volkare = state.volkare.as_mut()?;
-    let color = crate::mana::roll_die_color(&mut state.rng);
+    let color = ManaColor::roll(&mut state.rng);
     volkare.mana_die = color;
     Some(color)
 }
@@ -1621,7 +1621,7 @@ mod tests {
         ];
 
         let mut expected_rng = state.rng;
-        let expected_die_1_color = crate::mana::roll_die_color(&mut expected_rng);
+        let expected_die_1_color = ManaColor::roll(&mut expected_rng);
         let d1 = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d1,
@@ -1644,7 +1644,7 @@ mod tests {
         state.source.dice[1].color = ManaColor::White;
         state.source.dice[1].is_depleted = false;
         let mut expected_rng = state.rng;
-        let expected_die_0_color = crate::mana::roll_die_color(&mut expected_rng);
+        let expected_die_0_color = ManaColor::roll(&mut expected_rng);
         let d2 = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d2,
@@ -1759,7 +1759,7 @@ mod tests {
             .push(make_source_die(DIE_6, ManaColor::Red, false));
         state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_RAGE)];
         let mut expected_rng = state.rng;
-        let expected_die_6_color = crate::mana::roll_die_color(&mut expected_rng);
+        let expected_die_6_color = ManaColor::roll(&mut expected_rng);
         let d_free = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d_free,
@@ -1784,7 +1784,7 @@ mod tests {
         state.source.dice = vec![make_source_die(DIE_0, ManaColor::Red, false)];
         state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_WOUND)];
         let mut expected_rng = state.rng;
-        let expected_mana = crate::mana::roll_die_color(&mut expected_rng);
+        let expected_mana = ManaColor::roll(&mut expected_rng);
         let d_wound = resolve_volkare_card_prelude(&mut state);
         assert_eq!(
             d_wound,

@@ -558,6 +558,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
         summoner_idx: usize,
         summoner_instance_id: String,
         color: EnemyColor,
+        faction: Option<Faction>,
         count: usize,
     }
 
@@ -601,6 +602,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
                 summoner_idx: idx,
                 summoner_instance_id: enemy.instance_id.as_str().to_string(),
                 color,
+                faction: def.faction,
                 count,
             });
             continue;
@@ -631,6 +633,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
                     summoner_idx: idx,
                     summoner_instance_id: enemy.instance_id.as_str().to_string(),
                     color,
+                    faction: def.faction,
                     count: per_attack_summons.len(),
                 });
             }
@@ -660,9 +663,18 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
         let mut any_summoned = false;
 
         for _ in 0..request.count {
-            let token = state
-                .enemy_tokens
-                .draw_token(request.color, &mut state.rng);
+            let token = match request.faction {
+                Some(faction) => mk_data::enemy_piles::draw_enemy_token_for_faction(
+                    &mut state.enemy_tokens,
+                    request.color,
+                    faction,
+                    &mut state.rng,
+                )
+                .or_else(|| state.enemy_tokens.draw_token(request.color, &mut state.rng)),
+                None => state
+                    .enemy_tokens
+                    .draw_token(request.color, &mut state.rng),
+            };
 
             let token_id = match token {
                 Some(t) => {

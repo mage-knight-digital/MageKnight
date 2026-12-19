@@ -340,7 +340,7 @@ fn volkare_attack_limited_restricts_normal_die_and_once_per_turn_skills_without_
     );
     assert_eq!(source_dice_allowance(&state, 0), 1);
     let mut expected_rng = state.rng;
-    let rerolled = crate::mana::roll_die_color(&mut expected_rng);
+    let rerolled = ManaColor::roll(&mut expected_rng);
     let result = ranged_victory(&mut state, &mut undo);
     assert_limited_handoff(&state, result, true);
     let player = &state.players[0];
