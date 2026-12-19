@@ -2361,3 +2361,47 @@ fn possess_pending_attack_transposition_key_and_combat_search_soundness() {
         "combat_search must find the kill from a deferred PossessPendingAttack"
     );
 }
+
+#[test]
+fn possess_summoned_enemy_retains_deferred_attack_after_summon_cleanup() {
+    let mut summoner = make_enemy(ENEMY_0, ENEMY_ORC_SUMMONERS);
+    summoner.is_summoner_hidden = true;
+    let mut summoned = make_enemy(ENEMY_1, ENEMY_PROWLERS); // attack 4 Physical
+    summoned.origin = mk_types::state::CombatEnemyOrigin::Summoned {
+        token_id: mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+        color: mk_types::enums::EnemyColor::Brown,
+    };
+    summoned.summoned_by_instance_id = Some(CombatInstanceId::from(ENEMY_0));
+
+    let mut state = combat_block_state(&[CARD_CHARM], vec![summoner, summoned]);
+    let mut undo = UndoStack::new();
+
+    // Only the visible summoned monster is targetable -> auto-resolves.
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(possess_pending_count(&state), 1);
+
+    // Block -> AssignDamage -> Attack removes the undefeated summoned enemy
+    // while still granting its deferred 4 Physical Melee attack and restriction.
+    while state.combat.as_ref().unwrap().phase != CombatPhase::Attack {
+        apply_action(&mut state, &mut undo, &LegalAction::EndCombatPhase);
+    }
+    assert!(
+        !state
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemies
+            .iter()
+            .any(|e| e.instance_id.as_str() == ENEMY_1),
+        "undefeated summoned enemy must be removed at AssignDamage -> Attack"
+    );
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.normal_elements.physical,
+        4
+    );
+    assert_eq!(possess_pending_count(&state), 0);
+    assert_eq!(possess_restriction_count(&state), 1);
+}

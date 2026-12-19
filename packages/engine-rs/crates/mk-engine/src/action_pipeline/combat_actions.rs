@@ -1018,6 +1018,10 @@ pub(super) fn apply_end_combat_phase(
                 discard_non_wounds_from_hand(&mut state.players[player_idx]);
             }
 
+            // Possess: grant deferred Attack-phase attacks before summon cleanup removes
+            // undefeated summoned enemies (defeated enemies are still forfeited).
+            crate::effect_queue::apply_pending_possess_attacks(state);
+
             // Remove undefeated summoned enemies (they don't persist to Attack phase)
             // and return all summon tokens (defeated or undefeated) to their color discard pile.
             let mut discarded_summons = Vec::new();
@@ -1053,8 +1057,6 @@ pub(super) fn apply_end_combat_phase(
 
             // Dueling: grant Attack 1 Physical at Block→Attack transition
             skills_complex::apply_dueling_attack_bonus(state, player_idx);
-            // Possess: grant deferred Attack-phase attacks for living possessed enemies
-            crate::effect_queue::apply_pending_possess_attacks(state);
 
             phase_events.push(GameEvent::CombatPhaseChanged {
                 phase: CombatPhase::Attack,
