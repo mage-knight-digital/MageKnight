@@ -1258,6 +1258,61 @@ pub(crate) fn draw_enemies_on_tile(
 }
 
 
+/// Draw a faction enemy token of `color` for `faction` and place it onto `coord`.
+///
+/// Checks that the hex exists and has room (`< MAX_HEX_ENEMIES`) before drawing,
+/// so no token or reshuffle RNG is consumed if placement cannot succeed.
+pub fn place_faction_enemy_on_hex(
+    state: &mut GameState,
+    coord: HexCoord,
+    color: EnemyColor,
+    faction: Faction,
+    is_revealed: bool,
+) -> Option<EnemyTokenId> {
+    let key = coord.key();
+    let has_room = state
+        .map
+        .hexes
+        .get(&key)
+        .is_some_and(|hex| !hex.enemies.is_full());
+    if !has_room {
+        return None;
+    }
+
+    let token_id = mk_data::enemy_piles::draw_enemy_token_for_faction(
+        &mut state.enemy_tokens,
+        color,
+        faction,
+        &mut state.rng,
+    )?;
+    if let Some(hex) = state.map.hexes.get_mut(&key) {
+        hex.enemies.push(HexEnemy {
+            token_id: token_id.clone(),
+            color,
+            is_revealed,
+        });
+    }
+    Some(token_id)
+}
+
+/// Roll a mana die to pick a Shades of Tezla faction, then draw and place a matching enemy
+/// of `color` onto `coord` if the hex exists and has room (`< MAX_HEX_ENEMIES`).
+pub fn place_random_faction_enemy(
+    state: &mut GameState,
+    coord: HexCoord,
+    color: EnemyColor,
+    is_revealed: bool,
+) -> mk_data::enemy_piles::RandomFactionDraw {
+    let die_color = ManaColor::roll(&mut state.rng);
+    let faction = Faction::from_mana_die(die_color);
+    let token_id = place_faction_enemy_on_hex(state, coord, color, faction, is_revealed);
+    mk_data::enemy_piles::RandomFactionDraw {
+        die_color,
+        faction,
+        token_id,
+    }
+}
+
 /// Draw ruins tokens onto Ancient Ruins hexes of a newly placed tile.
 ///
 /// For each hex with `SiteType::AncientRuins`, pop a token from the ruins draw pile
@@ -3949,5 +4004,92 @@ pub(crate) mod tests {
             execute_move(&mut state, 0, to),
             Err(MoveError::InsufficientMovePoints)
         ));
+    }
+
+    #[test]
+    fn place_faction_enemy_and_random_guard_full_and_missing_hex() {
+        let mut state = setup_game_with_move_points(0);
+        state.enemy_tokens = mk_data::enemy_piles::create_enemy_token_piles_with_options(
+            &mut state.rng,
+            true,
+        );
+        let coord = HexCoord::new(1, 0);
+        let missing = HexCoord::new(99, 99);
+
+        // Placement on a valid hex draws from the requested faction pile.
+        let placed = place_faction_enemy_on_hex(
+            &mut state,
+            coord,
+            EnemyColor::Green,
+            Faction::Elementalist,
+            true,
+        )
+        .expect("should place Elementalist green enemy");
+        assert_eq!(
+            mk_data::enemies::get_enemy(&mk_data::enemy_piles::enemy_id_from_token(&placed))
+                .and_then(|d| d.faction),
+            Some(Faction::Elementalist)
+        );
+        assert_eq!(
+            state.enemy_tokens.faction_piles[&Faction::Elementalist].green_draw.len(),
+            9
+        );
+        assert_eq!(state.enemy_tokens.green_draw.len(), 20);
+
+        // Missing hex must not consume any token or RNG.
+        let rng_before = state.rng.counter;
+        assert!(place_faction_enemy_on_hex(
+            &mut state,
+            missing,
+            EnemyColor::Green,
+            Faction::DarkCrusaders,
+            true,
+        )
+        .is_none());
+        assert_eq!(state.rng.counter, rng_before);
+        assert_eq!(
+            state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len(),
+            10
+        );
+
+        // Fill hex to MAX_HEX_ENEMIES (8).
+        {
+            let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+            while !hex.enemies.is_full() {
+                hex.enemies.push(HexEnemy {
+                    token_id: placed.clone(),
+                    color: EnemyColor::Green,
+                    is_revealed: true,
+                });
+            }
+            assert_eq!(hex.enemies.len(), MAX_HEX_ENEMIES);
+        }
+
+        // Full hex: place_faction_enemy_on_hex draws nothing and consumes no RNG.
+        let elem_len = state.enemy_tokens.faction_piles[&Faction::Elementalist].green_draw.len();
+        let dc_len = state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len();
+        let rng_before = state.rng.counter;
+        assert!(place_faction_enemy_on_hex(
+            &mut state,
+            coord,
+            EnemyColor::Green,
+            Faction::Elementalist,
+            true,
+        )
+        .is_none());
+        assert_eq!(state.rng.counter, rng_before);
+
+        // Full hex: place_random_faction_enemy rolls the die but draws NO token.
+        let draw = place_random_faction_enemy(&mut state, coord, EnemyColor::Green, true);
+        assert_eq!(draw.faction, Faction::from_mana_die(draw.die_color));
+        assert!(draw.token_id.is_none());
+        assert_eq!(
+            state.enemy_tokens.faction_piles[&Faction::Elementalist].green_draw.len(),
+            elem_len
+        );
+        assert_eq!(
+            state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len(),
+            dc_len
+        );
     }
 }

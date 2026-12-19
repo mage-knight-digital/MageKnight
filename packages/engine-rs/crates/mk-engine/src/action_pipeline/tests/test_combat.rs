@@ -5029,9 +5029,8 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
             is_revealed: true,
         });
     }
-    // Stack green draw pile so Shrouded Necromancers summons diggers_2.
-    state.enemy_tokens.green_draw.retain(|t| t.as_str() != format_enemy_token_id(ENEMY_DIGGERS, 2));
-    state.enemy_tokens.green_draw.insert(0, EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)));
+    // Stack green draw pile with only diggers_2 so Shrouded Necromancers falls back to summoning it.
+    state.enemy_tokens.green_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))];
     state.players[0].position = Some(HexCoord::new(0, 0));
 
     let mut undo = UndoStack::new();
@@ -5096,8 +5095,7 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
             is_revealed: true,
         });
     }
-    city_state.enemy_tokens.green_draw.retain(|t| t.as_str() != format_enemy_token_id(ENEMY_DIGGERS, 2));
-    city_state.enemy_tokens.green_draw.insert(0, EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)));
+    city_state.enemy_tokens.green_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))];
     let entries = vec![
         crate::combat::CombatEnemyEntry::map_token(
             city_hex,
@@ -5187,8 +5185,7 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
             is_revealed: true,
         });
     }
-    win_city.enemy_tokens.green_draw.retain(|t| t.as_str() != format_enemy_token_id(ENEMY_DIGGERS, 2));
-    win_city.enemy_tokens.green_draw.insert(0, EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)));
+    win_city.enemy_tokens.green_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))];
     crate::combat::execute_enter_combat_entries(
         &mut win_city,
         0,
@@ -7068,6 +7065,137 @@ fn sideways_and_unit_attacks_apply_coldfire_and_siege_modifiers_via_combat_helpe
     assert_eq!(atk.siege, 3);
     assert_eq!(atk.siege_elements.cold_fire, 3);
     assert_eq!(atk.siege_elements.physical, 0);
+}
+
+#[test]
+fn summon_green_prefers_same_faction_returns_to_faction_discard_and_falls_back() {
+    use mk_types::enums::Faction;
+
+    // 1. Faction-sorted mode: Shrouded Necromancers (DarkCrusaders) summons from
+    //    DarkCrusaders green pile, leaves Elementalist/main piles untouched, and
+    //    returns the summoned token to DarkCrusaders green_discard at Block -> Attack.
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.enemy_tokens =
+        mk_data::enemy_piles::create_enemy_token_piles_with_options(&mut state.rng, true);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_SHROUDED_NECROMANCERS,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+
+    // Verify ClientCombatEnemy hydrates faction cleanly.
+    let client_state = crate::client_state::to_client_state(&state, &state.players[0].id);
+    assert_eq!(
+        client_state.combat.as_ref().unwrap().enemies[0].faction,
+        Some(Faction::DarkCrusaders)
+    );
+
+    let main_before = state.enemy_tokens.green_draw.len();
+    let elem_before = state.enemy_tokens.faction_piles[&Faction::Elementalist].green_draw.len();
+    let dc_before = state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    assert_eq!(state.enemy_tokens.green_draw.len(), main_before);
+    assert_eq!(
+        state.enemy_tokens.faction_piles[&Faction::Elementalist].green_draw.len(),
+        elem_before
+    );
+    assert_eq!(
+        state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len(),
+        dc_before - 1
+    );
+    let summoned = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| e.summoned_by_instance_id.is_some())
+        .expect("should summon a DarkCrusaders green enemy");
+    assert_eq!(
+        mk_data::enemies::get_enemy(summoned.enemy_id.as_str()).and_then(|d| d.faction),
+        Some(Faction::DarkCrusaders)
+    );
+
+    // Block -> AssignDamage -> Attack returns the summoned token to DarkCrusaders green_discard.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.enemy_tokens.green_discard.is_empty());
+    assert_eq!(
+        state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_discard.len(),
+        1
+    );
+
+    // 2. Fallback: when DarkCrusaders green draw and discard are both empty,
+    //    summon falls back to non-faction green draw pile.
+    let mut fallback_state = setup_playing_game(vec![CARD_MARCH]);
+    fallback_state.enemy_tokens = mk_data::enemy_piles::create_enemy_token_piles_with_options(
+        &mut fallback_state.rng,
+        true,
+    );
+    {
+        let dc = fallback_state
+            .enemy_tokens
+            .faction_piles
+            .get_mut(&Faction::DarkCrusaders)
+            .unwrap();
+        dc.green_draw.clear();
+        dc.green_discard.clear();
+    }
+    crate::combat::execute_enter_combat(
+        &mut fallback_state,
+        0,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let main_before = fallback_state.enemy_tokens.green_draw.len();
+    let mut undo = UndoStack::new();
+    let epoch = fallback_state.action_epoch;
+    apply_legal_action(
+        &mut fallback_state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(fallback_state.enemy_tokens.green_draw.len(), main_before - 1);
+    let summoned = fallback_state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| e.summoned_by_instance_id.is_some())
+        .expect("should fall back to non-faction green enemy");
+    assert_eq!(
+        mk_data::enemies::get_enemy(summoned.enemy_id.as_str()).and_then(|d| d.faction),
+        None
+    );
+
+    // Non-faction combat enemy hydrates faction as None.
+    let mut non_faction_state = setup_playing_game(vec![CARD_MARCH]);
+    crate::combat::execute_enter_combat(
+        &mut non_faction_state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let nf_client =
+        crate::client_state::to_client_state(&non_faction_state, &non_faction_state.players[0].id);
+    assert_eq!(nf_client.combat.as_ref().unwrap().enemies[0].faction, None);
 }
 
 // =========================================================================

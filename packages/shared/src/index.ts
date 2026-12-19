@@ -81,7 +81,7 @@ export {
   type ActivityMessage,
   type NarrationPlayer,
 } from "./events/narrateRustEvent.js";
-export { formatEntityName } from "./events/entityName.js";
+export { formatEntityName, splitPascalCase } from "./events/entityName.js";
 
 // Focused UI-facing types
 export type {

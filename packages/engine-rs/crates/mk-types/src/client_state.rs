@@ -433,6 +433,10 @@ pub struct ClientCombatEnemy {
     // Hydrated from EnemyDefinition
     pub name: String,
     pub color: EnemyColor,
+    /// Optional Shades of Tezla faction association.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub faction: Option<Faction>,
     pub attack: u32,
     pub attack_element: Element,
     pub armor: u32,

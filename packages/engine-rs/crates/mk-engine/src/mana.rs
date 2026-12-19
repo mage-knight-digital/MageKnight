@@ -19,13 +19,6 @@ use crate::modifiers::{is_rule_active, modifier_applies_to_player};
 // Die operations
 // =============================================================================
 
-/// Roll a single die: pick a random color from 6 options.
-pub(crate) fn roll_die_color(rng: &mut RngState) -> ManaColor {
-    let value = rng.next_f64();
-    let index = (value * ALL_MANA_COLORS.len() as f64) as usize;
-    ALL_MANA_COLORS[index]
-}
-
 /// Whether a die color is depleted for a given time of day.
 pub fn is_depleted_for_time(color: ManaColor, time_of_day: TimeOfDay) -> bool {
     match time_of_day {
@@ -269,7 +262,7 @@ pub fn reroll_die(
     rng: &mut RngState,
 ) {
     if let Some(die) = source.dice.iter_mut().find(|d| d.id == *die_id) {
-        die.color = roll_die_color(rng);
+        die.color = ManaColor::roll(rng);
         die.is_depleted = is_depleted_for_time(die.color, time_of_day);
         die.taken_by_player_id = None;
     }
