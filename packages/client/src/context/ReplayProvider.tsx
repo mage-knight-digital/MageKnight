@@ -23,6 +23,7 @@ import {
   type LegalAction,
 } from "../rust";
 import {
+  isActionToken,
   isClientMap,
   isClientOffers,
   isCooperativeProposal,
@@ -232,12 +233,16 @@ function hasLegacyDebugActionInEntry(entry: ArtifactMessageLogEntry): boolean {
   return false;
 }
 
+function isValidReplayAction(value: unknown): value is LegalAction {
+  return isWireLegalAction(value) && isActionToken(value);
+}
+
 function isValidPolicyInfo(policyInfo: unknown): boolean {
   if (policyInfo === undefined || policyInfo === null) return true;
   if (typeof policyInfo !== "object" || Array.isArray(policyInfo)) return false;
   const rec = policyInfo as Record<string, unknown>;
   if (!isNonNegativeSafeInteger(rec["chosen_index"])) return false;
-  if (!isWireLegalAction(rec["chosen_action"])) return false;
+  if (!isValidReplayAction(rec["chosen_action"])) return false;
   if (!isFiniteNumber(rec["entropy"])) return false;
   const actions = rec["actions"];
   if (!Array.isArray(actions)) return false;
@@ -245,7 +250,7 @@ function isValidPolicyInfo(policyInfo: unknown): boolean {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
     const item = entry as Record<string, unknown>;
     return (
-      isWireLegalAction(item["action"]) &&
+      isValidReplayAction(item["action"]) &&
       isFiniteNumber(item["prob"]) &&
       isFiniteNumber(item["logit"])
     );
@@ -527,7 +532,7 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     const legalActions: unknown = entry.payload.legal_actions;
     if (
       legalActions !== undefined &&
-      !(Array.isArray(legalActions) && legalActions.every(isWireLegalAction))
+      !(Array.isArray(legalActions) && legalActions.every(isValidReplayAction))
     ) {
       return {
         ok: false,
@@ -537,7 +542,7 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
       };
     }
     const chosenAction: unknown = entry.payload.chosen_action;
-    if (chosenAction !== undefined && !isWireLegalAction(chosenAction)) {
+    if (chosenAction !== undefined && !isValidReplayAction(chosenAction)) {
       return {
         ok: false,
         code: REPLAY_ERROR_INVALID_STRUCTURE,
