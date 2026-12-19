@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 
+REPLAY_ARTIFACT_VERSION = 2
+
 OUTCOME_ENDED = "ended"
 OUTCOME_IN_PROGRESS = "in_progress"
 OUTCOME_MAX_STEPS = "max_steps"
@@ -17,7 +19,7 @@ OUTCOME_INVARIANT_FAILURE = "invariant_failure"
 class ActionTraceEntry:
     step: int
     player_id: str
-    action: dict[str, Any]
+    action: str | dict[str, Any]
     source: str
     mode: str
     current_player_id: str
@@ -141,6 +143,60 @@ def write_run_summary(
         f.write(json.dumps(record, sort_keys=True) + "\n")
 
 
+def build_state_update_frame(
+    player_id: str,
+    events: list[dict[str, Any]],
+    state: dict[str, Any],
+    *,
+    legal_actions: list[str | dict[str, Any]] | None = None,
+    chosen_action_index: int | None = None,
+    chosen_action: str | dict[str, Any] | None = None,
+    policy_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a canonical v2 state_update frame dict."""
+    payload: dict[str, Any] = {"events": events, "state": state}
+    if legal_actions is not None:
+        payload["legal_actions"] = legal_actions
+    if chosen_action_index is not None:
+        payload["chosen_action_index"] = chosen_action_index
+    if chosen_action is not None:
+        payload["chosen_action"] = chosen_action
+    frame: dict[str, Any] = {
+        "player_id": player_id,
+        "message_type": "state_update",
+        "payload": payload,
+    }
+    if policy_info is not None:
+        frame["policy_info"] = policy_info
+    return frame
+
+
+def build_replay_artifact(
+    run: dict[str, Any],
+    message_log: list[dict[str, Any]],
+    *,
+    action_trace: list[dict[str, Any]] | None = None,
+    timeout_debug: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a canonical v2 replay artifact envelope with artifact_version first."""
+    artifact: dict[str, Any] = {
+        "artifact_version": REPLAY_ARTIFACT_VERSION,
+        "run": run,
+        "messageLog": message_log,
+    }
+    if action_trace is not None:
+        artifact["actionTrace"] = action_trace
+    if timeout_debug is not None:
+        artifact["timeoutDebug"] = timeout_debug
+    if extra:
+        for key, value in extra.items():
+            if key in ("artifact_version", "run", "messageLog"):
+                raise ValueError(f"Cannot override reserved artifact key {key!r}")
+            artifact[key] = value
+    return artifact
+
+
 def write_failure_artifact(
     output_dir: str,
     run_result: RunResult,
@@ -152,12 +208,11 @@ def write_failure_artifact(
     target_dir.mkdir(parents=True, exist_ok=True)
 
     path = target_dir / f"run_{run_result.run_index}_seed_{run_result.seed}_{timestamp}.json"
-    payload = {
-        "run": asdict(run_result),
-        "actionTrace": [asdict(entry) for entry in action_trace],
-        "messageLog": [asdict(entry) for entry in message_log],
-    }
-    if run_result.timeout_debug is not None:
-        payload["timeoutDebug"] = run_result.timeout_debug
+    payload = build_replay_artifact(
+        asdict(run_result),
+        [asdict(entry) for entry in message_log],
+        action_trace=[asdict(entry) for entry in action_trace],
+        timeout_debug=run_result.timeout_debug,
+    )
     path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return str(path)

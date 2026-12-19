@@ -20,6 +20,7 @@ from .reporting import (
     OUTCOME_MAX_STEPS,
     RunResult,
     RunSummary,
+    build_state_update_frame,
     summarize,
     write_failure_artifact,
     write_run_summary,
@@ -43,13 +44,8 @@ def _record_frame(
     """Record a state_update frame from the engine's current state."""
     events = json.loads(engine.events_json())
     state = json.loads(engine.client_state_json())
-    message_log.append(
-        MessageLogEntry(
-            player_id=player_id,
-            message_type="state_update",
-            payload={"events": events, "state": state},
-        )
-    )
+    frame = build_state_update_frame(player_id, events, state)
+    message_log.append(MessageLogEntry(**frame))
 
 
 def run_native_game(

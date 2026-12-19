@@ -21,7 +21,6 @@ import {
   DEBUG_REPORT_SCHEMA_VERSION,
   buildDebugReport,
   describeDebugLegalAction,
-  isWireLegalAction,
   type DebugReportV1,
 } from "../src/components/DebugPanel/debugReport";
 import {
@@ -34,7 +33,11 @@ import {
   type ActionLogEntry,
   type GameContextValue,
 } from "../src/context/GameContext";
-import { ReplayProvider, type ArtifactData } from "../src/context/ReplayProvider";
+import {
+  REPLAY_ARTIFACT_VERSION,
+  ReplayProvider,
+  type ArtifactData,
+} from "../src/context/ReplayProvider";
 import { DebugDisplayProvider, useDebugDisplay } from "../src/contexts/DebugDisplayContext";
 import { useReplay } from "../src/hooks/useReplay";
 import {
@@ -44,6 +47,7 @@ import {
   SESSION_MODE_ONLINE,
   SESSION_MODE_REPLAY,
   WS_CLOSE_POLICY_VIOLATION,
+  isWireLegalAction,
   type ClientMessage,
   type GameEvent,
   type LegalAction,
@@ -142,7 +146,7 @@ async function clickAsyncButton(dom: MountedDom, label: string): Promise<void> {
 }
 
 describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
-  it("guards #1345 mk-cli debug strings cleanly with isWireLegalAction and describeDebugLegalAction", () => {
+  it("validates wire LegalAction shapes with isWireLegalAction and formats actions via describeDebugLegalAction", () => {
     expect(isWireLegalAction("EndTurn")).toBe(true);
     expect(isWireLegalAction({ PlayCardBasic: { hand_index: 0, card_id: "march" } })).toBe(true);
 
@@ -157,22 +161,13 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH },
     });
     expect(formattedWire).toEqual({
-      isWire: true,
       variant: "PlayCardBasic",
       label: "Play March (basic)",
       rawData: { hand_index: 0, card_id: CARD_MARCH },
     });
 
-    const formattedDebug = describeDebugLegalAction(debugString);
-    expect(formattedDebug).toEqual({
-      isWire: false,
-      variant: "PlayCardBasic",
-      label: debugString,
-    });
-
-    // Malformed wire-shaped replay payload (e.g. Move without target) falls back safely
-    expect(describeDebugLegalAction({ Move: {} })).toEqual({
-      isWire: false,
+    // Malformed wire-shaped payload (e.g. Move without target) falls back safely to JSON
+    expect(describeDebugLegalAction({ Move: {} } as unknown as LegalAction)).toEqual({
       variant: "Move",
       label: '{"Move":{}}',
     });
@@ -831,13 +826,14 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     }
   });
 
-  it("renders #1345 mk-cli debug-string legal_actions as Display-only (replay) and tracks frame-bounded replay events across scrubbing and 200-entry cap", async () => {
-    const debugActionStr = 'PlayCardBasic { hand_index: 0, card_id: CardId("march") }';
+  it("inspects v2 recorded legal actions from ReplayContext while keeping GameContext.legalActions empty and tracks frame-bounded replay events across scrubbing and 200-entry cap", async () => {
     const replayState = createMinimalState({
       turnOrder: ["player_0"],
       players: [createMinimalPlayer({ id: "player_0", hand: [CARD_MARCH] })],
     });
+    const frame0Action: LegalAction = { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } };
     const artifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 9001, outcome: "ended", steps: 3 },
       messageLog: [
         {
@@ -847,10 +843,9 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             state: replayState,
             // Intentionally distinct from run.seed (9001) to prove run.seed takes precedence.
             events: [{ type: RUST_EVENT_GAME_STARTED, seed: 1234, hero: HERO_ARYTHEA }],
-            legal_actions: [
-              debugActionStr as unknown as LegalAction,
-              { Move: {} } as unknown as LegalAction,
-            ],
+            legal_actions: [frame0Action, "EndTurn"],
+            chosen_action_index: 0,
+            chosen_action: frame0Action,
           },
         },
         {
@@ -891,9 +886,11 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     };
 
     const ctxRef: { current: GameContextValue | null } = { current: null };
+    const replayRef: { current: ReturnType<typeof useReplay> } = { current: null };
     function ReplayNavHarness() {
       ctxRef.current = useContext(GameContext);
       const replay = useReplay();
+      replayRef.current = replay;
       return (
         <>
           <button
@@ -933,14 +930,18 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     try {
       dom.clickText("button", "Debug");
 
+      expect(ctxRef.current?.legalActions).toEqual([]);
+      expect(replayRef.current?.currentLegalActions).toEqual([frame0Action, "EndTurn"]);
+      expect(replayRef.current?.currentChosenAction).toEqual(frame0Action);
+      expect(replayRef.current?.currentChosenActionIndex).toBe(0);
+
       expect(dom.query('[data-testid="debug-seed"]')?.textContent).toBe("9001");
       const actionsText = dom.query('[data-testid="debug-legal-actions"]')?.textContent ?? "";
-      expect(actionsText).toContain(debugActionStr);
-      expect(actionsText).toContain('{"Move":{}}');
-      expect(actionsText).toContain("Display-only (replay)");
-      expect(actionsText).not.toContain("Play Card Basic");
+      expect(actionsText).toContain("Play March (basic)");
+      expect(actionsText).toContain("End Turn");
+      expect(actionsText).not.toContain("Display-only (replay)");
 
-      // Exported replay report includes replay metadata and mode="replay"
+      // Exported replay report includes replay metadata, mode="replay", and inspected candidates
       let copiedJson = "";
       setClipboardMock(dom.happyWindow, {
         writeText: async (text: string) => {
@@ -952,6 +953,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(report.mode).toBe(SESSION_MODE_REPLAY);
       expect(report.connectionStatus).toBeNull();
       expect(report.seed).toBe(9001);
+      expect(report.legalActions).toEqual([frame0Action, "EndTurn"]);
       expect(report.replay).toEqual({
         frameIndex: 0,
         totalFrames: 4,
@@ -1007,6 +1009,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     // Replay >200 frames cap & missing run.seed fallback to gameStarted event
     const totalManyFrames = ACTION_LOG_MAX_ENTRIES + 5;
     const largeArtifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: {
         seed: undefined as unknown as number,
         outcome: "ended",

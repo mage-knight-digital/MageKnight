@@ -9,6 +9,8 @@ from .ndjson_index import (
     cleanup_temp_paths,
     create_temp_sibling,
     publish_data_and_index,
+    validate_artifact_version,
+    validate_frame_actions,
 )
 
 INDEX_STEP = 5_000  # record byte offset every N lines
@@ -22,25 +24,32 @@ def build_states_ndjson(
 ) -> int:
     """Stream-parse json_path, extract every state_update message from messageLog.
     Keeps both streams: one message per player per step (filtered view per player).
-    Each line is a full message: { player_id, message_type, payload } so you can
+    Each line is a full message: { player_id, message_type, payload, policy_info? } so you can
     see whose view it is. Order: initial p1, initial p2, after step0 p1, after step0 p2, ...
     """
     import ijson
 
+    validate_artifact_version(json_path)
+
     messages: list[dict] = []
     with open(json_path, "rb") as f_in:
-        for msg in ijson.items(f_in, "messageLog.item"):
+        for msg in ijson.items(f_in, "messageLog.item", use_float=True):
             if msg.get("message_type") != "state_update":
                 continue
             payload = msg.get("payload") or {}
             if payload.get("state") is None:
                 continue
+            policy_info = msg.get("policy_info")
+            validate_frame_actions(payload, policy_info)
             # Store full message so we know which player received this (filtered) view
-            messages.append({
+            entry: dict = {
                 "player_id": msg.get("player_id"),
                 "message_type": msg.get("message_type"),
                 "payload": payload,
-            })
+            }
+            if policy_info is not None:
+                entry["policy_info"] = policy_info
+            messages.append(entry)
 
     if not messages:
         tmp_index = create_temp_sibling(states_index_path)

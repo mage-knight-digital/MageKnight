@@ -6,9 +6,13 @@ import os
 import subprocess
 from pathlib import Path
 
-from mage_knight_sdk.sim.reporting import OUTCOME_ENDED, OUTCOME_IN_PROGRESS
+from mage_knight_sdk.sim.reporting import (
+    OUTCOME_ENDED,
+    OUTCOME_IN_PROGRESS,
+    REPLAY_ARTIFACT_VERSION,
+)
 
-from .ndjson_index import cleanup_temp_paths, create_temp_sibling
+from .ndjson_index import cleanup_temp_paths, create_temp_sibling, read_artifact_version
 
 SUCCESSFUL_REPLAY_OUTCOMES = frozenset({OUTCOME_ENDED, OUTCOME_IN_PROGRESS})
 
@@ -19,7 +23,7 @@ def read_artifact_outcome(artifact_path: Path) -> str | None:
 
     try:
         with open(artifact_path, "rb") as f:
-            for run_obj in ijson.items(f, "run"):
+            for run_obj in ijson.items(f, "run", use_float=True):
                 if isinstance(run_obj, dict):
                     outcome = run_obj.get("outcome")
                     return outcome if isinstance(outcome, str) else None
@@ -30,8 +34,11 @@ def read_artifact_outcome(artifact_path: Path) -> str | None:
 
 
 def is_valid_converted_artifact(artifact_path: Path) -> bool:
-    """Return True if artifact_path exists and records a successful replay conversion outcome."""
-    return read_artifact_outcome(artifact_path) in SUCCESSFUL_REPLAY_OUTCOMES
+    """Return True if artifact_path is artifact_version 2 with a successful conversion outcome."""
+    return (
+        read_artifact_version(artifact_path) == REPLAY_ARTIFACT_VERSION
+        and read_artifact_outcome(artifact_path) in SUCCESSFUL_REPLAY_OUTCOMES
+    )
 
 
 def detect_format(json_path: Path) -> str:

@@ -21,6 +21,7 @@ from mage_knight_sdk.sim.reporting import (
     OUTCOME_ENDED,
     OUTCOME_IN_PROGRESS,
     OUTCOME_INVARIANT_FAILURE,
+    REPLAY_ARTIFACT_VERSION,
 )
 from mage_knight_sdk.viewer.ndjson_index import (
     build_ndjson_from_message_log,
@@ -86,13 +87,14 @@ def _sample_artifact(outcome: str, *, game_ended: bool, steps: int = 1) -> dict:
                         "gameEnded": game_ended if idx == steps - 1 else False,
                         "round": 1,
                     },
-                    "legal_actions": ["SelectTactic { tactic_id: TacticId(\"early_bird\") }"],
+                    "legal_actions": [{"SelectTactic": {"tactic_id": "early_bird"}}],
                     "chosen_action_index": 0,
-                    "chosen_action": "SelectTactic { tactic_id: TacticId(\"early_bird\") }",
+                    "chosen_action": {"SelectTactic": {"tactic_id": "early_bird"}},
                 },
             }
         )
     return {
+        "artifact_version": REPLAY_ARTIFACT_VERSION,
         "run": {
             "seed": 42,
             "outcome": outcome,
@@ -282,6 +284,45 @@ class TestViewerReplayConversion(unittest.TestCase):
                 cached = root / VIEWER_CACHE_DIR / "prefix.json"
                 self.assertTrue(cached.is_file())
                 self.assertEqual(read_artifact_outcome(cached), OUTCOME_IN_PROGRESS)
+
+    def test_stale_unversioned_cache_entry_is_reconverted_to_v2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay_path = root / "legacy_cache.json"
+            replay_path.write_text(
+                json.dumps({"seed": 42, "hero": "Arythea", "actions": [0]}),
+                encoding="utf-8",
+            )
+            cache_dir = root / VIEWER_CACHE_DIR
+            cache_dir.mkdir(parents=True)
+            stale_artifact = _sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1)
+            del stale_artifact["artifact_version"]
+            stale_cache = cache_dir / "legacy_cache.json"
+            stale_cache.write_text(json.dumps(stale_artifact), encoding="utf-8")
+            self.assertFalse(is_valid_converted_artifact(stale_cache))
+
+            v2_artifact = _sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1)
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-v2",
+                exit_code=0,
+                artifact=v2_artifact,
+            )
+
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app = create_app(root)
+                client = app.test_client()
+                self.assertEqual(
+                    client.post("/api/artifacts/legacy_cache.json/prepare").status_code, 200
+                )
+                status = _poll_status(client, "legacy_cache.json")
+                self.assertEqual(status, {"status": "ready", "total": 1, "hasStates": True})
+                self.assertTrue(is_valid_converted_artifact(stale_cache))
+                rebuilt = json.loads(stale_cache.read_text(encoding="utf-8"))
+                self.assertEqual(rebuilt["artifact_version"], REPLAY_ARTIFACT_VERSION)
 
     def test_complete_replay_ended_loads_ready_in_viewer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -751,7 +792,13 @@ class TestViewerReplayConversion(unittest.TestCase):
             # Empty messageLog writes a zero-count index without creating states.ndjson.
             empty_artifact = root / "empty.json"
             empty_artifact.write_text(
-                json.dumps({"run": {"seed": 1, "outcome": OUTCOME_ENDED}, "messageLog": []}),
+                json.dumps(
+                    {
+                        "artifact_version": REPLAY_ARTIFACT_VERSION,
+                        "run": {"seed": 1, "outcome": OUTCOME_ENDED},
+                        "messageLog": [],
+                    }
+                ),
                 encoding="utf-8",
             )
             empty_states = root / "empty.json.states.ndjson"
@@ -1068,9 +1115,9 @@ class TestViewerReplayConversion(unittest.TestCase):
             cache_dir = root / VIEWER_CACHE_DIR
             cache_dir.mkdir(parents=True)
             truncated_cache = cache_dir / "recoverable.json"
-            # Complete run object (passes fast outcome check), but truncated messageLog.
+            # Complete version + run object (passes fast checks), but truncated messageLog.
             truncated_cache.write_text(
-                '{"run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
+                '{"artifact_version": 2, "run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
                 encoding="utf-8",
             )
             fake_cli = _write_fake_mk_cli(
@@ -1110,9 +1157,10 @@ class TestViewerReplayConversion(unittest.TestCase):
                 # schema (e.g., null entry in messageLog) must evict the cache, record status
                 # "error", and allow the next prepare to rebuild cleanly.
                 for bad_payload in (
-                    '{"run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
+                    '{"artifact_version": 2, "run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
                     json.dumps(
                         {
+                            "artifact_version": REPLAY_ARTIFACT_VERSION,
                             "run": {"seed": 42, "outcome": OUTCOME_IN_PROGRESS, "steps": 1},
                             "messageLog": [None],
                         }
