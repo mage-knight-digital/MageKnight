@@ -127,6 +127,7 @@ function attachMockPixiRenderer(app: Application, width: number, height: number)
     canvas,
     screen: new Rectangle(0, 0, width, height),
     on: noop,
+    off: noop,
     render: noop,
     destroy() {
       canvas.remove();
