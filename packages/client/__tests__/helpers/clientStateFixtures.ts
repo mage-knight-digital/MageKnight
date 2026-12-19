@@ -263,6 +263,7 @@ export function createMockGameContext(
       | "scenarioId"
       | "launchMode"
       | "seed"
+      | "lastActionError"
     >
   > = {}
 ): GameContextValue {
@@ -280,6 +281,7 @@ export function createMockGameContext(
     sessionMode: SESSION_MODE_LOCAL,
     connectionStatus: "connected",
     seed: null,
+    lastActionError: null,
     ...overrides,
   };
 }

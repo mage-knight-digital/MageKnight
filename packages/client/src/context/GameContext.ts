@@ -23,6 +23,12 @@ export interface ActionLogEntry {
   data: LegalAction | readonly RustEvent[];
 }
 
+export interface ActionErrorInfo {
+  readonly id: number;
+  readonly message: string;
+  readonly errorCode?: string;
+}
+
 export interface GameContextValue {
   state: ClientGameState | null;
   events: readonly RustEvent[];
@@ -47,6 +53,8 @@ export interface GameContextValue {
   launchMode?: string;
   /** Game seed when known, or null when redacted/unavailable. */
   seed: number | null;
+  /** Latest server action error, cleared on state update or new action dispatch. */
+  readonly lastActionError?: ActionErrorInfo | null;
 }
 
 /** Keep at most the most recent `maxEntries` action log items. */

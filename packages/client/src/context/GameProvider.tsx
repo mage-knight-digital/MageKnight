@@ -20,6 +20,7 @@ import {
   GameContext,
   capActionLogEntries,
   deriveSeedFromEvents,
+  type ActionErrorInfo,
   type ActionLogEntry,
   type GameAction,
   type GameContextValue,
@@ -226,8 +227,10 @@ export function GameProvider(props: GameProviderProps) {
   );
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [terminalError, setTerminalError] = useState<string | null>(null);
+  const [lastActionError, setLastActionError] = useState<ActionErrorInfo | null>(null);
 
   const rustConnectionRef = useRef<RustGameConnection | null>(null);
+  const actionErrorSeqRef = useRef(0);
   const isActionLogEnabledRef = useRef(isActionLogEnabled);
   const epochRef = useRef(0);
   const inFlightEpochRef = useRef<number | null>(null);
@@ -271,6 +274,7 @@ export function GameProvider(props: GameProviderProps) {
     (update: GameUpdatePayload, replaceEvents = false) => {
       stateRef.current = update.state;
       inFlightEpochRef.current = null;
+      setLastActionError(null);
       setState(update.state);
       setLegalActions([...update.legalActions]);
       setEpoch(update.epoch);
@@ -463,6 +467,12 @@ export function GameProvider(props: GameProviderProps) {
         console.error("[mk-server]", message, errorCode ?? "");
         inFlightEpochRef.current = null;
         lastErrorCodeRef.current = errorCode;
+        actionErrorSeqRef.current += 1;
+        setLastActionError({
+          id: actionErrorSeqRef.current,
+          message,
+          errorCode,
+        });
         if (onlineSession) {
           setOnlineError(formatOnlineError(errorCode, message));
         } else if (!stateRef.current || awaitingAuthoritativeSnapshotRef.current) {
@@ -616,6 +626,7 @@ export function GameProvider(props: GameProviderProps) {
         return false;
       }
     }
+    setLastActionError(null);
     return true;
   }, []);
 
@@ -652,6 +663,7 @@ export function GameProvider(props: GameProviderProps) {
       lobbyState?.scenarioId ?? onlineSession?.initialLobby?.scenarioId ?? gameConfig?.scenarioId,
     launchMode: isOnline ? GAME_LAUNCH_MODE_ONLINE : gameConfig?.launchMode,
     seed: resolvedSeed,
+    lastActionError,
   };
 
   const pendingHotseatPlayerId = pendingHotseatUpdate

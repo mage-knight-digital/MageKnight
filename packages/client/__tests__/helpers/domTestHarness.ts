@@ -19,6 +19,7 @@ export function installHappyDomGlobals(
     HTMLElement: happyWindow.HTMLElement,
     HTMLInputElement: happyWindow.HTMLInputElement,
     HTMLTextAreaElement: happyWindow.HTMLTextAreaElement,
+    HTMLSelectElement: happyWindow.HTMLSelectElement,
     HTMLAnchorElement: happyWindow.HTMLAnchorElement,
     Node: happyWindow.Node,
     Event: happyWindow.Event,
