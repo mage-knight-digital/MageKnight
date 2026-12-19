@@ -147,7 +147,34 @@ pub enum Terrain {
     Ocean,
 }
 
+pub const ALL_TERRAINS: [Terrain; 9] = [
+    Terrain::Plains,
+    Terrain::Hills,
+    Terrain::Forest,
+    Terrain::Wasteland,
+    Terrain::Desert,
+    Terrain::Swamp,
+    Terrain::Lake,
+    Terrain::Mountain,
+    Terrain::Ocean,
+];
+
 impl Terrain {
+    /// Canonical `snake_case` wire/vocabulary identifier matching `serde` serialization.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plains => "plains",
+            Self::Hills => "hills",
+            Self::Forest => "forest",
+            Self::Wasteland => "wasteland",
+            Self::Desert => "desert",
+            Self::Swamp => "swamp",
+            Self::Lake => "lake",
+            Self::Mountain => "mountain",
+            Self::Ocean => "ocean",
+        }
+    }
+
     /// Base movement cost during the day. `None` means impassable.
     pub fn day_cost(self) -> Option<u8> {
         match self {
@@ -475,6 +502,15 @@ pub enum EnemyColor {
     White,
 }
 
+pub const ALL_ENEMY_COLORS: [EnemyColor; 6] = [
+    EnemyColor::Green,
+    EnemyColor::Red,
+    EnemyColor::Brown,
+    EnemyColor::Violet,
+    EnemyColor::Gray,
+    EnemyColor::White,
+];
+
 // =============================================================================
 // Enemy Ability Type
 // =============================================================================
@@ -560,6 +596,53 @@ pub enum SiteType {
     Labyrinth,
     RefugeeCamp,
     VolkaresCamp,
+}
+
+pub const ALL_SITE_TYPES: [SiteType; 18] = [
+    SiteType::Village,
+    SiteType::Monastery,
+    SiteType::MagicalGlade,
+    SiteType::Keep,
+    SiteType::MageTower,
+    SiteType::AncientRuins,
+    SiteType::Dungeon,
+    SiteType::Tomb,
+    SiteType::MonsterDen,
+    SiteType::SpawningGrounds,
+    SiteType::Mine,
+    SiteType::DeepMine,
+    SiteType::Portal,
+    SiteType::City,
+    SiteType::Maze,
+    SiteType::Labyrinth,
+    SiteType::RefugeeCamp,
+    SiteType::VolkaresCamp,
+];
+
+impl SiteType {
+    /// Canonical `snake_case` wire/vocabulary identifier matching `serde` serialization.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Village => "village",
+            Self::Monastery => "monastery",
+            Self::MagicalGlade => "magical_glade",
+            Self::Keep => "keep",
+            Self::MageTower => "mage_tower",
+            Self::AncientRuins => "ancient_ruins",
+            Self::Dungeon => "dungeon",
+            Self::Tomb => "tomb",
+            Self::MonsterDen => "monster_den",
+            Self::SpawningGrounds => "spawning_grounds",
+            Self::Mine => "mine",
+            Self::DeepMine => "deep_mine",
+            Self::Portal => "portal",
+            Self::City => "city",
+            Self::Maze => "maze",
+            Self::Labyrinth => "labyrinth",
+            Self::RefugeeCamp => "refugee_camp",
+            Self::VolkaresCamp => "volkares_camp",
+        }
+    }
 }
 
 // =============================================================================
@@ -1099,6 +1182,49 @@ mod tests {
             seen.insert(a);
         }
         assert_eq!(seen.len(), ALL_MANA_COLORS.len());
+    }
+
+    #[test]
+    fn all_terrains_unique_and_match_serde() {
+        let mut seen = std::collections::BTreeSet::new();
+        for terrain in ALL_TERRAINS {
+            let serialized = serde_json::to_string(&terrain).unwrap();
+            assert_eq!(serialized, format!("\"{}\"", terrain.as_str()));
+            assert!(
+                seen.insert(terrain.as_str()),
+                "duplicate terrain in ALL_TERRAINS: {}",
+                terrain.as_str()
+            );
+        }
+        assert_eq!(seen.len(), ALL_TERRAINS.len());
+    }
+
+    #[test]
+    fn all_site_types_unique_and_match_serde() {
+        let mut seen = std::collections::BTreeSet::new();
+        for site_type in ALL_SITE_TYPES {
+            let serialized = serde_json::to_string(&site_type).unwrap();
+            assert_eq!(serialized, format!("\"{}\"", site_type.as_str()));
+            assert!(
+                seen.insert(site_type.as_str()),
+                "duplicate site type in ALL_SITE_TYPES: {}",
+                site_type.as_str()
+            );
+        }
+        assert_eq!(seen.len(), ALL_SITE_TYPES.len());
+    }
+
+    #[test]
+    fn all_enemy_colors_are_unique() {
+        let mut seen = std::collections::BTreeSet::new();
+        for color in ALL_ENEMY_COLORS {
+            let serialized = serde_json::to_string(&color).unwrap();
+            assert!(
+                seen.insert(serialized.clone()),
+                "duplicate enemy color in ALL_ENEMY_COLORS: {serialized}"
+            );
+        }
+        assert_eq!(seen.len(), ALL_ENEMY_COLORS.len());
     }
 }
 

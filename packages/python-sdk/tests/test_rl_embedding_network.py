@@ -975,7 +975,16 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             stale_site = root / "stale_site"
             stale_site.mkdir()
             (stale_site / "mk_python.py").write_text(
-                "FEATURE_ENCODING_VERSION = 4\nFEATURE_VOCABULARY_VERSION = 4\n",
+                "FEATURE_ENCODING_VERSION = 4\n"
+                "FEATURE_VOCABULARY_VERSION = 4\n"
+                "def get_vocabularies():\n"
+                "    return {\n"
+                "        name: []\n"
+                "        for name in (\n"
+                "            'card', 'unit', 'enemy', 'action_type', 'mode',\n"
+                "            'source', 'site', 'terrain', 'skill',\n"
+                "        )\n"
+                "    }\n",
                 encoding="utf-8",
             )
             stale_ext_env = {
