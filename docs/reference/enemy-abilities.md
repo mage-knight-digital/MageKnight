@@ -58,6 +58,7 @@ Rampaging enemies (Orc Marauders and Draconum) roam the map and have special rul
 - **Provocation**: Moving from one space adjacent to a rampaging enemy to another space adjacent to the same enemy provokes an attack - your movement ends immediately and combat begins.
 - **Challenge**: If standing adjacent to a rampaging enemy, you can challenge it to combat.
 - **Reward**: Defeating rampaging Orcs grants +1 Reputation. Defeating rampaging Draconum grants +2 Reputation.
+- **Ambush Variant (Shades of Tezla)**: When the optional Ambush Variant is enabled, all rampaging enemies except those on starting tiles (`starting_a`, `starting_b`) gain the **Ambush** ability (including enemies on newly explored tiles). Non-rampaging site defenders are unaffected, and `Challenge` remains distance-1 only.
 
 ### Summoned Enemies
 

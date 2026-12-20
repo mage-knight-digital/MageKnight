@@ -118,6 +118,8 @@ async fn create_game_handler(
             balanced_development: req.balanced_development.unwrap_or(false),
             city_level: req.city_level,
             random_cities: req.random_cities.unwrap_or(false),
+            ambush_variant: req.ambush_variant.unwrap_or(false),
+            random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
             pursuit_variant: req.pursuit_variant.unwrap_or(false),
         })
         .map_err(lobby_http_error)?;
@@ -916,6 +918,8 @@ async fn handle_ws_text_frame(
             balanced_development,
             just_fame_variant,
             random_cities,
+            ambush_variant,
+            random_tile_orientation,
             pursuit_variant,
             city_level,
             abandon_session_id,
@@ -958,6 +962,8 @@ async fn handle_ws_text_frame(
                     dev_debug_enabled: allow_raw_json,
                     just_fame_variant,
                     random_cities,
+                    ambush_variant,
+                    random_tile_orientation,
                     pursuit_variant,
                     city_level,
                 },
@@ -1015,6 +1021,8 @@ async fn handle_ws_text_frame(
                     dev_debug_enabled: true,
                     just_fame_variant: None,
                     random_cities: None,
+                    ambush_variant: None,
+                    random_tile_orientation: None,
                     pursuit_variant: None,
                     city_level: None,
                 },
@@ -1075,6 +1083,8 @@ async fn handle_ws_text_frame(
             day_night_sequence,
             balanced_development,
             random_cities,
+            ambush_variant,
+            random_tile_orientation,
             pursuit_variant,
             city_level,
         } => {
@@ -1088,6 +1098,8 @@ async fn handle_ws_text_frame(
                     balanced_development: balanced_development.unwrap_or(false),
                     city_level,
                     random_cities: random_cities.unwrap_or(false),
+                    ambush_variant: ambush_variant.unwrap_or(false),
+                    random_tile_orientation: random_tile_orientation.unwrap_or(false),
                     pursuit_variant: pursuit_variant.unwrap_or(false),
                 })
             })
@@ -1903,6 +1915,8 @@ mod tests {
                 day_night_sequence,
                 balanced_development,
                 random_cities,
+                ambush_variant,
+                random_tile_orientation,
                 pursuit_variant,
                 city_level,
             } => {
@@ -1913,6 +1927,8 @@ mod tests {
                 assert!(day_night_sequence.is_none());
                 assert!(balanced_development.is_none());
                 assert!(random_cities.is_none());
+                assert!(ambush_variant.is_none());
+                assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
                 assert!(city_level.is_none());
             }
@@ -1964,6 +1980,8 @@ mod tests {
             day_night_sequence: None,
             balanced_development: false,
             random_cities: false,
+            ambush_variant: false,
+            random_tile_orientation: false,
             pursuit_variant: false,
             city_level: None,
         };
@@ -7998,6 +8016,447 @@ mod tests {
         let joined = ws_recv_json(&mut ws).await;
         assert_eq!(joined["type"], "session_joined");
         assert_eq!(joined["lobby"]["randomCities"], serde_json::json!(true));
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn random_tile_orientation_propagates_over_http_ws_solo_and_hotseat() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        // 1. Solo new_game propagates random_tile_orientation and rotates initial tiles.
+        let mut solo_saw_nonzero = false;
+        for seed in 1..20u32 {
+            let solo = create_session_from_new_game(NewGameParams {
+                hero: Some(Hero::Arythea),
+                seed: Some(seed),
+                launch_mode: Some(LaunchMode::Solo),
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+                random_tile_orientation: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+            assert!(solo.state.scenario_config.random_tile_orientation);
+            assert_eq!(solo.state.map.tiles[0].rotation, 0);
+            if solo.state.map.tiles[1..].iter().any(|t| t.rotation != 0) {
+                solo_saw_nonzero = true;
+            }
+        }
+        assert!(solo_saw_nonzero);
+
+        // 2. Hotseat new_game propagates random_tile_orientation.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            random_tile_orientation: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.random_tile_orientation);
+
+        // 3. HTTP POST /games accepts randomTileOrientation: true and exposes it on LobbyState.
+        let http_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "randomTileOrientation": true
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let http_resp = app.clone().oneshot(http_req).await.unwrap();
+        assert_eq!(http_resp.status(), StatusCode::CREATED);
+        let http_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(http_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            http_body["lobby"]["randomTileOrientation"],
+            serde_json::json!(true)
+        );
+
+        // 4. Default and null HTTP POST /games omit randomTileOrientation from LobbyState JSON.
+        for payload in [
+            serde_json::json!({
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P
+            }),
+            serde_json::json!({
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "randomTileOrientation": null
+            }),
+        ] {
+            let default_req = Request::builder()
+                .method("POST")
+                .uri("/games")
+                .header("content-type", "application/json")
+                .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                .body(Body::from(payload.to_string()))
+                .unwrap();
+            let default_resp = app.clone().oneshot(default_req).await.unwrap();
+            assert_eq!(default_resp.status(), StatusCode::CREATED);
+            let default_body: serde_json::Value = serde_json::from_slice(
+                &axum::body::to_bytes(default_resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(default_body["lobby"].get("randomTileOrientation").is_none());
+        }
+
+        // 5. WS create_room propagates randomTileOrientation: true.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "heroId": Hero::Arythea,
+                "randomTileOrientation": true
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(
+            joined["lobby"]["randomTileOrientation"],
+            serde_json::json!(true)
+        );
+
+        // 6. WS new_game forwards randomTileOrientation: true to initial tile placement,
+        //    while omitted and null keep rotation == 0.
+        let mut ws_saw_nonzero = false;
+        let mut prev_session: Option<(String, String)> = None;
+        for seed in 1..20u32 {
+            let (mut local_ws, _) = tokio_tungstenite::connect_async(format!(
+                "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+            ))
+            .await
+            .expect("connect /ws for new_game");
+            assert_eq!(ws_recv_json(&mut local_ws).await["type"], "hello");
+            let mut msg = serde_json::json!({
+                "type": "new_game",
+                "hero": Hero::Arythea,
+                "seed": seed,
+                "scenarioId": mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+                "randomTileOrientation": true
+            });
+            if let Some((ref id, ref token)) = prev_session {
+                msg["abandonSessionId"] = serde_json::json!(id);
+                msg["abandonSessionToken"] = serde_json::json!(token);
+            }
+            ws_send_json(&mut local_ws, msg).await;
+            let created = ws_recv_json(&mut local_ws).await;
+            assert_eq!(created["type"], "local_session_created");
+            prev_session = Some((
+                created["sessionId"].as_str().unwrap().to_string(),
+                created["sessionToken"].as_str().unwrap().to_string(),
+            ));
+            let update = ws_recv_json(&mut local_ws).await;
+            assert_eq!(update["type"], "state_update");
+            let tiles = update["state"]["map"]["tiles"]
+                .as_array()
+                .expect("state_update tiles array");
+            assert_eq!(tiles[0]["rotation"], serde_json::json!(0));
+            if tiles[1..].iter().any(|t| t["rotation"].as_u64().unwrap_or(0) != 0) {
+                ws_saw_nonzero = true;
+                break;
+            }
+        }
+        assert!(ws_saw_nonzero, "expected WS new_game to rotate initial tiles");
+
+        for default_field in [None, Some(serde_json::Value::Null)] {
+            let (mut local_ws, _) = tokio_tungstenite::connect_async(format!(
+                "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+            ))
+            .await
+            .expect("connect /ws for default new_game");
+            assert_eq!(ws_recv_json(&mut local_ws).await["type"], "hello");
+            let mut msg = serde_json::json!({
+                "type": "new_game",
+                "hero": Hero::Arythea,
+                "seed": 42,
+                "scenarioId": mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE
+            });
+            if let Some(val) = default_field {
+                msg["randomTileOrientation"] = val;
+            }
+            if let Some((ref id, ref token)) = prev_session {
+                msg["abandonSessionId"] = serde_json::json!(id);
+                msg["abandonSessionToken"] = serde_json::json!(token);
+            }
+            ws_send_json(&mut local_ws, msg).await;
+            let created = ws_recv_json(&mut local_ws).await;
+            assert_eq!(created["type"], "local_session_created");
+            prev_session = Some((
+                created["sessionId"].as_str().unwrap().to_string(),
+                created["sessionToken"].as_str().unwrap().to_string(),
+            ));
+            let update = ws_recv_json(&mut local_ws).await;
+            assert_eq!(update["type"], "state_update");
+            let tiles = update["state"]["map"]["tiles"]
+                .as_array()
+                .expect("state_update tiles array");
+            assert!(tiles.iter().all(|t| t["rotation"] == serde_json::json!(0)));
+        }
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn ambush_variant_propagates_over_http_ws_solo_drill_and_hotseat() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        // 1. Solo scenario new_game propagates ambush_variant and projects to ClientGameState.
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            ambush_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.ambush_variant);
+        let client_state = mk_engine::client_state::to_client_state(
+            &solo.state,
+            &PlayerId::from(DEFAULT_PLAYER_ID),
+        );
+        assert!(client_state.ambush_variant);
+        assert_eq!(
+            serde_json::to_value(&client_state).unwrap()["ambushVariant"],
+            serde_json::json!(true)
+        );
+
+        // 2. Solo default omits ambushVariant from ClientGameState JSON.
+        let solo_default = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!solo_default.state.scenario_config.ambush_variant);
+        let default_client_state = mk_engine::client_state::to_client_state(
+            &solo_default.state,
+            &PlayerId::from(DEFAULT_PLAYER_ID),
+        );
+        assert!(
+            serde_json::to_value(&default_client_state)
+                .unwrap()
+                .get("ambushVariant")
+                .is_none()
+        );
+
+        // 3. Solo training drill new_game propagates ambush_variant.
+        let drill = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION.to_string()),
+            ambush_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(drill.state.scenario_config.ambush_variant);
+
+        // 4. Hotseat new_game propagates ambush_variant.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            ambush_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.ambush_variant);
+
+        // 5. Inbound null/omitted ambushVariant deserialize cleanly as None -> false.
+        let null_new_game: ClientMessage = serde_json::from_str(
+            r#"{"type":"new_game","hero":"arythea","ambushVariant":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            null_new_game,
+            ClientMessage::NewGame { ambush_variant: None, .. }
+        ));
+        let null_create_room: ClientMessage = serde_json::from_str(
+            r#"{"type":"create_room","playerCount":2,"ambushVariant":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            null_create_room,
+            ClientMessage::CreateRoom { ambush_variant: None, .. }
+        ));
+        let null_http_req: CreateGameRequest = serde_json::from_str(
+            r#"{"playerCount":2,"ambushVariant":null}"#,
+        )
+        .unwrap();
+        assert!(null_http_req.ambush_variant.is_none());
+
+        // 6. HTTP POST /games accepts ambushVariant: true and exposes it on LobbyState.
+        let http_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "ambushVariant": true
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let http_resp = app.clone().oneshot(http_req).await.unwrap();
+        assert_eq!(http_resp.status(), StatusCode::CREATED);
+        let http_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(http_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(http_body["lobby"]["ambushVariant"], serde_json::json!(true));
+
+        // 7. Default HTTP POST /games omits ambushVariant from LobbyState JSON.
+        let default_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let default_resp = app.clone().oneshot(default_req).await.unwrap();
+        assert_eq!(default_resp.status(), StatusCode::CREATED);
+        let default_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(default_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(default_body["lobby"].get("ambushVariant").is_none());
+
+        // 8. WS create_room propagates ambushVariant: true into lobby and started game state.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "heroId": Hero::Arythea,
+                "ambushVariant": true
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(joined["lobby"]["ambushVariant"], serde_json::json!(true));
+        let game_id = joined["gameId"].as_str().unwrap().to_string();
+
+        // Second player joins and selects hero -> game starts with ambush_variant = true.
+        let (mut ws2, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws2");
+        assert_eq!(ws_recv_json(&mut ws2).await["type"], "hello");
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({ "type": "join_game", "gameId": game_id }),
+        )
+        .await;
+        let _ = ws_recv_json(&mut ws2).await;
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({ "type": "select_hero", "heroId": Hero::Tovak }),
+        )
+        .await;
+        let started_msg = loop {
+            let msg = ws_recv_json(&mut ws2).await;
+            if msg["type"] == "state_update" {
+                break msg;
+            }
+        };
+        assert_eq!(started_msg["state"]["ambushVariant"], serde_json::json!(true));
 
         server_task.abort();
     }

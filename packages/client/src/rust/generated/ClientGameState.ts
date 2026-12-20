@@ -28,7 +28,11 @@ viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: Pl
 /**
  * True when the viewer is currently permitted to concede the match.
  */
-concedeAllowed?: boolean, winningPlayerId: PlayerId | null, finalScoreResult?: FinalScoreResult, totalRounds: number, dayNightSequence?: DayNightSequence, 
+concedeAllowed?: boolean, winningPlayerId: PlayerId | null, finalScoreResult?: FinalScoreResult, totalRounds: number, 
+/**
+ * Shades of Tezla Ambush Variant: all non-starting-tile rampaging enemies gain Ambush.
+ */
+ambushVariant?: boolean, dayNightSequence?: DayNightSequence, 
 /**
  * Resolved `TimeOfDay` for each round `1..=total_rounds`, projected from `scenario_config`.
  */

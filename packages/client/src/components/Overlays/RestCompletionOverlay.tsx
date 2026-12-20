@@ -10,12 +10,17 @@ import { CARD_WOUND, formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractSiteActions, extractSubsetSelectOptions, findAction } from "../../rust/legalActionUtils";
-import { ACTION_SUBSET_CONFIRM, ACTION_UNDO, actionData, isAction } from "../../rust/types";
+import {
+  ACTION_SUBSET_CONFIRM,
+  ACTION_UNDO,
+  PENDING_KIND_REST_WOUND_DISCARD,
+  actionData,
+  isAction,
+} from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 import { TableQuestion } from "../TableQuestion";
 
-const PENDING_KIND_REST_WOUND_DISCARD = "rest_wound_discard";
 const ACTION_COMPLETE_REST = "CompleteRest";
 const FINISH_RESTING = "Finish resting";
 const HEAL_UNIT_PLATE_ID = "heal-unit";

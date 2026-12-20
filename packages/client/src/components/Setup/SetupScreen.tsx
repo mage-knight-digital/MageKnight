@@ -407,6 +407,8 @@ export function createGameConfigForSetup(
   justFameVariant = false,
   cityLevel?: number,
   randomCities = false,
+  randomTileOrientation = false,
+  ambushVariant = false,
   pursuitVariant = false
 ): GameConfig | null {
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -449,6 +451,8 @@ export function createGameConfigForSetup(
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
     ...(effectiveJustFame ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
+    ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+    ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
   };
@@ -461,6 +465,8 @@ export interface CreateOnlineRoomParams {
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly balancedDevelopment?: boolean;
   readonly randomCities?: boolean;
+  readonly randomTileOrientation?: boolean;
+  readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
   readonly cityLevel?: number;
 }
@@ -545,6 +551,8 @@ export function SetupScreen({
   const [revealedMap, setRevealedMap] = useState(false);
   const [justFameVariant, setJustFameVariant] = useState(false);
   const [randomCities, setRandomCities] = useState(false);
+  const [randomTileOrientation, setRandomTileOrientation] = useState(false);
+  const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
   /** Which seat the next hero picked goes to. */
@@ -640,6 +648,14 @@ export function SetupScreen({
     setRandomCities((prev) => !prev);
   }, []);
 
+  const handleToggleRandomTileOrientation = useCallback(() => {
+    setRandomTileOrientation((prev) => !prev);
+  }, []);
+
+  const handleToggleAmbushVariant = useCallback(() => {
+    setAmbushVariant((prev) => !prev);
+  }, []);
+
   const handleTogglePursuitVariant = useCallback(() => {
     setPursuitVariant((prev) => !prev);
   }, []);
@@ -699,6 +715,8 @@ export function SetupScreen({
         ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
         ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
         ...(randomCities ? { randomCities: true } : {}),
+        ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+        ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
       });
@@ -716,6 +734,8 @@ export function SetupScreen({
     onCreateOnlineRoom,
     playerCount,
     randomCities,
+    randomTileOrientation,
+    ambushVariant,
     pursuitVariant,
     selectedHeroes,
   ]);
@@ -776,6 +796,8 @@ export function SetupScreen({
       effectiveJustFame,
       effectiveCityLevel,
       randomCities,
+      randomTileOrientation,
+      ambushVariant,
       pursuitVariant
     );
     if (config) onComplete(config);
@@ -789,6 +811,8 @@ export function SetupScreen({
     launchConfig,
     playerCount,
     randomCities,
+    randomTileOrientation,
+    ambushVariant,
     pursuitVariant,
     selectedHeroes,
     onComplete,
@@ -834,6 +858,10 @@ export function SetupScreen({
           onToggleJustFameVariant={!isOnlineCreate ? handleToggleJustFameVariant : undefined}
           randomCities={randomCities}
           onToggleRandomCities={handleToggleRandomCities}
+          randomTileOrientation={randomTileOrientation}
+          onToggleRandomTileOrientation={handleToggleRandomTileOrientation}
+          ambushVariant={ambushVariant}
+          onToggleAmbushVariant={handleToggleAmbushVariant}
           pursuitVariant={pursuitVariant}
           onTogglePursuitVariant={handleTogglePursuitVariant}
           cityLevelInfo={cityLevelInfo}
@@ -871,6 +899,8 @@ export function SetupScreen({
           balancedDevelopment={effectiveBalanced}
           justFameVariant={effectiveJustFame}
           randomCities={randomCities}
+          randomTileOrientation={randomTileOrientation}
+          ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}

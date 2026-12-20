@@ -1370,6 +1370,8 @@ async fn websocket_contract_fixture() {
         }),
         balanced_development: false,
         random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
         pursuit_variant: false,
         city_level: None,
     };

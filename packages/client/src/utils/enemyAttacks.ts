@@ -1,4 +1,5 @@
 import {
+  ABILITY_AMBUSH,
   ELEMENT_COLD_FIRE,
   ELEMENT_FIRE,
   ELEMENT_ICE,
@@ -7,6 +8,7 @@ import {
   RESIST_ICE,
   RESIST_PHYSICAL,
   type Element,
+  type EnemyAbilityType,
   type EnemyAttack,
   type EnemyDefinition,
   type ResistanceType,
@@ -135,4 +137,15 @@ export function getEnemyAttackElements(source: EnemyAttackSource): Element[] {
     elements.add(attack.element);
   }
   return [...elements];
+}
+
+/** Return an enemy's effective displayed abilities, appending Ambush when granted by the variant. */
+export function getEffectiveEnemyAbilities(
+  abilities: readonly EnemyAbilityType[],
+  hasVariantAmbush: boolean
+): readonly EnemyAbilityType[] {
+  if (!hasVariantAmbush || abilities.includes(ABILITY_AMBUSH)) {
+    return abilities;
+  }
+  return [...abilities, ABILITY_AMBUSH];
 }

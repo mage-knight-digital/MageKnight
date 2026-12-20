@@ -16,6 +16,7 @@ import {
   SITE_HIDDEN_VALLEY,
   SITE_NECROPOLIS,
   SITE_VOLKARES_CAMP,
+  isStartingTile,
 } from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
 import { SiteTooltipContent } from "./SiteTooltipContent";
@@ -89,6 +90,8 @@ export interface HexTooltipProps {
   players?: readonly Pick<ClientPlayer, "id" | "hero">[];
   /** True in Conquer and Hold scenarios */
   isConquerAndHold?: boolean;
+  /** True when Shades of Tezla Ambush Variant is active */
+  ambushVariant?: boolean;
   /** Show site information (default true) */
   showSite?: boolean;
   /** Show enemy information (default true) */
@@ -108,6 +111,7 @@ export function HexTooltip({
   timeOfDay,
   players,
   isConquerAndHold,
+  ambushVariant,
   showSite = true,
   showEnemies = true,
   onMouseEnter,
@@ -166,6 +170,12 @@ export function HexTooltip({
             showHeader={hasSite}
             startIndex={enemyStartIndex}
             isRampaging={hex.rampagingEnemies && hex.rampagingEnemies.length > 0}
+            hasVariantAmbush={Boolean(
+              ambushVariant &&
+                hex.rampagingEnemies &&
+                hex.rampagingEnemies.length > 0 &&
+                !isStartingTile(hex.tileId)
+            )}
           />
         )}
         {/* Interaction hint - only show when there's a site */}

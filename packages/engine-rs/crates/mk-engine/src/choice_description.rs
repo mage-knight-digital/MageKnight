@@ -590,9 +590,48 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
                 .map(|sid| format!("{verb} {}", skill_display_name(sid)))
                 .collect()
         }
+        ActivePending::DiscardForBonus(dfb) => {
+            let suffix = match dfb.discard_filter {
+                mk_types::enums::DiscardForBonusFilter::WoundOnly => {
+                    format!("(+{} per wound)", dfb.bonus_per_card)
+                }
+                mk_types::enums::DiscardForBonusFilter::AnyMaxOneWound => {
+                    format!("(+{} per card, max 1 wound)", dfb.bonus_per_card)
+                }
+            };
+            dfb.choice_options
+                .iter()
+                .enumerate()
+                .map(|(index, effect)| {
+                    let base = effect
+                        .describe()
+                        .unwrap_or_else(|| format!("Effect {}", index + 1));
+                    format!("{base} {suffix}")
+                })
+                .collect()
+        }
+        ActivePending::SourceOpeningReroll { die_id } => {
+            let label = state
+                .source
+                .dice
+                .iter()
+                .find(|d| d.id == *die_id)
+                .map(|die| format!("Reroll {:?} Source die", die.color))
+                .unwrap_or_else(|| "Reroll Source die".to_string());
+            vec![label]
+        }
+        ActivePending::CardEndTurnEffect(pending) => match pending.effect {
+            mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { destination, .. } => {
+                let place_label = match destination {
+                    mk_types::effect::CardDeckPosition::Top => "Place on top of deck",
+                    mk_types::effect::CardDeckPosition::Bottom => "Place on bottom of deck",
+                };
+                vec![place_label.to_string(), "Discard normally".to_string()]
+            }
+            mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. } => Vec::new(),
+        },
         // These pending kinds use other action identities and expose no indexed labels.
-        ActivePending::DiscardForBonus(_)
-        | ActivePending::Decompose(_)
+        ActivePending::Decompose(_)
         | ActivePending::MaximalEffect(_)
         | ActivePending::TacticDecision(
             mk_types::pending::PendingTacticDecision::ManaSteal
@@ -600,12 +639,10 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         )
         | ActivePending::LevelUpReward(_)
         | ActivePending::GladeWoundChoice
-        | ActivePending::SourceOpeningReroll { .. }
         | ActivePending::Meditation(_)
         | ActivePending::PlunderDecision
         | ActivePending::UnitMaintenance(_)
         | ActivePending::TerrainCostReduction(_)
-        | ActivePending::CardEndTurnEffect(_)
         | ActivePending::SiteRewardChoice { .. }
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. }

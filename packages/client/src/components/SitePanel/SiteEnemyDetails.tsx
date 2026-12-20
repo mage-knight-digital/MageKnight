@@ -7,7 +7,12 @@ import {
 } from "@mage-knight/shared";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import type { ClientHexEnemy } from "../../rust";
-import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
+import {
+  getEffectiveEnemyAbilities,
+  getEnemyAttackElements,
+  getEnemyAttacks,
+  groupEnemyAttacks,
+} from "../../utils/enemyAttacks";
 import { GameIcon, type GameIconType } from "../Icons";
 
 export const TOKEN_BACK_PATHS: Record<string, string> = {
@@ -30,7 +35,10 @@ export function getAttackIconType(element: Element): GameIconType {
   return element === "physical" ? "attack" : (element as GameIconType);
 }
 
-export function collectUniqueTraits(enemies: readonly ClientHexEnemy[]): {
+export function collectUniqueTraits(
+  enemies: readonly ClientHexEnemy[],
+  hasVariantAmbush = false
+): {
   abilities: Set<string>;
   resistances: Set<string>;
   attackElements: Set<Element>;
@@ -45,7 +53,7 @@ export function collectUniqueTraits(enemies: readonly ClientHexEnemy[]): {
     const definition = ENEMIES[enemyId as keyof typeof ENEMIES];
     if (!definition) continue;
 
-    for (const ability of definition.abilities) {
+    for (const ability of getEffectiveEnemyAbilities(definition.abilities, hasVariantAmbush)) {
       abilities.add(ability);
     }
     for (const resistance of definition.resistances) {
@@ -63,9 +71,10 @@ export function collectUniqueTraits(enemies: readonly ClientHexEnemy[]): {
 
 export interface EnemyDetailsProps {
   enemies: readonly ClientHexEnemy[];
+  hasVariantAmbush?: boolean;
 }
 
-export function EnemyDetails({ enemies }: EnemyDetailsProps) {
+export function EnemyDetails({ enemies, hasVariantAmbush = false }: EnemyDetailsProps) {
   const revealedEnemies = enemies.filter((e) => e.isRevealed && e.tokenId);
   const unrevealedCount = enemies.filter((e) => !e.isRevealed).length;
 
@@ -77,7 +86,7 @@ export function EnemyDetails({ enemies }: EnemyDetailsProps) {
     abilities: uniqueAbilities,
     resistances: uniqueResistances,
     attackElements: uniqueAttackElements,
-  } = collectUniqueTraits(enemies);
+  } = collectUniqueTraits(enemies, hasVariantAmbush);
 
   return (
     <div className="site-panel__enemies">
@@ -104,6 +113,10 @@ export function EnemyDetails({ enemies }: EnemyDetailsProps) {
         const hasResistances = definition.resistances.length > 0;
         const hasSummon = definition.abilities.includes("summon");
         const attackGroups = groupEnemyAttacks(getEnemyAttacks(definition));
+        const effectiveAbilities = getEffectiveEnemyAbilities(
+          definition.abilities,
+          hasVariantAmbush
+        );
 
         return (
           <div key={idx} className="site-panel__enemy">
@@ -151,9 +164,9 @@ export function EnemyDetails({ enemies }: EnemyDetailsProps) {
               </span>
             </div>
 
-            {definition.abilities.length > 0 && (
+            {effectiveAbilities.length > 0 && (
               <div className="site-panel__enemy-traits">
-                {definition.abilities.map((ability) => {
+                {effectiveAbilities.map((ability) => {
                   const desc = ABILITY_DESCRIPTIONS[ability as EnemyAbilityType];
                   const iconType = desc?.icon as GameIconType | undefined;
                   return (

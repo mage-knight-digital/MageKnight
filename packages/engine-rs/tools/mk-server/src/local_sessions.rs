@@ -92,6 +92,8 @@ impl GameSession {
             just_fame_variant,
             city_level,
             random_cities,
+            ambush_variant,
+            random_tile_orientation,
             pursuit_variant,
         } = options;
         let mut result = try_create_training_game_with_options(
@@ -100,8 +102,10 @@ impl GameSession {
             scenario,
             enabled_expansions,
             just_fame_variant,
+            random_tile_orientation,
         )
         .map_err(LobbyError::InvalidPayload)?;
+        result.state.scenario_config.ambush_variant |= ambush_variant;
         if let Some(level) = city_level {
             apply_city_level_override(&mut result.state.scenario_config, Some(level))?;
             result.state.city_level = level;
@@ -146,6 +150,8 @@ impl GameSession {
                 just_fame_variant,
                 city_level: None,
                 random_cities: false,
+                ambush_variant: false,
+                random_tile_orientation: false,
                 pursuit_variant: false,
             },
         )
@@ -164,6 +170,8 @@ impl GameSession {
             just_fame_variant,
             city_level,
             random_cities,
+            ambush_variant,
+            random_tile_orientation,
             pursuit_variant,
         } = options;
         day_night_sequence
@@ -182,6 +190,8 @@ impl GameSession {
         scenario_config.day_night_sequence = day_night_sequence;
         scenario_config.just_fame_variant = just_fame_variant;
         scenario_config.random_cities = random_cities;
+        scenario_config.ambush_variant |= ambush_variant;
+        scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant = pursuit_variant;
         apply_city_level_override(&mut scenario_config, city_level)?;
         let mut state =
@@ -221,6 +231,8 @@ impl GameSession {
                 just_fame_variant,
                 city_level: None,
                 random_cities: false,
+                ambush_variant: false,
+                random_tile_orientation: false,
                 pursuit_variant: false,
             },
         )
@@ -239,6 +251,8 @@ impl GameSession {
             just_fame_variant,
             city_level,
             random_cities,
+            ambush_variant,
+            random_tile_orientation,
             pursuit_variant,
         } = options;
         day_night_sequence
@@ -269,6 +283,8 @@ impl GameSession {
         scenario_config.day_night_sequence = day_night_sequence;
         scenario_config.just_fame_variant = just_fame_variant;
         scenario_config.random_cities = random_cities;
+        scenario_config.ambush_variant |= ambush_variant;
+        scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant = pursuit_variant;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
@@ -401,6 +417,8 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) just_fame_variant: bool,
     pub(crate) city_level: Option<u32>,
     pub(crate) random_cities: bool,
+    pub(crate) ambush_variant: bool,
+    pub(crate) random_tile_orientation: bool,
     pub(crate) pursuit_variant: bool,
 }
 
@@ -418,6 +436,8 @@ pub(crate) struct NewGameParams {
     pub(crate) dev_debug_enabled: bool,
     pub(crate) just_fame_variant: Option<bool>,
     pub(crate) random_cities: Option<bool>,
+    pub(crate) ambush_variant: Option<bool>,
+    pub(crate) random_tile_orientation: Option<bool>,
     pub(crate) pursuit_variant: Option<bool>,
     pub(crate) city_level: Option<u32>,
 }
@@ -438,6 +458,8 @@ pub(crate) fn create_session_from_new_game(
         just_fame_variant: params.just_fame_variant.unwrap_or(false),
         city_level: params.city_level,
         random_cities: params.random_cities.unwrap_or(false),
+        ambush_variant: params.ambush_variant.unwrap_or(false),
+        random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
         pursuit_variant: params.pursuit_variant.unwrap_or(false),
     };
 

@@ -59,6 +59,9 @@ pub struct ClientGameState {
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,
     pub total_rounds: u32,
+    /// Shades of Tezla Ambush Variant: all non-starting-tile rampaging enemies gain Ambush.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_variant: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub day_night_sequence: Option<DayNightSequence>,
