@@ -41,6 +41,7 @@ import {
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   getAvailableHeroes,
@@ -1284,6 +1285,50 @@ describe("day / night sequence setup", () => {
       click("March out");
       expect(launched).toHaveLength(3);
       expect(launched[2]?.cityLevel).toBeUndefined();
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("gates Control Over the Offers strictly to 1p local setup across 1p -> 2p -> 1p", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen onComplete={(config) => launched.push(config)} />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // 1p: Solo Conquest displays the toggle, initially off.
+      click("Solo Conquest");
+      expect(button(VARIANT_LABEL_CONTROL_OVER_OFFERS).getAttribute("aria-pressed")).toBe("false");
+
+      // Turn it on in 1p.
+      click(VARIANT_LABEL_CONTROL_OVER_OFFERS);
+      expect(button(VARIANT_LABEL_CONTROL_OVER_OFFERS).getAttribute("aria-pressed")).toBe("true");
+
+      // Switch to 2p (Full Conquest): toggle disappears and hotseat launch omits controlOverOffers.
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_CONTROL_OVER_OFFERS);
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_CONTROL_OVER_OFFERS);
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.controlOverOffers).toBeUndefined();
+
+      // Switch back to 1p (Solo Conquest): toggle reappears and solo launch carries controlOverOffers: true.
+      click("IAdventure");
+      click("Solo Conquest");
+      expect(button(VARIANT_LABEL_CONTROL_OVER_OFFERS).getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_CONTROL_OVER_OFFERS}</dd>`
+      );
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.controlOverOffers).toBe(true);
     } finally {
       dom.unmount();
     }

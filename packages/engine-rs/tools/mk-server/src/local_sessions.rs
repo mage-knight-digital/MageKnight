@@ -95,6 +95,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            control_over_offers,
         } = options;
         let mut result = try_create_training_game_with_options(
             seed,
@@ -106,6 +107,7 @@ impl GameSession {
         )
         .map_err(LobbyError::InvalidPayload)?;
         result.state.scenario_config.ambush_variant |= ambush_variant;
+        result.state.scenario_config.control_over_offers = control_over_offers;
         if let Some(level) = city_level {
             apply_city_level_override(&mut result.state.scenario_config, Some(level))?;
             result.state.city_level = level;
@@ -153,6 +155,7 @@ impl GameSession {
                 ambush_variant: false,
                 random_tile_orientation: false,
                 pursuit_variant: false,
+                control_over_offers: false,
             },
         )
         .map_err(|e| e.message())
@@ -173,6 +176,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            control_over_offers,
         } = options;
         day_night_sequence
             .validate()
@@ -193,6 +197,7 @@ impl GameSession {
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant = pursuit_variant;
+        scenario_config.control_over_offers = control_over_offers;
         apply_city_level_override(&mut scenario_config, city_level)?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
@@ -234,6 +239,7 @@ impl GameSession {
                 ambush_variant: false,
                 random_tile_orientation: false,
                 pursuit_variant: false,
+                control_over_offers: false,
             },
         )
     }
@@ -254,7 +260,13 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            control_over_offers,
         } = options;
+        if control_over_offers {
+            return Err(LobbyError::InvalidPayload(
+                "Control Over the Offers is only available in solo games.".to_string(),
+            ));
+        }
         day_night_sequence
             .validate()
             .map_err(LobbyError::InvalidPayload)?;
@@ -420,6 +432,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) ambush_variant: bool,
     pub(crate) random_tile_orientation: bool,
     pub(crate) pursuit_variant: bool,
+    pub(crate) control_over_offers: bool,
 }
 
 #[derive(Debug, Default)]
@@ -439,6 +452,7 @@ pub(crate) struct NewGameParams {
     pub(crate) ambush_variant: Option<bool>,
     pub(crate) random_tile_orientation: Option<bool>,
     pub(crate) pursuit_variant: Option<bool>,
+    pub(crate) control_over_offers: Option<bool>,
     pub(crate) city_level: Option<u32>,
 }
 
@@ -461,6 +475,7 @@ pub(crate) fn create_session_from_new_game(
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
         pursuit_variant: params.pursuit_variant.unwrap_or(false),
+        control_over_offers: params.control_over_offers.unwrap_or(false),
     };
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {
@@ -530,9 +545,16 @@ pub(crate) fn create_session_from_new_game(
                 options,
             )
         }
-        LaunchMode::Online => Err(LobbyError::InvalidPayload(
-            "Online launch mode uses POST /games or create_room / join_game.".into(),
-        )),
+        LaunchMode::Online => {
+            if options.control_over_offers {
+                return Err(LobbyError::InvalidPayload(
+                    "Control Over the Offers is only available in solo games.".to_string(),
+                ));
+            }
+            Err(LobbyError::InvalidPayload(
+                "Online launch mode uses POST /games or create_room / join_game.".into(),
+            ))
+        }
     }
 }
 

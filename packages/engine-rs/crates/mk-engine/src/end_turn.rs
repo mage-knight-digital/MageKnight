@@ -1193,6 +1193,29 @@ fn finish_round(state: &mut GameState) -> EndTurnResult {
 
 /// Complete the round transition after tactic removal (or immediately when skipped).
 pub(crate) fn finish_round_after_tactic_removal(state: &mut GameState) -> EndTurnResult {
+    let reached_round_limit = state.round >= state.scenario_config.total_rounds;
+    let should_end_from_final_turns =
+        state.scenario_end_triggered && state.final_turns_remaining.is_some_and(|r| r > 0);
+
+    if reached_round_limit || should_end_from_final_turns {
+        finalize_game_end(state);
+        return EndTurnResult::GameEnded;
+    }
+
+    if state.scenario_config.control_over_offers && state.players.len() == 1 {
+        let can_remove_middle_aa =
+            state.offers.advanced_actions.len() >= mk_data::offers::AA_OFFER_SIZE;
+        let can_remove_middle_spell =
+            state.offers.spells.len() >= mk_data::offers::SPELL_OFFER_SIZE;
+        if can_remove_middle_aa || can_remove_middle_spell {
+            state.players[0].pending.active = Some(ActivePending::ControlOverOffers {
+                can_remove_middle_aa,
+                can_remove_middle_spell,
+            });
+            return EndTurnResult::AwaitingEndTurnChoice;
+        }
+    }
+
     let darkness_check = end_round(state);
     if state.game_ended {
         EndTurnResult::GameEnded
@@ -1706,6 +1729,16 @@ pub(crate) fn resolve_next_round_time_of_day(
 ///
 /// Matches TS `createEndRoundCommand()` in `endRound/index.ts`.
 pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
+    end_round_with_offer_choices(state, false, false)
+}
+
+/// Process end of round with optional middle-card removal for the solo
+/// Control Over the Offers variant.
+pub(crate) fn end_round_with_offer_choices(
+    state: &mut GameState,
+    remove_middle_aa: bool,
+    remove_middle_spell: bool,
+) -> Option<DarknessCheckOutcome> {
     let reached_round_limit = state.round >= state.scenario_config.total_rounds;
 
     // Rulebook: "If the Round ends during [final turns], the game ends immediately."
@@ -1784,6 +1817,10 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
     );
 
     // 3. Dummy offer gains (solo mode — before offer refresh)
+    // Capture offer sizes before `process_dummy_offer_gains` pops the bottom AA.
+    let had_aa_middle = state.offers.advanced_actions.len() >= mk_data::offers::AA_OFFER_SIZE;
+    let had_spell_middle = state.offers.spells.len() >= mk_data::offers::SPELL_OFFER_SIZE;
+    let has_dummy = state.dummy_player.is_some();
     if let Some(ref mut dummy) = state.dummy_player {
         crate::dummy_player::process_dummy_offer_gains(
             dummy,
@@ -1793,13 +1830,21 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
     }
 
     // 4. Offer refresh
-    mk_data::offers::refresh_offer(
+    // When dummy player already popped the bottom AA into its discard pile, skip the
+    // second bottom pop here so the solo AA offer replenishes back to `AA_OFFER_SIZE`.
+    mk_data::offers::refresh_offer_slots(
         &mut state.offers.advanced_actions,
         &mut state.decks.advanced_action_deck,
+        mk_data::offers::AA_OFFER_SIZE,
+        !has_dummy,
+        remove_middle_aa && had_aa_middle,
     );
-    mk_data::offers::refresh_offer(
+    mk_data::offers::refresh_offer_slots(
         &mut state.offers.spells,
         &mut state.decks.spell_deck,
+        mk_data::offers::SPELL_OFFER_SIZE,
+        true,
+        remove_middle_spell && had_spell_middle,
     );
     // Unit offer: clear and redraw (player_count + 2)
     let unit_offer_size = state.players.len() + 2;
@@ -5570,11 +5615,12 @@ mod tests {
 
         end_round(&mut state);
 
-        // Old monastery AA should have been returned + 1 new drawn (1 unburned monastery)
+        // Old monastery AA should have been returned + 1 new drawn (1 unburned monastery).
+        // In solo with a dummy player, the dummy takes the bottom AA (net -1 from the deck
+        // to replenish the offer back to AA_OFFER_SIZE), while monastery refresh is net 0.
         assert_eq!(state.offers.monastery_advanced_actions.len(), 1);
-        // The card should be different from mana_storm (returned to deck, new one drawn)
-        // (Deck size stays same: 1 returned + 1 drawn = net 0)
-        assert_eq!(state.decks.advanced_action_deck.len(), aa_deck_size_before);
+        assert_eq!(state.offers.advanced_actions.len(), mk_data::offers::AA_OFFER_SIZE);
+        assert_eq!(state.decks.advanced_action_deck.len(), aa_deck_size_before - 1);
     }
 
     #[test]

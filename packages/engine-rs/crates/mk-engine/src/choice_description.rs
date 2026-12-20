@@ -455,6 +455,7 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
                 .map(|d| d.name)
                 .unwrap_or(pending.enemy_id.as_str())
         )),
+        ActivePending::ControlOverOffers { .. } => Cow::Borrowed("Control Over the Offers"),
     }
 }
 
@@ -517,6 +518,22 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
                 ),
                 "Keep wounds (keep Banner of Protection)".to_string(),
             ]
+        }
+        ActivePending::ControlOverOffers {
+            can_remove_middle_aa,
+            can_remove_middle_spell,
+        } => {
+            let mut opts = vec!["Bottom cards only".to_string()];
+            if *can_remove_middle_aa {
+                opts.push("Also remove middle Advanced Action".to_string());
+            }
+            if *can_remove_middle_spell {
+                opts.push("Also remove middle Spell".to_string());
+            }
+            if *can_remove_middle_aa && *can_remove_middle_spell {
+                opts.push("Also remove middle from both offers".to_string());
+            }
+            opts
         }
         ActivePending::Training(t) => match t.phase {
             mk_types::pending::BookOfWisdomPhase::SelectCard => player
@@ -869,7 +886,8 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::CrystalRollColorChoice { .. }
         | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_)
-        | ActivePending::PursuitMoveChoice(_) => None,
+        | ActivePending::PursuitMoveChoice(_)
+        | ActivePending::ControlOverOffers { .. } => None,
     }
 }
 

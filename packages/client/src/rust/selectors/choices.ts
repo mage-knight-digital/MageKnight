@@ -127,3 +127,25 @@ export function extractManaSearchOptions(actions: LegalAction[]): ManaSearchOpti
   }
   return result;
 }
+
+export interface ControlOverOffersOption {
+  readonly removeMiddleAa: boolean;
+  readonly removeMiddleSpell: boolean;
+  readonly action: LegalAction;
+}
+
+export function extractControlOverOffersOptions(
+  actions: readonly LegalAction[]
+): ControlOverOffersOption[] {
+  const result: ControlOverOffersOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && "ResolveControlOverOffers" in action) {
+      result.push({
+        removeMiddleAa: action.ResolveControlOverOffers.remove_middle_aa,
+        removeMiddleSpell: action.ResolveControlOverOffers.remove_middle_spell,
+        action,
+      });
+    }
+  }
+  return result;
+}

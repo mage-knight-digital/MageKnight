@@ -251,6 +251,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "controlOverOffers")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        control_over_offers: Option<bool>,
         #[serde(default, rename = "cityLevel")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         city_level: Option<u32>,

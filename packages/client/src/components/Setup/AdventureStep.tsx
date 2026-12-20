@@ -29,6 +29,7 @@ import {
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
+  VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_DESCRIPTION,
@@ -82,6 +83,9 @@ interface AdventureStepProps {
   readonly onToggleAmbushVariant?: () => void;
   readonly pursuitVariant?: boolean;
   readonly onTogglePursuitVariant?: () => void;
+  /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
+  readonly controlOverOffers?: boolean;
+  readonly onToggleControlOverOffers?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -118,6 +122,8 @@ export function AdventureStep({
   onToggleAmbushVariant,
   pursuitVariant,
   onTogglePursuitVariant,
+  controlOverOffers,
+  onToggleControlOverOffers,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -342,7 +348,8 @@ export function AdventureStep({
         {((randomCities !== undefined && onToggleRandomCities) ||
           (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
           (ambushVariant !== undefined && onToggleAmbushVariant) ||
-          (pursuitVariant !== undefined && onTogglePursuitVariant)) && (
+          (pursuitVariant !== undefined && onTogglePursuitVariant) ||
+          (controlOverOffers !== undefined && onToggleControlOverOffers)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
             {randomCities !== undefined && onToggleRandomCities && (
@@ -384,6 +391,16 @@ export function AdventureStep({
                 title={VARIANT_PURSUIT_DESCRIPTION}
               >
                 {VARIANT_PURSUIT_LABEL}
+              </button>
+            )}
+            {controlOverOffers !== undefined && onToggleControlOverOffers && (
+              <button
+                type="button"
+                className={`setup-toggle ${controlOverOffers ? "is-on" : ""}`}
+                onClick={onToggleControlOverOffers}
+                aria-pressed={controlOverOffers}
+              >
+                {VARIANT_LABEL_CONTROL_OVER_OFFERS}
               </button>
             )}
           </div>

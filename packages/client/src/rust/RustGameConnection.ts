@@ -8,6 +8,7 @@
 
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
+  GAME_LAUNCH_MODE_SOLO,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
   type GameConfig,
@@ -685,6 +686,8 @@ function extractSharedLaunchFields(
   const randomTileOrientation = config.randomTileOrientation === true;
   const ambushVariant = config.ambushVariant === true;
   const pursuitVariant = config.pursuitVariant === true;
+  const controlOverOffers =
+    config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
   const cityLevel = config.cityLevel;
   const abandonFields = abandonCredentials
     ? {
@@ -701,6 +704,7 @@ function extractSharedLaunchFields(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    controlOverOffers,
     cityLevel,
     abandonFields,
   };
@@ -766,6 +770,7 @@ function buildNewGameMessage(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    controlOverOffers,
     cityLevel,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
@@ -806,6 +811,7 @@ function buildNewGameMessage(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(controlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...abandonFields,
   };

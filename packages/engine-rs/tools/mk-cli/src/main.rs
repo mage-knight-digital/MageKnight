@@ -1223,6 +1223,15 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ResolvePursuitMove { target } => {
             format!("Move pursuing enemy to ({},{})", target.q, target.r)
         }
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa,
+            remove_middle_spell,
+        } => match (*remove_middle_aa, *remove_middle_spell) {
+            (false, false) => "Refresh offers (bottom cards only)".into(),
+            (true, false) => "Refresh offers (also remove middle AA)".into(),
+            (false, true) => "Refresh offers (also remove middle Spell)".into(),
+            (true, true) => "Refresh offers (also remove middle AA & Spell)".into(),
+        },
         LegalAction::ResolveHexCostReduction { coordinate } => {
             format!("Reduce cost at hex ({},{})", coordinate.q, coordinate.r)
         }

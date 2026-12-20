@@ -1433,6 +1433,9 @@ pub struct ScenarioConfig {
     /// tiles gain Pursuit targeting the player who revealed that tile.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pursuit_variant: bool,
+    /// Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_over_offers: bool,
     /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allows_concede: bool,

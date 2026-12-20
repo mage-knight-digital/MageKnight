@@ -202,6 +202,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::PlunderSite => "PLUNDER_VILLAGE",
         LegalAction::EndMovement => crate::vocab::ACTION_END_MOVEMENT,
         LegalAction::ResolvePursuitMove { .. } => crate::vocab::ACTION_RESOLVE_PURSUIT_MOVE,
+        LegalAction::ResolveControlOverOffers { .. } => {
+            crate::vocab::ACTION_RESOLVE_CONTROL_OVER_OFFERS
+        }
         LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
@@ -452,6 +455,20 @@ fn populate_action_features(
                 .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
             scalars[SLOT_TARGET_DQ] = scale((target.q - pos.q) as f32, 10.0);
             scalars[SLOT_TARGET_DR] = scale((target.r - pos.r) as f32, 10.0);
+        }
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa,
+            remove_middle_spell,
+        } => {
+            scalars[SLOT_IS_END] = if !remove_middle_aa && !remove_middle_spell {
+                1.0
+            } else {
+                0.0
+            };
+            scalars[SLOT_AMOUNT] =
+                ((*remove_middle_aa as u8 + *remove_middle_spell as u8) as f32) / 2.0;
+            scalars[SLOT_CHOICE_INDEX] =
+                ((*remove_middle_aa as usize) + (*remove_middle_spell as usize) * 2) as f32 / 5.0;
         }
         LegalAction::ChallengeRampaging { hex } | LegalAction::AddRampagingHex { hex } => {
             let pos = player
@@ -1450,6 +1467,10 @@ mod tests {
             LegalAction::ConfirmRampagingChallenge,
             LegalAction::EndMovement,
             LegalAction::ResolvePursuitMove { target: hex },
+            LegalAction::ResolveControlOverOffers {
+                remove_middle_aa: true,
+                remove_middle_spell: false,
+            },
             LegalAction::DeclareBlock { enemy_instance_id: enemy_inst.clone(), attack_index: 0 },
             LegalAction::ResolveAttack,
             LegalAction::SpendMoveOnCumbersome { enemy_instance_id: enemy_inst.clone() },

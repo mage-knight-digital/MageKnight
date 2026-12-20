@@ -406,6 +406,11 @@ pub enum LegalAction {
     ResolveVolkareAttack {
         decision: VolkareAttackDecision,
     },
+    /// Resolve the Control Over the Offers round-end choice (solo variant).
+    ResolveControlOverOffers {
+        remove_middle_aa: bool,
+        remove_middle_spell: bool,
+    },
     Undo,
 }
 

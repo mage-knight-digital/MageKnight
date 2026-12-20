@@ -921,6 +921,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            control_over_offers,
             city_level,
             abandon_session_id,
             abandon_session_token,
@@ -965,6 +966,7 @@ async fn handle_ws_text_frame(
                     ambush_variant,
                     random_tile_orientation,
                     pursuit_variant,
+                    control_over_offers,
                     city_level,
                 },
                 abandon_session_id.as_deref(),
@@ -1024,6 +1026,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: None,
                     random_tile_orientation: None,
                     pursuit_variant: None,
+                    control_over_offers: None,
                     city_level: None,
                 },
                 abandon_session_id.as_deref(),
@@ -8628,5 +8631,65 @@ mod tests {
         assert!(saw_pursuit_variant, "expected started state_update with pursuitVariant: true");
 
         server_task.abort();
+    }
+
+    #[test]
+    fn control_over_offers_propagates_for_solo_and_rejects_non_solo() {
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            control_over_offers: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.control_over_offers);
+
+        // Also cover the training preset path (`GameSession::new_solo_with_options`).
+        let training_solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            control_over_offers: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(training_solo.state.scenario_config.control_over_offers);
+
+        let hotseat_err = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            control_over_offers: Some(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(
+            hotseat_err.message(),
+            "Control Over the Offers is only available in solo games."
+        );
+
+        let online_err = create_session_from_new_game(NewGameParams {
+            launch_mode: Some(LaunchMode::Online),
+            control_over_offers: Some(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(
+            online_err.message(),
+            "Control Over the Offers is only available in solo games."
+        );
     }
 }

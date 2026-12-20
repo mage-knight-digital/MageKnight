@@ -182,7 +182,8 @@ impl UndoPolicy {
             | LegalAction::ResolveUnitMaintenance { .. }
             | LegalAction::ResolveCrystalRollColor { .. }
             | LegalAction::ForfeitUnitReward
-            | LegalAction::DisbandUnitForReward { .. } => Self::Checkpoint,
+            | LegalAction::DisbandUnitForReward { .. }
+            | LegalAction::ResolveControlOverOffers { .. } => Self::Checkpoint,
         };
 
         if is_cross_player {

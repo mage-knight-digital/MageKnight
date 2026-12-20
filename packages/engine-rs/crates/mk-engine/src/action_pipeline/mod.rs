@@ -371,6 +371,15 @@ fn dispatch_action(
         LegalAction::ResolveVolkareAttack { decision } => {
             crate::volkare::apply_resolve_volkare_attack(state, player_idx, *decision)
         }
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa,
+            remove_middle_spell,
+        } => choices::apply_resolve_control_over_offers(
+            state,
+            player_idx,
+            *remove_middle_aa,
+            *remove_middle_spell,
+        ),
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
@@ -749,6 +758,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::DisbandUnitForReward { .. }
         | LegalAction::AddRampagingHex { .. }
         | LegalAction::ConfirmRampagingChallenge
+        | LegalAction::ResolveControlOverOffers { .. }
         | LegalAction::ResolveGladeWound { .. } => false,
     }
 }

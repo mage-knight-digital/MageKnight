@@ -151,6 +151,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance",
         LegalAction::EndMovement => "EndMovement",
         LegalAction::ResolvePursuitMove { .. } => "ResolvePursuitMove",
+        LegalAction::ResolveControlOverOffers { .. } => "ResolveControlOverOffers",
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction",
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction",
         LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor",
@@ -428,6 +429,10 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::EndMovement,
         LegalAction::ResolvePursuitMove { target: coord },
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: true,
+            remove_middle_spell: false,
+        },
         LegalAction::ResolveHexCostReduction { coordinate: coord },
         LegalAction::ResolveTerrainCostReduction {
             terrain: Terrain::Forest,
@@ -455,7 +460,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 88);
+    assert_eq!(unique_tags.len(), 89);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

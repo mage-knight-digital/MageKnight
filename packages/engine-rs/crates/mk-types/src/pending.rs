@@ -1033,6 +1033,11 @@ pub enum ActivePending {
     ChallengeRampagingSelection(PendingRampagingChallenge),
     /// Player is choosing which tied closest revealed hex a pursuing enemy moves into.
     PursuitMoveChoice(PendingPursuitMoveChoice),
+    /// Lost Legion solo variant: optional middle-card removal before round-end offer refresh.
+    ControlOverOffers {
+        can_remove_middle_aa: bool,
+        can_remove_middle_spell: bool,
+    },
 }
 
 /// Pending tie-break hex choice for a pursuing enemy token's end-of-movement step.

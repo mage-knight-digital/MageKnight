@@ -409,7 +409,8 @@ export function createGameConfigForSetup(
   randomCities = false,
   randomTileOrientation = false,
   ambushVariant = false,
-  pursuitVariant = false
+  pursuitVariant = false,
+  controlOverOffers = false
 ): GameConfig | null {
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
@@ -438,6 +439,7 @@ export function createGameConfigForSetup(
     balancedDevelopment && supportsBalancedDevelopment(launchConfig.scenarioId);
   const effectiveJustFame =
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
+  const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -454,6 +456,7 @@ export function createGameConfigForSetup(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
   };
 }
@@ -554,6 +557,7 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [controlOverOffers, setControlOverOffers] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
@@ -591,6 +595,8 @@ export function SetupScreen({
     launchConfig && supportsBalancedDevelopment(launchConfig.scenarioId)
   );
   const effectiveBalanced = supportsBalanced && balancedDevelopment;
+  const supportsControlOverOffers = !isOnlineCreate && playerCount === 1;
+  const effectiveControlOverOffers = supportsControlOverOffers && controlOverOffers;
   const effectiveJustFame =
     !isOnlineCreate &&
     enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
@@ -658,6 +664,10 @@ export function SetupScreen({
 
   const handleTogglePursuitVariant = useCallback(() => {
     setPursuitVariant((prev) => !prev);
+  }, []);
+
+  const handleToggleControlOverOffers = useCallback(() => {
+    setControlOverOffers((prev) => !prev);
   }, []);
 
   const handlePlayerCountChange = useCallback(
@@ -798,7 +808,8 @@ export function SetupScreen({
       randomCities,
       randomTileOrientation,
       ambushVariant,
-      pursuitVariant
+      pursuitVariant,
+      effectiveControlOverOffers
     );
     if (config) onComplete(config);
   }, [
@@ -806,6 +817,7 @@ export function SetupScreen({
     dayNightSequence,
     effectiveBalanced,
     effectiveCityLevel,
+    effectiveControlOverOffers,
     effectiveJustFame,
     enabledExpansions,
     launchConfig,
@@ -864,6 +876,10 @@ export function SetupScreen({
           onToggleAmbushVariant={handleToggleAmbushVariant}
           pursuitVariant={pursuitVariant}
           onTogglePursuitVariant={handleTogglePursuitVariant}
+          controlOverOffers={supportsControlOverOffers ? controlOverOffers : undefined}
+          onToggleControlOverOffers={
+            supportsControlOverOffers ? handleToggleControlOverOffers : undefined
+          }
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -902,6 +918,7 @@ export function SetupScreen({
           randomTileOrientation={randomTileOrientation}
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
+          controlOverOffers={effectiveControlOverOffers}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

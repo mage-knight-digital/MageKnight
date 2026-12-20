@@ -554,3 +554,49 @@ pub(super) fn apply_resolve_banner_protection(
     turn_flow::end_turn_result_to_apply(end_turn::end_turn(state, player_idx), state)
 }
 
+pub(super) fn apply_resolve_control_over_offers(
+    state: &mut GameState,
+    player_idx: usize,
+    remove_middle_aa: bool,
+    remove_middle_spell: bool,
+) -> Result<ApplyResult, ApplyError> {
+    let (can_remove_middle_aa, can_remove_middle_spell) =
+        match state.players[player_idx].pending.active.take() {
+            Some(ActivePending::ControlOverOffers {
+                can_remove_middle_aa,
+                can_remove_middle_spell,
+            }) => (can_remove_middle_aa, can_remove_middle_spell),
+            other => {
+                state.players[player_idx].pending.active = other;
+                return Err(ApplyError::InternalError(
+                    "ResolveControlOverOffers: no active ControlOverOffers pending".to_string(),
+                ));
+            }
+        };
+
+    if state.players.len() != 1
+        || (remove_middle_aa && !can_remove_middle_aa)
+        || (remove_middle_spell && !can_remove_middle_spell)
+    {
+        state.players[player_idx].pending.active = Some(ActivePending::ControlOverOffers {
+            can_remove_middle_aa,
+            can_remove_middle_spell,
+        });
+        return Err(ApplyError::InternalError(
+            "ResolveControlOverOffers: invalid middle-card removal selection".to_string(),
+        ));
+    }
+
+    let darkness_check =
+        end_turn::end_round_with_offer_choices(state, remove_middle_aa, remove_middle_spell);
+    let result = if state.game_ended {
+        end_turn::EndTurnResult::GameEnded
+    } else {
+        end_turn::EndTurnResult::RoundEnded {
+            new_round: state.round,
+            darkness_check,
+        }
+    };
+    turn_flow::end_turn_result_to_apply(Ok(result), state)
+}
+

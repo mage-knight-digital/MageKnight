@@ -8,8 +8,8 @@ use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE, MODE_PENDING_VOLKARE_ATTACK,
-    MODE_VOCAB,
+    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_PURSUIT_MOVE_CHOICE,
+    MODE_PENDING_RAMPAGING_CHALLENGE, MODE_PENDING_VOLKARE_ATTACK, MODE_VOCAB,
 };
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
@@ -74,6 +74,7 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             | ActivePending::CrystalChoice { .. } => "pending_crystal_roll",
             ActivePending::ChallengeRampagingSelection(_) => MODE_PENDING_RAMPAGING_CHALLENGE,
             ActivePending::PursuitMoveChoice(_) => MODE_PENDING_PURSUIT_MOVE_CHOICE,
+            ActivePending::ControlOverOffers { .. } => MODE_PENDING_CONTROL_OVER_OFFERS,
         };
     }
 
@@ -364,6 +365,13 @@ mod tests {
                     },
                 ),
                 MODE_PENDING_PURSUIT_MOVE_CHOICE,
+            ),
+            (
+                ActivePending::ControlOverOffers {
+                    can_remove_middle_aa: true,
+                    can_remove_middle_spell: true,
+                },
+                MODE_PENDING_CONTROL_OVER_OFFERS,
             ),
         ];
 
