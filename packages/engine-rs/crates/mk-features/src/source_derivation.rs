@@ -10,9 +10,9 @@ use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
-    SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_PURSUIT_MOVE_CHOICE,
-    SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
+    SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_CONTROL_OVER_OFFERS_RESOLVE, SOURCE_MAZE_ABANDON,
+    SOURCE_MAZE_PATH, SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK,
+    SOURCE_PURSUIT_MOVE_CHOICE, SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
     SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
@@ -34,6 +34,7 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::ChallengeRampaging { .. } => "normal.challenge",
         LegalAction::EndMovement => SOURCE_NORMAL_END_MOVEMENT,
         LegalAction::ResolvePursuitMove { .. } => SOURCE_PURSUIT_MOVE_CHOICE,
+        LegalAction::ResolveControlOverOffers { .. } => SOURCE_CONTROL_OVER_OFFERS_RESOLVE,
         LegalAction::AddRampagingHex { .. } => SOURCE_RAMPAGING_CHALLENGE_ADD,
         LegalAction::ConfirmRampagingChallenge => SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
 
@@ -583,6 +584,10 @@ mod tests {
             LegalAction::ConfirmRampagingChallenge,
             LegalAction::EndMovement,
             LegalAction::ResolvePursuitMove { target: hex },
+            LegalAction::ResolveControlOverOffers {
+                remove_middle_aa: false,
+                remove_middle_spell: false,
+            },
             LegalAction::ResolveTerrainCostReduction {
                 terrain: Terrain::Plains,
             },
