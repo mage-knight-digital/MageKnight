@@ -126,7 +126,25 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         });
     let all_non_summoned_defeated = non_summoned_count > 0 && all_non_summoned_defeated;
     let all_volkare_troops_defeated = combat.all_volkare_troops_defeated();
-    let site_conquered = if combat.is_volkare_combat() || combat.combat_context == CombatContext::Pursuit {
+    let has_combat_hex_defender = combat.enemies.iter().any(|e| {
+        !e.is_summoned()
+            && !e.is_volkare()
+            && match &e.origin {
+                CombatEnemyOrigin::MapToken { hex_coord, .. } => {
+                    Some(*hex_coord) == combat.combat_hex_coord
+                }
+                CombatEnemyOrigin::EncounterOnly { .. } => true,
+                CombatEnemyOrigin::Pursuer { .. }
+                | CombatEnemyOrigin::Summoned { .. }
+                | CombatEnemyOrigin::SummonedReturned
+                | CombatEnemyOrigin::VolkareTroop { .. }
+                | CombatEnemyOrigin::VolkarePersonal { .. } => false,
+            }
+    });
+    let site_conquered = if combat.is_volkare_combat()
+        || combat.combat_context == CombatContext::Pursuit
+        || !has_combat_hex_defender
+    {
         false
     } else {
         (has_any_required && all_required_defeated)

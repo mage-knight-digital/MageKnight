@@ -990,6 +990,25 @@ pub(crate) fn extend_entries_dedup_pursuers(
     }
 }
 
+/// Filter `mover_ids` to exclude any pursuer already participating in `entries`.
+pub(crate) fn filter_unengaged_pursuer_movers(
+    mover_ids: Vec<u64>,
+    entries: &[CombatEnemyEntry],
+) -> Vec<u64> {
+    mover_ids
+        .into_iter()
+        .filter(|mover_id| {
+            !entries.iter().any(|entry| {
+                matches!(
+                    entry.origin,
+                    mk_types::state::CombatEnemyOrigin::Pursuer { pursuer_id, .. }
+                        if pursuer_id == *mover_id
+                )
+            })
+        })
+        .collect()
+}
+
 /// Find all hexes adjacent to `center` containing active rampaging enemies, sorted by `(q, r)`.
 pub(crate) fn find_adjacent_rampaging_hexes(state: &GameState, center: HexCoord) -> Vec<HexCoord> {
     let mut hexes = Vec::new();
@@ -1479,10 +1498,11 @@ pub fn execute_move(
                 )
                 .map_err(MoveError::CombatFailed)?;
                 if let Some(snap) = pursuit_snapshot {
+                    let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &all_entries);
                     crate::pursuit::advance_pursuit_movers(
                         state,
                         player_idx,
-                        snap.mover_ids,
+                        mover_ids,
                         false,
                         None,
                         true,
@@ -1538,10 +1558,11 @@ pub fn execute_move(
                 )
                 .map_err(MoveError::CombatFailed)?;
                 if let Some(snap) = pursuit_snapshot {
+                    let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
                     crate::pursuit::advance_pursuit_movers(
                         state,
                         player_idx,
-                        snap.mover_ids,
+                        mover_ids,
                         false,
                         None,
                         true,

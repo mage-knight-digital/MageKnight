@@ -1310,3 +1310,227 @@ fn pursuit_variant_non_rampaging_pursuer_does_not_block_or_grant_rep() {
     crate::action_pipeline::combat_end::end_combat(&mut state, 0);
     assert_eq!(state.players[0].reputation, rep_before);
 }
+
+#[test]
+fn pursuit_variant_defeating_pursuer_on_tomb_or_mine_does_not_conquer_site() {
+    use crate::pursuit::assign_rampaging_pursuer;
+
+    // 1. Unconquered Tomb: challenging and defeating only a pursuing rampager must NOT conquer it.
+    let (mut state, mut undo) = setup_pursuit_game();
+    state.scenario_config.pursuit_variant = true;
+    let tomb_coord = HexCoord::new(1, 0);
+    state.map.hexes.insert(
+        tomb_coord.key(),
+        make_hex(
+            tomb_coord,
+            Terrain::Hills,
+            Some(make_site(SiteType::Tomb, false, false)),
+        ),
+    );
+    let p0_id = state.players[0].id.clone();
+    let orc_id = assign_rampaging_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        tomb_coord,
+        p0_id.clone(),
+        RampagingEnemyType::OrcMarauder,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: tomb_coord },
+        epoch,
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+    crate::action_pipeline::combat_end::end_combat(&mut state, 0);
+
+    let tomb_hex = state.map.hexes.get(&tomb_coord.key()).unwrap();
+    let tomb_site = tomb_hex.site.as_ref().unwrap();
+    assert!(!tomb_site.is_conquered, "pure-pursuer combat must not conquer Tomb");
+    assert!(tomb_site.owner.is_none());
+    assert!(tomb_hex.shield_tokens.is_empty());
+    assert!(
+        state.players[0].pending.deferred.is_empty(),
+        "must not queue Tomb spell/artifact reward"
+    );
+    assert!(!state.pursuing_enemies.iter().any(|p| p.id == orc_id));
+
+    // 2. Unconquered Mine under mines_require_liberation: must NOT liberate Mine, grant Mine rep, or trigger end.
+    let (mut state2, mut undo2) = setup_pursuit_game();
+    state2.scenario_config.pursuit_variant = true;
+    state2.scenario_config.mines_require_liberation = true;
+    state2.scenario_config.end_trigger = ScenarioEndTrigger::TilesRevealedAndMinesLiberated;
+    state2.map.tile_deck.countryside.clear();
+    state2.map.tile_deck.core.clear();
+    let mine_coord = HexCoord::new(1, 0);
+    let mut mine_site = make_site(SiteType::Mine, false, false);
+    mine_site.mine_color = Some(BasicManaColor::Red);
+    let mut mine_hex = make_hex(mine_coord, Terrain::Hills, Some(mine_site));
+    mine_hex.tile_id = TileId::Countryside2;
+    state2.map.hexes.insert(mine_coord.key(), mine_hex);
+    let p0_id2 = state2.players[0].id.clone();
+    assign_rampaging_pursuer(
+        &mut state2,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        mine_coord,
+        p0_id2,
+        RampagingEnemyType::OrcMarauder,
+    )
+    .unwrap();
+
+    let rep_before = state2.players[0].reputation;
+    let epoch = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::ChallengeRampaging { hex: mine_coord },
+        epoch,
+    )
+    .unwrap();
+    state2.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+    crate::action_pipeline::combat_end::end_combat(&mut state2, 0);
+
+    let mine_hex_after = state2.map.hexes.get(&mine_coord.key()).unwrap();
+    let mine_site_after = mine_hex_after.site.as_ref().unwrap();
+    assert!(!mine_site_after.is_conquered, "pure-pursuer combat must not liberate Mine");
+    assert!(mine_site_after.owner.is_none());
+    assert!(mine_hex_after.shield_tokens.is_empty());
+    assert_eq!(
+        state2.players[0].reputation,
+        rep_before + 1,
+        "only Orc Marauder +1 rampaging bonus should apply, not Mine liberation rep"
+    );
+    assert!(!state2.scenario_end_triggered);
+}
+
+#[test]
+fn pursuit_variant_fighting_pursuer_not_moved_on_safe_hex_or_ambush_provocation() {
+    use crate::pursuit::assign_rampaging_pursuer;
+
+    // 1. Safe-location provocation: skirting adjacent pursuing rampager onto a Village.
+    let (mut state, mut undo) = setup_pursuit_game();
+    state.scenario_config.pursuit_variant = true;
+    let start = HexCoord::new(0, 0);
+    let orc_coord = HexCoord::new(1, 0);
+    let village_coord = HexCoord::new(1, -1);
+    for c in [start, orc_coord] {
+        state.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+    state.map.hexes.insert(
+        village_coord.key(),
+        make_hex(
+            village_coord,
+            Terrain::Plains,
+            Some(make_site(SiteType::Village, false, false)),
+        ),
+    );
+    let p0_id = state.players[0].id.clone();
+    let orc_id = assign_rampaging_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        orc_coord,
+        p0_id,
+        RampagingEnemyType::OrcMarauder,
+    )
+    .unwrap();
+    state.players[0].position = Some(start);
+    state.players[0].move_points = 10;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move {
+            target: village_coord,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.combat.is_some(), "provocation onto Village still enters combat");
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "fighting pursuer must not trigger PursuitMoveChoice mid-combat"
+    );
+    let orc_after = state.pursuing_enemies.iter().find(|p| p.id == orc_id).unwrap();
+    assert_eq!(
+        orc_after.coord, orc_coord,
+        "fighting pursuer must not move onto the safe Village hex mid-combat"
+    );
+
+    // 2. Distance-2 Ambush provocation: pursuing rampager granted Ambush provokes from distance 2
+    //    and must stay put rather than stepping closer via advance_pursuit_movers.
+    let (mut state2, mut undo2) = setup_pursuit_game();
+    state2.scenario_config.pursuit_variant = true;
+    let move_from = HexCoord::new(1, 0);
+    let move_to = HexCoord::new(1, -1);
+    let mid_coord = HexCoord::new(2, -1);
+    let ambush_coord = HexCoord::new(3, -1);
+    for c in [move_from, move_to, mid_coord, ambush_coord] {
+        state2.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+    let p0_id2 = state2.players[0].id.clone();
+    let ambush_token = EnemyTokenId::from(ORC_PROWLERS_TOKEN);
+    let ambush_id = assign_rampaging_pursuer(
+        &mut state2,
+        ambush_token.clone(),
+        ambush_coord,
+        p0_id2.clone(),
+        RampagingEnemyType::OrcMarauder,
+    )
+    .unwrap();
+    state2.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: ModifierId::from("test_ambush"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("test_card"),
+            player_id: p0_id2.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: ambush_token.as_str().to_string(),
+        },
+        effect: mk_types::modifier::ModifierEffect::GrantEnemyAbility {
+            ability: EnemyAbilityType::Ambush,
+        },
+        created_at_round: 0,
+        created_by_player_id: p0_id2,
+    });
+    state2.players[0].position = Some(move_from);
+    state2.players[0].move_points = 10;
+
+    let epoch = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::Move {
+            target: move_to,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state2.combat.is_some(), "distance-2 Ambush provocation enters combat");
+    assert!(
+        state2.players[0].pending.active.is_none(),
+        "ambushing pursuer must not trigger PursuitMoveChoice mid-combat"
+    );
+    let ambush_after = state2
+        .pursuing_enemies
+        .iter()
+        .find(|p| p.id == ambush_id)
+        .unwrap();
+    assert_eq!(
+        ambush_after.coord, ambush_coord,
+        "ambushing pursuer already in combat must not advance mid-combat"
+    );
+}

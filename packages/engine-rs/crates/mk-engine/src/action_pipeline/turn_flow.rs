@@ -137,10 +137,12 @@ fn enter_rampaging_challenge_combat(
             )
             .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
             if let Some(snap) = pursuit_snapshot {
+                let mover_ids =
+                    movement::filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
                 crate::pursuit::advance_pursuit_movers(
                     state,
                     player_idx,
-                    snap.mover_ids,
+                    mover_ids,
                     false,
                     None,
                     true,
@@ -186,10 +188,12 @@ fn enter_rampaging_challenge_combat(
                 ApplyError::InternalError(format!("enter_assault_combat failed: {:?}", e))
             })?;
             if let Some(snap) = pursuit_snapshot {
+                let mover_ids =
+                    movement::filter_unengaged_pursuer_movers(snap.mover_ids, &all_entries);
                 crate::pursuit::advance_pursuit_movers(
                     state,
                     player_idx,
-                    snap.mover_ids,
+                    mover_ids,
                     false,
                     None,
                     true,
@@ -249,10 +253,11 @@ pub(super) fn apply_challenge_rampaging(
         )
         .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
         if let Some(snap) = pursuit_snapshot {
+            let mover_ids = movement::filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
             crate::pursuit::advance_pursuit_movers(
                 state,
                 player_idx,
-                snap.mover_ids,
+                mover_ids,
                 false,
                 None,
                 true,
