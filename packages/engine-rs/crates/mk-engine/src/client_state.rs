@@ -86,6 +86,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             None
         },
         total_rounds: state.scenario_config.total_rounds,
+        ambush_variant: state.scenario_config.ambush_variant,
         day_night_sequence: state.scenario_config.day_night_sequence.as_non_standard(),
         round_schedule: (state.scenario_config.total_rounds > 0
             && !matches!(

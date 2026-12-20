@@ -473,6 +473,7 @@ pub struct CreateRoomOptions {
     pub balanced_development: bool,
     pub city_level: Option<u32>,
     pub random_cities: bool,
+    pub ambush_variant: bool,
 }
 
 #[derive(Debug)]
@@ -490,6 +491,7 @@ struct GameRoom {
     day_night_sequence: DayNightSequence,
     balanced_development: bool,
     random_cities: bool,
+    ambush_variant: bool,
     city_level: Option<u32>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
@@ -507,6 +509,7 @@ impl GameRoom {
             day_night_sequence: self.day_night_sequence.as_non_standard(),
             balanced_development: self.balanced_development,
             random_cities: self.random_cities,
+            ambush_variant: self.ambush_variant,
             city_level: self.city_level,
         }
     }
@@ -569,6 +572,7 @@ impl GameRoom {
             .expect("validated scenario must exist");
         scenario_config.day_night_sequence = self.day_night_sequence.clone();
         scenario_config.random_cities = self.random_cities;
+        scenario_config.ambush_variant |= self.ambush_variant;
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
         apply_city_level_override(&mut scenario_config, self.city_level)
@@ -743,6 +747,7 @@ impl RoomRegistry {
             balanced_development,
             city_level: None,
             random_cities: false,
+            ambush_variant: false,
         })
     }
 
@@ -759,6 +764,7 @@ impl RoomRegistry {
             balanced_development,
             city_level,
             random_cities,
+            ambush_variant,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
@@ -807,6 +813,7 @@ impl RoomRegistry {
             day_night_sequence,
             balanced_development,
             random_cities,
+            ambush_variant,
             city_level,
             slots,
             status: LobbyStatus::Lobby,
