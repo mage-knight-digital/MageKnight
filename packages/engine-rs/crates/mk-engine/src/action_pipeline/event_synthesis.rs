@@ -752,6 +752,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance".to_string(),
         LegalAction::EndMovement => "EndMovement".to_string(),
         LegalAction::ResolvePursuitMove { .. } => "ResolvePursuitMove".to_string(),
+        LegalAction::ResolveControlOverOffers { .. } => "ResolveControlOverOffers".to_string(),
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction".to_string(),
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction".to_string(),
         LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor".to_string(),
@@ -784,6 +785,15 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::ResolvePursuitMove { target } => {
             Some(format!("hex ({}, {})", target.q, target.r))
         }
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa,
+            remove_middle_spell,
+        } => Some(match (*remove_middle_aa, *remove_middle_spell) {
+            (false, false) => "bottom cards only".to_string(),
+            (true, false) => "also remove middle AA".to_string(),
+            (false, true) => "also remove middle Spell".to_string(),
+            (true, true) => "also remove middle AA and Spell".to_string(),
+        }),
         LegalAction::ResolveHexCostReduction { coordinate } => {
             Some(format!("hex ({}, {})", coordinate.q, coordinate.r))
         }

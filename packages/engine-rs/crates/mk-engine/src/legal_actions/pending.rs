@@ -314,6 +314,33 @@ pub(super) fn enumerate_pending(
                 actions.push(LegalAction::ResolvePursuitMove { target });
             }
         }
+        ActivePending::ControlOverOffers {
+            can_remove_middle_aa,
+            can_remove_middle_spell,
+        } => {
+            actions.push(LegalAction::ResolveControlOverOffers {
+                remove_middle_aa: false,
+                remove_middle_spell: false,
+            });
+            if *can_remove_middle_aa {
+                actions.push(LegalAction::ResolveControlOverOffers {
+                    remove_middle_aa: true,
+                    remove_middle_spell: false,
+                });
+            }
+            if *can_remove_middle_spell {
+                actions.push(LegalAction::ResolveControlOverOffers {
+                    remove_middle_aa: false,
+                    remove_middle_spell: true,
+                });
+            }
+            if *can_remove_middle_aa && *can_remove_middle_spell {
+                actions.push(LegalAction::ResolveControlOverOffers {
+                    remove_middle_aa: true,
+                    remove_middle_spell: true,
+                });
+            }
+        }
     }
 
     // Category 12: Undo.

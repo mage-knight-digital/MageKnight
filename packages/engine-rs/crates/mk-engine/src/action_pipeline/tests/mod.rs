@@ -201,3 +201,4 @@ mod volkare_attack;
 mod graveyard;
 mod test_maze_labyrinth;
 mod test_pursuit;
+mod test_control_over_offers;

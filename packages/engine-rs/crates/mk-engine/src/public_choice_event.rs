@@ -395,7 +395,8 @@ pub(crate) fn public_choice_description(
         | ActivePending::CrystalRollColorChoice { .. }
         | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_)
-        | ActivePending::PursuitMoveChoice(_) => None,
+        | ActivePending::PursuitMoveChoice(_)
+        | ActivePending::ControlOverOffers { .. } => None,
     }
 }
 

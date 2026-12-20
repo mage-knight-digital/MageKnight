@@ -108,6 +108,7 @@ pub fn option_action_identity(
         | ActivePending::CrystalRollColorChoice { .. }
         | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_)
-        | ActivePending::PursuitMoveChoice(_) => None,
+        | ActivePending::PursuitMoveChoice(_)
+        | ActivePending::ControlOverOffers { .. } => None,
     }
 }

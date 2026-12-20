@@ -19,6 +19,7 @@ pub const PENDING_PHASE_TERRAIN_COST_REDUCTION: &str = "terrain";
 const PENDING_KIND_VOLKARE_ATTACK: &str = "volkare_attack";
 const PENDING_KIND_CRYSTAL_CHOICE: &str = "crystal_choice";
 const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_selection";
+pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -474,6 +475,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
             PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION
         }
         ActivePending::PursuitMoveChoice(_) => "pursuit_move_choice",
+        ActivePending::ControlOverOffers { .. } => PENDING_KIND_CONTROL_OVER_OFFERS,
     }
 }
 
