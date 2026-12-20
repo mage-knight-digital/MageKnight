@@ -696,13 +696,14 @@ async function captureTraceRun() {
       const onData = ({ value }) => chunks.push(...value);
       cdp.on("Tracing.dataCollected", onData);
       const complete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve));
+      let stepResults;
       try {
         await cdp.send("Tracing.start", {
           categories: TRACE_CATEGORIES.join(","),
           transferMode: "ReportEvents",
         });
         await page.waitForTimeout(100);
-        const stepResults = await fn();
+        stepResults = await fn();
         await page.waitForTimeout(250);
         await cdp.send("Tracing.end");
         await complete;
