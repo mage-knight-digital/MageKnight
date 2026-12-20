@@ -5,7 +5,7 @@
  * - Unified texture cache across all components
  * - Proper texture disposal to prevent VRAM leaks
  * - Single placeholder texture shared across the app
- * - Atlas data loading and caching
+ * - Sprite-sheet preloading driven by `cardAtlas.ts`
  *
  * Usage:
  *   import { getCardTexture } from './pixiTextureLoader';
@@ -32,25 +32,6 @@ import { runWithConcurrency } from "./runWithConcurrency";
 
 export type TextureType = "card" | "unit" | "spell" | "aa";
 
-interface AtlasSheet {
-  file: string;
-  width: number;
-  height: number;
-}
-
-interface AtlasSprite {
-  sheet: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-interface AtlasData {
-  sheets: Record<string, AtlasSheet>;
-  sprites: Record<string, AtlasSprite>;
-}
-
 // ============================================================================
 // Module State
 // ============================================================================
@@ -68,10 +49,6 @@ let placeholderCanvas: HTMLCanvasElement | null = null;
 /** sRGB aligned with `index.css` `--surface-ground` for shared placeholder tiles. */
 const SURFACE_GROUND_PLACEHOLDER_HEX = "#1b1a17";
 const SPRITE_SHEET_PRELOAD_CONCURRENCY = 2;
-
-// Atlas data cache (for direct atlas.json lookups)
-let atlasData: AtlasData | null = null;
-let atlasLoadPromise: Promise<AtlasData> | null = null;
 
 // ============================================================================
 // Placeholder Texture
@@ -104,85 +81,6 @@ export function getPlaceholderTexture(): Texture {
     placeholderTexture = Texture.from(placeholderCanvas);
   }
   return placeholderTexture;
-}
-
-// ============================================================================
-// Atlas Loading
-// ============================================================================
-
-/**
- * Load atlas.json data for direct atlas lookups.
- * Cached after first load.
- */
-export async function loadAtlasData(): Promise<AtlasData> {
-  if (atlasData) return atlasData;
-  if (atlasLoadPromise) return atlasLoadPromise;
-
-  atlasLoadPromise = fetch(assetUrl("atlas.json"))
-    .then((res) => res.json())
-    .then((data: AtlasData) => {
-      atlasData = data;
-      return data;
-    });
-
-  return atlasLoadPromise;
-}
-
-// ============================================================================
-// Texture Loading - Atlas Based
-// ============================================================================
-
-/**
- * Get a texture for a card using direct atlas.json lookup.
- */
-export async function getCardTextureFromAtlas(cardId: string): Promise<Texture | null> {
-  const cacheKey = `atlas:${cardId}`;
-
-  // Check cache first
-  const cached = textureCache.get(cacheKey);
-  if (cached) return cached;
-
-  // Check if already loading
-  const loading = loadingTextures.get(cacheKey);
-  if (loading) return loading;
-
-  // Load atlas data
-  const atlas = await loadAtlasData();
-
-  // Find sprite in atlas
-  const sprite = atlas.sprites[cardId];
-  if (!sprite) {
-    console.warn(`[pixiTextureLoader] Card not found in atlas: ${cardId}`);
-    return null;
-  }
-
-  // Get sheet info
-  const sheet = atlas.sheets[sprite.sheet];
-  if (!sheet) {
-    console.warn(`[pixiTextureLoader] Sheet not found: ${sprite.sheet}`);
-    return null;
-  }
-
-  // Load or get base texture
-  const sheetUrl = assetUrl(sheet.file);
-  const loadPromise = (async () => {
-    const baseTexture = await Assets.load(sheetUrl);
-
-    // Create sub-texture with frame
-    const frame = new Rectangle(sprite.x, sprite.y, sprite.width, sprite.height);
-    const subTexture = new Texture({
-      source: baseTexture.source,
-      frame,
-    });
-
-    textureCache.set(cacheKey, subTexture);
-    loadingTextures.delete(cacheKey);
-
-    return subTexture;
-  })();
-
-  loadingTextures.set(cacheKey, loadPromise);
-  return loadPromise;
 }
 
 // ============================================================================
@@ -256,14 +154,6 @@ export async function getCardTexture(cardId: CardId): Promise<Texture> {
 // ============================================================================
 
 /**
- * Preload all card textures for a list of card IDs.
- * Call this during app initialization to warm the GPU cache.
- */
-export async function preloadCardTextures(cardIds: string[]): Promise<void> {
-  await Promise.all(cardIds.map((id) => getCardTextureFromAtlas(id)));
-}
-
-/**
  * Preload all sprite sheets (loads entire sheets to GPU).
  */
 export async function preloadAllSpriteSheets(): Promise<void> {
@@ -304,10 +194,6 @@ export function disposeAllTextures(): void {
     placeholderCanvas.height = 0;
     placeholderCanvas = null;
   }
-
-  // Clear atlas data
-  atlasData = null;
-  atlasLoadPromise = null;
 }
 
 /**
