@@ -1784,14 +1784,19 @@ pub(crate) fn draw_ruins_tokens_on_tile(
 // execute_explore
 // =============================================================================
 
+/// Roll a uniform clockwise 60° tile rotation (`0..=5`) for the Random Tile Orientation variant.
+pub(crate) fn roll_tile_rotation(rng: &mut mk_types::rng::RngState) -> u8 {
+    rng.next_int(0, 5) as u8
+}
+
 /// Execute an EXPLORE action — reveal a new tile adjacent to the player.
 ///
 /// Steps:
 /// 1. Validate player has enough move points (base cost 2)
 /// 2. Find which tile the player is currently on
-/// 3. Draw next tile from countryside deck (then core if empty)
-/// 4. Calculate placement from player's tile center + direction
-/// 5. Verify no overlap with existing hexes
+/// 3. Verify no overlap with existing hexes
+/// 4. Draw next tile from countryside deck (then core if empty)
+/// 5. Roll rotation if `random_tile_orientation` is enabled (otherwise 0)
 /// 6. Place all 7 hexes on the map with terrain, sites, rampaging types
 /// 7. Deduct move points
 pub fn execute_explore(
@@ -1799,10 +1804,26 @@ pub fn execute_explore(
     player_idx: usize,
     target_center: HexCoord,
 ) -> Result<TileId, ExploreError> {
-    execute_explore_with_rotation(state, player_idx, target_center, 0)
+    let explore_cost =
+        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
+    let explore_distance =
+        if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) {
+            2
+        } else {
+            1
+        };
+    execute_explore_with_params(
+        state,
+        player_idx,
+        target_center,
+        None,
+        explore_distance,
+        explore_cost,
+    )
 }
 
 /// Execute an EXPLORE action with an explicit clockwise 60° tile rotation (`rotation % 6`).
+#[cfg(test)]
 pub(crate) fn execute_explore_with_rotation(
     state: &mut GameState,
     player_idx: usize,
@@ -1821,7 +1842,7 @@ pub(crate) fn execute_explore_with_rotation(
         state,
         player_idx,
         target_center,
-        rotation,
+        Some(rotation),
         explore_distance,
         explore_cost,
     )
@@ -1829,16 +1850,19 @@ pub(crate) fn execute_explore_with_rotation(
 
 /// Execute a tile reveal at `target_center` with explicit `(explore_distance, explore_cost)`.
 ///
+/// When `rotation_override` is `Some(rot)`, uses `rot % 6` deterministically without rolling RNG.
+/// When `rotation_override` is `None`, rolls `0..=5` after validation iff
+/// `state.scenario_config.random_tile_orientation` is enabled (otherwise `0`).
+///
 /// Reused by normal exploration and *Mystical Map* (`distance = 3, cost = 0`).
 pub(crate) fn execute_explore_with_params(
     state: &mut GameState,
     player_idx: usize,
     target_center: HexCoord,
-    rotation: u8,
+    rotation_override: Option<u8>,
     explore_distance: u32,
     explore_cost: u32,
 ) -> Result<TileId, ExploreError> {
-    let rotation = rotation % 6;
     let pos = state.players[player_idx]
         .position
         .ok_or(ExploreError::NoPosition)?;
@@ -1895,6 +1919,16 @@ pub(crate) fn execute_explore_with_params(
 
     // Get tile definition
     let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;
+
+    // Roll rotation only after all validation passes and tile_id is resolved so failed
+    // explores never mutate state.rng.
+    let rotation = match rotation_override {
+        Some(explicit) => explicit % 6,
+        None if state.scenario_config.random_tile_orientation => {
+            roll_tile_rotation(&mut state.rng)
+        }
+        None => 0,
+    };
 
     // Resolve revealed city color once so Site.city_color and CityState.color never diverge.
     let city_color = resolve_revealed_city_color(state, tile_id, tile_hexes);
@@ -5047,5 +5081,248 @@ pub(crate) mod tests {
             let hex_color = ch_state.map.hexes[key].site.as_ref().unwrap().city_color;
             assert_eq!(hex_color, Some(city.color));
         }
+    }
+
+    // ---- Random Tile Orientation (#477) ----
+
+    #[test]
+    fn random_tile_orientation_serde_defaults_false_and_skips_when_false() {
+        let cfg = mk_data::scenarios::first_reconnaissance();
+        let json = serde_json::to_value(&cfg).expect("serialize ScenarioConfig");
+        assert!(
+            json.get("random_tile_orientation").is_none(),
+            "false random_tile_orientation should be omitted from JSON"
+        );
+        let roundtrip: mk_types::state::ScenarioConfig =
+            serde_json::from_value(json).expect("deserialize ScenarioConfig without field");
+        assert!(!roundtrip.random_tile_orientation);
+    }
+
+    #[test]
+    fn roll_tile_rotation_covers_all_six_orientations() {
+        let mut rng = mk_types::rng::RngState::new(42);
+        let mut seen = [false; 6];
+        for _ in 0..200 {
+            let rot = roll_tile_rotation(&mut rng);
+            assert!(rot < 6, "rotation must be in 0..=5, got {rot}");
+            seen[rot as usize] = true;
+        }
+        assert!(seen.iter().all(|&s| s), "expected all 6 rotations, got {seen:?}");
+    }
+
+    #[test]
+    fn random_tile_orientation_standard_keeps_zero_rotation_and_rng_parity() {
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        cfg.random_tile_orientation = false;
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            77,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        assert!(state.map.tiles.iter().all(|t| t.rotation == 0));
+
+        // Find an actual empty slot adjacent to a revealed hex on the E initial tile.
+        let (target, adjacent_pos) = state
+            .map
+            .tile_slots
+            .values()
+            .filter(|slot| !slot.filled)
+            .find_map(|slot| {
+                let adj = TILE_HEX_OFFSETS.iter().find_map(|off| {
+                    let h = HexCoord::new(slot.coord.q + off.q, slot.coord.r + off.r);
+                    h.neighbors().into_iter().find(|n| state.map.hexes.contains_key(&n.key()))
+                })?;
+                Some((slot.coord, adj))
+            })
+            .expect("expected an empty explorable slot after initial placement");
+
+        state.players[0].position = Some(adjacent_pos);
+        state.players[0].move_points = 5;
+        let tile_id = state.map.tile_deck.countryside[0];
+        let mut probe = state.clone();
+        execute_explore_with_rotation(&mut probe, 0, target, 0).unwrap();
+
+        let explored = execute_explore(&mut state, 0, target).unwrap();
+        assert_eq!(explored, tile_id);
+        assert_eq!(state.map.tiles.last().unwrap().rotation, 0);
+        assert_eq!(state.rng, probe.rng);
+    }
+
+    #[test]
+    fn random_tile_orientation_rotates_initial_tiles_and_keeps_starting_tile_zero() {
+        let mut seen_rotations = [false; 6];
+        let mut checked_rampaging = false;
+
+        for seed in 1..40u32 {
+            let mut cfg = mk_data::scenarios::first_reconnaissance();
+            cfg.random_tile_orientation = true;
+            let mut state = crate::setup::create_solo_game_with_scenario(
+                seed,
+                Hero::Arythea,
+                cfg,
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            );
+            crate::setup::place_initial_tiles(&mut state);
+
+            // Starting tile stays at rotation 0.
+            let start = &state.map.tiles[0];
+            assert_eq!(start.center_coord, HexCoord::new(0, 0));
+            assert_eq!(start.rotation, 0);
+
+            // Initial revealed tiles rotate in 0..=5 and match rotated hex contents.
+            for placement in &state.map.tiles[1..] {
+                assert!(placement.rotation < 6);
+                seen_rotations[placement.rotation as usize] = true;
+                let tile_hexes = mk_data::tiles::get_tile_hexes(placement.tile_id).unwrap();
+                for th in tile_hexes {
+                    let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                    let world = HexCoord::new(
+                        placement.center_coord.q + rotated.q,
+                        placement.center_coord.r + rotated.r,
+                    );
+                    let hex = state.map.hexes.get(&world.key()).expect("rotated hex exists");
+                    assert_eq!(hex.terrain, th.terrain);
+                    assert_eq!(hex.rampaging_enemies.as_slice(), th.rampaging);
+                    if placement.rotation != 0 && !th.rampaging.is_empty() {
+                        assert_eq!(hex.enemies.len(), th.rampaging.len());
+                        checked_rampaging = true;
+                    }
+                }
+            }
+        }
+
+        assert!(
+            seen_rotations[1..].iter().any(|&s| s),
+            "expected at least one non-zero initial tile rotation across seeds"
+        );
+        assert!(
+            seen_rotations.iter().all(|&s| s),
+            "expected all 6 rotations across initial tiles, got {seen_rotations:?}"
+        );
+        assert!(checked_rampaging, "expected to verify rampaging enemies on a rotated initial tile");
+
+        // Predefined revealed map (Conquer and Hold Revealed) also rotates revealed tiles.
+        let mut ch_saw_nonzero = false;
+        for seed in 1..20u32 {
+            let mut ch_cfg = mk_data::scenarios::conquer_and_hold_2p_revealed();
+            ch_cfg.random_tile_orientation = true;
+            let mut ch_state = crate::setup::create_multiplayer_game(
+                seed,
+                &[Hero::Arythea, Hero::Tovak],
+                ch_cfg,
+                mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
+            );
+            crate::setup::place_initial_tiles(&mut ch_state);
+            assert_eq!(ch_state.map.tiles[0].rotation, 0);
+            if ch_state.map.tiles[1..].iter().any(|t| t.rotation != 0) {
+                ch_saw_nonzero = true;
+            }
+            for placement in &ch_state.map.tiles[1..] {
+                assert!(placement.rotation < 6);
+                let tile_hexes = mk_data::tiles::get_tile_hexes(placement.tile_id).unwrap();
+                for th in tile_hexes {
+                    let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                    let world = HexCoord::new(
+                        placement.center_coord.q + rotated.q,
+                        placement.center_coord.r + rotated.r,
+                    );
+                    assert_eq!(ch_state.map.hexes[&world.key()].terrain, th.terrain);
+                    if th.site_type == Some(SiteType::City) {
+                        assert!(ch_state.cities.contains_key(&world.key()));
+                    }
+                }
+            }
+        }
+        assert!(ch_saw_nonzero, "expected non-zero rotation in predefined revealed map");
+    }
+
+    #[test]
+    fn random_tile_orientation_explore_rotates_and_failed_explore_preserves_rng() {
+        let mut seen_rotations = [false; 6];
+        let mut checked_city = false;
+
+        for seed in 1..40u32 {
+            let mut state = setup_game_with_move_points(5);
+            state.scenario_config.random_tile_orientation = true;
+            state.rng = mk_types::rng::RngState::new(seed);
+            move_to_east_edge(&mut state);
+            state.map.tile_deck.countryside.clear();
+            state.map.tile_deck.core = vec![TileId::Core6BlueCity];
+
+            let mut expected_rng = state.rng;
+            let expected_rot = roll_tile_rotation(&mut expected_rng);
+
+            let target = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::E);
+            let tile_id = execute_explore(&mut state, 0, target).unwrap();
+            assert_eq!(tile_id, TileId::Core6BlueCity);
+            let placement = state.map.tiles.last().unwrap();
+            assert_eq!(placement.rotation, expected_rot);
+            seen_rotations[placement.rotation as usize] = true;
+
+            let tile_hexes = mk_data::tiles::get_tile_hexes(tile_id).unwrap();
+            for th in tile_hexes {
+                let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                let world = HexCoord::new(target.q + rotated.q, target.r + rotated.r);
+                let hex = state.map.hexes.get(&world.key()).unwrap();
+                assert_eq!(hex.terrain, th.terrain);
+                if th.site_type == Some(SiteType::City) {
+                    assert!(state.cities.contains_key(&world.key()));
+                    checked_city = true;
+                }
+            }
+        }
+
+        assert!(seen_rotations.iter().all(|&s| s), "got {seen_rotations:?}");
+        assert!(checked_city);
+
+        // Explicit execute_explore_with_rotation ignores random_tile_orientation and does not roll RNG.
+        let mut explicit = setup_game_with_move_points(5);
+        explicit.scenario_config.random_tile_orientation = true;
+        explicit.rng = mk_types::rng::RngState::new(99);
+        move_to_east_edge(&mut explicit);
+        explicit.map.tile_deck.countryside = vec![TileId::Countryside2]; // no enemies/ruins RNG
+        let before_explicit = explicit.rng;
+        let target = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::E);
+        execute_explore_with_rotation(&mut explicit, 0, target, 3).unwrap();
+        assert_eq!(explicit.map.tiles.last().unwrap().rotation, 3);
+        assert_eq!(explicit.rng, before_explicit);
+
+        // Failed explores never mutate state.rng even when random_tile_orientation is true.
+        let mut failed = setup_game_with_move_points(1);
+        failed.scenario_config.random_tile_orientation = true;
+        failed.rng = mk_types::rng::RngState::new(123);
+        let initial_rng = failed.rng;
+        move_to_east_edge(&mut failed);
+        failed.map.tile_deck.countryside = vec![TileId::Countryside1];
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::InsufficientMovePoints)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.players[0].move_points = 5;
+        failed.players[0].position = Some(HexCoord::new(0, 0));
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::NotOnTileEdge)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.players[0].position = Some(HexCoord::new(1, -1));
+        assert_eq!(
+            execute_explore(&mut failed, 0, HexCoord::new(0, 0)),
+            Err(ExploreError::AreaAlreadyOccupied)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.map.tile_deck.countryside.clear();
+        failed.map.tile_deck.core.clear();
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::NoTilesAvailable)
+        );
+        assert_eq!(failed.rng, initial_rng);
     }
 }

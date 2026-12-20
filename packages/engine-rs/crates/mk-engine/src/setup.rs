@@ -754,7 +754,8 @@ pub fn create_two_player_game(seed: u32, hero1: Hero, hero2: Hero) -> GameState 
 /// at NE and E from origin. Should be called after `create_solo_game()` for
 /// games that need the full starting map (e.g., the UI server).
 pub fn place_initial_tiles(state: &mut GameState) {
-    let mut placements: Vec<(TileId, HexCoord)> = Vec::new();
+    let random_orientation = state.scenario_config.random_tile_orientation;
+    let mut placements: Vec<(TileId, HexCoord, u8)> = Vec::new();
     if state.scenario_config.map_shape == MapShape::Predefined {
         let reveal_all = state.scenario_config.reveal_all_tiles_at_setup;
         let layout = state.scenario_config.predefined_layout.clone();
@@ -770,6 +771,11 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 continue;
             }
             let tile_id = deck.remove(0);
+            let rotation = if random_orientation {
+                crate::movement::roll_tile_rotation(&mut state.rng)
+            } else {
+                0
+            };
             if let Some(tile_hexes) = get_tile_hexes(tile_id) {
                 let city_color =
                     crate::movement::resolve_revealed_city_color(state, tile_id, tile_hexes);
@@ -778,7 +784,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
                     tile_id,
                     spec.coord,
                     tile_hexes,
-                    0,
+                    rotation,
                     city_color,
                 );
                 crate::movement::register_revealed_cities_with_color(
@@ -786,7 +792,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
                     tile_id,
                     spec.coord,
                     tile_hexes,
-                    0,
+                    rotation,
                     city_color,
                 );
             }
@@ -794,12 +800,12 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 tile_id,
                 center_coord: spec.coord,
                 revealed: true,
-                rotation: 0,
+                rotation,
             });
             if let Some(slot) = state.map.tile_slots.get_mut(&spec.coord.key()) {
                 slot.filled = true;
             }
-            placements.push((tile_id, spec.coord));
+            placements.push((tile_id, spec.coord, rotation));
         }
     } else {
         let initial_directions = initial_tile_directions(state.scenario_config.map_shape);
@@ -811,6 +817,12 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 state.map.tile_deck.countryside.remove(0)
             } else {
                 continue;
+            };
+
+            let rotation = if random_orientation {
+                crate::movement::roll_tile_rotation(&mut state.rng)
+            } else {
+                0
             };
 
             // Calculate placement position
@@ -830,7 +842,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
                     tile_id,
                     new_center,
                     tile_hexes,
-                    0,
+                    rotation,
                     city_color,
                 );
                 crate::movement::register_revealed_cities_with_color(
@@ -838,7 +850,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
                     tile_id,
                     new_center,
                     tile_hexes,
-                    0,
+                    rotation,
                     city_color,
                 );
             }
@@ -848,7 +860,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 tile_id,
                 center_coord: new_center,
                 revealed: true,
-                rotation: 0,
+                rotation,
             });
 
             // Mark tile slot as filled
@@ -856,15 +868,15 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 slot.filled = true;
             }
 
-            placements.push((tile_id, new_center));
+            placements.push((tile_id, new_center, rotation));
         }
     }
 
     // Draw enemies and ruins tokens onto initial tiles (requires full state for RNG + token piles)
-    for (tile_id, center) in placements {
+    for (tile_id, center, rotation) in placements {
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-            crate::movement::draw_enemies_on_tile(state, tile_id, center, tile_hexes, 0);
-            crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, 0);
+            crate::movement::draw_enemies_on_tile(state, tile_id, center, tile_hexes, rotation);
+            crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, rotation);
         }
     }
 
