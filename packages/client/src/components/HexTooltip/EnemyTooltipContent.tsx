@@ -15,7 +15,7 @@ import type { EnemyAbilityType, Element } from "@mage-knight/shared";
 import { ENEMIES, ABILITY_DESCRIPTIONS } from "@mage-knight/shared";
 import type { ClientHexEnemy } from "../../rust";
 import { GameIcon, type GameIconType } from "../Icons";
-import { getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
+import { getEffectiveEnemyAbilities, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { getTooltipLineStyle } from "./tooltipAnimation";
 
@@ -28,6 +28,8 @@ export interface EnemyTooltipContentProps {
   startIndex?: number;
   /** Whether these are rampaging enemies */
   isRampaging?: boolean;
+  /** Whether the Ambush Variant grants Ambush to these rampaging enemies */
+  hasVariantAmbush?: boolean;
 }
 
 // Enemy token back images by color
@@ -59,6 +61,7 @@ export function EnemyTooltipContent({
   showHeader = false,
   startIndex = 0,
   isRampaging = false,
+  hasVariantAmbush = false,
 }: EnemyTooltipContentProps) {
   // Filter to only revealed enemies with token IDs
   const revealedEnemies = enemies.filter((e) => e.isRevealed && e.tokenId);
@@ -110,6 +113,10 @@ export function EnemyTooltipContent({
         const hasSummon = definition.abilities.includes("summon");
         const attacks = getEnemyAttacks(definition);
         const attackGroups = groupEnemyAttacks(attacks);
+        const effectiveAbilities = getEffectiveEnemyAbilities(
+          definition.abilities,
+          hasVariantAmbush
+        );
 
         return (
           <div
@@ -181,9 +188,9 @@ export function EnemyTooltipContent({
               </span>
             </div>
 
-            {definition.abilities.length > 0 && (
+            {effectiveAbilities.length > 0 && (
               <div className="enemy-tooltip__abilities">
-                {definition.abilities.map((ability) => {
+                {effectiveAbilities.map((ability) => {
                   const desc = ABILITY_DESCRIPTIONS[ability as EnemyAbilityType];
                   if (!desc) return null;
                   // Try to use GameIcon if the icon type exists, otherwise show fallback

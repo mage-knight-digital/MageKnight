@@ -49,3 +49,12 @@ export type RevealTileType =
   | typeof REVEAL_TILE_TYPE_ENEMY
   | typeof REVEAL_TILE_TYPE_GARRISON
   | typeof REVEAL_TILE_TYPE_ALL;
+
+// === Starting Tile IDs ===
+export const TILE_ID_STARTING_A = "starting_a" as const;
+export const TILE_ID_STARTING_B = "starting_b" as const;
+
+/** Returns true if this tile ID refers to a starting tile (Starting A or Starting B). */
+export function isStartingTile(tileId: string): boolean {
+  return tileId === TILE_ID_STARTING_A || tileId === TILE_ID_STARTING_B;
+}

@@ -28,6 +28,7 @@ import {
   MIN_CITY_LEVEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   expandDayNightSequencePreview,
@@ -75,6 +76,8 @@ interface AdventureStepProps {
   readonly onToggleRandomCities?: () => void;
   readonly randomTileOrientation?: boolean;
   readonly onToggleRandomTileOrientation?: () => void;
+  readonly ambushVariant?: boolean;
+  readonly onToggleAmbushVariant?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -107,6 +110,8 @@ export function AdventureStep({
   onToggleRandomCities,
   randomTileOrientation,
   onToggleRandomTileOrientation,
+  ambushVariant,
+  onToggleAmbushVariant,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -329,7 +334,8 @@ export function AdventureStep({
         )}
 
         {((randomCities !== undefined && onToggleRandomCities) ||
-          (randomTileOrientation !== undefined && onToggleRandomTileOrientation)) && (
+          (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
+          (ambushVariant !== undefined && onToggleAmbushVariant)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
             {randomCities !== undefined && onToggleRandomCities && (
@@ -350,6 +356,16 @@ export function AdventureStep({
                 aria-pressed={randomTileOrientation}
               >
                 {VARIANT_LABEL_RANDOM_TILE_ORIENTATION}
+              </button>
+            )}
+            {ambushVariant !== undefined && onToggleAmbushVariant && (
+              <button
+                type="button"
+                className={`setup-toggle ${ambushVariant ? "is-on" : ""}`}
+                onClick={onToggleAmbushVariant}
+                aria-pressed={ambushVariant}
+              >
+                {VARIANT_LABEL_AMBUSH}
               </button>
             )}
           </div>

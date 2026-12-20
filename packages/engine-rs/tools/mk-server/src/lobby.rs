@@ -473,6 +473,7 @@ pub struct CreateRoomOptions {
     pub balanced_development: bool,
     pub city_level: Option<u32>,
     pub random_cities: bool,
+    pub ambush_variant: bool,
     pub random_tile_orientation: bool,
 }
 
@@ -491,6 +492,7 @@ struct GameRoom {
     day_night_sequence: DayNightSequence,
     balanced_development: bool,
     random_cities: bool,
+    ambush_variant: bool,
     random_tile_orientation: bool,
     city_level: Option<u32>,
     slots: Vec<RoomSlot>,
@@ -509,6 +511,7 @@ impl GameRoom {
             day_night_sequence: self.day_night_sequence.as_non_standard(),
             balanced_development: self.balanced_development,
             random_cities: self.random_cities,
+            ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
             city_level: self.city_level,
         }
@@ -572,6 +575,7 @@ impl GameRoom {
             .expect("validated scenario must exist");
         scenario_config.day_night_sequence = self.day_night_sequence.clone();
         scenario_config.random_cities = self.random_cities;
+        scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
@@ -747,6 +751,7 @@ impl RoomRegistry {
             balanced_development,
             city_level: None,
             random_cities: false,
+            ambush_variant: false,
             random_tile_orientation: false,
         })
     }
@@ -764,6 +769,7 @@ impl RoomRegistry {
             balanced_development,
             city_level,
             random_cities,
+            ambush_variant,
             random_tile_orientation,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
@@ -813,6 +819,7 @@ impl RoomRegistry {
             day_night_sequence,
             balanced_development,
             random_cities,
+            ambush_variant,
             random_tile_orientation,
             city_level,
             slots,

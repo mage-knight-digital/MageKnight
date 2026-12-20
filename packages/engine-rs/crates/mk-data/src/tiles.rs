@@ -651,11 +651,17 @@ pub fn get_tile_hexes(tile_id: TileId) -> Option<&'static [TileHex]> {
     }
 }
 
+/// Returns true if this tile is a starting tile (Starting A or Starting B).
+pub fn is_starting_tile(tile_id: TileId) -> bool {
+    matches!(tile_id, TileId::StartingA | TileId::StartingB)
+}
+
 /// Get the hex layout for a starting tile (backward compatibility).
 pub fn starting_tile_hexes(tile_id: TileId) -> Option<&'static [TileHex]> {
-    match tile_id {
-        TileId::StartingA | TileId::StartingB => get_tile_hexes(tile_id),
-        _ => None,
+    if is_starting_tile(tile_id) {
+        get_tile_hexes(tile_id)
+    } else {
+        None
     }
 }
 
@@ -1088,6 +1094,15 @@ mod tests {
             BasicManaColor::Red,
         ] {
             assert!(ch_deck.city_colors.contains(&color));
+        }
+    }
+
+    #[test]
+    fn is_starting_tile_matches_only_starting_a_and_b() {
+        for &tile_id in ALL_TILE_IDS {
+            let expected = matches!(tile_id, TileId::StartingA | TileId::StartingB);
+            assert_eq!(is_starting_tile(tile_id), expected, "{tile_id:?}");
+            assert_eq!(starting_tile_hexes(tile_id).is_some(), expected, "{tile_id:?}");
         }
     }
 }

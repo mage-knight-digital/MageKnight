@@ -115,6 +115,7 @@ function isLobby(value: unknown): boolean {
     (value["randomCities"] === undefined || typeof value["randomCities"] === "boolean") &&
     (value["randomTileOrientation"] === undefined ||
       typeof value["randomTileOrientation"] === "boolean") &&
+    (value["ambushVariant"] === undefined || typeof value["ambushVariant"] === "boolean") &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     value["slots"].every((slot: unknown) =>
@@ -162,7 +163,7 @@ function isSnapshot(value: unknown): boolean {
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
-    dayNightSequence, roundSchedule, darknessFallen, concedeAllowed, pendingCooperativeAssault,
+    dayNightSequence, roundSchedule, darknessFallen, concedeAllowed, ambushVariant, pendingCooperativeAssault,
   } = value;
   return isId(phase) &&
     isId(roundPhase) &&
@@ -182,6 +183,7 @@ function isSnapshot(value: unknown): boolean {
     (roundSchedule === undefined || (Array.isArray(roundSchedule) && roundSchedule.every(isTimeOfDay))) &&
     (darknessFallen === undefined || typeof darknessFallen === "boolean") &&
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
+    (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault));
 }
 

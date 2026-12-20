@@ -407,7 +407,8 @@ export function createGameConfigForSetup(
   justFameVariant = false,
   cityLevel?: number,
   randomCities = false,
-  randomTileOrientation = false
+  randomTileOrientation = false,
+  ambushVariant = false
 ): GameConfig | null {
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
@@ -450,6 +451,7 @@ export function createGameConfigForSetup(
     ...(effectiveJustFame ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+    ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
   };
 }
@@ -462,6 +464,7 @@ export interface CreateOnlineRoomParams {
   readonly balancedDevelopment?: boolean;
   readonly randomCities?: boolean;
   readonly randomTileOrientation?: boolean;
+  readonly ambushVariant?: boolean;
   readonly cityLevel?: number;
 }
 
@@ -546,6 +549,7 @@ export function SetupScreen({
   const [justFameVariant, setJustFameVariant] = useState(false);
   const [randomCities, setRandomCities] = useState(false);
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
+  const [ambushVariant, setAmbushVariant] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
@@ -644,6 +648,10 @@ export function SetupScreen({
     setRandomTileOrientation((prev) => !prev);
   }, []);
 
+  const handleToggleAmbushVariant = useCallback(() => {
+    setAmbushVariant((prev) => !prev);
+  }, []);
+
   const handlePlayerCountChange = useCallback(
     (count: number) => {
       const nextCount = clampPlayerCount(count, scenario);
@@ -700,6 +708,7 @@ export function SetupScreen({
         ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
         ...(randomCities ? { randomCities: true } : {}),
         ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+        ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
       });
       return;
@@ -717,6 +726,7 @@ export function SetupScreen({
     playerCount,
     randomCities,
     randomTileOrientation,
+    ambushVariant,
     selectedHeroes,
   ]);
 
@@ -776,7 +786,8 @@ export function SetupScreen({
       effectiveJustFame,
       effectiveCityLevel,
       randomCities,
-      randomTileOrientation
+      randomTileOrientation,
+      ambushVariant
     );
     if (config) onComplete(config);
   }, [
@@ -790,6 +801,7 @@ export function SetupScreen({
     playerCount,
     randomCities,
     randomTileOrientation,
+    ambushVariant,
     selectedHeroes,
     onComplete,
   ]);
@@ -836,6 +848,8 @@ export function SetupScreen({
           onToggleRandomCities={handleToggleRandomCities}
           randomTileOrientation={randomTileOrientation}
           onToggleRandomTileOrientation={handleToggleRandomTileOrientation}
+          ambushVariant={ambushVariant}
+          onToggleAmbushVariant={handleToggleAmbushVariant}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -872,6 +886,7 @@ export function SetupScreen({
           justFameVariant={effectiveJustFame}
           randomCities={randomCities}
           randomTileOrientation={randomTileOrientation}
+          ambushVariant={ambushVariant}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

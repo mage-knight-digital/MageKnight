@@ -8,6 +8,7 @@
 import type { DayNightSequenceConfig, ExpansionId, HeroId } from "@mage-knight/shared";
 import {
   EXPANSION_DISPLAY_NAMES,
+  VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   formatDayNightSequenceSummary,
@@ -30,6 +31,7 @@ interface MarchReviewProps {
   readonly justFameVariant?: boolean;
   readonly randomCities?: boolean;
   readonly randomTileOrientation?: boolean;
+  readonly ambushVariant?: boolean;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -46,6 +48,7 @@ export function MarchReview({
   justFameVariant = false,
   randomCities = false,
   randomTileOrientation = false,
+  ambushVariant = false,
   cityLevel,
   isLaunchable,
   onBack,
@@ -101,6 +104,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_RANDOM_TILE_ORIENTATION}</dd>
+            </div>
+          )}
+          {ambushVariant && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_AMBUSH_FULL}</dd>
             </div>
           )}
           {cityLevel !== undefined && (

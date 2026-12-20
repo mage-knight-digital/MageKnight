@@ -100,6 +100,8 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_cities: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_variant: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_tile_orientation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -147,6 +149,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub random_cities: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub ambush_variant: Option<bool>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub random_tile_orientation: Option<bool>,
@@ -232,6 +237,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "randomCities")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         random_cities: Option<bool>,
+        #[serde(default, rename = "ambushVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        ambush_variant: Option<bool>,
         #[serde(default, rename = "randomTileOrientation")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         random_tile_orientation: Option<bool>,
@@ -310,6 +318,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "randomCities")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         random_cities: Option<bool>,
+        #[serde(default, rename = "ambushVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        ambush_variant: Option<bool>,
         #[serde(default, rename = "randomTileOrientation")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         random_tile_orientation: Option<bool>,

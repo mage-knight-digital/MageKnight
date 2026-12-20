@@ -683,6 +683,7 @@ function extractSharedLaunchFields(
   const justFameVariant = config.justFameVariant === true;
   const randomCities = config.randomCities === true;
   const randomTileOrientation = config.randomTileOrientation === true;
+  const ambushVariant = config.ambushVariant === true;
   const cityLevel = config.cityLevel;
   const abandonFields = abandonCredentials
     ? {
@@ -697,6 +698,7 @@ function extractSharedLaunchFields(
     justFameVariant,
     randomCities,
     randomTileOrientation,
+    ambushVariant,
     cityLevel,
     abandonFields,
   };
@@ -760,6 +762,7 @@ function buildNewGameMessage(
     justFameVariant,
     randomCities,
     randomTileOrientation,
+    ambushVariant,
     cityLevel,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
@@ -780,6 +783,7 @@ function buildNewGameMessage(
       ...(justFameVariant ? { justFameVariant: true } : {}),
       ...(randomCities ? { randomCities: true } : {}),
       ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+      ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...abandonFields,
     };
@@ -796,6 +800,7 @@ function buildNewGameMessage(
     ...(justFameVariant ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+    ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...abandonFields,
   };

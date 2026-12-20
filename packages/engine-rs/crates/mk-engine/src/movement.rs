@@ -614,18 +614,32 @@ pub fn evaluate_move_step(
 // Provocation detection
 // =============================================================================
 
-/// Whether a rampaging enemy token has the Ambush ability (printed or granted,
-/// and not suppressed by an applicable `AbilityNullifier`).
-pub fn hex_enemy_has_ambush(state: &GameState, enemy: &HexEnemy) -> bool {
+/// Whether a rampaging enemy token has the Ambush ability (printed, granted by
+/// the Ambush Variant on non-starting tiles, or granted by a modifier, and not
+/// suppressed by an applicable `AbilityNullifier`).
+pub fn hex_enemy_has_ambush(state: &GameState, hex: &HexState, enemy: &HexEnemy) -> bool {
+    let variant_ambush = state.scenario_config.ambush_variant
+        && !hex.rampaging_enemies.is_empty()
+        && !mk_data::tiles::is_starting_tile(hex.tile_id);
     let enemy_id = enemy_id_from_token(&enemy.token_id);
     get_enemy(&enemy_id).is_some_and(|def| {
-        combat_resolution::effective_enemy_has_ability(
-            def,
-            enemy.token_id.as_str(),
-            None,
-            EnemyAbilityType::Ambush,
-            &state.active_modifiers,
-        )
+        if variant_ambush {
+            !combat_resolution::is_enemy_ability_nullified(
+                def,
+                enemy.token_id.as_str(),
+                None,
+                EnemyAbilityType::Ambush,
+                &state.active_modifiers,
+            )
+        } else {
+            combat_resolution::effective_enemy_has_ability(
+                def,
+                enemy.token_id.as_str(),
+                None,
+                EnemyAbilityType::Ambush,
+                &state.active_modifiers,
+            )
+        }
     })
 }
 
@@ -637,12 +651,15 @@ pub(crate) fn ambush_route_clear(
     to: HexCoord,
 ) -> bool {
     match to.distance(enemy_coord) {
-        1 => true,
+        1 => !has_wall_between(&state.map, to, enemy_coord),
         2 => {
             let enemy_neighbors = enemy_coord.neighbors();
             let to_neighbors = to.neighbors();
             enemy_neighbors.iter().any(|&mid| {
-                if !to_neighbors.contains(&mid) {
+                if !to_neighbors.contains(&mid)
+                    || has_wall_between(&state.map, enemy_coord, mid)
+                    || has_wall_between(&state.map, mid, to)
+                {
                     return false;
                 }
                 let Some(mid_hex) = state.map.hexes.get(&mid.key()) else {
@@ -706,7 +723,7 @@ pub fn find_provoked_rampaging_enemies(
         };
         if hex.rampaging_enemies.is_empty()
             || hex.enemies.is_empty()
-            || !hex.enemies.iter().any(|e| hex_enemy_has_ambush(state, e))
+            || !hex.enemies.iter().any(|e| hex_enemy_has_ambush(state, hex, e))
         {
             continue;
         }
@@ -4249,13 +4266,16 @@ pub(crate) mod tests {
         assert_eq!(from.distance(other_d2_hex), 2);
         assert_eq!(to.distance(other_d2_hex), 2);
 
-        let skirt_enemy = state.map.hexes.get(&skirt_hex.key()).unwrap().enemies[0].clone();
-        let ambush_enemy = state.map.hexes.get(&ambush_hex.key()).unwrap().enemies[0].clone();
-        let other_enemy = state.map.hexes.get(&other_d2_hex.key()).unwrap().enemies[0].clone();
+        let skirt_hex_state = state.map.hexes.get(&skirt_hex.key()).unwrap();
+        let ambush_hex_state = state.map.hexes.get(&ambush_hex.key()).unwrap();
+        let other_hex_state = state.map.hexes.get(&other_d2_hex.key()).unwrap();
+        let skirt_enemy = skirt_hex_state.enemies[0].clone();
+        let ambush_enemy = ambush_hex_state.enemies[0].clone();
+        let other_enemy = other_hex_state.enemies[0].clone();
 
         // Without any modifier, hex_enemy_has_ambush returns false and only Pass 1 triggers.
-        assert!(!hex_enemy_has_ambush(&state, &skirt_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &ambush_enemy));
+        assert!(!hex_enemy_has_ambush(&state, skirt_hex_state, &skirt_enemy));
+        assert!(!hex_enemy_has_ambush(&state, ambush_hex_state, &ambush_enemy));
         assert_eq!(
             find_provoked_rampaging_enemies(&state, 0, from, to),
             vec![skirt_hex]
@@ -4268,9 +4288,12 @@ pub(crate) mod tests {
                 enemy_id: ambush_enemy.token_id.as_str().to_string(),
             },
         );
-        assert!(hex_enemy_has_ambush(&state, &ambush_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &other_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &skirt_enemy));
+        let skirt_hex_state = state.map.hexes.get(&skirt_hex.key()).unwrap();
+        let ambush_hex_state = state.map.hexes.get(&ambush_hex.key()).unwrap();
+        let other_hex_state = state.map.hexes.get(&other_d2_hex.key()).unwrap();
+        assert!(hex_enemy_has_ambush(&state, ambush_hex_state, &ambush_enemy));
+        assert!(!hex_enemy_has_ambush(&state, other_hex_state, &other_enemy));
+        assert!(!hex_enemy_has_ambush(&state, skirt_hex_state, &skirt_enemy));
 
         // Pass 1 (skirt_hex) must appear before Pass 2 (ambush_hex), and non-Ambush
         // other_d2_hex (d=2 from both from and to, with clear Plains mid) must NOT provoke.
@@ -4284,6 +4307,224 @@ pub(crate) mod tests {
         assert_eq!(
             find_provoked_rampaging_enemies(&state, 0, from, to),
             vec![skirt_hex, ambush_hex, other_d2_hex]
+        );
+    }
+
+    #[test]
+    fn ambush_variant_grants_ambush_except_starting_tiles_and_non_rampaging() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+
+        let from = HexCoord::new(0, 1);
+        let to = HexCoord::new(0, 0);
+        let mid = HexCoord::new(1, 0);
+        let enemy_coord = HexCoord::new(2, 0);
+        for coord in [from, to, mid] {
+            insert_test_hex(&mut state, coord, Terrain::Plains);
+        }
+
+        // Countryside rampaging enemy gains Ambush and provokes at distance 2.
+        place_test_rampaging(&mut state, enemy_coord, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_coord]
+        );
+
+        // Starting tiles (StartingA and StartingB) are excluded from Ambush Variant.
+        for starting_tile in [TileId::StartingA, TileId::StartingB] {
+            state
+                .map
+                .hexes
+                .get_mut(&enemy_coord.key())
+                .unwrap()
+                .tile_id = starting_tile;
+            let hex = state.map.hexes.get(&enemy_coord.key()).unwrap();
+            assert!(
+                !hex_enemy_has_ambush(&state, hex, &hex.enemies[0]),
+                "{starting_tile:?} rampaging enemy must not gain variant Ambush"
+            );
+            assert!(
+                find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+                "{starting_tile:?} rampaging enemy must not provoke at distance 2"
+            );
+        }
+
+        // Restore Countryside tile, confirm AbilityNullifier suppresses variant Ambush.
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        let token_id = state.map.hexes.get(&enemy_coord.key()).unwrap().enemies[0]
+            .token_id
+            .as_str()
+            .to_string();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: ModifierId::from("test_nullify_variant_ambush"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from("test_card"),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::OneEnemy { enemy_id: token_id },
+            effect: mk_types::modifier::ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Ambush),
+                ignore_arcane_immunity: false,
+            },
+            created_at_round: 0,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+        state.active_modifiers.clear();
+
+        // Non-rampaging site defenders (Keep, Dungeon, City) never gain Ambush.
+        let defender_hex = state.map.hexes.get_mut(&enemy_coord.key()).unwrap();
+        defender_hex.rampaging_enemies.clear();
+        defender_hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        let defender_hex = state.map.hexes.get(&enemy_coord.key()).unwrap();
+        assert!(!hex_enemy_has_ambush(&state, defender_hex, &defender_hex.enemies[0]));
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+
+        // Restore rampaging flag and verify IgnoreRampagingProvoke suppresses variant Ambush.
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .rampaging_enemies
+            .push(RampagingEnemyType::OrcMarauder);
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::IgnoreRampagingProvoke,
+        );
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+        state.active_modifiers.clear();
+
+        // ChallengeRampaging remains strictly distance-1 even with ambush_variant = true.
+        state.players[0].position = Some(to);
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, mk_types::legal_action::LegalAction::ChallengeRampaging { .. })),
+            "ChallengeRampaging must remain distance-1 only under Ambush Variant"
+        );
+    }
+
+    #[test]
+    fn ambush_variant_applies_to_newly_explored_tiles() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+        move_to_east_edge(&mut state);
+        state.map.tile_deck.countryside = vec![TileId::Countryside2];
+
+        let target_center = HexCoord::new(3, -2);
+        execute_explore(&mut state, 0, target_center).unwrap();
+
+        let mut checked = 0usize;
+        for hex in state.map.hexes.values() {
+            if hex.tile_id == TileId::Countryside2
+                && !hex.rampaging_enemies.is_empty()
+                && !hex.enemies.is_empty()
+            {
+                checked += 1;
+                assert!(
+                    hex_enemy_has_ambush(&state, hex, &hex.enemies[0]),
+                    "newly explored tile rampaging enemy must immediately gain Ambush"
+                );
+            }
+        }
+        assert!(
+            checked > 0,
+            "Countryside2 should spawn at least one rampaging enemy to verify"
+        );
+    }
+
+    #[test]
+    fn ambush_variant_respects_walls_for_distance_1_and_distance_2() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+
+        // Distance-1 Ambush (d=2 -> d=1): blocked by a wall between `to` and `enemy`.
+        let from = HexCoord::new(0, 1);
+        let to = HexCoord::new(0, 0);
+        let enemy_d1 = HexCoord::new(1, -1);
+        assert_eq!(from.distance(enemy_d1), 2);
+        assert_eq!(to.distance(enemy_d1), 1);
+
+        for coord in [from, to] {
+            insert_test_hex(&mut state, coord, Terrain::Plains);
+        }
+        place_test_rampaging(&mut state, enemy_d1, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_d1.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_d1]
+        );
+
+        let wall_d1 = HexEdge::new(to, enemy_d1);
+        state.map.walls.insert(wall_d1);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between destination and distance-1 Ambush enemy must block provocation"
+        );
+        state.map.walls.remove(&wall_d1);
+        state.map.hexes.remove(&enemy_d1.key());
+
+        // Distance-2 Ambush (d=2 -> d=2 via single common neighbor `mid`): blocked by
+        // a wall on either `(enemy, mid)` or `(mid, to)`.
+        let mid = HexCoord::new(1, 0);
+        let enemy_d2 = HexCoord::new(2, 0);
+        assert_eq!(from.distance(enemy_d2), 2);
+        assert_eq!(to.distance(enemy_d2), 2);
+
+        insert_test_hex(&mut state, mid, Terrain::Plains);
+        place_test_rampaging(&mut state, enemy_d2, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_d2.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_d2]
+        );
+
+        let wall_enemy_mid = HexEdge::new(enemy_d2, mid);
+        state.map.walls.insert(wall_enemy_mid);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between distance-2 Ambush enemy and mid hex must block provocation"
+        );
+        state.map.walls.remove(&wall_enemy_mid);
+
+        let wall_mid_to = HexEdge::new(mid, to);
+        state.map.walls.insert(wall_mid_to);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between mid hex and destination must block distance-2 Ambush provocation"
         );
     }
 

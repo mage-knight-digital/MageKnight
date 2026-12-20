@@ -1499,6 +1499,20 @@ impl<'a> EnemyModifiers<'a> {
     }
 }
 
+/// Check whether an enemy's `ability` is suppressed by an applicable `AbilityNullifier`.
+pub(crate) fn is_enemy_ability_nullified(
+    def: &EnemyDefinition,
+    enemy_id: &str,
+    player_id: Option<&PlayerId>,
+    ability: EnemyAbilityType,
+    modifiers: &[ActiveModifier],
+) -> bool {
+    EnemyModifiers::new(def, enemy_id, modifiers, player_id)
+        .nullifiers(ability)
+        .next()
+        .is_some()
+}
+
 /// Check whether an enemy effectively has `ability` (either printed on `def` or
 /// granted by an applicable `GrantEnemyAbility` modifier, and not suppressed by an
 /// applicable `AbilityNullifier` modifier).

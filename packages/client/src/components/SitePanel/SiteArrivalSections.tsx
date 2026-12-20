@@ -6,6 +6,7 @@ import { EnemyDetails } from "./SiteEnemyDetails";
 export interface SiteArrivalSectionsProps {
   siteOptions: SiteOptions;
   enemies?: readonly ClientHexEnemy[];
+  hasVariantAmbush?: boolean;
   recruitableUnits: Array<{ id: string; name: string }> | null;
   onNavigateToUnitOffer?: () => void;
   canHealNow: boolean;
@@ -16,6 +17,7 @@ export interface SiteArrivalSectionsProps {
 export function SiteArrivalSections({
   siteOptions,
   enemies,
+  hasVariantAmbush = false,
   recruitableUnits,
   onNavigateToUnitOffer,
   canHealNow,
@@ -32,7 +34,9 @@ export function SiteArrivalSections({
           </h3>
           <div className="site-panel__section-content">
             <p className="site-panel__description">{siteOptions.enterDescription}</p>
-            {enemies && enemies.length > 0 && <EnemyDetails enemies={enemies} />}
+            {enemies && enemies.length > 0 && (
+              <EnemyDetails enemies={enemies} hasVariantAmbush={hasVariantAmbush} />
+            )}
           </div>
         </section>
       )}

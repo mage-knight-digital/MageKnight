@@ -1416,6 +1416,9 @@ pub struct ScenarioConfig {
     /// whenever a city tile is revealed, regardless of the printed tile color.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_cities: bool,
+    /// Shades of Tezla Ambush Variant: all non-starting-tile rampaging enemies gain Ambush.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_variant: bool,
     /// Random Tile Orientation variant: roll a uniform 60° clockwise rotation (`0..=5`)
     /// whenever revealing a new tile during initial setup or exploration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
