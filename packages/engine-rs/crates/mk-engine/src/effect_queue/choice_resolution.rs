@@ -631,7 +631,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 state,
                 player_idx,
                 target_center,
-                0,
+                None,
                 crate::faction_tokens::MYSTICAL_MAP_DISTANCE,
                 0,
             ) {

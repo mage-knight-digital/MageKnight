@@ -1416,6 +1416,10 @@ pub struct ScenarioConfig {
     /// whenever a city tile is revealed, regardless of the printed tile color.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_cities: bool,
+    /// Random Tile Orientation variant: roll a uniform 60° clockwise rotation (`0..=5`)
+    /// whenever revealing a new tile during initial setup or exploration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random_tile_orientation: bool,
     /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allows_concede: bool,
