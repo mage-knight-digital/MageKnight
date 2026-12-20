@@ -651,12 +651,15 @@ pub(crate) fn ambush_route_clear(
     to: HexCoord,
 ) -> bool {
     match to.distance(enemy_coord) {
-        1 => true,
+        1 => !has_wall_between(&state.map, to, enemy_coord),
         2 => {
             let enemy_neighbors = enemy_coord.neighbors();
             let to_neighbors = to.neighbors();
             enemy_neighbors.iter().any(|&mid| {
-                if !to_neighbors.contains(&mid) {
+                if !to_neighbors.contains(&mid)
+                    || has_wall_between(&state.map, enemy_coord, mid)
+                    || has_wall_between(&state.map, mid, to)
+                {
                     return false;
                 }
                 let Some(mid_hex) = state.map.hexes.get(&mid.key()) else {
@@ -4416,6 +4419,78 @@ pub(crate) mod tests {
         assert!(
             checked > 0,
             "Countryside2 should spawn at least one rampaging enemy to verify"
+        );
+    }
+
+    #[test]
+    fn ambush_variant_respects_walls_for_distance_1_and_distance_2() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+
+        // Distance-1 Ambush (d=2 -> d=1): blocked by a wall between `to` and `enemy`.
+        let from = HexCoord::new(0, 1);
+        let to = HexCoord::new(0, 0);
+        let enemy_d1 = HexCoord::new(1, -1);
+        assert_eq!(from.distance(enemy_d1), 2);
+        assert_eq!(to.distance(enemy_d1), 1);
+
+        for coord in [from, to] {
+            insert_test_hex(&mut state, coord, Terrain::Plains);
+        }
+        place_test_rampaging(&mut state, enemy_d1, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_d1.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_d1]
+        );
+
+        let wall_d1 = HexEdge::new(to, enemy_d1);
+        state.map.walls.insert(wall_d1);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between destination and distance-1 Ambush enemy must block provocation"
+        );
+        state.map.walls.remove(&wall_d1);
+        state.map.hexes.remove(&enemy_d1.key());
+
+        // Distance-2 Ambush (d=2 -> d=2 via single common neighbor `mid`): blocked by
+        // a wall on either `(enemy, mid)` or `(mid, to)`.
+        let mid = HexCoord::new(1, 0);
+        let enemy_d2 = HexCoord::new(2, 0);
+        assert_eq!(from.distance(enemy_d2), 2);
+        assert_eq!(to.distance(enemy_d2), 2);
+
+        insert_test_hex(&mut state, mid, Terrain::Plains);
+        place_test_rampaging(&mut state, enemy_d2, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_d2.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_d2]
+        );
+
+        let wall_enemy_mid = HexEdge::new(enemy_d2, mid);
+        state.map.walls.insert(wall_enemy_mid);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between distance-2 Ambush enemy and mid hex must block provocation"
+        );
+        state.map.walls.remove(&wall_enemy_mid);
+
+        let wall_mid_to = HexEdge::new(mid, to);
+        state.map.walls.insert(wall_mid_to);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between mid hex and destination must block distance-2 Ambush provocation"
         );
     }
 

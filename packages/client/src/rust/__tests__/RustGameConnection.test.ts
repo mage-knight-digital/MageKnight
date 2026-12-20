@@ -2432,6 +2432,45 @@ test("sendNewGame forwards ambushVariant for solo and hotseat and typechecks aga
     );
     expect(conn.options.onLobbyUpdate.mock.calls.length).toBe(beforeInvalid);
     expect(conn.options.onError).toHaveBeenCalledTimes(1);
+
+    // decodeServerMessage accepts boolean/omitted state.ambushVariant and rejects non-boolean.
+    const beforeStateOmitted = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        events: [],
+        legal_actions: [],
+        epoch: 0,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls[beforeStateOmitted]?.[0].ambushVariant).toBeUndefined();
+
+    const beforeStateValid = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { ambushVariant: true }),
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls[beforeStateValid]?.[0].ambushVariant).toBe(true);
+
+    const errorsBeforeStateInvalid = conn.options.onError.mock.calls.length;
+    const updatesBeforeStateInvalid = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { ambushVariant: "false" }),
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls.length).toBe(updatesBeforeStateInvalid);
+    expect(conn.options.onError.mock.calls.length).toBe(errorsBeforeStateInvalid + 1);
   } finally {
     conn.connection.disconnect();
   }
