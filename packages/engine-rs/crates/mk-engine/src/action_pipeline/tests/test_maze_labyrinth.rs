@@ -47,7 +47,7 @@ fn tile_reveal_does_not_predraw_enemies_on_maze_or_labyrinth() {
 
     let cs12_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside12).unwrap();
     let cs12_center = HexCoord::new(10, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside12, cs12_center, cs12_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside12, cs12_center, cs12_hexes, 0, None);
     let maze_hex = state
         .map
         .hexes
@@ -61,7 +61,7 @@ fn tile_reveal_does_not_predraw_enemies_on_maze_or_labyrinth() {
 
     let core9_hexes = mk_data::tiles::get_tile_hexes(TileId::Core9).unwrap();
     let core9_center = HexCoord::new(20, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core9, core9_center, core9_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core9, core9_center, core9_hexes, 0, None);
     assert_eq!(
         state.enemy_tokens.red_draw.len(),
         red_before - 1,

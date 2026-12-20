@@ -120,8 +120,10 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
                 target_player_id: p.target_player_id.clone(),
                 coord: p.coord,
                 is_flipped: p.is_flipped,
+                rampaging_type: p.rampaging_type,
             })
             .collect(),
+        pursuit_variant: state.scenario_config.pursuit_variant,
     }
 }
 
@@ -2598,12 +2600,14 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(1, -3),
             revealed: false,
             rotation: 4,
+            revealed_by: None,
         });
         state.map.tiles.push(mk_types::state::TilePlacement {
             tile_id: TileId::Countryside2,
             center_coord: mk_types::hex::HexCoord::new(3, -2),
             revealed: true,
             rotation: 4,
+            revealed_by: None,
         });
 
         let client = to_client_state(&state, &player_id);

@@ -80,6 +80,9 @@ pub struct ClientGameState {
     /// Active pursuing enemies on the map (Shades of Tezla).
     #[serde(default)]
     pub pursuing_enemies: Vec<ClientPursuingEnemy>,
+    /// True when the Shades of Tezla Pursuit Variant is enabled for this game.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pursuit_variant: bool,
 }
 
 /// Client-visible pursuing enemy token marked with a Hero's shield.
@@ -95,6 +98,9 @@ pub struct ClientPursuingEnemy {
     pub target_player_id: PlayerId,
     pub coord: HexCoord,
     pub is_flipped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub rampaging_type: Option<RampagingEnemyType>,
 }
 
 /// Filtered cooperative city assault proposal visible to all players.

@@ -926,6 +926,9 @@ pub struct TilePlacement {
     /// Clockwise 60° rotation steps (`0..=5`, normalized mod 6).
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub rotation: u8,
+    /// Player who revealed this tile during exploration (`None` for starting/setup tiles).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revealed_by: Option<PlayerId>,
 }
 
 /// Tile slot for constrained map shapes.
@@ -1271,6 +1274,9 @@ pub struct PursuingEnemy {
     pub coord: HexCoord,
     /// True after surviving combat undefeated (flips back on the next turn it would move or attack).
     pub is_flipped: bool,
+    /// Rampaging encounter type when spawned via the Pursuit Variant (`None` for non-rampaging pursuers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rampaging_type: Option<RampagingEnemyType>,
 }
 
 /// Volkare entity state (Lost Legion antagonist).
@@ -1416,6 +1422,10 @@ pub struct ScenarioConfig {
     /// whenever a city tile is revealed, regardless of the printed tile color.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_cities: bool,
+    /// Pursuit Variant (Shades of Tezla): all rampaging enemies on newly revealed
+    /// tiles gain Pursuit targeting the player who revealed that tile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pursuit_variant: bool,
     /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allows_concede: bool,
@@ -1710,7 +1720,8 @@ mod tests {
         });
         let legacy: TilePlacement = serde_json::from_value(legacy_json.clone()).unwrap();
         assert_eq!(legacy.rotation, 0);
-        // rotation == 0 omits "rotation" for baseline GameState snapshot compatibility
+        assert_eq!(legacy.revealed_by, None);
+        // rotation == 0 and revealed_by == None omit fields for baseline GameState snapshot compatibility
         assert_eq!(serde_json::to_value(&legacy).unwrap(), legacy_json);
 
         for r in 1..=5u8 {
@@ -1719,10 +1730,12 @@ mod tests {
                 center_coord: HexCoord::new(1, -3),
                 revealed: true,
                 rotation: r,
+                revealed_by: Some(PlayerId::from("player_0")),
             };
             let serialized = serde_json::to_value(&placement).unwrap();
             let restored: TilePlacement = serde_json::from_value(serialized).unwrap();
             assert_eq!(restored.rotation, r);
+            assert_eq!(restored.revealed_by, Some(PlayerId::from("player_0")));
             assert_eq!(restored.tile_id, TileId::Countryside1);
             assert_eq!(restored.center_coord, HexCoord::new(1, -3));
         }
