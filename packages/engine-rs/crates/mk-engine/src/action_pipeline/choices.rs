@@ -2,7 +2,7 @@
 
 use arrayvec::ArrayVec;
 use mk_data::cards::{CARD_BANNER_OF_PROTECTION, CARD_WOUND};
-use mk_types::ids::CardId;
+use mk_types::ids::{CardId, SkillId};
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
 
@@ -74,20 +74,29 @@ pub(super) fn apply_resolve_choice(
         );
     }
 
-    // Capture skill_id before resolving (pending is consumed)
-    let skill_id_for_flip = if let Some(ActivePending::Choice(ref pc)) =
+    // Capture skill_id and borrowed flag before resolving (pending is consumed)
+    let (skill_id_for_flip, is_borrowed_skill) = if let Some(ActivePending::Choice(ref pc)) =
         state.players[player_idx].pending.active
     {
-        pc.skill_id.clone()
+        (
+            pc.skill_id.clone(),
+            matches!(pc.resolution, mk_types::pending::ChoiceResolution::BorrowedSkill),
+        )
     } else {
-        None
+        (None, false)
     };
 
     effect_queue::resolve_pending_choice_with_undo(state, player_idx, choice_index, Some(undo_stack)).map_err(|e| {
         ApplyError::InternalError(format!("resolve_pending_choice failed: {:?}", e))
     })?;
 
-    crate::skills::choices::after_resolution(state, player_idx, skill_id_for_flip.as_ref(), choice_index);
+    crate::skills::choices::after_resolution(
+        state,
+        player_idx,
+        skill_id_for_flip.as_ref(),
+        is_borrowed_skill,
+        choice_index,
+    );
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -136,10 +145,7 @@ pub(super) fn apply_resolve_circlet_of_proficiency(
             if let Some(pos) = state.offers.common_skills.iter().position(|s| s == skill_id) {
                 state.offers.common_skills.remove(pos);
             }
-            state.players[player_idx].skills.push(skill_id_clone.clone());
-
-            // Apply passive modifiers if the skill has any
-            skills::push_passive_skill_modifiers(state, player_idx, &skill_id_clone);
+            on_skill_acquired(state, player_idx, &skill_id_clone, Some(undo_stack));
         }
     }
 
@@ -182,7 +188,13 @@ pub(super) fn apply_resolve_maximal_effect(
         .ok_or_else(|| ApplyError::InternalError(format!(
             "ResolveMaximalEffect: card {} not found", card_id.as_str()
         )))?;
-    let effect = crate::card_payment::card_mode_effect(&card_def, pending.effect_kind).clone();
+    let raw_effect = crate::card_payment::card_mode_effect(&card_def, pending.effect_kind).clone();
+    let effect = crate::skills::skills_complex::consume_shapeshift_for_card(
+        state,
+        player_idx,
+        card_id.as_str(),
+        raw_effect,
+    );
 
     // Resolve the effect multiplied times
     let effects: Vec<effect_queue::QueuedEffect> = (0..pending.multiplier)
@@ -223,6 +235,36 @@ pub(super) fn resolve_choice_to_apply(
     }
 }
 
+/// Shared side effects when `player_idx` permanently acquires `skill_id`.
+pub(crate) fn on_skill_acquired(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    undo_stack: Option<&mut UndoStack>,
+) {
+    state.players[player_idx].skills.push(skill_id.clone());
+    skills::push_passive_skill_modifiers(state, player_idx, skill_id);
+    let mut revealed_hidden_or_rng =
+        skills_interactive::init_master_of_chaos_if_needed(state, player_idx, skill_id);
+
+    if skill_id.as_str() == mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY {
+        let count = 2.min(state.decks.unit_deck.len());
+        for _ in 0..count {
+            let unit_id = state.decks.unit_deck.remove(0);
+            state.offers.units.push(unit_id);
+        }
+        if count > 0 {
+            revealed_hidden_or_rng = true;
+        }
+    }
+
+    if revealed_hidden_or_rng {
+        if let Some(stack) = undo_stack {
+            stack.set_checkpoint();
+        }
+    }
+}
+
 /// Step 1: Choose a skill from drawn pair or common pool.
 /// If from common pool, the AA is auto-resolved (forced lowest position).
 /// If from drawn pair, transitions to SelectAdvancedAction phase.
@@ -255,9 +297,7 @@ pub(super) fn apply_choose_level_up_skill(
             )));
         }
         let chosen_skill = state.offers.common_skills.remove(skill_index);
-        state.players[player_idx].skills.push(chosen_skill.clone());
-        skills::push_passive_skill_modifiers(state, player_idx, &chosen_skill);
-        skills_interactive::init_master_of_chaos_if_needed(state, player_idx, &chosen_skill);
+        on_skill_acquired(state, player_idx, &chosen_skill, None);
         for skill in reward.drawn_skills.iter() {
             state.offers.common_skills.push(skill.clone());
         }
@@ -291,9 +331,7 @@ pub(super) fn apply_choose_level_up_skill(
             )));
         }
         let chosen_skill = reward.drawn_skills[skill_index].clone();
-        state.players[player_idx].skills.push(chosen_skill.clone());
-        skills::push_passive_skill_modifiers(state, player_idx, &chosen_skill);
-        skills_interactive::init_master_of_chaos_if_needed(state, player_idx, &chosen_skill);
+        on_skill_acquired(state, player_idx, &chosen_skill, None);
         // Add unchosen drawn skills to common pool
         for (i, skill) in reward.drawn_skills.iter().enumerate() {
             if i != skill_index {
@@ -514,5 +552,51 @@ pub(super) fn apply_resolve_banner_protection(
 
     // Resume end_turn flow
     turn_flow::end_turn_result_to_apply(end_turn::end_turn(state, player_idx), state)
+}
+
+pub(super) fn apply_resolve_control_over_offers(
+    state: &mut GameState,
+    player_idx: usize,
+    remove_middle_aa: bool,
+    remove_middle_spell: bool,
+) -> Result<ApplyResult, ApplyError> {
+    let (can_remove_middle_aa, can_remove_middle_spell) =
+        match state.players[player_idx].pending.active.take() {
+            Some(ActivePending::ControlOverOffers {
+                can_remove_middle_aa,
+                can_remove_middle_spell,
+            }) => (can_remove_middle_aa, can_remove_middle_spell),
+            other => {
+                state.players[player_idx].pending.active = other;
+                return Err(ApplyError::InternalError(
+                    "ResolveControlOverOffers: no active ControlOverOffers pending".to_string(),
+                ));
+            }
+        };
+
+    if state.players.len() != 1
+        || (remove_middle_aa && !can_remove_middle_aa)
+        || (remove_middle_spell && !can_remove_middle_spell)
+    {
+        state.players[player_idx].pending.active = Some(ActivePending::ControlOverOffers {
+            can_remove_middle_aa,
+            can_remove_middle_spell,
+        });
+        return Err(ApplyError::InternalError(
+            "ResolveControlOverOffers: invalid middle-card removal selection".to_string(),
+        ));
+    }
+
+    let darkness_check =
+        end_turn::end_round_with_offer_choices(state, remove_middle_aa, remove_middle_spell);
+    let result = if state.game_ended {
+        end_turn::EndTurnResult::GameEnded
+    } else {
+        end_turn::EndTurnResult::RoundEnded {
+            new_round: state.round,
+            darkness_check,
+        }
+    };
+    turn_flow::end_turn_result_to_apply(Ok(result), state)
 }
 

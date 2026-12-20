@@ -1,0 +1,426 @@
+/**
+ * Pure view-model for what lies in each offer and how unit rewards are resolved.
+ */
+
+import {
+  formatEntityName,
+  getUnit,
+  UNIT_STATE_READY,
+  UNIT_TYPE_ELITE,
+} from "@mage-knight/shared";
+import {
+  extractLevelUpAAOptions,
+  extractRewardSelectionActions,
+  extractSiteActions,
+} from "../../rust/legalActionUtils";
+import {
+  PENDING_KIND_SITE_REWARD_CHOICE,
+  type ClientGameState,
+  type ClientPlayer,
+  type LegalAction,
+  type UnitId,
+} from "../../rust/types";
+
+export const OFFER_PANE_UNITS = "units" as const;
+export const OFFER_PANE_SPELLS = "spells" as const;
+export const OFFER_PANE_ADVANCED_ACTIONS = "advancedActions" as const;
+
+export type OfferPane =
+  | typeof OFFER_PANE_UNITS
+  | typeof OFFER_PANE_SPELLS
+  | typeof OFFER_PANE_ADVANCED_ACTIONS;
+
+export interface OfferCardData {
+  readonly id: string;
+  readonly canAcquire: boolean;
+  /** What taking it does, or a note on why it can't be taken. Empty when there is nothing to add. */
+  readonly acquireLabel: string;
+  readonly isElite?: boolean;
+  readonly onAcquire?: () => void;
+  /** An Advanced Action a monastery put in the unit offer. */
+  readonly isAction?: boolean;
+}
+
+export interface UnitRewardBanner {
+  readonly title: string;
+  readonly subtitle: string;
+}
+
+export interface DisbandUnitCardData {
+  readonly instanceId: string;
+  readonly unitId: UnitId;
+  readonly isElite: boolean;
+  readonly isWounded: boolean;
+  readonly isReady: boolean;
+  readonly isDisbandable: boolean;
+  readonly isSelected: boolean;
+  readonly statusLabel?: string;
+}
+
+export interface UnitRewardViewModel {
+  readonly isActive: boolean;
+  readonly requiresDisband: boolean;
+  readonly hasNoEligibleDisband: boolean;
+  readonly effectiveDisbandUnitId: string | null;
+  readonly disbandUnits: readonly DisbandUnitCardData[];
+  readonly banner: UnitRewardBanner;
+  readonly forfeitAction?: LegalAction;
+}
+
+const TAKE_REWARD = "Take this one";
+const SELECT_UNIT_REWARD_FREE = "Select (Free)";
+const REPLACE_UNIT_REWARD_FREE = "Replace (Free)";
+const DISBAND_FIRST_LABEL = "Disband first";
+const UNAVAILABLE_LABEL = "Unavailable";
+const BONDS_PROTECTED_LABEL = "Bonds (Protected)";
+const MONASTERY_ONLY_LABEL = "Monastery only";
+const SPELL_COST = 7;
+const MONASTERY_AA_COST = 6;
+const CITY_AA_COST = 6;
+
+const EMPTY_BANNER: UnitRewardBanner = { title: "", subtitle: "" };
+
+const INACTIVE_UNIT_REWARD: UnitRewardViewModel = {
+  isActive: false,
+  requiresDisband: false,
+  hasNoEligibleDisband: false,
+  effectiveDisbandUnitId: null,
+  disbandUnits: [],
+  banner: EMPTY_BANNER,
+};
+
+export function getUnitDisplayName(unitId: string): string {
+  return getUnit(unitId)?.name ?? formatEntityName(unitId);
+}
+
+/**
+ * Returns true iff the player has a pending site reward choice involving a Unit
+ * (direct free recruit, command-limit disband+recruit, or forfeit-only).
+ */
+export function isUnitRewardActive(
+  player: ClientPlayer | null | undefined,
+  legalActions: LegalAction[],
+): boolean {
+  if (player?.pending?.kind !== PENDING_KIND_SITE_REWARD_CHOICE) return false;
+  const rewardActions = extractRewardSelectionActions(legalActions);
+  return (
+    rewardActions.cardOptions.some((opt) => opt.unitId !== null) ||
+    rewardActions.disbandUnitOptions.length > 0 ||
+    rewardActions.forfeitUnitAction !== undefined
+  );
+}
+
+/**
+ * Derive banner text, disband-strip card states, and forfeit action for a pending unit reward.
+ */
+export function buildUnitRewardViewModel(
+  player: ClientPlayer | null | undefined,
+  legalActions: LegalAction[],
+  selectedDisbandUnitId: string | null,
+): UnitRewardViewModel {
+  if (player?.pending?.kind !== PENDING_KIND_SITE_REWARD_CHOICE) {
+    return INACTIVE_UNIT_REWARD;
+  }
+
+  const rewardActions = extractRewardSelectionActions(legalActions);
+  const directUnitOptions = rewardActions.cardOptions.filter((opt) => opt.unitId !== null);
+  const { disbandUnitOptions, forfeitUnitAction } = rewardActions;
+
+  const isActive =
+    directUnitOptions.length > 0 ||
+    disbandUnitOptions.length > 0 ||
+    forfeitUnitAction !== undefined;
+  if (!isActive) return INACTIVE_UNIT_REWARD;
+
+  if (directUnitOptions.length > 0) {
+    return {
+      isActive: true,
+      requiresDisband: false,
+      hasNoEligibleDisband: false,
+      effectiveDisbandUnitId: null,
+      disbandUnits: [],
+      banner: {
+        title: "Unit Reward — Recruit 1 Unit (Free)",
+        subtitle: "No influence cost — select a unit from the offer or forfeit.",
+      },
+      forfeitAction: forfeitUnitAction,
+    };
+  }
+
+  const disbandableInstanceIds = new Set(disbandUnitOptions.map((o) => o.unitInstanceId));
+  const hasNoEligibleDisband = disbandUnitOptions.length === 0;
+  const effectiveDisbandUnitId =
+    !hasNoEligibleDisband &&
+    selectedDisbandUnitId !== null &&
+    disbandableInstanceIds.has(selectedDisbandUnitId)
+      ? selectedDisbandUnitId
+      : null;
+
+  const disbandUnits: DisbandUnitCardData[] = player.units.map((u) => {
+    const isDisbandable = !hasNoEligibleDisband && disbandableInstanceIds.has(u.instanceId);
+    return {
+      instanceId: u.instanceId,
+      unitId: u.unitId,
+      isElite: getUnit(u.unitId)?.type === UNIT_TYPE_ELITE,
+      isWounded: u.wounded,
+      isReady: u.state === UNIT_STATE_READY,
+      isDisbandable,
+      isSelected: effectiveDisbandUnitId === u.instanceId,
+      statusLabel: isDisbandable ? undefined : BONDS_PROTECTED_LABEL,
+    };
+  });
+
+  if (hasNoEligibleDisband) {
+    return {
+      isActive: true,
+      requiresDisband: true,
+      hasNoEligibleDisband: true,
+      effectiveDisbandUnitId: null,
+      disbandUnits,
+      banner: {
+        title: "Unit Reward — Cannot Disband",
+        subtitle:
+          "Command limit full and no eligible unit can be disbanded. Forfeit the reward to continue.",
+      },
+      forfeitAction: forfeitUnitAction,
+    };
+  }
+
+  if (effectiveDisbandUnitId === null) {
+    return {
+      isActive: true,
+      requiresDisband: true,
+      hasNoEligibleDisband: false,
+      effectiveDisbandUnitId: null,
+      disbandUnits,
+      banner: {
+        title: "Unit Reward — Command Limit Full",
+        subtitle: "Select one of your units below to disband first, then pick a reward unit.",
+      },
+      forfeitAction: forfeitUnitAction,
+    };
+  }
+
+  const selectedUnit = player.units.find((u) => u.instanceId === effectiveDisbandUnitId);
+  const selectedUnitName = selectedUnit ? getUnitDisplayName(selectedUnit.unitId) : "unit";
+
+  return {
+    isActive: true,
+    requiresDisband: true,
+    hasNoEligibleDisband: false,
+    effectiveDisbandUnitId,
+    disbandUnits,
+    banner: {
+      title: "Unit Reward — Disband & Recruit (Free)",
+      subtitle: `Disbanding ${selectedUnitName} — select a reward unit from the offer.`,
+    },
+    forfeitAction: forfeitUnitAction,
+  };
+}
+
+/**
+ * Derive card display and Rust LegalAction handlers for an offer pane.
+ */
+export function buildOfferPaneCards(
+  pane: OfferPane,
+  state: ClientGameState,
+  legalActions: LegalAction[],
+  sendAction: (action: LegalAction) => void,
+  selectedDisbandUnitId?: string | null,
+): OfferCardData[] {
+  const siteInfo = extractSiteActions(legalActions);
+  const rewardActions = extractRewardSelectionActions(legalActions);
+
+  if (pane === OFFER_PANE_UNITS) {
+    const directUnitOptions = rewardActions.cardOptions.filter((opt) => opt.unitId !== null);
+    const { disbandUnitOptions, forfeitUnitAction } = rewardActions;
+    const isForfeitOnlyUnitReward =
+      directUnitOptions.length === 0 &&
+      disbandUnitOptions.length === 0 &&
+      forfeitUnitAction !== undefined;
+    const isDisbandUnitReward =
+      directUnitOptions.length === 0 && disbandUnitOptions.length > 0;
+    const disbandableInstanceIds = isDisbandUnitReward
+      ? new Set(disbandUnitOptions.map((o) => o.unitInstanceId))
+      : null;
+    const effectiveDisbandUnitId =
+      disbandableInstanceIds !== null &&
+      selectedDisbandUnitId != null &&
+      disbandableInstanceIds.has(selectedDisbandUnitId)
+        ? selectedDisbandUnitId
+        : null;
+
+    const unitCards: OfferCardData[] = state.offers.units.map((unitId, offerIndex) => {
+      const unit = getUnit(unitId);
+      const isElite = unit?.type === UNIT_TYPE_ELITE;
+
+      const unitRewardOpt =
+        directUnitOptions.find((opt) => opt.rewardIndex === offerIndex && opt.unitId === unitId) ??
+        directUnitOptions.find((opt) => opt.unitId === unitId);
+
+      if (unitRewardOpt) {
+        return {
+          id: unitId,
+          canAcquire: true,
+          acquireLabel: SELECT_UNIT_REWARD_FREE,
+          isElite,
+          onAcquire: () => sendAction(unitRewardOpt.action),
+        };
+      }
+
+      if (isDisbandUnitReward) {
+        if (effectiveDisbandUnitId !== null) {
+          const match = disbandUnitOptions.find(
+            (opt) => opt.unitInstanceId === effectiveDisbandUnitId && opt.rewardUnitId === unitId,
+          );
+          if (match) {
+            return {
+              id: unitId,
+              canAcquire: true,
+              acquireLabel: REPLACE_UNIT_REWARD_FREE,
+              isElite,
+              onAcquire: () => sendAction(match.action),
+            };
+          }
+        } else if (disbandUnitOptions.some((opt) => opt.rewardUnitId === unitId)) {
+          return {
+            id: unitId,
+            canAcquire: false,
+            acquireLabel: DISBAND_FIRST_LABEL,
+            isElite,
+            onAcquire: undefined,
+          };
+        }
+      }
+
+      if (isForfeitOnlyUnitReward) {
+        return {
+          id: unitId,
+          canAcquire: false,
+          acquireLabel: UNAVAILABLE_LABEL,
+          isElite,
+          onAcquire: undefined,
+        };
+      }
+
+      const recruitInfo =
+        siteInfo.recruitActions.find(
+          (r) => r.offerIndex === offerIndex && r.unitId === unitId,
+        ) ?? siteInfo.recruitActions.find((r) => r.unitId === unitId);
+
+      return {
+        id: unitId,
+        canAcquire: Boolean(recruitInfo),
+        acquireLabel: recruitInfo ? `Recruit for ${recruitInfo.influenceCost} Influence` : "",
+        isElite,
+        onAcquire: recruitInfo ? () => sendAction(recruitInfo.action) : undefined,
+      };
+    });
+
+    const monasteryCards = state.offers.monasteryAdvancedActions.map(
+      (cardId, offerIndex): OfferCardData => {
+        const learnAction = siteInfo.learnAAActions.find(
+          (option) => option.offerIndex === offerIndex && option.cardId === cardId,
+        )?.action;
+
+        return {
+          id: cardId,
+          canAcquire: Boolean(learnAction),
+          acquireLabel: learnAction ? `Learn for ${MONASTERY_AA_COST} Influence` : MONASTERY_ONLY_LABEL,
+          onAcquire: learnAction ? () => sendAction(learnAction) : undefined,
+          isAction: true,
+        };
+      },
+    );
+
+    return [...unitCards, ...monasteryCards];
+  }
+
+  if (pane === OFFER_PANE_SPELLS) {
+    return state.offers.spells.map((spellId, offerIndex) => {
+      const rewardOpt =
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId === null && opt.rewardIndex === offerIndex && opt.cardId === spellId,
+        ) ??
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId === null && opt.cardId === spellId,
+        );
+
+      if (rewardOpt) {
+        return {
+          id: spellId,
+          canAcquire: true,
+          acquireLabel: TAKE_REWARD,
+          onAcquire: () => sendAction(rewardOpt.action),
+        };
+      }
+
+      const buySpellOpt =
+        siteInfo.buySpellActions.find(
+          (b) => b.offerIndex === offerIndex && b.cardId === spellId,
+        ) ?? siteInfo.buySpellActions.find((b) => b.cardId === spellId);
+
+      if (buySpellOpt) {
+        return {
+          id: spellId,
+          canAcquire: true,
+          acquireLabel: `Buy for ${SPELL_COST} Influence and ${buySpellOpt.manaColor} mana`,
+          onAcquire: () => sendAction(buySpellOpt.action),
+        };
+      }
+
+      return { id: spellId, canAcquire: false, acquireLabel: "" };
+    });
+  }
+
+  if (pane === OFFER_PANE_ADVANCED_ACTIONS) {
+    const levelUpAAs = extractLevelUpAAOptions(legalActions);
+
+    return state.offers.advancedActions.map((aaId, offerIndex) => {
+      const rewardOpt =
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId === null && opt.rewardIndex === offerIndex && opt.cardId === aaId,
+        ) ??
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId === null && opt.cardId === aaId,
+        );
+
+      if (rewardOpt) {
+        return {
+          id: aaId,
+          canAcquire: true,
+          acquireLabel: TAKE_REWARD,
+          onAcquire: () => sendAction(rewardOpt.action),
+        };
+      }
+
+      const levelUpOpt = levelUpAAs.find((opt) => opt.advancedActionId === aaId);
+      if (levelUpOpt) {
+        return {
+          id: aaId,
+          canAcquire: true,
+          acquireLabel: TAKE_REWARD,
+          onAcquire: () => sendAction(levelUpOpt.action),
+        };
+      }
+
+      const buyCityOpt =
+        siteInfo.buyCityAAActions.find(
+          (b) => b.offerIndex === offerIndex && b.cardId === aaId,
+        ) ?? siteInfo.buyCityAAActions.find((b) => b.cardId === aaId);
+
+      if (buyCityOpt) {
+        return {
+          id: aaId,
+          canAcquire: true,
+          acquireLabel: `Learn for ${CITY_AA_COST} Influence`,
+          onAcquire: () => sendAction(buyCityOpt.action),
+        };
+      }
+
+      return { id: aaId, canAcquire: false, acquireLabel: "" };
+    });
+  }
+
+  return [];
+}

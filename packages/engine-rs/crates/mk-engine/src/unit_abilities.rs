@@ -47,6 +47,57 @@ pub(crate) struct UnitAbilityActor<'a> {
     pub unit_id: &'a str,
 }
 
+/// Apply a unit attack (base `value` + `unit_attack_bonus` + one-shot `LeadershipBonus`),
+/// respecting attack modifiers and recording Banner of Glory unit participation.
+pub(crate) fn apply_unit_attack(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+    value: u32,
+    unit_attack_bonus: i32,
+    combat_type: CombatType,
+    element: Element,
+) {
+    let leadership_bonus = match combat_type {
+        CombatType::Melee => crate::modifiers::consume_leadership_bonus(
+            state,
+            player_idx,
+            mk_types::modifier::LeadershipBonusType::Attack,
+        ),
+        CombatType::Ranged => crate::modifiers::consume_leadership_bonus(
+            state,
+            player_idx,
+            mk_types::modifier::LeadershipBonusType::RangedAttack,
+        ),
+        CombatType::Siege => 0,
+    };
+    let boosted = (value as i32 + unit_attack_bonus + leadership_bonus).max(0) as u32;
+    apply_attack_with_modifiers(state, player_idx, boosted, combat_type, element);
+    record_unit_attack_or_block(state, player_idx, unit_instance_id);
+}
+
+/// Apply a unit block (base `value` + `unit_block_bonus` + one-shot `LeadershipBonus`),
+/// recording Banner of Glory unit participation.
+pub(crate) fn apply_unit_block(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+    value: u32,
+    unit_block_bonus: i32,
+    element: Element,
+) {
+    let leadership_bonus = crate::modifiers::consume_leadership_bonus(
+        state,
+        player_idx,
+        mk_types::modifier::LeadershipBonusType::Block,
+    );
+    let boosted = (value as i32 + unit_block_bonus + leadership_bonus).max(0) as u32;
+    let acc = &mut state.players[player_idx].combat_accumulator;
+    acc.block += boosted;
+    add_to_elemental(&mut acc.block_elements, element, boosted);
+    record_unit_attack_or_block(state, player_idx, unit_instance_id);
+}
+
 /// Apply the canonical primary stat effect of a unit ability before any
 /// ability-specific modifiers, reputation adjustments, or pending choices.
 fn apply_unit_stat_effect(
@@ -65,16 +116,25 @@ fn apply_unit_stat_effect(
             combat_type,
             element,
         } => {
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, combat_type, element);
-            record_unit_attack_or_block(state, player_idx, unit_instance_id);
+            apply_unit_attack(
+                state,
+                player_idx,
+                unit_instance_id,
+                value,
+                unit_attack_bonus,
+                combat_type,
+                element,
+            );
         }
         UnitAbilityStatEffect::Block { value, element } => {
-            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
-            let acc = &mut state.players[player_idx].combat_accumulator;
-            acc.block += boosted;
-            add_to_elemental(&mut acc.block_elements, element, boosted);
-            record_unit_attack_or_block(state, player_idx, unit_instance_id);
+            apply_unit_block(
+                state,
+                player_idx,
+                unit_instance_id,
+                value,
+                unit_block_bonus,
+                element,
+            );
         }
         UnitAbilityStatEffect::Move { value } => {
             state.players[player_idx].move_points += value;
@@ -208,7 +268,15 @@ pub(crate) fn execute_unit_ability(
                 });
         }
         UnitAbility::ReadyUnit { max_level } => {
-            let eligible = ready_unit_target_indices(&state.players[player_idx].units, max_level);
+            let mut eligible =
+                ready_unit_target_indices(&state.players[player_idx].units, max_level);
+            eligible.retain(|&i| {
+                crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    state.players[player_idx].units[i].instance_id.as_str(),
+                )
+            });
 
             match eligible.len() {
                 0 => {
@@ -488,7 +556,7 @@ pub(crate) fn execute_unit_ability(
         if combat_resolution::unit_requires_heroes_assault_payment(combat, actor.unit_id) {
             combat.paid_heroes_assault_influence = false;
         }
-        skills_complex::mark_dueling_unit_involvement(state, player_idx);
+        skills_complex::mark_dueling_unit_involvement(state, player_idx, None);
     }
 
     Ok(())

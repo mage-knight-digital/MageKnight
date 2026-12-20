@@ -89,24 +89,29 @@ bun run tensorboard      # View metrics
 
 ## Architecture
 
-The game engine is a Rust workspace at `packages/engine-rs/` with 6 crates and 3 tool binaries.
+The game engine is a Rust workspace at `packages/engine-rs/` with 8 crates and 3 tool binaries.
 
 ### Crate Dependency Graph
 
 ```
 mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
+                                        └─→ mk-adapter ←─ rl-core
                                                     tools: mk-cli, mk-server, mk-combat-search
 ```
 
 ### Crates
 
-- **mk-types**: Core types — 13 branded ID newtypes (`CardId`, `SkillId`, `UnitId`, `EnemyId`, etc.), all game enums (`ManaColor`, `Element`, `Terrain`, `GamePhase`, `CombatPhase`, `Hero`, etc.), hex coordinates, `LegalAction` enum, `GameState`/`PlayerState`/`CombatState`/`MapState`, `PlayerFlags` bitfield (u32, 22 flags), `ActivePending` (28 variants) + `DeferredPending` (4 variants), `EffectType` (100+ discriminants), `CardEffect` enum, `ModifierEffect` (50+ variants), `ActiveModifier`, Mulberry32 RNG (seed-parity with TS)
+- **rl-core**: Generic vectorized RL environment framework for turn-based games
+
+- **mk-types**: Core types — 13 branded ID newtypes (`CardId`, `SkillId`, `UnitId`, `EnemyId`, etc.), all game enums (`ManaColor`, `Element`, `Terrain`, `GamePhase`, `CombatPhase`, `Hero`, etc.), hex coordinates, `LegalAction` enum, `GameState`/`PlayerState`/`CombatState`/`MapState`, `PlayerFlags` bitfield (u32, 25 flags), `ActivePending` (28 variants, including `ChallengeRampagingSelection` for multi-hex rampaging challenges and `PursuitMoveChoice` for Pursuit tie-breaks) + `DeferredPending` (4 variants), `EffectType` (100+ discriminants), `CardEffect` enum, `ModifierEffect` (50+ variants), `ActiveModifier`, Mulberry32 RNG (seed-parity with TS)
 
 - **mk-data**: Static game data — 120+ card definitions (basic actions, advanced actions, artifacts, spells), 31 unit definitions with 16 ability variants, 72 enemy definitions, 70 skill definitions with passive modifiers, 25 artifact cards, tile layouts (starting tiles + countryside + core), site properties, ruins tokens, hero decks, fame/level thresholds, tactic IDs
 
 - **mk-engine**: Game logic — action pipeline (`apply_action()` → validate → execute → compute legal actions), effect queue (VecDeque-based, replaces TS recursive resolution), combat system (4-phase: Ranged/Siege → Block → Assign Damage → Attack), movement (terrain costs, provocation, tile exploration), mana operations (die pool, tokens, crystals), card play (basic/powered/sideways with mana payment), end turn/round, valid actions enumeration, card playability evaluation, site interactions (commerce, monastery, ruins), cooperative assaults, modifier system, reward system, undo (snapshot-based)
 
 - **mk-features**: RL integration — state encoder (85 scalars + entity pools), action encoder (6 IDs + 34 scalars per action), 9 vocab tables, mode/source derivation, PyO3 `GameEngine` class with `encode_step()`
+
+- **mk-adapter**: Mage Knight adapter implementing `rl-core` traits (`MkAdapter`, batch packing, step signals)
 
 - **mk-env**: Vectorized RL environment for parallel training via Rayon
 
@@ -115,7 +120,7 @@ mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
 ### Tool Binaries
 
 - **mk-cli** (`tools/mk-cli/`): CLI game runner with random and human play modes
-- **mk-server** (`tools/mk-server/`): WebSocket server bridging Rust engine to React client
+- **mk-server** (`tools/mk-server/`): WebSocket server bridging Rust engine to React client (dev playtest fixtures via `dev_launch_fixture` / raw JSON `scenario` require `MK_DEV_DEBUG=1` plus debug build or `--features dev-debug`; early two-sided concession uses out-of-band `ClientMessage::Concede` without `LegalAction` or a wire `epoch` field (still increments `state.action_epoch`) via `RoomRegistry::concede` / `LocalSessionRegistry::concede`, gated by `ScenarioConfig::allows_concede` and `mk_engine::end_turn::resolve_concede_winner` seam for `#445` teams)
 - **mk-combat-search** (`tools/mk-combat-search/`): Exhaustive combat tree search benchmark (DFS vs MCTS)
 
 ### Other Packages
@@ -154,7 +159,7 @@ EffectQueue::drain() loop:
 
 When resolution pauses, remaining queue entries become a source-attributed continuation stored in player pending state. Choices and combat enemy selections own their continuations; custom pending effects retain theirs in `PendingQueue` until their final resolution. Nested effects resolve before the saved continuation.
 
-**ChoiceResolution variants** (58 total): Standard, CrystallizeConsume, DiscardThenContinue, ManaDrawDieSelect, ManaDrawTakeDie, BoostTarget, ReadyUnitTarget, HealUnitTarget, PureMagicConsume, UniversalPowerMana, SecretWaysLake, RegenerateMana, DuelingTarget, InvocationDiscard, PolarizationConvert, CurseTarget, CurseMode, CurseAttackIndex, ForkedLightningTarget, KnowYourPreyTarget, KnowYourPreyOption, PuppetMasterSelectToken, PuppetMasterUseMode, ShapeshiftCardSelect, ShapeshiftTypeSelect, RitualOfPainDiscard, NaturesVengeanceTarget, ManaOverloadColorSelect, SourceOpeningDieSelect, MasterOfChaosGoldChoice, DiscardForCrystalSelect, EnergyFlowTarget, ManaBoltTokenSelect, SacrificePairSelect, ManaClaimDieSelect, ManaClaimModeSelect, ManaSourceSelect, SongOfWindLake, SelectUnitModifier, PowerOfCrystalsGainColor, CrystalMasteryGainColor, ManaStormDieSelect, SpellForgeCrystal, PeacefulMomentConversion, BloodBasicManaSelect, BloodBasicAaSelect, BloodPoweredWoundSelect, BloodPoweredAaSelect, MagicTalentSpellSelect, MagicTalentGainSelect, ManaMeltdownColorSelect, MindReadColorSelect, CallToArmsUnitSelect, CallToArmsAbilitySelect, FreeRecruitTarget, WingsOfNightTarget, PossessEnemyTarget, ReadyUnitsBudgetSelect
+**ChoiceResolution variants** (68 total): Standard, BorrowedSkill, CrystallizeConsume, DiscardThenContinue, ManaDrawDieSelect, ManaDrawTakeDie, BoostTarget, ReadyUnitTarget, HealUnitTarget, PureMagicConsume, UniversalPowerMana, SecretWaysLake, FlightDestination, RegenerateMana, DuelingTarget, InvocationDiscard, PolarizationConvert, CurseTarget, CurseMode, EnemyAttackIndex, ForkedLightningTarget, KnowYourPreyTarget, KnowYourPreyOption, PuppetMasterSelectToken, PuppetMasterUseMode, ShapeshiftCardSelect, ShapeshiftTypeSelect, RitualOfPainDiscard, NaturesVengeanceTarget, WolfsHowlArmorTarget, WolfsHowlAttackTarget, ManaOverloadColorSelect, SourceOpeningDieSelect, MasterOfChaosGoldChoice, DiscardForCrystalSelect, EnergyFlowTarget, ManaBoltTokenSelect, SacrificePairSelect, ManaClaimDieSelect, ManaClaimModeSelect, ManaSourceSelect, SongOfWindLake, SelectUnitModifier, PowerOfCrystalsGainColor, CrystalMasteryGainColor, ManaStormDieSelect, SpellForgeCrystal, PeacefulMomentConversion, BloodBasicManaSelect, BloodBasicAaSelect, BloodPoweredWoundSelect, BloodPoweredAaSelect, MagicTalentDiscardSelect, MagicTalentSpellSelect, MagicTalentGainSelect, ManaMeltdownColorSelect, MindReadColorSelect, CallToArmsUnitSelect, CallToArmsAbilitySelect, FreeRecruitTarget, WingsOfNightTarget, PossessEnemyTarget, ReadyUnitsBudgetSelect, MysteriousBoxUse, OrbOfTwilightColor, MysticalMapSlot, TomeOfRelearningGiveSkill, TomeOfRelearningTakeSkill
 
 ### Combat System
 
@@ -165,7 +170,9 @@ When resolution pauses, remaining queue entries become a source-attributed conti
 - City defender bonuses by color: White (+1 Armor), Blue (+2 Attack Ice/Fire), Red (Brutal on Physical), Green (Poison on Physical)
 - Dungeons/Tombs: units cannot participate, night mana rules apply
 - Enemy abilities: Fortified, Unfortified, Swift, Brutal, Poison, Paralyze, Summon, SummonGreen, Cumbersome, Vampiric, ColdFireAttack, IceAttack, FireAttack, Elusive, ArcaneImmunity, Assassination, Defend, Resistance
-- Instance IDs: `"enemy_0"`, `"enemy_1"` (not token-based)
+- Instance IDs: `"enemy_0"`, `"enemy_1"` (not token-based); General Volkare's personal attack uses `VOLKARE_COMBAT_INSTANCE_ID` (`"volkare_0"`) with `CombatEnemyOrigin::VolkarePersonal { die_color }`
+- Volkare combat (`CombatContext::Volkare`): entered via `combat::execute_enter_volkare_combat()` with `VolkareCombatOptions`, using `combat_resolution::enemy_definition()` (backed by 6 compile-time profiles in `mk_data::volkare_attack`), stronger Arcane Immunity (untargetable by attacks and immune to all special effects including `Disintegrate`/`Curse`/`Weaken`/`Chilling Stare`/`Taunt`), site/wall fortification up to `Triple` on `VolkareTroop`s only, Ranged/Siege troop-wipeout short-circuit, and `CompletedCombat::volkare_outcome` (`VolkareCombatOutcome`) retained until the next combat entry
+- Early combat exit (`#35`): `EndCombatPhase` collapses directly to `combat_end::end_combat()` (irreversible checkpoint, no intermediate `CombatPhaseChanged`) whenever `CombatState::is_won()` holds (`RangedSiege`, `Block` after `DefeatIfBlocked`/zeroed attacks, or `AssignDamage` after Paralyze discard), keeping combat open beforehand for optional non-healing plays and `Undo`
 
 ### Action Pipeline
 
@@ -234,13 +241,16 @@ Mulberry32 PRNG with seed-for-seed parity with the TS engine.
 **BTreeMap** everywhere instead of HashMap for deterministic iteration order. `ManaColor` derives `PartialOrd + Ord` for use as BTreeMap key.
 
 ### PlayerFlags Bitfield
-22 boolean fields packed into `PlayerFlags(u32)` using `bitflags!`. Manual serde (serialize as u32).
+25 boolean fields packed into `PlayerFlags(u32)` using `bitflags!`. Manual serde (serialize as u32). Includes `PURSUIT_RESOLVED_THIS_TURN = 1 << 24` for Shades of Tezla Pursuit movement-end gating.
+
+### Pursuit (Shades of Tezla)
+Tracked in `GameState::pursuing_enemies: Vec<PursuingEnemy>` (projected to `ClientGameState::pursuing_enemies`) rather than `HexState::enemies`, with combat provenance `CombatEnemyOrigin::Pursuer { pursuer_id, token_id, color }` (`is_required_for_conquest: false`) and standalone `CombatContext::Pursuit`. Core helpers live in `mk-engine::pursuit` (`assign_pursuer`, `has_pursuit_ability`, `has_pursuers_for_player`, `is_pursuit_attackable_location`, BFS `compute_pursuit_best_moves`, `snapshot_pursuit_turn`, `advance_pursuit_movers`, `resolve_pursuit_end_of_movement`, `apply_resolve_pursuit_move`). `LegalAction::EndMovement` is emitted only when pursued and `!PURSUIT_RESOLVED_THIS_TURN`.
 
 ### Boxed CombatState
 `GameState.combat` is `Option<Box<CombatState>>` — boxed because CombatState is large and combat is uncommon.
 
 ### ArrayVec for Bounded Collections
-Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid heap allocation.
+Units (max 8) and banners (max 8) use `ArrayVec` to avoid heap allocation; `PlayerState::kept_enemy_tokens` uses `Vec`.
 
 ### PoweredBy Enum
 - `PoweredBy::None` (wounds), `PoweredBy::Single(color)` (most cards), `PoweredBy::AnyBasic` (Crystal Joy)
@@ -252,7 +262,7 @@ Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid hea
 - `apply_use_skill()` does NOT set `HAS_TAKEN_ACTION` or `PLAYED_CARD_FROM_HAND`
 - Custom handlers return early (sideways skills, etc.), generic path uses EffectQueue
 - `push_passive_skill_modifiers()` called when skill acquired (Permanent duration)
-- Interactive skills: explicit `GameState::interactive_skill_center` (`InteractiveSkillPlacement { skill_id, owner_id, placement_turn, payload }`) and `GameState::pending_source_opening_returns` (`ReturnedSourceOpening`), kept separate from genuine `OtherPlayers` mechanical modifiers (only `NaturesVengeanceAttackBonus`); `ReturnInteractiveSkill` and `ManaOverload` share uniform Cooperative Skills eligibility (other player in multiplayer; owner on `turn == placement_turn + 1` in solo) and expiration (multiplayer: owner's next turn start; solo: turn start opens the next-turn window and expires placements once `turn > placement_turn + 1`; plus skipped turns, consecutive extra turns from `The Right Moment`/`Time Bending`, and `end_round`)
+- Interactive skills: explicit `GameState::interactive_skill_center` (`InteractiveSkillPlacement { skill_id, owner_id, placement_turn, payload }`) and `GameState::pending_source_opening_returns` (`ReturnedSourceOpening`), with zero `OtherPlayers` mechanical modifiers; `ReturnInteractiveSkill` and `ManaOverload` share uniform Cooperative Skills eligibility (other player in multiplayer; owner on `turn == placement_turn + 1` in solo) and expiration (multiplayer: owner's next turn start; solo: turn start opens the next-turn window and expires placements once `turn > placement_turn + 1`; plus skipped turns, consecutive extra turns from `The Right Moment`/`Time Bending`, and `end_round`)
 - Motivation cross-player cooldown: scan all players' `used_this_round`
 - SIDEWAYS_SKILLS mutual exclusivity: check `active_modifiers` for conflicting sources
 
@@ -262,13 +272,15 @@ Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid hea
 - Commerce: BuySpell (7 influence), LearnAA (6 influence), BurnMonastery (-3 rep, violet enemy, artifact reward)
 - Conquest rewards: `queue_site_reward` → auto-grant or defer → `promote_site_reward`
 - City-color commerce: Blue (spells), Green (AA from offer or deck), Red (artifact blind draw), White (elite unit + all types)
-- Scenario rule flags (`ScenarioConfig`): `mines_require_liberation` (Mine guardians, Night+Units `EnterSite` liberation, +1/+2 Rep, Day/Night remote crystal grants, `Core1` exclusion), `cities_friendly_no_leader` (cities start conquered with no owner, 1 shield per player, +1 hand limit instead of +2 leader bonus), `fixed_city_tiles` (ordered city tiles instead of random shuffle), and `ScenarioEndTrigger::TilesRevealedAndMinesLiberated` (`N + 1` final turns once tile decks are empty and all mines conquered)
+- Scenario rule flags (`ScenarioConfig`): `mines_require_liberation` (Mine guardians, Night+Units `EnterSite` liberation, +1/+2 Rep, Day/Night remote crystal grants, `Core1` exclusion), `cities_friendly_no_leader` (cities start conquered with no owner, 1 shield per player, +1 hand limit instead of +2 leader bonus), `fixed_city_tiles` (ordered city tiles instead of random shuffle), `random_cities` (shuffled 4-color `TileDeck::city_colors` pool popped via `movement::resolve_revealed_city_color()`, zero RNG calls when disabled), and `ScenarioEndTrigger::TilesRevealedAndMinesLiberated` (`N + 1` final turns once tile decks are empty and all mines conquered)
 - Day/Night scheduling (`ScenarioConfig::day_night_sequence: DayNightSequence`): `setup.rs` resolves Round 1 via `day_night_sequence.time_of_day_for_round(1)` (driving initial tactics, mana source depletion, and `place_initial_tiles` ruins reveal) and `create_mana_source(..., day_night_sequence.rerolls_initial_special_mana(), ...)` so `DayNightSequence::NightArrival { reroll_initial_mana: true }` enforces all-basic starting Source dice on Round 1 while `end_round()` keeps standard `ceil(dice_count / 2)` rules via `create_mana_source(..., false, ...)`; `end_turn::resolve_next_round_time_of_day(state)` is the canonical round-transition extension point for Day/Night variants (#480/#481/#482), `DayNightSequence::DarknessIsComing` rolls two mana dice via `mana::roll_die_color` before `create_mana_source` at the end of each non-final Day round (setting `GameState::darkness_fallen = true` for permanent Night once either die is Black, omitting `ClientGameState::round_schedule`, and emitting `GameEvent::DarknessCheck` between `RoundEnded` and `TurnStarted`), and `end_round()` recycles exhausted same-time tactics under `TacticRemovalMode::AllUsed` when 4+ Day or 4+ Night rounds occur.
+- Location overlay tiles (`MapState::overlay_tiles`, `OverlayTileType`, `ScenarioConfig::initial_overlays`): static definitions live in `mk_data::sites` (`OverlayMoveCost`, `OverlayProperties`, `get_overlay_properties`); `movement::place_overlay_tile()` replaces `hex.site` and clears `ruins_token`, `rampaging_enemies`, `enemies`, and `shield_tokens`; `movement::get_effective_hex_move_cost()` overrides base terrain cost and skips `TerrainOrAll::Specific` modifiers and `TerrainProhibition` for `OverlayMoveCost::Fixed(_)` (`HiddenValley`, `Necropolis`) while delegating `OverlayMoveCost::InheritTerrain` (`Graveyard`) to `hex.terrain`; `setup::apply_scenario_initial_overlays()` runs at the end of `place_initial_tiles()`.
 
 ### Faction Tokens (Shades of Tezla)
-- Gated by `setup::are_faction_tokens_enabled(&scenario_config)` (`enabled_expansions.contains(&ExpansionId::ShadesOfTezla)`): non-Shades of Tezla games leave `GameState::faction_tokens` (`FactionTokenPiles`) empty with zero setup RNG perturbation and award no tokens even if faction-tagged enemies are defeated.
+- Gated by `setup::are_faction_tokens_enabled(&scenario_config)` (`enabled_expansions.contains(&ExpansionId::ShadesOfTezla) && !just_fame_variant`) and `setup::is_just_fame_active(&scenario_config)` (`enabled_expansions.contains(&ExpansionId::ShadesOfTezla) && just_fame_variant`): non-Shades of Tezla and Just Fame games leave `GameState::faction_tokens` (`FactionTokenPiles`) empty with zero setup RNG perturbation and award no tokens even if faction-tagged enemies are defeated; when Just Fame is active, `combat::enemy_defeat_fame()` adds `+1` Fame on non-summoned faction enemy defeats (reused by `event_synthesis.rs` and `combat_search.rs`).
 - Ownership uses `PlayerState::faction_tokens: Vec<OwnedFactionToken>` (`{ token_id, acquired_this_turn }`) + `used_faction_tokens_this_turn: Vec<FactionTokenId>`; `acquired_this_turn` is tracked per copy so acquiring a duplicate mid-turn leaves an older copy usable while locking the newly drawn copy until `reset_player_turn_inner()` clears both `acquired_this_turn` and `used_faction_tokens_this_turn`.
 - Defeating a non-summoned faction enemy in `combat::settle_defeated_enemies()` draws 1 token, pushes `GameEvent::FactionTokenDrawn`, and triggers `undo_stack.set_checkpoint()` in callers (`faction_tokens_drawn > 0`); `DiscardFactionTokenForBonus` stays reversible via `Undo` and does not satisfy `EndTurn` minimum-turn flags.
+- Abilities (`#527`, `mk-engine::faction_tokens`, `mk-data::faction_tokens::FactionToken{Category,Timing}`): `UseFactionToken` is a free action (usable while `KNOCKED_OUT`, never sets `HAS_TAKEN_ACTION_THIS_TURN` or `PLAYED_CARD_FROM_HAND_THIS_TURN`). Single-source combat tokens push `ModifierSource::FactionToken` one-shot modifiers (`SingleCardElement`, `SingleCardRanged`, `PhysicalAttackSourceBonus`, `IgnoreNextWound`, `VampiricChalicePending`); *Cloak of Shielding* uses a dedicated 1-wound negation hook in `evaluate_hero_damage()` and `apply_take_wound()` rather than `WOUND_IMMUNITY_ACTIVE`; *Mystical Map* reuses `legal_actions::explore::eligible_explore_slots()` and `movement::execute_explore_with_params()`; *Tome of Relearning* uses `skills::activation::remove_passive_skill_modifiers()` and `action_pipeline::on_skill_acquired()`.
 
 ### Dummy Player (Solo Mode)
 In turn_order but NOT in `state.players`. Auto-executes turns.
@@ -278,8 +290,11 @@ When processing effects that read and mutate state: collect from read-only → p
 
 ### Volkare/Entity Support (Lost Legion)
 The Lost Legion expansion adds Volkare, a non-player antagonist entity stored in `GameState::volkare: Option<VolkareState>` (with constant actor ID `VOLKARE_ACTOR_ID` in `turn_order` when `VolkareMovementMode::Moving`) and map hex-edge walls in `MapState::walls: BTreeSet<HexEdge>`:
-- Lifecycle, mana die, movement, and turn dispatch live in `mk-engine::volkare` (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`, `roll_volkare_mana_die`, `execute_volkare_move`, `execute_volkare_turn(state: &mut GameState)`)
+- Lifecycle, mana die, movement, Deed Deck AI prelude, and turn dispatch live in `mk-engine::volkare` (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`, `roll_volkare_mana_die`, `execute_volkare_move`, `VolkareDeckConfig`, `compose_volkare_deed_deck`, `init_volkare_deed_deck`, `classify_volkare_card`, `flip_volkare_card`, `reroll_volkare_matching_source_die`, `resolve_volkare_card_prelude`, `VolkareTurnDirective`, `execute_volkare_turn(state: &mut GameState)`)
+- Deed Deck persistence (`VolkareState::{deed_deck, deed_discard}`, projected as `ClientVolkareState::{deed_deck_count, deed_discard}` with face-down cards hidden): index `0` is top of `deed_deck`, `deed_discard.last()` is top of discard; `end_round` never reshuffles Volkare's deck, depleting `deed_deck` triggers `VolkareTurnDirective::Frenzy` without announcing End of Round, and slowed turns (`round_order_token_flipped`) flip the token face up without flipping a Deed card; non-playing hero selection is shared with `dummy_player` via `mk_data::heroes::select_unused_hero`
+- Army Clix Base composition (`4..=15` + deterministic balanced scaling above `15`) lives in `mk-data::volkare_army` (`get_volkare_dial_counts`, `get_volkare_army_counts`, `VolkareArmyCounts`); army state (`VolkareState::army: Option<VolkareArmyState>`, projected as `ClientVolkareState::army: Option<ClientVolkareArmy>`) and token lifecycle (`create_volkare_army`, `add_volkare_army_token`, `reveal_all_volkare_tokens`, `reveal_volkare_token`, `to_client_volkare_army`) live in `mk-engine::volkare_army` (elimination reuses `mk-engine::combat::remove_enemy_tokens`)
 - `advance_past_non_player_turns` (`end_turn.rs`) and `apply_select_tactic` (`action_pipeline/tactics.rs`) handle both `DUMMY_PLAYER_ID` and `VOLKARE_ACTOR_ID`
+- Scenarios call `volkare::initiate_volkare_attack` with the defender, troops and flee rules. `PendingVolkareAttack` routes play to the defender while Volkare retains his turn slot. `VolkareAttackDecision` allows fleeing when permitted, a Full Turn with turn-start mana grants, normal end-turn effects and a flipped token that skips the next regular turn (`TOOK_TURN_IN_ADVANCE` prevents a second expiration of new interactive skills), or Limited Combat without the free Source die, once-per-turn skills, extra turns or end-turn rewards and draw. A flipped token rules out a Full Turn. Both combat exits preserve the outcome for `on_volkare_attack_finished`. Combat search reads damage from `CompletedCombat` after Limited Combat clears the defender’s turn counters.
 - Avoid hardcoding player index where a generic actor ID could work, keep combat state extensible (initiator/defender tracking), and don't assume a `PlayerState` exists without checking for `DummyPlayer` or `VolkareState`
 
 ---
@@ -354,6 +369,8 @@ When in doubt, fix the code to satisfy the linter rather than silencing the warn
 | Card definitions (basic, AA, artifacts, spells) | `packages/engine-rs/crates/mk-data/src/cards.rs` |
 | Skill definitions | `packages/engine-rs/crates/mk-data/src/skills.rs` |
 | Enemy definitions | `packages/engine-rs/crates/mk-data/src/enemies.rs` |
+| Volkare Clix Base army tables | `packages/engine-rs/crates/mk-data/src/volkare_army.rs` |
+| Volkare personal attack profiles | `packages/engine-rs/crates/mk-data/src/volkare_attack.rs` |
 | Faction token definitions & piles | `packages/engine-rs/crates/mk-data/src/faction_tokens.rs` |
 | Unit definitions | `packages/engine-rs/crates/mk-data/src/units.rs` |
 | Site properties | `packages/engine-rs/crates/mk-data/src/sites.rs` |
@@ -368,6 +385,7 @@ When in doubt, fix the code to satisfy the linter rather than silencing the warn
 | End turn / round | `packages/engine-rs/crates/mk-engine/src/end_turn.rs` |
 | Mana operations | `packages/engine-rs/crates/mk-engine/src/mana.rs` |
 | Undo system | `packages/engine-rs/crates/mk-engine/src/undo.rs` |
+| Volkare entity & army lifecycle | `packages/engine-rs/crates/mk-engine/src/volkare.rs`, `packages/engine-rs/crates/mk-engine/src/volkare_army.rs` |
 | RL feature encoding | `packages/engine-rs/crates/mk-features/src/` |
 | CLI game runner | `packages/engine-rs/tools/mk-cli/` |
 | WebSocket server | `packages/engine-rs/tools/mk-server/` |

@@ -4,8 +4,11 @@ import {
   assetUrl,
   getAssetsBaseUrl,
   getBoardImageUrl,
+  getEnemyTokenBackUrl,
+  getRuinsTokenFaceUrl,
   setAssetsBaseUrlForSession,
 } from "../src/assets/assetPaths";
+import { TEST_RUINS_TOKEN_ALTAR_BLUE } from "./helpers/clientStateFixtures";
 
 afterEach(() => {
   setAssetsBaseUrlForSession(null);
@@ -48,5 +51,37 @@ describe("assetUrl", () => {
     expect(getBoardImageUrl(TIME_OF_DAY_NIGHT)).toBe(
       "https://cdn.example.com/assets/heroes/night_board.png"
     );
+  });
+
+  it("resolves Ancient Ruins token back and face URLs under the active asset base", () => {
+    expect(getEnemyTokenBackUrl("yellow")).toBe("/assets/enemies/backs/yellow.png");
+    expect(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE)).toBe(
+      `/assets/sites/ruins/${TEST_RUINS_TOKEN_ALTAR_BLUE}.png`
+    );
+
+    setAssetsBaseUrlForSession("https://cdn.example.com/assets");
+    expect(getEnemyTokenBackUrl("yellow")).toBe(
+      "https://cdn.example.com/assets/enemies/backs/yellow.png"
+    );
+    expect(getRuinsTokenFaceUrl(TEST_RUINS_TOKEN_ALTAR_BLUE)).toBe(
+      `https://cdn.example.com/assets/sites/ruins/${TEST_RUINS_TOKEN_ALTAR_BLUE}.png`
+    );
+  });
+
+  it("reads MK_ASSETS_BASE_URL from environment when no session override is set", () => {
+    const previous = process.env["MK_ASSETS_BASE_URL"];
+    try {
+      process.env["MK_ASSETS_BASE_URL"] = "https://cdn.example.com/mageknight/v3/assets/";
+      expect(getAssetsBaseUrl()).toBe("https://cdn.example.com/mageknight/v3/assets");
+      expect(assetUrl("icons/attack.png")).toBe(
+        "https://cdn.example.com/mageknight/v3/assets/icons/attack.png"
+      );
+    } finally {
+      if (previous === undefined) {
+        delete process.env["MK_ASSETS_BASE_URL"];
+      } else {
+        process.env["MK_ASSETS_BASE_URL"] = previous;
+      }
+    }
   });
 });

@@ -10,7 +10,7 @@ import {
   UNIT_STATE_SPENT,
   type CardId,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import {
   AnimationDispatcherProvider,
   useAnimationDispatcher,
@@ -33,13 +33,25 @@ import { getPieceHeight, PIECE_CARD, PIECE_SKILL } from "../src/components/Piece
 import { getPieceAspect } from "../src/components/PiecePicker/pieceFace";
 import { getRowCount } from "../src/components/PiecePicker/pieceLayout";
 import { SiteActionList } from "../src/components/SiteActionList";
+import { WaitingOverlay } from "../src/components/WaitingOverlay";
 import { TableQuestion } from "../src/components/TableQuestion";
 import { HotkeyHelp } from "../src/components/RoundBoard/HotkeyHelp";
-import { getFreeMoves } from "../src/components/TurnActions/FreeMoves";
+import { FreeMoves, getFreeMoves } from "../src/components/TurnActions/FreeMoves";
 import { TurnTally } from "../src/components/TurnActions/TurnTally";
 import { useIntroReveal } from "../src/hooks/useIntroReveal";
 import { extractSiteActions } from "../src/rust/legalActionUtils";
-import type { ClientPendingInfo, ClientPlayer, LegalAction } from "../src/rust/types";
+import { OfferView } from "../src/components/OfferView";
+import {
+  PENDING_KIND_CARD_END_TURN,
+  PENDING_KIND_DISCARD_FOR_BONUS,
+  PENDING_KIND_REST_WOUND_DISCARD,
+  PENDING_KIND_SITE_REWARD_CHOICE,
+  PENDING_KIND_SOURCE_OPENING_REROLL,
+  PENDING_KIND_UNIT_MAINTENANCE,
+  type ClientPendingInfo,
+  type ClientPlayer,
+  type LegalAction,
+} from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
@@ -68,7 +80,7 @@ function ask(question: ReactNode, player: Partial<ClientPlayer>, legalActions: L
     if (!button) throw new Error(`No button reads "${label}"`);
     click(button);
   };
-  return { sendAction, cards, click, press, unmount: dom.unmount };
+  return { sendAction, cards, click, press, query: dom.query, unmount: dom.unmount };
 }
 
 function pendingOf(kind: string, rest: Partial<ClientPendingInfo> = {}): ClientPendingInfo {
@@ -196,71 +208,213 @@ describe("resting", () => {
 });
 
 describe("a free Unit with every Command token in use", () => {
-  it("waits for the Unit that leaves before one can join", () => {
+  it("waits for the Unit that leaves before one can join in OfferView reward mode", () => {
     const swap: LegalAction = {
       DisbandUnitForReward: { unit_instance_id: "unit_1", reward_unit_id: UNIT_PEASANTS },
     };
+    const onClose = mock(() => {});
     const table = ask(
-      <RewardSelection />,
+      <OfferView isVisible isRewardMode onClose={onClose} />,
       {
         units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
-        pending: pendingOf("site_reward_choice"),
+        pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE),
       },
       [swap, "ForfeitUnitReward"]
     );
     try {
-      const [, waiting] = table.cards() as HTMLButtonElement[];
-      expect(waiting?.disabled).toBe(true);
-      table.click(table.cards()[0]);
-      table.click(table.cards()[1]);
+      const disbandBtn = table.query('[data-testid="disband-unit-unit_1"]') as HTMLButtonElement;
+      const offerCards = table.cards() as HTMLButtonElement[];
+      const offerPeasants = offerCards.find((card) => card !== disbandBtn)!;
+      expect(offerPeasants.disabled).toBe(true);
+      expect(offerPeasants.textContent).toContain("Disband first");
+
+      table.click(disbandBtn);
+      expect(disbandBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(offerPeasants.disabled).toBe(false);
+      expect(offerPeasants.textContent).toContain("Replace (Free)");
+
+      // Toggle off deselects and re-locks offer unit
+      table.click(disbandBtn);
+      expect(disbandBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(offerPeasants.disabled).toBe(true);
+
+      // Select again and pick offer unit (does not call onClose in reward mode)
+      table.click(disbandBtn);
+      table.click(offerPeasants);
       expect(table.sendAction).toHaveBeenCalledWith(swap);
-      table.press("Take no Unit");
+      expect(onClose).not.toHaveBeenCalled();
+
+      table.press("Forfeit Unit Reward");
       expect(table.sendAction).toHaveBeenLastCalledWith("ForfeitUnitReward");
+      expect(onClose).not.toHaveBeenCalled();
     } finally {
       table.unmount();
     }
   });
 
-  it("resets the leaving-Unit choice when a new reward decision starts", () => {
+  it("resets the leaving-Unit choice and active tab when a new reward decision starts", () => {
     const swap: LegalAction = {
       DisbandUnitForReward: { unit_instance_id: "unit_1", reward_unit_id: UNIT_PEASANTS },
     };
     const sendAction = mock((_action: LegalAction) => {});
+    const onClose = mock(() => {});
     const player = createMinimalPlayer({
       units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
-      pending: pendingOf("site_reward_choice"),
+      pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE),
     });
     const renderReward = (epoch: number, legalActions: LegalAction[]) => (
       <OverlayProvider>
         <GameContext.Provider
           value={createMockGameContext(createMinimalState({ players: [player] }), legalActions, sendAction, { epoch })}
         >
-          <RewardSelection />
+          <OfferView isVisible isRewardMode onClose={onClose} />
         </GameContext.Provider>
       </OverlayProvider>
     );
 
     const dom = mountInDom(renderReward(1, [swap, "ForfeitUnitReward"]));
     try {
-      const firstCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
-      expect(firstCards[0]?.textContent).toContain("Peasants");
-      expect(firstCards[1]?.textContent).toContain("Peasants");
-      act(() => firstCards[0]!.click());
-      expect((dom.queryAll("[data-card-id]")[1] as HTMLButtonElement).disabled).toBe(false);
+      const disbandBtn = () => dom.query('[data-testid="disband-unit-unit_1"]') as HTMLButtonElement;
+      const offerBtn = () =>
+        (dom.queryAll("[data-card-id]") as HTMLButtonElement[]).find((el) => el !== disbandBtn())!;
+      expect(disbandBtn().textContent).toContain("Peasants");
+      expect(offerBtn().textContent).toContain("Disband first");
+      act(() => disbandBtn().click());
+      expect(offerBtn().disabled).toBe(false);
 
-      // Reconnect resends a new legalActions array at the same epoch -> keep outgoing unit selected
+      // Q/W/E tabs stay inspectable while banner and forfeit stay visible; Escape/backdrop do not close.
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true }));
+      });
+      expect(dom.query('[data-testid="forfeit-unit-reward-btn"]')).not.toBeNull();
+      expect(dom.query(".offer-view__reward-title")?.textContent).toContain("Disband & Recruit");
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      });
+      act(() => (dom.query(".offer-view__away") as HTMLButtonElement).click());
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Switch back to Units tab and verify reconnect at same epoch keeps selection
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", code: "KeyQ", bubbles: true }));
+      });
       dom.render(renderReward(1, [{ ...swap }, "ForfeitUnitReward"]));
-      const reconnectedCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
-      expect(reconnectedCards[0]?.getAttribute("aria-pressed")).toBe("true");
-      expect(reconnectedCards[1]?.disabled).toBe(false);
+      expect(disbandBtn().getAttribute("aria-pressed")).toBe("true");
+      expect(offerBtn().disabled).toBe(false);
 
-      // Next reward decision starts (new epoch) -> reset selection
+      // Switch to Spells, then start next reward decision (new epoch) -> resets selection & returns to Units
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true }));
+      });
       dom.render(renderReward(2, [{ ...swap }, "ForfeitUnitReward"]));
-      const nextCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
-      expect(nextCards[0]?.getAttribute("aria-pressed")).toBe("false");
-      expect(nextCards[1]?.disabled).toBe(true);
+      expect(dom.query('[data-testid="disband-unit-unit_1"]')).not.toBeNull();
+      expect(disbandBtn().getAttribute("aria-pressed")).toBe("false");
+      expect(offerBtn().disabled).toBe(true);
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("shows Bonds-protected units as non-disbandable and exposes forfeit when none are eligible", () => {
+    const table = ask(
+      <OfferView isVisible isRewardMode onClose={() => {}} />,
+      {
+        commandTokens: 1,
+        units: [{ instanceId: "u_bonds", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
+        pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE),
+      },
+      ["ForfeitUnitReward"]
+    );
+    try {
+      const bondsCard = table.query('[data-testid="disband-unit-u_bonds"]') as HTMLButtonElement;
+      expect(bondsCard.disabled).toBe(true);
+      expect(bondsCard.textContent).toContain("Bonds (Protected)");
+      expect(table.query(".offer-view__reward-title")?.textContent).toBe("Unit Reward — Cannot Disband");
+      table.press("Forfeit Unit Reward");
+      expect(table.sendAction).toHaveBeenCalledWith("ForfeitUnitReward");
+    } finally {
+      table.unmount();
+    }
+  });
+});
+
+describe("RewardSelection yields unit rewards to OfferView", () => {
+  it("renders nothing for direct, disband, and forfeit-only unit rewards", () => {
+    const direct: LegalAction = {
+      SelectReward: { card_id: UNIT_PEASANTS, reward_index: 0, unit_id: UNIT_PEASANTS },
+    };
+    const disband: LegalAction = {
+      DisbandUnitForReward: { unit_instance_id: "unit_1", reward_unit_id: UNIT_PEASANTS },
+    };
+    for (const actions of [[direct, "ForfeitUnitReward"], [disband, "ForfeitUnitReward"], ["ForfeitUnitReward"]]) {
+      const table = ask(
+        <RewardSelection />,
+        { pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE) },
+        actions as LegalAction[],
+      );
+      try {
+        expect(table.query('[role="dialog"]')).toBeNull();
+      } finally {
+        table.unmount();
+      }
+    }
+  });
+
+  it("still renders artifact, crystal-roll, and spell/AA rewards", () => {
+    const spell: LegalAction = {
+      SelectReward: { card_id: "fireball", reward_index: 0, unit_id: null },
+    };
+    const spellTable = ask(<RewardSelection />, { pending: pendingOf(PENDING_KIND_SITE_REWARD_CHOICE) }, [spell]);
+    try {
+      expect(spellTable.cards()).toHaveLength(1);
+      spellTable.click(spellTable.cards()[0]);
+      expect(spellTable.sendAction).toHaveBeenCalledWith(spell);
+    } finally {
+      spellTable.unmount();
+    }
+
+    const artifact: LegalAction = { SelectArtifact: { card_id: "banner_of_glory" } };
+    const artifactTable = ask(<RewardSelection />, { pending: pendingOf("artifact_selection") }, [artifact]);
+    try {
+      expect(artifactTable.cards()).toHaveLength(1);
+      artifactTable.click(artifactTable.cards()[0]);
+      expect(artifactTable.sendAction).toHaveBeenCalledWith(artifact);
+    } finally {
+      artifactTable.unmount();
+    }
+
+    const crystal: LegalAction = { ResolveCrystalRollColor: { color: "blue" } };
+    const crystalTable = ask(<RewardSelection />, { pending: pendingOf("crystal_roll_color") }, [crystal]);
+    try {
+      expect(document.body.textContent).toContain("You rolled gold");
+      crystalTable.press("Blue crystal");
+      expect(crystalTable.sendAction).toHaveBeenCalledWith(crystal);
+    } finally {
+      crystalTable.unmount();
+    }
+
+    const crystalChoiceTable = ask(
+      <RewardSelection />,
+      {
+        pending: {
+          kind: "crystal_choice",
+          label: "Choose crystal color (2 remaining)",
+          options: [],
+          selected: [],
+          cardIds: [],
+          skillIds: [],
+        },
+      },
+      [crystal],
+    );
+    try {
+      expect(document.body.textContent).toContain("Choose crystal color (2 remaining)");
+      expect(document.body.textContent).not.toContain("You rolled gold");
+      expect(document.body.textContent).toContain("mana token instead");
+      crystalChoiceTable.press("Blue crystal");
+      expect(crystalChoiceTable.sendAction).toHaveBeenCalledWith(crystal);
+    } finally {
+      crystalChoiceTable.unmount();
     }
   });
 });
@@ -313,6 +467,42 @@ describe("questions and moves without wording of their own", () => {
     expect(getFreeMoves([assign, "EndTurn"], player)).toEqual([
       { label: "Give Banner of Glory to Peasants", action: assign },
     ]);
+  });
+
+  it("exposes a clickable Master of Chaos free-advance button only when legal", () => {
+    const freeRotate: LegalAction = "RotateMasterOfChaosFree";
+    expect(getFreeMoves(["EndTurn"], player)).toEqual([]);
+    expect(getFreeMoves([freeRotate, "EndTurn"], player)).toEqual([
+      { label: "Master of Chaos (free advance)", action: freeRotate },
+    ]);
+
+    const sendAction = mock((_action: LegalAction) => {});
+    const renderFreeMoves = (legalActions: LegalAction[]) => (
+      <GameContext.Provider
+        value={createMockGameContext(createMinimalState({ players: [player] }), legalActions, sendAction)}
+      >
+        <FreeMoves />
+      </GameContext.Provider>
+    );
+
+    const hiddenDom = mountInDom(renderFreeMoves(["EndTurn"]));
+    try {
+      expect(hiddenDom.queryAll("button")).toHaveLength(0);
+    } finally {
+      hiddenDom.unmount();
+    }
+
+    const visibleDom = mountInDom(renderFreeMoves([freeRotate, "EndTurn"]));
+    try {
+      const buttons = visibleDom.queryAll("button") as HTMLButtonElement[];
+      const rotateBtn = buttons.find((b) => b.textContent === "Master of Chaos (free advance)");
+      expect(rotateBtn).toBeDefined();
+      act(() => rotateBtn!.click());
+      expect(sendAction).toHaveBeenCalledTimes(1);
+      expect(sendAction).toHaveBeenCalledWith(freeRotate);
+    } finally {
+      visibleDom.unmount();
+    }
   });
 });
 
@@ -588,8 +778,9 @@ describe("overlay, mat, and layout regressions", () => {
     }
   });
 
-  it("dispatches skill, interactive-skill return, and tactic actions with epoch from HeroMat", () => {
+  it("dispatches skill, skill flip-back, interactive-skill return, and tactic actions with epoch from HeroMat", () => {
     const useSkill: LegalAction = { UseSkill: { skill_id: "arythea_burning_power" } };
+    const flipSkillBack: LegalAction = { FlipSkillBack: { skill_id: "krang_shamanic_ritual" } };
     const returnSkill: LegalAction = { ReturnInteractiveSkill: { skill_id: "arythea_ritual_of_pain" } };
     const activateTactic: LegalAction = "ActivateTactic";
     const sent: Array<{ action: LegalAction; epoch?: number }> = [];
@@ -601,12 +792,12 @@ describe("overlay, mat, and layout regressions", () => {
               createMinimalState({
                 players: [
                   createMinimalPlayer({
-                    skills: ["arythea_burning_power", "arythea_dark_paths"],
+                    skills: ["arythea_burning_power", "arythea_dark_paths", "krang_shamanic_ritual"],
                     selectedTactic: "rethink",
                   }),
                 ],
               }),
-              [useSkill, returnSkill, activateTactic],
+              [useSkill, flipSkillBack, returnSkill, activateTactic],
               (action, epoch) => {
                 sent.push({ action, epoch });
               },
@@ -630,15 +821,18 @@ describe("overlay, mat, and layout regressions", () => {
       expect(sent).toEqual([]);
 
       const useBtn = skillButton("Burning Power");
+      const flipBtn = skillButton("Flip Shamanic Ritual back");
       const returnBtn = skillButton("Return Ritual of Pain");
       const tacticBtn = dom.query('button.hero-mat__tactic[aria-label*="Rethink"]');
-      expect(useBtn !== null && returnBtn !== null && tacticBtn !== null).toBe(true);
+      expect(useBtn !== null && flipBtn !== null && returnBtn !== null && tacticBtn !== null).toBe(true);
       act(() => useBtn?.click());
+      act(() => flipBtn?.click());
       act(() => returnBtn?.click());
       act(() => tacticBtn?.click());
 
       expect(sent).toEqual([
         { action: useSkill, epoch: 15 },
+        { action: flipSkillBack, epoch: 15 },
         { action: returnSkill, epoch: 15 },
         { action: activateTactic, epoch: 15 },
       ]);
@@ -778,6 +972,302 @@ describe("overlay, mat, and layout regressions", () => {
       const menu = dom.happyWindow.document.body.querySelector('.unit-ability-menu[data-unit-instance-id="u_peasants"]');
       expect(menu !== null).toBe(true);
       expect(menu?.getAttribute("data-placement")).toBe("viewport");
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("remaining legal-action workflows (#1230)", () => {
+  const twoUnitPlayer = createMinimalPlayer({
+    units: [
+      { instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 },
+      { instanceId: "unit_2", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 },
+    ],
+  });
+
+  it("maps duplicate cards by concrete hand index for Decompose and Maximal Effect", () => {
+    const decomposeSecond: LegalAction = { ResolveDecompose: { hand_index: 2 } };
+    const decomposeFirst: LegalAction = { ResolveDecompose: { hand_index: 0 } };
+    const decomposeTable = ask(
+      <HandCardQuestion />,
+      { hand: [CARD_MARCH, CARD_WOUND, CARD_MARCH] },
+      [decomposeFirst, decomposeSecond, UNDO],
+    );
+    try {
+      const cards = decomposeTable.cards();
+      expect(cards.map((c) => c.dataset["cardId"])).toEqual([CARD_MARCH, CARD_MARCH]);
+      decomposeTable.click(cards[1]);
+      expect(decomposeTable.sendAction).toHaveBeenCalledWith(decomposeSecond);
+      decomposeTable.press("Undo");
+      expect(decomposeTable.sendAction).toHaveBeenLastCalledWith(UNDO);
+    } finally {
+      decomposeTable.unmount();
+    }
+
+    const maximalSecond: LegalAction = { ResolveMaximalEffect: { hand_index: 2 } };
+    const maximalFirst: LegalAction = { ResolveMaximalEffect: { hand_index: 0 } };
+    const maximalTable = ask(
+      <HandCardQuestion />,
+      { hand: [CARD_MARCH, CARD_WOUND, CARD_MARCH] },
+      [maximalFirst, maximalSecond],
+    );
+    try {
+      const cards = maximalTable.cards();
+      expect(cards.map((c) => c.dataset["cardId"])).toEqual([CARD_MARCH, CARD_MARCH]);
+      maximalTable.click(cards[1]);
+      expect(maximalTable.sendAction).toHaveBeenCalledWith(maximalSecond);
+    } finally {
+      maximalTable.unmount();
+    }
+  });
+
+  it("prefers owner-visible pending.options for DiscardForBonus and falls back when absent", () => {
+    const a0: LegalAction = { ResolveDiscardForBonus: { choice_index: 0, discard_count: 0 } };
+    const a1: LegalAction = { ResolveDiscardForBonus: { choice_index: 1, discard_count: 2 } };
+    const withPending = {
+      ...twoUnitPlayer,
+      pending: pendingOf(PENDING_KIND_DISCARD_FOR_BONUS, {
+        options: ["Move 2 (+2 per wound)", "Influence 2 (+2 per wound)"],
+      }),
+    };
+    const asked = getSpokenQuestion([a0, a1], withPending);
+    expect(asked?.answers.map(({ text, detail }) => `${text} ${detail ?? ""}`.trim())).toEqual([
+      "Move 2 (+2 per wound)",
+      "Influence 2 (+2 per wound) Made stronger by discarding 2 cards",
+    ]);
+  });
+
+  it("shows SourceOpeningReroll die-color note from pending.options and dispatches both choices", () => {
+    const rerollYes: LegalAction = { ResolveSourceOpeningReroll: { reroll: true } };
+    const rerollNo: LegalAction = { ResolveSourceOpeningReroll: { reroll: false } };
+    const table = ask(
+      <SpokenQuestionOverlay />,
+      {
+        pending: pendingOf(PENDING_KIND_SOURCE_OPENING_REROLL, {
+          options: ["Reroll Red Source die"],
+        }),
+      },
+      [rerollYes, rerollNo],
+    );
+    try {
+      expect(table.query(".choice-plates__note")?.textContent ?? table.query("p")?.textContent).toContain(
+        "Reroll Red Source die",
+      );
+      table.press("Reroll it");
+      expect(table.sendAction).toHaveBeenCalledWith(rerollYes);
+      table.press("Leave it as it is");
+      expect(table.sendAction).toHaveBeenLastCalledWith(rerollNo);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("isolates multi-unit UnitMaintenance prompts to the first pending unit_instance_id", () => {
+    const u1Disband: LegalAction = {
+      ResolveUnitMaintenance: {
+        unit_instance_id: "unit_1",
+        keep_unit: false,
+        crystal_color: null,
+        new_mana_token_color: null,
+      },
+    };
+    const u1Keep: LegalAction = {
+      ResolveUnitMaintenance: {
+        unit_instance_id: "unit_1",
+        keep_unit: true,
+        crystal_color: "blue",
+        new_mana_token_color: "green",
+      },
+    };
+    const u2Disband: LegalAction = {
+      ResolveUnitMaintenance: {
+        unit_instance_id: "unit_2",
+        keep_unit: false,
+        crystal_color: null,
+        new_mana_token_color: null,
+      },
+    };
+    const asked = getSpokenQuestion([u1Disband, u1Keep, u2Disband], {
+      ...twoUnitPlayer,
+      pending: pendingOf(PENDING_KIND_UNIT_MAINTENANCE),
+    });
+    expect(asked?.answers.map(({ action }) => action)).toEqual([u1Disband, u1Keep]);
+  });
+
+  it("names the card and placement option for OfferDeckPlacement (card_end_turn_effect)", () => {
+    const accept: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "accept" } } };
+    const skip: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "skip" } } };
+    const asked = getSpokenQuestion([accept, skip], {
+      ...twoUnitPlayer,
+      pending: pendingOf(PENDING_KIND_CARD_END_TURN, {
+        cardIds: ["steady_tempo" as CardId],
+        options: ["Place on top of deck", "Discard normally"],
+      }),
+    });
+    expect(asked?.question).toBe("Put Steady Tempo back into your Deed deck?");
+    expect(asked?.answers.map(({ text }) => text)).toEqual(["Place on top of deck", "Discard normally"]);
+  });
+
+  it("maps mixed hand wound positions to exact RestWoundDiscard subset indices", () => {
+    const pickFirst: LegalAction = { SubsetSelect: { index: 0 } };
+    const pickSecond: LegalAction = { SubsetSelect: { index: 1 } };
+    const table = ask(
+      <RestCompletionOverlay />,
+      {
+        isResting: true,
+        hand: [CARD_MARCH, CARD_WOUND, CARD_RAGE, CARD_WOUND],
+        pending: pendingOf(PENDING_KIND_REST_WOUND_DISCARD, { selected: [] }),
+      },
+      [pickFirst, pickSecond, "SubsetConfirm", UNDO],
+    );
+    try {
+      const wounds = table.cards() as HTMLButtonElement[];
+      expect(wounds.map((card) => card.dataset["cardId"])).toEqual([CARD_WOUND, CARD_WOUND]);
+      table.click(wounds[1]);
+      expect(table.sendAction).toHaveBeenCalledWith(pickSecond);
+      table.click(wounds[0]);
+      expect(table.sendAction).toHaveBeenCalledWith(pickFirst);
+      table.press("Undo");
+      expect(table.sendAction).toHaveBeenLastCalledWith(UNDO);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("lets a non-active online owner click ReturnInteractiveSkill above WaitingOverlay while blocking turn skills", () => {
+    const useSkill: LegalAction = { UseSkill: { skill_id: "arythea_burning_power" } };
+    const returnSkill: LegalAction = { ReturnInteractiveSkill: { skill_id: "arythea_ritual_of_pain" } };
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const renderTree = (viewerPlayerId: string, pending: ClientPendingInfo | null = null) => (
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete>
+          <GameContext.Provider
+            value={createMockGameContext(
+              createMinimalState({
+                currentPlayerId: "player_other",
+                viewerPlayerId,
+                players: [
+                  createMinimalPlayer({
+                    id: "player_0",
+                    skills: ["arythea_burning_power"],
+                    pending,
+                  }),
+                  createMinimalPlayer({ id: "player_other", hero: "tovak" }),
+                ],
+              }),
+              [useSkill, returnSkill],
+              (action, epoch) => {
+                sent.push({ action, epoch });
+              },
+              { epoch: 21, myPlayerId: "player_0" },
+            )}
+          >
+            <WaitingOverlay />
+            <HeroMat tabs={null} />
+          </GameContext.Provider>
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    );
+
+    // Owner viewing out-of-turn: WaitingOverlay is visible, ReturnInteractiveSkill works, UseSkill is blocked
+    const dom = mountInDom(renderTree("player_0"));
+    try {
+      expect(dom.query(".waiting-overlay")).not.toBeNull();
+      const useBtn = dom.query('button.hero-mat__skill img[alt="Burning Power"]')?.closest("button");
+      const returnBtn = dom.query('button.hero-mat__skill img[alt="Return Ritual of Pain"]')?.closest("button");
+      expect(useBtn).not.toBeNull();
+      expect(returnBtn).not.toBeNull();
+      act(() => useBtn?.click());
+      expect(sent).toEqual([]);
+      act(() => returnBtn?.click());
+      expect(sent).toEqual([{ action: returnSkill, epoch: 21 }]);
+
+      // Follow-up pending on Player B immediately hides WaitingOverlay
+      dom.render(renderTree("player_0", pendingOf("choice", { options: ["Option A"] })));
+      expect(dom.query(".waiting-overlay")).toBeNull();
+
+      // Non-owner viewer cannot dispatch ReturnInteractiveSkill
+      sent.length = 0;
+      dom.render(renderTree("player_other"));
+      const nonOwnerReturnBtn = dom
+        .query('button.hero-mat__skill img[alt="Return Ritual of Pain"]')
+        ?.closest("button");
+      expect(nonOwnerReturnBtn?.getAttribute("aria-disabled")).toBe("true");
+      act(() => nonOwnerReturnBtn?.click());
+      expect(sent).toEqual([]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders AltarTribute, UseBannerCourage, BeginPeacefulMomentHealing, and AssignBanner in FreeMoves", () => {
+    const altar: LegalAction = { AltarTribute: { mana_sources: [{ type: "token", color: "red" }] } };
+    const courage: LegalAction = { UseBannerCourage: { unit_instance_id: "unit_1" } };
+    const peaceful: LegalAction = "BeginPeacefulMomentHealing";
+    const assign: LegalAction = {
+      AssignBanner: { hand_index: 0, card_id: "banner_of_glory" as CardId, unit_instance_id: "unit_1" },
+    };
+    const moves = getFreeMoves([altar, courage, peaceful, assign], twoUnitPlayer);
+    expect(moves.map(({ label }) => label)).toEqual([
+      "Pay red mana at the altar",
+      "Ready Peasants with Banner of Courage",
+      "Turn Influence into Healing",
+      "Give Banner of Glory to Peasants",
+    ]);
+  });
+
+  it("displays attached banners and their spent state on UnitRow cards", () => {
+    const dom = mountInDom(
+      <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+        <UnitRow
+          units={[
+            { instanceId: "unit_1", unitId: UNIT_PEASANTS, level: 1, state: UNIT_STATE_READY, wounded: false, woundCount: 0 },
+          ]}
+          attachedBanners={[
+            { bannerId: "banner_of_glory" as CardId, unitInstanceId: "unit_1", isUsedThisRound: false },
+            { bannerId: "banner_of_courage" as CardId, unitInstanceId: "unit_1", isUsedThisRound: true },
+          ]}
+          commandTokens={2}
+          viewMode="ready"
+          activations={new Map()}
+          openUnitId={null}
+          onOpenChange={() => {}}
+        />
+      </GameContext.Provider>,
+    );
+    try {
+      const banners = dom.query('[data-testid="unit-banners-unit_1"]');
+      expect(banners).not.toBeNull();
+      const children = banners?.querySelectorAll(".unit-row__banner") ?? [];
+      expect(children.length).toBe(2);
+      expect(children[0]?.textContent).toBe("Banner of Glory");
+      expect(children[0]?.classList.contains("unit-row__banner--spent")).toBe(false);
+      expect(children[1]?.textContent).toBe("Banner of Courage");
+      expect(children[1]?.classList.contains("unit-row__banner--spent")).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("dispatches BuyCityAdvancedActionFromDeck directly from SiteActionList", () => {
+    const blindDraw: LegalAction = "BuyCityAdvancedActionFromDeck";
+    const onAction = mock(() => {});
+    const dom = mountInDom(
+      <SiteActionList
+        siteInfo={extractSiteActions([blindDraw])}
+        position={{ x: 200, y: 200 }}
+        onAction={onAction}
+        onClose={() => {}}
+      />,
+    );
+    try {
+      const drawBtn = dom
+        .queryAll("button.site-action-list__item")
+        .find((b) => b.textContent?.includes("Learn the top card of the Advanced Action deck"));
+      expect(drawBtn).toBeDefined();
+      act(() => drawBtn?.click());
+      expect(onAction).toHaveBeenCalledWith({ kind: "legalAction", action: blindDraw });
     } finally {
       dom.unmount();
     }

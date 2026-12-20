@@ -16,6 +16,7 @@ interface UseHexInteractionParams {
   reachableHexes: readonly ReachableHex[];
   challengeTargetHexes: readonly HexCoord[];
   hexCostReductionTargets: readonly HexCoord[];
+  pursuitMoveTargets?: readonly HexCoord[];
   playerPosition: HexCoord | null;
   sendAction: (action: LegalAction, actionEpoch?: number) => boolean | void;
   epoch?: number;
@@ -24,6 +25,7 @@ interface UseHexInteractionParams {
   rustExploreActions?: Map<string, LegalAction>;
   rustChallengeActions?: Map<string, LegalAction>;
   rustHexCostReductionActions?: Map<string, LegalAction>;
+  rustPursuitMoveActions?: Map<string, LegalAction>;
   isInteractionBlocked?: boolean;
 }
 
@@ -38,6 +40,7 @@ export function useHexInteraction({
   reachableHexes,
   challengeTargetHexes,
   hexCostReductionTargets,
+  pursuitMoveTargets = [],
   playerPosition,
   sendAction,
   epoch,
@@ -46,11 +49,20 @@ export function useHexInteraction({
   rustExploreActions,
   rustChallengeActions,
   rustHexCostReductionActions,
+  rustPursuitMoveActions,
   isInteractionBlocked = false,
 }: UseHexInteractionParams): UseHexInteractionReturn {
   // Movement highlight getter
   const getMoveHighlight = useCallback(
     (coord: HexCoord): MoveHighlight => {
+      // Check Pursuit tie-break targets first
+      const isPursuitMoveTarget = pursuitMoveTargets.some(
+        (t) => t.q === coord.q && t.r === coord.r
+      );
+      if (isPursuitMoveTarget) {
+        return { type: "pursuit_move" };
+      }
+
       // Check hex cost reduction targets first (takes precedence when in that mode)
       const isCostReductionTarget = hexCostReductionTargets.some(
         (t) => t.q === coord.q && t.r === coord.r
@@ -89,7 +101,7 @@ export function useHexInteraction({
 
       return { type: "none" };
     },
-    [validMoveTargets, reachableHexes, challengeTargetHexes, hexCostReductionTargets]
+    [validMoveTargets, reachableHexes, challengeTargetHexes, hexCostReductionTargets, pursuitMoveTargets]
   );
 
   // Handle hex click for hex cost reduction, challenge, or movement
@@ -99,6 +111,13 @@ export function useHexInteraction({
 
       // Block interaction if not player's turn
       if (!isMyTurn) return;
+
+      // Check for Pursuit tie-break move target first
+      const pursuitMoveAction = rustPursuitMoveActions?.get(hexKey(coord));
+      if (pursuitMoveAction) {
+        sendAction(pursuitMoveAction, epoch);
+        return;
+      }
 
       // Check for hex cost reduction target first (does not require playerPosition)
       const costReductionAction = rustHexCostReductionActions?.get(hexKey(coord));
@@ -154,6 +173,7 @@ export function useHexInteraction({
       rustMoveActions,
       rustChallengeActions,
       rustHexCostReductionActions,
+      rustPursuitMoveActions,
     ]
   );
 

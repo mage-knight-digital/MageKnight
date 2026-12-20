@@ -689,10 +689,13 @@ fn combat_modifiers_expire_after_end_combat() {
 /// before combat end would expire it.
 #[test]
 fn bow_phase_fame_fires_before_combat_modifier_expiry() {
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
+    // Keep a second undefeated enemy so RangedSiege -> Block stays in combat
+    // (single-enemy early collapse is covered by
+    // `bow_phase_fame_fires_on_ranged_siege_collapse_without_double_counting`).
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]); // armor 3 each
     add_bow_phase_fame_modifier(&mut state, 0, 2);
 
-    // Defeat in RangedSiege
+    // Defeat first enemy in RangedSiege
     state.players[0].combat_accumulator.attack.ranged = 10;
     state.players[0].combat_accumulator.attack.ranged_elements.physical = 10;
     state.players[0].fame = 0;
@@ -727,6 +730,55 @@ fn bow_phase_fame_fires_before_combat_modifier_expiry() {
             matches!(&m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. })
         ),
         "BowPhaseFameTracking should persist through phase transitions (Combat duration)"
+    );
+}
+
+#[test]
+fn bow_phase_fame_fires_on_ranged_siege_collapse_without_double_counting() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // fame 2, armor 3
+    add_bow_phase_fame_modifier(&mut state, 0, 2);
+
+    state.players[0].combat_accumulator.attack.ranged = 10;
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 10;
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    assert_eq!(state.players[0].fame, 2, "Prowlers base fame awarded on defeat");
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.combat.is_none(), "Single EndCombatPhase must exit combat on RangedSiege clear");
+    assert_eq!(
+        state.players[0].fame, 4,
+        "Expected Prowlers fame (2) + BowPhaseFameTracking bonus (2) = 4"
+    );
+    assert!(
+        res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::CombatEnded {
+                victory: Some(true),
+                total_fame_gained: Some(4),
+                enemies_defeated: Some(1),
+                ..
+            }
+        )),
+        "CombatEnded must report 4 once (not 6)"
+    );
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. }
+        )),
+        "BowPhaseFameTracking modifier must expire after combat ends"
     );
 }
 
@@ -934,7 +986,7 @@ fn sword_of_justice_other_player_keep_half_fame_and_undo_parity() {
         epoch,
     )
     .unwrap();
-    assert_eq!(state.combat.as_ref().unwrap().combat_context, CombatContext::OtherPlayerKeep);
+    assert_eq!(state.combat.as_ref().unwrap().combat_context, CombatContext::OtherPlayerFortifiedSite);
     assert!(state.combat.as_ref().unwrap().enemies[0].is_required_for_conquest);
 
     // Defeat Shocktroops in RangedSiege with Siege attack
@@ -944,10 +996,8 @@ fn sword_of_justice_other_player_keep_half_fame_and_undo_parity() {
     assert_eq!(state.players[0].fame, 3);
     assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
 
-    for _ in 0..3 {
-        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
-    }
-    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    // Combat remains open in RangedSiege so optional plays (Sword of Justice) and Undo still work.
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::RangedSiege);
 
     // Play basic Sword of Justice -> +1 retroactive, then Undo restores pre-play values
     play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
@@ -958,12 +1008,13 @@ fn sword_of_justice_other_player_keep_half_fame_and_undo_parity() {
     assert_eq!(state.players[0].fame, 3);
     assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
 
-    // Re-play basic Sword of Justice and end combat
+    // Re-play basic Sword of Justice and end combat in a single EndCombatPhase click
     play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
     assert_eq!(state.players[0].fame, 4);
 
     let epoch = state.action_epoch;
     let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none(), "Single EndCombatPhase must exit combat once all enemies are defeated");
     // Shocktroops base fame (3 -> ceil(3/2) = 2) + Sword of Justice bonus (1, unhalved) = 3
     assert_eq!(state.players[0].fame, 3);
     super::test_combat::assert_combat_ended(&res_end.events, true, 1, 3);

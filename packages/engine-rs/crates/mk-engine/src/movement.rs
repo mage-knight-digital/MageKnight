@@ -16,13 +16,13 @@ use mk_data::enemy_piles::{
     SUBSTITUTE_BROWN_TOKEN_ID,
 };
 use mk_data::pile_helpers::TokenPileStore;
-use mk_data::sites::get_site_properties;
+use mk_data::sites::{get_overlay_properties, get_site_properties, OverlayMoveCost};
 use mk_data::tiles::{get_tile_hexes, is_core_tile};
 use mk_types::enums::*;
 use mk_types::hex::{
     rotate_hex_offset, HexCoord, HexDirection, HexEdge, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS,
 };
-use mk_types::ids::EnemyTokenId;
+use mk_types::ids::{EnemyTokenId, PlayerId};
 use mk_types::state::*;
 
 use crate::combat;
@@ -38,41 +38,141 @@ pub(crate) fn player_hex(state: &GameState, player_idx: usize) -> Option<&HexSta
 
 /// Site type on the hex currently occupied by `player_idx`, if any.
 pub(crate) fn player_site_type(state: &GameState, player_idx: usize) -> Option<SiteType> {
-    player_hex(state, player_idx)
+    let pos = state.players[player_idx].position?;
+    get_effective_site_type(state, pos)
+}
+
+// =============================================================================
+// Location Overlay Tiles (Shades of Tezla)
+// =============================================================================
+
+/// Errors returned when placing a location overlay tile on the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayPlacementError {
+    /// The target hex has not been revealed on `state.map.hexes`.
+    HexNotRevealed(HexCoord),
+    /// Another location overlay tile is already placed on this hex.
+    AlreadyOccupied(HexCoord),
+}
+
+/// Look up the placed location overlay tile at `coord`, if any.
+pub fn get_overlay_at(state: &GameState, coord: HexCoord) -> Option<&OverlayTile> {
+    state.map.overlay_tiles.get(&coord.key())
+}
+
+/// Effective site type at `coord`, giving precedence to any placed overlay tile.
+pub fn get_effective_site_type(state: &GameState, coord: HexCoord) -> Option<SiteType> {
+    if let Some(overlay) = get_overlay_at(state, coord) {
+        return Some(get_overlay_properties(overlay.overlay_type).site_type);
+    }
+    state
+        .map
+        .hexes
+        .get(&coord.key())
         .and_then(|h| h.site.as_ref())
         .map(|s| s.site_type)
 }
 
-/// Whether moving `player_idx` onto `target` is blocked because `target` is a
-/// conquered Keep owned by another player who is currently occupying that hex
-/// (PvP is not yet supported).
-pub(crate) fn is_pvp_keep_blocked(state: &GameState, player_idx: usize, target: HexCoord) -> bool {
-    let Some(site) = state
+/// Place a single-hex location overlay tile over a revealed map hex.
+///
+/// Replaces `hex.site` with the overlay's site type and clears covered base-hex
+/// encounter artifacts (`ruins_token`, `rampaging_enemies`, `enemies`, `shield_tokens`)
+/// so downstream location setup can spawn overlay-specific defenders afterwards.
+pub fn place_overlay_tile(
+    state: &mut GameState,
+    overlay_type: OverlayTileType,
+    coord: HexCoord,
+) -> Result<(), OverlayPlacementError> {
+    let key = coord.key();
+    if !state.map.hexes.contains_key(&key) {
+        return Err(OverlayPlacementError::HexNotRevealed(coord));
+    }
+    if state.map.overlay_tiles.contains_key(&key) {
+        return Err(OverlayPlacementError::AlreadyOccupied(coord));
+    }
+
+    let site_type = get_overlay_properties(overlay_type).site_type;
+    state
+        .map
+        .overlay_tiles
+        .insert(key.clone(), OverlayTile { overlay_type, coord });
+
+    let hex = state
         .map
         .hexes
-        .get(&target.key())
-        .and_then(|h| h.site.as_ref())
-    else {
-        return false;
-    };
-    if !site.is_conquered || site.site_type != SiteType::Keep {
-        return false;
-    }
-    let Some(ref owner) = site.owner else {
-        return false;
-    };
-    if *owner == state.players[player_idx].id {
-        return false;
-    }
-    state
-        .players
-        .iter()
-        .any(|p| p.id == *owner && p.position == Some(target))
+        .get_mut(&key)
+        .expect("target hex existence verified above");
+    hex.site = Some(Site {
+        site_type,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    hex.ruins_token = None;
+    hex.rampaging_enemies.clear();
+    hex.enemies.clear();
+    hex.shield_tokens.clear();
+    Ok(())
 }
 
-// =============================================================================
-// Error / result types
-// =============================================================================
+/// Whether `player_a` and `player_b` are allied teammates (seam for #445 Team Game Mode).
+pub(crate) fn is_ally(state: &GameState, _player_a: &PlayerId, _player_b: &PlayerId) -> bool {
+    mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
+}
+
+/// Whether `site` is friendly to `player_id` (self-owned, or allied via `is_ally`).
+pub(crate) fn is_friendly_site(state: &GameState, player_id: &PlayerId, site: &Site) -> bool {
+    site.owner
+        .as_ref()
+        .is_some_and(|owner| owner == player_id || is_ally(state, player_id, owner))
+}
+
+/// Whether assaulting a fortified site currently occupied by its owner is supported
+/// (seam for #444 Player vs Player Combat).
+pub(crate) fn can_assault_occupied_site(_state: &GameState) -> bool {
+    false
+}
+
+/// Whether `site` is an ownable fortified site (Keep, or Mage Tower when enabled by scenario).
+pub(crate) fn is_ownable_fortified_site(state: &GameState, site: &Site) -> bool {
+    site.site_type == SiteType::Keep
+        || (site.site_type == SiteType::MageTower && state.scenario_config.mage_towers_are_ownable)
+}
+
+/// Garrison token color for an owned fortified site assault.
+fn owned_site_garrison_color(site_type: SiteType) -> EnemyColor {
+    match site_type {
+        SiteType::MageTower => EnemyColor::Violet,
+        _ => EnemyColor::Gray,
+    }
+}
+
+/// Number of garrison tokens drawn when assaulting an enemy-owned Keep or Mage Tower.
+fn owned_site_garrison_draw_count(state: &GameState) -> u32 {
+    if state.scenario_config.scale_owned_site_garrison_by_round {
+        state.round.div_ceil(2).min(3)
+    } else {
+        1
+    }
+}
+
+/// If `hex.site` is a conquered Keep (or ownable Mage Tower) owned by a non-friendly player,
+/// returns that owner's `PlayerId`.
+fn enemy_site_owner(state: &GameState, player_idx: usize, site: &Site) -> Option<PlayerId> {
+    if !site.is_conquered || !is_ownable_fortified_site(state, site) {
+        return None;
+    }
+    let owner = site.owner.as_ref()?;
+    let player_id = &state.players[player_idx].id;
+    if is_friendly_site(state, player_id, site) {
+        None
+    } else {
+        Some(owner.clone())
+    }
+}
 
 /// Reasons a hex cannot be entered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +185,10 @@ pub enum MoveBlockReason {
     Rampaging,
     /// City entry is blocked by scenario config (cities_can_be_entered == false).
     CityEntryBlocked,
+    /// Owner is currently on this rival-owned Keep/Mage Tower and PvP is not supported yet.
+    PvPOccupied,
+    /// Rival-owned Keep/Mage Tower assault has no garrison tokens left in draw+discard piles.
+    NoGarrisonTokens,
 }
 
 /// Result of evaluating whether a hex can be entered.
@@ -211,7 +315,7 @@ fn terrain_cost_specificity(
 fn terrain_cost_matches(
     filter_terrain: mk_types::modifier::TerrainOrAll,
     filter_coord: Option<HexCoord>,
-    terrain: Terrain,
+    terrain: Option<Terrain>,
     coord: Option<HexCoord>,
 ) -> bool {
     if let Some(target) = filter_coord {
@@ -221,30 +325,19 @@ fn terrain_cost_matches(
     }
     match filter_terrain {
         mk_types::modifier::TerrainOrAll::All => true,
-        mk_types::modifier::TerrainOrAll::Specific(tt) => tt == terrain,
+        mk_types::modifier::TerrainOrAll::Specific(tt) => terrain == Some(tt),
     }
 }
 
-/// Get the effective movement cost for a terrain (and optional hex coordinate)
-/// after applying all matching `TerrainCost` modifiers.
-///
-/// - When `replace_cost` modifiers match, the highest-specificity tier wins
-///   (`Coordinate` > `Terrain` > `All`), breaking same-tier ties by lowest cost.
-/// - Normally-impassable terrains remain impassable (`None`) unless a matching
-///   `replace_cost` modifier exists.
-/// - Additive reductions apply from highest `minimum` to lowest so looser floors
-///   can apply after stricter floors regardless of modifier insertion order, and
-///   a reduction never raises a cost already at or below its `minimum`.
-pub fn get_effective_terrain_cost(
-    terrain: Terrain,
-    time_of_day: TimeOfDay,
+fn apply_terrain_cost_modifiers(
+    base_cost: Option<u32>,
+    terrain: Option<Terrain>,
     coord: Option<HexCoord>,
     modifiers: &[mk_types::modifier::ActiveModifier],
     player_id: &mk_types::ids::PlayerId,
 ) -> Option<u32> {
     use mk_types::modifier::ModifierEffect;
 
-    let base_cost = get_terrain_cost(terrain, time_of_day);
     let mut best_replace: Option<(TerrainModifierSpecificity, u32)> = None;
     let mut reductions: Vec<(i32, u32)> = Vec::new();
     let mut increases: i64 = 0;
@@ -296,6 +389,103 @@ pub fn get_effective_terrain_cost(
     Some(cost.clamp(0, i64::from(u32::MAX)) as u32)
 }
 
+/// Get the effective movement cost for a terrain (and optional hex coordinate)
+/// after applying all matching `TerrainCost` modifiers.
+///
+/// - When `replace_cost` modifiers match, the highest-specificity tier wins
+///   (`Coordinate` > `Terrain` > `All`), breaking same-tier ties by lowest cost.
+/// - Normally-impassable terrains remain impassable (`None`) unless a matching
+///   `replace_cost` modifier exists.
+/// - Additive reductions apply from highest `minimum` to lowest so looser floors
+///   can apply after stricter floors regardless of modifier insertion order, and
+///   a reduction never raises a cost already at or below its `minimum`.
+pub fn get_effective_terrain_cost(
+    terrain: Terrain,
+    time_of_day: TimeOfDay,
+    coord: Option<HexCoord>,
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
+) -> Option<u32> {
+    let base_cost = get_terrain_cost(terrain, time_of_day);
+    apply_terrain_cost_modifiers(base_cost, Some(terrain), coord, modifiers, player_id)
+}
+
+fn is_terrain_prohibited_by_modifiers(
+    terrain: Terrain,
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
+) -> bool {
+    use mk_types::modifier::ModifierEffect;
+    modifiers_for(modifiers, ModifierTarget::Player(player_id)).any(|modifier| {
+        matches!(
+            &modifier.effect,
+            ModifierEffect::TerrainProhibition {
+                prohibited_terrains
+            } if prohibited_terrains.contains(&terrain)
+        )
+    })
+}
+
+fn hex_move_cost_without_prohibition(
+    state: &GameState,
+    player_idx: usize,
+    coord: HexCoord,
+    hex: &HexState,
+) -> (Option<u32>, bool) {
+    let player_id = &state.players[player_idx].id;
+    let overlay_cost =
+        get_overlay_at(state, coord).map(|o| get_overlay_properties(o.overlay_type).move_cost);
+
+    match overlay_cost {
+        Some(OverlayMoveCost::Fixed(fixed_cost)) => {
+            // Fixed-cost overlays physically cover the printed terrain, so
+            // terrain-specific modifiers and TerrainProhibition do not apply.
+            let cost = apply_terrain_cost_modifiers(
+                Some(fixed_cost),
+                None,
+                Some(coord),
+                &state.active_modifiers,
+                player_id,
+            );
+            (cost, true)
+        }
+        None | Some(OverlayMoveCost::InheritTerrain) => {
+            let cost = get_effective_terrain_cost(
+                hex.terrain,
+                state.time_of_day,
+                Some(coord),
+                &state.active_modifiers,
+                player_id,
+            );
+            (cost, false)
+        }
+    }
+}
+
+/// Get the effective movement cost to enter `coord` for `player_idx`, respecting
+/// any placed location overlay tile and `TerrainProhibition` modifiers.
+///
+/// Returns `None` if the hex is not revealed, is impassable, or is prohibited.
+pub fn get_effective_hex_move_cost(
+    state: &GameState,
+    player_idx: usize,
+    coord: HexCoord,
+) -> Option<u32> {
+    let hex = state.map.hexes.get(&coord.key())?;
+    let (cost, is_fixed_overlay) = hex_move_cost_without_prohibition(state, player_idx, coord, hex);
+    let cost = cost?;
+    if !is_fixed_overlay
+        && is_terrain_prohibited_by_modifiers(
+            hex.terrain,
+            &state.active_modifiers,
+            &state.players[player_idx].id,
+        )
+    {
+        return None;
+    }
+    Some(cost)
+}
+
 /// Get the effective explore cost after applying ExploreCostReduction modifiers.
 pub fn get_effective_explore_cost(
     modifiers: &[mk_types::modifier::ActiveModifier],
@@ -337,23 +527,16 @@ pub fn evaluate_move_entry(
 
     let player_id = &state.players[player_idx].id;
 
-    // 2. Check terrain passability
-    let cost = match get_effective_terrain_cost(
-        hex.terrain,
-        state.time_of_day,
-        Some(coord),
-        &state.active_modifiers,
-        player_id,
-    ) {
+    // 2. Check terrain passability (overlay-aware)
+    let (cost, is_fixed_overlay) = hex_move_cost_without_prohibition(state, player_idx, coord, hex);
+    let cost = match cost {
         Some(c) => c,
         None => return MoveEntryResult::blocked(MoveBlockReason::Impassable),
     };
 
-    // 3. Check rampaging enemies
-    // Both rampaging_enemies (type slots from tile) and enemies (drawn tokens) must be non-empty.
+    // 3. Check rampaging enemies (stationary or active pursuing rampagers).
     // IgnoreRampagingProvoke bypasses the rampaging block entirely.
-    if !hex.rampaging_enemies.is_empty()
-        && !hex.enemies.is_empty()
+    if hex_has_active_rampaging(state, coord)
         && !is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::IgnoreRampagingProvoke)
     {
         return MoveEntryResult::blocked(MoveBlockReason::Rampaging);
@@ -364,19 +547,33 @@ pub fn evaluate_move_entry(
         if site.site_type == SiteType::City && !state.scenario_config.cities_can_be_entered {
             return MoveEntryResult::blocked(MoveBlockReason::CityEntryBlocked);
         }
-    }
-
-    // Terrain prohibition modifiers (e.g., Mist Form prohibits Hills/Mountain)
-    use mk_types::modifier::ModifierEffect;
-    for modifier in modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)) {
-        if let ModifierEffect::TerrainProhibition {
-            prohibited_terrains,
-        } = &modifier.effect
-        {
-            if prohibited_terrains.contains(&hex.terrain) {
-                return MoveEntryResult::blocked(MoveBlockReason::Impassable);
+        // Enemy-owned Keep / ownable Mage Tower checks (PvP seam + empty-pile guard).
+        if let Some(owner_id) = enemy_site_owner(state, player_idx, site) {
+            let owner_present = state
+                .players
+                .iter()
+                .any(|p| p.id == owner_id && p.position == Some(coord));
+            if owner_present && !can_assault_occupied_site(state) {
+                return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+            }
+            if hex.enemies.is_empty()
+                && !crate::legal_actions::sites::pile_has_tokens(
+                    state,
+                    owned_site_garrison_color(site.site_type),
+                    1,
+                )
+            {
+                return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
             }
         }
+    }
+
+    // Terrain prohibition modifiers (e.g., Mist Form prohibits Hills/Mountain).
+    // Fixed-cost overlays physically cover the printed terrain, so prohibitions do not apply.
+    if !is_fixed_overlay
+        && is_terrain_prohibited_by_modifiers(hex.terrain, &state.active_modifiers, player_id)
+    {
+        return MoveEntryResult::blocked(MoveBlockReason::Impassable);
     }
 
     MoveEntryResult::passable(cost)
@@ -415,19 +612,37 @@ pub fn evaluate_move_step(
 // Provocation detection
 // =============================================================================
 
-/// Whether a rampaging enemy token has the Ambush ability (printed or granted,
-/// and not suppressed by an applicable `AbilityNullifier`).
-pub fn hex_enemy_has_ambush(state: &GameState, enemy: &HexEnemy) -> bool {
-    let enemy_id = enemy_id_from_token(&enemy.token_id);
+fn token_has_ambush(state: &GameState, token_id: &EnemyTokenId, variant_ambush: bool) -> bool {
+    let enemy_id = enemy_id_from_token(token_id);
     get_enemy(&enemy_id).is_some_and(|def| {
-        combat_resolution::effective_enemy_has_ability(
-            def,
-            enemy.token_id.as_str(),
-            None,
-            EnemyAbilityType::Ambush,
-            &state.active_modifiers,
-        )
+        if variant_ambush {
+            !combat_resolution::is_enemy_ability_nullified(
+                def,
+                token_id.as_str(),
+                None,
+                EnemyAbilityType::Ambush,
+                &state.active_modifiers,
+            )
+        } else {
+            combat_resolution::effective_enemy_has_ability(
+                def,
+                token_id.as_str(),
+                None,
+                EnemyAbilityType::Ambush,
+                &state.active_modifiers,
+            )
+        }
     })
+}
+
+/// Whether a rampaging enemy token has the Ambush ability (printed, granted by
+/// the Ambush Variant on non-starting tiles, or granted by a modifier, and not
+/// suppressed by an applicable `AbilityNullifier`).
+pub fn hex_enemy_has_ambush(state: &GameState, hex: &HexState, enemy: &HexEnemy) -> bool {
+    let variant_ambush = state.scenario_config.ambush_variant
+        && !hex.rampaging_enemies.is_empty()
+        && !mk_data::tiles::is_starting_tile(hex.tile_id);
+    token_has_ambush(state, &enemy.token_id, variant_ambush)
 }
 
 /// Validate that an Ambush enemy at `enemy_coord` has a clear revealed route
@@ -438,12 +653,15 @@ pub(crate) fn ambush_route_clear(
     to: HexCoord,
 ) -> bool {
     match to.distance(enemy_coord) {
-        1 => true,
+        1 => !has_wall_between(&state.map, to, enemy_coord),
         2 => {
             let enemy_neighbors = enemy_coord.neighbors();
             let to_neighbors = to.neighbors();
             enemy_neighbors.iter().any(|&mid| {
-                if !to_neighbors.contains(&mid) {
+                if !to_neighbors.contains(&mid)
+                    || has_wall_between(&state.map, enemy_coord, mid)
+                    || has_wall_between(&state.map, mid, to)
+                {
                     return false;
                 }
                 let Some(mid_hex) = state.map.hexes.get(&mid.key()) else {
@@ -483,12 +701,11 @@ pub fn find_provoked_rampaging_enemies(
     let mut provoked = Vec::new();
     // Pass 1: standard adjacent skirting (preserves deterministic common-neighbor order).
     for &hex_coord in &from_neighbors {
-        if to_neighbors.contains(&hex_coord) && !has_wall_between(&state.map, to, hex_coord) {
-            if let Some(hex) = state.map.hexes.get(&hex_coord.key()) {
-                if !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty() {
-                    provoked.push(hex_coord);
-                }
-            }
+        if to_neighbors.contains(&hex_coord)
+            && !has_wall_between(&state.map, to, hex_coord)
+            && hex_has_active_rampaging(state, hex_coord)
+        {
+            provoked.push(hex_coord);
         }
     }
 
@@ -505,10 +722,19 @@ pub fn find_provoked_rampaging_enemies(
         let Some(hex) = state.map.hexes.get(&hex_coord.key()) else {
             continue;
         };
-        if hex.rampaging_enemies.is_empty()
-            || hex.enemies.is_empty()
-            || !hex.enemies.iter().any(|e| hex_enemy_has_ambush(state, e))
-        {
+        let stationary_ambush = !hex.rampaging_enemies.is_empty()
+            && !hex.enemies.is_empty()
+            && hex
+                .enemies
+                .iter()
+                .any(|e| hex_enemy_has_ambush(state, hex, e));
+        let pursuing_ambush = state.pursuing_enemies.iter().any(|p| {
+            p.coord == hex_coord
+                && !p.is_flipped
+                && p.rampaging_type.is_some()
+                && token_has_ambush(state, &p.token_id, state.scenario_config.ambush_variant)
+        });
+        if !stationary_ambush && !pursuing_ambush {
             continue;
         }
         if ambush_route_clear(state, hex_coord, to) {
@@ -524,22 +750,24 @@ pub fn find_provoked_rampaging_enemies(
 // =============================================================================
 
 /// Info about a detected assault on a fortified site.
-struct AssaultInfo {
+pub(crate) struct AssaultInfo {
     /// Whether city defenders need to be drawn (cities don't get enemies at tile reveal).
     needs_city_draw: bool,
     /// City color for garrison lookup (only set for cities).
     city_color: Option<BasicManaColor>,
     /// City level for garrison lookup.
     city_level: u32,
-    /// Whether this is an assault on a Keep owned by another player.
-    is_other_player_keep: bool,
+    /// Whether this is an assault on a Keep or ownable Mage Tower owned by another player.
+    is_other_player_fortified_site: bool,
+    /// Site type being assaulted.
+    site_type: SiteType,
 }
 
 /// Detect whether moving to `target` triggers a fortified site assault.
 ///
 /// Returns `Some(AssaultInfo)` if the target hex has an unconquered fortified site,
-/// or if it's a conquered Keep owned by another player.
-fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Option<AssaultInfo> {
+/// or if it's a conquered Keep (or ownable Mage Tower) owned by a non-friendly player.
+pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Option<AssaultInfo> {
     let hex = state.map.hexes.get(&target.key())?;
     let site = hex.site.as_ref()?;
 
@@ -549,19 +777,14 @@ fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Opt
     }
 
     if site.is_conquered {
-        // Other-player keep assault: conquered Keep owned by someone else
-        if site.site_type == SiteType::Keep {
-            if let Some(ref owner) = site.owner {
-                let current_player_id = &state.players[player_idx].id;
-                if owner != current_player_id {
-                    return Some(AssaultInfo {
-                        needs_city_draw: false,
-                        city_color: None,
-                        city_level: 0,
-                        is_other_player_keep: true,
-                    });
-                }
-            }
+        if enemy_site_owner(state, player_idx, site).is_some() {
+            return Some(AssaultInfo {
+                needs_city_draw: false,
+                city_color: None,
+                city_level: 0,
+                is_other_player_fortified_site: true,
+                site_type: site.site_type,
+            });
         }
         return None;
     }
@@ -570,7 +793,8 @@ fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Opt
         needs_city_draw: site.site_type == SiteType::City && hex.enemies.is_empty(),
         city_color: site.city_color,
         city_level: city_level_at(state, target),
-        is_other_player_keep: false,
+        is_other_player_fortified_site: false,
+        site_type: site.site_type,
     })
 }
 
@@ -593,8 +817,34 @@ pub(crate) fn rotated_world_coord(center: HexCoord, local: HexCoord, rotation: u
     HexCoord::new(center.q + offset.q, center.r + offset.r)
 }
 
+/// Resolve the city color for a revealed tile.
+///
+/// Returns `None` if `tile_hexes` has no `SiteType::City` hex.
+/// When `state.scenario_config.random_cities` is enabled, pops the next color from
+/// `state.map.tile_deck.city_colors`, falling back to `city_color_for_tile(tile_id)`
+/// only if the pool is already empty.
+pub(crate) fn resolve_revealed_city_color(
+    state: &mut GameState,
+    tile_id: TileId,
+    tile_hexes: &[mk_data::tiles::TileHex],
+) -> Option<BasicManaColor> {
+    if !tile_hexes.iter().any(|h| h.site_type == Some(SiteType::City)) {
+        return None;
+    }
+    if state.scenario_config.random_cities {
+        return state
+            .map
+            .tile_deck
+            .city_colors
+            .pop()
+            .or_else(|| mk_data::tiles::city_color_for_tile(tile_id));
+    }
+    mk_data::tiles::city_color_for_tile(tile_id)
+}
+
 /// Record cities on a newly revealed tile, fixing each city's garrison level by
 /// reveal order (`scenario_config.city_levels[n]`, else `default_city_level`).
+#[cfg(test)]
 pub(crate) fn register_revealed_cities(
     state: &mut GameState,
     tile_id: TileId,
@@ -602,7 +852,22 @@ pub(crate) fn register_revealed_cities(
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
 ) {
-    let Some(color) = mk_data::tiles::city_color_for_tile(tile_id) else {
+    register_revealed_cities_with_color(state, tile_id, center, tile_hexes, rotation, None);
+}
+
+/// Record cities on a newly revealed tile using an explicit resolved `city_color`
+/// override when provided (used by the Random Cities variant so `Site.city_color`
+/// and `CityState.color` always agree).
+pub(crate) fn register_revealed_cities_with_color(
+    state: &mut GameState,
+    tile_id: TileId,
+    center: HexCoord,
+    tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
+    city_color_override: Option<BasicManaColor>,
+) {
+    let Some(color) = city_color_override.or_else(|| mk_data::tiles::city_color_for_tile(tile_id))
+    else {
         return;
     };
     for tile_hex in tile_hexes {
@@ -677,6 +942,148 @@ fn draw_city_defenders(
     }
 }
 
+/// Whether `coord` currently has at least one active rampaging enemy
+/// (stationary hex rampaging token or face-up pursuing rampaging enemy).
+pub(crate) fn hex_has_active_rampaging(state: &GameState, coord: HexCoord) -> bool {
+    let has_stationary = state
+        .map
+        .hexes
+        .get(&coord.key())
+        .is_some_and(|hex| !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty());
+    if has_stationary {
+        return true;
+    }
+    state
+        .pursuing_enemies
+        .iter()
+        .any(|p| p.coord == coord && !p.is_flipped && p.rampaging_type.is_some())
+}
+
+/// Collect combat enemy entries for all active rampaging enemies at `hex_coord`
+/// (stationary hex rampaging tokens followed by face-up pursuing rampaging enemies).
+pub(crate) fn collect_rampaging_entries_at_hex(
+    state: &GameState,
+    hex_coord: HexCoord,
+) -> Vec<CombatEnemyEntry> {
+    let mut entries = Vec::new();
+    if let Some(hex) = state.map.hexes.get(&hex_coord.key()) {
+        if !hex.rampaging_enemies.is_empty() {
+            for e in &hex.enemies {
+                entries.push(CombatEnemyEntry::map_token(
+                    hex_coord,
+                    e.token_id.clone(),
+                    false,
+                ));
+            }
+        }
+    }
+    for p in &state.pursuing_enemies {
+        if p.coord == hex_coord && !p.is_flipped && p.rampaging_type.is_some() {
+            entries.push(CombatEnemyEntry::pursuer(p.id, p.token_id.clone(), p.color));
+        }
+    }
+    entries
+}
+
+/// Append `extra` combat entries to `entries`, skipping any `CombatEnemyOrigin::Pursuer`
+/// whose `pursuer_id` is already present in `entries`.
+pub(crate) fn extend_entries_dedup_pursuers(
+    entries: &mut Vec<CombatEnemyEntry>,
+    extra: impl IntoIterator<Item = CombatEnemyEntry>,
+) {
+    for entry in extra {
+        let is_dup = match &entry.origin {
+            mk_types::state::CombatEnemyOrigin::Pursuer { pursuer_id, .. } => {
+                entries.iter().any(|existing| {
+                    matches!(
+                        &existing.origin,
+                        mk_types::state::CombatEnemyOrigin::Pursuer { pursuer_id: id, .. }
+                            if id == pursuer_id
+                    )
+                })
+            }
+            _ => false,
+        };
+        if !is_dup {
+            entries.push(entry);
+        }
+    }
+}
+
+/// Filter `mover_ids` to exclude any pursuer already participating in `entries`.
+pub(crate) fn filter_unengaged_pursuer_movers(
+    mover_ids: Vec<u64>,
+    entries: &[CombatEnemyEntry],
+) -> Vec<u64> {
+    mover_ids
+        .into_iter()
+        .filter(|mover_id| {
+            !entries.iter().any(|entry| {
+                matches!(
+                    entry.origin,
+                    mk_types::state::CombatEnemyOrigin::Pursuer { pursuer_id, .. }
+                        if pursuer_id == *mover_id
+                )
+            })
+        })
+        .collect()
+}
+
+/// Find all hexes adjacent to `center` containing active rampaging enemies, sorted by `(q, r)`.
+pub(crate) fn find_adjacent_rampaging_hexes(state: &GameState, center: HexCoord) -> Vec<HexCoord> {
+    let mut hexes = Vec::new();
+    for dir in &HexDirection::ALL {
+        let neighbor = center.neighbor(*dir);
+        if hex_has_active_rampaging(state, neighbor) {
+            hexes.push(neighbor);
+        }
+    }
+    hexes.sort_by(|a, b| a.q.cmp(&b.q).then(a.r.cmp(&b.r)));
+    hexes
+}
+
+/// Collect `CombatEnemyEntry::map_token` entries for every enemy token on `hexes`.
+pub(crate) fn collect_map_token_entries(
+    state: &GameState,
+    hexes: &[HexCoord],
+    is_required_for_conquest: bool,
+) -> Vec<CombatEnemyEntry> {
+    hexes
+        .iter()
+        .flat_map(|&hex_coord| {
+            state
+                .map
+                .hexes
+                .get(&hex_coord.key())
+                .map(|h| {
+                    h.enemies
+                        .iter()
+                        .map(|e| {
+                            CombatEnemyEntry::map_token(
+                                hex_coord,
+                                e.token_id.clone(),
+                                is_required_for_conquest,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Return adjacent rampaging hexes around `target` that are not already in `excluded`.
+fn optional_adjacent_rampaging_hexes(
+    state: &GameState,
+    target: HexCoord,
+    excluded: &[HexCoord],
+) -> Vec<HexCoord> {
+    find_adjacent_rampaging_hexes(state, target)
+        .into_iter()
+        .filter(|h| !excluded.contains(h))
+        .collect()
+}
+
 /// Enter combat for a fortified site assault.
 ///
 /// Creates combat with `is_fortified=true`, sets `assault_origin`, and preserves
@@ -688,17 +1095,17 @@ pub(crate) fn enter_assault_combat(
     assault_origin: HexCoord,
     combat_hex: HexCoord,
     city_color: Option<BasicManaColor>,
-    is_other_player_keep: bool,
+    is_other_player_fortified_site: bool,
 ) -> Result<(), CombatError> {
     let options = combat::EnterCombatOptions {
         assault_origin: Some(assault_origin),
         city_color,
-        combat_context: if is_other_player_keep {
-            CombatContext::OtherPlayerKeep
+        combat_context: if is_other_player_fortified_site {
+            CombatContext::OtherPlayerFortifiedSite
         } else {
             CombatContext::Standard
         },
-        discard_enemies_on_failure: is_other_player_keep,
+        discard_enemies_on_failure: is_other_player_fortified_site,
         ..Default::default()
     };
     combat::execute_enter_combat_entries(
@@ -711,13 +1118,170 @@ pub(crate) fn enter_assault_combat(
     )
 }
 
+/// Whether multiple heroes may share `hex` at the end of a turn (Portal or conquered City).
+pub(crate) fn allows_hero_stacking(hex: &HexState) -> bool {
+    hex.site.as_ref().is_some_and(|s| {
+        s.site_type == SiteType::Portal || (s.site_type == SiteType::City && s.is_conquered)
+    })
+}
+
+/// Whether `player_idx` shares a non-City, non-Portal hex with an ally in a
+/// cooperative scenario and must perform Forced Withdrawal when ending their turn.
+pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: usize) -> bool {
+    if !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config) {
+        return false;
+    }
+    let Some(pos) = state.players[player_idx].position else {
+        return false;
+    };
+    let Some(hex) = state.map.hexes.get(&pos.key()) else {
+        return false;
+    };
+    if allows_hero_stacking(hex) {
+        return false;
+    }
+    state
+        .players
+        .iter()
+        .enumerate()
+        .any(|(idx, p)| idx != player_idx && p.position == Some(pos))
+}
+
+/// Apply Forced Withdrawal when ending a turn on an ally-occupied non-City,
+/// non-Portal hex in a cooperative scenario (rulebook p.10 "Forced Withdrawal"
+/// & p.14 Team Rules).
+///
+/// Deterministically moves the player via BFS to the nearest revealed safe space
+/// (expanding passable non-wall edges in `HexDirection::ALL` order) and adds
+/// one Wound card to their hand per step withdrawn. Returns the step count
+/// (`0` if no withdrawal was needed or no safe space exists on the map).
+pub(crate) fn apply_forced_withdrawal_from_ally_hex(
+    state: &mut GameState,
+    player_idx: usize,
+) -> usize {
+    use std::collections::{BTreeSet, VecDeque};
+
+    if !needs_forced_withdrawal_from_ally(state, player_idx) {
+        return 0;
+    }
+    let Some(start) = state.players[player_idx].position else {
+        return 0;
+    };
+
+    let mut visited = BTreeSet::new();
+    visited.insert((start.q, start.r));
+    let mut queue = VecDeque::new();
+    queue.push_back((start, 0usize));
+
+    let mut destination: Option<(HexCoord, usize)> = None;
+    while let Some((cur, dist)) = queue.pop_front() {
+        for &dir in &HexDirection::ALL {
+            let next = cur.neighbor(dir);
+            if !visited.insert((next.q, next.r)) {
+                continue;
+            }
+            if has_wall_between(&state.map, cur, next) {
+                continue;
+            }
+            let Some(next_hex) = state.map.hexes.get(&next.key()) else {
+                continue;
+            };
+            let next_dist = dist + 1;
+            if is_safe_space(state, player_idx, next) {
+                destination = Some((next, next_dist));
+                break;
+            }
+            if get_terrain_cost(next_hex.terrain, state.time_of_day).is_some() {
+                queue.push_back((next, next_dist));
+            }
+        }
+        if destination.is_some() {
+            break;
+        }
+    }
+
+    let Some((dest, steps)) = destination else {
+        return 0;
+    };
+
+    state.players[player_idx].position = Some(dest);
+    for _ in 0..steps {
+        state.players[player_idx]
+            .hand
+            .push(mk_types::ids::CardId::from(mk_data::cards::CARD_WOUND));
+        if let Some(ref mut count) = state.wound_pile_count {
+            *count = count.saturating_sub(1);
+        }
+    }
+    steps
+}
+
+/// Whether `coord` is a safe space for `player_idx` to end movement on.
+///
+/// Requires the hex to be revealed, passable (`get_terrain_cost` is `Some` or an
+/// active `TerrainSafe` modifier matches the terrain, and not blocked by an active
+/// `TerrainProhibition`), free of active rampaging enemies and assault targets
+/// (`detect_assault` is `None`), unoccupied by Volkare, and unoccupied by other
+/// heroes unless the hex is a Portal or conquered City.
+pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> bool {
+    let Some(hex) = state.map.hexes.get(&coord.key()) else {
+        return false;
+    };
+    let player_id = &state.players[player_idx].id;
+    let terrain_safe = state.active_modifiers.iter().any(|m| {
+        crate::modifiers::modifier_applies_to_player(m, player_id)
+            && matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::TerrainSafe { terrain }
+                    if terrain == mk_types::modifier::TerrainOrAll::All
+                        || terrain == mk_types::modifier::TerrainOrAll::Specific(hex.terrain)
+            )
+    });
+    if get_terrain_cost(hex.terrain, state.time_of_day).is_none() && !terrain_safe {
+        return false;
+    }
+    if modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)).any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::TerrainProhibition {
+                prohibited_terrains
+            } if prohibited_terrains.contains(&hex.terrain)
+        )
+    }) {
+        return false;
+    }
+    if hex_has_active_rampaging(state, coord) {
+        return false;
+    }
+    if detect_assault(state, player_idx, coord).is_some() {
+        return false;
+    }
+    if !allows_hero_stacking(hex)
+        && state
+            .players
+            .iter()
+            .enumerate()
+            .any(|(idx, p)| idx != player_idx && p.position == Some(coord))
+    {
+        return false;
+    }
+    if state
+        .volkare
+        .as_ref()
+        .is_some_and(|v| !v.is_defeated && v.position == Some(coord))
+    {
+        return false;
+    }
+    true
+}
+
 /// Reveal face-down garrison enemies at fortified sites newly adjacent to the player.
 ///
 /// During daytime: reveals garrison at all fortified sites (Keeps, Mage Towers, Cities).
 /// At night: only Cities reveal their garrison (Cities are always visible).
 /// Checks hexes within reveal distance of `to` that were NOT within reveal distance
 /// of `from`. Default distance is 1; GarrisonRevealDistance2 extends it to 2.
-fn reveal_garrison_at_adjacent_sites(
+pub(crate) fn reveal_garrison_at_adjacent_sites(
     state: &mut GameState,
     player_idx: usize,
     from: HexCoord,
@@ -822,20 +1386,16 @@ pub fn execute_move(
     let cost = match entry.cost {
         Some(c) => c,
         None => {
-            return Err(MoveError::Blocked(
-                entry.block_reason.unwrap_or(MoveBlockReason::HexMissing),
-            ))
+            return Err(match entry.block_reason {
+                Some(MoveBlockReason::PvPOccupied) => MoveError::PvPNotSupported,
+                other => MoveError::Blocked(other.unwrap_or(MoveBlockReason::HexMissing)),
+            });
         }
     };
 
     // Check move points
     if state.players[player_idx].move_points < cost {
         return Err(MoveError::InsufficientMovePoints);
-    }
-
-    // Reject moves into another player's occupied Keep before mutating state
-    if is_pvp_keep_blocked(state, player_idx, target) {
-        return Err(MoveError::PvPNotSupported);
     }
 
     // Detect provocation before mutating state
@@ -860,7 +1420,7 @@ pub fn execute_move(
 
     if let Some(info) = assault_info {
         assault = true;
-        if info.is_other_player_keep
+        if info.is_other_player_fortified_site
             || info.needs_city_draw
             || state
                 .map
@@ -871,16 +1431,27 @@ pub fn execute_move(
             revealed_information = true;
         }
 
-        // Other-player keep assault: draw a grey enemy as garrison
-        if info.is_other_player_keep {
-            // Draw a random grey enemy token as garrison
-            if let Some(token_id) = state.enemy_tokens.draw_token(EnemyColor::Gray, &mut state.rng) {
-                if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
-                    hex.enemies.push(HexEnemy {
+        // Other-player Keep/Mage Tower assault: draw 1..=3 garrison tokens (Gray or Violet)
+        if info.is_other_player_fortified_site {
+            let color = owned_site_garrison_color(info.site_type);
+            let draw_count = owned_site_garrison_draw_count(state);
+            let mut drawn: Vec<HexEnemy> = Vec::new();
+            for _ in 0..draw_count {
+                if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
+                    drawn.push(HexEnemy {
                         token_id,
-                        color: EnemyColor::Gray,
+                        color,
                         is_revealed: true,
                     });
+                } else {
+                    break;
+                }
+            }
+            if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
+                for enemy in drawn {
+                    if !hex.enemies.is_full() {
+                        hex.enemies.push(enemy);
+                    }
                 }
             }
         }
@@ -890,104 +1461,144 @@ pub fn execute_move(
             draw_city_defenders(state, target, info.city_color, info.city_level);
         }
 
-        // Apply -1 reputation penalty for assault
-        let player = &mut state.players[player_idx];
-        player.reputation = (player.reputation - 1).max(-7);
+        // Reveal all defenders on the assaulted hex before either entering combat
+        // or pausing in ChallengeRampagingSelection behind a reveal checkpoint.
+        if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
+            for enemy in &mut hex.enemies {
+                enemy.is_revealed = true;
+            }
+        }
+
+        // Apply -1 reputation penalty for assault (unless scenario waives it for Keeps/Mage Towers)
+        let skip_rep_loss = state.scenario_config.no_rep_loss_for_keeps_and_towers
+            && matches!(info.site_type, SiteType::Keep | SiteType::MageTower);
+        if !skip_rep_loss {
+            let player = &mut state.players[player_idx];
+            player.reputation = (player.reputation - 1).max(-7);
+        }
 
         // Collect site defender entries (required for conquest, linked to target hex)
-        let site_entries: Vec<CombatEnemyEntry> = state
-            .map
-            .hexes
-            .get(&target.key())
-            .map(|h| {
-                h.enemies
-                    .iter()
-                    .map(|e| CombatEnemyEntry::map_token(target, e.token_id.clone(), true))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let site_entries = collect_map_token_entries(state, &[target], true);
 
         // Collect provoked rampaging enemy entries (linked to each provoked hex)
-        let provoked_entries: Vec<CombatEnemyEntry> = provocation
+        let provoked_hexes = provocation
             .as_ref()
-            .map(|p| {
-                p.provoked_hexes
-                    .iter()
-                    .flat_map(|&hex_coord| {
-                        state
-                            .map
-                            .hexes
-                            .get(&hex_coord.key())
-                            .map(|h| {
-                                h.enemies
-                                    .iter()
-                                    .map(|e| {
-                                        CombatEnemyEntry::map_token(
-                                            hex_coord,
-                                            e.token_id.clone(),
-                                            false,
-                                        )
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default()
-                    })
-                    .collect()
-            })
+            .map(|p| p.provoked_hexes.clone())
             .unwrap_or_default();
-
-        // Enter assault combat with merged enemies
-        let all_entries: Vec<CombatEnemyEntry> = site_entries
-            .into_iter()
-            .chain(provoked_entries)
+        let provoked_entries: Vec<CombatEnemyEntry> = provoked_hexes
+            .iter()
+            .flat_map(|&h| collect_rampaging_entries_at_hex(state, h))
             .collect();
 
-        if !all_entries.is_empty() {
-            enter_assault_combat(
-                state,
-                player_idx,
-                &all_entries,
-                from,
-                target,
-                info.city_color,
-                info.is_other_player_keep,
-            )
-            .map_err(MoveError::CombatFailed)?;
+        if !site_entries.is_empty() || !provoked_entries.is_empty() {
+            let optional_hexes = optional_adjacent_rampaging_hexes(state, target, &provoked_hexes);
+            if optional_hexes.is_empty() {
+                // Enter assault combat immediately with merged enemies (+ adjacent face-up pursuers)
+                let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
+                    .map_err(MoveError::CombatFailed)?;
+                let mut all_entries: Vec<CombatEnemyEntry> = site_entries
+                    .into_iter()
+                    .chain(provoked_entries)
+                    .collect();
+                if let Some(ref snap) = pursuit_snapshot {
+                    extend_entries_dedup_pursuers(
+                        &mut all_entries,
+                        snap.attacking_entries.iter().cloned(),
+                    );
+                }
+
+                enter_assault_combat(
+                    state,
+                    player_idx,
+                    &all_entries,
+                    from,
+                    target,
+                    info.city_color,
+                    info.is_other_player_fortified_site,
+                )
+                .map_err(MoveError::CombatFailed)?;
+                if let Some(snap) = pursuit_snapshot {
+                    let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &all_entries);
+                    crate::pursuit::advance_pursuit_movers(
+                        state,
+                        player_idx,
+                        mover_ids,
+                        false,
+                        None,
+                        true,
+                        snap.unflipped_count,
+                    );
+                }
+            } else {
+                state.players[player_idx].pending.active =
+                    Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(
+                        mk_types::pending::PendingRampagingChallenge {
+                            selected_hexes: provoked_hexes,
+                            available_hexes: optional_hexes,
+                            origin: mk_types::pending::RampagingChallengeOrigin::Assault {
+                                assault_origin: from,
+                                target,
+                                city_color: info.city_color,
+                                is_other_player_fortified_site: info.is_other_player_fortified_site,
+                            },
+                        },
+                    ));
+            }
 
             // Rule 4a: Entering an unconquered fortified site immediately ends movement.
             state.players[player_idx].move_points = 0;
         }
     } else if let Some(ref prov) = provocation {
         // No assault — rampaging enemy provocation (collect enemies from ALL provoked hexes)
-        let entries: Vec<CombatEnemyEntry> = prov
+        let mut entries: Vec<CombatEnemyEntry> = prov
             .provoked_hexes
             .iter()
-            .flat_map(|&hex_coord| {
-                state
-                    .map
-                    .hexes
-                    .get(&hex_coord.key())
-                    .map(|h| {
-                        h.enemies
-                            .iter()
-                            .map(|e| {
-                                CombatEnemyEntry::map_token(hex_coord, e.token_id.clone(), false)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            })
+            .flat_map(|&h| collect_rampaging_entries_at_hex(state, h))
             .collect();
         if !entries.is_empty() {
-            combat::execute_enter_combat_entries(
-                state,
-                player_idx,
-                &entries,
-                false,
-                prov.provoked_hexes.first().copied(),
-                Default::default(),
-            )
-            .map_err(MoveError::CombatFailed)?;
+            let optional_hexes =
+                optional_adjacent_rampaging_hexes(state, target, &prov.provoked_hexes);
+            if optional_hexes.is_empty() {
+                let pursuit_snapshot =
+                    crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
+                        .map_err(MoveError::CombatFailed)?;
+                if let Some(ref snap) = pursuit_snapshot {
+                    extend_entries_dedup_pursuers(
+                        &mut entries,
+                        snap.attacking_entries.iter().cloned(),
+                    );
+                }
+                combat::execute_enter_combat_entries(
+                    state,
+                    player_idx,
+                    &entries,
+                    false,
+                    prov.provoked_hexes.first().copied(),
+                    Default::default(),
+                )
+                .map_err(MoveError::CombatFailed)?;
+                if let Some(snap) = pursuit_snapshot {
+                    let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
+                    crate::pursuit::advance_pursuit_movers(
+                        state,
+                        player_idx,
+                        mover_ids,
+                        false,
+                        None,
+                        true,
+                        snap.unflipped_count,
+                    );
+                }
+            } else {
+                state.players[player_idx].pending.active =
+                    Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(
+                        mk_types::pending::PendingRampagingChallenge {
+                            selected_hexes: prov.provoked_hexes.clone(),
+                            available_hexes: optional_hexes,
+                            origin: mk_types::pending::RampagingChallengeOrigin::Provocation,
+                        },
+                    ));
+            }
 
             // Rule 4c: Provocation immediately ends movement.
             state.players[player_idx].move_points = 0;
@@ -1057,12 +1668,26 @@ pub fn calculate_tile_placement(tile_center: HexCoord, direction: HexDirection) 
 }
 
 /// Place a tile's hexes onto the map at a given center coordinate and clockwise 60° rotation (`0..=5`).
+#[cfg(test)]
 pub(crate) fn place_tile_on_map(
     map: &mut MapState,
     tile_id: TileId,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
+) {
+    place_tile_on_map_with_city_color(map, tile_id, center, tile_hexes, rotation, None);
+}
+
+/// Place a tile's hexes onto the map using an explicit `city_color_override` for
+/// any `SiteType::City` hex (falling back to `city_color_for_tile(tile_id)` when `None`).
+pub(crate) fn place_tile_on_map_with_city_color(
+    map: &mut MapState,
+    tile_id: TileId,
+    center: HexCoord,
+    tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
+    city_color_override: Option<BasicManaColor>,
 ) {
     for tile_hex in tile_hexes {
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
@@ -1072,7 +1697,7 @@ pub(crate) fn place_tile_on_map(
             is_conquered: false,
             is_burned: false,
             city_color: if st == SiteType::City {
-                mk_data::tiles::city_color_for_tile(tile_id)
+                city_color_override.or_else(|| mk_data::tiles::city_color_for_tile(tile_id))
             } else {
                 None
             },
@@ -1116,7 +1741,7 @@ pub(crate) fn place_tile_on_map(
 /// For each hex on the tile:
 /// - For each rampaging enemy type, draw a token of the matching color.
 ///   Rampaging enemies are always face-up (revealed).
-/// - For sites with defenders (Keep, MageTower, Maze, Labyrinth), draw
+/// - For sites with defenders (Keep, MageTower), draw
 ///   tokens based on site_defender_config. Fortified sites are face-down.
 pub(crate) fn draw_enemies_on_tile(
     state: &mut GameState,
@@ -1124,21 +1749,49 @@ pub(crate) fn draw_enemies_on_tile(
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
+    revealed_by: Option<&PlayerId>,
 ) {
+    let pursuit_target = if state.scenario_config.pursuit_variant {
+        revealed_by
+    } else {
+        None
+    };
+
     for tile_hex in tile_hexes {
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
 
         let mut drawn: ArrayVec<HexEnemy, MAX_HEX_ENEMIES> = ArrayVec::new();
 
         // 1. Draw for rampaging enemy types
-        for &ramp_type in tile_hex.rampaging {
-            let color = rampaging_enemy_color(ramp_type);
-            if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
-                drawn.push(HexEnemy {
-                    token_id,
-                    color,
-                    is_revealed: true, // rampaging always face-up
-                });
+        if let Some(target_player_id) = pursuit_target {
+            if !tile_hex.rampaging.is_empty() {
+                for &ramp_type in tile_hex.rampaging {
+                    let color = rampaging_enemy_color(ramp_type);
+                    if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
+                        crate::pursuit::assign_rampaging_pursuer(
+                            state,
+                            token_id,
+                            coord,
+                            target_player_id.clone(),
+                            ramp_type,
+                        )
+                        .expect("drawn rampaging enemy token must resolve");
+                    }
+                }
+                if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
+                    hex.rampaging_enemies.clear();
+                }
+            }
+        } else {
+            for &ramp_type in tile_hex.rampaging {
+                let color = rampaging_enemy_color(ramp_type);
+                if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
+                    drawn.push(HexEnemy {
+                        token_id,
+                        color,
+                        is_revealed: true, // rampaging always face-up
+                    });
+                }
             }
         }
 
@@ -1196,6 +1849,61 @@ pub(crate) fn draw_enemies_on_tile(
 }
 
 
+/// Draw a faction enemy token of `color` for `faction` and place it onto `coord`.
+///
+/// Checks that the hex exists and has room (`< MAX_HEX_ENEMIES`) before drawing,
+/// so no token or reshuffle RNG is consumed if placement cannot succeed.
+pub fn place_faction_enemy_on_hex(
+    state: &mut GameState,
+    coord: HexCoord,
+    color: EnemyColor,
+    faction: Faction,
+    is_revealed: bool,
+) -> Option<EnemyTokenId> {
+    let key = coord.key();
+    let has_room = state
+        .map
+        .hexes
+        .get(&key)
+        .is_some_and(|hex| !hex.enemies.is_full());
+    if !has_room {
+        return None;
+    }
+
+    let token_id = mk_data::enemy_piles::draw_enemy_token_for_faction(
+        &mut state.enemy_tokens,
+        color,
+        faction,
+        &mut state.rng,
+    )?;
+    if let Some(hex) = state.map.hexes.get_mut(&key) {
+        hex.enemies.push(HexEnemy {
+            token_id: token_id.clone(),
+            color,
+            is_revealed,
+        });
+    }
+    Some(token_id)
+}
+
+/// Roll a mana die to pick a Shades of Tezla faction, then draw and place a matching enemy
+/// of `color` onto `coord` if the hex exists and has room (`< MAX_HEX_ENEMIES`).
+pub fn place_random_faction_enemy(
+    state: &mut GameState,
+    coord: HexCoord,
+    color: EnemyColor,
+    is_revealed: bool,
+) -> mk_data::enemy_piles::RandomFactionDraw {
+    let die_color = ManaColor::roll(&mut state.rng);
+    let faction = Faction::from_mana_die(die_color);
+    let token_id = place_faction_enemy_on_hex(state, coord, color, faction, is_revealed);
+    mk_data::enemy_piles::RandomFactionDraw {
+        die_color,
+        faction,
+        token_id,
+    }
+}
+
 /// Draw ruins tokens onto Ancient Ruins hexes of a newly placed tile.
 ///
 /// For each hex with `SiteType::AncientRuins`, pop a token from the ruins draw pile
@@ -1230,14 +1938,19 @@ pub(crate) fn draw_ruins_tokens_on_tile(
 // execute_explore
 // =============================================================================
 
+/// Roll a uniform clockwise 60° tile rotation (`0..=5`) for the Random Tile Orientation variant.
+pub(crate) fn roll_tile_rotation(rng: &mut mk_types::rng::RngState) -> u8 {
+    rng.next_int(0, 5) as u8
+}
+
 /// Execute an EXPLORE action — reveal a new tile adjacent to the player.
 ///
 /// Steps:
 /// 1. Validate player has enough move points (base cost 2)
 /// 2. Find which tile the player is currently on
-/// 3. Draw next tile from countryside deck (then core if empty)
-/// 4. Calculate placement from player's tile center + direction
-/// 5. Verify no overlap with existing hexes
+/// 3. Verify no overlap with existing hexes
+/// 4. Draw next tile from countryside deck (then core if empty)
+/// 5. Roll rotation if `random_tile_orientation` is enabled (otherwise 0)
 /// 6. Place all 7 hexes on the map with terrain, sites, rampaging types
 /// 7. Deduct move points
 pub fn execute_explore(
@@ -1245,29 +1958,74 @@ pub fn execute_explore(
     player_idx: usize,
     target_center: HexCoord,
 ) -> Result<TileId, ExploreError> {
-    execute_explore_with_rotation(state, player_idx, target_center, 0)
+    let explore_cost =
+        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
+    let explore_distance =
+        if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) {
+            2
+        } else {
+            1
+        };
+    execute_explore_with_params(
+        state,
+        player_idx,
+        target_center,
+        None,
+        explore_distance,
+        explore_cost,
+    )
 }
 
 /// Execute an EXPLORE action with an explicit clockwise 60° tile rotation (`rotation % 6`).
+#[cfg(test)]
 pub(crate) fn execute_explore_with_rotation(
     state: &mut GameState,
     player_idx: usize,
     target_center: HexCoord,
     rotation: u8,
 ) -> Result<TileId, ExploreError> {
-    let rotation = rotation % 6;
+    let explore_cost =
+        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
+    let explore_distance =
+        if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) {
+            2
+        } else {
+            1
+        };
+    execute_explore_with_params(
+        state,
+        player_idx,
+        target_center,
+        Some(rotation),
+        explore_distance,
+        explore_cost,
+    )
+}
+
+/// Execute a tile reveal at `target_center` with explicit `(explore_distance, explore_cost)`.
+///
+/// When `rotation_override` is `Some(rot)`, uses `rot % 6` deterministically without rolling RNG.
+/// When `rotation_override` is `None`, rolls `0..=5` after validation iff
+/// `state.scenario_config.random_tile_orientation` is enabled (otherwise `0`).
+///
+/// Reused by normal exploration and *Mystical Map* (`distance = 3, cost = 0`).
+pub(crate) fn execute_explore_with_params(
+    state: &mut GameState,
+    player_idx: usize,
+    target_center: HexCoord,
+    rotation_override: Option<u8>,
+    explore_distance: u32,
+    explore_cost: u32,
+) -> Result<TileId, ExploreError> {
     let pos = state.players[player_idx]
         .position
         .ok_or(ExploreError::NoPosition)?;
 
-    let explore_cost =
-        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
     if state.players[player_idx].move_points < explore_cost {
         return Err(ExploreError::InsufficientMovePoints);
     }
 
     // Validate player is near the target tile
-    let explore_distance = if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) { 2 } else { 1 };
     let player_nearby = TILE_HEX_OFFSETS.iter().any(|offset| {
         let hex = HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
         pos.distance(hex) <= explore_distance
@@ -1276,18 +2034,9 @@ pub(crate) fn execute_explore_with_rotation(
         return Err(ExploreError::NotOnTileEdge);
     }
 
-    // Draw next tile from countryside deck (then core if empty)
-    let tile_id = if !state.map.tile_deck.countryside.is_empty() {
-        state.map.tile_deck.countryside.remove(0)
-    } else if !state.map.tile_deck.core.is_empty() {
-        state.map.tile_deck.core.remove(0)
-    } else {
-        return Err(ExploreError::NoTilesAvailable);
-    };
-
     let new_center = target_center;
 
-    // Verify no overlap with existing hexes
+    // Verify no overlap with existing hexes before removing a tile from the deck.
     for offset in &TILE_HEX_OFFSETS {
         let coord = HexCoord::new(new_center.q + offset.q, new_center.r + offset.r);
         if state.map.hexes.contains_key(&coord.key()) {
@@ -1295,19 +2044,75 @@ pub(crate) fn execute_explore_with_rotation(
         }
     }
 
+    // Draw next tile: Predefined maps pull strictly from the slot's designated tier pile.
+    let tile_id = if state.scenario_config.map_shape == MapShape::Predefined {
+        let slot = state
+            .map
+            .tile_slots
+            .get(&new_center.key())
+            .ok_or(ExploreError::NoTilesAvailable)?;
+        if slot.filled {
+            return Err(ExploreError::AreaAlreadyOccupied);
+        }
+        match slot.slot_tier {
+            Some(PredefinedTileTier::Countryside) if !state.map.tile_deck.countryside.is_empty() => {
+                state.map.tile_deck.countryside.remove(0)
+            }
+            Some(PredefinedTileTier::Core) if !state.map.tile_deck.core.is_empty() => {
+                state.map.tile_deck.core.remove(0)
+            }
+            _ => return Err(ExploreError::NoTilesAvailable),
+        }
+    } else if !state.map.tile_deck.countryside.is_empty() {
+        state.map.tile_deck.countryside.remove(0)
+    } else if !state.map.tile_deck.core.is_empty() {
+        state.map.tile_deck.core.remove(0)
+    } else {
+        return Err(ExploreError::NoTilesAvailable);
+    };
+
     // Get tile definition
     let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;
 
+    // Roll rotation only after all validation passes and tile_id is resolved so failed
+    // explores never mutate state.rng.
+    let rotation = match rotation_override {
+        Some(explicit) => explicit % 6,
+        None if state.scenario_config.random_tile_orientation => {
+            roll_tile_rotation(&mut state.rng)
+        }
+        None => 0,
+    };
+
+    // Resolve revealed city color once so Site.city_color and CityState.color never diverge.
+    let city_color = resolve_revealed_city_color(state, tile_id, tile_hexes);
+
     // Place hexes on the map
-    place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, rotation);
-    register_revealed_cities(state, tile_id, new_center, tile_hexes, rotation);
+    place_tile_on_map_with_city_color(
+        &mut state.map,
+        tile_id,
+        new_center,
+        tile_hexes,
+        rotation,
+        city_color,
+    );
+    register_revealed_cities_with_color(
+        state,
+        tile_id,
+        new_center,
+        tile_hexes,
+        rotation,
+        city_color,
+    );
 
     // Track tile placement
+    let exploring_player_id = state.players[player_idx].id.clone();
     state.map.tiles.push(TilePlacement {
         tile_id,
         center_coord: new_center,
         revealed: true,
         rotation,
+        revealed_by: Some(exploring_player_id.clone()),
     });
 
     // Mark tile slot as filled and extend Open-map forward frontier if needed
@@ -1320,7 +2125,14 @@ pub(crate) fn execute_explore_with_rotation(
     state.players[player_idx].move_points -= explore_cost;
 
     // Draw enemies from piles for rampaging hexes and site defenders
-    draw_enemies_on_tile(state, tile_id, new_center, tile_hexes, rotation);
+    draw_enemies_on_tile(
+        state,
+        tile_id,
+        new_center,
+        tile_hexes,
+        rotation,
+        Some(&exploring_player_id),
+    );
 
     // Draw ruins tokens for ancient ruins hexes on the new tile
     draw_ruins_tokens_on_tile(state, new_center, tile_hexes, rotation);
@@ -1877,6 +2689,43 @@ pub(crate) mod tests {
     }
 
     // ---- Enemy drawing on explore tests ----
+
+    #[test]
+    fn explore_volkares_camp_places_sites_and_rampaging_enemies_without_city() {
+        let mut state = setup_game_with_move_points(5);
+        move_to_east_edge(&mut state);
+        state.map.tile_deck.countryside.clear();
+        state.map.tile_deck.core = vec![TileId::CoreVolkare];
+        let city_count = state.cities.len();
+
+        assert_eq!(
+            test_explore(&mut state, 0, HexDirection::E).unwrap(),
+            TileId::CoreVolkare
+        );
+        let center = &state.map.hexes["3,-2"];
+        assert_eq!(center.terrain, Terrain::Plains);
+        assert_eq!(
+            center.site.as_ref().map(|site| site.site_type),
+            Some(SiteType::VolkaresCamp)
+        );
+        let southeast = &state.map.hexes["3,-1"];
+        assert_eq!(southeast.terrain, Terrain::Desert);
+        assert_eq!(
+            southeast.site.as_ref().map(|site| site.site_type),
+            Some(SiteType::Village)
+        );
+        let east = &state.map.hexes["4,-2"];
+        assert_eq!(east.terrain, Terrain::Wasteland);
+        assert_eq!(east.enemies.len(), 1);
+        assert_eq!(east.enemies[0].color, EnemyColor::Red);
+        let northwest = &state.map.hexes["3,-3"];
+        assert_eq!(northwest.terrain, Terrain::Forest);
+        assert_eq!(northwest.enemies.len(), 1);
+        assert_eq!(northwest.enemies[0].color, EnemyColor::Green);
+        assert_eq!(state.cities.len(), city_count);
+        assert_eq!(state.map.hexes.len(), 14);
+    }
+
 
     #[test]
     fn explore_draws_rampaging_enemy_token() {
@@ -2539,13 +3388,32 @@ pub(crate) mod tests {
             mk_types::modifier::RuleOverride::IgnoreRampagingProvoke,
         );
 
-        // Assault + no provocation → only site defender in combat
+        // Assault + no provocation → adjacent rampaging is offered as optional (not forced)
         let result = execute_move(&mut state, 0, HexCoord::new(1, -1)).unwrap();
         assert!(result.assault);
         assert!(
             result.provocation.is_none(),
             "No provocation with IgnoreRampagingProvoke"
         );
+        assert!(state.combat.is_none());
+        assert!(matches!(
+            &state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(p))
+                if p.selected_hexes.is_empty()
+                    && p.available_hexes == vec![HexCoord::new(0, -1)]
+        ));
+
+        // Confirming without adding the optional hex enters combat with only the site defender.
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ConfirmRampagingChallenge,
+            epoch,
+        )
+        .unwrap();
         let combat = state.combat.as_ref().unwrap();
         assert_eq!(
             combat.enemies.len(),
@@ -3544,13 +4412,16 @@ pub(crate) mod tests {
         assert_eq!(from.distance(other_d2_hex), 2);
         assert_eq!(to.distance(other_d2_hex), 2);
 
-        let skirt_enemy = state.map.hexes.get(&skirt_hex.key()).unwrap().enemies[0].clone();
-        let ambush_enemy = state.map.hexes.get(&ambush_hex.key()).unwrap().enemies[0].clone();
-        let other_enemy = state.map.hexes.get(&other_d2_hex.key()).unwrap().enemies[0].clone();
+        let skirt_hex_state = state.map.hexes.get(&skirt_hex.key()).unwrap();
+        let ambush_hex_state = state.map.hexes.get(&ambush_hex.key()).unwrap();
+        let other_hex_state = state.map.hexes.get(&other_d2_hex.key()).unwrap();
+        let skirt_enemy = skirt_hex_state.enemies[0].clone();
+        let ambush_enemy = ambush_hex_state.enemies[0].clone();
+        let other_enemy = other_hex_state.enemies[0].clone();
 
         // Without any modifier, hex_enemy_has_ambush returns false and only Pass 1 triggers.
-        assert!(!hex_enemy_has_ambush(&state, &skirt_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &ambush_enemy));
+        assert!(!hex_enemy_has_ambush(&state, skirt_hex_state, &skirt_enemy));
+        assert!(!hex_enemy_has_ambush(&state, ambush_hex_state, &ambush_enemy));
         assert_eq!(
             find_provoked_rampaging_enemies(&state, 0, from, to),
             vec![skirt_hex]
@@ -3563,9 +4434,12 @@ pub(crate) mod tests {
                 enemy_id: ambush_enemy.token_id.as_str().to_string(),
             },
         );
-        assert!(hex_enemy_has_ambush(&state, &ambush_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &other_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &skirt_enemy));
+        let skirt_hex_state = state.map.hexes.get(&skirt_hex.key()).unwrap();
+        let ambush_hex_state = state.map.hexes.get(&ambush_hex.key()).unwrap();
+        let other_hex_state = state.map.hexes.get(&other_d2_hex.key()).unwrap();
+        assert!(hex_enemy_has_ambush(&state, ambush_hex_state, &ambush_enemy));
+        assert!(!hex_enemy_has_ambush(&state, other_hex_state, &other_enemy));
+        assert!(!hex_enemy_has_ambush(&state, skirt_hex_state, &skirt_enemy));
 
         // Pass 1 (skirt_hex) must appear before Pass 2 (ambush_hex), and non-Ambush
         // other_d2_hex (d=2 from both from and to, with clear Plains mid) must NOT provoke.
@@ -3579,6 +4453,224 @@ pub(crate) mod tests {
         assert_eq!(
             find_provoked_rampaging_enemies(&state, 0, from, to),
             vec![skirt_hex, ambush_hex, other_d2_hex]
+        );
+    }
+
+    #[test]
+    fn ambush_variant_grants_ambush_except_starting_tiles_and_non_rampaging() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+
+        let from = HexCoord::new(0, 1);
+        let to = HexCoord::new(0, 0);
+        let mid = HexCoord::new(1, 0);
+        let enemy_coord = HexCoord::new(2, 0);
+        for coord in [from, to, mid] {
+            insert_test_hex(&mut state, coord, Terrain::Plains);
+        }
+
+        // Countryside rampaging enemy gains Ambush and provokes at distance 2.
+        place_test_rampaging(&mut state, enemy_coord, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_coord]
+        );
+
+        // Starting tiles (StartingA and StartingB) are excluded from Ambush Variant.
+        for starting_tile in [TileId::StartingA, TileId::StartingB] {
+            state
+                .map
+                .hexes
+                .get_mut(&enemy_coord.key())
+                .unwrap()
+                .tile_id = starting_tile;
+            let hex = state.map.hexes.get(&enemy_coord.key()).unwrap();
+            assert!(
+                !hex_enemy_has_ambush(&state, hex, &hex.enemies[0]),
+                "{starting_tile:?} rampaging enemy must not gain variant Ambush"
+            );
+            assert!(
+                find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+                "{starting_tile:?} rampaging enemy must not provoke at distance 2"
+            );
+        }
+
+        // Restore Countryside tile, confirm AbilityNullifier suppresses variant Ambush.
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        let token_id = state.map.hexes.get(&enemy_coord.key()).unwrap().enemies[0]
+            .token_id
+            .as_str()
+            .to_string();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: ModifierId::from("test_nullify_variant_ambush"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from("test_card"),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::OneEnemy { enemy_id: token_id },
+            effect: mk_types::modifier::ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Ambush),
+                ignore_arcane_immunity: false,
+            },
+            created_at_round: 0,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+        state.active_modifiers.clear();
+
+        // Non-rampaging site defenders (Keep, Dungeon, City) never gain Ambush.
+        let defender_hex = state.map.hexes.get_mut(&enemy_coord.key()).unwrap();
+        defender_hex.rampaging_enemies.clear();
+        defender_hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        let defender_hex = state.map.hexes.get(&enemy_coord.key()).unwrap();
+        assert!(!hex_enemy_has_ambush(&state, defender_hex, &defender_hex.enemies[0]));
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+
+        // Restore rampaging flag and verify IgnoreRampagingProvoke suppresses variant Ambush.
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .rampaging_enemies
+            .push(RampagingEnemyType::OrcMarauder);
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::IgnoreRampagingProvoke,
+        );
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+        state.active_modifiers.clear();
+
+        // ChallengeRampaging remains strictly distance-1 even with ambush_variant = true.
+        state.players[0].position = Some(to);
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, mk_types::legal_action::LegalAction::ChallengeRampaging { .. })),
+            "ChallengeRampaging must remain distance-1 only under Ambush Variant"
+        );
+    }
+
+    #[test]
+    fn ambush_variant_applies_to_newly_explored_tiles() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+        move_to_east_edge(&mut state);
+        state.map.tile_deck.countryside = vec![TileId::Countryside2];
+
+        let target_center = HexCoord::new(3, -2);
+        execute_explore(&mut state, 0, target_center).unwrap();
+
+        let mut checked = 0usize;
+        for hex in state.map.hexes.values() {
+            if hex.tile_id == TileId::Countryside2
+                && !hex.rampaging_enemies.is_empty()
+                && !hex.enemies.is_empty()
+            {
+                checked += 1;
+                assert!(
+                    hex_enemy_has_ambush(&state, hex, &hex.enemies[0]),
+                    "newly explored tile rampaging enemy must immediately gain Ambush"
+                );
+            }
+        }
+        assert!(
+            checked > 0,
+            "Countryside2 should spawn at least one rampaging enemy to verify"
+        );
+    }
+
+    #[test]
+    fn ambush_variant_respects_walls_for_distance_1_and_distance_2() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+
+        // Distance-1 Ambush (d=2 -> d=1): blocked by a wall between `to` and `enemy`.
+        let from = HexCoord::new(0, 1);
+        let to = HexCoord::new(0, 0);
+        let enemy_d1 = HexCoord::new(1, -1);
+        assert_eq!(from.distance(enemy_d1), 2);
+        assert_eq!(to.distance(enemy_d1), 1);
+
+        for coord in [from, to] {
+            insert_test_hex(&mut state, coord, Terrain::Plains);
+        }
+        place_test_rampaging(&mut state, enemy_d1, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_d1.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_d1]
+        );
+
+        let wall_d1 = HexEdge::new(to, enemy_d1);
+        state.map.walls.insert(wall_d1);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between destination and distance-1 Ambush enemy must block provocation"
+        );
+        state.map.walls.remove(&wall_d1);
+        state.map.hexes.remove(&enemy_d1.key());
+
+        // Distance-2 Ambush (d=2 -> d=2 via single common neighbor `mid`): blocked by
+        // a wall on either `(enemy, mid)` or `(mid, to)`.
+        let mid = HexCoord::new(1, 0);
+        let enemy_d2 = HexCoord::new(2, 0);
+        assert_eq!(from.distance(enemy_d2), 2);
+        assert_eq!(to.distance(enemy_d2), 2);
+
+        insert_test_hex(&mut state, mid, Terrain::Plains);
+        place_test_rampaging(&mut state, enemy_d2, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_d2.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_d2]
+        );
+
+        let wall_enemy_mid = HexEdge::new(enemy_d2, mid);
+        state.map.walls.insert(wall_enemy_mid);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between distance-2 Ambush enemy and mid hex must block provocation"
+        );
+        state.map.walls.remove(&wall_enemy_mid);
+
+        let wall_mid_to = HexEdge::new(mid, to);
+        state.map.walls.insert(wall_mid_to);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between mid hex and destination must block distance-2 Ambush provocation"
         );
     }
 
@@ -3850,5 +4942,774 @@ pub(crate) mod tests {
             execute_move(&mut state, 0, to),
             Err(MoveError::InsufficientMovePoints)
         ));
+    }
+
+    #[test]
+    fn place_faction_enemy_and_random_guard_full_and_missing_hex() {
+        let mut state = setup_game_with_move_points(0);
+        state.enemy_tokens = mk_data::enemy_piles::create_enemy_token_piles_with_options(
+            &mut state.rng,
+            true,
+        );
+        let coord = HexCoord::new(1, 0);
+        let missing = HexCoord::new(99, 99);
+
+        // Placement on a valid hex draws from the requested faction pile.
+        let placed = place_faction_enemy_on_hex(
+            &mut state,
+            coord,
+            EnemyColor::Green,
+            Faction::Elementalist,
+            true,
+        )
+        .expect("should place Elementalist green enemy");
+        assert_eq!(
+            mk_data::enemies::get_enemy(&mk_data::enemy_piles::enemy_id_from_token(&placed))
+                .and_then(|d| d.faction),
+            Some(Faction::Elementalist)
+        );
+        assert_eq!(
+            state.enemy_tokens.faction_piles[&Faction::Elementalist].green_draw.len(),
+            9
+        );
+        assert_eq!(state.enemy_tokens.green_draw.len(), 20);
+
+        // Missing hex must not consume any token or RNG.
+        let rng_before = state.rng.counter;
+        assert!(place_faction_enemy_on_hex(
+            &mut state,
+            missing,
+            EnemyColor::Green,
+            Faction::DarkCrusaders,
+            true,
+        )
+        .is_none());
+        assert_eq!(state.rng.counter, rng_before);
+        assert_eq!(
+            state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len(),
+            10
+        );
+
+        // Fill hex to MAX_HEX_ENEMIES (8).
+        {
+            let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+            while !hex.enemies.is_full() {
+                hex.enemies.push(HexEnemy {
+                    token_id: placed.clone(),
+                    color: EnemyColor::Green,
+                    is_revealed: true,
+                });
+            }
+            assert_eq!(hex.enemies.len(), MAX_HEX_ENEMIES);
+        }
+
+        // Full hex: place_faction_enemy_on_hex draws nothing and consumes no RNG.
+        let elem_len = state.enemy_tokens.faction_piles[&Faction::Elementalist].green_draw.len();
+        let dc_len = state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len();
+        let rng_before = state.rng.counter;
+        assert!(place_faction_enemy_on_hex(
+            &mut state,
+            coord,
+            EnemyColor::Green,
+            Faction::Elementalist,
+            true,
+        )
+        .is_none());
+        assert_eq!(state.rng.counter, rng_before);
+
+        // Full hex: place_random_faction_enemy rolls the die but draws NO token.
+        let draw = place_random_faction_enemy(&mut state, coord, EnemyColor::Green, true);
+        assert_eq!(draw.faction, Faction::from_mana_die(draw.die_color));
+        assert!(draw.token_id.is_none());
+        assert_eq!(
+            state.enemy_tokens.faction_piles[&Faction::Elementalist].green_draw.len(),
+            elem_len
+        );
+        assert_eq!(
+            state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_draw.len(),
+            dc_len
+        );
+    }
+
+    fn create_test_state() -> GameState {
+        create_solo_game(42, Hero::Arythea)
+    }
+
+    fn push_player_modifier(
+        state: &mut GameState,
+        effect: mk_types::modifier::ModifierEffect,
+    ) {
+        let player_id = state.players[0].id.clone();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(format!("test_mod_{}", state.active_modifiers.len())),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MARCH),
+                player_id: player_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect,
+            created_at_round: state.round,
+            created_by_player_id: player_id,
+        });
+    }
+
+    #[test]
+    fn overlay_placement_validates_replaces_site_clears_encounters_and_roundtrips_undo() {
+        let mut state = create_test_state();
+        let mut undo = crate::undo::UndoStack::new();
+        let unrevealed = HexCoord::new(99, 99);
+        assert_eq!(
+            place_overlay_tile(&mut state, OverlayTileType::Necropolis, unrevealed),
+            Err(OverlayPlacementError::HexNotRevealed(unrevealed))
+        );
+
+        let coord = HexCoord::new(1, 0);
+        let ruins_token_id = state.ruins_tokens.draw[0].clone();
+        {
+            let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+            hex.site = Some(Site {
+                site_type: SiteType::AncientRuins,
+                owner: Some(state.players[0].id.clone()),
+                is_conquered: true,
+                is_burned: true,
+                city_color: Some(BasicManaColor::Blue),
+                mine_color: Some(BasicManaColor::Red),
+                deep_mine_colors: None,
+            });
+            hex.ruins_token = Some(RuinsToken {
+                token_id: ruins_token_id,
+                is_revealed: true,
+            });
+            hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            hex.enemies.push(HexEnemy {
+                token_id: mk_data::enemy_piles::format_enemy_token_id(mk_data::enemies::ENEMY_DIGGERS, 1).into(),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            });
+            hex.shield_tokens.push(state.players[0].id.clone());
+        }
+
+        undo.save(&state);
+        place_overlay_tile(&mut state, OverlayTileType::Necropolis, coord).unwrap();
+
+        assert_eq!(
+            get_overlay_at(&state, coord).map(|o| o.overlay_type),
+            Some(OverlayTileType::Necropolis)
+        );
+        assert_eq!(get_effective_site_type(&state, coord), Some(SiteType::Necropolis));
+        state.players[0].position = Some(coord);
+        assert_eq!(player_site_type(&state, 0), Some(SiteType::Necropolis));
+
+        let hex = state.map.hexes.get(&coord.key()).unwrap();
+        let site = hex.site.as_ref().unwrap();
+        assert_eq!(site.site_type, SiteType::Necropolis);
+        assert!(site.owner.is_none());
+        assert!(!site.is_conquered);
+        assert!(!site.is_burned);
+        assert!(site.city_color.is_none());
+        assert!(site.mine_color.is_none());
+        assert!(hex.ruins_token.is_none());
+        assert!(hex.rampaging_enemies.is_empty());
+        assert!(hex.enemies.is_empty());
+        assert!(hex.shield_tokens.is_empty());
+
+        // Second overlay on the same hex is rejected.
+        assert_eq!(
+            place_overlay_tile(&mut state, OverlayTileType::HiddenValley, coord),
+            Err(OverlayPlacementError::AlreadyOccupied(coord))
+        );
+
+        // Undo snapshot restores the pre-overlay state cleanly.
+        assert!(undo.restore_preserving_epoch(&mut state));
+        assert!(get_overlay_at(&state, coord).is_none());
+        assert_eq!(get_effective_site_type(&state, coord), Some(SiteType::AncientRuins));
+        let restored = state.map.hexes.get(&coord.key()).unwrap();
+        assert!(restored.ruins_token.is_some());
+        assert_eq!(restored.rampaging_enemies.len(), 1);
+        assert_eq!(restored.enemies.len(), 1);
+        assert_eq!(restored.shield_tokens.len(), 1);
+    }
+
+    #[test]
+    fn fixed_cost_overlay_overrides_terrain_blocks_specific_and_prohibition_but_keeps_all() {
+        let mut state = create_test_state();
+        let mountain_coord = HexCoord::new(1, 0);
+        let lake_coord = HexCoord::new(0, 1);
+        state.map.hexes.get_mut(&mountain_coord.key()).unwrap().terrain = Terrain::Mountain;
+        state.map.hexes.get_mut(&lake_coord.key()).unwrap().terrain = Terrain::Lake;
+
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), None);
+        assert_eq!(get_effective_hex_move_cost(&state, 0, lake_coord), None);
+
+        place_overlay_tile(&mut state, OverlayTileType::Necropolis, mountain_coord).unwrap();
+        place_overlay_tile(&mut state, OverlayTileType::HiddenValley, lake_coord).unwrap();
+
+        // Day and night: both fixed-cost overlays are enterable for 2.
+        state.time_of_day = TimeOfDay::Day;
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(2));
+        assert_eq!(evaluate_move_entry(&state, 0, mountain_coord).cost, Some(2));
+        assert_eq!(get_effective_hex_move_cost(&state, 0, lake_coord), Some(2));
+        state.time_of_day = TimeOfDay::Night;
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(2));
+        assert_eq!(get_effective_hex_move_cost(&state, 0, lake_coord), Some(2));
+
+        // Terrain-specific modifiers and TerrainProhibition must NOT affect fixed-cost overlays.
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::Specific(Terrain::Mountain),
+                amount: -2,
+                minimum: 0,
+                replace_cost: Some(0),
+                coordinate: None,
+            },
+        );
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainProhibition {
+                prohibited_terrains: vec![Terrain::Mountain, Terrain::Hills],
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(2));
+        assert_eq!(evaluate_move_entry(&state, 0, mountain_coord).cost, Some(2));
+
+        // TerrainOrAll::All modifiers (e.g., Weary +1, Wings of Night replace_cost: 1) MUST apply.
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::All,
+                amount: 1,
+                minimum: 0,
+                replace_cost: None,
+                coordinate: None,
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(3));
+        assert_eq!(evaluate_move_entry(&state, 0, mountain_coord).cost, Some(3));
+
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::All,
+                amount: 0,
+                minimum: 0,
+                replace_cost: Some(1),
+                coordinate: None,
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, mountain_coord), Some(2)); // replace 1 + Weary 1
+    }
+
+    #[test]
+    fn graveyard_overlay_inherits_terrain_costs_specific_modifiers_and_prohibition() {
+        let mut state = create_test_state();
+        let forest_coord = HexCoord::new(1, 0);
+        let hills_coord = HexCoord::new(0, 1);
+        state.map.hexes.get_mut(&forest_coord.key()).unwrap().terrain = Terrain::Forest;
+        state.map.hexes.get_mut(&hills_coord.key()).unwrap().terrain = Terrain::Hills;
+
+        place_overlay_tile(&mut state, OverlayTileType::Graveyard, forest_coord).unwrap();
+        place_overlay_tile(&mut state, OverlayTileType::Graveyard, hills_coord).unwrap();
+
+        // Day: Forest = 3, Hills = 3.
+        state.time_of_day = TimeOfDay::Day;
+        assert_eq!(get_effective_hex_move_cost(&state, 0, forest_coord), Some(3));
+        assert_eq!(evaluate_move_entry(&state, 0, forest_coord).cost, Some(3));
+
+        // Night: Forest = 5, Hills = 4.
+        state.time_of_day = TimeOfDay::Night;
+        assert_eq!(get_effective_hex_move_cost(&state, 0, forest_coord), Some(5));
+        assert_eq!(get_effective_hex_move_cost(&state, 0, hills_coord), Some(4));
+
+        // Specific Forest discount applies to Graveyard on Forest.
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::Specific(Terrain::Forest),
+                amount: -2,
+                minimum: 1,
+                replace_cost: None,
+                coordinate: None,
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, forest_coord), Some(3));
+
+        // Mist Form prohibiting Hills blocks Graveyard on Hills.
+        push_player_modifier(
+            &mut state,
+            mk_types::modifier::ModifierEffect::TerrainProhibition {
+                prohibited_terrains: vec![Terrain::Hills],
+            },
+        );
+        assert_eq!(get_effective_hex_move_cost(&state, 0, hills_coord), None);
+        assert_eq!(
+            evaluate_move_entry(&state, 0, hills_coord).block_reason,
+            Some(MoveBlockReason::Impassable)
+        );
+    }
+
+    #[test]
+    fn effective_hex_move_cost_returns_none_for_missing_hex() {
+        let state = create_test_state();
+        assert_eq!(
+            get_effective_hex_move_cost(&state, 0, HexCoord::new(42, -42)),
+            None
+        );
+    }
+
+    #[test]
+    fn random_cities_draws_all_four_distinct_colors_and_falls_back_on_fifth() {
+        let mut config = mk_data::scenarios::full_conquest_4p();
+        config.random_cities = true;
+        let mut state = crate::setup::create_solo_game(77, Hero::Arythea);
+        state.scenario_config = config;
+        state.map.tile_deck.city_colors = vec![
+            BasicManaColor::Red,
+            BasicManaColor::White,
+            BasicManaColor::Blue,
+            BasicManaColor::Green,
+        ];
+
+        let city_tiles = [
+            (TileId::Core5GreenCity, HexCoord::new(10, 0)),
+            (TileId::Core6BlueCity, HexCoord::new(20, 0)),
+            (TileId::Core7WhiteCity, HexCoord::new(30, 0)),
+            (TileId::Core8RedCity, HexCoord::new(40, 0)),
+        ];
+        let mut drawn_colors = Vec::new();
+        for (tile_id, center) in city_tiles {
+            let hexes = get_tile_hexes(tile_id).unwrap();
+            let color = resolve_revealed_city_color(&mut state, tile_id, hexes);
+            assert!(color.is_some());
+            place_tile_on_map_with_city_color(&mut state.map, tile_id, center, hexes, 0, color);
+            register_revealed_cities_with_color(&mut state, tile_id, center, hexes, 0, color);
+            let hex_color = state.map.hexes[&center.key()]
+                .site
+                .as_ref()
+                .and_then(|s| s.city_color);
+            assert_eq!(hex_color, color);
+            assert_eq!(state.cities[&center.key()].color, color.unwrap());
+            drawn_colors.push(color.unwrap());
+        }
+        assert!(state.map.tile_deck.city_colors.is_empty());
+        assert_eq!(
+            drawn_colors,
+            vec![
+                BasicManaColor::Green,
+                BasicManaColor::Blue,
+                BasicManaColor::White,
+                BasicManaColor::Red,
+            ]
+        );
+
+        // Synthetic 5th city tile safely falls back to printed tile color without panicking.
+        let fifth_hexes = get_tile_hexes(TileId::Core5GreenCity).unwrap();
+        assert_eq!(
+            resolve_revealed_city_color(&mut state, TileId::Core5GreenCity, fifth_hexes),
+            Some(BasicManaColor::Green)
+        );
+    }
+
+    #[test]
+    fn random_cities_swapped_color_drives_garrison_combat_bonus_and_commerce() {
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.random_cities = true;
+        state.scenario_config.cities_can_be_entered = true;
+        state.scenario_config.default_city_level = 5;
+        state.map.tile_deck.city_colors = vec![BasicManaColor::Red];
+        state.decks.artifact_deck = vec![CardId::from("banner_of_glory")];
+        state.offers.advanced_actions = vec![CardId::from("agility")];
+
+        // Reveal Core5GreenCity (printed Green) centered at (1, 0) with Red popped from city_colors.
+        let center = HexCoord::new(1, 0);
+        let tile_hexes = get_tile_hexes(TileId::Core5GreenCity).unwrap();
+        let resolved = resolve_revealed_city_color(&mut state, TileId::Core5GreenCity, tile_hexes);
+        assert_eq!(resolved, Some(BasicManaColor::Red));
+        place_tile_on_map_with_city_color(
+            &mut state.map,
+            TileId::Core5GreenCity,
+            center,
+            tile_hexes,
+            0,
+            resolved,
+        );
+        register_revealed_cities_with_color(
+            &mut state,
+            TileId::Core5GreenCity,
+            center,
+            tile_hexes,
+            0,
+            resolved,
+        );
+
+        // 1. Site & CityState agree on Red (not printed Green).
+        assert_eq!(
+            state.map.hexes[&center.key()].site.as_ref().unwrap().city_color,
+            Some(BasicManaColor::Red)
+        );
+        assert_eq!(state.cities[&center.key()].color, BasicManaColor::Red);
+
+        // 2. Assault via execute_move draws the Red garrison at level 5 and sets combat city_color=Red.
+        let result = execute_move(&mut state, 0, center).unwrap();
+        assert!(result.assault);
+        let expected_garrison = get_city_garrison(BasicManaColor::Red, 5);
+        let actual_garrison: Vec<EnemyColor> = state.map.hexes[&center.key()]
+            .enemies
+            .iter()
+            .map(|e| e.color)
+            .collect();
+        assert_eq!(actual_garrison.as_slice(), expected_garrison);
+        let combat_city_color = state.combat.as_ref().unwrap().city_color;
+        assert_eq!(combat_city_color, Some(BasicManaColor::Red));
+
+        // 3. Defender bonus applies Red Brutal on Physical, NOT Green Poison.
+        let dummy_enemy = mk_data::enemies::get_enemy("diggers").unwrap();
+        assert_eq!(dummy_enemy.attack_element, Element::Physical);
+        assert!(crate::combat_resolution::has_ability_with_city(
+            dummy_enemy,
+            EnemyAbilityType::Brutal,
+            combat_city_color,
+        ));
+        assert!(!crate::combat_resolution::has_ability_with_city(
+            dummy_enemy,
+            EnemyAbilityType::Poison,
+            combat_city_color,
+        ));
+
+        // 4. Conquering enables Red commerce (BuyArtifact), NOT Green (BuyCityAdvancedAction).
+        state.combat = None;
+        {
+            let hex = state.map.hexes.get_mut(&center.key()).unwrap();
+            hex.enemies.clear();
+            let site = hex.site.as_mut().unwrap();
+            site.is_conquered = true;
+            site.owner = Some(state.players[0].id.clone());
+        }
+        state.players[0].position = Some(center);
+        state.players[0].influence_points = 12;
+        state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+        let actions = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            actions.actions.iter().any(|a| matches!(a, LegalAction::BuyArtifact)),
+            "Swapped Red city on Core5GreenCity must offer BuyArtifact"
+        );
+        assert!(
+            !actions
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::BuyCityAdvancedAction { .. })),
+            "Swapped Red city on Core5GreenCity must NOT offer BuyCityAdvancedAction"
+        );
+    }
+
+    #[test]
+    fn random_cities_explore_sets_undo_checkpoint_and_place_initial_tiles_overrides() {
+        use mk_types::legal_action::LegalAction;
+
+        // Explore of a city tile with random_cities=true cannot be undone.
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        state.scenario_config.random_cities = true;
+        state.map.tile_deck.countryside.clear();
+        state.map.tile_deck.core = vec![TileId::Core5GreenCity];
+        state.map.tile_deck.city_colors = vec![BasicManaColor::Blue];
+        state.players[0].move_points = 10;
+        let target = HexCoord::new(0, -3);
+        state.players[0].position = Some(HexCoord::new(0, -1));
+        state.map.tile_slots.insert(
+            target.key(),
+            TileSlot {
+                coord: target,
+                row: 1,
+                column: 0,
+                filled: false,
+                slot_tier: None,
+            },
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+        assert!(undo.can_undo());
+
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Explore {
+                target_center: target,
+            },
+            epoch,
+        )
+        .expect("explore should succeed");
+        assert!(!undo.can_undo(), "exploring a random city must clear undo stack");
+        assert_eq!(
+            state.map.hexes[&target.key()].site.as_ref().unwrap().city_color,
+            Some(BasicManaColor::Blue)
+        );
+        assert_eq!(state.cities[&target.key()].color, BasicManaColor::Blue);
+
+        // Predefined revealed-map setup (Conquer and Hold Revealed) also uses city_colors.
+        let mut ch_cfg = mk_data::scenarios::conquer_and_hold_2p_revealed();
+        ch_cfg.random_cities = true;
+        let mut ch_state =
+            crate::setup::create_multiplayer_game(123, &[Hero::Arythea, Hero::Tovak], ch_cfg, "conquer_and_hold_2p_revealed");
+        ch_state.map.tile_deck.city_colors = vec![
+            BasicManaColor::Red,
+            BasicManaColor::Green,
+            BasicManaColor::Blue,
+            BasicManaColor::White,
+        ];
+        crate::setup::place_initial_tiles(&mut ch_state);
+        assert!(!ch_state.cities.is_empty());
+        assert!(ch_state.map.tile_deck.city_colors.len() < 4);
+        for (key, city) in &ch_state.cities {
+            let hex_color = ch_state.map.hexes[key].site.as_ref().unwrap().city_color;
+            assert_eq!(hex_color, Some(city.color));
+        }
+    }
+
+    // ---- Random Tile Orientation (#477) ----
+
+    #[test]
+    fn random_tile_orientation_serde_defaults_false_and_skips_when_false() {
+        let cfg = mk_data::scenarios::first_reconnaissance();
+        let json = serde_json::to_value(&cfg).expect("serialize ScenarioConfig");
+        assert!(
+            json.get("random_tile_orientation").is_none(),
+            "false random_tile_orientation should be omitted from JSON"
+        );
+        let roundtrip: mk_types::state::ScenarioConfig =
+            serde_json::from_value(json).expect("deserialize ScenarioConfig without field");
+        assert!(!roundtrip.random_tile_orientation);
+    }
+
+    #[test]
+    fn roll_tile_rotation_covers_all_six_orientations() {
+        let mut rng = mk_types::rng::RngState::new(42);
+        let mut seen = [false; 6];
+        for _ in 0..200 {
+            let rot = roll_tile_rotation(&mut rng);
+            assert!(rot < 6, "rotation must be in 0..=5, got {rot}");
+            seen[rot as usize] = true;
+        }
+        assert!(seen.iter().all(|&s| s), "expected all 6 rotations, got {seen:?}");
+    }
+
+    #[test]
+    fn random_tile_orientation_standard_keeps_zero_rotation_and_rng_parity() {
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        cfg.random_tile_orientation = false;
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            77,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        assert!(state.map.tiles.iter().all(|t| t.rotation == 0));
+
+        // Find an actual empty slot adjacent to a revealed hex on the E initial tile.
+        let (target, adjacent_pos) = state
+            .map
+            .tile_slots
+            .values()
+            .filter(|slot| !slot.filled)
+            .find_map(|slot| {
+                let adj = TILE_HEX_OFFSETS.iter().find_map(|off| {
+                    let h = HexCoord::new(slot.coord.q + off.q, slot.coord.r + off.r);
+                    h.neighbors().into_iter().find(|n| state.map.hexes.contains_key(&n.key()))
+                })?;
+                Some((slot.coord, adj))
+            })
+            .expect("expected an empty explorable slot after initial placement");
+
+        state.players[0].position = Some(adjacent_pos);
+        state.players[0].move_points = 5;
+        let tile_id = state.map.tile_deck.countryside[0];
+        let mut probe = state.clone();
+        execute_explore_with_rotation(&mut probe, 0, target, 0).unwrap();
+
+        let explored = execute_explore(&mut state, 0, target).unwrap();
+        assert_eq!(explored, tile_id);
+        assert_eq!(state.map.tiles.last().unwrap().rotation, 0);
+        assert_eq!(state.rng, probe.rng);
+    }
+
+    #[test]
+    fn random_tile_orientation_rotates_initial_tiles_and_keeps_starting_tile_zero() {
+        let mut seen_rotations = [false; 6];
+        let mut checked_rampaging = false;
+
+        for seed in 1..40u32 {
+            let mut cfg = mk_data::scenarios::first_reconnaissance();
+            cfg.random_tile_orientation = true;
+            let mut state = crate::setup::create_solo_game_with_scenario(
+                seed,
+                Hero::Arythea,
+                cfg,
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            );
+            crate::setup::place_initial_tiles(&mut state);
+
+            // Starting tile stays at rotation 0.
+            let start = &state.map.tiles[0];
+            assert_eq!(start.center_coord, HexCoord::new(0, 0));
+            assert_eq!(start.rotation, 0);
+
+            // Initial revealed tiles rotate in 0..=5 and match rotated hex contents.
+            for placement in &state.map.tiles[1..] {
+                assert!(placement.rotation < 6);
+                seen_rotations[placement.rotation as usize] = true;
+                let tile_hexes = mk_data::tiles::get_tile_hexes(placement.tile_id).unwrap();
+                for th in tile_hexes {
+                    let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                    let world = HexCoord::new(
+                        placement.center_coord.q + rotated.q,
+                        placement.center_coord.r + rotated.r,
+                    );
+                    let hex = state.map.hexes.get(&world.key()).expect("rotated hex exists");
+                    assert_eq!(hex.terrain, th.terrain);
+                    assert_eq!(hex.rampaging_enemies.as_slice(), th.rampaging);
+                    if placement.rotation != 0 && !th.rampaging.is_empty() {
+                        assert_eq!(hex.enemies.len(), th.rampaging.len());
+                        checked_rampaging = true;
+                    }
+                }
+            }
+        }
+
+        assert!(
+            seen_rotations[1..].iter().any(|&s| s),
+            "expected at least one non-zero initial tile rotation across seeds"
+        );
+        assert!(
+            seen_rotations.iter().all(|&s| s),
+            "expected all 6 rotations across initial tiles, got {seen_rotations:?}"
+        );
+        assert!(checked_rampaging, "expected to verify rampaging enemies on a rotated initial tile");
+
+        // Predefined revealed map (Conquer and Hold Revealed) also rotates revealed tiles.
+        let mut ch_saw_nonzero = false;
+        for seed in 1..20u32 {
+            let mut ch_cfg = mk_data::scenarios::conquer_and_hold_2p_revealed();
+            ch_cfg.random_tile_orientation = true;
+            let mut ch_state = crate::setup::create_multiplayer_game(
+                seed,
+                &[Hero::Arythea, Hero::Tovak],
+                ch_cfg,
+                mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
+            );
+            crate::setup::place_initial_tiles(&mut ch_state);
+            assert_eq!(ch_state.map.tiles[0].rotation, 0);
+            if ch_state.map.tiles[1..].iter().any(|t| t.rotation != 0) {
+                ch_saw_nonzero = true;
+            }
+            for placement in &ch_state.map.tiles[1..] {
+                assert!(placement.rotation < 6);
+                let tile_hexes = mk_data::tiles::get_tile_hexes(placement.tile_id).unwrap();
+                for th in tile_hexes {
+                    let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                    let world = HexCoord::new(
+                        placement.center_coord.q + rotated.q,
+                        placement.center_coord.r + rotated.r,
+                    );
+                    assert_eq!(ch_state.map.hexes[&world.key()].terrain, th.terrain);
+                    if th.site_type == Some(SiteType::City) {
+                        assert!(ch_state.cities.contains_key(&world.key()));
+                    }
+                }
+            }
+        }
+        assert!(ch_saw_nonzero, "expected non-zero rotation in predefined revealed map");
+    }
+
+    #[test]
+    fn random_tile_orientation_explore_rotates_and_failed_explore_preserves_rng() {
+        let mut seen_rotations = [false; 6];
+        let mut checked_city = false;
+
+        for seed in 1..40u32 {
+            let mut state = setup_game_with_move_points(5);
+            state.scenario_config.random_tile_orientation = true;
+            state.rng = mk_types::rng::RngState::new(seed);
+            move_to_east_edge(&mut state);
+            state.map.tile_deck.countryside.clear();
+            state.map.tile_deck.core = vec![TileId::Core6BlueCity];
+
+            let mut expected_rng = state.rng;
+            let expected_rot = roll_tile_rotation(&mut expected_rng);
+
+            let target = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::E);
+            let tile_id = execute_explore(&mut state, 0, target).unwrap();
+            assert_eq!(tile_id, TileId::Core6BlueCity);
+            let placement = state.map.tiles.last().unwrap();
+            assert_eq!(placement.rotation, expected_rot);
+            seen_rotations[placement.rotation as usize] = true;
+
+            let tile_hexes = mk_data::tiles::get_tile_hexes(tile_id).unwrap();
+            for th in tile_hexes {
+                let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                let world = HexCoord::new(target.q + rotated.q, target.r + rotated.r);
+                let hex = state.map.hexes.get(&world.key()).unwrap();
+                assert_eq!(hex.terrain, th.terrain);
+                if th.site_type == Some(SiteType::City) {
+                    assert!(state.cities.contains_key(&world.key()));
+                    checked_city = true;
+                }
+            }
+        }
+
+        assert!(seen_rotations.iter().all(|&s| s), "got {seen_rotations:?}");
+        assert!(checked_city);
+
+        // Explicit execute_explore_with_rotation ignores random_tile_orientation and does not roll RNG.
+        let mut explicit = setup_game_with_move_points(5);
+        explicit.scenario_config.random_tile_orientation = true;
+        explicit.rng = mk_types::rng::RngState::new(99);
+        move_to_east_edge(&mut explicit);
+        explicit.map.tile_deck.countryside = vec![TileId::Countryside2]; // no enemies/ruins RNG
+        let before_explicit = explicit.rng;
+        let target = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::E);
+        execute_explore_with_rotation(&mut explicit, 0, target, 3).unwrap();
+        assert_eq!(explicit.map.tiles.last().unwrap().rotation, 3);
+        assert_eq!(explicit.rng, before_explicit);
+
+        // Failed explores never mutate state.rng even when random_tile_orientation is true.
+        let mut failed = setup_game_with_move_points(1);
+        failed.scenario_config.random_tile_orientation = true;
+        failed.rng = mk_types::rng::RngState::new(123);
+        let initial_rng = failed.rng;
+        move_to_east_edge(&mut failed);
+        failed.map.tile_deck.countryside = vec![TileId::Countryside1];
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::InsufficientMovePoints)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.players[0].move_points = 5;
+        failed.players[0].position = Some(HexCoord::new(0, 0));
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::NotOnTileEdge)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.players[0].position = Some(HexCoord::new(1, -1));
+        assert_eq!(
+            execute_explore(&mut failed, 0, HexCoord::new(0, 0)),
+            Err(ExploreError::AreaAlreadyOccupied)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.map.tile_deck.countryside.clear();
+        failed.map.tile_deck.core.clear();
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::NoTilesAvailable)
+        );
+        assert_eq!(failed.rng, initial_rng);
     }
 }

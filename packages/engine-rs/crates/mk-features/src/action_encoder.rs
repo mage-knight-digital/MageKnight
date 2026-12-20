@@ -4,7 +4,6 @@
 //! and scalar features for the scoring network.
 
 use mk_data::cards::get_card;
-use mk_data::enemies::get_enemy;
 use mk_data::faction_tokens::{
     FACTION_TOKEN_INTERACTION_FAME, FACTION_TOKEN_INTERACTION_INFLUENCE,
 };
@@ -25,7 +24,11 @@ use mk_types::state::GameState;
 
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
-use crate::vocab::{ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB};
+use crate::vocab::{
+    ACTION_ABANDON_MAZE_ENTRY, ACTION_ENTER_MAZE_PATH, ACTION_FLIP_SKILL_BACK,
+    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
+    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+};
 
 // =============================================================================
 // Action scalar slot layout (ACTION_SCALAR_DIM = 34)
@@ -169,7 +172,9 @@ fn encode_single_action(
 
 fn derive_action_type(action: &LegalAction) -> u16 {
     let type_str = match action {
-        LegalAction::SelectTactic { .. } => "SELECT_TACTIC",
+        // RemoveTactic only occurs in multiplayer cooperative VoteOne; reuse
+        // SELECT_TACTIC to avoid shifting FEATURE_VOCABULARY_VERSION.
+        LegalAction::SelectTactic { .. } | LegalAction::RemoveTactic { .. } => "SELECT_TACTIC",
         LegalAction::PlayCardBasic { .. } | LegalAction::PlayCardPowered { .. } => "PLAY_CARD",
         LegalAction::PlayCardSideways { .. } => "PLAY_CARD_SIDEWAYS",
         LegalAction::Move { .. } => "MOVE",
@@ -178,6 +183,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ResolveDiscardForBonus { .. } => "RESOLVE_DISCARD_FOR_BONUS",
         LegalAction::ResolveDecompose { .. } => "RESOLVE_DECOMPOSE",
         LegalAction::ChallengeRampaging { .. } => "CHALLENGE_RAMPAGING",
+        LegalAction::AddRampagingHex { .. } => crate::vocab::ACTION_ADD_RAMPAGING_HEX,
+        LegalAction::ConfirmRampagingChallenge => crate::vocab::ACTION_CONFIRM_RAMPAGING_CHALLENGE,
         LegalAction::DeclareBlock { .. } => "DECLARE_BLOCK",
         LegalAction::ResolveAttack => "RESOLVE_ATTACK",
         LegalAction::SpendMoveOnCumbersome { .. } => "SPEND_MOVE_ON_CUMBERSOME",
@@ -187,10 +194,18 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::BeginInteraction => "BEGIN_INTERACTION",
         LegalAction::BeginPeacefulMomentHealing => "BEGIN_PEACEFUL_MOMENT_HEALING",
         LegalAction::EnterSite => "ENTER_SITE",
+        LegalAction::EnterMazePath { .. } => ACTION_ENTER_MAZE_PATH,
+        LegalAction::AbandonMazeEntry => ACTION_ABANDON_MAZE_ENTRY,
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
         | LegalAction::SpendHealingOnUnit { .. } => "INTERACT",
         LegalAction::PlunderSite => "PLUNDER_VILLAGE",
+        LegalAction::EndMovement => crate::vocab::ACTION_END_MOVEMENT,
+        LegalAction::ResolvePursuitMove { .. } => crate::vocab::ACTION_RESOLVE_PURSUIT_MOVE,
+        LegalAction::ResolveControlOverOffers { .. } => {
+            crate::vocab::ACTION_RESOLVE_CONTROL_OVER_OFFERS
+        }
+        LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
         LegalAction::RecruitUnit { .. } => "RECRUIT_UNIT",
@@ -206,7 +221,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::DeclareRest => "DECLARE_REST",
         LegalAction::CompleteRest { .. } => "COMPLETE_REST",
         LegalAction::UseSkill { .. } => "USE_SKILL",
+        LegalAction::RotateMasterOfChaosFree => ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
         LegalAction::ReturnInteractiveSkill { .. } => "RETURN_INTERACTIVE_SKILL",
+        LegalAction::FlipSkillBack { .. } => ACTION_FLIP_SKILL_BACK,
         LegalAction::ResolveSourceOpeningReroll { .. } => "RESOLVE_SOURCE_OPENING_REROLL",
         LegalAction::ResolveTraining { .. } => "RESOLVE_TRAINING",
         LegalAction::ResolveMaximalEffect { .. } => "RESOLVE_MAXIMAL_EFFECT",
@@ -320,7 +337,7 @@ fn populate_action_features(
                 }
             }
         }
-        LegalAction::SelectTactic { tactic_id } => {
+        LegalAction::SelectTactic { tactic_id } | LegalAction::RemoveTactic { tactic_id } => {
             entities.card_id = CARD_VOCAB.encode(tactic_id.as_str());
         }
         LegalAction::Move { target, cost } => {
@@ -366,7 +383,7 @@ fn populate_action_features(
                     .find(|e| e.instance_id == *enemy_instance_id)
                 {
                     entities.enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
-                    if let Some(def) = get_enemy(e.enemy_id.as_str()) {
+                    if let Some(def) = mk_engine::combat_resolution::enemy_definition(e) {
                         let idx = *attack_index;
                         if let Some(attacks) = def.attacks {
                             if idx < attacks.len() {
@@ -432,7 +449,28 @@ fn populate_action_features(
             }
             scalars[SLOT_HAS_UNIT] = 1.0;
         }
-        LegalAction::ChallengeRampaging { hex } => {
+        LegalAction::ResolvePursuitMove { target } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((target.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((target.r - pos.r) as f32, 10.0);
+        }
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa,
+            remove_middle_spell,
+        } => {
+            scalars[SLOT_IS_END] = if !remove_middle_aa && !remove_middle_spell {
+                1.0
+            } else {
+                0.0
+            };
+            scalars[SLOT_AMOUNT] =
+                ((*remove_middle_aa as u8 + *remove_middle_spell as u8) as f32) / 2.0;
+            scalars[SLOT_CHOICE_INDEX] =
+                ((*remove_middle_aa as usize) + (*remove_middle_spell as usize) * 2) as f32 / 5.0;
+        }
+        LegalAction::ChallengeRampaging { hex } | LegalAction::AddRampagingHex { hex } => {
             let pos = player
                 .position
                 .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
@@ -485,8 +523,13 @@ fn populate_action_features(
             }
             scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
         }
-        LegalAction::UseSkill { skill_id } | LegalAction::ReturnInteractiveSkill { skill_id } => {
+        LegalAction::UseSkill { skill_id }
+        | LegalAction::ReturnInteractiveSkill { skill_id }
+        | LegalAction::FlipSkillBack { skill_id } => {
             entities.skill_id = SKILL_VOCAB.encode(skill_id.as_str());
+        }
+        LegalAction::RotateMasterOfChaosFree => {
+            entities.skill_id = SKILL_VOCAB.encode(mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS);
         }
         LegalAction::ChooseLevelUpAdvancedAction { advanced_action_id } => {
             entities.card_id = CARD_VOCAB.encode(advanced_action_id.as_str());
@@ -680,8 +723,11 @@ fn populate_action_features(
         | LegalAction::BeginInteraction
         | LegalAction::BeginPeacefulMomentHealing
         | LegalAction::EnterSite
+        | LegalAction::EnterMazePath { .. }
+        | LegalAction::AbandonMazeEntry
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
+        | LegalAction::ResolveVolkareAttack { .. }
         | LegalAction::ResolveGladeWound { .. }
         | LegalAction::DeclareRest
         | LegalAction::CompleteRest {
@@ -710,6 +756,8 @@ fn populate_action_features(
         | LegalAction::ResolveCrystalRollColor { .. }
         | LegalAction::ForfeitUnitReward
         | LegalAction::DisbandUnitForReward { .. }
+        | LegalAction::ConfirmRampagingChallenge
+        | LegalAction::EndMovement
         | LegalAction::ForfeitTurn
         | LegalAction::UseFactionToken { .. }
         | LegalAction::Undo => {}
@@ -1136,7 +1184,7 @@ fn enrich_choice_resolution_semantics(
                     scale(mk_data::skills::CURSE_ARMOR_REDUCTION as f32, 20.0);
             }
         }
-        Sem::CurseAttackIndex {
+        Sem::EnemyAttackIndex {
             enemy_id,
             damage,
             element,
@@ -1153,6 +1201,11 @@ fn enrich_choice_resolution_semantics(
                 set_element_one_hot(scalars, elem);
             }
         }
+        Sem::PuppetMasterMode { is_keep } => {
+            if is_keep {
+                scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            }
+        }
         Sem::PuppetMasterToken {
             enemy_id,
             attack,
@@ -1166,27 +1219,40 @@ fn enrich_choice_resolution_semantics(
         }
         Sem::PuppetMasterUseMode {
             is_attack,
-            value,
-            element,
+            elements,
         } => {
+            let total = elements.total();
             if is_attack {
-                scalars[SLOT_ATTACK_VALUE] = scale(value as f32, 10.0);
+                scalars[SLOT_ATTACK_VALUE] = scale(total as f32, 10.0);
             } else {
-                scalars[SLOT_AMOUNT] = scale(value as f32, 10.0);
+                scalars[SLOT_AMOUNT] = scale(total as f32, 10.0);
             }
-            set_element_one_hot(scalars, element);
+            if elements.physical > 0 {
+                scalars[SLOT_ELEMENT_PHYSICAL] = 1.0;
+            }
+            if elements.fire > 0 {
+                scalars[SLOT_ELEMENT_FIRE] = 1.0;
+            }
+            if elements.ice > 0 {
+                scalars[SLOT_ELEMENT_ICE] = 1.0;
+            }
+            if elements.cold_fire > 0 {
+                scalars[SLOT_ELEMENT_COLD_FIRE] = 1.0;
+            }
         }
         Sem::ShapeshiftType {
             target,
-            amount,
+            max_amount,
             element,
+            ..
         } => {
+            let scaled = scale(max_amount as f32, 10.0);
             match target {
-                ShapeshiftTarget::Move => scalars[SLOT_MOVE_VALUE] = scale(amount as f32, 10.0),
-                ShapeshiftTarget::Attack => scalars[SLOT_ATTACK_VALUE] = scale(amount as f32, 10.0),
-                ShapeshiftTarget::Block => scalars[SLOT_AMOUNT] = scale(amount as f32, 10.0),
+                ShapeshiftTarget::Move => scalars[SLOT_MOVE_VALUE] = scaled,
+                ShapeshiftTarget::Attack => scalars[SLOT_ATTACK_VALUE] = scaled,
+                ShapeshiftTarget::Block => scalars[SLOT_AMOUNT] = scaled,
             }
-            scalars[SLOT_AMOUNT] = scalars[SLOT_AMOUNT].max(scale(amount as f32, 10.0));
+            scalars[SLOT_AMOUNT] = scalars[SLOT_AMOUNT].max(scaled);
             if let Some(elem) = element {
                 set_element_one_hot(scalars, elem);
             }
@@ -1219,9 +1285,19 @@ fn enrich_choice_resolution_semantics(
                 }
             }
         }
+        Sem::FlightDestination {
+            dq,
+            dr,
+            move_cost,
+            ..
+        } => {
+            scalars[SLOT_TARGET_DQ] = scale(dq as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale(dr as f32, 10.0);
+            scalars[SLOT_COST] = scale(move_cost as f32, 10.0);
+        }
         Sem::EffectDriven => {
             // Explicit omission: Standard, CrystallizeConsume, ManaDrawTakeDie,
-            // ManaOverloadColorSelect, and MasterOfChaosGoldChoice carry their
+            // ManaOverloadColorSelect, ManaOverloadBonusSelect, and MasterOfChaosGoldChoice carry their
             // full option parameters in `PendingChoice::options[choice_index]`.
         }
     }
@@ -1362,7 +1438,7 @@ mod tests {
         use mk_types::ids::{
             CombatInstanceId, FactionTokenId, SkillId, TacticId, UnitId, UnitInstanceId,
         };
-        use mk_types::legal_action::{CardEndTurnDecision, TacticDecisionData};
+        use mk_types::legal_action::{CardEndTurnDecision, TacticDecisionData, VolkareAttackDecision};
         use mk_types::modifier::CombatValueType;
 
         const TEST_UNIT_INST: &str = "unit_0";
@@ -1387,6 +1463,14 @@ mod tests {
             LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: 1 },
             LegalAction::ResolveDecompose { hand_index: 0 },
             LegalAction::ChallengeRampaging { hex },
+            LegalAction::AddRampagingHex { hex },
+            LegalAction::ConfirmRampagingChallenge,
+            LegalAction::EndMovement,
+            LegalAction::ResolvePursuitMove { target: hex },
+            LegalAction::ResolveControlOverOffers {
+                remove_middle_aa: true,
+                remove_middle_spell: false,
+            },
             LegalAction::DeclareBlock { enemy_instance_id: enemy_inst.clone(), attack_index: 0 },
             LegalAction::ResolveAttack,
             LegalAction::SpendMoveOnCumbersome { enemy_instance_id: enemy_inst.clone() },
@@ -1396,11 +1480,14 @@ mod tests {
             LegalAction::BeginInteraction,
             LegalAction::BeginPeacefulMomentHealing,
             LegalAction::EnterSite,
+            LegalAction::EnterMazePath { path: mk_types::enums::MazePath::Short },
+            LegalAction::AbandonMazeEntry,
             LegalAction::InteractSite { healing: 1 },
             LegalAction::HealUnitAtSite { unit_instance_id: unit_inst.clone() },
             LegalAction::SpendHealingOnUnit { unit_instance_id: unit_inst.clone() },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
+            LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
             LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
             LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },
@@ -1416,7 +1503,9 @@ mod tests {
             LegalAction::DeclareRest,
             LegalAction::CompleteRest { discard_hand_index: None },
             LegalAction::UseSkill { skill_id: skill.clone() },
-            LegalAction::ReturnInteractiveSkill { skill_id: skill },
+            LegalAction::RotateMasterOfChaosFree,
+            LegalAction::ReturnInteractiveSkill { skill_id: skill.clone() },
+            LegalAction::FlipSkillBack { skill_id: skill },
             LegalAction::ResolveSourceOpeningReroll { reroll: false },
             LegalAction::ResolveTraining { selection_index: 0 },
             LegalAction::ResolveMaximalEffect { hand_index: 0 },
@@ -1780,6 +1869,87 @@ mod tests {
                 "{label}: source_id"
             );
             assert_eq!(feat.scalars[SLOT_AMOUNT], expected_amount, "{label}: SLOT_AMOUNT");
+        }
+    }
+
+    #[test]
+    fn action_encoder_hydrates_declare_block_against_volkare() {
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::combat::{execute_enter_volkare_combat, VolkareCombatOptions};
+        use mk_engine::setup::create_solo_game;
+        use mk_engine::volkare::spawn_volkare;
+        use mk_types::enums::{CombatPhase, EnemyColor, Hero, ManaColor};
+        use mk_types::ids::{CombatInstanceId, EnemyTokenId};
+        use mk_types::state::{
+            HexEnemy, VolkareArmyState, VolkareMovementMode, VOLKARE_COMBAT_INSTANCE_ID,
+        };
+
+        let mut state = create_solo_game(7, Hero::Arythea);
+        spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
+        let tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 4,
+            tokens: vec![HexEnemy {
+                token_id: tok.clone(),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            }],
+        });
+        // White die = 3 Physical + Swift + Brutal
+        execute_enter_volkare_combat(
+            &mut state,
+            0,
+            VolkareCombatOptions {
+                troop_token_ids: vec![tok],
+                pre_rolled_die: Some(ManaColor::White),
+                units_allowed: true,
+                ..VolkareCombatOptions::default()
+            },
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+        let encoded = encode_actions(
+            &state,
+            0,
+            &[LegalAction::DeclareBlock {
+                enemy_instance_id: CombatInstanceId::from(VOLKARE_COMBAT_INSTANCE_ID),
+                attack_index: 0,
+            }],
+        );
+        let feat = &encoded[0];
+        assert!((feat.scalars[SLOT_REQUIRED_BLOCK] - scale(3.0, 20.0)).abs() < 1e-6);
+        assert!((feat.scalars[SLOT_ENEMY_ATTACK] - scale(3.0, 10.0)).abs() < 1e-6);
+        assert_eq!(feat.scalars[SLOT_ENEMY_SWIFT], 1.0);
+        assert_eq!(feat.scalars[SLOT_ENEMY_BRUTAL], 1.0);
+        assert_eq!(feat.scalars[SLOT_ENEMY_ARMOR], 0.0);
+    }
+
+    #[test]
+    fn action_encoder_encodes_flip_skill_back_skill_ids() {
+        use mk_data::skills::{SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_SHAMANIC_RITUAL};
+        use mk_engine::setup::create_solo_game;
+        use mk_types::enums::Hero;
+        use mk_types::ids::SkillId;
+
+        let state = create_solo_game(42, Hero::Krang);
+        for skill_name in [SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_SHAMANIC_RITUAL] {
+            let encoded = encode_actions(
+                &state,
+                0,
+                &[LegalAction::FlipSkillBack {
+                    skill_id: SkillId::from(skill_name),
+                }],
+            );
+            let feat = &encoded[0];
+            assert_eq!(
+                ACTION_TYPE_VOCAB.decode(feat.action_type_id),
+                Some(ACTION_FLIP_SKILL_BACK)
+            );
+            let expected_skill_id = SKILL_VOCAB.encode(skill_name);
+            assert_ne!(expected_skill_id, 0);
+            assert_eq!(feat.skill_id, expected_skill_id);
         }
     }
 }

@@ -237,8 +237,38 @@ fn get_title_config(category: AchievementCategory) -> CategoryTitleConfig {
 // Base score calculation
 // =============================================================================
 
+/// Count controlled Keeps and Mage Towers for each player (Conquer and Hold VP scoring).
+fn count_owned_keeps_and_towers(state: &GameState) -> Vec<(u32, u32)> {
+    let mut counts = vec![(0u32, 0u32); state.players.len()];
+    for hex in state.map.hexes.values() {
+        let Some(site) = hex.site.as_ref() else {
+            continue;
+        };
+        if !site.is_conquered {
+            continue;
+        }
+        let Some(owner) = site.owner.as_ref() else {
+            continue;
+        };
+        let Some(player_idx) = state.players.iter().position(|p| &p.id == owner) else {
+            continue;
+        };
+        match site.site_type {
+            SiteType::Keep => counts[player_idx].0 += 1,
+            SiteType::MageTower => counts[player_idx].1 += 1,
+            _ => {}
+        }
+    }
+    counts
+}
+
 /// Calculate base scores for all players based on the scoring mode.
-fn calculate_base_scores(players: &[PlayerState], mode: BaseScoreMode) -> Vec<i32> {
+fn calculate_base_scores(
+    state: &GameState,
+    mode: BaseScoreMode,
+    has_vp_module: bool,
+) -> Vec<i32> {
+    let players = &state.players;
     let effective_fame = |p: &PlayerState| p.fame as i32 + p.faction_tokens.len() as i32;
     match mode {
         BaseScoreMode::IndividualFame => players.iter().map(effective_fame).collect(),
@@ -246,6 +276,10 @@ fn calculate_base_scores(players: &[PlayerState], mode: BaseScoreMode) -> Vec<i3
             let lowest = players.iter().map(effective_fame).min().unwrap_or(0);
             vec![lowest; players.len()]
         }
+        BaseScoreMode::VictoryPoints if !has_vp_module => count_owned_keeps_and_towers(state)
+            .into_iter()
+            .map(|(keeps, towers)| keeps as i32 * 3 + towers as i32 * 2)
+            .collect(),
         BaseScoreMode::VictoryPoints | BaseScoreMode::None => vec![0; players.len()],
     }
 }
@@ -275,31 +309,64 @@ fn calculate_achievements(
             .map(|p| calculate_category_base_points(category, p, state))
             .collect();
 
-        // Determine title bonuses based on mode
-        let title_bonuses = match config.mode {
+        // Determine effective points and title bonuses based on mode
+        match config.mode {
             AchievementMode::Competitive => {
-                determine_title_bonuses(category, &base_points, config)
+                let title_bonuses = determine_title_bonuses(category, &base_points, config);
+                for (i, (base, (bonus, has_title, is_tied))) in
+                    base_points.iter().zip(title_bonuses.iter()).enumerate()
+                {
+                    let total = base + bonus;
+                    results[i].category_scores.push(AchievementCategoryScore {
+                        category,
+                        base_points: *base,
+                        title_bonus: *bonus,
+                        total_points: total,
+                        has_title: *has_title,
+                        is_tied: *is_tied,
+                    });
+                    results[i].total_achievement_points += total;
+                }
             }
-            AchievementMode::Solo | AchievementMode::CoopBestOnly => {
-                // No titles in solo/coop mode
-                vec![(0, false, false); players.len()]
+            AchievementMode::Solo => {
+                // No titles in solo mode
+                for (i, base) in base_points.iter().enumerate() {
+                    results[i].category_scores.push(AchievementCategoryScore {
+                        category,
+                        base_points: *base,
+                        title_bonus: 0,
+                        total_points: *base,
+                        has_title: false,
+                        is_tied: false,
+                    });
+                    results[i].total_achievement_points += *base;
+                }
             }
-        };
-
-        // Build category scores for each player
-        for (i, (base, (bonus, has_title, is_tied))) in
-            base_points.iter().zip(title_bonuses.iter()).enumerate()
-        {
-            let total = base + bonus;
-            results[i].category_scores.push(AchievementCategoryScore {
-                category,
-                base_points: *base,
-                title_bonus: *bonus,
-                total_points: total,
-                has_title: *has_title,
-                is_tied: *is_tied,
-            });
-            results[i].total_achievement_points += total;
+            AchievementMode::CoopBestOnly | AchievementMode::CoopLowestOnly => {
+                // Full Cooperation: award one shared team score across all humans per
+                // category with zero Titles.
+                // - CoopBestOnly: best score (most negative for Greatest Beating).
+                // - CoopLowestOnly (Balanced Development): lowest score across all
+                //   6 categories (min yields the biggest penalty for Greatest Beating).
+                let use_min = config.mode == AchievementMode::CoopLowestOnly
+                    || get_title_config(category).is_negative;
+                let team_score = if use_min {
+                    base_points.iter().copied().min().unwrap_or(0)
+                } else {
+                    base_points.iter().copied().max().unwrap_or(0)
+                };
+                for result in &mut results {
+                    result.category_scores.push(AchievementCategoryScore {
+                        category,
+                        base_points: team_score,
+                        title_bonus: 0,
+                        total_points: team_score,
+                        has_title: false,
+                        is_tied: false,
+                    });
+                    result.total_achievement_points += team_score;
+                }
+            }
         }
     }
 
@@ -449,6 +516,12 @@ fn calculate_module_results(
                     results.push(mine_result);
                 }
             }
+            ScoringModuleConfig::VictoryPoints(config) => {
+                let vp_results = score_victory_points(state, config);
+                for (results, vp_result) in per_player.iter_mut().zip(vp_results) {
+                    results.push(vp_result);
+                }
+            }
             // Not yet implemented — contribute no points.
             ScoringModuleConfig::Relic(_)
             | ScoringModuleConfig::Faction(_)
@@ -590,6 +663,48 @@ fn score_city_conquest(
     )
 }
 
+/// Victory Points scoring module: `keep_points` per owned Keep + `mage_tower_points` per owned Mage Tower.
+fn score_victory_points(
+    state: &GameState,
+    config: &VictoryPointsModuleConfig,
+) -> Vec<ModuleScoreResult> {
+    count_owned_keeps_and_towers(state)
+        .into_iter()
+        .map(|(keeps, towers)| {
+            let keep_total = keeps as i32 * config.keep_points;
+            let tower_total = towers as i32 * config.mage_tower_points;
+            let mut breakdown = Vec::new();
+            if keeps > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "Controlled Keeps".to_string(),
+                    points: keep_total,
+                    quantity: Some(keeps),
+                });
+            }
+            if towers > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "Controlled Mage Towers".to_string(),
+                    points: tower_total,
+                    quantity: Some(towers),
+                });
+            }
+            if breakdown.is_empty() {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "No controlled Keeps or Mage Towers".to_string(),
+                    points: 0,
+                    quantity: None,
+                });
+            }
+            ModuleScoreResult {
+                module_type: ScoringModuleType::VictoryPoints,
+                points: keep_total + tower_total,
+                breakdown,
+                title: None,
+            }
+        })
+        .collect()
+}
+
 /// Mine liberation scoring: +countryside_points per liberated countryside mine,
 /// +core_points per liberated core mine, and Greatest Liberator title across players.
 fn score_mine(state: &GameState, config: &MineModuleConfig) -> Vec<ModuleScoreResult> {
@@ -642,13 +757,14 @@ fn objective_progress(state: &GameState, objective_id: &str) -> Option<(u32, u32
         OBJECTIVE_CITIES_CONQUERED => {
             let completed = conquered_city_count(state);
             let total = state.scenario_config.city_tile_count;
-            // A player participated if they have a shield on any conquered city.
+            // Every player must be the leader of at least one conquered city.
             let every_player_participated = state.players.iter().all(|player| {
                 state.map.hexes.values().any(|hex| {
                     hex.site
                         .as_ref()
                         .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
-                        && hex.shield_tokens.contains(&player.id)
+                        && crate::end_turn::resolve_city_leader(&hex.shield_tokens)
+                            == Some(&player.id)
                 })
             });
             Some((completed, total, every_player_participated))
@@ -686,7 +802,7 @@ fn score_objective_completion(
         if let Some(bonus) = objective.every_player_participated_bonus {
             if every_player_participated {
                 breakdown.push(ModuleScoreBreakdown {
-                    description: format!("{}: every player participated", objective.description),
+                    description: format!("{}: every player leads a city", objective.description),
                     points: bonus,
                     quantity: None,
                 });
@@ -762,7 +878,11 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
     let objective_completed = scenario_objective_completed(state);
 
     // Step 1: Base scores
-    let base_scores = calculate_base_scores(players, scoring_config.base_score_mode);
+    let has_vp_module = scoring_config
+        .modules
+        .iter()
+        .any(|m| matches!(m, ScoringModuleConfig::VictoryPoints(_)));
+    let base_scores = calculate_base_scores(state, scoring_config.base_score_mode, has_vp_module);
 
     // Step 2: Achievement scores
     let achievement_results = if scoring_config.achievements.enabled {
@@ -810,11 +930,16 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
         .map(|(i, _)| players[*i].id.as_str().to_string())
         .collect();
 
-    // Step 5: Check for tie
-    let is_tied = player_results.len() > 1
+    // Step 5: Check for tie (never a tie in cooperative team scoring)
+    let is_cooperative = scoring_config.achievements.mode.is_coop()
+        || mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    let is_tied = !is_cooperative
+        && player_results.len() > 1
         && player_results
             .iter()
-            .filter(|r| r.total_score == player_results.iter().map(|r| r.total_score).max().unwrap_or(0))
+            .filter(|r| {
+                r.total_score == player_results.iter().map(|r| r.total_score).max().unwrap_or(0)
+            })
             .count()
             > 1;
 
@@ -824,6 +949,7 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
         rankings,
         is_tied,
         objective_completed,
+        conceded_by_player_id: None,
     }
 }
 
@@ -853,7 +979,7 @@ mod tests {
     #[test]
     fn base_score_individual_fame() {
         let state = create_solo_game(42, Hero::Arythea);
-        let scores = calculate_base_scores(&state.players, BaseScoreMode::IndividualFame);
+        let scores = calculate_base_scores(&state, BaseScoreMode::IndividualFame, false);
         assert_eq!(scores.len(), 1);
         assert_eq!(scores[0], state.players[0].fame as i32);
     }
@@ -1405,5 +1531,171 @@ mod tests {
         assert_eq!(calculate_final_scores(&state).objective_completed, Some(false));
         state.scenario_end_triggered = true;
         assert_eq!(calculate_final_scores(&state).objective_completed, Some(true));
+    }
+
+    #[test]
+    fn coop_lowest_only_picks_min_across_all_six_categories_with_no_titles_or_ties() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_HORN_OF_WRATH, CARD_SNOWSTORM, CARD_WOUND};
+        use mk_data::units::UNIT_PEASANTS;
+
+        let build_state = |mode: AchievementMode| {
+            let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+            // Deliberately use a non-coop base scenario config so calculate_final_scores
+            // proves `scoring_config.achievements.mode.is_coop()` suppresses `is_tied`.
+            state.scenario_config = mk_data::scenarios::full_conquest_2p();
+            state.scenario_config.scoring_config = Some(ScenarioScoringConfig {
+                base_score_mode: BaseScoreMode::LowestFame,
+                achievements: AchievementsConfig {
+                    enabled: true,
+                    mode,
+                    overrides: std::collections::BTreeMap::new(),
+                },
+                modules: Vec::new(),
+            });
+
+            // Clear player cards, crystals, units, and map hexes for exact category math.
+            state.map.hexes.clear();
+            for p in &mut state.players {
+                p.hand.clear();
+                p.deck.clear();
+                p.discard.clear();
+                p.play_area.clear();
+                p.units.clear();
+                p.attached_banners.clear();
+                p.crystals = mk_types::state::Crystals::default();
+            }
+
+            let p0_id = state.players[0].id.clone();
+            let p1_id = state.players[1].id.clone();
+
+            // P0: Fame 20, Knowledge 8 (4 spells), Loot 4 (2 artifacts), Leader 2 (level-2 unit),
+            // Conqueror 4 (2 keep shields), Adventurer 2 (1 ruin shield), Beating 0 (0 wounds).
+            state.players[0].fame = 20;
+            state.players[0].deck = vec![
+                mk_types::ids::CardId::from(CARD_FIREBALL),
+                mk_types::ids::CardId::from(CARD_FIREBALL),
+                mk_types::ids::CardId::from(CARD_SNOWSTORM),
+                mk_types::ids::CardId::from(CARD_SNOWSTORM),
+                mk_types::ids::CardId::from(CARD_HORN_OF_WRATH),
+                mk_types::ids::CardId::from(CARD_HORN_OF_WRATH),
+            ];
+            state.players[0].units.push(mk_types::state::PlayerUnit {
+                instance_id: mk_types::ids::UnitInstanceId::from("u0"),
+                unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_GUARDIAN_GOLEMS),
+                level: 2,
+                state: mk_types::enums::UnitState::Ready,
+                wounded: false,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+            // P1: Fame 12, Knowledge 2 (1 spell), Loot 0, Leader 1 (1 level-1 unit),
+            // Conqueror 2 (1 keep shield), Adventurer 0, Beating -6 (3 wounds).
+            state.players[1].fame = 12;
+            state.players[1].deck = vec![
+                mk_types::ids::CardId::from(CARD_FIREBALL),
+                mk_types::ids::CardId::from(CARD_WOUND),
+                mk_types::ids::CardId::from(CARD_WOUND),
+                mk_types::ids::CardId::from(CARD_WOUND),
+            ];
+            state.players[1].units.push(mk_types::state::PlayerUnit {
+                instance_id: mk_types::ids::UnitInstanceId::from("u1"),
+                unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+                level: 1,
+                state: mk_types::enums::UnitState::Ready,
+                wounded: false,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+
+            // Keep shields: P0 = 2 (4 pts), P1 = 1 (2 pts)
+            let mut add_site = |q: i32, site_type: SiteType, shields: Vec<mk_types::ids::PlayerId>| {
+                let coord = HexCoord::new(q, 0);
+                state.map.hexes.insert(
+                    coord.key(),
+                    HexState {
+                        coord,
+                        terrain: Terrain::Plains,
+                        tile_id: TileId::Countryside1,
+                        site: Some(Site {
+                            site_type,
+                            owner: shields.first().cloned(),
+                            is_conquered: true,
+                            is_burned: false,
+                            city_color: None,
+                            mine_color: None,
+                            deep_mine_colors: None,
+                        }),
+                        rampaging_enemies: ArrayVec::new(),
+                        enemies: ArrayVec::new(),
+                        ruins_token: None,
+                        shield_tokens: shields,
+                    },
+                );
+            };
+            add_site(10, SiteType::Keep, vec![p0_id.clone(), p0_id.clone(), p1_id]);
+            add_site(11, SiteType::AncientRuins, vec![p0_id]);
+            state
+        };
+
+        // Sanity-check CoopBestOnly: max for positive categories, min (-6) for Greatest Beating.
+        let best_res = calculate_final_scores(&build_state(AchievementMode::CoopBestOnly));
+        assert_eq!(best_res.config.achievements.mode, AchievementMode::CoopBestOnly);
+        assert!(!best_res.is_tied);
+        let best_cats: Vec<(AchievementCategory, i32)> = best_res.player_results[0]
+            .achievements
+            .as_ref()
+            .unwrap()
+            .category_scores
+            .iter()
+            .map(|c| (c.category, c.total_points))
+            .collect();
+        assert_eq!(
+            best_cats,
+            vec![
+                (AchievementCategory::GreatestKnowledge, 8),
+                (AchievementCategory::GreatestLoot, 4),
+                (AchievementCategory::GreatestLeader, 2),
+                (AchievementCategory::GreatestConqueror, 4),
+                (AchievementCategory::GreatestAdventurer, 2),
+                (AchievementCategory::GreatestBeating, -6),
+            ]
+        );
+
+        // CoopLowestOnly: min for ALL 6 categories (including GreatestBeating = -6, NOT 0).
+        let lowest_res = calculate_final_scores(&build_state(AchievementMode::CoopLowestOnly));
+        assert_eq!(lowest_res.config.achievements.mode, AchievementMode::CoopLowestOnly);
+        assert!(!lowest_res.is_tied);
+
+        let expected_cats = vec![
+            (AchievementCategory::GreatestKnowledge, 2),
+            (AchievementCategory::GreatestLoot, 0),
+            (AchievementCategory::GreatestLeader, 1),
+            (AchievementCategory::GreatestConqueror, 2),
+            (AchievementCategory::GreatestAdventurer, 0),
+            (AchievementCategory::GreatestBeating, -6),
+        ];
+        // Lowest fame (12) + sum(2, 0, 1, 2, 0, -6) = 12 + (-1) = 11 for both humans.
+        for player_res in &lowest_res.player_results {
+            assert_eq!(player_res.base_score, 12);
+            let ach = player_res.achievements.as_ref().unwrap();
+            assert_eq!(ach.total_achievement_points, -1);
+            assert_eq!(player_res.total_score, 11);
+            let actual: Vec<(AchievementCategory, i32)> = ach
+                .category_scores
+                .iter()
+                .map(|c| {
+                    assert_eq!(c.title_bonus, 0);
+                    assert!(!c.has_title);
+                    assert!(!c.is_tied);
+                    assert_eq!(c.base_points, c.total_points);
+                    (c.category, c.total_points)
+                })
+                .collect();
+            assert_eq!(actual, expected_cats);
+        }
     }
 }

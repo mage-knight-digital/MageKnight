@@ -172,6 +172,7 @@ fn explore_gap_slot_adjacent_to_player() {
             center_coord: *center,
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
     }
 
@@ -245,6 +246,7 @@ fn core_tile_requires_two_adjacent_tiles() {
             center_coord: *center,
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
     }
 
@@ -373,6 +375,7 @@ fn countryside_adjacency_rule_blocks_poorly_connected_slots() {
             center_coord: *center,
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
     }
 
@@ -449,6 +452,7 @@ fn explore_from_adjacent_tile_edge() {
             center_coord: *center,
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
     }
 
@@ -548,6 +552,7 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
         center_coord: HexCoord::new(4, -5),
         revealed: true,
         rotation: 0,
+        revealed_by: None,
     });
     if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(4, -5).key()) {
         slot.filled = true;
@@ -574,6 +579,7 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
         center_coord: HexCoord::new(5, -1),
         revealed: true,
         rotation: 0,
+        revealed_by: None,
     });
     if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(5, -1).key()) {
         slot.filled = true;
@@ -640,6 +646,7 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
         center_coord: HexCoord::new(2, -6),
         revealed: true,
         rotation: 0,
+        revealed_by: None,
     });
     if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(2, -6).key()) {
         slot.filled = true;

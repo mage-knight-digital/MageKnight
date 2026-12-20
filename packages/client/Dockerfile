@@ -13,10 +13,14 @@ COPY packages/client/ packages/client/
 COPY packages/shared/ packages/shared/
 COPY packages/mage-dev/ packages/mage-dev/
 
-ARG VITE_ASSETS_BASE_URL=/assets
-ARG VITE_RUST_SERVER_URL=wss://api.mageknightdigital.app/ws
-ENV VITE_ASSETS_BASE_URL=$VITE_ASSETS_BASE_URL
-ENV VITE_RUST_SERVER_URL=$VITE_RUST_SERVER_URL
+ARG MK_ASSETS_BASE_URL=/assets
+ARG MK_RUST_SERVER_URL=wss://api.mageknightdigital.app/ws
+ENV MK_ASSETS_BASE_URL=$MK_ASSETS_BASE_URL
+ENV MK_RUST_SERVER_URL=$MK_RUST_SERVER_URL
+
+# Forward legacy build args into RUN so build.ts fails fast instead of Docker silently ignoring them.
+ARG VITE_ASSETS_BASE_URL
+ARG VITE_RUST_SERVER_URL
 
 RUN bun run --filter @mage-knight/shared build && \
     bun run --filter @mage-knight/client build

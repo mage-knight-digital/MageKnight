@@ -27,4 +27,9 @@ pendingDamageEnemyId?: CombatInstanceId,
 /**
  * Ordered eligible enemy instance IDs matching `SubsetSelect { index }` during RangedSiege/Attack.
  */
-eligibleAttackTargets?: Array<CombatInstanceId>, };
+eligibleAttackTargets?: Array<CombatInstanceId>, 
+/**
+ * True once all non-Volkare enemies are defeated and (in Volkare combat)
+ * Volkare's personal attack has no remaining work in the current phase.
+ */
+isCombatWon: boolean, };

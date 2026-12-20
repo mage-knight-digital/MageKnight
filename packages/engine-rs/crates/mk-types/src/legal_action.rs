@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::enums::{
     BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, ManaColor, ManaSourceType,
-    SidewaysAs, Terrain,
+    MazePath, SidewaysAs, Terrain,
 };
 use crate::hex::HexCoord;
 use crate::ids::{
@@ -57,6 +57,15 @@ pub enum CardEndTurnDecision {
     SelectDiscard { discard_index: Option<usize> },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareAttackDecision {
+    Flee,
+    FaceVolkareFullTurn,
+    FaceVolkareLimited,
+}
+
 /// A fully parameterized, executable action.
 ///
 /// Every variant carries all data needed for execution — no further
@@ -66,6 +75,9 @@ pub enum CardEndTurnDecision {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum LegalAction {
     SelectTactic {
+        tactic_id: TacticId,
+    },
+    RemoveTactic {
         tactic_id: TacticId,
     },
     PlayCardBasic {
@@ -105,6 +117,12 @@ pub enum LegalAction {
     ChallengeRampaging {
         hex: HexCoord,
     },
+    /// Add one remaining adjacent rampaging hex during `ChallengeRampagingSelection`.
+    AddRampagingHex {
+        hex: HexCoord,
+    },
+    /// Confirm the current rampaging challenge selection and enter combined combat.
+    ConfirmRampagingChallenge,
     DeclareBlock {
         enemy_instance_id: CombatInstanceId,
         attack_index: usize,
@@ -126,6 +144,12 @@ pub enum LegalAction {
     /// into the PeacefulMomentConversion pending choice.
     BeginPeacefulMomentHealing,
     EnterSite,
+    /// Commit to a Maze/Labyrinth path during the pre-combat Move-spending sub-phase.
+    EnterMazePath {
+        path: MazePath,
+    },
+    /// Abandon Maze/Labyrinth entry without drawing an enemy or entering combat.
+    AbandonMazeEntry,
     InteractSite {
         healing: u32,
     },
@@ -192,7 +216,15 @@ pub enum LegalAction {
     UseSkill {
         skill_id: SkillId,
     },
+    /// Advance Krang's Master of Chaos wheel 1 step clockwise for free (no bonus effect)
+    /// at the start of turn when not used on the previous turn.
+    RotateMasterOfChaosFree,
     ReturnInteractiveSkill {
+        skill_id: SkillId,
+    },
+    /// Flip a special skill token back face-up (Shamanic Ritual as the turn action,
+    /// or Arcane Disguise by paying 1 green mana).
+    FlipSkillBack {
         skill_id: SkillId,
     },
     ResolveSourceOpeningReroll {
@@ -364,6 +396,20 @@ pub enum LegalAction {
     DiscardFactionTokenForBonus {
         token_id: FactionTokenId,
         bonus: FactionTokenDiscardBonus,
+    },
+    /// Explicitly end the movement phase when pursued (allows combat-only hands to trigger Pursuit).
+    EndMovement,
+    /// Choose the tied closest hex for a pursuing enemy token to move into.
+    ResolvePursuitMove {
+        target: HexCoord,
+    },
+    ResolveVolkareAttack {
+        decision: VolkareAttackDecision,
+    },
+    /// Resolve the Control Over the Offers round-end choice (solo variant).
+    ResolveControlOverOffers {
+        remove_middle_aa: bool,
+        remove_middle_spell: bool,
     },
     Undo,
 }

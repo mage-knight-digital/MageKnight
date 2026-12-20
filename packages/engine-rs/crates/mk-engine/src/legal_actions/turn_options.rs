@@ -15,6 +15,11 @@ pub(super) fn enumerate_turn_options(
     let player = &state.players[player_idx];
     let is_resting = player.flags.contains(PlayerFlags::IS_RESTING);
 
+    // RotateMasterOfChaosFree — turn-start free clockwise advance when MoC was not used previous turn.
+    if can_rotate_master_of_chaos_free(state, player_idx) {
+        actions.push(LegalAction::RotateMasterOfChaosFree);
+    }
+
     // ActivateTactic — before other options.
     if can_activate_tactic(state, player_idx) {
         actions.push(LegalAction::ActivateTactic);
@@ -40,6 +45,18 @@ pub(super) fn enumerate_turn_options(
         && !player.pending.has_active()
     {
         actions.push(LegalAction::BeginPeacefulMomentHealing);
+    }
+
+    // EndMovement — ONLY when the player has pursuing enemies and hasn't resolved Pursuit yet.
+    if crate::pursuit::has_pursuers_for_player(state, player_idx)
+        && !player
+            .flags
+            .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN)
+        && !is_resting
+        && state.combat.is_none()
+        && !player.pending.has_active()
+    {
+        actions.push(LegalAction::EndMovement);
     }
 
     // Category 9: EndTurn — available after playing a card, resting, or completing combat.
@@ -126,6 +143,30 @@ pub(super) fn enumerate_turn_options(
     }
 }
 
+pub(crate) fn can_rotate_master_of_chaos_free(state: &GameState, player_idx: usize) -> bool {
+    let player = &state.players[player_idx];
+    state.round_phase == mk_types::enums::RoundPhase::PlayerTurns
+        && state.combat.is_none()
+        && state.pending_cooperative_assault_end_turn.is_none()
+        && player
+            .master_of_chaos_state
+            .as_ref()
+            .is_some_and(|m| m.free_rotate_available)
+        && !player.flags.intersects(
+            PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT
+                | PlayerFlags::IS_INTERACTING
+                | PlayerFlags::IS_RESTING
+                | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::HAS_MOVED_THIS_TURN
+                | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
+                | PlayerFlags::HAS_COMBATTED_THIS_TURN
+                | PlayerFlags::HAS_RESTED_THIS_TURN
+                | PlayerFlags::DISCARDED_CARD_THIS_TURN
+                | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING,
+        )
+        && player.skill_cooldowns.used_this_turn.is_empty()
+}
+
 fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
     if player.flags.contains(PlayerFlags::TACTIC_FLIPPED) {
@@ -171,7 +212,7 @@ fn can_initiate_mana_search(state: &GameState, player_idx: usize) -> bool {
 }
 
 /// Enumerate AssignBanner actions for banner cards in hand × eligible units.
-fn enumerate_banner_assignments(
+pub(super) fn enumerate_banner_assignments(
     state: &GameState,
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
@@ -188,6 +229,13 @@ fn enumerate_banner_assignments(
         }
         // For each unit that doesn't already have this banner attached
         for unit in &player.units {
+            if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                state,
+                player_idx,
+                unit.instance_id.as_str(),
+            ) {
+                continue;
+            }
             let already_attached = player
                 .attached_banners
                 .iter()
@@ -208,7 +256,7 @@ fn enumerate_banner_assignments(
 }
 
 /// Enumerate UseBannerCourage for spent units with unused courage banner.
-fn enumerate_banner_courage(
+pub(super) fn enumerate_banner_courage(
     state: &GameState,
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
@@ -216,6 +264,13 @@ fn enumerate_banner_courage(
     let player = &state.players[player_idx];
     for banner in &player.attached_banners {
         if banner.banner_id.as_str() != CARD_BANNER_OF_COURAGE || banner.is_used_this_round {
+            continue;
+        }
+        if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+            state,
+            player_idx,
+            banner.unit_instance_id.as_str(),
+        ) {
             continue;
         }
         // Find the attached unit — must be Spent

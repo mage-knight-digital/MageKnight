@@ -10,14 +10,14 @@ import {
   UNIT_UTEM_CROSSBOWMEN,
   UNIT_UTEM_SWORDSMEN,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import {
   UnitAbilityMenu,
   buildUnitAbilityItems,
 } from "../src/components/Hand/UnitAbilityMenu";
 import { OFFER_PANE_UNITS, OfferView } from "../src/components/OfferView";
-import { buildOfferPaneCards } from "../src/components/OfferView/offerCards";
+import { buildOfferPaneCards } from "../src/components/OfferView/offerViewModel";
 import {
   NOTIFICATION_DARKNESS_FALLEN,
   NOTIFICATION_ROUND_END,
@@ -201,7 +201,7 @@ describe("issue #1212 client runtime bug fixes", () => {
     const unitCards = buildOfferPaneCards("units", state, [unitRewardAction], sendAction);
     expect(unitCards).toHaveLength(1);
     expect(unitCards[0]?.canAcquire).toBe(true);
-    expect(unitCards[0]?.acquireLabel).toBe("Take this one");
+    expect(unitCards[0]?.acquireLabel).toBe("Select (Free)");
     unitCards[0]?.onAcquire?.();
 
     const aaCards = buildOfferPaneCards(

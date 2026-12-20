@@ -17,8 +17,8 @@ import {
   TERRAIN_PLAINS,
   type GameConfig,
 } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
-import { evaluateActionDispatch } from "../src/context/GameProvider";
+import { GameContext, type GameContextValue } from "../src/contexts/GameContext";
+import { evaluateActionDispatch } from "../src/contexts/GameProvider";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
@@ -99,6 +99,7 @@ const CITY_MAP_HEXES: WireClientGameState["map"]["hexes"] = {
       { color: "gray", isRevealed: true, tokenId: "prowlers_1" },
       { color: "violet", isRevealed: true, tokenId: "alchemists_1" },
     ],
+    ruinsToken: null,
     shieldTokens: [],
   },
 };
@@ -361,6 +362,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
                 declaredAttackTargets: null,
                 declaredAttackType: null,
                 declaredAttackArmorNeeded: null,
+                isCombatWon: false,
               },
               players: [
                 createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
@@ -1014,6 +1016,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       declaredAttackTargets: null,
       declaredAttackType: null,
       declaredAttackArmorNeeded: null,
+      isCombatWon: false,
     };
     const combatState = { ...sharedState, viewerPlayerId: TEST_PLAYER_1, combat: activeCombat };
     expect(
@@ -1354,6 +1357,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
                 },
                 rampagingEnemies: [],
                 enemies: [],
+                ruinsToken: null,
                 shieldTokens: [],
               },
             },

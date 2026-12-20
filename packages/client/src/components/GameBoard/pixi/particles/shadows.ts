@@ -74,6 +74,7 @@ export class DropShadow {
   }
 
   destroy(): void {
+    if (this.graphics.destroyed) return;
     this.container.removeChild(this.graphics);
     this.graphics.destroy();
   }
@@ -127,6 +128,7 @@ export class CircleShadow {
   }
 
   destroy(): void {
+    if (this.graphics.destroyed) return;
     this.container.removeChild(this.graphics);
     this.graphics.destroy();
   }

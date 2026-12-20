@@ -30,7 +30,7 @@ import {
   type HexCoord,
   type Terrain,
 } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
+import { GameContext, type GameContextValue } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { CinematicProvider } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";
@@ -96,6 +96,7 @@ function makeHexState(coord: HexCoord, terrain: Terrain): ClientHexState {
     site: null,
     rampagingEnemies: [],
     enemies: [],
+    ruinsToken: null,
     shieldTokens: [],
   };
 }

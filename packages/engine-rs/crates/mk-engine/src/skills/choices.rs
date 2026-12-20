@@ -3,12 +3,21 @@
 
 use crate::undo::UndoStack;
 use mk_data::skills::{
-    SKILL_BRAEVALAR_FORKED_LIGHTNING, SKILL_BRAEVALAR_SHAPESHIFT, SKILL_GOLDYX_UNIVERSAL_POWER,
-    SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE, SKILL_KRANG_PUPPET_MASTER,
-    SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_BRAEVALAR_FORKED_LIGHTNING, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_BRAEVALAR_SHAPESHIFT,
+    SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY,
+    SKILL_KRANG_CURSE, SKILL_KRANG_PUPPET_MASTER, SKILL_WOLFHAWK_DUELING,
+    SKILL_WOLFHAWK_KNOW_YOUR_PREY, SKILL_WOLFHAWK_WOLFS_HOWL,
 };
-use mk_types::pending::{ChoiceResolution, PendingChoice};
+use mk_types::ids::SkillId;
+use mk_types::pending::{ChoiceResolution, EnemyAttackIndexTarget, PendingChoice};
 use mk_types::state::GameState;
+
+fn choice_skill_id(choice: &PendingChoice, fallback: &str) -> SkillId {
+    choice
+        .skill_id
+        .clone()
+        .unwrap_or_else(|| SkillId::from(fallback))
+}
 
 pub(crate) fn resolve(
     state: &mut GameState,
@@ -93,39 +102,56 @@ pub(crate) fn resolve(
         }
         ChoiceResolution::CurseMode {
             ref enemy_instance_id,
-            has_arcane_immunity: _,
-            has_multi_attack,
+            ..
         } => {
-            let skill_id = choice
-                .skill_id
-                .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_CURSE));
+            let skill_id = choice_skill_id(choice, SKILL_KRANG_CURSE);
             let eid = enemy_instance_id.clone();
             super::skills_complex::execute_curse_mode(
                 state,
                 player_idx,
                 &skill_id,
                 &eid,
-                *has_multi_attack,
                 choice_index,
             );
         }
-        ChoiceResolution::CurseAttackIndex {
+        ChoiceResolution::EnemyAttackIndex {
             ref enemy_instance_id,
-            ..
+            target,
         } => {
-            let skill_id = choice
-                .skill_id
-                .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_CURSE));
             let eid = enemy_instance_id.clone();
-            super::skills_complex::execute_curse_attack_index(
-                state,
-                player_idx,
-                &skill_id,
-                &eid,
-                choice_index,
-            );
+            match target {
+                EnemyAttackIndexTarget::Curse => {
+                    let skill_id = choice_skill_id(choice, SKILL_KRANG_CURSE);
+                    super::skills_complex::execute_curse_attack_index(
+                        state,
+                        player_idx,
+                        &skill_id,
+                        &eid,
+                        choice_index,
+                    );
+                }
+                EnemyAttackIndexTarget::NaturesVengeance { is_return } => {
+                    let skill_id = choice_skill_id(choice, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+                    super::skills_interactive::execute_natures_vengeance_attack_index(
+                        state,
+                        player_idx,
+                        &skill_id,
+                        &eid,
+                        choice_index,
+                        *is_return,
+                    );
+                }
+                EnemyAttackIndexTarget::WolfsHowl => {
+                    let skill_id = choice_skill_id(choice, SKILL_WOLFHAWK_WOLFS_HOWL);
+                    super::skills_interactive::execute_wolfs_howl_attack_index(
+                        state,
+                        player_idx,
+                        &skill_id,
+                        &eid,
+                        choice_index,
+                    );
+                }
+            }
         }
         ChoiceResolution::ForkedLightningTarget {
             remaining,
@@ -174,22 +200,35 @@ pub(crate) fn resolve(
                 );
             }
         }
+        ChoiceResolution::PuppetMasterMode => {
+            let skill_id = choice_skill_id(choice, SKILL_KRANG_PUPPET_MASTER);
+            super::skills_complex::execute_puppet_master_mode(
+                state,
+                player_idx,
+                &skill_id,
+                choice_index,
+            )?;
+        }
+        ChoiceResolution::PuppetMasterKeepSelect { ref token_indices } => {
+            let Some(&token_idx) = token_indices.get(choice_index) else {
+                return Err("Puppet Master: invalid keep choice index".into());
+            };
+            super::skills_complex::execute_puppet_master_keep_select(state, player_idx, token_idx)?;
+        }
         ChoiceResolution::PuppetMasterSelectToken { ref token_indices } => {
-            if choice_index < token_indices.len() {
-                let token_idx = token_indices[choice_index];
-                let skill_id = choice
-                    .skill_id
-                    .clone()
-                    .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_PUPPET_MASTER));
-                super::skills_complex::execute_puppet_master_select_token(
-                    state, player_idx, &skill_id, token_idx,
-                );
-            }
+            let Some(&token_idx) = token_indices.get(choice_index) else {
+                return Err("Puppet Master: invalid token choice index".into());
+            };
+            let skill_id = choice_skill_id(choice, SKILL_KRANG_PUPPET_MASTER);
+            super::skills_complex::execute_puppet_master_select_token(
+                state, player_idx, &skill_id, token_idx,
+            );
         }
         ChoiceResolution::PuppetMasterUseMode {
             token_index,
-            attack_value,
-            attack_element,
+            allow_attack,
+            allow_block,
+            attack_elements,
             block_value,
             block_element,
         } => {
@@ -197,12 +236,13 @@ pub(crate) fn resolve(
                 state,
                 player_idx,
                 *token_index,
+                *allow_attack,
+                *allow_block,
                 choice_index,
-                *attack_value,
-                *attack_element,
+                *attack_elements,
                 *block_value,
                 *block_element,
-            );
+            )?;
         }
         ChoiceResolution::ShapeshiftCardSelect { ref options } => {
             let skill_id = choice
@@ -219,27 +259,18 @@ pub(crate) fn resolve(
         }
         ChoiceResolution::ShapeshiftTypeSelect {
             ref card_id,
-            hand_index,
-            ref original_type,
-            amount,
-            ref element,
+            ..
         } => {
             let skill_id = choice
                 .skill_id
                 .clone()
                 .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT));
             let cid = card_id.clone();
-            let ot = *original_type;
-            let el = *element;
             super::skills_complex::execute_shapeshift_type_select(
                 state,
                 player_idx,
                 &skill_id,
                 &cid,
-                *hand_index,
-                ot,
-                *amount,
-                el,
                 choice_index,
             );
         }
@@ -256,14 +287,42 @@ pub(crate) fn resolve(
             ref eligible_enemy_ids,
             is_return,
         } => {
+            let skill_id = choice_skill_id(choice, SKILL_BRAEVALAR_NATURES_VENGEANCE);
             let eids = eligible_enemy_ids.clone();
             let is_ret = *is_return;
             super::skills_interactive::execute_natures_vengeance_target(
                 state,
                 player_idx,
+                &skill_id,
                 &eids,
                 choice_index,
                 is_ret,
+            );
+        }
+        ChoiceResolution::WolfsHowlArmorTarget {
+            ref eligible_enemy_ids,
+        } => {
+            let skill_id = choice_skill_id(choice, SKILL_WOLFHAWK_WOLFS_HOWL);
+            let eids = eligible_enemy_ids.clone();
+            super::skills_interactive::execute_wolfs_howl_armor_target(
+                state,
+                player_idx,
+                &skill_id,
+                &eids,
+                choice_index,
+            );
+        }
+        ChoiceResolution::WolfsHowlAttackTarget {
+            ref eligible_enemy_ids,
+        } => {
+            let skill_id = choice_skill_id(choice, SKILL_WOLFHAWK_WOLFS_HOWL);
+            let eids = eligible_enemy_ids.clone();
+            super::skills_interactive::execute_wolfs_howl_attack_target(
+                state,
+                player_idx,
+                &skill_id,
+                &eids,
+                choice_index,
             );
         }
 
@@ -290,6 +349,13 @@ pub(crate) fn resolve(
                 crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed);
             }
         }
+        ChoiceResolution::FlightDestination { ref options } => {
+            let option = options
+                .get(choice_index)
+                .cloned()
+                .ok_or_else(|| "Flight: invalid destination index".to_string())?;
+            super::skills_complex::execute_flight_destination(state, player_idx, &option, undo)?;
+        }
         ChoiceResolution::MasterOfChaosGoldChoice => {}
         _ => unreachable!("non-skill choice passed to skill resolution"),
     }
@@ -300,10 +366,19 @@ pub(crate) fn after_resolution(
     state: &mut GameState,
     player_idx: usize,
     skill_id: Option<&mk_types::ids::SkillId>,
+    is_borrowed: bool,
     choice_index: usize,
 ) {
+    if is_borrowed {
+        return;
+    }
     if let Some(sid) = skill_id {
-        if sid.as_str() == SKILL_KRANG_BATTLE_FRENZY && choice_index == 1 {
+        if choice_index == 1
+            && matches!(
+                sid.as_str(),
+                SKILL_KRANG_BATTLE_FRENZY | SKILL_KRANG_ARCANE_DISGUISE
+            )
+        {
             let flipped = &mut state.players[player_idx].skill_flip_state.flipped_skills;
             if !flipped.contains(sid) {
                 flipped.push(sid.clone());

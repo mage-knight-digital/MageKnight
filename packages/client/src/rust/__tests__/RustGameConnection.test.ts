@@ -7,6 +7,7 @@ import {
   ACHIEVEMENT_GREATEST_LOOT,
   ACHIEVEMENT_MODE_COMPETITIVE,
   ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+  ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   ACHIEVEMENT_MODE_SOLO,
   ALL_ACHIEVEMENT_CATEGORIES,
   ALL_SCORING_MODULE_TYPES,
@@ -36,12 +37,14 @@ import {
   ROUND_PHASE_TACTICS_SELECTION,
   SCENARIO_FIRST_RECONNAISSANCE,
   SCENARIO_FULL_CONQUEST_2P,
+  SCENARIO_FULL_COOPERATION_2P,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_MINE,
   SCORING_MODULE_OBJECTIVE_COMPLETION,
   SCORING_MODULE_RELIC,
   SCORING_MODULE_TIME_EFFICIENCY,
+  SCORING_MODULE_VICTORY_POINTS,
   SCORING_MODULE_VOLKARE,
   type SidewaysAs as SharedSidewaysAs,
   TACTIC_RETHINK,
@@ -61,6 +64,7 @@ import type {
   BaseScoreMode,
   CardId,
   ClientGameState,
+  ClientMessage,
   ClientOffers,
   CreateGameRequest,
   DayNightSequence,
@@ -76,9 +80,12 @@ import {
   RustGameConnection,
   type RustGameConnectionOptions,
 } from "../RustGameConnection";
+import { isActionToken } from "../decodeServerMessage";
 import { findAction, hasAction } from "../legalActionUtils";
 import {
+  ERR_DEBUG_UNAVAILABLE,
   ERR_GAME_NOT_FOUND,
+  ERR_INVALID_PAYLOAD,
   ERR_PROTOCOL_MISMATCH,
   LOBBY_STATUS_LOBBY,
   PROTOCOL_MISMATCH_MESSAGE,
@@ -86,9 +93,11 @@ import {
   WS_CLOSE_POLICY_VIOLATION,
 } from "../onlineRoomApi";
 import {
+  createCityHexState,
   createMinimalState,
   TEST_CARD_CRYSTAL_MASTERY,
   TEST_CARD_REFRESHING_WALK,
+  TEST_RUINS_TOKEN_ALTAR_BLUE,
 } from "../../../__tests__/helpers/clientStateFixtures";
 import {
   MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN,
@@ -174,9 +183,17 @@ function typecheckAgainstGeneratedWireTypes(sourceText: string): string[] {
 
 function openConnection(
   sessionMode?: LiveSessionMode,
-  config?: { readonly autoHello?: boolean; readonly serverUrl?: string; readonly protocolHandshakeTimeoutMs?: number }
+  config?: {
+    readonly autoHello?: boolean;
+    readonly serverUrl?: string;
+    readonly protocolHandshakeTimeoutMs?: number;
+    readonly onClientMessage?: (msg: ClientMessage) => void;
+  }
 ) {
-  const wsHarness = installFakeWebSocket({ autoHello: config?.autoHello ?? true });
+  const wsHarness = installFakeWebSocket({
+    autoHello: config?.autoHello ?? true,
+    onClientMessage: config?.onClientMessage ? (msg) => config.onClientMessage?.(msg) : undefined,
+  });
   const options = {
     serverUrl: config?.serverUrl ?? "ws://localhost/ws",
     sessionMode,
@@ -231,7 +248,12 @@ export type WireContractParityChecks = [
   Assert<Equal<ClientGameState["darknessFallen"], boolean | undefined>>,
   Assert<Equal<ClientOffers["monasteryAdvancedActions"], CardId[]>>,
   Assert<Equal<LobbyState["dayNightSequence"], DayNightSequence | undefined>>,
+  Assert<Equal<LobbyState["balancedDevelopment"], boolean | undefined>>,
+  Assert<Equal<LobbyState["cityLevel"], number | undefined>>,
   Assert<Equal<CreateGameRequest["dayNightSequence"], DayNightSequence | null | undefined>>,
+  Assert<Equal<CreateGameRequest["balancedDevelopment"], boolean | null | undefined>>,
+  Assert<Equal<CreateGameRequest["cityLevel"], number | null | undefined>>,
+  Assert<Equal<NonNullable<ClientGameState["map"]["hexes"][string]["site"]>["cityLevel"], number | undefined>>,
   Assert<Equal<DayNightMode, DayNightSequence["mode"]>>,
   Assert<
     Equal<
@@ -246,14 +268,15 @@ export type WireContractParityChecks = [
     Equal<
       | typeof ACHIEVEMENT_MODE_COMPETITIVE
       | typeof ACHIEVEMENT_MODE_SOLO
-      | typeof ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+      | typeof ACHIEVEMENT_MODE_COOP_BEST_ONLY
+      | typeof ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
       AchievementMode
     >
   >,
   Assert<Equal<(typeof ALL_ACHIEVEMENT_CATEGORIES)[number], AchievementCategory>>,
   Assert<Equal<(typeof ALL_ACHIEVEMENT_CATEGORIES)["length"], 6>>,
   Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)[number], ScoringModuleType>>,
-  Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)["length"], 7>>,
+  Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)["length"], 8>>,
   Assert<Equal<SharedManaSourceType, ManaSourceType>>,
   Assert<
     Equal<
@@ -316,6 +339,8 @@ test("generated wire types enforce drifted variants and optionality at compile t
       CreateGameRequest,
       CreateGameRequest,
       CreateGameRequest,
+      CreateGameRequest,
+      CreateGameRequest,
       JoinGameRequest,
       JoinGameRequest,
     ] = [
@@ -324,6 +349,8 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { playerCount: 2, dayNightSequence: { mode: "custom", pattern: ["day", "night"] } },
       { playerCount: 2, dayNightSequence: { mode: "night_arrival", rerollInitialMana: true } },
       { playerCount: 2, dayNightSequence: { mode: "darkness_is_coming" } },
+      { playerCount: 2, cityLevel: 9 },
+      { playerCount: 2, cityLevel: null },
       {},
       { sessionToken: null },
     ];
@@ -333,8 +360,13 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "all_night" } },
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "night_arrival", rerollInitialMana: false } },
       { type: "new_game", hero: "arythea", dayNightSequence: { mode: "darkness_is_coming" } },
+      { type: "dev_launch_fixture" },
+      { type: "dev_launch_fixture", hero: "arythea", seed: 42, scenario: "exploration", dayNightSequence: null, balancedDevelopment: null, abandonSessionId: null, abandonSessionToken: null },
+      { type: "dev_launch_fixture", launchMode: "hotseat", scenarioId: "full_cooperation_2p", dayNightSequence: { mode: "all_night" }, balancedDevelopment: true },
       { type: "create_room", playerCount: 2, dayNightSequence: { mode: "all_day" } },
       { type: "create_room", playerCount: 2, dayNightSequence: { mode: "darkness_is_coming" } },
+      { type: "create_room", playerCount: 2, cityLevel: 11 },
+      { type: "new_game", hero: "arythea", cityLevel: 1 },
       { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
       { type: "action", action: "Undo", epoch: 0 },
     ];
@@ -379,10 +411,94 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const wrongStateRoundScheduleNull: ClientGameState["roundSchedule"] = null;
     export const wrongStateDarknessFallenNull: ClientGameState["darknessFallen"] = null;
     export const wrongLobbyDayNightNull: LobbyState["dayNightSequence"] = null;
+    export const wrongLobbyCityLevelNull: LobbyState["cityLevel"] = null;
     export const missingMonasteryOffers: ClientOffers = { units: [], advancedActions: [], spells: [] };
     export const nullMonasteryOffers: ClientOffers["monasteryAdvancedActions"] = null;
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(11);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(12);
+  expect(badDiagnostics.join("\n")).toContain(
+    "Type 'null' is not assignable to type 'number | undefined'."
+  );
+});
+
+test("sendNewGame forwards cityLevel for solo and hotseat and decodeServerMessage validates lobby cityLevel", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("cityLevel");
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        cityLevel: 9,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      cityLevel: 9,
+    });
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        cityLevel: 11,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: "hotseat",
+      cityLevel: 11,
+    });
+
+    const validLobbyBase = {
+      gameId: "ABCD23",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    conn.deliver(
+      JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: { ...validLobbyBase, cityLevel: 1 } })
+    );
+    conn.deliver(
+      JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: { ...validLobbyBase, cityLevel: 11 } })
+    );
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(2);
+    for (const invalid of [-1, 0, 12, "8"]) {
+      conn.deliver(
+        JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: { ...validLobbyBase, cityLevel: invalid } })
+      );
+    }
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(2);
+    expect(conn.options.onError).toHaveBeenCalledTimes(4);
+  } finally {
+    conn.connection.disconnect();
+  }
 });
 
 test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage validates it", () => {
@@ -800,6 +916,70 @@ test("sendNewGame forwards non-standard dayNightSequence and decodeServerMessage
     }
     expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(4);
     expect(conn.options.onError).toHaveBeenCalledTimes(10 + malformedOffersCases.length);
+
+    // 10. decodeServerMessage accepts valid map.hexes[*].ruinsToken and rejects missing/malformed ruinsToken.
+    const sampleHex = createCityHexState({ coord: { q: 0, r: 0 } });
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...validState,
+          map: {
+            ...validState.map,
+            hexes: {
+              "0,0": { ...sampleHex, ruinsToken: null },
+              "1,0": {
+                ...sampleHex,
+                coord: { q: 1, r: 0 },
+                ruinsToken: { isRevealed: false, tokenId: null },
+              },
+              "0,1": {
+                ...sampleHex,
+                coord: { q: 0, r: 1 },
+                ruinsToken: { isRevealed: true, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE },
+              },
+            },
+          },
+        },
+        legal_actions: [],
+        epoch: 11,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(5);
+    expect(conn.options.onGameUpdate.mock.calls[4]?.[0].map.hexes["0,1"]?.ruinsToken).toEqual({
+      isRevealed: true,
+      tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE,
+    });
+
+    const legacyHex = Object.fromEntries(
+      Object.entries(sampleHex).filter(([key]) => key !== "ruinsToken")
+    );
+    const malformedRuinsHexCases: unknown[] = [
+      legacyHex,
+      { ...sampleHex, ruinsToken: { isRevealed: false, tokenId: TEST_RUINS_TOKEN_ALTAR_BLUE } },
+      { ...sampleHex, ruinsToken: { isRevealed: true, tokenId: null } },
+      { ...sampleHex, ruinsToken: { isRevealed: true, tokenId: "" } },
+      { ...sampleHex, ruinsToken: "altar_blue" },
+    ];
+    for (const badHex of malformedRuinsHexCases) {
+      conn.deliver(
+        JSON.stringify({
+          type: SERVER_MSG_STATE_UPDATE,
+          state: {
+            ...validState,
+            map: { ...validState.map, hexes: { "0,0": badHex } },
+          },
+          legal_actions: [],
+          epoch: 12,
+          events: [],
+        })
+      );
+    }
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(5);
+    expect(conn.options.onError).toHaveBeenCalledTimes(
+      10 + malformedOffersCases.length + malformedRuinsHexCases.length
+    );
   } finally {
     conn.connection.disconnect();
   }
@@ -818,8 +998,9 @@ test("shared scoring wire constants match ts-rs generated unions without duplica
     ACHIEVEMENT_MODE_COMPETITIVE,
     ACHIEVEMENT_MODE_SOLO,
     ACHIEVEMENT_MODE_COOP_BEST_ONLY,
+    ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   ];
-  expect(new Set(achievementModes).size).toBe(3);
+  expect(new Set(achievementModes).size).toBe(4);
 
   const expectedAchievementCategories = [
     ACHIEVEMENT_GREATEST_KNOWLEDGE,
@@ -841,8 +1022,9 @@ test("shared scoring wire constants match ts-rs generated unions without duplica
     SCORING_MODULE_RELIC,
     SCORING_MODULE_FACTION,
     SCORING_MODULE_VOLKARE,
+    SCORING_MODULE_VICTORY_POINTS,
   ];
-  expect(ALL_SCORING_MODULE_TYPES).toHaveLength(7);
+  expect(ALL_SCORING_MODULE_TYPES).toHaveLength(8);
   expect(new Set(ALL_SCORING_MODULE_TYPES).size).toBe(expectedScoringModuleTypes.length);
   expect([...ALL_SCORING_MODULE_TYPES]).toEqual(expectedScoringModuleTypes);
 });
@@ -1450,6 +1632,11 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(3);
     solo.deliver(JSON.stringify(fixture["plainError"]));
     expect(solo.options.onError).toHaveBeenLastCalledWith(expect.any(String), undefined);
+    solo.deliver(JSON.stringify(fixture["debugUnavailableError"]));
+    expect(solo.options.onError).toHaveBeenLastCalledWith(
+      expect.any(String),
+      ERR_DEBUG_UNAVAILABLE
+    );
 
     online.deliver(JSON.stringify(fixture["joined"]));
     online.deliver(JSON.stringify(fixture["lobbyUpdate"]));
@@ -1502,11 +1689,12 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       { ...validUpdate, epoch: -1 },
       { ...validUpdate, epoch: Number.MAX_SAFE_INTEGER + 1 },
       { ...validUpdate, legal_actions: [{ SelectTactic: null }] },
+      { ...validUpdate, legal_actions: [{ ResolveVolkareAttack: { decision: null } }] },
       { ...validUpdate, events: [null] },
       { ...validUpdate, state: { ...initial, players: [null] } },
     ];
     invalidUpdates.forEach((update) => solo.deliver(JSON.stringify(update)));
-    expect(solo.options.onError).toHaveBeenCalledTimes(2 + invalidUpdates.length);
+    expect(solo.options.onError).toHaveBeenCalledTimes(3 + invalidUpdates.length);
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(3);
 
     // Rust uses an empty current player ID when there is no current selector.
@@ -1519,6 +1707,8 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     // Compile-time verification: every live Rust frame and exhaustive sample must typecheck
     // directly against the ts-rs generated declarations under strict TypeScript.
     const samples = fixture["contractSamples"] as Record<string, unknown>;
+    const legalActions = samples["legalActions"];
+    expect(Array.isArray(legalActions) && legalActions.every(isActionToken)).toBe(true);
 
     // Lock Setup UI's expandDayNightSequencePreview directly to Rust's authoritative roundSchedule.
     solo.deliver(
@@ -1640,10 +1830,12 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
         ${JSON.stringify(fixture["cooperativeProposerPending"])},
         ${JSON.stringify(fixture["cooperativeResponderPending"])},
         ${JSON.stringify(fixture["plainError"])},
+        ${JSON.stringify(fixture["debugUnavailableError"])},
       ];
       export const liveClientFrames: ClientMessage[] = [
         ${JSON.stringify(fixture["action"])},
         ${JSON.stringify(fixture["confirm"])},
+        ${JSON.stringify(fixture["devLaunchFixture"])},
       ];
       export const allLegalActions: LegalAction[] = ${JSON.stringify(samples["legalActions"])};
       export const allEvents: GameEvent[] = ${JSON.stringify(samples["events"])};
@@ -1664,23 +1856,936 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
   }
 });
 
-test("rejects the protocol used before monastery offers became required", () => {
-  const previousOffersProtocolVersion = 1;
-  const { connection, deliver, options } = openConnection(SESSION_MODE_ONLINE, {
-    autoHello: false,
-  });
-
+test("sendNewGame forwards balancedDevelopment only on co-op hotseat and decodeServerMessage validates lobby flag", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
   try {
-    deliver(JSON.stringify({
-      type: SERVER_MSG_HELLO,
-      protocolVersion: previousOffersProtocolVersion,
-    }));
-    expect(options.onStatusChange).toHaveBeenLastCalledWith("error");
-    expect(options.onError).toHaveBeenCalledWith(
-      PROTOCOL_MISMATCH_MESSAGE,
-      ERR_PROTOCOL_MISMATCH
+    // 1. Co-op hotseat forwards balancedDevelopment: true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_COOPERATION_2P,
+        balancedDevelopment: true,
+      },
+      42
     );
+    expect(JSON.parse(conn.sent[0]!)).toMatchObject({
+      type: "new_game",
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      balancedDevelopment: true,
+    });
+
+    // 2. Competitive hotseat omits balancedDevelopment even if accidentally set.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        balancedDevelopment: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).not.toHaveProperty("balancedDevelopment");
+
+    // 3. decodeServerMessage accepts boolean lobby.balancedDevelopment and rejects non-boolean.
+    const baseLobby = {
+      gameId: "ROOM42",
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, balancedDevelopment: true },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls[0]?.[0].balancedDevelopment).toBe(true);
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, balancedDevelopment: "yes" },
+      })
+    );
+    expect(conn.options.onLobbyUpdate).toHaveBeenCalledTimes(1);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
   } finally {
-    connection.disconnect();
+    conn.connection.disconnect();
+  }
+});
+
+test("rejects protocols predating the Volkare attack decision", () => {
+  for (const previousProtocolVersion of [1, 2, 3]) {
+    const { connection, deliver, options } = openConnection(SESSION_MODE_ONLINE, {
+      autoHello: false,
+    });
+
+    try {
+      deliver(JSON.stringify({
+        type: SERVER_MSG_HELLO,
+        protocolVersion: previousProtocolVersion,
+      }));
+      expect(options.onStatusChange).toHaveBeenLastCalledWith("error");
+      expect(options.onError).toHaveBeenCalledWith(
+        PROTOCOL_MISMATCH_MESSAGE,
+        ERR_PROTOCOL_MISMATCH
+      );
+    } finally {
+      connection.disconnect();
+    }
+  }
+});
+
+test("sendDevFixture guards non-local/unestablished sockets, overrides hotseat for drills, and rolls back on error", () => {
+  const onlineConn = openConnection(SESSION_MODE_ONLINE);
+  try {
+    expect(
+      onlineConn.connection.sendDevFixture(
+        {
+          launchMode: GAME_LAUNCH_MODE_SOLO,
+          playerIds: ["player_0"],
+          heroIds: [HERO_ARYTHEA],
+          seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+          scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        },
+        { seed: 42 }
+      )
+    ).toBe(false);
+    expect(onlineConn.sent).toHaveLength(0);
+  } finally {
+    onlineConn.connection.disconnect();
+  }
+
+  const hotseatConfig = {
+    launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+    playerIds: ["player_0", "player_1"],
+    heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+    seats: [
+      { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+      { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    ],
+    scenarioId: SCENARIO_FULL_CONQUEST_2P,
+  };
+  const localConn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // Rejected before a local session is established.
+    expect(localConn.connection.sendDevFixture(hotseatConfig, { seed: 42 })).toBe(false);
+
+    localConn.deliver(
+      JSON.stringify({
+        type: "local_session_created",
+        sessionId: "sess_prev",
+        sessionToken: "tok_prev",
+      })
+    );
+    localConn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        legal_actions: ["EndTurn"],
+        epoch: 4,
+        events: [],
+      })
+    );
+
+    // Scenario fixture launches as solo (not hotseat) and carries abandon credentials.
+    const combatJson = JSON.stringify({
+      type: "CombatDrill",
+      enemy_tokens: ["diggers_1"],
+      is_fortified: false,
+    });
+    expect(
+      localConn.connection.sendDevFixture(hotseatConfig, { seed: 99, scenario: combatJson })
+    ).toBe(true);
+    // Rejects overlapping fixture launch while awaiting replacement snapshot.
+    expect(localConn.connection.sendDevFixture(hotseatConfig, { seed: 100 })).toBe(false);
+    expect(localConn.sent).toHaveLength(1);
+    const drillFrame = JSON.parse(localConn.sent[0]!);
+    expect(drillFrame).toEqual({
+      type: "dev_launch_fixture",
+      hero: HERO_ARYTHEA,
+      seed: 99,
+      scenario: combatJson,
+      abandonSessionId: "sess_prev",
+      abandonSessionToken: "tok_prev",
+    });
+
+    // Server error restores previous local session and epoch.
+    localConn.deliver(
+      JSON.stringify({
+        type: "error",
+        message: "bad enemy",
+        errorCode: ERR_INVALID_PAYLOAD,
+      })
+    );
+    expect(localConn.connection.hasResumableLocalSession()).toBe(true);
+    expect(localConn.options.onError).toHaveBeenLastCalledWith("bad enemy", ERR_INVALID_PAYLOAD);
+
+    // Custom-seed restart without scenario preserves hotseat launch mode & seats.
+    expect(localConn.connection.sendDevFixture(hotseatConfig, { seed: 1234 })).toBe(true);
+    const restartFrame = JSON.parse(localConn.sent[1]!);
+    expect(restartFrame).toEqual({
+      type: "dev_launch_fixture",
+      seed: 1234,
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      players: [
+        { playerId: "player_0", hero: HERO_ARYTHEA },
+        { playerId: "player_1", hero: HERO_TOVAK },
+      ],
+      abandonSessionId: "sess_prev",
+      abandonSessionToken: "tok_prev",
+    });
+
+    // Debug-unavailable error also restores previous local session.
+    localConn.deliver(
+      JSON.stringify({
+        type: "error",
+        message: "unavailable",
+        errorCode: ERR_DEBUG_UNAVAILABLE,
+      })
+    );
+    expect(localConn.connection.hasResumableLocalSession()).toBe(true);
+    expect(localConn.options.onError).toHaveBeenLastCalledWith(
+      "unavailable",
+      ERR_DEBUG_UNAVAILABLE
+    );
+
+    // Custom-seed restart forwards dayNightSequence & balancedDevelopment on co-op hotseat (F1).
+    const coopNightConfig = {
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      playerIds: ["player_0", "player_1"],
+      heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+      seats: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+      ],
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT },
+      balancedDevelopment: true,
+    };
+    expect(localConn.connection.sendDevFixture(coopNightConfig, { seed: 2222 })).toBe(true);
+    expect(JSON.parse(localConn.sent[2]!)).toEqual({
+      type: "dev_launch_fixture",
+      seed: 2222,
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      players: [
+        { playerId: "player_0", hero: HERO_ARYTHEA },
+        { playerId: "player_1", hero: HERO_TOVAK },
+      ],
+      dayNightSequence: { mode: DAY_NIGHT_MODE_ALL_NIGHT },
+      balancedDevelopment: true,
+      abandonSessionId: "sess_prev",
+      abandonSessionToken: "tok_prev",
+    });
+
+    // Restore session via server error, then verify drill scenario omits dayNightSequence/balancedDevelopment.
+    localConn.deliver(
+      JSON.stringify({
+        type: "error",
+        message: "retry",
+        errorCode: ERR_INVALID_PAYLOAD,
+      })
+    );
+    expect(
+      localConn.connection.sendDevFixture(coopNightConfig, { seed: 2223, scenario: "exploration" })
+    ).toBe(true);
+    const drillOnly = JSON.parse(localConn.sent[3]!);
+    expect(drillOnly).not.toHaveProperty("dayNightSequence");
+    expect(drillOnly).not.toHaveProperty("balancedDevelopment");
+
+    // Restore session, then verify throwing ws.send rolls back state and preserves resumability (F2).
+    const throwingConn = openConnection(SESSION_MODE_LOCAL, {
+      onClientMessage: (msg) => {
+        if (msg.type === "dev_launch_fixture" && msg.seed === 2224) {
+          throw new Error("socket send boom");
+        }
+      },
+    });
+    try {
+      throwingConn.deliver(
+        JSON.stringify({
+          type: "local_session_created",
+          sessionId: "sess_throw",
+          sessionToken: "tok_throw",
+        })
+      );
+      throwingConn.deliver(
+        JSON.stringify({
+          type: SERVER_MSG_STATE_UPDATE,
+          state: createMinimalState(),
+          legal_actions: ["EndTurn"],
+          epoch: 1,
+          events: [],
+        })
+      );
+      expect(throwingConn.connection.sendDevFixture(coopNightConfig, { seed: 2224 })).toBe(false);
+      expect(throwingConn.connection.hasResumableLocalSession()).toBe(true);
+      expect(throwingConn.connection.sendDevFixture(coopNightConfig, { seed: 2225 })).toBe(true);
+      expect(JSON.parse(throwingConn.sent[1]!)).toMatchObject({ seed: 2225 });
+    } finally {
+      throwingConn.connection.disconnect();
+    }
+  } finally {
+    localConn.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards justFameVariant for solo and hotseat and typechecks against generated ClientMessage", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Omitted when false/undefined.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("justFameVariant");
+
+    // 2. Forwarded for Solo when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        justFameVariant: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      justFameVariant: true,
+    });
+
+    // 3. Forwarded for Hotseat when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        justFameVariant: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      justFameVariant: true,
+    });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const withTrue: ClientMessage = { type: "new_game", justFameVariant: true };
+      export const withNull: ClientMessage = { type: "new_game", justFameVariant: null };
+      export const omitted: ClientMessage = { type: "new_game" };
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const badType: ClientMessage = { type: "new_game", justFameVariant: "yes" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards randomCities for solo and hotseat and typechecks against generated wire types", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Omitted when false/undefined.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("randomCities");
+
+    // 2. Forwarded for Solo when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        randomCities: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      randomCities: true,
+    });
+
+    // 3. Forwarded for Hotseat when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        randomCities: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      randomCities: true,
+    });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage, CreateGameRequest, LobbyState } from "${importPath}";
+      export const msgTrue: ClientMessage = { type: "new_game", randomCities: true };
+      export const msgNull: ClientMessage = { type: "new_game", randomCities: null };
+      export const roomTrue: ClientMessage = { type: "create_room", playerCount: 2, randomCities: true };
+      export const reqTrue: CreateGameRequest = { playerCount: 2, randomCities: true };
+      export const reqNull: CreateGameRequest = { playerCount: 2, randomCities: null };
+      export const lobbyFlag: LobbyState["randomCities"] = true;
+      export const lobbyOmitted: LobbyState["randomCities"] = undefined;
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const badType: ClientMessage = { type: "new_game", randomCities: "yes" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+
+    // F1: decodeServerMessage accepts boolean lobby.randomCities and rejects non-boolean.
+    const baseLobby = {
+      gameId: "ROOM01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: "lobby" as const,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const beforeValid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: { ...baseLobby, randomCities: true },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls[beforeValid]?.[0].randomCities).toBe(true);
+
+    const beforeInvalid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: { ...baseLobby, randomCities: "yes" },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls.length).toBe(beforeInvalid);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards randomTileOrientation for solo and hotseat and typechecks against generated wire types", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Omitted when false/undefined.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("randomTileOrientation");
+
+    // 2. Forwarded for Solo when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        randomTileOrientation: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      randomTileOrientation: true,
+    });
+
+    // 3. Forwarded for Hotseat when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        randomTileOrientation: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      randomTileOrientation: true,
+    });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage, CreateGameRequest, LobbyState } from "${importPath}";
+      export const msgTrue: ClientMessage = { type: "new_game", randomTileOrientation: true };
+      export const msgNull: ClientMessage = { type: "new_game", randomTileOrientation: null };
+      export const roomTrue: ClientMessage = { type: "create_room", playerCount: 2, randomTileOrientation: true };
+      export const reqTrue: CreateGameRequest = { playerCount: 2, randomTileOrientation: true };
+      export const reqNull: CreateGameRequest = { playerCount: 2, randomTileOrientation: null };
+      export const lobbyFlag: LobbyState["randomTileOrientation"] = true;
+      export const lobbyOmitted: LobbyState["randomTileOrientation"] = undefined;
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const badType: ClientMessage = { type: "new_game", randomTileOrientation: "yes" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+
+    // decodeServerMessage accepts boolean lobby.randomTileOrientation and rejects non-boolean.
+    const baseLobby = {
+      gameId: "ROOM01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const beforeValid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, randomTileOrientation: true },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls[beforeValid]?.[0].randomTileOrientation).toBe(
+      true
+    );
+
+    const beforeInvalid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, randomTileOrientation: "yes" },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls.length).toBe(beforeInvalid);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards ambushVariant for solo and hotseat and typechecks against generated wire types", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Omitted when false/undefined.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("ambushVariant");
+
+    // 2. Forwarded for Solo when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        ambushVariant: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      ambushVariant: true,
+    });
+
+    // 3. Forwarded for Hotseat when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        ambushVariant: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      ambushVariant: true,
+    });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientGameState, ClientMessage, CreateGameRequest, LobbyState } from "${importPath}";
+      export const msgTrue: ClientMessage = { type: "new_game", ambushVariant: true };
+      export const msgNull: ClientMessage = { type: "new_game", ambushVariant: null };
+      export const roomTrue: ClientMessage = { type: "create_room", playerCount: 2, ambushVariant: true };
+      export const roomNull: ClientMessage = { type: "create_room", playerCount: 2, ambushVariant: null };
+      export const reqTrue: CreateGameRequest = { playerCount: 2, ambushVariant: true };
+      export const reqNull: CreateGameRequest = { playerCount: 2, ambushVariant: null };
+      export const lobbyFlag: LobbyState["ambushVariant"] = true;
+      export const lobbyOmitted: LobbyState["ambushVariant"] = undefined;
+      export const stateFlag: ClientGameState["ambushVariant"] = true;
+      export const stateOmitted: ClientGameState["ambushVariant"] = undefined;
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const badType: ClientMessage = { type: "new_game", ambushVariant: "yes" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+
+    // decodeServerMessage accepts boolean lobby.ambushVariant and rejects non-boolean.
+    const baseLobby = {
+      gameId: "ROOM01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const beforeValid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, ambushVariant: true },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls[beforeValid]?.[0].ambushVariant).toBe(true);
+
+    const beforeInvalid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, ambushVariant: "yes" },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls.length).toBe(beforeInvalid);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+
+    // decodeServerMessage accepts boolean/omitted state.ambushVariant and rejects non-boolean.
+    const beforeStateOmitted = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        events: [],
+        legal_actions: [],
+        epoch: 0,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls[beforeStateOmitted]?.[0].ambushVariant).toBeUndefined();
+
+    const beforeStateValid = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { ambushVariant: true }),
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls[beforeStateValid]?.[0].ambushVariant).toBe(true);
+
+    const errorsBeforeStateInvalid = conn.options.onError.mock.calls.length;
+    const updatesBeforeStateInvalid = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { ambushVariant: "false" }),
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls.length).toBe(updatesBeforeStateInvalid);
+    expect(conn.options.onError.mock.calls.length).toBe(errorsBeforeStateInvalid + 1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+
+test("sendConcede sends out-of-band concede message and generated types accept optional fields", () => {
+  const conn = openConnection(SESSION_MODE_ONLINE, { autoHello: false });
+  try {
+    expect(conn.connection.sendConcede()).toBe(false);
+    conn.deliver(JSON.stringify({ type: SERVER_MSG_HELLO, protocolVersion: PROTOCOL_VERSION }));
+    expect(conn.connection.sendConcede()).toBe(true);
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!)).toEqual({ type: "concede" });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage, ClientGameState, FinalScoreResult } from "${importPath}";
+      export const msg: ClientMessage = { type: "concede" };
+      export type HasConcedeAllowed = ClientGameState["concedeAllowed"];
+      export type HasConcededBy = FinalScoreResult["concededByPlayerId"];
+      export const acceptBool: HasConcedeAllowed = true;
+      export const acceptUndef: HasConcedeAllowed = undefined;
+      export const acceptStr: HasConcededBy = "player_0";
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    // Non-boolean concedeAllowed must be rejected by decodeServerMessage
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { concedeAllowed: "yes" }),
+        legal_actions: [],
+        epoch: 0,
+        events: [],
+      })
+    );
+    expect(conn.options.onGameUpdate).toHaveBeenCalledTimes(0);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards pursuitVariant for solo and hotseat and typechecks against generated wire types", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // 1. Omitted when false/undefined.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("pursuitVariant");
+
+    // 2. Forwarded for Solo when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        pursuitVariant: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      pursuitVariant: true,
+    });
+
+    // 3. Forwarded for Hotseat when true.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        pursuitVariant: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      pursuitVariant: true,
+    });
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientGameState, ClientMessage, ClientPursuingEnemy, CreateGameRequest, LobbyState } from "${importPath}";
+      export const msgTrue: ClientMessage = { type: "new_game", pursuitVariant: true };
+      export const msgNull: ClientMessage = { type: "new_game", pursuitVariant: null };
+      export const roomTrue: ClientMessage = { type: "create_room", playerCount: 2, pursuitVariant: true };
+      export const reqTrue: CreateGameRequest = { playerCount: 2, pursuitVariant: true };
+      export const reqNull: CreateGameRequest = { playerCount: 2, pursuitVariant: null };
+      export const lobbyFlag: LobbyState["pursuitVariant"] = true;
+      export const lobbyOmitted: LobbyState["pursuitVariant"] = undefined;
+      export const stateFlag: ClientGameState["pursuitVariant"] = true;
+      export const rampType: ClientPursuingEnemy["rampagingType"] = "orc_marauder";
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const badType: ClientMessage = { type: "new_game", pursuitVariant: "yes" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+
+    // decodeServerMessage accepts boolean lobby.pursuitVariant and rejects non-boolean.
+    const baseLobby = {
+      gameId: "ROOM01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: "lobby" as const,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const beforeValid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: { ...baseLobby, pursuitVariant: true },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls[beforeValid]?.[0].pursuitVariant).toBe(true);
+
+    const beforeInvalid = conn.options.onLobbyUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: { ...baseLobby, pursuitVariant: "yes" },
+      })
+    );
+    expect(conn.options.onLobbyUpdate.mock.calls.length).toBe(beforeInvalid);
+    expect(conn.options.onError).toHaveBeenCalledTimes(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards controlOverOffers only for solo launches", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("controlOverOffers");
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        controlOverOffers: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      controlOverOffers: true,
+    });
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        controlOverOffers: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).not.toHaveProperty("controlOverOffers");
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const msgTrue: ClientMessage = { type: "new_game", controlOverOffers: true };
+      export const msgNull: ClientMessage = { type: "new_game", controlOverOffers: null };
+    `);
+    expect(validDiagnostics).toEqual([]);
+  } finally {
+    conn.connection.disconnect();
   }
 });

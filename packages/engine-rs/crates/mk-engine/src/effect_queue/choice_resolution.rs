@@ -26,6 +26,21 @@ pub enum ResolveChoiceError {
     InternalError(String),
 }
 
+fn restore_choice_interrupted_turn_start_pending(state: &mut GameState, player_idx: usize) {
+    // Encounter-wide stashes (Volkare attack and coop Step 8) keep their own stash across
+    // multiple actions and restore only when the encounter hands control back.
+    if state
+        .pending_volkare_attack
+        .as_ref()
+        .is_none_or(|a| a.target_player_idx != player_idx)
+        && crate::cooperative_assault::cooperative_end_turn_participant(state) != Some(player_idx)
+    {
+        state.players[player_idx]
+            .pending
+            .restore_stashed_turn_start_pending();
+    }
+}
+
 /// Resolve a pending choice by picking one of the available options.
 ///
 /// The chosen option is pushed into a new effect queue along with any
@@ -73,7 +88,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
 
     // Apply resolution-specific side-effects before enqueueing the chosen effect
     match &resolution {
-        ChoiceResolution::Standard => {}
+        ChoiceResolution::Standard | ChoiceResolution::BorrowedSkill => {}
         ChoiceResolution::CrystallizeConsume => {
             if let CardEffect::GainCrystal { color: Some(color) } = &chosen_effect {
                 if !super::multi_step::consume_crystallize_source(state, player_idx, *color) {
@@ -140,14 +155,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::BoostTarget {
             eligible_hand_indices,
         } => {
-            // Move the selected card from hand to play_area
-            if choice_index < eligible_hand_indices.len() {
-                let hand_idx = eligible_hand_indices[choice_index];
-                let player = &mut state.players[player_idx];
-                if hand_idx < player.hand.len() {
-                    let card = player.hand.remove(hand_idx);
-                    player.play_area.push(card);
-                }
+            if let Some(&hand_idx) = eligible_hand_indices.get(choice_index) {
+                super::multi_step::move_boost_target_to_play_area(state, player_idx, hand_idx);
             }
         }
         ChoiceResolution::ReadyUnitTarget {
@@ -188,6 +197,30 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 ));
             }
         }
+        ChoiceResolution::ManaOverloadBonusSelect {
+            marked_color,
+            targets,
+        } => {
+            let Some(&target) = targets.get(choice_index) else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            if crate::skills::skills_interactive::consume_mana_overload_for_player(
+                state,
+                player_idx,
+                *marked_color,
+            ) {
+                super::atomic::apply_mana_overload_target(state, player_idx, target);
+            }
+            super::continuation::run_continuation(
+                state,
+                player_idx,
+                choice.continuation,
+                super::continuation::PendingChoiceAttribution::none(),
+                undo,
+            );
+            return Ok(());
+        }
         ChoiceResolution::UniversalPowerMana { .. }
         | ChoiceResolution::RegenerateMana { .. }
         | ChoiceResolution::DuelingTarget { .. }
@@ -195,19 +228,24 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::PolarizationConvert { .. }
         | ChoiceResolution::CurseTarget { .. }
         | ChoiceResolution::CurseMode { .. }
-        | ChoiceResolution::CurseAttackIndex { .. }
+        | ChoiceResolution::EnemyAttackIndex { .. }
         | ChoiceResolution::ForkedLightningTarget { .. }
         | ChoiceResolution::KnowYourPreyTarget { .. }
         | ChoiceResolution::KnowYourPreyOption { .. }
+        | ChoiceResolution::PuppetMasterMode
+        | ChoiceResolution::PuppetMasterKeepSelect { .. }
         | ChoiceResolution::PuppetMasterSelectToken { .. }
         | ChoiceResolution::PuppetMasterUseMode { .. }
         | ChoiceResolution::ShapeshiftCardSelect { .. }
         | ChoiceResolution::ShapeshiftTypeSelect { .. }
         | ChoiceResolution::RitualOfPainDiscard { .. }
         | ChoiceResolution::NaturesVengeanceTarget { .. }
+        | ChoiceResolution::WolfsHowlArmorTarget { .. }
+        | ChoiceResolution::WolfsHowlAttackTarget { .. }
         | ChoiceResolution::ManaOverloadColorSelect
         | ChoiceResolution::SourceOpeningDieSelect { .. }
         | ChoiceResolution::SecretWaysLake
+        | ChoiceResolution::FlightDestination { .. }
         | ChoiceResolution::MasterOfChaosGoldChoice => {
             if let Err(message) = crate::skills::choices::resolve(state, player_idx, choice_index, &choice, &resolution, undo.as_deref_mut()) {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
@@ -573,6 +611,115 @@ pub(crate) fn resolve_pending_choice_with_undo(
             // For basic/powered, fall through to normal queue drain which handles
             // the Compound { [effect, GainFame(1)] }.
         }
+        ChoiceResolution::OrbOfTwilightColor { colors } => {
+            if let Some(&color) = colors.get(choice_index) {
+                if !crate::faction_tokens::flip_source_die_for_orb(state, color) {
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                    return Err(ResolveChoiceError::InternalError(
+                        "Orb of Twilight: matching Source die is no longer available".into(),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        ChoiceResolution::MysticalMapSlot { slots } => {
+            let Some(&target_center) = slots.get(choice_index) else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            if let Err(err) = crate::movement::execute_explore_with_params(
+                state,
+                player_idx,
+                target_center,
+                None,
+                crate::faction_tokens::MYSTICAL_MAP_DISTANCE,
+                0,
+            ) {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(format!(
+                    "Mystical Map reveal failed: {err:?}"
+                )));
+            }
+            if let Some(stack) = undo.as_mut() {
+                stack.set_checkpoint();
+            }
+            return Ok(());
+        }
+        ChoiceResolution::TomeOfRelearningGiveSkill { eligible_skill_ids } => {
+            let Some(give_skill_id) = eligible_skill_ids.get(choice_index).cloned() else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            let offer_skill_ids = state.offers.common_skills.clone();
+            if offer_skill_ids.is_empty() {
+                return Ok(());
+            }
+            if offer_skill_ids.len() == 1 {
+                crate::faction_tokens::execute_tome_of_relearning_swap(
+                    state,
+                    player_idx,
+                    &give_skill_id,
+                    &offer_skill_ids[0],
+                    undo.as_deref_mut(),
+                );
+                return Ok(());
+            }
+            let options = vec![CardEffect::Noop; offer_skill_ids.len()];
+            state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+                card_id: None,
+                skill_id: None,
+                unit_instance_id: None,
+                options,
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::TomeOfRelearningTakeSkill {
+                    give_skill_id,
+                    offer_skill_ids,
+                },
+            }));
+            return Ok(());
+        }
+        ChoiceResolution::TomeOfRelearningTakeSkill {
+            give_skill_id,
+            offer_skill_ids,
+        } => {
+            let Some(take_skill_id) = offer_skill_ids.get(choice_index).cloned() else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            crate::faction_tokens::execute_tome_of_relearning_swap(
+                state,
+                player_idx,
+                give_skill_id,
+                &take_skill_id,
+                undo.as_deref_mut(),
+            );
+            return Ok(());
+        }
+        ChoiceResolution::MazeUnitSelect {
+            hex_coord,
+            site_type,
+            eligible_unit_indices,
+        } => {
+            let Some(&unit_idx_opt) = eligible_unit_indices.get(choice_index) else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            let chosen_unit_instance_id = unit_idx_opt.and_then(|idx| {
+                state.players[player_idx]
+                    .units
+                    .get(idx)
+                    .map(|u| u.instance_id.clone())
+            });
+            let baseline_move_points = state.players[player_idx].move_points;
+            state.players[player_idx].maze_entry = Some(MazeEntryState {
+                hex_coord: *hex_coord,
+                site_type: *site_type,
+                chosen_unit_instance_id,
+                baseline_move_points,
+            });
+            return Ok(());
+        }
     }
 
     let attribution = if let Some(card_id) = source_card_id.clone() {
@@ -594,5 +741,6 @@ pub(crate) fn resolve_pending_choice_with_undo(
         attribution,
         undo,
     );
+    restore_choice_interrupted_turn_start_pending(state, player_idx);
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Mode derivation — maps game state to one of 25 mode strings.
+//! Mode derivation — maps game state to one of 27 mode strings.
 //!
 //! The mode tells the network what "phase" the game is in, which determines
 //! what kinds of actions are available.
@@ -7,7 +7,10 @@ use mk_types::enums::RoundPhase;
 use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
-use crate::vocab::MODE_VOCAB;
+use crate::vocab::{
+    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_PURSUIT_MOVE_CHOICE,
+    MODE_PENDING_RAMPAGING_CHALLENGE, MODE_PENDING_VOLKARE_ATTACK, MODE_VOCAB,
+};
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
 pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
@@ -17,8 +20,12 @@ pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
 
 /// Derive the mode string from game state.
 pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
-    // Tactics selection takes priority
-    if state.round_phase == RoundPhase::TacticsSelection {
+    // Tactics selection and cooperative tactic removal (RL trains solo only, so reuse
+    // the existing tactics_selection mode to avoid shifting FEATURE_VOCABULARY_VERSION).
+    if matches!(
+        state.round_phase,
+        RoundPhase::TacticsSelection | RoundPhase::TacticRemoval
+    ) {
         return "tactics_selection";
     }
 
@@ -40,6 +47,7 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::BannerProtectionChoice => "pending_banner_protection",
             ActivePending::SourceOpeningReroll { .. } => "pending_source_opening_reroll",
             ActivePending::Meditation(_) => "pending_meditation",
+            ActivePending::VolkareAttack(_) => MODE_PENDING_VOLKARE_ATTACK,
             ActivePending::PlunderDecision => "pending_plunder_decision",
             ActivePending::UnitMaintenance(_) => "pending_unit_maintenance",
             ActivePending::TerrainCostReduction(ref tcr) => {
@@ -62,7 +70,11 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::TomeOfAllSpells(_) => "pending_choice",
             ActivePending::CircletOfProficiency(_) => "pending_choice",
             ActivePending::ArtifactSelection(_) => "pending_artifact_selection",
-            ActivePending::CrystalRollColorChoice { .. } => "pending_crystal_roll",
+            ActivePending::CrystalRollColorChoice { .. }
+            | ActivePending::CrystalChoice { .. } => "pending_crystal_roll",
+            ActivePending::ChallengeRampagingSelection(_) => MODE_PENDING_RAMPAGING_CHALLENGE,
+            ActivePending::PursuitMoveChoice(_) => MODE_PENDING_PURSUIT_MOVE_CHOICE,
+            ActivePending::ControlOverOffers { .. } => MODE_PENDING_CONTROL_OVER_OFFERS,
         };
     }
 
@@ -96,8 +108,9 @@ mod tests {
         LevelUpRewardPhase, MeditationPhase, PendingArtifactSelection, PendingBookOfWisdom,
         PendingCardEndTurnEffect, PendingChoice, PendingDecompose, PendingDiscardForBonus,
         PendingLevelUpReward, PendingMaximalEffect, PendingMeditation, PendingTacticDecision,
-        PendingTerrainCostReduction, PendingTraining, SelectEnemyTemplate, SiteReward,
-        SubsetSelectionKind, SubsetSelectionState, TerrainCostReductionMode,
+        PendingTerrainCostReduction, PendingTraining, PendingVolkareAttackChoice,
+        SelectEnemyTemplate, SiteReward, SubsetSelectionKind, SubsetSelectionState,
+        TerrainCostReductionMode,
     };
     use mk_types::state::CombatState;
 
@@ -228,6 +241,13 @@ mod tests {
                 }),
                 "pending_meditation",
             ),
+            (
+                ActivePending::VolkareAttack(PendingVolkareAttackChoice {
+                    can_flee: false,
+                    token_already_flipped: true,
+                }),
+                MODE_PENDING_VOLKARE_ATTACK,
+            ),
             (ActivePending::PlunderDecision, "pending_plunder_decision"),
             (
                 ActivePending::UnitMaintenance(Default::default()),
@@ -321,6 +341,37 @@ mod tests {
                     remaining_rolls: 1,
                 },
                 "pending_crystal_roll",
+            ),
+            (
+                ActivePending::ChallengeRampagingSelection(
+                    mk_types::pending::PendingRampagingChallenge {
+                        selected_hexes: vec![],
+                        available_hexes: vec![],
+                        origin: mk_types::pending::RampagingChallengeOrigin::Voluntary,
+                    },
+                ),
+                MODE_PENDING_RAMPAGING_CHALLENGE,
+            ),
+            (
+                ActivePending::PursuitMoveChoice(
+                    mk_types::pending::PendingPursuitMoveChoice {
+                        pursuer_id: 1,
+                        enemy_id: mk_types::ids::EnemyId::from("prowlers"),
+                        from: mk_types::hex::HexCoord::new(1, 1),
+                        candidate_hexes: vec![mk_types::hex::HexCoord::new(0, 1)],
+                        remaining_pursuer_ids: vec![],
+                        resume_end_turn: false,
+                        deferred_action: None,
+                    },
+                ),
+                MODE_PENDING_PURSUIT_MOVE_CHOICE,
+            ),
+            (
+                ActivePending::ControlOverOffers {
+                    can_remove_middle_aa: true,
+                    can_remove_middle_spell: true,
+                },
+                MODE_PENDING_CONTROL_OVER_OFFERS,
             ),
         ];
 

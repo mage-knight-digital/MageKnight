@@ -1,17 +1,24 @@
-import type { ClientMapState, ClientPlayer } from "../../../rust";
+import type { ClientMapState, ClientPlayer, ClientPursuingEnemy } from "../../../rust";
+import { shouldRenderCityMarker } from "../pixi/rendering/cityMarkers";
 
 export interface MapRenderSignatures {
   readonly combined: string;
   readonly tiles: string;
+  readonly cityMarkers: string;
+  readonly overlays: string;
   readonly tileSlots: string;
   readonly enemies: string;
+  readonly ruins: string;
   readonly shields: string;
 }
 
 export interface BoardLayerUpdatePlan {
   readonly renderBoardShape: boolean;
   readonly renderTiles: boolean;
+  readonly renderCityMarkers: boolean;
+  readonly renderOverlays: boolean;
   readonly renderEnemies: boolean;
+  readonly renderRuins: boolean;
   readonly renderShields: boolean;
 }
 
@@ -26,8 +33,11 @@ export interface DeferEnemiesParams {
 const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   combined: "",
   tiles: "",
+  cityMarkers: "",
+  overlays: "",
   tileSlots: "",
   enemies: "",
+  ruins: "",
   shields: "",
 };
 
@@ -36,7 +46,8 @@ const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
  * Used to prevent full board re-renders when unrelated game state changes across JSON updates.
  */
 export function computeMapRenderSignatures(
-  map: ClientMapState | null | undefined
+  map: ClientMapState | null | undefined,
+  pursuingEnemies: readonly ClientPursuingEnemy[] = []
 ): MapRenderSignatures {
   if (!map) return EMPTY_MAP_SIGNATURES;
 
@@ -62,6 +73,24 @@ export function computeMapRenderSignatures(
 
   const hexKeys = Object.keys(map.hexes).sort();
 
+  const cityMarkers = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      if (!hex || !shouldRenderCityMarker(hex)) return "";
+      return `${k}:${hex.tileId}:${hex.site.cityColor}`;
+    })
+    .filter(Boolean)
+    .join("|");
+
+  const overlays = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      if (!hex?.overlayTile) return "";
+      return `${k}:${hex.overlayTile}`;
+    })
+    .filter(Boolean)
+    .join("|");
+
   const enemies = hexKeys
     .map((k) => {
       const hex = map.hexes[k];
@@ -70,6 +99,22 @@ export function computeMapRenderSignatures(
         .map((e) => `${e.color}:${e.isRevealed ? 1 : 0}:${e.tokenId ?? ""}`)
         .join(",");
       return `${k}:${list}`;
+    })
+    .filter(Boolean)
+    .join("|");
+
+  const pursuerSig = pursuingEnemies
+    .map((p) => `${p.id}:${p.coord.q},${p.coord.r}:${p.targetPlayerId}:${p.isFlipped ? 1 : 0}:${p.tokenId}`)
+    .sort()
+    .join("|");
+  const combinedEnemies = pursuerSig ? `${enemies}::p:${pursuerSig}` : enemies;
+
+  const ruins = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      if (!hex || hex.ruinsToken === null) return "";
+      const hasEnemies = hex.enemies.length > 0 ? 1 : 0;
+      return `${k}:${hex.ruinsToken.isRevealed ? 1 : 0}:${hex.ruinsToken.tokenId ?? ""}:${hasEnemies}`;
     })
     .filter(Boolean)
     .join("|");
@@ -87,10 +132,13 @@ export function computeMapRenderSignatures(
     .join("|");
 
   return {
-    combined: `${tiles}#${tileSlots}#${enemies}#${shields}`,
+    combined: `${tiles}#${cityMarkers}#${overlays}#${tileSlots}#${combinedEnemies}#${ruins}#${shields}`,
     tiles,
+    cityMarkers,
+    overlays,
     tileSlots,
-    enemies,
+    enemies: combinedEnemies,
+    ruins,
     shields,
   };
 }
@@ -106,44 +154,94 @@ export function planBoardLayerUpdates(
     return {
       renderBoardShape: true,
       renderTiles: true,
+      renderCityMarkers: true,
+      renderOverlays: true,
       renderEnemies: true,
+      renderRuins: true,
       renderShields: true,
     };
   }
 
   const renderBoardShape = prev.tileSlots !== next.tileSlots;
   const renderTiles = prev.tiles !== next.tiles;
+  const renderCityMarkers = prev.cityMarkers !== next.cityMarkers;
+  const renderOverlays = prev.overlays !== next.overlays;
   const renderEnemies = prev.enemies !== next.enemies;
+  // Enemies and ruins each own only their prefixed children (`enemy-*` vs `ruins-*`), so
+  // unrelated enemy updates never clear ruins; shared-hex enemy presence is encoded in `ruins`.
+  const renderRuins = prev.ruins !== next.ruins;
   const renderShields = prev.shields !== next.shields;
 
   return {
     renderBoardShape,
     renderTiles,
+    renderCityMarkers,
+    renderOverlays,
     renderEnemies,
+    renderRuins,
     renderShields,
   };
 }
 
+export const INCOMPLETE_LAYER_SIGNATURE = "__incomplete__";
+
+export interface PostRenderSignatureOptions {
+  readonly deferEnemyCommit?: boolean;
+  readonly cityMarkersRenderIncomplete?: boolean;
+  readonly overlayRenderIncomplete?: boolean;
+  readonly enemyRenderIncomplete?: boolean;
+  readonly ruinsRenderIncomplete?: boolean;
+}
+
 /**
  * Resolve the signatures to commit after a render pass.
- * When enemy rendering was skipped or deferred (flip animation already in
- * flight, or tile-reveal callback still pending), preserve the previous signature
- * so a catch-up or interrupting render pass will still draw enemies.
+ * Preserves `prev` when enemy/ruins/cityMarker rendering was deferred (flip animation in flight or
+ * tile-reveal callback pending), and marks the layer `INCOMPLETE_LAYER_SIGNATURE` when a
+ * texture failed to load so any subsequent pass (retry, scrub-back, or removal) reconciles it
+ * without blocking unrelated layers.
  */
 export function resolvePostRenderMapSignatures(
   prev: MapRenderSignatures | null,
   next: MapRenderSignatures,
   layerPlan: BoardLayerUpdatePlan,
-  deferEnemyCommit: boolean
+  options: PostRenderSignatureOptions = {}
 ): MapRenderSignatures {
-  if (deferEnemyCommit && prev && layerPlan.renderEnemies) {
-    return {
-      ...next,
-      enemies: prev.enemies,
-    };
+  const deferEnemyCommit = Boolean(options.deferEnemyCommit);
+  const cityMarkers = options.cityMarkersRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : deferEnemyCommit && prev && layerPlan.renderCityMarkers
+      ? prev.cityMarkers
+      : next.cityMarkers;
+  const overlays = options.overlayRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : next.overlays;
+  const enemies = options.enemyRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : deferEnemyCommit && prev && layerPlan.renderEnemies
+      ? prev.enemies
+      : next.enemies;
+  const ruins = options.ruinsRenderIncomplete
+    ? INCOMPLETE_LAYER_SIGNATURE
+    : deferEnemyCommit && prev && layerPlan.renderRuins
+      ? prev.ruins
+      : next.ruins;
+
+  if (
+    cityMarkers === next.cityMarkers &&
+    overlays === next.overlays &&
+    enemies === next.enemies &&
+    ruins === next.ruins
+  ) {
+    return next;
   }
 
-  return next;
+  return {
+    ...next,
+    cityMarkers,
+    overlays,
+    enemies,
+    ruins,
+  };
 }
 
 /**

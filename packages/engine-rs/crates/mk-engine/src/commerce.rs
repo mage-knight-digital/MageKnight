@@ -7,14 +7,16 @@
 use mk_data::cards::{get_spell_color, CARD_WOUND};
 use mk_data::levels::get_level_stats;
 use mk_data::sites::{
-    healing_cost, is_inhabited, CITY_AA_PURCHASE_COST, CITY_ARTIFACT_PURCHASE_COST,
-    CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST, SPELL_PURCHASE_COST,
+    acts_as_magical_glade, healing_cost, is_inhabited, CITY_AA_PURCHASE_COST,
+    CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST,
+    SPELL_PURCHASE_COST,
 };
 use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
 use mk_types::enums::{BasicManaColor, RecruitSite, SiteType};
 use mk_types::ids::{CardId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
+use mk_types::modifier::RuleOverride;
 use mk_types::state::{GameState, PlayerFlags, PlayerState, PlayerUnit, Site};
 
 use crate::mana::can_afford_basic_mana;
@@ -24,6 +26,25 @@ const X_SPACE_REPUTATION: i8 = -7;
 // =============================================================================
 // Reputation & city shield influence bonus
 // =============================================================================
+
+/// Effective position on the Reputation track for `player_idx`.
+///
+/// Returns `0` when `RuleOverride::IgnoreReputation` is active (Krang's
+/// *Arcane Disguise* option 2), suppressing all reputation-track position
+/// effects without mutating `player.reputation` or suppressing city shields.
+pub(crate) fn effective_reputation(state: &GameState, player_idx: usize) -> i8 {
+    if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::IgnoreReputation) {
+        0
+    } else {
+        state.players[player_idx].reputation
+    }
+}
+
+/// Whether `player_idx` is blocked from interacting at inhabited sites by
+/// standing on the X space (`-7`) of the Reputation track.
+pub(crate) fn is_blocked_by_x_space_reputation(state: &GameState, player_idx: usize) -> bool {
+    effective_reputation(state, player_idx) == X_SPACE_REPUTATION
+}
 
 /// Reputation influence bonus table (asymmetric, per rulebook).
 ///
@@ -93,7 +114,7 @@ fn pending_interaction_bonus_with_rep_sign(
         return None;
     }
 
-    let rep_bonus = rep_sign * reputation_influence_bonus(player.reputation);
+    let rep_bonus = rep_sign * reputation_influence_bonus(effective_reputation(state, player_idx));
     let shield_bonus = if site.site_type == SiteType::City && site.is_conquered {
         hex_state
             .shield_tokens
@@ -165,29 +186,52 @@ pub(crate) struct CommerceSiteContext<'a> {
 
 /// Whether an inhabited site is accessible for general site interaction
 /// (BeginInteraction / healing). Village/Monastery/RefugeeCamp are always
-/// accessible; Keep/MageTower/City require conquest.
-pub(crate) fn site_accessible_for_interaction(site: &Site) -> bool {
+/// accessible; Keep/City require conquest; ownable Mage Towers require friendly ownership.
+pub(crate) fn site_accessible_for_interaction(
+    state: &GameState,
+    player_id: &PlayerId,
+    site: &Site,
+) -> bool {
     match site.site_type {
-        SiteType::Keep | SiteType::MageTower | SiteType::City => site.is_conquered,
+        SiteType::Keep => {
+            site.is_conquered && crate::movement::is_friendly_site(state, player_id, site)
+        }
+        SiteType::MageTower => {
+            site.is_conquered
+                && (!state.scenario_config.mage_towers_are_ownable
+                    || crate::movement::is_friendly_site(state, player_id, site))
+        }
+        SiteType::City => site.is_conquered,
         _ => true,
     }
 }
 
+/// Whether the current unit offer contains a unit recruitable at a Magical Glade
+/// (or Hidden Valley, which acts as a Magical Glade).
+pub(crate) fn has_glade_recruitable_unit_in_offer(state: &GameState) -> bool {
+    state.offers.units.iter().any(|u| {
+        get_unit(u.as_str())
+            .is_some_and(|def| def.recruit_sites.contains(&RecruitSite::MagicalGlade))
+    })
+}
+
 /// Whether the player can start an interaction window (`BeginInteraction`) at `site`.
-pub(crate) fn can_begin_interaction(player: &PlayerState, site: &Site) -> bool {
+pub(crate) fn can_begin_interaction(state: &GameState, player: &PlayerState, site: &Site) -> bool {
     let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
     let is_healing = player
         .flags
         .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+    let site_supports_interaction = is_inhabited(site.site_type)
+        || (acts_as_magical_glade(site.site_type) && has_glade_recruitable_unit_in_offer(state));
 
     !is_interacting
         && !is_healing
-        && is_inhabited(site.site_type)
+        && site_supports_interaction
         && !player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        && site_accessible_for_interaction(site)
-        && (site.site_type != SiteType::Monastery || !site.is_burned)
+        && site_accessible_for_interaction(state, &player.id, site)
+        && !site.is_burned
 }
 
 /// Common preconditions for all commerce and recruitment actions:
@@ -209,7 +253,7 @@ fn validate_commerce_context<'a>(
             "{action_name}: cannot interact with locals while resting"
         ));
     }
-    if player.reputation == X_SPACE_REPUTATION {
+    if is_blocked_by_x_space_reputation(state, player_idx) {
         return Err(format!("{action_name}: blocked by X-space reputation"));
     }
 
@@ -233,17 +277,30 @@ fn validate_commerce_context<'a>(
 }
 
 /// Healing cost per HP if this site is an accessible, unburned inhabited site that offers healing.
-pub(crate) fn site_healing_cost_if_accessible(site: &Site) -> Option<u32> {
-    if !is_inhabited(site.site_type) || !site_accessible_for_interaction(site) || site.is_burned {
+pub(crate) fn site_healing_cost_if_accessible(
+    state: &GameState,
+    player_id: &PlayerId,
+    site: &Site,
+) -> Option<u32> {
+    if !is_inhabited(site.site_type)
+        || !site_accessible_for_interaction(state, player_id, site)
+        || site.is_burned
+    {
         return None;
     }
     healing_cost(site.site_type)
 }
 
 /// Whether `site` supports Mage Tower spell purchases right now.
-pub(crate) fn can_buy_spell_at_mage_tower(site: &Site, player: &PlayerState) -> bool {
+pub(crate) fn can_buy_spell_at_mage_tower(
+    state: &GameState,
+    site: &Site,
+    player: &PlayerState,
+) -> bool {
     site.site_type == SiteType::MageTower
         && site.is_conquered
+        && (!state.scenario_config.mage_towers_are_ownable
+            || crate::movement::is_friendly_site(state, &player.id, site))
         && !player
             .flags
             .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
@@ -367,7 +424,8 @@ pub(crate) fn validate_interact_site(
     }
 
     let ctx = validate_commerce_context(state, player_idx, "InteractSite")?;
-    let cost_per_wound = site_healing_cost_if_accessible(ctx.site)
+    let cost_per_wound =
+        site_healing_cost_if_accessible(state, &state.players[player_idx].id, ctx.site)
         .ok_or_else(|| "InteractSite: site is not accessible for healing".to_string())?;
 
     let player = &state.players[player_idx];
@@ -400,7 +458,8 @@ pub(crate) fn validate_heal_unit_at_site(
     unit_instance_id: &UnitInstanceId,
 ) -> Result<UnitSiteHealPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "HealUnitAtSite")?;
-    let cost_per_hp = site_healing_cost_if_accessible(ctx.site)
+    let cost_per_hp =
+        site_healing_cost_if_accessible(state, &state.players[player_idx].id, ctx.site)
         .ok_or_else(|| "HealUnitAtSite: site is not accessible for healing".to_string())?;
 
     let player = &state.players[player_idx];
@@ -438,7 +497,7 @@ pub(crate) fn validate_buy_spell(
     let ctx = validate_commerce_context(state, player_idx, "BuySpell")?;
     let player = &state.players[player_idx];
 
-    if !can_buy_spell_at_mage_tower(ctx.site, player)
+    if !can_buy_spell_at_mage_tower(state, ctx.site, player)
         && !can_use_city_commerce(ctx.site, player, BasicManaColor::Blue)
     {
         return Err("BuySpell: site does not allow buying spells".into());
@@ -619,19 +678,31 @@ pub(crate) fn site_type_to_recruit_site(site_type: SiteType) -> Option<RecruitSi
         SiteType::Monastery => Some(RecruitSite::Monastery),
         SiteType::City => Some(RecruitSite::City),
         SiteType::RefugeeCamp => Some(RecruitSite::Camp),
-        SiteType::MagicalGlade => Some(RecruitSite::MagicalGlade),
+        SiteType::MagicalGlade | SiteType::HiddenValley => Some(RecruitSite::MagicalGlade),
         _ => None,
     }
 }
 
 /// Whether `site` is accessible for unit recruitment by `player_id`.
-pub(crate) fn site_accessible_for_recruitment(site: &Site, player_id: &PlayerId) -> bool {
+pub(crate) fn site_accessible_for_recruitment(
+    site: &Site,
+    player_id: &PlayerId,
+    allow_allied_keep: bool,
+) -> bool {
     if site.is_burned {
         return false;
     }
     match site.site_type {
-        SiteType::Village | SiteType::RefugeeCamp | SiteType::MagicalGlade => true,
-        SiteType::Keep | SiteType::MageTower => {
+        SiteType::Village
+        | SiteType::RefugeeCamp
+        | SiteType::MagicalGlade
+        | SiteType::HiddenValley => true,
+        SiteType::Keep => {
+            site.is_conquered
+                && (site.owner.as_ref().is_some_and(|o| o == player_id)
+                    || (allow_allied_keep && site.owner.is_some()))
+        }
+        SiteType::MageTower => {
             site.is_conquered && site.owner.as_ref().is_some_and(|o| o == player_id)
         }
         SiteType::City => site.is_conquered,
@@ -659,10 +730,14 @@ pub(crate) fn refugee_camp_cost_modifier(unit: &UnitDefinition) -> i32 {
 }
 
 /// Check if a unit can be recruited at the given site.
+///
+/// When `cross_recruit_keep_village_and_tower_monastery` is true (Conquer and Hold),
+/// Village units may also be recruited at Keeps and Monastery units at Mage Towers.
 pub(crate) fn unit_available_at_site(
     unit: &UnitDefinition,
     recruit_site: RecruitSite,
     city_color: Option<BasicManaColor>,
+    cross_recruit_keep_village_and_tower_monastery: bool,
 ) -> bool {
     match recruit_site {
         RecruitSite::Camp => true,
@@ -672,6 +747,14 @@ pub(crate) fn unit_available_at_site(
                 return true;
             }
             unit.recruit_sites.contains(&recruit_site)
+        }
+        RecruitSite::Keep if cross_recruit_keep_village_and_tower_monastery => {
+            unit.recruit_sites.contains(&RecruitSite::Keep)
+                || unit.recruit_sites.contains(&RecruitSite::Village)
+        }
+        RecruitSite::MageTower if cross_recruit_keep_village_and_tower_monastery => {
+            unit.recruit_sites.contains(&RecruitSite::MageTower)
+                || unit.recruit_sites.contains(&RecruitSite::Monastery)
         }
         _ => unit.recruit_sites.contains(&recruit_site),
     }
@@ -705,6 +788,20 @@ pub(crate) fn has_bonds_of_loyalty(player: &PlayerState) -> bool {
         .any(|s| s.as_str() == SKILL_NOROWAS_BONDS_OF_LOYALTY)
 }
 
+/// Bind `inst_id` to the Bonds of Loyalty slot when `player` has exceeded their
+/// normal level command slots and the Bonds slot is currently empty.
+pub(crate) fn maybe_bind_overflow_to_bonds_slot(
+    player: &mut PlayerState,
+    inst_id: mk_types::ids::UnitInstanceId,
+) {
+    if player.bonds_of_loyalty_unit_instance_id.is_none() && has_bonds_of_loyalty(player) {
+        let normal_slots = get_level_stats(player.level).command_slots as usize;
+        if player.units.len() > normal_slots {
+            player.bonds_of_loyalty_unit_instance_id = Some(inst_id);
+        }
+    }
+}
+
 /// Compute the influence cost to recruit `unit` at `site` (`recruit_site`),
 /// given the player's `effective_influence` (which already accounts for any
 /// unapplied blanket reputation + city shield bonus).
@@ -721,7 +818,7 @@ pub(crate) fn compute_unit_recruit_cost(
         .units_recruited_this_interaction
         .iter()
         .any(|id| is_hero_unit(id.as_str()));
-    let is_glade = site.site_type == SiteType::MagicalGlade;
+    let is_glade = acts_as_magical_glade(site.site_type);
     let rep_bonus_applied = player
         .flags
         .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
@@ -733,7 +830,7 @@ pub(crate) fn compute_unit_recruit_cost(
     let rep_delta = if is_glade {
         0
     } else {
-        let base_mod = reputation_cost_modifier(player.reputation);
+        let base_mod = reputation_cost_modifier(effective_reputation(state, player_idx));
         if unit.reversed_reputation && base_mod != 0 && !rep_bonus_applied {
             // Thugs, bonus not yet applied: the blanket bonus (clamped at 0)
             // is applied before payment, so charge exactly what leaves the
@@ -786,12 +883,16 @@ pub(crate) fn validate_recruit_unit(
     expected_cost: u32,
 ) -> Result<RecruitUnitPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "RecruitUnit")?;
+    if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::CannotRecruit) {
+        return Err("RecruitUnit: cannot recruit units this turn".into());
+    }
     let player = &state.players[player_idx];
 
     let recruit_site = site_type_to_recruit_site(ctx.site.site_type)
         .ok_or_else(|| "RecruitUnit: site does not allow recruitment".to_string())?;
 
-    if !site_accessible_for_recruitment(ctx.site, &player.id) {
+    let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    if !site_accessible_for_recruitment(ctx.site, &player.id, allow_allied_keep) {
         return Err("RecruitUnit: site is not accessible for recruitment".into());
     }
 
@@ -810,7 +911,14 @@ pub(crate) fn validate_recruit_unit(
     let unit_def = get_unit(unit_id.as_str())
         .ok_or_else(|| format!("RecruitUnit: unknown unit '{}'", unit_id.as_str()))?;
 
-    if !unit_available_at_site(unit_def, recruit_site, ctx.site.city_color) {
+    if !unit_available_at_site(
+        unit_def,
+        recruit_site,
+        ctx.site.city_color,
+        state
+            .scenario_config
+            .cross_recruit_keep_village_and_tower_monastery,
+    ) {
         return Err(format!(
             "RecruitUnit: unit '{}' is not available at {:?}",
             unit_id.as_str(),

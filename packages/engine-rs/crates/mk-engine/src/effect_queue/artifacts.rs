@@ -21,23 +21,25 @@ use crate::undo::UndoStack;
 // =============================================================================
 
 pub(super) fn apply_ready_all_units(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    for unit in &mut state.players[player_idx].units {
-        if unit.state == UnitState::Spent {
-            unit.state = UnitState::Ready;
-        }
+    let indices = crate::unit_eligibility::allowed_unit_indices(state, player_idx, |u| {
+        u.state == UnitState::Spent
+    });
+    for unit_idx in indices {
+        state.players[player_idx].units[unit_idx].state = UnitState::Ready;
     }
     ResolveResult::Applied
 }
 
 pub(super) fn apply_heal_all_units(state: &mut GameState, player_idx: usize) -> ResolveResult {
+    let indices =
+        crate::unit_eligibility::allowed_unit_indices(state, player_idx, |u| u.wounded);
     let player = &mut state.players[player_idx];
-    for unit in &mut player.units {
-        if unit.wounded {
-            unit.heal_completely();
-            let iid = unit.instance_id.clone();
-            if !player.units_healed_this_turn.contains(&iid) {
-                player.units_healed_this_turn.push(iid);
-            }
+    for unit_idx in indices {
+        let unit = &mut player.units[unit_idx];
+        unit.heal_completely();
+        let iid = unit.instance_id.clone();
+        if !player.units_healed_this_turn.contains(&iid) {
+            player.units_healed_this_turn.push(iid);
         }
     }
     ResolveResult::Applied
@@ -93,7 +95,7 @@ pub(super) fn apply_roll_die_for_wound(
     // Roll dice: for each black or red result, take a wound.
     let mut wounds = 0u32;
     for _ in 0..die_count {
-        let color = crate::mana::roll_die_color(&mut state.rng);
+        let color = ManaColor::roll(&mut state.rng);
         if matches!(color, ManaColor::Black | ManaColor::Red) {
             wounds += 1;
         }
@@ -161,7 +163,7 @@ pub(super) fn apply_choose_bonus_with_risk(
         }
     } else {
         // Execute the roll
-        let color = crate::mana::roll_die_color(&mut state.rng);
+        let color = ManaColor::roll(&mut state.rng);
         if let Some(stack) = undo.as_mut() {
             stack.set_checkpoint();
         }
@@ -190,7 +192,7 @@ pub(super) fn apply_roll_for_crystals(
 ) -> ResolveResult {
     let mut effects = Vec::new();
     for _ in 0..die_count {
-        let color = crate::mana::roll_die_color(&mut state.rng);
+        let color = ManaColor::roll(&mut state.rng);
         match color {
             ManaColor::Red => effects.push(CardEffect::GainCrystal {
                 color: Some(BasicManaColor::Red),
@@ -546,7 +548,7 @@ pub(super) fn apply_terrain_based_block(
         TimeOfDay::Night => Element::Ice,
     };
 
-    apply_gain_block(state, player_idx, cost as u32, element)
+    apply_gain_block(state, player_idx, cost as u32, element, None)
 }
 
 // =============================================================================

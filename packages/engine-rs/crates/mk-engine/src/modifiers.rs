@@ -4,13 +4,13 @@
 //! (`SelfScope`, `OtherPlayers`, `AllPlayers`, `OneUnit`, `AllUnits`, `OneEnemy`,
 //! `AllEnemies`), and the **target** being queried (`Player`, `Unit`, `Enemy`).
 
-use mk_types::enums::Element;
-use mk_types::ids::{ModifierId, PlayerId};
+use mk_types::enums::{CombatType, Element};
+use mk_types::ids::{CombatInstanceId, ModifierId, PlayerId};
 use mk_types::modifier::{
-    ActiveModifier, CombatValueType, ModifierDuration, ModifierEffect, ModifierScope,
-    ModifierSource, RuleOverride,
+    ActiveModifier, CombatValueType, LeadershipBonusType, ModifierDuration, ModifierEffect,
+    ModifierScope, ModifierSource, RuleOverride,
 };
-use mk_types::state::GameState;
+use mk_types::state::{ElementalValues, GameState};
 
 /// Typed target for querying whether an [`ActiveModifier`] applies.
 #[derive(Debug, Clone, Copy)]
@@ -268,6 +268,121 @@ pub fn effective_influence_to_block_cost(
         .min()
 }
 
+/// Consume and return the first queued `LeadershipBonus` matching `kind` for `player_idx`,
+/// or `0` if none is active.
+pub(crate) fn consume_leadership_bonus(
+    state: &mut GameState,
+    player_idx: usize,
+    kind: LeadershipBonusType,
+) -> i32 {
+    let player_id = &state.players[player_idx].id;
+    let found = state
+        .active_modifiers
+        .iter()
+        .enumerate()
+        .find_map(|(idx, m)| match &m.effect {
+            ModifierEffect::LeadershipBonus { bonus_type, amount }
+                if *bonus_type == kind && modifier_applies_to_player(m, player_id) =>
+            {
+                Some((idx, *amount))
+            }
+            _ => None,
+        });
+    match found {
+        Some((idx, bonus)) => {
+            state.active_modifiers.remove(idx);
+            bonus
+        }
+        None => 0,
+    }
+}
+
+pub(crate) fn possess_restricted_elements(
+    attack_amount: u32,
+    element: Element,
+    elements: Option<ElementalValues>,
+) -> ElementalValues {
+    if let Some(ev) = elements {
+        ev
+    } else {
+        let mut ev = ElementalValues::default();
+        crate::combat::add_to_elemental(&mut ev, element, attack_amount);
+        ev
+    }
+}
+
+/// Sum `(normal, siege)` attack elements granted by *Possess* restrictions that
+/// cannot be spent against `targets`.
+pub(crate) fn possess_excluded_elements(
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+    targets: &[CombatInstanceId],
+) -> (ElementalValues, ElementalValues) {
+    let mut excluded_normal = ElementalValues::default();
+    let mut excluded_siege = ElementalValues::default();
+    for modifier in modifiers_for(modifiers, ModifierTarget::Player(player_id)) {
+        if let ModifierEffect::PossessAttackRestriction {
+            possessed_enemy_id,
+            attack_amount,
+            element,
+            elements,
+            also_siege,
+        } = &modifier.effect
+        {
+            if targets
+                .iter()
+                .any(|id| id.as_str() == possessed_enemy_id.as_str())
+            {
+                let restricted =
+                    possess_restricted_elements(*attack_amount, *element, *elements);
+                excluded_normal =
+                    crate::combat_resolution::add_elements(&excluded_normal, &restricted);
+                if *also_siege {
+                    excluded_siege =
+                        crate::combat_resolution::add_elements(&excluded_siege, &restricted);
+                }
+            }
+        }
+    }
+    (excluded_normal, excluded_siege)
+}
+
+/// Consume *Possess* restrictions whose restricted pool was spent against targets
+/// that excluded the possessed enemy.
+pub(crate) fn consume_possess_attack_restrictions(
+    modifiers: &mut Vec<ActiveModifier>,
+    player_id: &PlayerId,
+    targets: &[CombatInstanceId],
+    in_ranged_siege: bool,
+    attack_type: CombatType,
+) {
+    modifiers.retain_mut(|modifier| {
+        if !modifier_applies_to_player(modifier, player_id) {
+            return true;
+        }
+        let ModifierEffect::PossessAttackRestriction {
+            possessed_enemy_id,
+            also_siege,
+            ..
+        } = &mut modifier.effect
+        else {
+            return true;
+        };
+        if targets
+            .iter()
+            .any(|id| id.as_str() == possessed_enemy_id.as_str())
+        {
+            return true;
+        }
+        if in_ranged_siege {
+            *also_siege = false;
+            true
+        } else {
+            attack_type != CombatType::Melee
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +547,36 @@ mod tests {
         assert!(modifier_applies_to_enemy(&one_enemy, "enemy_0", Some(&p0)));
         assert!(!modifier_applies_to_enemy(&one_enemy, "enemy_1", Some(&p0)));
         assert!(!modifier_applies_to_enemy(&one_enemy, "enemy_0", Some(&p1)));
+    }
+
+    #[test]
+    fn consume_leadership_bonus_is_player_and_kind_scoped() {
+        let mut state = create_two_player_game(42, Hero::Norowas, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        push_modifier(
+            &mut state,
+            0,
+            "mod",
+            ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_NOROWAS_LEADERSHIP),
+                player_id: p0,
+            },
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::LeadershipBonus {
+                bonus_type: LeadershipBonusType::Block,
+                amount: 3,
+            },
+        );
+
+        // Wrong player and wrong kind leave the modifier queued.
+        assert_eq!(consume_leadership_bonus(&mut state, 1, LeadershipBonusType::Block), 0);
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Attack), 0);
+        assert_eq!(state.active_modifiers.len(), 1);
+
+        // Matching player and kind consumes once and returns the amount.
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Block), 3);
+        assert!(state.active_modifiers.is_empty());
+        assert_eq!(consume_leadership_bonus(&mut state, 0, LeadershipBonusType::Block), 0);
     }
 }

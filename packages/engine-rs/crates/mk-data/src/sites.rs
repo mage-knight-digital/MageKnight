@@ -3,8 +3,60 @@
 //! Pure functions returning static site data — fortification, inhabitance,
 //! adventure site status, enemy draws, and healing costs.
 
-use mk_types::enums::{EnemyColor, SiteType};
+use mk_types::enums::{EnemyColor, MazePath, OverlayTileType, SiteType};
 use mk_types::pending::SiteReward;
+
+// =============================================================================
+// Overlay tile IDs & properties (Shades of Tezla)
+// =============================================================================
+
+pub const OVERLAY_HIDDEN_VALLEY: &str = "hidden_valley";
+pub const OVERLAY_NECROPOLIS: &str = "necropolis";
+pub const OVERLAY_GRAVEYARD: &str = "graveyard";
+
+/// Movement cost rule for a single-hex location overlay tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayMoveCost {
+    /// Replaces the covered hex's printed terrain cost regardless of day/night.
+    Fixed(u32),
+    /// Uses the covered hex's printed terrain cost and terrain modifiers.
+    InheritTerrain,
+}
+
+/// Static properties for a single-hex location overlay tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayProperties {
+    pub site_type: SiteType,
+    pub move_cost: OverlayMoveCost,
+}
+
+/// Get the static properties for a location overlay tile type.
+pub const fn get_overlay_properties(overlay_type: OverlayTileType) -> OverlayProperties {
+    match overlay_type {
+        OverlayTileType::HiddenValley => OverlayProperties {
+            site_type: SiteType::HiddenValley,
+            move_cost: OverlayMoveCost::Fixed(2),
+        },
+        OverlayTileType::Necropolis => OverlayProperties {
+            site_type: SiteType::Necropolis,
+            move_cost: OverlayMoveCost::Fixed(2),
+        },
+        OverlayTileType::Graveyard => OverlayProperties {
+            site_type: SiteType::Graveyard,
+            move_cost: OverlayMoveCost::InheritTerrain,
+        },
+    }
+}
+
+/// Return the effective `SiteType` represented by an overlay tile.
+pub const fn overlay_site_type(overlay_type: OverlayTileType) -> SiteType {
+    get_overlay_properties(overlay_type).site_type
+}
+
+/// Return the movement cost rule for an overlay tile.
+pub const fn overlay_move_cost(overlay_type: OverlayTileType) -> OverlayMoveCost {
+    get_overlay_properties(overlay_type).move_cost
+}
 
 // =============================================================================
 // Commerce costs
@@ -50,6 +102,25 @@ pub fn conquest_reward(site_type: SiteType) -> Option<SiteReward> {
             ],
         }),
         SiteType::Dungeon => Some(SiteReward::DungeonRoll),
+        _ => None,
+    }
+}
+
+/// Get the path-specific reward for conquering a Maze or Labyrinth path.
+///
+/// - Maze: Short → 2 chosen crystals, Medium → 1 Spell, Long → 1 Artifact.
+/// - Labyrinth: same base reward plus 1 Advanced Action on all three paths.
+pub fn maze_labyrinth_reward(site_type: SiteType, path: MazePath) -> Option<SiteReward> {
+    let base = match path {
+        MazePath::Short => SiteReward::CrystalChoice { count: 2 },
+        MazePath::Medium => SiteReward::Spell { count: 1 },
+        MazePath::Long => SiteReward::Artifact { count: 1 },
+    };
+    match site_type {
+        SiteType::Maze => Some(base),
+        SiteType::Labyrinth => Some(SiteReward::Compound {
+            rewards: vec![base, SiteReward::AdvancedAction { count: 1 }],
+        }),
         _ => None,
     }
 }
@@ -118,9 +189,15 @@ pub fn get_site_properties(site_type: SiteType) -> SiteProperties {
             inhabited: false,
             adventure_site: true,
         },
+        SiteType::Maze | SiteType::Labyrinth => SiteProperties {
+            fortified: false,
+            inhabited: false,
+            adventure_site: true,
+        },
         SiteType::MagicalGlade | SiteType::Mine | SiteType::DeepMine | SiteType::Portal
-        | SiteType::AncientRuins | SiteType::Maze | SiteType::Labyrinth
-        | SiteType::VolkaresCamp => SiteProperties {
+        | SiteType::AncientRuins
+        | SiteType::VolkaresCamp | SiteType::HiddenValley | SiteType::Necropolis
+        | SiteType::Graveyard => SiteProperties {
             fortified: false,
             inhabited: false,
             adventure_site: false,
@@ -138,6 +215,11 @@ pub fn is_adventure_site(site_type: SiteType) -> bool {
 
 pub fn is_inhabited(site_type: SiteType) -> bool {
     get_site_properties(site_type).inhabited
+}
+
+/// Returns true for sites that behave as a Magical Glade (Magical Glade and Hidden Valley).
+pub fn acts_as_magical_glade(site_type: SiteType) -> bool {
+    matches!(site_type, SiteType::MagicalGlade | SiteType::HiddenValley)
 }
 
 // =============================================================================
@@ -170,6 +252,14 @@ pub fn adventure_site_enemies(site_type: SiteType) -> Option<AdventureSiteEnemie
             color: EnemyColor::Brown,
             count: 2,
         }),
+        SiteType::Maze => Some(AdventureSiteEnemies {
+            color: EnemyColor::Brown,
+            count: 1,
+        }),
+        SiteType::Labyrinth => Some(AdventureSiteEnemies {
+            color: EnemyColor::Red,
+            count: 1,
+        }),
         _ => None,
     }
 }
@@ -190,7 +280,10 @@ pub fn healing_cost(site_type: SiteType) -> Option<u32> {
 
 /// Whether this site type draws fresh enemies each entry (vs reusing hex enemies).
 pub fn draws_fresh_enemies(site_type: SiteType) -> bool {
-    matches!(site_type, SiteType::Dungeon | SiteType::Tomb)
+    matches!(
+        site_type,
+        SiteType::Dungeon | SiteType::Tomb | SiteType::Maze | SiteType::Labyrinth
+    )
 }
 
 /// Whether defeated enemies on this site are replaced by newly drawn tokens when combat fails.
@@ -212,6 +305,8 @@ mod tests {
         assert!(is_adventure_site(SiteType::Tomb));
         assert!(is_adventure_site(SiteType::MonsterDen));
         assert!(is_adventure_site(SiteType::SpawningGrounds));
+        assert!(is_adventure_site(SiteType::Maze));
+        assert!(is_adventure_site(SiteType::Labyrinth));
         assert!(!is_adventure_site(SiteType::Village));
         assert!(!is_adventure_site(SiteType::Keep));
         assert!(!is_adventure_site(SiteType::Mine));
@@ -252,6 +347,14 @@ mod tests {
         assert_eq!(sg.color, EnemyColor::Brown);
         assert_eq!(sg.count, 2);
 
+        let maze = adventure_site_enemies(SiteType::Maze).unwrap();
+        assert_eq!(maze.color, EnemyColor::Brown);
+        assert_eq!(maze.count, 1);
+
+        let labyrinth = adventure_site_enemies(SiteType::Labyrinth).unwrap();
+        assert_eq!(labyrinth.color, EnemyColor::Red);
+        assert_eq!(labyrinth.count, 1);
+
         assert!(adventure_site_enemies(SiteType::Village).is_none());
     }
 
@@ -268,8 +371,56 @@ mod tests {
     fn fresh_enemy_draws() {
         assert!(draws_fresh_enemies(SiteType::Dungeon));
         assert!(draws_fresh_enemies(SiteType::Tomb));
+        assert!(draws_fresh_enemies(SiteType::Maze));
+        assert!(draws_fresh_enemies(SiteType::Labyrinth));
         assert!(!draws_fresh_enemies(SiteType::MonsterDen));
         assert!(!draws_fresh_enemies(SiteType::SpawningGrounds));
+    }
+
+    #[test]
+    fn maze_labyrinth_rewards_match_canonical_rules() {
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Maze, MazePath::Short),
+            Some(SiteReward::CrystalChoice { count: 2 })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Maze, MazePath::Medium),
+            Some(SiteReward::Spell { count: 1 })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Maze, MazePath::Long),
+            Some(SiteReward::Artifact { count: 1 })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Labyrinth, MazePath::Short),
+            Some(SiteReward::Compound {
+                rewards: vec![
+                    SiteReward::CrystalChoice { count: 2 },
+                    SiteReward::AdvancedAction { count: 1 },
+                ],
+            })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Labyrinth, MazePath::Medium),
+            Some(SiteReward::Compound {
+                rewards: vec![
+                    SiteReward::Spell { count: 1 },
+                    SiteReward::AdvancedAction { count: 1 },
+                ],
+            })
+        );
+        assert_eq!(
+            maze_labyrinth_reward(SiteType::Labyrinth, MazePath::Long),
+            Some(SiteReward::Compound {
+                rewards: vec![
+                    SiteReward::Artifact { count: 1 },
+                    SiteReward::AdvancedAction { count: 1 },
+                ],
+            })
+        );
+        assert!(maze_labyrinth_reward(SiteType::Dungeon, MazePath::Short).is_none());
+        assert!(conquest_reward(SiteType::Maze).is_none());
+        assert!(conquest_reward(SiteType::Labyrinth).is_none());
     }
 
     #[test]
@@ -351,6 +502,75 @@ mod tests {
             let json = serde_json::to_string(reward).unwrap();
             let parsed: SiteReward = serde_json::from_str(&json).unwrap();
             assert_eq!(reward, &parsed);
+        }
+    }
+
+    #[test]
+    fn overlay_tile_properties_and_site_defaults() {
+        let hv = get_overlay_properties(OverlayTileType::HiddenValley);
+        assert_eq!(hv.site_type, SiteType::HiddenValley);
+        assert_eq!(hv.move_cost, OverlayMoveCost::Fixed(2));
+        assert_eq!(overlay_site_type(OverlayTileType::HiddenValley), SiteType::HiddenValley);
+        assert_eq!(overlay_move_cost(OverlayTileType::HiddenValley), OverlayMoveCost::Fixed(2));
+
+        let nec = get_overlay_properties(OverlayTileType::Necropolis);
+        assert_eq!(nec.site_type, SiteType::Necropolis);
+        assert_eq!(nec.move_cost, OverlayMoveCost::Fixed(2));
+        assert_eq!(overlay_site_type(OverlayTileType::Necropolis), SiteType::Necropolis);
+        assert_eq!(overlay_move_cost(OverlayTileType::Necropolis), OverlayMoveCost::Fixed(2));
+
+        let gy = get_overlay_properties(OverlayTileType::Graveyard);
+        assert_eq!(gy.site_type, SiteType::Graveyard);
+        assert_eq!(gy.move_cost, OverlayMoveCost::InheritTerrain);
+        assert_eq!(overlay_site_type(OverlayTileType::Graveyard), SiteType::Graveyard);
+        assert_eq!(overlay_move_cost(OverlayTileType::Graveyard), OverlayMoveCost::InheritTerrain);
+
+        for site_type in [
+            SiteType::HiddenValley,
+            SiteType::Necropolis,
+            SiteType::Graveyard,
+        ] {
+            let props = get_site_properties(site_type);
+            assert!(!props.fortified);
+            assert!(!props.inhabited);
+            assert!(!props.adventure_site);
+        }
+
+        assert_eq!(
+            serde_json::to_string(&OverlayTileType::HiddenValley).unwrap(),
+            format!("\"{OVERLAY_HIDDEN_VALLEY}\"")
+        );
+        assert_eq!(
+            serde_json::to_string(&OverlayTileType::Necropolis).unwrap(),
+            format!("\"{OVERLAY_NECROPOLIS}\"")
+        );
+        assert_eq!(
+            serde_json::to_string(&OverlayTileType::Graveyard).unwrap(),
+            format!("\"{OVERLAY_GRAVEYARD}\"")
+        );
+    }
+
+    #[test]
+    fn acts_as_magical_glade_matches_glade_and_hidden_valley_only() {
+        assert!(acts_as_magical_glade(SiteType::MagicalGlade));
+        assert!(acts_as_magical_glade(SiteType::HiddenValley));
+
+        for non_glade in [
+            SiteType::Village,
+            SiteType::Monastery,
+            SiteType::Keep,
+            SiteType::MageTower,
+            SiteType::City,
+            SiteType::AncientRuins,
+            SiteType::Mine,
+            SiteType::DeepMine,
+            SiteType::Necropolis,
+            SiteType::Graveyard,
+        ] {
+            assert!(
+                !acts_as_magical_glade(non_glade),
+                "expected {non_glade:?} not to act as a Magical Glade"
+            );
         }
     }
 }

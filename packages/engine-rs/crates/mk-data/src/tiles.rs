@@ -5,7 +5,7 @@
 //! W(-1,0) C(0,0) E(1,0)
 //!   SW(-1,1) SE(0,1)
 
-use mk_types::enums::{BasicManaColor, RampagingEnemyType, SiteType, Terrain, TileId};
+use mk_types::enums::{BasicManaColor, RampagingEnemyType, SiteType, Terrain, TileId, VolkareCampTileMode};
 use mk_types::hex::HexCoord;
 
 /// A hex within a tile definition (local coordinates + terrain + optional site).
@@ -388,6 +388,52 @@ pub fn all_non_city_core_tiles() -> Vec<TileId> {
     vec![TileId::Core1, TileId::Core2, TileId::Core3, TileId::Core4]
 }
 
+/// Canonical countryside tile order for the enabled expansions.
+///
+/// Base game: Countryside1-11. With `ExpansionId::LostLegion`: adds Countryside12-14.
+pub fn countryside_tiles_for_expansions(expansions: &[mk_types::scoring::ExpansionId]) -> Vec<TileId> {
+    let mut tiles = all_countryside_tiles();
+    if expansions.contains(&mk_types::scoring::ExpansionId::LostLegion) {
+        tiles.extend([
+            TileId::Countryside12,
+            TileId::Countryside13,
+            TileId::Countryside14,
+        ]);
+    }
+    tiles
+}
+
+/// Non-city core tile pool for the enabled expansions.
+///
+/// Base game: Core1-Core4. With `ExpansionId::LostLegion`: adds Core9-Core10.
+pub fn non_city_core_tiles_for_expansions(expansions: &[mk_types::scoring::ExpansionId]) -> Vec<TileId> {
+    let mut tiles = all_non_city_core_tiles();
+    if expansions.contains(&mk_types::scoring::ExpansionId::LostLegion) {
+        tiles.extend([TileId::Core9, TileId::Core10]);
+    }
+    tiles
+}
+
+fn countryside_tile_number(tile_id: TileId) -> u8 {
+    match tile_id {
+        TileId::Countryside1 => 1,
+        TileId::Countryside2 => 2,
+        TileId::Countryside3 => 3,
+        TileId::Countryside4 => 4,
+        TileId::Countryside5 => 5,
+        TileId::Countryside6 => 6,
+        TileId::Countryside7 => 7,
+        TileId::Countryside8 => 8,
+        TileId::Countryside9 => 9,
+        TileId::Countryside10 => 10,
+        TileId::Countryside11 => 11,
+        TileId::Countryside12 => 12,
+        TileId::Countryside13 => 13,
+        TileId::Countryside14 => 14,
+        _ => u8::MAX,
+    }
+}
+
 /// All city core tile IDs (Core5GreenCity-Core8RedCity).
 pub fn all_city_core_tiles() -> Vec<TileId> {
     vec![
@@ -438,6 +484,25 @@ pub fn is_core_tile(tile_id: TileId) -> bool {
     )
 }
 
+/// Build the shuffled city color draw pool when `config.random_cities` is enabled.
+/// Returns an empty `Vec` without touching `rng` in standard mode.
+pub fn build_city_colors_pool(
+    config: &mk_types::state::ScenarioConfig,
+    rng: &mut mk_types::rng::RngState,
+) -> Vec<BasicManaColor> {
+    if !config.random_cities {
+        return Vec::new();
+    }
+    let mut city_colors = vec![
+        BasicManaColor::Green,
+        BasicManaColor::Blue,
+        BasicManaColor::White,
+        BasicManaColor::Red,
+    ];
+    rng.shuffle(&mut city_colors);
+    city_colors
+}
+
 /// Create a tile deck from scenario config.
 ///
 /// Countryside tiles are taken in numerical order (sorted by number per rules).
@@ -447,35 +512,100 @@ pub fn create_tile_deck(
     config: &mk_types::state::ScenarioConfig,
     rng: &mut mk_types::rng::RngState,
 ) -> mk_types::state::TileDeck {
-    // Countryside: sorted by number (rules: "sorted by numbers"), take first N
-    let countryside_pool = all_countryside_tiles();
-    let countryside = countryside_pool[..config.countryside_tile_count as usize].to_vec();
+    // Explicit predefined tile pools (e.g. Conquer and Hold): shuffle each tier directly.
+    if !config.predefined_countryside_tiles.is_empty() || !config.predefined_core_tiles.is_empty() {
+        let mut countryside = config.predefined_countryside_tiles.clone();
+        rng.shuffle(&mut countryside);
+        let mut core = config.predefined_core_tiles.clone();
+        core.extend_from_slice(&config.fixed_city_tiles);
+        rng.shuffle(&mut core);
+        let city_colors = build_city_colors_pool(config, rng);
+        return mk_types::state::TileDeck {
+            countryside,
+            core,
+            city_colors,
+        };
+    }
 
-    let mut non_city_pool = all_non_city_core_tiles();
+    let has_lost_legion = config
+        .enabled_expansions
+        .contains(&mk_types::scoring::ExpansionId::LostLegion);
+    // Countryside: base game takes 1..=N deterministically; Lost Legion shuffles all 14,
+    // takes N, then sorts the selected tiles by number (rules: "sorted by numbers").
+    let mut countryside_pool = countryside_tiles_for_expansions(&config.enabled_expansions);
+    let countryside = if has_lost_legion {
+        rng.shuffle(&mut countryside_pool);
+        let mut selected = countryside_pool[..config.countryside_tile_count as usize].to_vec();
+        selected.sort_by_key(|&tile_id| countryside_tile_number(tile_id));
+        selected
+    } else {
+        countryside_pool[..config.countryside_tile_count as usize].to_vec()
+    };
+
+    let mut non_city_pool = non_city_core_tiles_for_expansions(&config.enabled_expansions);
     if config.mines_require_liberation {
         non_city_pool.retain(|&tile_id| tile_id != TileId::Core1);
     }
     rng.shuffle(&mut non_city_pool);
-    let non_city = non_city_pool[..config.core_tile_count as usize].to_vec();
+    let required = config.volkare_camp_tile == VolkareCampTileMode::RequiredInCoreDeck;
+    let non_city_count = config.core_tile_count as usize;
+    let mut non_city: Vec<_> = non_city_pool
+        .into_iter()
+        .take(if required {
+            non_city_count.saturating_sub(1)
+        } else {
+            non_city_count
+        })
+        .collect();
+    if required {
+        non_city.push(TileId::CoreVolkare);
+        rng.shuffle(&mut non_city);
+    }
 
-    let cities = if !config.fixed_city_tiles.is_empty() {
-        config
-            .fixed_city_tiles
-            .iter()
-            .take(config.city_tile_count as usize)
-            .copied()
-            .collect()
+    let mode = config.volkare_camp_tile;
+    let city_count = config.city_tile_count as usize;
+    let mut city_pool = if !config.fixed_city_tiles.is_empty()
+        && matches!(mode, VolkareCampTileMode::Excluded | VolkareCampTileMode::RequiredInCoreDeck)
+    {
+        config.fixed_city_tiles.clone()
     } else {
-        let mut city_pool = all_city_core_tiles();
-        rng.shuffle(&mut city_pool);
-        city_pool[..config.city_tile_count as usize].to_vec()
+        all_city_core_tiles()
     };
+    if mode == VolkareCampTileMode::CityReplacementRandom {
+        city_pool = all_city_core_tiles();
+        city_pool.push(TileId::CoreVolkare);
+        rng.shuffle(&mut city_pool);
+    } else if config.fixed_city_tiles.is_empty()
+        || matches!(mode, VolkareCampTileMode::CityReplacementGuaranteed | VolkareCampTileMode::CityReplacementFinalChallenge)
+    {
+        rng.shuffle(&mut city_pool);
+    }
+    let replacement = matches!(
+        mode,
+        VolkareCampTileMode::CityReplacementGuaranteed
+            | VolkareCampTileMode::CityReplacementFinalChallenge
+    ) && city_count > 0;
+    let mut cities: Vec<_> = city_pool
+        .into_iter()
+        .take(city_count.saturating_sub(usize::from(replacement)))
+        .collect();
+    if replacement {
+        cities.push(TileId::CoreVolkare);
+        if mode == VolkareCampTileMode::CityReplacementGuaranteed {
+            rng.shuffle(&mut cities);
+        }
+    }
 
     // Core deck: non-city tiles on top, city tiles at bottom (drawn last)
     let mut core = non_city;
     core.extend(cities);
+    let city_colors = build_city_colors_pool(config, rng);
 
-    mk_types::state::TileDeck { countryside, core }
+    mk_types::state::TileDeck {
+        countryside,
+        core,
+        city_colors,
+    }
 }
 
 // =============================================================================
@@ -521,11 +651,17 @@ pub fn get_tile_hexes(tile_id: TileId) -> Option<&'static [TileHex]> {
     }
 }
 
+/// Returns true if this tile is a starting tile (Starting A or Starting B).
+pub fn is_starting_tile(tile_id: TileId) -> bool {
+    matches!(tile_id, TileId::StartingA | TileId::StartingB)
+}
+
 /// Get the hex layout for a starting tile (backward compatibility).
 pub fn starting_tile_hexes(tile_id: TileId) -> Option<&'static [TileHex]> {
-    match tile_id {
-        TileId::StartingA | TileId::StartingB => get_tile_hexes(tile_id),
-        _ => None,
+    if is_starting_tile(tile_id) {
+        get_tile_hexes(tile_id)
+    } else {
+        None
     }
 }
 
@@ -752,6 +888,48 @@ mod tests {
     }
 
     #[test]
+    fn volkare_camp_deck_modes() {
+        use VolkareCampTileMode::*;
+        let mut config = crate::scenarios::first_reconnaissance();
+        config.core_tile_count = 2;
+        config.city_tile_count = 3;
+        for mode in [Excluded, RequiredInCoreDeck, CityReplacementGuaranteed, CityReplacementFinalChallenge] {
+            config.volkare_camp_tile = mode;
+            let deck = create_tile_deck(&config, &mut mk_types::rng::RngState::new(42));
+            assert_eq!(deck.core.len(), 5);
+            assert_eq!(deck.core.iter().filter(|&&t| t == TileId::CoreVolkare).count(), usize::from(mode != Excluded));
+            if mode == RequiredInCoreDeck { assert!(deck.core[..2].contains(&TileId::CoreVolkare)); }
+            if mode == CityReplacementFinalChallenge { assert_eq!(deck.core.last(), Some(&TileId::CoreVolkare)); }
+        }
+        config.core_tile_count = 0;
+        config.city_tile_count = 0;
+        for mode in [CityReplacementGuaranteed, CityReplacementFinalChallenge, CityReplacementRandom] {
+            config.volkare_camp_tile = mode;
+            assert!(create_tile_deck(&config, &mut mk_types::rng::RngState::new(42)).core.is_empty());
+        }
+        config.volkare_camp_tile = RequiredInCoreDeck;
+        assert_eq!(create_tile_deck(&config, &mut mk_types::rng::RngState::new(42)).core, vec![TileId::CoreVolkare]);
+        config.volkare_camp_tile = CityReplacementRandom;
+        config.city_tile_count = 2;
+        let decks: Vec<_> = (0..100).map(|seed| create_tile_deck(&config, &mut mk_types::rng::RngState::new(seed)).core).collect();
+        assert!(decks.iter().any(|d| d.contains(&TileId::CoreVolkare)));
+        assert!(decks.iter().any(|d| !d.contains(&TileId::CoreVolkare)));
+        assert!(decks.iter().all(|d| d.len() == 2 && d[0] != d[1]));
+        config.city_tile_count = 5;
+        let deck = create_tile_deck(&config, &mut mk_types::rng::RngState::new(42));
+        assert_eq!(deck.core.len(), 5);
+        assert_eq!(deck.core.iter().filter(|&&t| t == TileId::CoreVolkare).count(), 1);
+        config.city_tile_count = 3;
+        config.fixed_city_tiles = vec![TileId::Core8RedCity];
+        for mode in [CityReplacementGuaranteed, CityReplacementFinalChallenge] {
+            config.volkare_camp_tile = mode;
+            let deck = create_tile_deck(&config, &mut mk_types::rng::RngState::new(42));
+            assert_eq!(deck.core.len(), 3);
+            assert_eq!(deck.core.iter().filter(|&&t| is_city_tile(t)).count(), 2);
+        }
+    }
+
+    #[test]
     fn create_tile_deck_correct_counts() {
         let config = crate::scenarios::first_reconnaissance();
         let mut rng = mk_types::rng::RngState::new(42);
@@ -826,6 +1004,105 @@ mod tests {
                     "Core8RedCity must be the fixed city tile at the bottom of core deck"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn create_tile_deck_lost_legion_includes_expansion_tiles_and_sorts_countryside() {
+        use mk_types::scoring::ExpansionId;
+
+        let mut config = crate::scenarios::first_reconnaissance();
+        config.enabled_expansions = vec![ExpansionId::LostLegion];
+        config.countryside_tile_count = 8;
+        config.core_tile_count = 3;
+        config.city_tile_count = 1;
+
+        assert_eq!(countryside_tiles_for_expansions(&config.enabled_expansions).len(), 14);
+        assert_eq!(non_city_core_tiles_for_expansions(&config.enabled_expansions).len(), 6);
+
+        let mut saw_ll_cs = false;
+        let mut saw_ll_core = false;
+        for seed in 1u32..50 {
+            let mut rng = mk_types::rng::RngState::new(seed);
+            let deck = create_tile_deck(&config, &mut rng);
+            assert_eq!(deck.countryside.len(), 8);
+            assert_eq!(deck.core.len(), 4);
+            let numbers: Vec<u8> = deck
+                .countryside
+                .iter()
+                .map(|&t| countryside_tile_number(t))
+                .collect();
+            let mut sorted = numbers.clone();
+            sorted.sort_unstable();
+            assert_eq!(numbers, sorted, "Lost Legion countryside deck must be sorted by tile number");
+            if deck
+                .countryside
+                .iter()
+                .any(|t| matches!(t, TileId::Countryside12 | TileId::Countryside13 | TileId::Countryside14))
+            {
+                saw_ll_cs = true;
+            }
+            if deck
+                .core
+                .iter()
+                .any(|t| matches!(t, TileId::Core9 | TileId::Core10))
+            {
+                saw_ll_core = true;
+            }
+        }
+        assert!(saw_ll_cs, "Lost Legion countryside tiles 12..=14 should enter the deck");
+        assert!(saw_ll_core, "Lost Legion core tiles 9..=10 should enter the deck");
+    }
+
+    #[test]
+    fn create_tile_deck_random_cities_pool_and_rng_parity() {
+        let std_cfg = crate::scenarios::full_conquest_4p();
+        let mut std_rng = mk_types::rng::RngState::new(12345);
+        let std_deck = create_tile_deck(&std_cfg, &mut std_rng);
+        assert!(std_deck.city_colors.is_empty());
+
+        let mut rand_cfg = std_cfg.clone();
+        rand_cfg.random_cities = true;
+        let mut rand_rng = mk_types::rng::RngState::new(12345);
+        let rand_deck = create_tile_deck(&rand_cfg, &mut rand_rng);
+        assert_eq!(rand_deck.countryside, std_deck.countryside);
+        assert_eq!(rand_deck.core, std_deck.core);
+        assert_eq!(rand_deck.city_colors.len(), 4);
+        assert_ne!(
+            std_rng.counter, rand_rng.counter,
+            "random_cities shuffles city_colors only when enabled"
+        );
+        for color in [
+            BasicManaColor::Green,
+            BasicManaColor::Blue,
+            BasicManaColor::White,
+            BasicManaColor::Red,
+        ] {
+            assert!(rand_deck.city_colors.contains(&color));
+        }
+
+        // Predefined tile pools (e.g. Conquer and Hold) also populate city_colors.
+        let mut ch_cfg = crate::scenarios::conquer_and_hold_2p_revealed();
+        ch_cfg.random_cities = true;
+        let mut ch_rng = mk_types::rng::RngState::new(99);
+        let ch_deck = create_tile_deck(&ch_cfg, &mut ch_rng);
+        assert_eq!(ch_deck.city_colors.len(), 4);
+        for color in [
+            BasicManaColor::Green,
+            BasicManaColor::Blue,
+            BasicManaColor::White,
+            BasicManaColor::Red,
+        ] {
+            assert!(ch_deck.city_colors.contains(&color));
+        }
+    }
+
+    #[test]
+    fn is_starting_tile_matches_only_starting_a_and_b() {
+        for &tile_id in ALL_TILE_IDS {
+            let expected = matches!(tile_id, TileId::StartingA | TileId::StartingB);
+            assert_eq!(is_starting_tile(tile_id), expected, "{tile_id:?}");
+            assert_eq!(starting_tile_hexes(tile_id).is_some(), expected, "{tile_id:?}");
         }
     }
 }

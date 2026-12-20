@@ -119,6 +119,7 @@ describe("the cards in front of you", () => {
       for (const count of [1, 2, 12]) {
         const cards = getPlayedCards(many.slice(0, count), [], ME);
         const slots = getPlayedCardSlots(cards, viewport, "board");
+        expect(slots).toHaveLength(cards.length);
         for (const slot of slots) {
           const halfWidth = (baseWidth * slot.scale) / 2;
           expect(Number.isFinite(slot.x)).toBe(true);
@@ -141,7 +142,9 @@ describe("the cards in front of you", () => {
     for (const viewport of [{ width: 650, height: 720 }, SMALL_LAPTOP, DESKTOP]) {
       const { left, width } = getTableMiddle(viewport);
       const height = getPlayedCardHeight(viewport);
-      getPlayedCardSlots(cards, viewport, "board").forEach((slot, index) => {
+      const slots = getPlayedCardSlots(cards, viewport, "board");
+      expect(slots).toHaveLength(cards.length);
+      slots.forEach((slot, index) => {
         const halfWidth = ((cards[index]?.isSideways ? height : height * CARD_ASPECT) * slot.scale) / 2;
         expect(slot.x - halfWidth).toBeGreaterThanOrEqual(left - 0.01);
         expect(slot.x + halfWidth).toBeLessThanOrEqual(left + width + 0.01);
@@ -199,12 +202,14 @@ describe("the hero's mat", () => {
     expect(getNextLevelFame(10, 120)).toBeNull();
   });
 
-  it("tells skills you can use from skills you can turn down", () => {
+  it("tells skills you can use from skills you can turn down or flip back", () => {
     const use: LegalAction = { UseSkill: { skill_id: "arythea_burning_power" } };
     const turnDown: LegalAction = { ReturnInteractiveSkill: { skill_id: "arythea_ritual_of_pain" } };
-    const { usable, returnable } = extractSkillActions([use, turnDown, "EndTurn"]);
+    const flipBack: LegalAction = { FlipSkillBack: { skill_id: "krang_shamanic_ritual" } };
+    const { usable, returnable, flippable } = extractSkillActions([use, turnDown, flipBack, "EndTurn"]);
     expect([...usable]).toEqual([["arythea_burning_power", use]]);
     expect([...returnable]).toEqual([["arythea_ritual_of_pain", turnDown]]);
+    expect([...flippable]).toEqual([["krang_shamanic_ritual", flipBack]]);
   });
 });
 

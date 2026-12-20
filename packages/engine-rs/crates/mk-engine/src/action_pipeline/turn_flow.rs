@@ -1,9 +1,13 @@
 //! Thin delegators for card play, movement, explore, rest, end turn, and undo.
 
 use mk_data::cards::CARD_WOUND;
+use mk_data::skills::SKILL_KRANG_BATTLE_FRENZY;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
-use mk_types::pending::{ActivePending, SubsetSelectionKind, SubsetSelectionState};
+use mk_types::pending::{
+    ActivePending, PendingRampagingChallenge, RampagingChallengeOrigin, SubsetSelectionKind,
+    SubsetSelectionState,
+};
 use mk_types::state::*;
 
 use crate::{card_play, combat, end_turn, movement};
@@ -103,32 +107,236 @@ pub(super) fn apply_explore(
         .map_err(|e| ApplyError::InternalError(format!("execute_explore failed: {:?}", e)))
 }
 
+fn enter_rampaging_challenge_combat(
+    state: &mut GameState,
+    player_idx: usize,
+    pending: &PendingRampagingChallenge,
+) -> Result<(), ApplyError> {
+    match pending.origin {
+        RampagingChallengeOrigin::Voluntary | RampagingChallengeOrigin::Provocation => {
+            let mut entries: Vec<combat::CombatEnemyEntry> = pending
+                .selected_hexes
+                .iter()
+                .flat_map(|&h| movement::collect_rampaging_entries_at_hex(state, h))
+                .collect();
+            let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
+                .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
+            if let Some(ref snap) = pursuit_snapshot {
+                movement::extend_entries_dedup_pursuers(
+                    &mut entries,
+                    snap.attacking_entries.iter().cloned(),
+                );
+            }
+            combat::execute_enter_combat_entries(
+                state,
+                player_idx,
+                &entries,
+                false,
+                pending.selected_hexes.first().copied(),
+                Default::default(),
+            )
+            .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
+            if let Some(snap) = pursuit_snapshot {
+                let mover_ids =
+                    movement::filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
+                crate::pursuit::advance_pursuit_movers(
+                    state,
+                    player_idx,
+                    mover_ids,
+                    false,
+                    None,
+                    true,
+                    snap.unflipped_count,
+                );
+            }
+            Ok(())
+        }
+        RampagingChallengeOrigin::Assault {
+            assault_origin,
+            target,
+            city_color,
+            is_other_player_fortified_site,
+        } => {
+            let site_entries = movement::collect_map_token_entries(state, &[target], true);
+            let rampaging_entries: Vec<combat::CombatEnemyEntry> = pending
+                .selected_hexes
+                .iter()
+                .flat_map(|&h| movement::collect_rampaging_entries_at_hex(state, h))
+                .collect();
+            let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
+                .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
+            let mut all_entries: Vec<combat::CombatEnemyEntry> = site_entries
+                .into_iter()
+                .chain(rampaging_entries)
+                .collect();
+            if let Some(ref snap) = pursuit_snapshot {
+                movement::extend_entries_dedup_pursuers(
+                    &mut all_entries,
+                    snap.attacking_entries.iter().cloned(),
+                );
+            }
+            movement::enter_assault_combat(
+                state,
+                player_idx,
+                &all_entries,
+                assault_origin,
+                target,
+                city_color,
+                is_other_player_fortified_site,
+            )
+            .map_err(|e| {
+                ApplyError::InternalError(format!("enter_assault_combat failed: {:?}", e))
+            })?;
+            if let Some(snap) = pursuit_snapshot {
+                let mover_ids =
+                    movement::filter_unengaged_pursuer_movers(snap.mover_ids, &all_entries);
+                crate::pursuit::advance_pursuit_movers(
+                    state,
+                    player_idx,
+                    mover_ids,
+                    false,
+                    None,
+                    true,
+                    snap.unflipped_count,
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
 pub(super) fn apply_challenge_rampaging(
     state: &mut GameState,
     player_idx: usize,
     hex: mk_types::hex::HexCoord,
 ) -> Result<ApplyResult, ApplyError> {
-    let hex_state = state
-        .map
-        .hexes
-        .get(&hex.key())
-        .ok_or_else(|| ApplyError::InternalError("ChallengeRampaging: hex not found".into()))?;
+    let pos = state.players[player_idx]
+        .position
+        .ok_or_else(|| ApplyError::InternalError("ChallengeRampaging: player has no position".into()))?;
+    if pos.distance(hex) != 1 {
+        return Err(ApplyError::InternalError(
+            "ChallengeRampaging: target hex is not adjacent".into(),
+        ));
+    }
 
-    let entries: Vec<combat::CombatEnemyEntry> = hex_state
-        .enemies
-        .iter()
-        .map(|e| combat::CombatEnemyEntry::map_token(hex, e.token_id.clone(), false))
+    if !state.map.hexes.contains_key(&hex.key()) {
+        return Err(ApplyError::InternalError("ChallengeRampaging: hex not found".into()));
+    }
+    if !movement::hex_has_active_rampaging(state, hex) {
+        return Err(ApplyError::InternalError(
+            "ChallengeRampaging: hex has no active rampaging enemies".into(),
+        ));
+    }
+
+    let remaining: Vec<mk_types::hex::HexCoord> = movement::find_adjacent_rampaging_hexes(state, pos)
+        .into_iter()
+        .filter(|&h| h != hex)
         .collect();
 
-    combat::execute_enter_combat_entries(
-        state,
-        player_idx,
-        &entries,
-        false,
-        Some(hex),
-        Default::default(),
-    )
-    .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
+    if remaining.is_empty() {
+        let mut entries = movement::collect_rampaging_entries_at_hex(state, hex);
+        let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
+            .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
+        if let Some(ref snap) = pursuit_snapshot {
+            movement::extend_entries_dedup_pursuers(
+                &mut entries,
+                snap.attacking_entries.iter().cloned(),
+            );
+        }
+        combat::execute_enter_combat_entries(
+            state,
+            player_idx,
+            &entries,
+            false,
+            Some(hex),
+            Default::default(),
+        )
+        .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
+        if let Some(snap) = pursuit_snapshot {
+            let mover_ids = movement::filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
+            crate::pursuit::advance_pursuit_movers(
+                state,
+                player_idx,
+                mover_ids,
+                false,
+                None,
+                true,
+                snap.unflipped_count,
+            );
+        }
+    } else {
+        state.players[player_idx].pending.active = Some(
+            ActivePending::ChallengeRampagingSelection(PendingRampagingChallenge {
+                selected_hexes: vec![hex],
+                available_hexes: remaining,
+                origin: RampagingChallengeOrigin::Voluntary,
+            }),
+        );
+    }
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn apply_add_rampaging_hex(
+    state: &mut GameState,
+    player_idx: usize,
+    hex: mk_types::hex::HexCoord,
+) -> Result<ApplyResult, ApplyError> {
+    let mut pending = match state.players[player_idx].pending.active.take() {
+        Some(ActivePending::ChallengeRampagingSelection(p)) => p,
+        other => {
+            state.players[player_idx].pending.active = other;
+            return Err(ApplyError::InternalError(
+                "AddRampagingHex: active pending is not ChallengeRampagingSelection".into(),
+            ));
+        }
+    };
+
+    let Some(idx) = pending.available_hexes.iter().position(|&h| h == hex) else {
+        state.players[player_idx].pending.active =
+            Some(ActivePending::ChallengeRampagingSelection(pending));
+        return Err(ApplyError::InternalError(
+            "AddRampagingHex: hex not in available_hexes".into(),
+        ));
+    };
+
+    pending.available_hexes.remove(idx);
+    pending.selected_hexes.push(hex);
+
+    if pending.available_hexes.is_empty() {
+        enter_rampaging_challenge_combat(state, player_idx, &pending)?;
+    } else {
+        state.players[player_idx].pending.active =
+            Some(ActivePending::ChallengeRampagingSelection(pending));
+    }
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn apply_confirm_rampaging_challenge(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    let pending = match state.players[player_idx].pending.active.take() {
+        Some(ActivePending::ChallengeRampagingSelection(p)) => p,
+        other => {
+            state.players[player_idx].pending.active = other;
+            return Err(ApplyError::InternalError(
+                "ConfirmRampagingChallenge: active pending is not ChallengeRampagingSelection"
+                    .into(),
+            ));
+        }
+    };
+
+    enter_rampaging_challenge_combat(state, player_idx, &pending)?;
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -195,7 +403,10 @@ pub(crate) fn end_turn_result_to_apply(
                 events,
             })
         }
-        Ok(_) => Ok(ApplyResult {
+        Ok(end_turn::EndTurnResult::VolkareInteraction
+        | end_turn::EndTurnResult::AwaitingTacticRemoval
+        | end_turn::EndTurnResult::AwaitingLevelUpRewards
+        | end_turn::EndTurnResult::AwaitingEndTurnChoice) => Ok(ApplyResult {
             needs_reenumeration: true,
             game_ended: false,
             events: Vec::new(),
@@ -335,7 +546,8 @@ pub(super) fn apply_complete_rest(
     })
 }
 
-/// Finalize rest: clear IS_RESTING, set HAS_RESTED + PLAYED_CARD flags.
+/// Finalize rest: clear IS_RESTING, set HAS_RESTED + PLAYED_CARD flags,
+/// and flip Krang's Battle Frenzy back face-up.
 pub(super) fn finish_rest(state: &mut GameState, player_idx: usize) {
     let player = &mut state.players[player_idx];
     player.flags.remove(PlayerFlags::IS_INTERACTING);
@@ -344,6 +556,10 @@ pub(super) fn finish_rest(state: &mut GameState, player_idx: usize) {
     player
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    player
+        .skill_flip_state
+        .flipped_skills
+        .retain(|s| s.as_str() != SKILL_KRANG_BATTLE_FRENZY);
 }
 
 /// Forfeit turn: minimal reset without site benefits, then advance turn.

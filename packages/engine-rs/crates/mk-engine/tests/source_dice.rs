@@ -198,6 +198,29 @@ fn polarization_die_color_and_time_rules_match_activation() {
     }
 }
 
+#[test]
+fn polarization_depleted_black_day_and_gold_night_source_dice() {
+    for (time, color, offered) in [
+        (TimeOfDay::Day, ManaColor::Gold, false),
+        (TimeOfDay::Night, ManaColor::Black, false),
+        (TimeOfDay::Day, ManaColor::Black, true),
+        (TimeOfDay::Night, ManaColor::Gold, true),
+    ] {
+        let mut state = setup(&[]);
+        state.time_of_day = time;
+        state.players[0].skills.push(SKILL_ARYTHEA_POLARIZATION.into());
+        let mut die = source_die(BLACK_DIE, color);
+        die.is_depleted = true;
+        state.source.dice.push(die);
+        assert_eq!(has_polarization(&state), offered, "{time:?} depleted {color:?}");
+        if offered {
+            apply(&mut state, &mut UndoStack::new(), 0, |action| {
+                matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)
+            });
+        }
+    }
+}
+
 fn basic(state: &mut GameState, undo: &mut UndoStack, card: &str) {
     apply(state, undo, 0, |action| {
         matches!(

@@ -5,7 +5,21 @@
  */
 
 export { renderTiles, renderStaticTileOutlines, applyScreenShake, type RenderTilesResult } from "./tiles";
-export { renderEnemies, animateEnemyFlips, type EnemyFlipTarget } from "./enemies";
+export {
+  renderCityMarkers,
+  shouldRenderCityMarker,
+  CITY_MARKER_LABEL_PREFIX,
+  DEFAULT_TILE_CITY_COLOR,
+  type RenderCityMarkersResult,
+} from "./cityMarkers";
+export {
+  renderOverlayTiles,
+  OVERLAY_TILE_LABEL_PREFIX,
+  type RenderOverlayTilesResult,
+} from "./overlayTiles";
+export { renderEnemies, renderPursuingEnemies, animateEnemyFlips, type EnemyFlipTarget } from "./enemies";
+export { renderRuinsTokens, animateRuinsFlips, type RuinsFlipTarget } from "./ruinsTokens";
+export { TOKEN_DROP_DURATION, TOKEN_BOUNCE_DURATION } from "./circularToken";
 export { renderShieldTokens } from "./shieldTokens";
 export { renderHeroIntoContainer, getOrCreateHeroContainer, cleanupStaleHeroContainers, type HeroRenderOptions } from "./hero";
 export { renderHexOverlays, type MoveHighlight, type MoveHighlightType, type HexHoverEvent } from "./overlays";

@@ -1,14 +1,15 @@
 //! Shared, index-preserving descriptions of pending choices.
 
-use mk_data::enemies::get_enemy;
 use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
+use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, EnemyId, SkillId, UnitId};
+use mk_types::legal_action::VolkareAttackDecision;
 use mk_types::modifier::ShapeshiftTarget;
 use mk_types::pending::{
     ActivePending, CardManaPayment, ChoiceResolution, EffectMode, KnowYourPreyApplyOption,
     PeacefulMomentOption, PolarizationSourceType, RegenerateManaSource, UnitAbilityChoiceOption,
 };
-use mk_types::state::{GameState, PlayerState};
+use mk_types::state::{ElementalValues, GameState, PlayerState};
 
 /// Typed unit-targeting action for a choice option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,8 @@ pub enum ChoiceEnemyAction {
     Target,
     Curse,
     Possess,
+    ReduceArmor,
+    ReduceAttack,
 }
 
 /// Mode chosen for a Mysterious Box revealed artifact.
@@ -95,6 +98,7 @@ pub enum ChoiceManaColorKind {
     Polarization {
         source_type: PolarizationSourceType,
         target_color: ManaColor,
+        cannot_power_spells: bool,
     },
     /// The exact source paid for an Advanced Action of the option's color.
     BloodBasicMana(mk_types::legal_action::ManaSourceInfo),
@@ -155,30 +159,37 @@ pub enum ChoiceResolutionOptionSemantics {
     CurseMode {
         reduce_attack: bool,
     },
-    /// Curse multi-attack target index.
-    CurseAttackIndex {
+    /// Multi-attack enemy target index (`Curse` or `Nature's Vengeance`).
+    EnemyAttackIndex {
         enemy_id: Option<EnemyId>,
         attack_index: usize,
         damage: Option<u32>,
         element: Option<Element>,
     },
-    /// Puppet Master kept enemy token selection.
+    /// Puppet Master mode selection (Keep vs Expend).
+    PuppetMasterMode {
+        is_keep: bool,
+    },
+    /// Puppet Master defeated/kept enemy token selection.
     PuppetMasterToken {
         name: String,
         enemy_id: EnemyId,
         attack: u32,
         armor: u32,
+        is_keep: bool,
     },
     /// Puppet Master attack/block use mode.
     PuppetMasterUseMode {
         is_attack: bool,
-        value: u32,
-        element: Element,
+        elements: ElementalValues,
     },
     /// Shapeshift target type selection.
     ShapeshiftType {
         target: ShapeshiftTarget,
-        amount: u32,
+        /// Unique transformed amount when all qualifying modes agree; `None` for type-only labels.
+        amount: Option<u32>,
+        /// Max qualifying transformed amount for RL scalar encoding.
+        max_amount: u32,
         element: Option<Element>,
     },
     /// Know Your Prey attribute-stripping option.
@@ -187,6 +198,13 @@ pub enum ChoiceResolutionOptionSemantics {
     CallToArmsAbility {
         unit_id: UnitId,
         ability_index: usize,
+    },
+    /// Goldyx Flight destination hex selection.
+    FlightDestination {
+        coord: HexCoord,
+        dq: i32,
+        dr: i32,
+        move_cost: u32,
     },
     /// Choice whose semantics live solely in `PendingChoice::options[choice_index]`
     /// with no resolution-side target, offset, or color metadata.
@@ -308,19 +326,22 @@ pub const CIRCLET_OF_PROFICIENCY_LABEL: &str = "Circlet of Proficiency";
 
 /// Heading appropriate for a client viewer: owner gets phase/mode detail while
 /// opponents get base titles for Tome and Circlet.
-pub fn pending_label_for_viewer(active: &ActivePending, is_self: bool) -> &'static str {
+pub fn pending_label_for_viewer(active: &ActivePending, is_self: bool) -> std::borrow::Cow<'static, str> {
     if is_self {
         return pending_label(active);
     }
     match active {
-        ActivePending::TomeOfAllSpells(_) => TOME_OF_ALL_SPELLS_LABEL,
-        ActivePending::CircletOfProficiency(_) => CIRCLET_OF_PROFICIENCY_LABEL,
+        ActivePending::TomeOfAllSpells(_) => std::borrow::Cow::Borrowed(TOME_OF_ALL_SPELLS_LABEL),
+        ActivePending::CircletOfProficiency(_) => {
+            std::borrow::Cow::Borrowed(CIRCLET_OF_PROFICIENCY_LABEL)
+        }
         _ => pending_label(active),
     }
 }
 
 /// A short heading that does not require formatting individual options.
-pub fn pending_label(active: &ActivePending) -> &'static str {
+pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
+    use std::borrow::Cow;
     match active {
         ActivePending::Choice(choice) => {
             if matches!(
@@ -328,15 +349,15 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
                 ChoiceResolution::DiscardThenContinue { .. }
                     | ChoiceResolution::MagicTalentDiscardSelect { .. }
             ) {
-                "Choose a card to discard"
+                Cow::Borrowed("Choose a card to discard")
             } else {
-                "Choose an option"
+                Cow::Borrowed("Choose an option")
             }
         }
-        ActivePending::DiscardForBonus(_) => "Discard for bonus",
-        ActivePending::Decompose(_) => "Decompose a card",
-        ActivePending::MaximalEffect(_) => "Maximal effect choice",
-        ActivePending::BookOfWisdom(bow) => match bow.phase {
+        ActivePending::DiscardForBonus(_) => Cow::Borrowed("Discard for bonus"),
+        ActivePending::Decompose(_) => Cow::Borrowed("Decompose a card"),
+        ActivePending::MaximalEffect(_) => Cow::Borrowed("Maximal effect choice"),
+        ActivePending::BookOfWisdom(bow) => Cow::Borrowed(match bow.phase {
             mk_types::pending::BookOfWisdomPhase::SelectCard => {
                 "Book of Wisdom: Choose a card to throw away"
             }
@@ -344,8 +365,8 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
                 mk_types::pending::EffectMode::Basic => "Book of Wisdom: Choose an Advanced Action",
                 mk_types::pending::EffectMode::Powered => "Book of Wisdom: Choose a Spell",
             },
-        },
-        ActivePending::Training(t) => match t.phase {
+        }),
+        ActivePending::Training(t) => Cow::Borrowed(match t.phase {
             mk_types::pending::BookOfWisdomPhase::SelectCard => {
                 "Training: Choose a card to throw away"
             }
@@ -357,27 +378,28 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
                     "Training: Choose an Advanced Action (to hand)"
                 }
             },
-        },
-        ActivePending::TacticDecision(_) => "Tactic decision",
-        ActivePending::LevelUpReward(_) => "Level-up reward",
-        ActivePending::DeepMineChoice { .. } => "Deep mine crystal",
-        ActivePending::GladeWoundChoice => "Glade wound location",
-        ActivePending::BannerProtectionChoice => "Banner of Protection",
-        ActivePending::SourceOpeningReroll { .. } => "Source opening reroll",
-        ActivePending::Meditation(_) => "Meditation",
-        ActivePending::PlunderDecision => "Plunder decision",
-        ActivePending::UnitMaintenance(_) => "Unit maintenance",
-        ActivePending::TerrainCostReduction(_) => "Terrain cost reduction",
-        ActivePending::CardEndTurnEffect(pending) => match pending.effect {
+        }),
+        ActivePending::TacticDecision(_) => Cow::Borrowed("Tactic decision"),
+        ActivePending::LevelUpReward(_) => Cow::Borrowed("Level-up reward"),
+        ActivePending::DeepMineChoice { .. } => Cow::Borrowed("Deep mine crystal"),
+        ActivePending::GladeWoundChoice => Cow::Borrowed("Glade wound location"),
+        ActivePending::BannerProtectionChoice => Cow::Borrowed("Banner of Protection"),
+        ActivePending::SourceOpeningReroll { .. } => Cow::Borrowed("Source opening reroll"),
+        ActivePending::Meditation(_) => Cow::Borrowed("Meditation"),
+        ActivePending::PlunderDecision => Cow::Borrowed("Plunder decision"),
+        ActivePending::VolkareAttack(_) => Cow::Borrowed("Volkare attacks"),
+        ActivePending::UnitMaintenance(_) => Cow::Borrowed("Unit maintenance"),
+        ActivePending::TerrainCostReduction(_) => Cow::Borrowed("Terrain cost reduction"),
+        ActivePending::CardEndTurnEffect(pending) => Cow::Borrowed(match pending.effect {
             mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. } => {
                 "Crystal joy reclaim"
             }
             mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. } => {
                 "Card end-turn effect"
             }
-        },
-        ActivePending::UnitAbilityChoice { .. } => "Unit ability choice",
-        ActivePending::SubsetSelection(ss) => match &ss.kind {
+        }),
+        ActivePending::UnitAbilityChoice { .. } => Cow::Borrowed("Unit ability choice"),
+        ActivePending::SubsetSelection(ss) => Cow::Borrowed(match &ss.kind {
             mk_types::pending::SubsetSelectionKind::ManaSearch { .. } => "Select dice to reroll",
             mk_types::pending::SubsetSelectionKind::AttackTargets { .. } => "Select attack targets",
             mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => {
@@ -385,9 +407,9 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
             }
             mk_types::pending::SubsetSelectionKind::Rethink
             | mk_types::pending::SubsetSelectionKind::MidnightMeditation => "Select cards",
-        },
-        ActivePending::SelectCombatEnemy { .. } => "Select combat enemy",
-        ActivePending::SiteRewardChoice { reward, .. } => match reward {
+        }),
+        ActivePending::SelectCombatEnemy { .. } => Cow::Borrowed("Select combat enemy"),
+        ActivePending::SiteRewardChoice { reward, .. } => Cow::Borrowed(match reward {
             mk_types::pending::SiteReward::Spell { .. } => "Select a spell from the offer",
             mk_types::pending::SiteReward::AdvancedAction { .. } => {
                 "Select an advanced action from the offer"
@@ -395,11 +417,12 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
             mk_types::pending::SiteReward::Unit => "Select a unit reward",
             mk_types::pending::SiteReward::Artifact { .. }
             | mk_types::pending::SiteReward::CrystalRoll { .. }
+            | mk_types::pending::SiteReward::CrystalChoice { .. }
             | mk_types::pending::SiteReward::Fame { .. }
             | mk_types::pending::SiteReward::Compound { .. }
             | mk_types::pending::SiteReward::DungeonRoll => "Select reward",
-        },
-        ActivePending::TomeOfAllSpells(tome) => match tome.phase {
+        }),
+        ActivePending::TomeOfAllSpells(tome) => Cow::Borrowed(match tome.phase {
             mk_types::pending::TomeOfAllSpellsPhase::SelectCard => {
                 "Tome of All Spells: Choose a card to discard"
             }
@@ -407,18 +430,49 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
                 EffectMode::Basic => "Tome of All Spells: Choose a Spell (basic)",
                 EffectMode::Powered => "Tome of All Spells: Choose a Spell (powered)",
             },
-        },
-        ActivePending::CircletOfProficiency(circlet) => match circlet.mode {
+        }),
+        ActivePending::CircletOfProficiency(circlet) => Cow::Borrowed(match circlet.mode {
             EffectMode::Basic => "Circlet of Proficiency: Choose a skill to use",
             EffectMode::Powered => "Circlet of Proficiency: Choose a skill to gain",
-        },
-        ActivePending::ArtifactSelection(_) => "Select artifact to keep",
-        ActivePending::CrystalRollColorChoice { .. } => "Choose crystal color",
+        }),
+        ActivePending::ArtifactSelection(_) => Cow::Borrowed("Select artifact to keep"),
+        ActivePending::CrystalRollColorChoice { .. } => Cow::Borrowed("Choose crystal color"),
+        ActivePending::CrystalChoice { remaining } => {
+            Cow::Owned(format!("Choose crystal color ({remaining} remaining)"))
+        }
+        ActivePending::ChallengeRampagingSelection(pending) => Cow::Borrowed(match pending.origin {
+            mk_types::pending::RampagingChallengeOrigin::Assault { .. } => {
+                "Challenge rampaging enemies adjacent to assault"
+            }
+            mk_types::pending::RampagingChallengeOrigin::Voluntary
+            | mk_types::pending::RampagingChallengeOrigin::Provocation => {
+                "Select additional rampaging enemies"
+            }
+        }),
+        ActivePending::PursuitMoveChoice(pending) => Cow::Owned(format!(
+            "Choose hex for pursuing {} to move into",
+            mk_data::enemies::get_enemy(pending.enemy_id.as_str())
+                .map(|d| d.name)
+                .unwrap_or(pending.enemy_id.as_str())
+        )),
+        ActivePending::ControlOverOffers { .. } => Cow::Borrowed("Control Over the Offers"),
+    }
+}
+
+pub fn volkare_attack_label(decision: VolkareAttackDecision) -> &'static str {
+    match decision {
+        VolkareAttackDecision::FaceVolkareLimited => "Face Volkare (Limited)",
+        VolkareAttackDecision::FaceVolkareFullTurn => "Face Volkare (Full Turn)",
+        VolkareAttackDecision::Flee => "Flee",
     }
 }
 
 fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameState) -> Vec<String> {
     match active {
+        ActivePending::VolkareAttack(choice) => choice
+            .decisions()
+            .map(|decision| volkare_attack_label(decision).to_owned())
+            .collect(),
         ActivePending::Choice(choice) => (0..choice.options.len())
             .map(|index| {
                 describe_choice_option(active, player, state, index)
@@ -464,6 +518,22 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
                 ),
                 "Keep wounds (keep Banner of Protection)".to_string(),
             ]
+        }
+        ActivePending::ControlOverOffers {
+            can_remove_middle_aa,
+            can_remove_middle_spell,
+        } => {
+            let mut opts = vec!["Bottom cards only".to_string()];
+            if *can_remove_middle_aa {
+                opts.push("Also remove middle Advanced Action".to_string());
+            }
+            if *can_remove_middle_spell {
+                opts.push("Also remove middle Spell".to_string());
+            }
+            if *can_remove_middle_aa && *can_remove_middle_spell {
+                opts.push("Also remove middle from both offers".to_string());
+            }
+            opts
         }
         ActivePending::Training(t) => match t.phase {
             mk_types::pending::BookOfWisdomPhase::SelectCard => player
@@ -537,9 +607,48 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
                 .map(|sid| format!("{verb} {}", skill_display_name(sid)))
                 .collect()
         }
+        ActivePending::DiscardForBonus(dfb) => {
+            let suffix = match dfb.discard_filter {
+                mk_types::enums::DiscardForBonusFilter::WoundOnly => {
+                    format!("(+{} per wound)", dfb.bonus_per_card)
+                }
+                mk_types::enums::DiscardForBonusFilter::AnyMaxOneWound => {
+                    format!("(+{} per card, max 1 wound)", dfb.bonus_per_card)
+                }
+            };
+            dfb.choice_options
+                .iter()
+                .enumerate()
+                .map(|(index, effect)| {
+                    let base = effect
+                        .describe()
+                        .unwrap_or_else(|| format!("Effect {}", index + 1));
+                    format!("{base} {suffix}")
+                })
+                .collect()
+        }
+        ActivePending::SourceOpeningReroll { die_id } => {
+            let label = state
+                .source
+                .dice
+                .iter()
+                .find(|d| d.id == *die_id)
+                .map(|die| format!("Reroll {:?} Source die", die.color))
+                .unwrap_or_else(|| "Reroll Source die".to_string());
+            vec![label]
+        }
+        ActivePending::CardEndTurnEffect(pending) => match pending.effect {
+            mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { destination, .. } => {
+                let place_label = match destination {
+                    mk_types::effect::CardDeckPosition::Top => "Place on top of deck",
+                    mk_types::effect::CardDeckPosition::Bottom => "Place on bottom of deck",
+                };
+                vec![place_label.to_string(), "Discard normally".to_string()]
+            }
+            mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. } => Vec::new(),
+        },
         // These pending kinds use other action identities and expose no indexed labels.
-        ActivePending::DiscardForBonus(_)
-        | ActivePending::Decompose(_)
+        ActivePending::Decompose(_)
         | ActivePending::MaximalEffect(_)
         | ActivePending::TacticDecision(
             mk_types::pending::PendingTacticDecision::ManaSteal
@@ -547,15 +656,16 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         )
         | ActivePending::LevelUpReward(_)
         | ActivePending::GladeWoundChoice
-        | ActivePending::SourceOpeningReroll { .. }
         | ActivePending::Meditation(_)
         | ActivePending::PlunderDecision
         | ActivePending::UnitMaintenance(_)
         | ActivePending::TerrainCostReduction(_)
-        | ActivePending::CardEndTurnEffect(_)
         | ActivePending::SiteRewardChoice { .. }
         | ActivePending::ArtifactSelection(_)
-        | ActivePending::CrystalRollColorChoice { .. } => Vec::new(),
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_)
+        | ActivePending::PursuitMoveChoice(_) => Vec::new(),
     }
 }
 
@@ -595,7 +705,7 @@ fn enemy_name_from_instance(instance_id: &str, state: &GameState) -> String {
     });
     match enemy {
         Some(enemy) if enemy.is_summoner_hidden => "hidden enemy".to_string(),
-        Some(enemy) => get_enemy(enemy.enemy_id.as_str())
+        Some(enemy) => crate::combat_resolution::enemy_definition(enemy)
             .map(|definition| definition.name.to_string())
             .unwrap_or_else(|| instance_id.to_string()),
         None => instance_id.to_string(),
@@ -752,7 +862,8 @@ pub fn describe_pending_choice_option_semantics(
             })
         }
         // All other pending variants use dedicated LegalAction variants, not ResolveChoice.
-        ActivePending::DiscardForBonus(_)
+        ActivePending::VolkareAttack(_)
+        | ActivePending::DiscardForBonus(_)
         | ActivePending::Decompose(_)
         | ActivePending::MaximalEffect(_)
         | ActivePending::BookOfWisdom(_)
@@ -772,7 +883,11 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::TomeOfAllSpells(_)
         | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
-        | ActivePending::CrystalRollColorChoice { .. } => None,
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_)
+        | ActivePending::PursuitMoveChoice(_)
+        | ActivePending::ControlOverOffers { .. } => None,
     }
 }
 
@@ -958,20 +1073,30 @@ pub fn describe_choice_resolution_semantics(
                 enemy_id: lookup_visible_combat_enemy_id(id, state),
                 action: ChoiceEnemyAction::Possess,
             }),
+        ChoiceResolution::WolfsHowlArmorTarget { eligible_enemy_ids } => eligible_enemy_ids
+            .get(choice_index)
+            .map(|id| Sem::EnemyTarget {
+                instance_id: id.clone(),
+                enemy_id: lookup_visible_combat_enemy_id(id, state),
+                action: ChoiceEnemyAction::ReduceArmor,
+            }),
+        ChoiceResolution::WolfsHowlAttackTarget { eligible_enemy_ids } => eligible_enemy_ids
+            .get(choice_index)
+            .map(|id| Sem::EnemyTarget {
+                instance_id: id.clone(),
+                enemy_id: lookup_visible_combat_enemy_id(id, state),
+                action: ChoiceEnemyAction::ReduceAttack,
+            }),
         ChoiceResolution::ForkedLightningTarget {
             remaining,
             already_targeted,
         } => {
             let combat = state.combat.as_ref()?;
-            let eligible: Vec<_> = combat
-                .enemies
-                .iter()
-                .filter(|e| {
-                    !e.is_defeated
-                        && !already_targeted
-                            .iter()
-                            .any(|targeted| targeted.as_str() == e.instance_id.as_str())
-                })
+            let eligible: Vec<_> =
+                crate::skills::skills_complex::forked_lightning_eligible_enemies(
+                    combat,
+                    already_targeted,
+                )
                 .collect();
             if *remaining < 3 && choice_index == eligible.len() {
                 Some(Sem::Done)
@@ -1128,6 +1253,7 @@ pub fn describe_choice_resolution_semantics(
                 kind: ChoiceManaColorKind::Polarization {
                     source_type: opt.source_type,
                     target_color: opt.target_color,
+                    cannot_power_spells: opt.cannot_power_spells,
                 },
             })
         }
@@ -1147,13 +1273,22 @@ pub fn describe_choice_resolution_semantics(
                 })
             }
         }
+        ChoiceResolution::FlightDestination { options } => {
+            let pos = player.position.unwrap_or(HexCoord::new(0, 0));
+            options.get(choice_index).map(|opt| Sem::FlightDestination {
+                coord: opt.coord,
+                dq: opt.coord.q - pos.q,
+                dr: opt.coord.r - pos.r,
+                move_cost: opt.move_cost,
+            })
+        }
         ChoiceResolution::RitualOfPainDiscard { .. } => Some(Sem::RitualOfPainDiscard {
             wound_count: choice_index,
         }),
         ChoiceResolution::CurseMode { .. } => Some(Sem::CurseMode {
             reduce_attack: choice_index == 0,
         }),
-        ChoiceResolution::CurseAttackIndex {
+        ChoiceResolution::EnemyAttackIndex {
             enemy_instance_id, ..
         } => {
             let enemy_id = lookup_visible_combat_enemy_id(enemy_instance_id, state);
@@ -1166,65 +1301,89 @@ pub fn describe_choice_resolution_semantics(
                         .iter()
                         .find(|e| e.instance_id.as_str() == enemy_instance_id.as_str())
                 })
-                .and_then(|e| get_enemy(e.enemy_id.as_str()))
+                .and_then(crate::combat_resolution::enemy_definition)
                 .and_then(|def| def.attacks)
                 .and_then(|attacks| attacks.get(choice_index))
                 .map(|atk| (Some(atk.damage), Some(atk.element)))
                 .unwrap_or((None, None));
-            Some(Sem::CurseAttackIndex {
+            Some(Sem::EnemyAttackIndex {
                 enemy_id,
                 attack_index: choice_index,
                 damage,
                 element,
             })
         }
+        ChoiceResolution::PuppetMasterMode => match choice_index {
+            0 => Some(Sem::PuppetMasterMode { is_keep: true }),
+            1 => Some(Sem::PuppetMasterMode { is_keep: false }),
+            _ => None,
+        },
+        ChoiceResolution::PuppetMasterKeepSelect { token_indices } => token_indices
+            .get(choice_index)
+            .and_then(|&idx| player.keepable_enemy_tokens.get(idx))
+            .map(|token| Sem::PuppetMasterToken {
+                name: token.name.clone(),
+                enemy_id: token.enemy_id.clone(),
+                attack: crate::skills::skills_complex::compute_puppet_master_attacks(token).total(),
+                armor: token.armor,
+                is_keep: true,
+            }),
         ChoiceResolution::PuppetMasterSelectToken { token_indices } => token_indices
             .get(choice_index)
             .and_then(|&idx| player.kept_enemy_tokens.get(idx))
             .map(|token| Sem::PuppetMasterToken {
                 name: token.name.clone(),
                 enemy_id: token.enemy_id.clone(),
-                attack: token.attack,
+                attack: crate::skills::skills_complex::compute_puppet_master_attacks(token).total(),
                 armor: token.armor,
+                is_keep: false,
             }),
         ChoiceResolution::PuppetMasterUseMode {
-            attack_value,
-            attack_element,
+            allow_attack,
+            allow_block,
+            attack_elements,
             block_value,
             block_element,
             ..
-        } => Some(if choice_index == 0 {
-            Sem::PuppetMasterUseMode {
-                is_attack: true,
-                value: *attack_value,
-                element: *attack_element,
-            }
-        } else {
-            Sem::PuppetMasterUseMode {
-                is_attack: false,
-                value: *block_value,
-                element: *block_element,
-            }
-        }),
-        ChoiceResolution::ShapeshiftTypeSelect {
-            original_type,
-            amount,
-            element,
-            ..
         } => {
-            let all = [
-                ShapeshiftTarget::Move,
-                ShapeshiftTarget::Attack,
-                ShapeshiftTarget::Block,
-            ];
-            let target = all
-                .into_iter()
-                .filter(|&t| t != *original_type)
-                .nth(choice_index)?;
+            let is_attack = crate::skills::skills_complex::puppet_master_use_mode_is_attack(
+                *allow_attack,
+                *allow_block,
+                choice_index,
+            )?;
+            if is_attack {
+                let elements =
+                    if crate::combat::has_transform_attacks_cold_fire(state, &player.id) {
+                        ElementalValues {
+                            cold_fire: attack_elements.total(),
+                            ..Default::default()
+                        }
+                    } else {
+                        *attack_elements
+                    };
+                Some(Sem::PuppetMasterUseMode {
+                    is_attack: true,
+                    elements,
+                })
+            } else {
+                let mut elements = ElementalValues::default();
+                crate::combat::add_to_elemental(&mut elements, *block_element, *block_value);
+                Some(Sem::PuppetMasterUseMode {
+                    is_attack: false,
+                    elements,
+                })
+            }
+        }
+        ChoiceResolution::ShapeshiftTypeSelect { card_id, .. } => {
+            let target = *crate::skills::skills_complex::shapeshift_target_types(card_id.as_str())
+                .get(choice_index)?;
+            let (amount, max_amount, element) =
+                crate::skills::skills_complex::shapeshift_target_summary(card_id.as_str(), target);
             Some(Sem::ShapeshiftType {
                 target,
-                amount: *amount,
-                element: *element,
+                amount,
+                max_amount,
+                element,
             })
         }
         ChoiceResolution::KnowYourPreyOption { options, .. } => {
@@ -1276,10 +1435,17 @@ pub fn describe_choice_resolution_semantics(
             },
         }),
         ChoiceResolution::Standard
+        | ChoiceResolution::BorrowedSkill
         | ChoiceResolution::CrystallizeConsume
         | ChoiceResolution::ManaDrawTakeDie { .. }
         | ChoiceResolution::ManaOverloadColorSelect
-        | ChoiceResolution::MasterOfChaosGoldChoice => Some(Sem::EffectDriven),
+        | ChoiceResolution::ManaOverloadBonusSelect { .. }
+        | ChoiceResolution::MasterOfChaosGoldChoice
+        | ChoiceResolution::OrbOfTwilightColor { .. }
+        | ChoiceResolution::MysticalMapSlot { .. }
+        | ChoiceResolution::TomeOfRelearningGiveSkill { .. }
+        | ChoiceResolution::TomeOfRelearningTakeSkill { .. }
+        | ChoiceResolution::MazeUnitSelect { .. } => Some(Sem::EffectDriven),
     }
 }
 
@@ -1324,6 +1490,16 @@ pub(crate) fn describe_choice_resolution(
                 ChoiceEnemyAction::Target => format!("Target {}", name),
                 ChoiceEnemyAction::Curse => format!("Curse {}", name),
                 ChoiceEnemyAction::Possess => format!("Possess {}", name),
+                ChoiceEnemyAction::ReduceArmor => format!(
+                    "Armor -{}: {}",
+                    mk_data::skills::WOLFS_HOWL_ARMOR_REDUCTION,
+                    name
+                ),
+                ChoiceEnemyAction::ReduceAttack => format!(
+                    "Attack -{}: {}",
+                    mk_data::skills::WOLFS_HOWL_ATTACK_REDUCTION,
+                    name
+                ),
             })
         }
         Sem::CardTarget { card_id, kind } => match kind {
@@ -1334,12 +1510,9 @@ pub(crate) fn describe_choice_resolution(
             ChoiceCardTargetKind::ShapeshiftTransform => Some(format!("Transform {}", card_id)),
             ChoiceCardTargetKind::DiscardForCrystal => Some(format!("Discard {}", card_id)),
             ChoiceCardTargetKind::InvocationDiscard {
-                is_wound,
+                is_wound: _,
                 mana_color,
-            } => {
-                let action = if is_wound { "Throw away" } else { "Discard" };
-                Some(format!("{} {} for {:?} mana", action, card_id, mana_color))
-            }
+            } => Some(format!("Discard {} for {:?} mana", card_id, mana_color)),
             ChoiceCardTargetKind::BloodBasicAa => mk_data::cards::get_card(card_id.as_str())
                 .map(|def| format!("Gain {}", def.name)),
             ChoiceCardTargetKind::BloodPoweredAa => mk_data::cards::get_card(card_id.as_str())
@@ -1416,14 +1589,24 @@ pub(crate) fn describe_choice_resolution(
             ChoiceManaColorKind::Polarization {
                 source_type,
                 target_color,
-            } => format!("{:?} {:?} → {:?}", source_type, color, target_color),
+                cannot_power_spells,
+            } => {
+                if cannot_power_spells {
+                    format!(
+                        "{:?} {:?} → {:?} (cannot power Spells)",
+                        source_type, color, target_color
+                    )
+                } else {
+                    format!("{:?} {:?} → {:?}", source_type, color, target_color)
+                }
+            }
             ChoiceManaColorKind::PayBlueForLake => "Pay Blue mana for lake movement".to_string(),
             ChoiceManaColorKind::RerollSourceDie => format!("Reroll {:?} die", color),
         }),
         Sem::RitualOfPainDiscard { wound_count } => Some(if wound_count == 0 {
             "Skip".to_string()
         } else {
-            format!("Discard {} wound(s)", wound_count)
+            format!("Throw away {} wound(s)", wound_count)
         }),
         Sem::BloodPoweredWoundDestination { to_discard } => Some(if to_discard {
             "Wound to discard".to_string()
@@ -1435,25 +1618,61 @@ pub(crate) fn describe_choice_resolution(
         } else {
             format!("Armor -{}", mk_data::skills::CURSE_ARMOR_REDUCTION)
         }),
-        Sem::CurseAttackIndex { attack_index, .. } => {
+        Sem::EnemyAttackIndex { attack_index, .. } => {
             Some(format!("Target attack {}", attack_index + 1))
         }
-        Sem::PuppetMasterToken { name, .. } => Some(format!("Use {} token", name)),
+        Sem::PuppetMasterMode { is_keep } => Some(if is_keep {
+            "Keep a defeated enemy token".to_string()
+        } else {
+            "Expend a kept enemy token".to_string()
+        }),
+        Sem::PuppetMasterToken { name, is_keep, .. } => Some(if is_keep {
+            format!("Keep {} token", name)
+        } else {
+            format!("Use {} token", name)
+        }),
         Sem::PuppetMasterUseMode {
             is_attack,
-            value,
-            element,
-        } => Some(if is_attack {
-            format!("{} {:?} Attack", value, element)
-        } else {
-            format!("{} {:?} Block", value, element)
+            elements,
+        } => {
+            let mut parts = Vec::new();
+            for (element, amount) in [
+                (Element::Physical, elements.physical),
+                (Element::Fire, elements.fire),
+                (Element::Ice, elements.ice),
+                (Element::ColdFire, elements.cold_fire),
+            ] {
+                if amount > 0 {
+                    parts.push(format!("{} {:?}", amount, element));
+                }
+            }
+            let summary = if parts.is_empty() {
+                format!("0 {:?}", Element::Physical)
+            } else {
+                parts.join(" + ")
+            };
+            Some(if is_attack {
+                format!("{} Attack", summary)
+            } else {
+                format!("{} Block", summary)
+            })
+        }
+        Sem::ShapeshiftType { target, amount, .. } => Some(match amount {
+            Some(amount) => format!("{} {:?}", amount, target),
+            None => format!("{:?}", target),
         }),
-        Sem::ShapeshiftType { target, amount, .. } => Some(format!("{} {:?}", amount, target)),
         Sem::KnowYourPrey(opt) => Some(opt.to_string()),
         Sem::CallToArmsAbility {
             unit_id,
             ability_index,
         } => crate::effect_queue::describe_call_to_arms_ability(&unit_id, ability_index),
+        Sem::FlightDestination {
+            coord, move_cost, ..
+        } => Some(if move_cost == 0 {
+            format!("Fly to {} (free)", coord)
+        } else {
+            format!("Fly to {} (Move {})", coord, move_cost)
+        }),
         Sem::EffectDriven => None,
     }
 }

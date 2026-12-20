@@ -1,3 +1,16 @@
+/**
+ * Coordinator hook for PixiJS game board rendering.
+ *
+ * Delegates stage responsibilities to focused modules in this directory:
+ * - `useBoardTimers`: session-scoped timers and cancellation
+ * - `boardCameraFraming`: initial framing and exploration bounds expansion
+ * - `boardFlipPlanning`: tile/flip planning and coordinated enemy/ruins flip barriers
+ * - `boardExplorationCinematic`: 3-step exploration camera sequence factory
+ * - `boardIntroStage`: first-load theatrical intro and safe cancellation/fallback
+ * - `useHeroTokenRenderer`: hero container rendering separated from map rebuilds
+ * - `boardRenderState`: deterministic render signatures and layer diffing
+ */
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject, RefObject } from "react";
 import type { Application, Container } from "pixi.js";
@@ -5,67 +18,79 @@ import type {
   HexCoord,
   TimeOfDay,
 } from "@mage-knight/shared";
-import { TIME_OF_DAY_NIGHT, hexKey, TILE_HEX_OFFSETS, HERO_NAMES } from "@mage-knight/shared";
+import { TIME_OF_DAY_NIGHT, hexKey } from "@mage-knight/shared";
 import type {
-  ClientHexState,
   ClientMapState,
   ClientPlayer,
+  ClientPursuingEnemy,
 } from "../../../rust";
 import type { CinematicSequence } from "../../../contexts/CinematicContext";
 import type { AnimationEvent } from "../../../contexts/AnimationDispatcherContext";
 import type { PixelPosition, CameraState } from "../pixi/types";
-import { CAMERA_MAX_ZOOM } from "../pixi/types";
 import {
   AnimationManager,
-  Easing,
   HERO_MOVE_DURATION_MS,
-  ENEMY_FLIP_STAGGER_MS,
-  INTRO_PHASE_GAP_MS,
 } from "../pixi/animations";
-import {
-  ParticleManager,
-  HEX_OUTLINE_DURATION_MS,
-  TILE_RISE_DURATION_MS,
-  TILE_SLAM_DURATION_MS,
-  PORTAL_HERO_EMERGE_DURATION_MS,
-} from "../pixi/particles";
+import { ParticleManager } from "../pixi/particles";
 import { BackgroundAtmosphere } from "../pixi/background";
-import { applyCamera, clampCameraCenter } from "../pixi/camera";
-import { hexToPixel, calculateBounds } from "../pixi/hexMath";
+import { hexToPixel } from "../pixi/hexMath";
 import type { WorldLayers } from "../pixi/types";
 import {
   renderTiles,
-  renderStaticTileOutlines,
+  renderCityMarkers,
+  renderOverlayTiles,
   renderEnemies,
-  animateEnemyFlips,
+  renderPursuingEnemies,
+  renderRuinsTokens,
   renderShieldTokens,
-  renderHeroIntoContainer,
-  getOrCreateHeroContainer,
-  cleanupStaleHeroContainers,
   renderBoardShape,
   type ExploreTarget,
   type EnemyFlipTarget,
+  type RuinsFlipTarget,
 } from "../pixi/rendering";
 import { preloadIntroAssets } from "../pixi/preloadIntroAssets";
 import {
+  INCOMPLETE_LAYER_SIGNATURE,
   computeHeroRenderSignature,
-  computeHeroVisualKey,
   computeMapRenderSignatures,
   computeShieldRenderKey,
-  getPositionedPlayerIds,
   planBoardLayerUpdates,
-  pruneKnownTileIds,
   resolvePostRenderMapSignatures,
   resolvePostRenderShieldKey,
   shouldDeferEnemiesToTileReveal,
   shouldRenderShieldLayer,
   type MapRenderSignatures,
 } from "./boardRenderState";
+import { useBoardTimers } from "./useBoardTimers";
+import {
+  expandCameraBoundsForTiles,
+  initializeBoardCamera,
+} from "./boardCameraFraming";
+import {
+  buildRenderPlan,
+  collectAdjacentFlipTargets,
+  collectRevealedEnemies,
+  collectRevealedRuins,
+  collectTileHexKeys,
+  reconcilePendingFlips,
+  schedulePendingFlipSequences,
+} from "./boardFlipPlanning";
+import {
+  EXPLORATION_FLIP_DELAY_MS,
+  createExplorationCinematic,
+} from "./boardExplorationCinematic";
+import {
+  createIntroSettler,
+  runBoardIntroStage,
+  type BoardIntroStageHandle,
+} from "./boardIntroStage";
+import { useHeroTokenRenderer } from "./useHeroTokenRenderer";
 
 interface UseGameBoardRendererParams {
   isInitialized: boolean;
   map: ClientMapState | null;
   players: readonly ClientPlayer[] | null;
+  pursuingEnemies?: readonly ClientPursuingEnemy[];
   timeOfDay: TimeOfDay | null;
   myPlayerId: string | null;
   exploreTargets: ExploreTarget[];
@@ -94,12 +119,11 @@ interface UseGameBoardRendererReturn {
   resetRenderer: () => void;
 }
 
-type TileState = ClientMapState["tiles"][number];
-
 export function useGameBoardRenderer({
   isInitialized,
   map,
   players,
+  pursuingEnemies = [],
   timeOfDay,
   myPlayerId,
   exploreTargets,
@@ -130,21 +154,26 @@ export function useGameBoardRenderer({
   const introInProgressRef = useRef(false);
   const prevTileCountRef = useRef(0);
   const knownTileIdsRef = useRef<Set<string>>(new Set());
-  const revealedEnemyTokenIdsRef = useRef<Set<string>>(new Set());
+  const revealedEnemyTokenIdsRef = useRef<Map<string, string>>(new Map());
   const pendingFlipTokenIdsRef = useRef<Set<string>>(new Set());
   const pendingFlipTargetsRef = useRef<EnemyFlipTarget[]>([]);
+  const revealedRuinsHexKeysRef = useRef<Map<string, string>>(new Map());
+  const pendingRuinsFlipHexKeysRef = useRef<Set<string>>(new Set());
+  const pendingRuinsFlipTargetsRef = useRef<RuinsFlipTarget[]>([]);
   const flipAnimationInProgressRef = useRef(false);
   const hasDeferredUpdateDuringFlipRef = useRef(false);
   const hasDeferredHeroUpdateDuringIntroRef = useRef(false);
-  const sessionIdRef = useRef(0);
-  const activeTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const { sessionIdRef, scheduleTimer, cancelTimer, bumpSession } = useBoardTimers();
 
   const revealingHexKeysRef = useRef<Set<string>>(new Set());
   const [revealingUpdateCounter, setRevealingUpdateCounter] = useState(0);
   const [postFlipUpdateCounter, setPostFlipUpdateCounter] = useState(0);
   const [postIntroHeroCounter, setPostIntroHeroCounter] = useState(0);
 
-  const mapSignatures = useMemo(() => computeMapRenderSignatures(map), [map]);
+  const mapSignatures = useMemo(
+    () => computeMapRenderSignatures(map, pursuingEnemies),
+    [map, pursuingEnemies]
+  );
   const mapRenderSignature = mapSignatures.combined;
   const shieldRenderKey = useMemo(
     () => computeShieldRenderKey(mapSignatures.shields, players),
@@ -161,6 +190,7 @@ export function useGameBoardRenderer({
   const latestMapSignaturesRef = useRef(mapSignatures);
   const latestShieldRenderKeyRef = useRef(shieldRenderKey);
   const latestPlayersRef = useRef(players);
+  const latestPursuingEnemiesRef = useRef(pursuingEnemies);
   const latestMyPlayerIdRef = useRef(myPlayerId);
   const exploreTargetsRef = useRef(exploreTargets);
   const isInCinematicRef = useRef(isInCinematic);
@@ -174,6 +204,7 @@ export function useGameBoardRenderer({
     latestMapSignaturesRef.current = mapSignatures;
     latestShieldRenderKeyRef.current = shieldRenderKey;
     latestPlayersRef.current = players;
+    latestPursuingEnemiesRef.current = pursuingEnemies;
     latestMyPlayerIdRef.current = myPlayerId;
     exploreTargetsRef.current = exploreTargets;
     isInCinematicRef.current = isInCinematic;
@@ -185,6 +216,7 @@ export function useGameBoardRenderer({
     mapSignatures,
     shieldRenderKey,
     players,
+    pursuingEnemies,
     myPlayerId,
     exploreTargets,
     isInCinematic,
@@ -197,32 +229,8 @@ export function useGameBoardRenderer({
     onHeroRightClickRef.current?.();
   }, []);
 
-  const clearAllTimers = useCallback(() => {
-    for (const timerId of activeTimersRef.current) {
-      clearTimeout(timerId);
-    }
-    activeTimersRef.current.clear();
-  }, []);
-
-  const scheduleTimer = useCallback((fn: () => void, delayMs: number) => {
-    const timerId = setTimeout(() => {
-      activeTimersRef.current.delete(timerId);
-      fn();
-    }, delayMs);
-    activeTimersRef.current.add(timerId);
-    return timerId;
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      sessionIdRef.current += 1;
-      clearAllTimers();
-    };
-  }, [clearAllTimers]);
-
   const resetRenderer = useCallback(() => {
-    sessionIdRef.current += 1;
-    clearAllTimers();
+    bumpSession();
     revealingHexKeysRef.current = new Set();
     prevMapSignaturesRef.current = null;
     lastRenderedShieldKeyRef.current = null;
@@ -234,12 +242,15 @@ export function useGameBoardRenderer({
     hasDeferredHeroUpdateDuringIntroRef.current = false;
     pendingFlipTokenIdsRef.current = new Set();
     pendingFlipTargetsRef.current = [];
+    revealedRuinsHexKeysRef.current = new Map();
+    pendingRuinsFlipHexKeysRef.current = new Set();
+    pendingRuinsFlipTargetsRef.current = [];
     if (!introPlayedRef.current) {
       prevTileCountRef.current = 0;
       knownTileIdsRef.current = new Set();
     }
     setRevealingUpdateCounter((c) => c + 1);
-  }, [clearAllTimers]);
+  }, [bumpSession]);
 
   useEffect(() => {
     if (!isInitialized || !timeOfDay || !backgroundRef.current) return;
@@ -253,12 +264,10 @@ export function useGameBoardRenderer({
 
     let cancelled = false;
     const sessionId = sessionIdRef.current;
-    let introTimerId: ReturnType<typeof setTimeout> | null = null;
-    let introSettled = false;
+    let introStage: BoardIntroStageHandle | null = null;
 
     const layers = layersRef.current;
     const world = worldRef.current;
-    const activeTimers = activeTimersRef.current;
     const animManager = animationManagerRef.current;
     const particleManager = particleManagerRef.current;
     const currentSignatures = latestMapSignaturesRef.current;
@@ -293,6 +302,35 @@ export function useGameBoardRenderer({
       }
     }
 
+    const isSessionEnded = () => sessionIdRef.current !== sessionId || !layersRef.current;
+
+    const startPendingFlips = (
+      targetLayers: WorldLayers,
+      targetAnimManager: AnimationManager,
+      targetParticleManager: ParticleManager,
+      delayMs: number
+    ) => {
+      schedulePendingFlipSequences({
+        layersRef,
+        layers: targetLayers,
+        animManager: targetAnimManager,
+        particleManager: targetParticleManager,
+        delayMs,
+        sessionId,
+        sessionIdRef,
+        latestMapRef,
+        scheduleTimer,
+        pendingFlipTokenIdsRef,
+        pendingFlipTargetsRef,
+        pendingRuinsFlipHexKeysRef,
+        pendingRuinsFlipTargetsRef,
+        flipAnimationInProgressRef,
+        hasDeferredUpdateDuringFlipRef,
+        prevMapSignaturesRef,
+        onDeferredCatchUp: () => setPostFlipUpdateCounter((c) => c + 1),
+      });
+    };
+
     if (isExploration && !isInCinematicRef.current) {
       const newTile = newTiles[0];
       const newTilePosition = newTile ? hexToPixel(newTile.centerCoord) : null;
@@ -317,134 +355,65 @@ export function useGameBoardRenderer({
         }
       }
 
-      const camera = cameraRef.current;
-      for (const tile of newTiles) {
-        const tileCenter = hexToPixel(tile.centerCoord);
-        const TILE_PADDING = 450;
-        camera.bounds.minX = Math.min(camera.bounds.minX, tileCenter.x - TILE_PADDING);
-        camera.bounds.maxX = Math.max(camera.bounds.maxX, tileCenter.x + TILE_PADDING);
-        camera.bounds.minY = Math.min(camera.bounds.minY, tileCenter.y - TILE_PADDING);
-        camera.bounds.maxY = Math.max(camera.bounds.maxY, tileCenter.y + TILE_PADDING);
-      }
-
-      const TRACER_DURATION = HEX_OUTLINE_DURATION_MS + 240 + 100;
-      const TILE_DROP_DURATION = TILE_RISE_DURATION_MS + TILE_SLAM_DURATION_MS + 200;
-      const ENEMY_DROP_ESTIMATE = 400;
-      const EXPLORATION_TOTAL_DURATION =
-        TRACER_DURATION + TILE_DROP_DURATION + ENEMY_DROP_ESTIMATE;
-      const CAMERA_PAN_DURATION = 600;
+      expandCameraBoundsForTiles(cameraRef.current, newTiles);
 
       const capturedLayers = layersRef.current;
       const capturedAnimManager = animManager;
       const capturedParticleManager = particleManager;
 
-      const explorationCinematic: CinematicSequence = {
-        id: "exploration",
-        name: `Explore tile ${newTiles[0]?.tileId}`,
-        steps: [
-          {
-            id: "pan-to-tile",
-            description: "Pan camera to new tile",
-            duration: newTilePosition ? CAMERA_PAN_DURATION : 0,
-            execute: () => {
-              if (newTilePosition) {
-                centerAndApplyCamera(newTilePosition, false);
-              }
-            },
-          },
-          {
-            id: "tile-animation",
-            description: "Tile reveal animation (tracer + drop + enemies)",
-            duration: EXPLORATION_TOTAL_DURATION,
-            execute: () => {},
-          },
-          {
-            id: "pan-to-hero",
-            description: "Pan camera back to hero",
-            duration: heroPixelPosition ? CAMERA_PAN_DURATION : 0,
-            execute: () => {
-              if (heroPixelPosition) {
-                centerAndApplyCamera(heroPixelPosition, false);
-              }
-            },
-          },
-        ],
+      const explorationCinematic = createExplorationCinematic({
+        tileId: newTile?.tileId,
+        newTilePosition,
+        heroPixelPosition,
+        centerAndApplyCamera,
         onComplete: () => {
           if (sessionIdRef.current !== sessionId) return;
-          if (
-            pendingFlipTargetsRef.current.length > 0 &&
-            capturedLayers &&
-            capturedAnimManager &&
-            capturedParticleManager
-          ) {
-            const flipTargets = pendingFlipTargetsRef.current;
-            pendingFlipTargetsRef.current = [];
-            flipAnimationInProgressRef.current = true;
-
-            scheduleTimer(() => {
-              if (sessionIdRef.current !== sessionId || !layersRef.current) return;
-              animateEnemyFlips(
-                capturedLayers,
-                flipTargets,
-                capturedAnimManager,
-                capturedParticleManager,
-                0,
-                () => {
-                  if (sessionIdRef.current !== sessionId) return;
-                  pendingFlipTokenIdsRef.current = new Set();
-                  flipAnimationInProgressRef.current = false;
-                  if (hasDeferredUpdateDuringFlipRef.current) {
-                    hasDeferredUpdateDuringFlipRef.current = false;
-                    setPostFlipUpdateCounter((c) => c + 1);
-                  }
-                }
-              );
-            }, 200);
+          if (capturedLayers && capturedAnimManager && capturedParticleManager) {
+            startPendingFlips(
+              capturedLayers,
+              capturedAnimManager,
+              capturedParticleManager,
+              EXPLORATION_FLIP_DELAY_MS
+            );
           }
         },
-      };
+      });
 
       playCinematicRef.current(explorationCinematic);
     }
 
     if (!wasFlipInProgress) {
-      const { currentRevealedEnemyIds, enemyInfoByTokenId } =
-        collectRevealedEnemies(currentMap.hexes);
-
-      const newlyRevealedTokenIds: string[] = [];
-      for (const tokenId of currentRevealedEnemyIds) {
-        if (!revealedEnemyTokenIdsRef.current.has(tokenId)) {
-          newlyRevealedTokenIds.push(tokenId);
-        }
-      }
-
-      revealedEnemyTokenIdsRef.current = currentRevealedEnemyIds;
-
-      const shouldPlayEnemyReveal =
-        newlyRevealedTokenIds.length > 0 &&
-        !isExploration &&
-        !isInCinematicRef.current &&
+      const canPlayFlips =
         !isFirstLoad &&
-        animManager &&
-        particleManager;
+        Boolean(animManager) &&
+        Boolean(particleManager);
+      const shouldAppendNewFlips = canPlayFlips && !isExploration && !isInCinematicRef.current;
 
-      if (shouldPlayEnemyReveal) {
-        pendingFlipTokenIdsRef.current = new Set(newlyRevealedTokenIds);
+      const enemyReconciled = reconcilePendingFlips({
+        currentByKey: collectRevealedEnemies(currentMap.hexes),
+        previousSignatureByKey: revealedEnemyTokenIdsRef.current,
+        existingTargets: pendingFlipTargetsRef.current,
+        keyOf: (target) => target.tokenId,
+        signatureOf: (target) => target.tokenId,
+        canPlayFlips,
+        shouldAppendNewFlips,
+      });
+      revealedEnemyTokenIdsRef.current = enemyReconciled.nextSignatureByKey;
+      pendingFlipTokenIdsRef.current = enemyReconciled.pendingKeys;
+      pendingFlipTargetsRef.current = enemyReconciled.pendingTargets;
 
-        pendingFlipTargetsRef.current = newlyRevealedTokenIds
-          .map((tokenId) => {
-            const info = enemyInfoByTokenId.get(tokenId);
-            if (!info) return null;
-            return {
-              tokenId,
-              hexCoord: info.hexCoord,
-              color: info.color,
-              indexInHex: info.indexInHex,
-              totalInHex: info.totalInHex,
-            };
-          })
-          .filter((t): t is EnemyFlipTarget => t !== null);
-      }
+      const ruinsReconciled = reconcilePendingFlips({
+        currentByKey: collectRevealedRuins(currentMap.hexes),
+        previousSignatureByKey: revealedRuinsHexKeysRef.current,
+        existingTargets: pendingRuinsFlipTargetsRef.current,
+        keyOf: (target) => hexKey(target.hexCoord),
+        signatureOf: (target) => target.tokenId,
+        canPlayFlips,
+        shouldAppendNewFlips,
+      });
+      revealedRuinsHexKeysRef.current = ruinsReconciled.nextSignatureByKey;
+      pendingRuinsFlipHexKeysRef.current = ruinsReconciled.pendingKeys;
+      pendingRuinsFlipTargetsRef.current = ruinsReconciled.pendingTargets;
     }
 
     const prevSigs = prevMapSignaturesRef.current;
@@ -476,17 +445,19 @@ export function useGameBoardRenderer({
       );
     };
 
-    const finalizeIntroState = (tileCount: number, enemyCount: number) => {
-      if (introSettled) return;
-      introSettled = true;
-      introPlayedRef.current = true;
-      introInProgressRef.current = false;
-      startIntro(tileCount, enemyCount);
-      if (hasDeferredHeroUpdateDuringIntroRef.current) {
-        hasDeferredHeroUpdateDuringIntroRef.current = false;
-        setPostIntroHeroCounter((c) => c + 1);
-      }
-    };
+    const introSettler = willPlayIntro
+      ? createIntroSettler({
+          world,
+          sessionId,
+          sessionIdRef,
+          introPlayedRef,
+          introInProgressRef,
+          hasDeferredHeroUpdateDuringIntroRef,
+          startIntro,
+          emitAnimationEvent,
+          onFlushDeferredHeroUpdate: () => setPostIntroHeroCounter((c) => c + 1),
+        })
+      : null;
 
     const renderAsync = async () => {
       try {
@@ -494,286 +465,51 @@ export function useGameBoardRenderer({
         if (isCancelledOrReset()) return;
 
         if (!hasCenteredOnHeroRef.current && appRef.current) {
-          const app = appRef.current;
-
-          const hexes = Object.values(currentMap.hexes);
-          const hexPositions = hexes.map((h) => hexToPixel(h.coord));
-          for (const target of exploreTargetsRef.current) {
-            hexPositions.push(hexToPixel(target.coord));
-          }
-          const currentBounds = calculateBounds(hexPositions);
-
-          const GRID_PADDING = 400;
-          const paddedBounds = {
-            minX: currentBounds.minX - GRID_PADDING,
-            maxX: currentBounds.maxX + GRID_PADDING,
-            minY: currentBounds.minY - GRID_PADDING,
-            maxY: currentBounds.maxY + GRID_PADDING,
-            width: currentBounds.width + GRID_PADDING * 2,
-            height: currentBounds.height + GRID_PADDING * 2,
-          };
-
-          const minZoomX = app.screen.width / paddedBounds.width;
-          const minZoomY = app.screen.height / paddedBounds.height;
-          const dynamicMinZoom = Math.max(minZoomX, minZoomY) * 0.6;
-          const scaleX = app.screen.width / currentBounds.width;
-          const scaleY = app.screen.height / currentBounds.height;
-          const fitZoom = Math.min(scaleX, scaleY) * 0.85;
-          const initialZoom = Math.max(
-            dynamicMinZoom,
-            Math.min(fitZoom, CAMERA_MAX_ZOOM)
-          );
-
-          const camera = cameraRef.current;
-          camera.minZoom = dynamicMinZoom;
-          camera.targetZoom = initialZoom;
-          camera.zoom = initialZoom;
-          camera.bounds = {
-            minX: paddedBounds.minX,
-            maxX: paddedBounds.maxX,
-            minY: paddedBounds.minY,
-            maxY: paddedBounds.maxY,
-          };
-          camera.screenWidth = app.screen.width;
-          camera.screenHeight = app.screen.height;
-
-          const initialPos = heroPosition
-            ? hexToPixel(heroPosition)
-            : {
-                x: currentBounds.minX + currentBounds.width / 2,
-                y: currentBounds.minY + currentBounds.height / 2,
-              };
-          camera.targetCenter = { ...initialPos };
-
-          clampCameraCenter(camera);
-
-          camera.center = { ...camera.targetCenter };
-
-          applyCamera(app, world, camera);
-          world.visible = true;
-
-          if (willPlayIntro) {
-            world.alpha = 0;
-          }
-
+          initializeBoardCamera({
+            app: appRef.current,
+            world,
+            camera: cameraRef.current,
+            map: currentMap,
+            exploreTargets: exploreTargetsRef.current,
+            heroPosition,
+            hideWorldForIntro: willPlayIntro,
+          });
           hasCenteredOnHeroRef.current = true;
           cameraReadyRef.current = true;
-
-          app.renderer.render(app.stage);
         }
 
         const tileSlots = currentMap.tileSlots;
 
-        if (willPlayIntro && animManager && particleManager) {
-          if (tileSlots) {
-            renderBoardShape(layers, tileSlots);
-          } else {
-            layers.boardShape.removeChildren();
-          }
-
-          const BOARD_FADE_DURATION = 800;
-          const PAUSE_BEFORE_INTRO = 450;
-
-          const BOARD_SHAPE_STROKE_COLOR = 0x8b7355;
-          renderStaticTileOutlines(
-            layers.boardShape,
-            currentMap.tiles,
-            0.6,
-            BOARD_SHAPE_STROKE_COLOR
-          );
-
-          animManager.animate("board-fade-in", world, {
-            endAlpha: 1,
-            duration: BOARD_FADE_DURATION,
-            easing: Easing.easeOutCubic,
-            onComplete: () => {
-              if (isCancelledOrReset()) return;
-
-              introTimerId = scheduleTimer(async () => {
-                introTimerId = null;
-                if (isCancelledOrReset()) return;
-
-                const enemyCount = Object.values(currentMap.hexes).reduce(
-                  (count, hex) => count + (hex.enemies?.length ?? 0),
-                  0
-                );
-
-                try {
-                  await renderTiles(
-                    layers,
-                    currentMap.tiles,
-                    animManager,
-                    particleManager,
-                    world,
-                    true,
-                    knownTileIdsRef.current,
-                    () => {
-                      emitAnimationEvent("tiles-complete");
-                    }
-                  );
-                  if (isCancelledOrReset()) return;
-
-                  const PHASE5_TILE_STAGGER = 200;
-                  const PHASE5_SINGLE_TILE_TIME =
-                    HEX_OUTLINE_DURATION_MS +
-                    TILE_RISE_DURATION_MS +
-                    TILE_SLAM_DURATION_MS +
-                    200;
-                  const tileAnimationTime =
-                    (currentMap.tiles.length - 1) * PHASE5_TILE_STAGGER +
-                    PHASE5_SINGLE_TILE_TIME +
-                    INTRO_PHASE_GAP_MS;
-
-                  const ENEMY_DROP_DURATION = 250;
-                  const ENEMY_BOUNCE_DURATION = 100;
-                  const estimatedEnemyDuration =
-                    enemyCount > 0
-                      ? (enemyCount - 1) * ENEMY_FLIP_STAGGER_MS +
-                        ENEMY_DROP_DURATION +
-                        ENEMY_BOUNCE_DURATION +
-                        200
-                      : 0;
-                  const heroRevealTime = tileAnimationTime + estimatedEnemyDuration;
-
-                  await renderEnemies(
-                    layers,
-                    currentMap.hexes,
-                    animManager,
-                    particleManager,
-                    true,
-                    tileAnimationTime,
-                    () => {
-                      emitAnimationEvent("enemies-complete");
-                    },
-                    undefined,
-                    undefined,
-                    isCancelledOrReset
-                  );
-                  if (isCancelledOrReset()) return;
-
-                  // Render placed shield tokens on sites/cities and commit signatures only after layers render
-                  renderAndCommitShields(
-                    latestPlayersRef.current ?? [],
-                    latestShieldRenderKeyRef.current,
-                    true
-                  );
-                  prevMapSignaturesRef.current = currentSignatures;
-
-                  // Render all heroes with intro animation using latest player state
-                  const introPlayers = latestPlayersRef.current ?? [];
-                  const introMyPlayerId = latestMyPlayerIdRef.current;
-                  const introHasRightClick = hasHeroRightClickRef.current;
-                  const introLocalPlayer =
-                    introPlayers.find((p) => p.id === introMyPlayerId) ?? null;
-                  const introHeroPosition = introLocalPlayer?.position ?? null;
-                  const introHerosByHex = buildHerosByHex(introPlayers);
-                  const heroContainerEntries: Array<{
-                    container: Container;
-                    playerId: string;
-                    isLocal: boolean;
-                  }> = [];
-
-                  for (const p of introPlayers) {
-                    if (!p.position) continue;
-
-                    const isLocal = p.id === introMyPlayerId;
-                    const heroContainer = getOrCreateHeroContainer(
-                      layers,
-                      heroContainersRef,
-                      p.id
-                    );
-                    const targetPixel = hexToPixel(p.position);
-
-                    const hKey = hexKey(p.position);
-                    const heroesOnHex = introHerosByHex.get(hKey) ?? [];
-                    const indexInHex = Math.max(0, heroesOnHex.indexOf(p.id));
-                    const totalInHex = heroesOnHex.length;
-                    const canRightClick = isLocal && introHasRightClick;
-
-                    heroContainer.alpha = 0;
-                    heroContainer.scale.set(0.8);
-                    heroContainer.position.set(targetPixel.x, targetPixel.y);
-                    renderHeroIntoContainer(
-                      heroContainer,
-                      p.position,
-                      p.hero,
-                      {
-                        isLocal,
-                        heroName: HERO_NAMES[p.hero],
-                        indexInHex,
-                        totalInHex,
-                      },
-                      canRightClick ? handleHeroRightClickStable : undefined
-                    );
-
-                    heroContainerEntries.push({
-                      container: heroContainer,
-                      playerId: p.id,
-                      isLocal,
-                    });
-                    prevHeroPositionsRef.current.set(p.id, p.position);
-                    prevHeroVisualKeysRef.current.set(
-                      p.id,
-                      computeHeroVisualKey(
-                        p.hero,
-                        isLocal,
-                        indexInHex,
-                        totalInHex,
-                        canRightClick
-                      )
-                    );
-                  }
-
-                  // Play portal animation at local hero position, emerge all heroes
-                  if (introHeroPosition) {
-                    const targetPixel = hexToPixel(introHeroPosition);
-                    const activeHeroId = introLocalPlayer?.hero ?? null;
-                    const totalHeroes = heroContainerEntries.length;
-                    let heroesEmerged = 0;
-
-                    scheduleTimer(() => {
-                      if (isCancelledOrReset()) return;
-                      particleManager.createPortal(layers.particles, targetPixel, {
-                        heroId: activeHeroId ?? undefined,
-                        onHeroEmerge: () => {
-                          for (const entry of heroContainerEntries) {
-                            animManager.animate(
-                              `hero-emerge-${entry.playerId}`,
-                              entry.container,
-                              {
-                                endAlpha: 1,
-                                endScale: 1,
-                                duration: PORTAL_HERO_EMERGE_DURATION_MS,
-                                easing: Easing.easeOutCubic,
-                                onComplete: () => {
-                                  heroesEmerged++;
-                                  if (heroesEmerged >= totalHeroes) {
-                                    emitAnimationEvent("hero-complete");
-                                  }
-                                },
-                              }
-                            );
-                          }
-                        },
-                        onComplete: () => {
-                          if (totalHeroes === 0) {
-                            emitAnimationEvent("hero-complete");
-                          }
-                        },
-                      });
-                    }, heroRevealTime);
-                  }
-                } catch (error) {
-                  console.error("[useGameBoardRenderer] Intro render failed:", error);
-                } finally {
-                  if (sessionIdRef.current === sessionId) {
-                    finalizeIntroState(currentMap.tiles.length, enemyCount);
-                  }
-                }
-              }, PAUSE_BEFORE_INTRO);
+        if (willPlayIntro && introSettler && animManager && particleManager) {
+          introStage = runBoardIntroStage(
+            {
+              layers,
+              world,
+              currentMap,
+              currentSignatures,
+              animManager,
+              particleManager,
+              sessionId,
+              sessionIdRef,
+              knownTileIdsRef,
+              prevMapSignaturesRef,
+              latestPlayersRef,
+              latestMyPlayerIdRef,
+              latestShieldRenderKeyRef,
+              hasHeroRightClickRef,
+              heroContainersRef,
+              prevHeroPositionsRef,
+              prevHeroVisualKeysRef,
+              scheduleTimer,
+              cancelTimer,
+              isCancelledOrReset,
+              isSessionEnded,
+              renderAndCommitShields,
+              onHeroRightClickStable: handleHeroRightClickStable,
+              emitAnimationEvent,
             },
-          });
-
+            introSettler
+          );
           return;
         }
 
@@ -807,13 +543,36 @@ export function useGameBoardRenderer({
                 setRevealingUpdateCounter((c) => c + 1);
                 return;
               }
+              if (wasFlipInProgress || flipAnimationInProgressRef.current) {
+                hasDeferredUpdateDuringFlipRef.current = true;
+                revealingHexKeysRef.current = new Set();
+                setRevealingUpdateCounter((c) => c + 1);
+                return;
+              }
               if (
                 isExploration &&
                 animManager &&
                 particleManager &&
                 hexKeysToReveal.size > 0
               ) {
-                await renderEnemies(
+                const revealCityMarkersResult = await renderCityMarkers(
+                  layers,
+                  currentMap.hexes,
+                  undefined,
+                  isCancelledOrReset
+                );
+                if (isCancelledOrReset()) return;
+
+                if (prevMapSignaturesRef.current) {
+                  prevMapSignaturesRef.current = {
+                    ...prevMapSignaturesRef.current,
+                    cityMarkers: revealCityMarkersResult.complete
+                      ? currentSignatures.cityMarkers
+                      : INCOMPLETE_LAYER_SIGNATURE,
+                  };
+                }
+
+                const revealEnemiesResult = await renderEnemies(
                   layers,
                   currentMap.hexes,
                   animManager,
@@ -827,14 +586,41 @@ export function useGameBoardRenderer({
                   },
                   hexKeysToReveal,
                   pendingFlipTokenIdsRef.current,
-                  isCancelledOrReset
+                  isCancelledOrReset,
+                  isSessionEnded
                 );
                 if (isCancelledOrReset()) return;
 
                 if (prevMapSignaturesRef.current) {
                   prevMapSignaturesRef.current = {
                     ...prevMapSignaturesRef.current,
-                    enemies: currentSignatures.enemies,
+                    enemies: revealEnemiesResult.complete
+                      ? currentSignatures.enemies
+                      : INCOMPLETE_LAYER_SIGNATURE,
+                  };
+                }
+
+                const revealRuinsResult = await renderRuinsTokens(
+                  layers,
+                  currentMap.hexes,
+                  animManager,
+                  particleManager,
+                  true,
+                  100,
+                  undefined,
+                  (key) => pendingRuinsFlipHexKeysRef.current.has(key),
+                  hexKeysToReveal,
+                  isCancelledOrReset,
+                  isSessionEnded
+                );
+                if (isCancelledOrReset()) return;
+
+                if (prevMapSignaturesRef.current) {
+                  prevMapSignaturesRef.current = {
+                    ...prevMapSignaturesRef.current,
+                    ruins: revealRuinsResult.complete
+                      ? currentSignatures.ruins
+                      : INCOMPLETE_LAYER_SIGNATURE,
                   };
                 }
               } else {
@@ -861,9 +647,53 @@ export function useGameBoardRenderer({
           setRevealingUpdateCounter((c) => c + 1);
         }
 
+        let cityMarkersRenderIncomplete = false;
+        let overlayRenderIncomplete = false;
+        let enemyRenderIncomplete = false;
+        let ruinsRenderIncomplete = false;
+
+        if (layerPlan.renderCityMarkers) {
+          const cityMarkersResult = await renderCityMarkers(
+            layers,
+            currentMap.hexes,
+            revealingHexKeysRef.current,
+            isCancelledOrReset
+          );
+          if (isCancelledOrReset()) return;
+          cityMarkersRenderIncomplete = !cityMarkersResult.complete;
+          if (!deferredEnemiesToReveal && prevMapSignaturesRef.current) {
+            prevMapSignaturesRef.current = {
+              ...prevMapSignaturesRef.current,
+              cityMarkers: cityMarkersResult.complete
+                ? currentSignatures.cityMarkers
+                : INCOMPLETE_LAYER_SIGNATURE,
+            };
+          }
+        }
+
+        if (layerPlan.renderOverlays) {
+          const overlayResult = await renderOverlayTiles(
+            layers,
+            currentMap.hexes,
+            isCancelledOrReset
+          );
+          if (isCancelledOrReset()) return;
+          overlayRenderIncomplete = !overlayResult.complete;
+          // Record overlay swap before awaiting enemies/ruins so a cancelled later load during
+          // scrub-back still tells the next frame to restore the overlay layer cleanly.
+          if (prevMapSignaturesRef.current) {
+            prevMapSignaturesRef.current = {
+              ...prevMapSignaturesRef.current,
+              overlays: overlayResult.complete
+                ? currentSignatures.overlays
+                : INCOMPLETE_LAYER_SIGNATURE,
+            };
+          }
+        }
+
         if (!deferredEnemiesToReveal && !wasFlipInProgress) {
           if (layerPlan.renderEnemies) {
-            await renderEnemies(
+            const enemyResult = await renderEnemies(
               layers,
               currentMap.hexes,
               animManager,
@@ -878,33 +708,51 @@ export function useGameBoardRenderer({
               isCancelledOrReset
             );
             if (isCancelledOrReset()) return;
-
-            if (pendingFlipTargetsRef.current.length > 0 && animManager && particleManager) {
-              const flipTargets = pendingFlipTargetsRef.current;
-              pendingFlipTargetsRef.current = [];
-              flipAnimationInProgressRef.current = true;
-
-              const FLIP_DELAY_AFTER_MOVE = HERO_MOVE_DURATION_MS + 100;
-              scheduleTimer(() => {
-                if (sessionIdRef.current !== sessionId || !layersRef.current) return;
-                animateEnemyFlips(
-                  layers,
-                  flipTargets,
-                  animManager,
-                  particleManager,
-                  0,
-                  () => {
-                    if (sessionIdRef.current !== sessionId) return;
-                    pendingFlipTokenIdsRef.current = new Set();
-                    flipAnimationInProgressRef.current = false;
-                    if (hasDeferredUpdateDuringFlipRef.current) {
-                      hasDeferredUpdateDuringFlipRef.current = false;
-                      setPostFlipUpdateCounter((c) => c + 1);
-                    }
-                  }
-                );
-              }, FLIP_DELAY_AFTER_MOVE);
+            const pursuerResult = await renderPursuingEnemies(
+              layers,
+              latestPursuingEnemiesRef.current,
+              latestPlayersRef.current ?? [],
+              isCancelledOrReset
+            );
+            if (isCancelledOrReset()) return;
+            enemyRenderIncomplete = !enemyResult.complete || !pursuerResult.complete;
+            // Record enemy swap before awaiting ruins so a cancelled ruins load during scrub-back
+            // still tells the next frame to restore the enemy layer cleanly.
+            if (prevMapSignaturesRef.current) {
+              prevMapSignaturesRef.current = {
+                ...prevMapSignaturesRef.current,
+                enemies: enemyResult.complete
+                  ? currentSignatures.enemies
+                  : INCOMPLETE_LAYER_SIGNATURE,
+              };
             }
+          }
+
+          if (layerPlan.renderRuins) {
+            const ruinsResult = await renderRuinsTokens(
+              layers,
+              currentMap.hexes,
+              animManager,
+              particleManager,
+              false,
+              0,
+              undefined,
+              (key) => pendingRuinsFlipHexKeysRef.current.has(key),
+              undefined,
+              isCancelledOrReset
+            );
+            if (isCancelledOrReset()) return;
+            ruinsRenderIncomplete = !ruinsResult.complete;
+          }
+
+          if (
+            !isExploration &&
+            !isInCinematicRef.current &&
+            (layerPlan.renderEnemies || layerPlan.renderRuins) &&
+            animManager &&
+            particleManager
+          ) {
+            startPendingFlips(layers, animManager, particleManager, HERO_MOVE_DURATION_MS + 100);
           }
         }
 
@@ -918,15 +766,20 @@ export function useGameBoardRenderer({
           prevSigs,
           currentSignatures,
           layerPlan,
-          wasFlipInProgress || deferredEnemiesToReveal
+          {
+            deferEnemyCommit: wasFlipInProgress || deferredEnemiesToReveal,
+            cityMarkersRenderIncomplete,
+            overlayRenderIncomplete,
+            enemyRenderIncomplete,
+            ruinsRenderIncomplete,
+          }
         );
       } catch (error) {
         console.error("[useGameBoardRenderer] Map render failed:", error);
-        if (willPlayIntro && !introSettled && sessionIdRef.current === sessionId) {
-          if (worldRef.current && !worldRef.current.destroyed) {
-            worldRef.current.alpha = 1;
-          }
-          finalizeIntroState(0, 0);
+        if (introStage) {
+          introStage.handleError();
+        } else {
+          introSettler?.settleFallbackIfActive();
         }
       } finally {
         if (!cancelled && sessionIdRef.current === sessionId) {
@@ -939,16 +792,10 @@ export function useGameBoardRenderer({
 
     return () => {
       cancelled = true;
-      if (introTimerId !== null) {
-        clearTimeout(introTimerId);
-        activeTimers.delete(introTimerId);
-        introTimerId = null;
-      }
-      if (willPlayIntro && !introSettled) {
-        if (!world.destroyed) {
-          world.alpha = 1;
-        }
-        finalizeIntroState(0, 0);
+      if (introStage) {
+        introStage.cancel();
+      } else {
+        introSettler?.settleFallbackIfActive();
       }
     };
   }, [
@@ -961,6 +808,8 @@ export function useGameBoardRenderer({
     startIntro,
     handleHeroRightClickStable,
     scheduleTimer,
+    cancelTimer,
+    sessionIdRef,
     appRef,
     layersRef,
     worldRef,
@@ -972,100 +821,22 @@ export function useGameBoardRenderer({
     heroContainersRef,
   ]);
 
-  // Hero render effect: separated from map rendering so hero movement does not rebuild tiles/enemies/boardShape
-  useEffect(() => {
-    const currentPlayers = latestPlayersRef.current;
-    if (!isInitialized || !layersRef.current || !currentPlayers) {
-      return;
-    }
-
-    if (introInProgressRef.current) {
-      hasDeferredHeroUpdateDuringIntroRef.current = true;
-      return;
-    }
-
-    const layers = layersRef.current;
-    const animManager = animationManagerRef.current;
-    const currentMyPlayerId = latestMyPlayerIdRef.current;
-    const hasRightClick = hasHeroRightClickRef.current;
-
-    const herosByHex = buildHerosByHex(currentPlayers);
-    const activePositionedPlayerIds = getPositionedPlayerIds(currentPlayers);
-    cleanupStaleHeroContainers(heroContainersRef, activePositionedPlayerIds);
-    for (const playerId of prevHeroPositionsRef.current.keys()) {
-      if (!activePositionedPlayerIds.has(playerId)) {
-        prevHeroPositionsRef.current.delete(playerId);
-      }
-    }
-    for (const playerId of prevHeroVisualKeysRef.current.keys()) {
-      if (!activePositionedPlayerIds.has(playerId)) {
-        prevHeroVisualKeysRef.current.delete(playerId);
-      }
-    }
-
-    for (const p of currentPlayers) {
-      if (!p.position) continue;
-
-      const isLocal = p.id === currentMyPlayerId;
-      const heroContainer = getOrCreateHeroContainer(layers, heroContainersRef, p.id);
-      const prevPos = prevHeroPositionsRef.current.get(p.id) ?? null;
-      const targetPixel = hexToPixel(p.position);
-
-      const heroMoved =
-        prevPos && (prevPos.q !== p.position.q || prevPos.r !== p.position.r);
-
-      if (heroMoved && animManager) {
-        animManager.moveTo(
-          `hero-move-${p.id}`,
-          heroContainer,
-          targetPixel,
-          HERO_MOVE_DURATION_MS,
-          Easing.easeOutQuad
-        );
-      } else {
-        heroContainer.position.set(targetPixel.x, targetPixel.y);
-      }
-
-      const hKey = hexKey(p.position);
-      const heroesOnHex = herosByHex.get(hKey) ?? [];
-      const indexInHex = Math.max(0, heroesOnHex.indexOf(p.id));
-      const totalInHex = heroesOnHex.length;
-      const canRightClick = isLocal && hasRightClick;
-      const visualKey = computeHeroVisualKey(
-        p.hero,
-        isLocal,
-        indexInHex,
-        totalInHex,
-        canRightClick
-      );
-
-      if (prevHeroVisualKeysRef.current.get(p.id) !== visualKey) {
-        prevHeroVisualKeysRef.current.set(p.id, visualKey);
-        renderHeroIntoContainer(
-          heroContainer,
-          p.position,
-          p.hero,
-          {
-            isLocal,
-            heroName: HERO_NAMES[p.hero],
-            indexInHex,
-            totalInHex,
-          },
-          canRightClick ? handleHeroRightClickStable : undefined
-        );
-      }
-
-      prevHeroPositionsRef.current.set(p.id, p.position);
-    }
-  }, [
+  useHeroTokenRenderer({
     isInitialized,
     heroRenderSignature,
     postIntroHeroCounter,
-    handleHeroRightClickStable,
     layersRef,
     animationManagerRef,
     heroContainersRef,
-  ]);
+    latestPlayersRef,
+    latestMyPlayerIdRef,
+    hasHeroRightClickRef,
+    introInProgressRef,
+    hasDeferredHeroUpdateDuringIntroRef,
+    prevHeroPositionsRef,
+    prevHeroVisualKeysRef,
+    onHeroRightClickStable: handleHeroRightClickStable,
+  });
 
   return {
     isLoading,
@@ -1073,110 +844,4 @@ export function useGameBoardRenderer({
     revealingUpdateCounter,
     resetRenderer,
   };
-}
-
-function buildRenderPlan(
-  tiles: readonly TileState[],
-  prevTileCountRef: MutableRefObject<number>,
-  knownTileIdsRef: MutableRefObject<Set<string>>
-) {
-  const currentTileCount = tiles.length;
-  const isFirstLoad = prevTileCountRef.current === 0 && currentTileCount > 0;
-  const shouldPlayTileIntro = isFirstLoad;
-  prevTileCountRef.current = currentTileCount;
-
-  pruneKnownTileIds(knownTileIdsRef.current, tiles);
-
-  const newTiles = tiles.filter(
-    (tile) => tile.tileId && !knownTileIdsRef.current.has(tile.tileId)
-  );
-  const isExploration = !isFirstLoad && newTiles.length > 0;
-
-  return {
-    isFirstLoad,
-    shouldPlayTileIntro,
-    isExploration,
-    newTiles,
-  };
-}
-
-function collectTileHexKeys(tiles: readonly TileState[]): Set<string> {
-  const hexKeys = new Set<string>();
-  for (const tile of tiles) {
-    hexKeys.add(hexKey(tile.centerCoord));
-    for (const offset of TILE_HEX_OFFSETS) {
-      hexKeys.add(
-        hexKey({ q: tile.centerCoord.q + offset.q, r: tile.centerCoord.r + offset.r })
-      );
-    }
-  }
-  return hexKeys;
-}
-
-function collectAdjacentFlipTargets(
-  hexes: Record<string, ClientHexState>,
-  excludedHexKeys: Set<string>,
-  revealedEnemyTokenIds: Set<string>
-): EnemyFlipTarget[] {
-  const adjacentFlipTargets: EnemyFlipTarget[] = [];
-  for (const hex of Object.values(hexes)) {
-    const hKey = hexKey(hex.coord);
-    if (excludedHexKeys.has(hKey)) continue;
-
-    for (let i = 0; i < hex.enemies.length; i++) {
-      const enemy = hex.enemies[i];
-      if (enemy?.isRevealed && enemy.tokenId) {
-        if (!revealedEnemyTokenIds.has(enemy.tokenId)) {
-          adjacentFlipTargets.push({
-            tokenId: enemy.tokenId,
-            hexCoord: hex.coord,
-            color: enemy.color,
-            indexInHex: i,
-            totalInHex: hex.enemies.length,
-          });
-        }
-      }
-    }
-  }
-  return adjacentFlipTargets;
-}
-
-function collectRevealedEnemies(hexes: Record<string, ClientHexState>) {
-  const currentRevealedEnemyIds = new Set<string>();
-  const enemyInfoByTokenId = new Map<
-    string,
-    { hexCoord: { q: number; r: number }; color: string; indexInHex: number; totalInHex: number }
-  >();
-
-  for (const hex of Object.values(hexes)) {
-    for (let i = 0; i < hex.enemies.length; i++) {
-      const enemy = hex.enemies[i];
-      if (enemy?.isRevealed && enemy.tokenId) {
-        currentRevealedEnemyIds.add(enemy.tokenId);
-        enemyInfoByTokenId.set(enemy.tokenId, {
-          hexCoord: hex.coord,
-          color: enemy.color,
-          indexInHex: i,
-          totalInHex: hex.enemies.length,
-        });
-      }
-    }
-  }
-
-  return { currentRevealedEnemyIds, enemyInfoByTokenId };
-}
-
-/**
- * Group player IDs by their hex position for same-hex offset calculation.
- */
-function buildHerosByHex(players: readonly ClientPlayer[]): Map<string, string[]> {
-  const herosByHex = new Map<string, string[]>();
-  for (const p of players) {
-    if (!p.position) continue;
-    const hKey = hexKey(p.position);
-    const list = herosByHex.get(hKey) ?? [];
-    list.push(p.id);
-    herosByHex.set(hKey, list);
-  }
-  return herosByHex;
 }

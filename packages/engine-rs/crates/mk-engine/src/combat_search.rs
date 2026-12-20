@@ -24,7 +24,6 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use mk_data::cards::{CARD_STOUT_RESOLVE, CARD_WOUND};
-use mk_data::enemies::get_enemy;
 use mk_types::enums::{CombatPhase, CombatType, Element, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
 use mk_types::state::{ElementalValues, GameState};
@@ -258,8 +257,14 @@ fn search_combat_impl(
             c.enemies
                 .iter()
                 .map(|e| {
-                    mk_data::enemies::get_enemy(e.enemy_id.as_str())
-                        .map(|d| d.fame)
+                    crate::combat_resolution::enemy_definition(e)
+                        .map(|d| {
+                            crate::combat::combat_enemy_defeat_fame(
+                                e,
+                                d,
+                                &state.scenario_config,
+                            )
+                        })
                         .unwrap_or(0)
                 })
                 .sum()
@@ -556,8 +561,9 @@ impl CombatScore {
     fn evaluate(pre: &PreCombatSnapshot, state: &GameState, w: &CombatEvalWeights) -> Self {
         let player = &state.players[0];
         let fame_gained = player.fame.saturating_sub(pre.fame);
-        let wounds_taken =
-            player.wounds_received_this_turn.hand + player.wounds_received_this_turn.discard;
+        let wounds = player.wounds_received_this_turn;
+        let wounds_taken = state.completed_combat.as_ref()
+            .map_or(wounds.hand + wounds.discard, |end| end.wounds_taken);
         let cards_remaining = player.hand.iter().filter(|c| c.as_str() != CARD_WOUND).count();
         let crystals_now = player.crystals.red
             + player.crystals.blue
@@ -571,7 +577,8 @@ impl CombatScore {
             .combat
             .as_ref()
             .map_or(0, |c| c.wounds_to_hand_for_player(&player.id));
-        let knocked_out = player.flags.contains(mk_types::state::PlayerFlags::KNOCKED_OUT)
+        let knocked_out = state.completed_combat.as_ref().is_some_and(|end| end.knocked_out)
+            || player.flags.contains(mk_types::state::PlayerFlags::KNOCKED_OUT)
             || crate::combat_resolution::is_knockout_triggered(
                 combat_wounds_to_hand,
                 crate::combat_resolution::printed_hand_limit(player),
@@ -811,16 +818,19 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
         return false;
     }
 
-    // Scaling can depend on state changed by future actions. Do not rule out
-    // hands with scaled attacks usable in this phase until they are estimated.
-    if state.players[0]
-        .hand
-        .iter()
-        .filter_map(|id| mk_data::cards::get_card(id.as_str()))
-        .any(|card| {
-            contains_scaled_attack(&card.basic_effect, combat.phase, false)
-                || contains_scaled_attack(&card.powered_effect, combat.phase, false)
-        })
+    // Scaling, or a ShapeshiftActive charge that actually adds phase-relevant attack from hand,
+    // can change reachable attack values dynamically. Unrelated leftover modifiers (e.g.,
+    // March -> Block with empty hand) must keep feasibility pruning active.
+    if hand_has_transforming_attack_for_phase(state, combat.phase)
+        || has_active_or_owned_attack_faction_token(state)
+        || state.players[0]
+            .hand
+            .iter()
+            .filter_map(|id| mk_data::cards::get_card(id.as_str()))
+            .any(|card| {
+                contains_scaled_attack(&card.basic_effect, combat.phase, false)
+                    || contains_scaled_attack(&card.powered_effect, combat.phase, false)
+            })
     {
         return false;
     }
@@ -862,6 +872,81 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
         &target_ids,
         attack_type,
     )
+}
+
+fn phase_attack_total(
+    effect: &mk_types::effect::CardEffect,
+    phase: CombatPhase,
+    melee_counts_in_rs: bool,
+) -> u32 {
+    let elems = extract_max_attack_elements(effect);
+    match phase {
+        CombatPhase::Attack => elems.melee.total(),
+        CombatPhase::RangedSiege => {
+            elems.ranged.total()
+                + elems.siege.total()
+                + if melee_counts_in_rs {
+                    elems.melee.total()
+                } else {
+                    0
+                }
+        }
+        _ => 0,
+    }
+}
+
+fn hand_has_transforming_attack_for_phase(state: &GameState, phase: CombatPhase) -> bool {
+    let player_id = &state.players[0].id;
+    let has_any_shapeshift = state.active_modifiers.iter().any(|m| {
+        crate::modifiers::modifier_applies_to_player(m, player_id)
+            && matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+            )
+    });
+    if !has_any_shapeshift {
+        return false;
+    }
+    let melee_counts_in_rs = phase == CombatPhase::RangedSiege
+        && state.active_modifiers.iter().any(|m| {
+            crate::modifiers::modifier_applies_to_player(m, player_id)
+                && matches!(
+                    m.effect,
+                    mk_types::modifier::ModifierEffect::TransformAttacksColdFire
+                        | mk_types::modifier::ModifierEffect::AddSiegeToAttacks
+                )
+        });
+    state.players[0]
+        .hand
+        .iter()
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
+        .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
+        .any(|def| {
+            let basic = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                0,
+                def.id,
+                &def.basic_effect,
+            );
+            if matches!(basic, std::borrow::Cow::Owned(_))
+                && phase_attack_total(&basic, phase, melee_counts_in_rs)
+                    > phase_attack_total(&def.basic_effect, phase, melee_counts_in_rs)
+            {
+                return true;
+            }
+            if !can_afford_card_powered(state, &def) {
+                return false;
+            }
+            let powered = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                0,
+                def.id,
+                &def.powered_effect,
+            );
+            matches!(powered, std::borrow::Cow::Owned(_))
+                && phase_attack_total(&powered, phase, melee_counts_in_rs)
+                    > phase_attack_total(&def.powered_effect, phase, melee_counts_in_rs)
+        })
 }
 
 fn contains_scaled_attack(
@@ -940,11 +1025,18 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
     let combat = state.combat.as_ref().unwrap();
     let mut remaining_attack = f64::from(max_future_melee_attack(state));
     let mut candidates = Vec::new();
-    for enemy in combat.enemies.iter().filter(|enemy| !enemy.is_defeated) {
-        let definition =
-            get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| GreedyCombatError::UnknownEnemy {
+    for enemy in combat
+        .enemies
+        .iter()
+        .filter(|enemy| {
+            !enemy.is_defeated && crate::combat_resolution::is_targetable_by_player_effects(enemy)
+        })
+    {
+        let definition = crate::combat_resolution::enemy_definition(enemy).ok_or_else(|| {
+            GreedyCombatError::UnknownEnemy {
                 enemy_id: enemy.enemy_id.as_str().to_owned(),
-            })?;
+            }
+        })?;
         let Some(evaluation) = crate::combat_resolution::evaluate_attack(
             state,
             &state.players[0],
@@ -962,7 +1054,9 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
         } else {
             armor
         };
-        candidates.push((f64::from(physical_cost.max(1)), f64::from(definition.fame)));
+        let enemy_fame =
+            crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+        candidates.push((f64::from(physical_cost.max(1)), f64::from(enemy_fame)));
     }
     candidates.sort_by(|(left_cost, left_fame), (right_cost, right_fame)| {
         (right_fame / right_cost).total_cmp(&(left_fame / left_cost))
@@ -1017,12 +1111,14 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
                 .iter()
                 .find(|enemy| enemy.instance_id == *instance_id)
                 .expect("declared attack target must exist");
-            let definition = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
+            let definition = crate::combat_resolution::enemy_definition(enemy).ok_or_else(|| {
                 GreedyCombatError::UnknownEnemy {
                     enemy_id: enemy.enemy_id.as_str().to_owned(),
                 }
             })?;
-            Ok(total + f64::from(definition.fame))
+            let enemy_fame =
+                crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+            Ok(total + f64::from(enemy_fame))
         });
     }
 
@@ -1033,10 +1129,11 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
             .iter()
             .find(|enemy| enemy.instance_id == instance_id)
             .expect("eligible attack target must exist");
-        let definition =
-            get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| GreedyCombatError::UnknownEnemy {
+        let definition = crate::combat_resolution::enemy_definition(enemy).ok_or_else(|| {
+            GreedyCombatError::UnknownEnemy {
                 enemy_id: enemy.enemy_id.as_str().to_owned(),
-            })?;
+            }
+        })?;
         let Some(evaluation) = crate::combat_resolution::evaluate_attack(
             state,
             player,
@@ -1052,7 +1149,9 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
         } else {
             (f64::from(effective_attack) / f64::from(armor)).min(1.0)
         };
-        best = best.max(progress * f64::from(definition.fame));
+        let enemy_fame =
+            crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+        best = best.max(progress * f64::from(enemy_fame));
     }
     Ok(best)
 }
@@ -1066,6 +1165,7 @@ fn has_hero_damage_mitigation_or_redirect(state: &GameState) -> bool {
             matches!(
                 m.effect,
                 mk_types::modifier::ModifierEffect::HeroDamageReduction { .. }
+                    | mk_types::modifier::ModifierEffect::IgnoreNextWound
             )
         })
 }
@@ -1179,6 +1279,9 @@ fn projected_incoming_damage_skipping(
         if let Some(mod_id) = res.consumed_damage_reduction_id {
             remaining_modifiers.retain(|m| m.id != mod_id);
         }
+        if let Some(mod_id) = res.consumed_ignore_next_wound_id {
+            remaining_modifiers.retain(|m| m.id != mod_id);
+        }
         if res.wound_immunity_consumed {
             simulated_player
                 .flags
@@ -1263,11 +1366,22 @@ fn pending_card_projection(
     let Some(definition) = mk_data::cards::get_card(card_id) else {
         return Ok(0.0);
     };
-    let effect = crate::card_payment::card_mode_effect(&definition, mode);
+    let raw_effect = crate::card_payment::card_mode_effect(&definition, mode);
+    let effect = match &child.players[0].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(choice))
+            if matches!(
+                choice.resolution,
+                mk_types::pending::ChoiceResolution::ManaSourceSelect { .. }
+            ) =>
+        {
+            crate::skills::skills_complex::apply_shapeshift_for_card(child, 0, card_id, raw_effect)
+        }
+        _ => std::borrow::Cow::Borrowed(raw_effect),
+    };
     let current_value = greedy_state_value(pre, child, weights)?;
     let mut best_value = current_value;
 
-    if let Some(attack) = extract_max_attack(effect) {
+    if let Some(attack) = extract_max_attack(&effect) {
         let mut projected = child.clone();
         projected.players[0]
             .combat_accumulator
@@ -1276,7 +1390,7 @@ fn pending_card_projection(
             .physical += attack;
         best_value = best_value.max(greedy_state_value(pre, &projected, weights)?);
     }
-    if let Some(block) = extract_max_block(effect) {
+    if let Some(block) = extract_max_block(&effect) {
         let mut projected = child.clone();
         projected.players[0]
             .combat_accumulator
@@ -1296,11 +1410,22 @@ fn is_combat_terminal(state: &GameState, num_actions: usize) -> bool {
     if num_actions == 0 || state.game_ended || state.combat.is_none() {
         return true;
     }
-    state
-        .combat
-        .as_ref()
-        .map(|c| c.enemies.iter().all(|e| e.is_defeated))
-        .unwrap_or(false)
+    state.combat.as_ref().is_some_and(|c| {
+        if c.enemies.is_empty() {
+            return true;
+        }
+        if !c.is_won() {
+            return false;
+        }
+        match c.phase {
+            CombatPhase::RangedSiege if c.is_volkare_combat() => !state
+                .active_modifiers
+                .iter()
+                .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. })),
+            CombatPhase::AssignDamage if c.is_volkare_combat() => !c.has_paralyze_damage_to_hero,
+            _ => true,
+        }
+    })
 }
 
 fn step(state: &GameState, action: &LegalAction) -> Option<(GameState, LegalActionSet)> {
@@ -1697,6 +1822,31 @@ impl KeyEncoder {
                 self.write_u8(3);
                 self.write_option(token_id, |e, id| e.write_str(id.as_str()));
             }
+            CombatEnemyOrigin::VolkareTroop { token_id } => {
+                self.write_u8(4);
+                self.write_str(token_id.as_str());
+            }
+            CombatEnemyOrigin::VolkarePersonal { die_color } => {
+                self.write_u8(5);
+                self.write_mana_color(*die_color);
+            }
+            CombatEnemyOrigin::Pursuer {
+                pursuer_id,
+                token_id,
+                color,
+            } => {
+                self.write_u8(6);
+                self.write_u64(*pursuer_id);
+                self.write_str(token_id.as_str());
+                self.write_u8(match color {
+                    EnemyColor::Green => 0,
+                    EnemyColor::Red => 1,
+                    EnemyColor::Brown => 2,
+                    EnemyColor::Violet => 3,
+                    EnemyColor::Gray => 4,
+                    EnemyColor::White => 5,
+                });
+            }
         }
     }
 
@@ -1727,6 +1877,7 @@ impl KeyEncoder {
             gray_discard,
             white_draw,
             white_discard,
+            faction_piles,
         } = piles;
         for list in [
             green_draw,
@@ -1743,6 +1894,31 @@ impl KeyEncoder {
             white_discard,
         ] {
             self.write_slice(list, |e, id| e.write_str(id.as_str()));
+        }
+        self.write_usize(faction_piles.len());
+        for (&faction, fp) in faction_piles {
+            self.write_u8(match faction {
+                mk_types::enums::Faction::Elementalist => 0,
+                mk_types::enums::Faction::DarkCrusaders => 1,
+            });
+            let mk_types::state::FactionEnemyPiles {
+                green_draw,
+                green_discard,
+                brown_draw,
+                brown_discard,
+                red_draw,
+                red_discard,
+            } = fp;
+            for list in [
+                green_draw,
+                green_discard,
+                brown_draw,
+                brown_discard,
+                red_draw,
+                red_discard,
+            ] {
+                self.write_slice(list, |e, id| e.write_str(id.as_str()));
+            }
         }
     }
 
@@ -1833,6 +2009,8 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
     let mut dueling_count = 0usize;
     let mut attack_conversion_count = 0usize;
     let mut hero_damage_reduction_count = 0usize;
+    let mut faction_token_mod_count = 0usize;
+    let mut shapeshift_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
     for modifier in modifiers {
@@ -1856,6 +2034,11 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
             ModifierEffect::DuelingTarget { .. } => dueling_count += 1,
             ModifierEffect::ConvertAttackElement { .. } => attack_conversion_count += 1,
             ModifierEffect::HeroDamageReduction { .. } => hero_damage_reduction_count += 1,
+            ModifierEffect::ShapeshiftActive { .. } => shapeshift_count += 1,
+            ModifierEffect::SingleCardElement { .. }
+            | ModifierEffect::SingleCardRanged
+            | ModifierEffect::PhysicalAttackSourceBonus { .. }
+            | ModifierEffect::IgnoreNextWound => faction_token_mod_count += 1,
             _ => {}
         }
 
@@ -1882,6 +2065,8 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
         && dueling_count <= 1
         && attack_conversion_count <= 1
         && hero_damage_reduction_count <= 1
+        && faction_token_mod_count <= 1
+        && shapeshift_count <= 1
     {
         encoded.sort_unstable();
     }
@@ -1940,6 +2125,9 @@ fn build_combat_transposition_key(
         winning_player_id: _,
         pending_cooperative_assault: _,
         pending_cooperative_assault_end_turn: _,
+        pursuing_enemies: _,
+        pending_volkare_attack: _,
+        last_volkare_attack_outcome: _,
         final_score_result: _,
         dummy_player,
         volkare: _,
@@ -1994,6 +2182,7 @@ fn build_combat_transposition_key(
         remaining_hero_skills,
         master_of_chaos_state,
         kept_enemy_tokens,
+        keepable_enemy_tokens,
         faction_tokens,
         used_faction_tokens_this_turn,
         crystals,
@@ -2020,6 +2209,7 @@ fn build_combat_transposition_key(
         wounds_received_this_turn,
         time_bending_set_aside_cards,
         mysterious_box_state,
+        maze_entry,
         end_turn_step,
         scheduled_card_effects,
         flags,
@@ -2030,6 +2220,8 @@ fn build_combat_transposition_key(
         active: pending_active_opt,
         deferred: pending_deferred_arr,
         continuation: pending_continuation,
+        stashed_turn_start_pending,
+        mana_overload: pending_mana_overload,
     } = pending;
 
     // Hand/play_area/pure_mana order is only permutation-invariant when no active
@@ -2170,24 +2362,29 @@ fn build_combat_transposition_key(
             });
         },
     );
+    let write_kept_token = |e: &mut KeyEncoder, k: &mk_types::state::KeptEnemyToken| {
+        let mk_types::state::KeptEnemyToken {
+            enemy_id,
+            token_id,
+            name,
+            attack,
+            attack_element,
+            armor,
+        } = k;
+        e.write_str(enemy_id.as_str());
+        e.write_option(token_id, |e, tid| e.write_str(tid.as_str()));
+        e.write_str(name);
+        e.write_u32(*attack);
+        e.write_element(*attack_element);
+        e.write_u32(*armor);
+    };
     enc.write_if_changed(
         root_player.is_some_and(|rp| *kept_enemy_tokens == rp.kept_enemy_tokens),
-        |e| {
-            e.write_slice(kept_enemy_tokens, |e, k| {
-                let mk_types::state::KeptEnemyToken {
-                    enemy_id,
-                    name,
-                    attack,
-                    attack_element,
-                    armor,
-                } = k;
-                e.write_str(enemy_id.as_str());
-                e.write_str(name);
-                e.write_u32(*attack);
-                e.write_element(*attack_element);
-                e.write_u32(*armor);
-            });
-        },
+        |e| e.write_slice(kept_enemy_tokens, write_kept_token),
+    );
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *keepable_enemy_tokens == rp.keepable_enemy_tokens),
+        |e| e.write_slice(keepable_enemy_tokens, write_kept_token),
     );
 
     enc.write_crystals(*crystals);
@@ -2361,7 +2558,33 @@ fn build_combat_transposition_key(
             .expect("pending continuation serialization must be infallible");
         enc.write_bytes(&bytes);
     }
+    match stashed_turn_start_pending {
+        None => enc.write_u8(0),
+        Some(stashed) => {
+            enc.write_u8(1);
+            let bytes = serde_json::to_vec(stashed)
+                .expect("stashed_turn_start_pending serialization must be infallible");
+            enc.write_bytes(&bytes);
+        }
+    }
+    match pending_mana_overload {
+        None => enc.write_u8(0),
+        Some(mo) => {
+            enc.write_u8(1);
+            let bytes = serde_json::to_vec(mo)
+                .expect("pending mana overload serialization must be infallible");
+            enc.write_bytes(&bytes);
+        }
+    }
 
+    enc.write_option(maze_entry, |e, entry| {
+        e.write_hex_coord(entry.hex_coord);
+        e.write_str(entry.site_type.as_str());
+        e.write_option(&entry.chosen_unit_instance_id, |e, id| {
+            e.write_str(id.as_str());
+        });
+        e.write_u32(entry.baseline_move_points);
+    });
     enc.write_option(combat, |e, combat_state| {
         use mk_types::enums::CombatContext;
         let mk_types::state::CombatState {
@@ -2371,7 +2594,10 @@ fn build_combat_transposition_key(
             wounds_added_to_hand_this_combat,
             fame_gained,
             is_at_fortified_site,
+            is_wall_fortified,
             units_allowed,
+            allowed_unit_instance_id,
+            maze_path,
             night_mana_rules,
             assault_origin,
             combat_hex_coord,
@@ -2410,7 +2636,16 @@ fn build_combat_transposition_key(
         e.write_bool(*wounds_added_to_hand_this_combat);
         e.write_u32(*fame_gained);
         e.write_bool(*is_at_fortified_site);
+        e.write_bool(*is_wall_fortified);
         e.write_bool(*units_allowed);
+        e.write_option(allowed_unit_instance_id, |e, id| e.write_str(id.as_str()));
+        e.write_option(maze_path, |e, p| {
+            e.write_u8(match p {
+                mk_types::enums::MazePath::Short => 0,
+                mk_types::enums::MazePath::Medium => 1,
+                mk_types::enums::MazePath::Long => 2,
+            });
+        });
         e.write_bool(*night_mana_rules);
         e.write_option(assault_origin, |e, h| e.write_hex_coord(*h));
         e.write_option(combat_hex_coord, |e, h| e.write_hex_coord(*h));
@@ -2421,7 +2656,10 @@ fn build_combat_transposition_key(
             CombatContext::BurnMonastery => 1,
             CombatContext::CooperativeAssault => 2,
             CombatContext::AncientRuins => 3,
-            CombatContext::OtherPlayerKeep => 4,
+            CombatContext::OtherPlayerFortifiedSite => 4,
+            CombatContext::Volkare => 5,
+            CombatContext::MazeOrLabyrinth => 6,
+            CombatContext::Pursuit => 7,
         });
 
         e.write_usize(per_enemy_attack.len());
@@ -2533,6 +2771,7 @@ fn build_combat_transposition_key(
                 e.write_basic_mana_color(*marked_color);
             }
             mk_types::state::InteractiveSkillPayload::SourceOpening => e.write_u8(5),
+            mk_types::state::InteractiveSkillPayload::WolfsHowl => e.write_u8(6),
         }
     });
     let sorted_source_opening_returns = sorted_clone(pending_source_opening_returns);
@@ -2877,9 +3116,8 @@ fn max_remaining_attack(state: &GameState) -> u32 {
         }
     }
 
-    // Include attack available from ready, unwounded units when combat allows units.
-    let units_allowed = state.combat.as_ref().is_some_and(|c| c.units_allowed);
-    let max_from_units = if units_allowed {
+    // Include attack available from ready, unwounded units allowed in this combat.
+    let max_from_units = if let Some(combat) = state.combat.as_ref() {
         let mut active_unit_bonus = 0u32;
         for modifier in &state.active_modifiers {
             match &modifier.effect {
@@ -2901,7 +3139,15 @@ fn max_remaining_attack(state: &GameState) -> u32 {
         let coordinated_fire_bonus: u32 = player
             .units
             .iter()
-            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter(|u| {
+                !u.wounded
+                    && u.state == UnitState::Ready
+                    && crate::combat_resolution::is_unit_allowed_in_combat(
+                        combat,
+                        player,
+                        u.instance_id.as_str(),
+                    )
+            })
             .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
             .flat_map(|def| def.abilities.iter())
             .filter_map(|slot| match slot.ability {
@@ -2915,7 +3161,15 @@ fn max_remaining_attack(state: &GameState) -> u32 {
         player
             .units
             .iter()
-            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter(|u| {
+                !u.wounded
+                    && u.state == UnitState::Ready
+                    && crate::combat_resolution::is_unit_allowed_in_combat(
+                        combat,
+                        player,
+                        u.instance_id.as_str(),
+                    )
+            })
             .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
             .map(|def| {
                 let base_max = def
@@ -2975,7 +3229,6 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
                 | ModifierEffect::MoveToAttackConversion { .. }
                 | ModifierEffect::AttackBlockCardBonus { .. }
                 | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
-                | ModifierEffect::NaturesVengeanceAttackBonus { .. }
                 | ModifierEffect::UnitAttackBonus { .. }
                 | ModifierEffect::UnitCombatBonus { .. }
                 | ModifierEffect::LeadershipBonus { .. }
@@ -3059,35 +3312,58 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     }
 
     // Active modifiers that can defeat enemies or turn non-hand actions into extra attack
-    if state.active_modifiers.iter().any(|m| {
-        matches!(
-            &m.effect,
-            ModifierEffect::BurningShieldActive { .. }
-                | ModifierEffect::DefeatIfBlocked
-                | ModifierEffect::DiseaseArmor { .. }
-                | ModifierEffect::MoveToAttackConversion { .. }
-                | ModifierEffect::AttackBlockCardBonus { .. }
-                | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
-                | ModifierEffect::NaturesVengeanceAttackBonus { .. }
-                | ModifierEffect::ShieldBashArmorReduction
-                | ModifierEffect::AddSiegeToAttacks
-                | ModifierEffect::BowAttackTransformation
-                | ModifierEffect::DoublePhysicalAttacks
-                | ModifierEffect::TransformAttacksColdFire
-                | ModifierEffect::ConvertAttackElement { .. }
-                | ModifierEffect::SidewaysValue { .. }
-                | ModifierEffect::RuleOverride { .. }
-        )
+    if has_active_or_owned_attack_faction_token(state)
+        || state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                ModifierEffect::BurningShieldActive { .. }
+                    | ModifierEffect::DefeatIfBlocked
+                    | ModifierEffect::DiseaseArmor { .. }
+                    | ModifierEffect::MoveToAttackConversion { .. }
+                    | ModifierEffect::AttackBlockCardBonus { .. }
+                    | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
+                    | ModifierEffect::ShieldBashArmorReduction
+                    | ModifierEffect::AddSiegeToAttacks
+                    | ModifierEffect::BowAttackTransformation
+                    | ModifierEffect::DoublePhysicalAttacks
+                    | ModifierEffect::TransformAttacksColdFire
+                    | ModifierEffect::ConvertAttackElement { .. }
+                    | ModifierEffect::SidewaysValue { .. }
+                    | ModifierEffect::ShapeshiftActive { .. }
+                    | ModifierEffect::PossessPendingAttack { .. }
+                    | ModifierEffect::RuleOverride { .. }
+                    | ModifierEffect::IgnoreNextWound
+            )
+        })
+    {
+        return true;
+    }
+
+    // Usable Cloak of Shielding token can prevent a wound in combat.
+    if player.faction_tokens.iter().any(|t| {
+        !t.acquired_this_turn
+            && !player.used_faction_tokens_this_turn.contains(&t.token_id)
+            && mk_data::faction_tokens::get_faction_token(t.token_id.as_str()).is_some_and(|def| {
+                def.timing == mk_data::faction_tokens::FactionTokenTiming::AnyCombatPhase
+            })
     }) {
         return true;
     }
 
     // Ready units with armor-reduction, instant-defeat, or unit-ready abilities
-    if state.combat.as_ref().is_some_and(|c| c.units_allowed) {
+    if let Some(combat) = state.combat.as_ref() {
         let unit_special = player
             .units
             .iter()
-            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter(|u| {
+                !u.wounded
+                    && u.state == UnitState::Ready
+                    && crate::combat_resolution::is_unit_allowed_in_combat(
+                        combat,
+                        player,
+                        u.instance_id.as_str(),
+                    )
+            })
             .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
             .flat_map(|def| def.abilities.iter())
             .any(|slot| match &slot.ability {
@@ -3122,7 +3398,8 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     // (RitualOfPain sideways wounds, ManaOverload +4 powered attack) without active_modifiers.
     state.interactive_skill_center.iter().any(|placement| {
         match placement.payload {
-            mk_types::state::InteractiveSkillPayload::RitualOfPain => {
+            mk_types::state::InteractiveSkillPayload::RitualOfPain
+            | mk_types::state::InteractiveSkillPayload::WolfsHowl => {
                 crate::skills::skills_interactive::is_center_placement_returnable_by(
                     state,
                     placement,
@@ -3244,11 +3521,19 @@ fn state_can_exceed_score_bound(state: &GameState) -> bool {
     {
         return true;
     }
-    if state.combat.as_ref().is_some_and(|c| c.units_allowed)
-        && player
+    if state.combat.as_ref().is_some_and(|combat| {
+        player
             .units
             .iter()
-            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter(|u| {
+                !u.wounded
+                    && u.state == UnitState::Ready
+                    && crate::combat_resolution::is_unit_allowed_in_combat(
+                        combat,
+                        player,
+                        u.instance_id.as_str(),
+                    )
+            })
             .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
             .flat_map(|def| def.abilities.iter())
             .any(|slot| {
@@ -3260,7 +3545,7 @@ fn state_can_exceed_score_bound(state: &GameState) -> bool {
                         | mk_data::units::UnitAbility::ScoutPeek { .. }
                 )
             })
-    {
+    }) {
         return true;
     }
     player.skills.iter().any(|skill_id| {
@@ -3298,9 +3583,11 @@ fn upper_bound(
         let remaining: Vec<(u32, u32)> = combat
             .enemies
             .iter()
-            .filter(|e| !e.is_defeated)
-            .map(|e| {
-                let def = mk_data::enemies::get_enemy(e.enemy_id.as_str()).unwrap();
+            .filter(|e| {
+                !e.is_defeated && crate::combat_resolution::is_targetable_by_player_effects(e)
+            })
+            .filter_map(|e| {
+                let def = crate::combat_resolution::enemy_definition(e)?;
                 let current_armor = crate::combat_resolution::effective_enemy_armor(
                     combat,
                     e,
@@ -3325,15 +3612,21 @@ fn upper_bound(
                 } else {
                     current_armor
                 };
-                (min_armor, def.fame)
+                let enemy_fame =
+                    crate::combat::combat_enemy_defeat_fame(e, def, &state.scenario_config);
+                Some((min_armor, enemy_fame))
             })
             .collect();
 
-        // Try all subsets of remaining enemies (max 2^N, N ≤ ~8).
+        // Try all subsets of remaining enemies for small combats (N ≤ 12, max 4,096 subsets).
         // If any card, unit, modifier, pending effect, or skill can reduce armor,
-        // defeat enemies directly, or generate unmodeled attack, assume all
-        // remaining enemies could be defeated so the bound stays strictly sound.
-        let best_remaining_fame = if state_has_special_defeat_or_armor_reduction(state) {
+        // defeat enemies directly, or generate unmodeled attack — or when a large Volkare
+        // army exceeds the exact enumeration cap — fall back to summing all remaining fame
+        // so the upper bound stays strictly sound and O(N).
+        const EXACT_SUBSET_BOUND_MAX_ENEMIES: usize = 12;
+        let best_remaining_fame = if state_has_special_defeat_or_armor_reduction(state)
+            || remaining.len() > EXACT_SUBSET_BOUND_MAX_ENEMIES
+        {
             remaining.iter().map(|&(_, fame)| fame).sum()
         } else {
             let n = remaining.len();
@@ -3369,8 +3662,35 @@ fn upper_bound(
 // Action ordering
 // =============================================================================
 
+fn has_active_or_owned_attack_faction_token(state: &GameState) -> bool {
+    let player = &state.players[0];
+    let has_active_mod = state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::SingleCardElement { .. }
+                | mk_types::modifier::ModifierEffect::SingleCardRanged
+                | mk_types::modifier::ModifierEffect::PhysicalAttackSourceBonus { .. }
+        )
+    });
+    if has_active_mod {
+        return true;
+    }
+    player.faction_tokens.iter().any(|t| {
+        !t.acquired_this_turn
+            && !player.used_faction_tokens_this_turn.contains(&t.token_id)
+            && mk_data::faction_tokens::get_faction_token(t.token_id.as_str()).is_some_and(|def| {
+                matches!(
+                    def.timing,
+                    mk_data::faction_tokens::FactionTokenTiming::CombatAction
+                        | mk_data::faction_tokens::FactionTokenTiming::CombatAttack
+                )
+            })
+    })
+}
+
 fn action_priority(action: &LegalAction) -> u32 {
     match action {
+        LegalAction::UseFactionToken { .. } => 0,
         LegalAction::PlayCardPowered { .. } => 0,
         LegalAction::PlayCardBasic { .. } => 1,
         LegalAction::PlayCardSideways { .. } => 2,
@@ -3601,7 +3921,7 @@ mod tests {
     use mk_data::enemy_piles::format_enemy_token_id;
     use mk_data::skills::{
         SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
-        SKILL_KRANG_BATTLE_HARDENED,
+        SKILL_BRAEVALAR_SHAPESHIFT, SKILL_KRANG_BATTLE_HARDENED,
     };
     use mk_data::units::{UNIT_PEASANTS, UNIT_RED_CAPE_MONKS};
     use crate::setup::create_solo_game;
@@ -3743,6 +4063,31 @@ mod tests {
             result.score,
             result.actions,
         );
+    }
+
+    #[test]
+    fn greedy_search_ends_ranged_siege_lethal_with_single_end_combat_phase() {
+        let mut state = setup_combat_state(
+            &[&format_enemy_token_id(ENEMY_PROWLERS, 1)],
+            vec![],
+        );
+        state.players[0].combat_accumulator.attack.ranged = 5;
+        state.players[0].combat_accumulator.attack.ranged_elements.physical = 5;
+
+        let result = search_combat_greedy(&state, &GreedyCombatConfig::default()).unwrap();
+        let replay = replay_combat(&state, &result.actions);
+        assert!(replay.combat.is_none(), "greedy path must exit combat");
+        let end_phase_count = result
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::EndCombatPhase))
+            .count();
+        assert_eq!(
+            end_phase_count, 1,
+            "RangedSiege full clear must end combat with a single EndCombatPhase: {:?}",
+            result.actions
+        );
+        assert!(matches!(result.actions.last(), Some(LegalAction::EndCombatPhase)));
     }
 
     #[test]
@@ -4721,6 +5066,15 @@ mod tests {
             "root-relative key must canonicalize interactive_skill_center order"
         );
 
+        let mut with_wolfs_howl = with_prayer_t0.clone();
+        with_wolfs_howl.interactive_skill_center[0].payload =
+            mk_types::state::InteractiveSkillPayload::WolfsHowl;
+        assert_ne!(
+            combat_transposition_key(&with_prayer_t0),
+            combat_transposition_key(&with_wolfs_howl),
+            "key must distinguish WolfsHowl payload tag independently of skill_id"
+        );
+
         let mut with_source_return_0 = state.clone();
         with_source_return_0
             .pending_source_opening_returns
@@ -4844,6 +5198,62 @@ mod tests {
             overload_res.score
         );
         assert_eq!(overload_res.fame_gained, 3);
+
+        // 3. Solo Turn 1 Attack phase: WolfsHowl in center (placed Turn 0) + 2 sideways Attack-1
+        //    cards (max_attack = 2 < 3) vs Prowlers (armor 3, fame 2).
+        //    Returning WolfsHowl reduces Prowlers armor 3 -> 2 so the 2 sideways plays defeat it.
+        let mut howl_state = setup_combat_state(
+            &[&format_enemy_token_id(ENEMY_PROWLERS, 1)],
+            vec![CARD_MARCH, CARD_MARCH],
+        );
+        howl_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        howl_state.turn_number = 1;
+        howl_state.source.dice.clear();
+        let howl_id = SkillId::from(mk_data::skills::SKILL_WOLFHAWK_WOLFS_HOWL);
+        howl_state.players[0].skills = vec![howl_id.clone()];
+        howl_state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .push(howl_id.clone());
+        howl_state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .push(howl_id.clone());
+        howl_state
+            .interactive_skill_center
+            .push(InteractiveSkillPlacement {
+                skill_id: howl_id,
+                owner_id: howl_state.players[0].id.clone(),
+                placement_turn: 0,
+                payload: InteractiveSkillPayload::WolfsHowl,
+            });
+        let howl_pre = PreCombatSnapshot::from_state(&howl_state);
+        let howl_ub = upper_bound(&howl_state, &howl_pre, 2, &weights);
+        let howl_res = search_combat(&howl_state, &config);
+        assert!(
+            howl_ub >= howl_res.score,
+            "upper_bound ({howl_ub}) must be >= achievable score ({}) with WolfsHowl in center",
+            howl_res.score
+        );
+        assert_eq!(howl_res.fame_gained, 2);
+
+        // 4. Solo Turn 1 AssignDamage phase with a blocked enemy and 2 sideways Attack-1 cards (max_attack=2 < 3):
+        //    EndCombatPhase advances to Attack, where WolfsHowl becomes returnable and reduces Prowlers armor 3 -> 2.
+        let mut howl_assign_state = howl_state.clone();
+        {
+            let combat = howl_assign_state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+            combat.enemies[0].is_blocked = true;
+        }
+        let howl_assign_pre = PreCombatSnapshot::from_state(&howl_assign_state);
+        let howl_assign_ub = upper_bound(&howl_assign_state, &howl_assign_pre, 2, &weights);
+        let howl_assign_res = search_combat(&howl_assign_state, &config);
+        assert!(
+            howl_assign_ub >= howl_assign_res.score,
+            "upper_bound ({howl_assign_ub}) in AssignDamage must be >= achievable Attack-phase score ({}) with WolfsHowl in center",
+            howl_assign_res.score
+        );
+        assert_eq!(howl_assign_res.fame_gained, 2);
     }
 
     #[test]
@@ -5227,6 +5637,103 @@ mod tests {
     }
 
     #[test]
+    fn shapeshift_combat_search_soundness_and_fifo_order() {
+        let make_mod = |id: &str, player_id: &mk_types::ids::PlayerId, target_type: mk_types::modifier::ShapeshiftTarget| {
+            let (combat_type, element) = match target_type {
+                mk_types::modifier::ShapeshiftTarget::Move => (None, None),
+                mk_types::modifier::ShapeshiftTarget::Attack => (Some(CombatType::Melee), Some(Element::Physical)),
+                mk_types::modifier::ShapeshiftTarget::Block => (None, Some(Element::Physical)),
+            };
+            mk_types::modifier::ActiveModifier {
+                id: mk_types::ids::ModifierId::from(id),
+                source: mk_types::modifier::ModifierSource::Skill {
+                    skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT),
+                    player_id: player_id.clone(),
+                },
+                duration: mk_types::modifier::ModifierDuration::Turn,
+                scope: mk_types::modifier::ModifierScope::SelfScope,
+                effect: mk_types::modifier::ModifierEffect::ShapeshiftActive {
+                    target_card_id: CardId::from(CARD_MARCH),
+                    target_type,
+                    choice_index: None,
+                    combat_type,
+                    element,
+                },
+                created_at_round: 1,
+                created_by_player_id: player_id.clone(),
+            }
+        };
+
+        // ShapeshiftActive can convert non-attack cards into Attack, so upper_bound stays
+        // conservative and search finds lethal via March powered -> Attack 4 vs Diggers (armor 3).
+        let mut ss_state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_MARCH]);
+        ss_state.source.dice.clear();
+        ss_state.players[0].crystals.green = 1;
+        ss_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let ss_pid = ss_state.players[0].id.clone();
+        ss_state.active_modifiers.push(make_mod(
+            TEST_MOD_ONE,
+            &ss_pid,
+            mk_types::modifier::ShapeshiftTarget::Attack,
+        ));
+        assert!(state_has_special_defeat_or_armor_reduction(&ss_state));
+        let diggers_fame = mk_data::enemies::get_enemy(ENEMY_DIGGERS).unwrap().fame;
+        let result = search_combat(&ss_state, &CombatSearchConfig::default());
+        assert_eq!(
+            result.fame_gained, diggers_fame,
+            "expected combat_search to defeat Diggers via Shapeshift March -> Attack"
+        );
+
+        // Multiple ShapeshiftActive modifiers are order-sensitive for FIFO consumption.
+        let mut ss_order_a = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_MARCH]);
+        let mut ss_order_b = ss_order_a.clone();
+        let pid = ss_order_a.players[0].id.clone();
+        let mod_attack = make_mod(TEST_MOD_ONE, &pid, mk_types::modifier::ShapeshiftTarget::Attack);
+        let mod_block = make_mod(TEST_MOD_TWO, &pid, mk_types::modifier::ShapeshiftTarget::Block);
+        ss_order_a.active_modifiers.push(mod_attack.clone());
+        ss_order_a.active_modifiers.push(mod_block.clone());
+        ss_order_b.active_modifiers.push(mod_block);
+        ss_order_b.active_modifiers.push(mod_attack);
+        assert_ne!(
+            combat_transposition_key(&ss_order_a),
+            combat_transposition_key(&ss_order_b),
+            "multiple ShapeshiftActive modifiers depend on FIFO order"
+        );
+
+        // Greedy search must not prune valid attack declarations while ShapeshiftActive adds
+        // phase-relevant attack from hand, yet must keep pruning when only an unrelated leftover
+        // modifier (e.g. March -> Block with empty hand) remains.
+        ss_state.combat.as_mut().unwrap().declared_attack_targets = Some(vec![TEST_ENEMY_ZERO.into()]);
+        ss_state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+        assert!(
+            !selects_infeasible_attack_targets(&LegalAction::SubsetConfirm, &ss_state),
+            "applicable ShapeshiftActive must disable premature infeasible-attack pruning"
+        );
+
+        let mut leftover = setup_combat_state(
+            &[
+                &format_enemy_token_id(ENEMY_DIGGERS, 1),
+                &format_enemy_token_id(ENEMY_DIGGERS, 2),
+            ],
+            vec![],
+        );
+        leftover.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        leftover.players[0].combat_accumulator.attack.normal = 4;
+        leftover.players[0].combat_accumulator.attack.normal_elements.physical = 4;
+        let leftover_pid = leftover.players[0].id.clone();
+        leftover
+            .active_modifiers
+            .push(make_mod(TEST_MOD_ONE, &leftover_pid, mk_types::modifier::ShapeshiftTarget::Block));
+        leftover.combat.as_mut().unwrap().declared_attack_targets =
+            Some(vec![TEST_ENEMY_ZERO.into(), TEST_ENEMY_ONE.into()]);
+        leftover.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+        assert!(
+            selects_infeasible_attack_targets(&LegalAction::SubsetConfirm, &leftover),
+            "unrelated leftover March->Block modifier must keep infeasible combined-attack pruning active"
+        );
+    }
+
+    #[test]
     fn transposition_keys_distinguish_heroes_and_thugs_payments() {
         let mut base = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
         let mut with_heroes_paid = base.clone();
@@ -5479,6 +5986,52 @@ mod tests {
             combat_transposition_key(&token_1_state),
             combat_transposition_key(&untagged_state),
             "EncounterOnly enemy with a token ID must differ from an untagged EncounterOnly enemy"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_kept_token_id_and_keepable_tokens() {
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::ids::{EnemyId, EnemyTokenId};
+        use mk_types::state::KeptEnemyToken;
+
+        let make_token = |token_id: Option<EnemyTokenId>| KeptEnemyToken {
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            token_id,
+            name: "Prowlers".to_string(),
+            attack: 4,
+            attack_element: Element::Physical,
+            armor: 3,
+        };
+        let t1 = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        let t2 = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2));
+
+        let mut kept_none = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        kept_none.players[0].kept_enemy_tokens.push(make_token(None));
+
+        let mut kept_t1 = kept_none.clone();
+        kept_t1.players[0].kept_enemy_tokens[0].token_id = Some(t1.clone());
+
+        let mut kept_t2 = kept_none.clone();
+        kept_t2.players[0].kept_enemy_tokens[0].token_id = Some(t2);
+
+        assert_ne!(
+            combat_transposition_key(&kept_none),
+            combat_transposition_key(&kept_t1)
+        );
+        assert_ne!(
+            combat_transposition_key(&kept_t1),
+            combat_transposition_key(&kept_t2)
+        );
+
+        let mut with_keepable = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        let empty_keepable = with_keepable.clone();
+        with_keepable.players[0]
+            .keepable_enemy_tokens
+            .push(make_token(Some(t1)));
+        assert_ne!(
+            combat_transposition_key(&empty_keepable),
+            combat_transposition_key(&with_keepable)
         );
     }
 
@@ -6194,5 +6747,143 @@ mod tests {
         assert_eq!(max_remaining_attack(&with_unit(UNIT_ILLUSIONISTS)), 0);
         // Shocktroops: CoordinatedFire base 1 + own coordinated_fire_bonus upper bound 1 = 2
         assert_eq!(max_remaining_attack(&with_unit(UNIT_SHOCKTROOPS)), 2);
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_faction_enemy_piles() {
+        use mk_data::enemies::ENEMY_SKELETAL_WARRIORS;
+        use mk_types::enums::Faction;
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::state::FactionEnemyPiles;
+
+        let root = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        let mut with_dc = root.clone();
+        with_dc.enemy_tokens.faction_piles.insert(
+            Faction::DarkCrusaders,
+            FactionEnemyPiles {
+                green_draw: vec![EnemyTokenId::from(format!("{ENEMY_SKELETAL_WARRIORS}_1"))],
+                ..Default::default()
+            },
+        );
+        let mut with_dc_empty = root.clone();
+        with_dc_empty
+            .enemy_tokens
+            .faction_piles
+            .insert(Faction::DarkCrusaders, FactionEnemyPiles::default());
+
+        assert_ne!(
+            combat_transposition_key_with_root(&root, &root),
+            combat_transposition_key_with_root(&with_dc, &root),
+            "transposition key must include faction_piles"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&with_dc, &root),
+            combat_transposition_key_with_root(&with_dc_empty, &root),
+            "transposition key must distinguish remaining DarkCrusaders green tokens"
+        );
+    }
+
+    #[test]
+    fn combat_oracle_handles_just_fame_variant_soundly() {
+        use mk_data::cards::CARD_RAGE;
+        use mk_data::enemies::ENEMY_CENTAUR_OUTRIDERS;
+        use mk_types::scoring::ExpansionId;
+
+        let token_id = format!("{ENEMY_CENTAUR_OUTRIDERS}_1");
+        let mut state = setup_combat_state(
+            &[token_id.as_str()],
+            vec![CARD_RAGE, CARD_RAGE, CARD_RAGE],
+        );
+        state.scenario_config.enabled_expansions = vec![ExpansionId::ShadesOfTezla];
+        state.scenario_config.just_fame_variant = true;
+
+        let base_fame = mk_data::enemies::get_enemy(ENEMY_CENTAUR_OUTRIDERS)
+            .unwrap()
+            .fame;
+        let expected_fame = base_fame + 1;
+        let pre = PreCombatSnapshot::from_state(&state);
+        let weights = CombatEvalWeights::default();
+
+        let bound = upper_bound(&state, &pre, 0, &weights);
+        assert!(
+            bound >= expected_fame as f64 * weights.fame,
+            "upper bound {bound} must cover Just Fame defeat value {expected_fame}"
+        );
+
+        let result = search_combat(
+            &state,
+            &CombatSearchConfig {
+                node_limit: 5_000,
+                seed_rollouts: 4,
+                ..Default::default()
+            },
+        );
+        assert_eq!(result.fame_gained, expected_fame);
+    }
+
+    #[test]
+    fn combat_search_fame_estimates_exclude_summoned_faction_enemies() {
+        use mk_data::cards::CARD_RAGE;
+        use mk_data::enemies::ENEMY_CENTAUR_OUTRIDERS;
+        use mk_types::enums::EnemyColor;
+        use mk_types::scoring::ExpansionId;
+        use mk_types::state::CombatEnemyOrigin;
+
+        let token_id = format!("{ENEMY_CENTAUR_OUTRIDERS}_1");
+        let mut state = setup_combat_state(&[token_id.as_str()], vec![CARD_RAGE, CARD_RAGE]);
+        state.scenario_config.enabled_expansions = vec![ExpansionId::ShadesOfTezla];
+        state.scenario_config.just_fame_variant = true;
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.enemies[0].origin = CombatEnemyOrigin::Summoned {
+                token_id: EnemyTokenId::from(token_id.as_str()),
+                color: EnemyColor::Green,
+            };
+        }
+
+        // projected_future_attack_fame (Block/RangedSiege) must ignore summoned enemy.
+        assert_eq!(projected_future_attack_fame(&state).unwrap(), 0.0);
+
+        // upper_bound must assign 0 fame to the summoned enemy.
+        let pre = PreCombatSnapshot::from_state(&state);
+        let weights = CombatEvalWeights::default();
+        let expected_cards_only = state.players[0].hand.len() as f64 * weights.cards_remaining;
+        assert_eq!(
+            upper_bound(&state, &pre, 0, &weights),
+            expected_cards_only,
+            "upper_bound must exclude summoned enemy fame"
+        );
+
+        // projected_attack_fame progress branch (Attack phase, no declared targets).
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].combat_accumulator.attack.normal = 1;
+        state.players[0].combat_accumulator.attack.normal_elements.physical = 1;
+        assert_eq!(projected_attack_fame(&state).unwrap(), 0.0);
+
+        // projected_attack_fame declared-sufficient branch.
+        let inst = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        state.combat.as_mut().unwrap().declared_attack_targets = Some(vec![inst]);
+        state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+        state.players[0].combat_accumulator.attack.normal = 20;
+        state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+        assert_eq!(projected_attack_fame(&state).unwrap(), 0.0);
+
+        // Full oracle search yields 0 fame.
+        let mut fresh = setup_combat_state(&[token_id.as_str()], vec![CARD_RAGE, CARD_RAGE]);
+        fresh.scenario_config.enabled_expansions = vec![ExpansionId::ShadesOfTezla];
+        fresh.scenario_config.just_fame_variant = true;
+        fresh.combat.as_mut().unwrap().enemies[0].origin = CombatEnemyOrigin::Summoned {
+            token_id: EnemyTokenId::from(token_id.as_str()),
+            color: EnemyColor::Green,
+        };
+        let result = search_combat(
+            &fresh,
+            &CombatSearchConfig {
+                node_limit: 5_000,
+                seed_rollouts: 2,
+                ..Default::default()
+            },
+        );
+        assert_eq!(result.fame_gained, 0);
     }
 }

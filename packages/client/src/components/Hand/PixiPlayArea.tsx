@@ -5,17 +5,17 @@
  * hand passes over them. A newly played card arrives from the card stage.
  */
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { Container, Graphics, Sprite } from "pixi.js";
 import { formatEntityName, MANA_BLUE, MANA_GREEN, MANA_RED, MANA_WHITE, type BasicManaColor } from "@mage-knight/shared";
-import { usePixiApp } from "../../contexts/PixiAppContext";
+import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { useViewport } from "../../hooks/useViewport";
 import type { CardFanViewMode } from "../../utils/cardFanLayout";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { getCardTexture } from "../../utils/pixiTextureLoader";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { CARD_ASPECT, getCardStageRect } from "../CardInteraction/cardStageGeometry";
-import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
+import { Easing } from "../GameBoard/pixi/animations";
 import { getPlayedCardHeight, getPlayedCardSlots, type PlayedCard } from "./playedCards";
 
 const LAY_DOWN_DURATION_MS = 380;
@@ -79,55 +79,45 @@ interface DrawnPlayedCard {
 }
 
 export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) {
-  const { app, overlayLayer } = usePixiApp();
   const viewport = useViewport();
 
-  const rowRef = useRef<Container | null>(null);
-  const animationManagerRef = useRef<AnimationManager | null>(null);
   const drawnCardsRef = useRef<Map<string, DrawnPlayedCard>>(new Map());
   const isFirstDrawRef = useRef(true);
 
-  useEffect(() => {
-    if (!app || !overlayLayer) return;
-    const row = new Container();
-    row.label = "play-area";
-    row.zIndex = PIXI_Z_INDEX.PLAY_AREA;
-    row.eventMode = "none";
-    row.interactiveChildren = false;
-    overlayLayer.addChild(row);
-    overlayLayer.sortChildren();
-    rowRef.current = row;
+  const handleTeardown = useCallback(() => {
+    drawnCardsRef.current.clear();
+    isFirstDrawRef.current = true;
+  }, []);
 
-    const animationManager = new AnimationManager();
-    animationManager.attach(app.ticker);
-    animationManagerRef.current = animationManager;
-
-    const drawnCards = drawnCardsRef.current;
-    return () => {
-      animationManager.cancelAll();
-      animationManager.detach();
-      animationManagerRef.current = null;
-      row.parent?.removeChild(row);
-      row.destroy({ children: true });
-      rowRef.current = null;
-      drawnCards.clear();
-      isFirstDrawRef.current = true;
-    };
-  }, [app, overlayLayer]);
+  const {
+    app,
+    overlayLayer,
+    isReady,
+    rootContainerRef: rowRef,
+    animManagerRef: animationManagerRef,
+    isDestroyedRef,
+  } = usePixiOverlay({
+    label: "play-area",
+    zIndex: PIXI_Z_INDEX.PLAY_AREA,
+    interactive: false,
+    onTeardown: handleTeardown,
+  });
 
   useEffect(() => {
-    if (rowRef.current) rowRef.current.visible = isVisible;
-  }, [isVisible, app, overlayLayer]);
+    if (rowRef.current && !rowRef.current.destroyed) {
+      rowRef.current.visible = isVisible;
+    }
+  }, [isVisible, app, overlayLayer, isReady, rowRef]);
 
   useEffect(() => {
-    if (!rowRef.current) return;
+    if (!isReady || !rowRef.current) return;
     let isStale = false;
 
     const layOut = async () => {
       const textures = await Promise.all(cards.map((card) => getCardTexture(card.cardId)));
       const row = rowRef.current;
       const animationManager = animationManagerRef.current;
-      if (isStale || !row || row.destroyed || !animationManager) return;
+      if (isStale || isDestroyedRef.current || !row || row.destroyed || !animationManager) return;
 
       const drawnCards = drawnCardsRef.current;
       const currentKeys = new Set(cards.map((card) => card.key));
@@ -205,7 +195,7 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
     return () => {
       isStale = true;
     };
-  }, [cards, viewport, viewMode, app, overlayLayer]);
+  }, [cards, viewport, viewMode, app, overlayLayer, isReady, rowRef, animationManagerRef, isDestroyedRef]);
 
   if (cards.length === 0) return null;
 

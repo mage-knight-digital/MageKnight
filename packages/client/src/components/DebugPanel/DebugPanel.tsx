@@ -1,19 +1,22 @@
 /**
- * DebugPanel - Read-only Rust diagnostics, event log, display, and audio controls.
+ * DebugPanel - Read-only Rust diagnostics, event log, display, audio, and dev-local playtest controls.
  *
  * Tabbed interface providing controls for:
  * - Client State: Live Rust snapshot summary, filterable legal actions, and bug-report export
  * - Audio: Sound effects, ambient music
  * - Display: Map debug display toggles
  * - Event Log: Chronological action and event-batch diagnostics
+ * - Playtest (dev + local session only): TrainingScenario fixture launcher (custom seed, exploration/combat drills)
  */
 
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useGame } from "../../hooks/useGame";
+import { SESSION_MODE_LOCAL } from "../../rust";
 import { AudioTab } from "./AudioTab";
 import { ClientStateTab } from "./ClientStateTab";
 import { DisplayTab } from "./DisplayTab";
 import { EventLogTab } from "./EventLogTab";
+import { PlaytestTab } from "./PlaytestTab";
 import "./DebugPanel.css";
 
 const DEBUG_TAB = {
@@ -21,24 +24,36 @@ const DEBUG_TAB = {
   AUDIO: "audio",
   DISPLAY: "display",
   EVENT_LOG: "eventlog",
+  PLAYTEST: "playtest",
 } as const;
 
-const TABS = [
+const BASE_TABS = [
   { id: DEBUG_TAB.CLIENT_STATE, label: "Client State" },
   { id: DEBUG_TAB.AUDIO, label: "Audio" },
   { id: DEBUG_TAB.DISPLAY, label: "Display" },
   { id: DEBUG_TAB.EVENT_LOG, label: "Event Log" },
 ] as const;
 
-type TabId = (typeof TABS)[number]["id"];
+const PLAYTEST_TAB_ENTRY = { id: DEBUG_TAB.PLAYTEST, label: "Playtest" } as const;
 
-export function DebugPanel() {
-  const { state } = useGame();
+type TabId = (typeof BASE_TABS)[number]["id"] | typeof DEBUG_TAB.PLAYTEST;
+
+export interface DebugPanelProps {
+  readonly devEnabled?: boolean;
+}
+
+export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV) }: DebugPanelProps = {}) {
+  const { state, sessionMode } = useGame();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>(DEBUG_TAB.CLIENT_STATE);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   if (!state) return null;
+
+  const showPlaytestTab = devEnabled && sessionMode === SESSION_MODE_LOCAL;
+  const visibleTabs = showPlaytestTab ? [...BASE_TABS, PLAYTEST_TAB_ENTRY] : BASE_TABS;
+  const effectiveTab: TabId =
+    activeTab === DEBUG_TAB.PLAYTEST && !showPlaytestTab ? DEBUG_TAB.CLIENT_STATE : activeTab;
 
   if (!isOpen) {
     return (
@@ -56,24 +71,24 @@ export function DebugPanel() {
   const handleTabKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {
     let nextIndex: number | null = null;
     if (event.key === "ArrowRight") {
-      nextIndex = (index + 1) % TABS.length;
+      nextIndex = (index + 1) % visibleTabs.length;
     } else if (event.key === "ArrowLeft") {
-      nextIndex = (index - 1 + TABS.length) % TABS.length;
+      nextIndex = (index - 1 + visibleTabs.length) % visibleTabs.length;
     } else if (event.key === "Home") {
       nextIndex = 0;
     } else if (event.key === "End") {
-      nextIndex = TABS.length - 1;
+      nextIndex = visibleTabs.length - 1;
     }
 
     if (nextIndex === null) return;
     event.preventDefault();
-    const nextTab = TABS[nextIndex]!;
+    const nextTab = visibleTabs[nextIndex]!;
     setActiveTab(nextTab.id);
     tabRefs.current[nextIndex]?.focus();
   };
 
   const renderTab = () => {
-    switch (activeTab) {
+    switch (effectiveTab) {
       case DEBUG_TAB.CLIENT_STATE:
         return <ClientStateTab />;
       case DEBUG_TAB.AUDIO:
@@ -82,6 +97,8 @@ export function DebugPanel() {
         return <DisplayTab />;
       case DEBUG_TAB.EVENT_LOG:
         return <EventLogTab />;
+      case DEBUG_TAB.PLAYTEST:
+        return showPlaytestTab ? <PlaytestTab /> : <ClientStateTab />;
     }
   };
 
@@ -99,8 +116,8 @@ export function DebugPanel() {
       </div>
 
       <div className="debug-panel__tabs" role="tablist" aria-label="Debug Panel Tabs">
-        {TABS.map((tab, index) => {
-          const isSelected = activeTab === tab.id;
+        {visibleTabs.map((tab, index) => {
+          const isSelected = effectiveTab === tab.id;
           return (
             <button
               key={tab.id}
@@ -124,10 +141,10 @@ export function DebugPanel() {
       </div>
 
       <div
-        id={`debug-tabpanel-${activeTab}`}
+        id={`debug-tabpanel-${effectiveTab}`}
         className="debug-panel__content"
         role="tabpanel"
-        aria-labelledby={`debug-tab-${activeTab}`}
+        aria-labelledby={`debug-tab-${effectiveTab}`}
       >
         {renderTab()}
       </div>

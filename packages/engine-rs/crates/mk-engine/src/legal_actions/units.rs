@@ -5,14 +5,15 @@
 
 use mk_data::cards::CARD_WOUND;
 use mk_data::units::{get_unit, is_combat_ability, is_noncombat_ability, UnitAbility};
-use mk_types::enums::{CombatPhase, ManaColor, UnitState};
+use mk_types::enums::{CombatPhase, CombatType, ManaColor, UnitState};
 use mk_types::legal_action::LegalAction;
+use mk_types::modifier::RuleOverride;
 use mk_types::pending::UnitAbilityChoiceOption;
 use mk_types::state::{CombatState, GameState, PlayerFlags};
 
 use crate::commerce;
 use crate::select_enemy::select_enemy_has_target;
-use crate::unit_eligibility::has_ready_unit_target;
+use crate::unit_eligibility::{has_allowed_ready_unit_target, has_allowed_wounded_unit};
 
 /// Enumerate actions to spend accumulated healing points on wounded units.
 ///
@@ -59,7 +60,12 @@ pub(super) fn enumerate_unit_actions(
     }
 
     // Guard: X-space (rep -7) blocks all inhabited site interaction including recruitment
-    if player.reputation == -7 {
+    if commerce::is_blocked_by_x_space_reputation(state, player_idx) {
+        return;
+    }
+
+    // Guard: On Her Own (+3 Influence mode) blocks recruiting units for Influence this turn
+    if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::CannotRecruit) {
         return;
     }
 
@@ -88,7 +94,8 @@ pub(super) fn enumerate_unit_actions(
         None => return,
     };
 
-    if !commerce::site_accessible_for_recruitment(site, &player.id) {
+    let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    if !commerce::site_accessible_for_recruitment(site, &player.id, allow_allied_keep) {
         return;
     }
 
@@ -110,7 +117,14 @@ pub(super) fn enumerate_unit_actions(
         };
 
         // Check unit is available at this site
-        if !commerce::unit_available_at_site(unit, recruit_site, city_color) {
+        if !commerce::unit_available_at_site(
+            unit,
+            recruit_site,
+            city_color,
+            state
+                .scenario_config
+                .cross_recruit_keep_village_and_tower_monastery,
+        ) {
             continue;
         }
 
@@ -223,6 +237,47 @@ pub(crate) fn ability_is_playable_in_combat(
     })
 }
 
+/// Whether `UnitAbility::RangedAttack` is blocked by fortification in `CombatPhase::RangedSiege`.
+///
+/// Reuses `eligible_attack_targets` (backed by `combat_resolution::enemy_fortification`) so
+/// unit Ranged abilities stay in parity with `is_wall_fortified`, `RuleOverride::IgnoreFortification`,
+/// `Unfortified` enemies, provoked rampagers, `Expose`, `AddSiegeToAttacks`, and declared targets.
+fn ranged_attack_blocked_by_fortification(
+    state: &GameState,
+    player_idx: usize,
+    combat: &CombatState,
+) -> bool {
+    if combat.phase != CombatPhase::RangedSiege {
+        return false;
+    }
+    let player_id = &state.players[player_idx].id;
+    let has_add_siege = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks));
+
+    let effective_type = if has_add_siege {
+        CombatType::Siege
+    } else {
+        CombatType::Ranged
+    };
+    let eligible = super::combat::eligible_attack_targets(
+        combat,
+        effective_type,
+        &state.active_modifiers,
+        Some(player_id.as_str()),
+    );
+    if let Some(declared) = combat
+        .declared_attack_targets
+        .as_deref()
+        .filter(|targets| !targets.is_empty())
+    {
+        return !declared.iter().all(|target| eligible.contains(target));
+    }
+    eligible.is_empty()
+}
+
 /// `ability_is_playable_in_combat` with a caller-supplied mana affordability check.
 fn ability_is_playable_in_combat_with(
     state: &GameState,
@@ -234,7 +289,8 @@ fn ability_is_playable_in_combat_with(
     if matches!(slot.ability, UnitAbility::Other { .. }) || !is_combat_ability(&slot.ability) {
         return false;
     }
-    if !phase_allows_ability(&slot.ability, combat.phase, combat.is_at_fortified_site) {
+    let ranged_blocked = ranged_attack_blocked_by_fortification(state, player_idx, combat);
+    if !phase_allows_ability(&slot.ability, combat.phase, ranged_blocked) {
         return false;
     }
     if let UnitAbility::SelectCombatEnemy(template) = &slot.ability {
@@ -252,17 +308,31 @@ fn ability_is_playable_in_combat_with(
 }
 
 /// Combat-wide conditions for activating any unit in `combat`, independent of
-/// Heroes assault payment: the player must be active, units must be allowed
-/// (not in a Dungeon/Tomb), and the phase must not be Assign Damage.
+/// Heroes assault payment: the player must be active, the unit must be allowed
+/// (Dungeon/Tomb/burning monastery blocks non-Bonds units), and the phase must
+/// not be Assign Damage.
 pub(crate) fn unit_combat_base_gate(
     state: &GameState,
     player_idx: usize,
     combat: &CombatState,
+    unit_instance_id: Option<&str>,
 ) -> Result<(), &'static str> {
     if !super::is_active_player(state, player_idx) {
         return Err("not active player in combat");
     }
-    if !combat.units_allowed {
+    let allowed = match unit_instance_id {
+        Some(id) => crate::combat_resolution::is_unit_allowed_in_combat(
+            combat,
+            &state.players[player_idx],
+            id,
+        ),
+        None => {
+            combat.units_allowed
+                && combat.allowed_unit_instance_id.is_none()
+                && combat.combat_context != mk_types::enums::CombatContext::MazeOrLabyrinth
+        }
+    };
+    if !allowed {
         return Err("units are not allowed in this combat");
     }
     if combat.phase == CombatPhase::AssignDamage {
@@ -280,8 +350,9 @@ pub(crate) fn unit_combat_gate(
     player_idx: usize,
     combat: &CombatState,
     unit_id: &str,
+    unit_instance_id: Option<&str>,
 ) -> Result<(), &'static str> {
-    unit_combat_base_gate(state, player_idx, combat)?;
+    unit_combat_base_gate(state, player_idx, combat, unit_instance_id)?;
     if crate::combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id)
         && !combat.paid_heroes_assault_influence
     {
@@ -313,9 +384,11 @@ pub(crate) fn unit_ability_usable_now(
     let has_target = match slot.ability {
         UnitAbility::Heal { .. } => {
             player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
-                || player.units.iter().any(|u| u.wounded)
+                || has_allowed_wounded_unit(state, player_idx)
         }
-        UnitAbility::ReadyUnit { max_level } => has_ready_unit_target(&player.units, max_level),
+        UnitAbility::ReadyUnit { max_level } => {
+            has_allowed_ready_unit_target(state, player_idx, max_level)
+        }
         UnitAbility::ScoutPeek { distance, .. } => {
             has_scout_peek_targets(state, player_idx, distance)
         }
@@ -364,9 +437,24 @@ pub(super) fn enumerate_unit_activations(
         if unit.state != UnitState::Ready || unit.wounded {
             continue;
         }
+        if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+            state,
+            player_idx,
+            unit.instance_id.as_str(),
+        ) {
+            continue;
+        }
 
         if let Some(combat) = combat {
-            if unit_combat_gate(state, player_idx, combat, unit.unit_id.as_str()).is_err() {
+            if unit_combat_gate(
+                state,
+                player_idx,
+                combat,
+                unit.unit_id.as_str(),
+                Some(unit.instance_id.as_str()),
+            )
+            .is_err()
+            {
                 continue;
             }
         }

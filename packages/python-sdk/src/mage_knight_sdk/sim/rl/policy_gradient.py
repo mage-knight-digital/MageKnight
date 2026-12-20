@@ -33,15 +33,22 @@ from .vocabularies import (
 )
 
 
-# v5 vocabulary / v4 encoding:
+# v13 vocabulary / v4 encoding:
 # - vocabulary v4 (#1253): removed legacy unused action-type, source, and mode rows;
 #   intentional checkpoint compatibility boundary (pre-v4 checkpoints are rejected).
 # - vocabulary v5 (#526): added Shades of Tezla faction token action types and sources;
 #   intentional checkpoint compatibility boundary (pre-v5 checkpoints are rejected).
+# - vocabulary v6 (#489): added Volkare attack decisions, sources and pending mode.
+# - vocabulary v7 (#1474): added Krang Master of Chaos free start-of-turn rotation.
+# - vocabulary v8 (#1473): added Krang skill flip-back action and sources.
+# - vocabulary v10 (#1027): added multi-hex rampaging challenge actions, mode, and sources.
+# - vocabulary v11 (#532): added Maze & Labyrinth path commitment and abandon actions & sources.
+# - vocabulary v12 (#515): added Pursuit enemy ability actions, mode, and sources.
+# - vocabulary v13 (#502): added Control Over the Offers solo variant action, mode, and source.
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 5
+CHECKPOINT_VOCABULARY_VERSION = 13
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
@@ -96,8 +103,7 @@ def _load_and_validate_checkpoint_payload(
         raise ValueError(
             f"Incompatible checkpoint {checkpoint_path}: "
             f"vocabulary_version={vocabulary_version!r}, expected {CHECKPOINT_VOCABULARY_VERSION} "
-            "(legacy unused vocabulary rows were removed in #1253; "
-            "checkpoints from earlier vocabulary versions cannot be resumed or evaluated — "
+            "(checkpoints from earlier vocabulary versions cannot be resumed or evaluated — "
             "start a new training run)"
         )
 

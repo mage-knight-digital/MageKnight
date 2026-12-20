@@ -5,10 +5,11 @@ use mk_data::skills::{
     SKILL_ARYTHEA_INVOCATION, SKILL_ARYTHEA_POLARIZATION, SKILL_ARYTHEA_POWER_OF_PAIN,
     SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_FORKED_LIGHTNING,
     SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_BRAEVALAR_REGENERATE, SKILL_BRAEVALAR_SECRET_WAYS,
-    SKILL_BRAEVALAR_SHAPESHIFT, SKILL_GOLDYX_SOURCE_OPENING, SKILL_GOLDYX_UNIVERSAL_POWER,
+    SKILL_BRAEVALAR_SHAPESHIFT, SKILL_GOLDYX_FLIGHT, SKILL_GOLDYX_SOURCE_OPENING,
+    SKILL_GOLDYX_UNIVERSAL_POWER,
     SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE,
     SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
-    SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_I_DONT_GIVE_A_DAMN, SKILL_TOVAK_MANA_OVERLOAD,
+    SKILL_KRANG_SHAMANIC_RITUAL, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_I_DONT_GIVE_A_DAMN, SKILL_TOVAK_MANA_OVERLOAD,
     SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
@@ -50,6 +51,7 @@ fn phase_allows_skill(
     restriction: mk_data::skills::SkillPhaseRestriction,
     in_combat: bool,
     combat_phase: Option<CombatPhase>,
+    is_interacting: bool,
 ) -> bool {
     use mk_data::skills::SkillPhaseRestriction;
     match restriction {
@@ -62,6 +64,7 @@ fn phase_allows_skill(
             Some(CombatPhase::RangedSiege) | Some(CombatPhase::Attack)
         ),
         SkillPhaseRestriction::BlockOnly => combat_phase == Some(CombatPhase::Block),
+        SkillPhaseRestriction::NotDuringInteraction => !is_interacting,
     }
 }
 
@@ -77,6 +80,13 @@ fn is_custom_skill_precondition_met(
 ) -> bool {
     let player = &state.players[player_idx];
     match skill_id.as_str() {
+        SKILL_GOLDYX_FLIGHT => {
+            !player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+                && !player.flags.contains(PlayerFlags::IS_INTERACTING)
+                && !player.flags.contains(PlayerFlags::IS_RESTING)
+                && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+                && !skills_complex::flight_destinations(state, player_idx).is_empty()
+        }
         SKILL_GOLDYX_UNIVERSAL_POWER => universal_power_colors(state, player_idx)
             .next()
             .is_some(),
@@ -106,25 +116,24 @@ fn is_custom_skill_precondition_met(
             .any(|(idx, _)| excluded_hand_index != Some(idx)),
         SKILL_ARYTHEA_POLARIZATION => skills_complex::has_polarization_options(state, player_idx),
         SKILL_KRANG_CURSE => state.combat.as_ref().is_some_and(|combat| {
-            let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
-            combat.enemies.iter().any(|e| {
-                !e.is_defeated
-                    && (!is_ranged_siege
-                        || !mk_data::enemies::get_enemy(e.enemy_id.as_str())
-                            .map(|d| d.abilities.contains(&EnemyAbilityType::Fortified))
-                            .unwrap_or(false))
-            })
+            skills_complex::curse_eligible_enemies(state, player_idx, combat)
+                .next()
+                .is_some()
         }),
-        SKILL_BRAEVALAR_FORKED_LIGHTNING => state
-            .combat
-            .as_ref()
-            .is_some_and(|combat| combat.enemies.iter().any(|e| !e.is_defeated)),
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => state.combat.as_ref().is_some_and(|combat| {
+            skills_complex::forked_lightning_eligible_enemies(combat, &[])
+                .next()
+                .is_some()
+        }),
         SKILL_WOLFHAWK_KNOW_YOUR_PREY => state.combat.as_ref().is_some_and(|combat| {
             skills_complex::know_your_prey_targets(combat, player.id.as_str())
                 .next()
                 .is_some()
         }),
-        SKILL_KRANG_PUPPET_MASTER => !player.kept_enemy_tokens.is_empty(),
+        SKILL_KRANG_PUPPET_MASTER => {
+            !player.keepable_enemy_tokens.is_empty()
+                || skills_complex::puppet_master_can_expend(state, player_idx)
+        }
         SKILL_BRAEVALAR_SHAPESHIFT => {
             skills_complex::has_shapeshift_eligible_cards_excluding(
                 state,
@@ -133,17 +142,9 @@ fn is_custom_skill_precondition_met(
             )
         }
         SKILL_BRAEVALAR_NATURES_VENGEANCE => state.combat.as_ref().is_some_and(|combat| {
-            combat.enemies.iter().any(|e| {
-                !e.is_defeated
-                    && !e.is_summoner_hidden
-                    && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and(|def| {
-                        !crate::combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                            && !crate::combat_resolution::has_ability(
-                                def,
-                                EnemyAbilityType::SummonGreen,
-                            )
-                    })
-            })
+            super::skills_interactive::natures_vengeance_eligible_enemies(combat)
+                .next()
+                .is_some()
         }),
         _ => true,
     }
@@ -164,6 +165,14 @@ pub(crate) fn is_skill_usable_in_context(
     let player = &state.players[player_idx];
     let in_combat = state.combat.is_some();
     let combat_phase = state.combat.as_ref().map(|c| c.phase);
+    let is_interacting = crate::card_play::is_player_interacting(player);
+
+    // This restriction also applies when borrowing a skill through Circlet.
+    if matches!(def.usage_type, mk_data::skills::SkillUsageType::OncePerTurn)
+        && player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+    {
+        return false;
+    }
 
     // Motivation cross-player cooldown
     if def.is_motivation {
@@ -179,15 +188,17 @@ pub(crate) fn is_skill_usable_in_context(
     }
 
     // Phase restriction check
-    if !phase_allows_skill(def.phase_restriction, in_combat, combat_phase) {
+    if !phase_allows_skill(def.phase_restriction, in_combat, combat_phase, is_interacting) {
         return false;
     }
 
     // Sideways skills mutual exclusivity: can't activate if another sideways skill
-    // already has active modifiers for this player.
+    // already has an active SidewaysValue modifier for this player (ignoring
+    // non-sideways leftovers such as Who Needs Magic's SourceBlocked).
     if SIDEWAYS_SKILLS.contains(&skill_id.as_str()) {
         let has_conflict = state.active_modifiers.iter().any(|m| {
             crate::modifiers::modifier_applies_to_player(m, &player.id)
+                && matches!(m.effect, mk_types::modifier::ModifierEffect::SidewaysValue { .. })
                 && matches!(&m.source, ModifierSource::Skill { skill_id: sid, .. }
                     if SIDEWAYS_SKILLS.contains(&sid.as_str()) && *sid != *skill_id)
         });
@@ -203,30 +214,15 @@ pub(crate) fn is_skill_usable_in_context(
 
     // Battle Frenzy only produces melee attack (usable in Attack phase, or in Ranged/Siege
     // when AddSiegeToAttacks mirrors melee attacks to siege).
-    if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY {
-        let usable_phase = match combat_phase {
-            Some(CombatPhase::Attack) => true,
-            Some(CombatPhase::RangedSiege) => state.active_modifiers.iter().any(|m| {
-                crate::modifiers::modifier_applies_to_player(m, &player.id)
-                    && matches!(
-                        m.effect,
-                        mk_types::modifier::ModifierEffect::AddSiegeToAttacks
-                    )
-            }),
-            _ => false,
-        };
-        if !usable_phase {
-            return false;
-        }
+    if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY
+        && !crate::combat::phase_allows_melee_attack(state, player_idx)
+    {
+        return false;
     }
 
     // Suppress influence-only skills when player is not interacting (same as cards).
     // Arcane Disguise is exempt because its IgnoreReputation option is usable outside
     // interaction (pending-choice enumeration hides its Influence option when not interacting).
-    let is_interacting = (player.flags.contains(PlayerFlags::IS_INTERACTING)
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
-        && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN))
-        || player.flags.contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
     if !is_interacting && skill_id.as_str() != SKILL_KRANG_ARCANE_DISGUISE {
         if let Some(ref effect) = def.effect {
             if crate::legal_actions::cards::is_influence_only(effect) {
@@ -246,12 +242,6 @@ pub(crate) fn can_borrow_skill(
     excluded_hand_index: Option<usize>,
 ) -> bool {
     use mk_data::skills::{get_skill, SkillUsageType};
-
-    // Shapeshift currently only writes ModifierEffect::ShapeshiftActive, which card
-    // enumeration and execution do not consume yet; exclude it from Circlet until wired up.
-    if skill_id.as_str() == SKILL_BRAEVALAR_SHAPESHIFT {
-        return false;
-    }
 
     let Some(def) = get_skill(skill_id.as_str()) else {
         return false;
@@ -281,6 +271,12 @@ fn dispatch_non_interactive_custom_skill(
             Some(apply_i_dont_give_a_damn(state, player_idx, skill_id))
         }
         SKILL_TOVAK_WHO_NEEDS_MAGIC => Some(apply_who_needs_magic(state, player_idx, skill_id)),
+        SKILL_GOLDYX_FLIGHT => Some(skills_complex::apply_flight(
+            state,
+            player_idx,
+            skill_id,
+            undo,
+        )),
         SKILL_GOLDYX_UNIVERSAL_POWER => {
             Some(apply_universal_power(state, player_idx, skill_id))
         }
@@ -321,7 +317,6 @@ fn dispatch_non_interactive_custom_skill(
             player_idx,
             skill_id,
         )),
-        SKILL_WOLFHAWK_WOLFS_HOWL => Some(apply_wolfs_howl(state, player_idx, skill_id)),
         SKILL_KRANG_PUPPET_MASTER => {
             Some(skills_complex::apply_puppet_master(state, player_idx, skill_id))
         }
@@ -353,7 +348,7 @@ pub(crate) fn apply_use_skill(
         ApplyError::InternalError(format!("Skill {} has no effect", skill_id.as_str()))
     })?;
 
-    // Reject an unavailable conversion before consuming the once-per-turn use.
+    // Reject unavailable custom skills before consuming the cooldown.
     if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION
         && !skills_complex::has_polarization_options(state, player_idx)
     {
@@ -361,15 +356,47 @@ pub(crate) fn apply_use_skill(
             "Polarization: no conversion options available".into(),
         ));
     }
+    if skill_id.as_str() == SKILL_GOLDYX_FLIGHT
+        && !is_custom_skill_precondition_met(state, player_idx, skill_id, None)
+    {
+        return Err(ApplyError::InternalError(
+            "Flight: preconditions not met or no safe destinations".into(),
+        ));
+    }
+    if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
+        && !is_custom_skill_precondition_met(state, player_idx, skill_id, None)
+    {
+        return Err(ApplyError::InternalError(
+            "Puppet Master: no keepable defeated enemies or usable kept tokens".into(),
+        ));
+    }
+    if def.phase_restriction == mk_data::skills::SkillPhaseRestriction::NotDuringInteraction
+        && crate::card_play::is_player_interacting(&state.players[player_idx])
+    {
+        return Err(ApplyError::InternalError(
+            "Skill cannot be used during interaction".into(),
+        ));
+    }
 
     // Mark cooldown
     let player = &mut state.players[player_idx];
     match def.usage_type {
         SkillUsageType::OncePerTurn => {
+            if player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT) {
+                return Err(ApplyError::InternalError(
+                    "Once-per-turn skills are unavailable in limited combat".into(),
+                ));
+            }
             player
                 .skill_cooldowns
                 .used_this_turn
                 .push(skill_id.clone());
+        }
+        SkillUsageType::OncePerRound if skill_id.as_str() == SKILL_KRANG_SHAMANIC_RITUAL => {
+            let flipped = &mut player.skill_flip_state.flipped_skills;
+            if !flipped.contains(skill_id) {
+                flipped.push(skill_id.clone());
+            }
         }
         SkillUsageType::OncePerRound | SkillUsageType::Interactive => {
             player
@@ -415,6 +442,9 @@ pub(crate) fn apply_use_skill(
         SKILL_GOLDYX_SOURCE_OPENING => {
             return skills_interactive::apply_source_opening(state, player_idx, skill_id);
         }
+        SKILL_WOLFHAWK_WOLFS_HOWL => {
+            return skills_interactive::apply_wolfs_howl(state, player_idx, skill_id);
+        }
         SKILL_KRANG_MASTER_OF_CHAOS => {
             return skills_interactive::apply_master_of_chaos(
                 state,
@@ -440,6 +470,113 @@ pub(crate) fn apply_use_skill(
     );
 
     // Note: skills do NOT set HAS_TAKEN_ACTION_THIS_TURN or PLAYED_CARD_FROM_HAND_THIS_TURN
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+/// Whether `skill_id` can currently be flipped back face-up via `FlipSkillBack`.
+pub(crate) fn can_flip_skill_back(
+    state: &GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> bool {
+    if state.phase != GamePhase::Round
+        || state.game_ended
+        || state.round_phase != RoundPhase::PlayerTurns
+        || !crate::legal_actions::is_active_player(state, player_idx)
+        || crate::legal_actions::immediate_blocking_pending_player_idx(state).is_some()
+        || state.pending_cooperative_assault.is_some()
+    {
+        return false;
+    }
+    let Some(player) = state.players.get(player_idx) else {
+        return false;
+    };
+    if player.pending.has_active()
+        || player
+            .flags
+            .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+        || !player.skills.contains(skill_id)
+        || !player.skill_flip_state.flipped_skills.contains(skill_id)
+    {
+        return false;
+    }
+    if crate::legal_actions::utils::must_forfeit_or_announce(state, player)
+        || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
+    {
+        return false;
+    }
+
+    match skill_id.as_str() {
+        SKILL_KRANG_SHAMANIC_RITUAL => {
+            state.combat.is_none()
+                && state.pending_cooperative_assault_end_turn.is_none()
+                && !player.flags.intersects(
+                    PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                        | PlayerFlags::IS_RESTING
+                        | PlayerFlags::HAS_RESTED_THIS_TURN
+                        | PlayerFlags::IS_INTERACTING
+                        | PlayerFlags::HAS_COMBATTED_THIS_TURN
+                        | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING,
+                )
+        }
+        SKILL_KRANG_ARCANE_DISGUISE => {
+            state
+                .combat
+                .as_ref()
+                .is_none_or(|c| c.phase != CombatPhase::AssignDamage)
+                && crate::mana::can_afford_mana_cost(state, player_idx, ManaColor::Green)
+        }
+        _ => false,
+    }
+}
+
+/// Flip a flipped skill back face-up via its printed trigger (Shamanic Ritual
+/// as the turn action, or Arcane Disguise by paying 1 green mana).
+pub(crate) fn apply_flip_skill_back(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<ApplyResult, ApplyError> {
+    if !can_flip_skill_back(state, player_idx, skill_id) {
+        return Err(ApplyError::InternalError(format!(
+            "Skill '{}' cannot be flipped back in the current state",
+            skill_id.as_str()
+        )));
+    }
+
+    match skill_id.as_str() {
+        SKILL_KRANG_SHAMANIC_RITUAL => {
+            let player = &mut state.players[player_idx];
+            player
+                .skill_flip_state
+                .flipped_skills
+                .retain(|s| s != skill_id);
+            player
+                .flags
+                .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        }
+        SKILL_KRANG_ARCANE_DISGUISE => {
+            let consumed_color =
+                crate::mana::consume_mana_cost(state, player_idx, ManaColor::Green).ok_or_else(
+                    || {
+                        ApplyError::InternalError(
+                            "Arcane Disguise flip-back: Green mana is no longer available".into(),
+                        )
+                    },
+                )?;
+            crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
+            state.players[player_idx]
+                .skill_flip_state
+                .flipped_skills
+                .retain(|s| s != skill_id);
+        }
+        _ => unreachable!("validated by can_flip_skill_back"),
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -557,7 +694,8 @@ pub(crate) fn apply_borrowed_skill(
                     source_card_id: None,
                 },
                 Vec::new(),
-                effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone()),
+                effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone())
+                    .with_resolution(ChoiceResolution::BorrowedSkill),
                 Some(undo_stack),
             );
             return Ok(ApplyResult {
@@ -569,6 +707,8 @@ pub(crate) fn apply_borrowed_skill(
         _ => {}
     }
 
+    // Shamanic Ritual is OncePerRound (1 repetition) and flips face-down instead of
+    // tracking used_this_round; use BorrowedSkill so borrowing never flips an owned copy.
     let repetitions = match def.usage_type {
         SkillUsageType::OncePerTurn => 2,
         SkillUsageType::OncePerRound => 1,
@@ -584,11 +724,18 @@ pub(crate) fn apply_borrowed_skill(
         })
         .collect();
 
+    let attribution = if skill_id.as_str() == SKILL_KRANG_SHAMANIC_RITUAL {
+        effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone())
+            .with_resolution(ChoiceResolution::BorrowedSkill)
+    } else {
+        effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone())
+    };
+
     effect_queue::continuation::run_effects(
         state,
         player_idx,
         effects,
-        effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone()),
+        attribution,
         Some(undo_stack),
     );
 
@@ -672,6 +819,25 @@ pub fn push_passive_skill_modifiers(
     }
 }
 
+/// Remove passive (Permanent) modifiers previously pushed for `skill_id` owned by `player_idx`.
+pub fn remove_passive_skill_modifiers(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) {
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.retain(|m| {
+        !(m.duration == mk_types::modifier::ModifierDuration::Permanent
+            && matches!(
+                &m.source,
+                mk_types::modifier::ModifierSource::Skill {
+                    skill_id: sid,
+                    player_id: pid,
+                } if sid == skill_id && pid == player_id
+            ))
+    });
+}
+
 
 /// Push a modifier with Skill source for the current player.
 pub(crate) fn push_skill_modifier(
@@ -697,8 +863,38 @@ pub(crate) fn push_skill_modifier(
     );
 }
 
-/// Push a Combat-duration `OneEnemy` `EnemyStat::Attack` modifier sourced from a skill
-/// (shared by Curse and Nature's Vengeance).
+/// Push a combat-duration `EnemyStat(Armor)` modifier scoped to `enemy_instance_id`
+/// (shared by Curse and Howl of the Pack).
+pub(crate) fn push_enemy_armor_modifier(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    amount: i32,
+    minimum: u32,
+) {
+    push_skill_modifier(
+        state,
+        player_idx,
+        skill_id,
+        mk_types::modifier::ModifierDuration::Combat,
+        mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: enemy_instance_id.to_string(),
+        },
+        mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Armor,
+            amount,
+            minimum,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+    );
+}
+
+/// Push a combat-duration `EnemyStat(Attack)` modifier scoped to `enemy_instance_id`
+/// (shared by Curse, Nature's Vengeance, and Howl of the Pack).
 pub(crate) fn push_enemy_attack_modifier(
     state: &mut GameState,
     player_idx: usize,
@@ -728,14 +924,33 @@ pub(crate) fn push_enemy_attack_modifier(
 }
 
 
-pub(crate) fn apply_power_of_pain(
+/// Allocate the next deterministic per-activation group ID for sideways skill modifiers.
+pub(crate) fn next_sideways_activation_group(state: &GameState) -> u32 {
+    state
+        .active_modifiers
+        .iter()
+        .filter_map(|m| match &m.effect {
+            mk_types::modifier::ModifierEffect::SidewaysValue {
+                activation_group, ..
+            } => *activation_group,
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+/// Push paired Turn/SelfScope wound sideways modifiers (`WoundsPlayableSideways` +
+/// `SidewaysValue`) sharing a deterministic activation group.
+pub(crate) fn push_wound_sideways_modifiers(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
-) -> Result<ApplyResult, ApplyError> {
+    new_value: u32,
+) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, RuleOverride};
 
-    // Push RuleOverride: WoundsPlayableSideways
+    let group = next_sideways_activation_group(state);
     push_skill_modifier(
         state,
         player_idx,
@@ -746,7 +961,6 @@ pub(crate) fn apply_power_of_pain(
             rule: RuleOverride::WoundsPlayableSideways,
         },
     );
-    // Push SidewaysValue: wounds get value 2
     push_skill_modifier(
         state,
         player_idx,
@@ -754,13 +968,22 @@ pub(crate) fn apply_power_of_pain(
         ModifierDuration::Turn,
         ModifierScope::SelfScope,
         ModifierEffect::SidewaysValue {
-            new_value: 2,
+            new_value,
             for_wounds: true,
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
+}
+
+pub(crate) fn apply_power_of_pain(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<ApplyResult, ApplyError> {
+    push_wound_sideways_modifiers(state, player_idx, skill_id, 2);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -777,6 +1000,7 @@ pub(crate) fn apply_i_dont_give_a_damn(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope};
 
+    let group = next_sideways_activation_group(state);
     // Base: all non-wound cards sideways value +2
     push_skill_modifier(
         state,
@@ -790,6 +1014,7 @@ pub(crate) fn apply_i_dont_give_a_damn(
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
     // Bonus: AA, Spell, Artifact get +3
@@ -809,6 +1034,7 @@ pub(crate) fn apply_i_dont_give_a_damn(
                 DeedCardType::Spell,
                 DeedCardType::Artifact,
             ],
+            activation_group: Some(group),
         },
     );
 
@@ -827,6 +1053,7 @@ pub(crate) fn apply_who_needs_magic(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, RuleOverride, SidewaysCondition};
 
+    let group = next_sideways_activation_group(state);
     // Base: all non-wound cards sideways value +2
     push_skill_modifier(
         state,
@@ -840,6 +1067,7 @@ pub(crate) fn apply_who_needs_magic(
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
     // Bonus: +3 if no mana source die used
@@ -855,9 +1083,10 @@ pub(crate) fn apply_who_needs_magic(
             condition: Some(SidewaysCondition::NoManaUsed),
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
-    // If no mana used yet, block Source for the rest of turn
+    // If no mana used yet, block Source for the rest of turn (persists after sideways consumption)
     if !state.players[player_idx]
         .flags
         .contains(PlayerFlags::USED_MANA_FROM_SOURCE)
@@ -949,6 +1178,7 @@ pub(crate) fn push_universal_power_modifiers(
 ) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, SidewaysCondition};
 
+    let group = next_sideways_activation_group(state);
     // Base: all non-wound cards sideways value +3
     push_skill_modifier(
         state,
@@ -962,6 +1192,7 @@ pub(crate) fn push_universal_power_modifiers(
             condition: None,
             mana_color: None,
             for_card_types: vec![],
+            activation_group: Some(group),
         },
     );
     let Some(color) = color.to_basic() else {
@@ -984,46 +1215,10 @@ pub(crate) fn push_universal_power_modifiers(
                 DeedCardType::AdvancedAction,
                 DeedCardType::Spell,
             ],
+            activation_group: Some(group),
         },
     );
 }
-
-
-pub(crate) fn apply_wolfs_howl(
-    state: &mut GameState,
-    player_idx: usize,
-    skill_id: &SkillId,
-) -> Result<ApplyResult, ApplyError> {
-    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope};
-
-    let player = &state.players[player_idx];
-    let level_stats = mk_data::levels::get_level_stats(player.level);
-    let units_count = player.units.len() as u32;
-    let empty_slots = level_stats.command_slots.saturating_sub(units_count);
-    let value = 4 + empty_slots;
-
-    push_skill_modifier(
-        state,
-        player_idx,
-        skill_id,
-        ModifierDuration::Turn,
-        ModifierScope::SelfScope,
-        ModifierEffect::SidewaysValue {
-            new_value: value,
-            for_wounds: false,
-            condition: None,
-            mana_color: None,
-            for_card_types: vec![],
-        },
-    );
-
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended: false,
-        events: Vec::new(),
-    })
-}
-
 
 // =============================================================================
 // Pub wrappers for testing

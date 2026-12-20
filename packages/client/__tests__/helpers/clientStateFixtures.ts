@@ -15,7 +15,7 @@ import {
   UNIT_PEASANTS,
   type HexCoord,
 } from "@mage-knight/shared";
-import type { GameContextValue } from "../../src/context/GameContext";
+import type { GameContextValue } from "../../src/contexts/GameContext";
 import {
   SESSION_MODE_LOCAL,
   type CardId,
@@ -26,8 +26,10 @@ import {
   type ClientHexEnemy,
   type ClientHexState,
   type ClientPlayer,
+  type ClientRuinsToken,
   type ClientSite,
   type LegalAction,
+  type RuinsTokenId,
   type TileId,
 } from "../../src/rust";
 
@@ -37,6 +39,8 @@ const DEFAULT_CITY_TILE_ID: TileId = "core_6_blue_city";
 
 export const TEST_CARD_REFRESHING_WALK: CardId = "refreshing_walk";
 export const TEST_CARD_CRYSTAL_MASTERY: CardId = "crystal_mastery";
+export const TEST_RUINS_TOKEN_ALTAR_BLUE: RuinsTokenId = "altar_blue";
+export const TEST_RUINS_TOKEN_ENEMY_GREEN_BROWN: RuinsTokenId = "enemy_green_brown_artifact";
 export const TEST_PLAYER_0 = "player_0";
 export const TEST_PLAYER_1 = "player_1";
 export const TEST_PLAYER_2 = "player_2";
@@ -49,6 +53,7 @@ export interface CityHexOverrides {
   readonly owner?: string | null;
   readonly shieldTokens?: readonly string[];
   readonly enemies?: readonly ClientHexEnemy[];
+  readonly ruinsToken?: ClientRuinsToken | null;
 }
 
 export function createCityHexState(overrides: CityHexOverrides = {}): ClientHexState {
@@ -67,6 +72,7 @@ export function createCityHexState(overrides: CityHexOverrides = {}): ClientHexS
     site,
     rampagingEnemies: [],
     enemies: overrides.enemies ? [...overrides.enemies] : [],
+    ruinsToken: overrides.ruinsToken ?? null,
     shieldTokens: overrides.shieldTokens ? [...overrides.shieldTokens] : [],
   };
 }
@@ -108,6 +114,7 @@ export function createCombatEnemy(
     resistances: [],
     isBlocked: false,
     isDefeated: false,
+    isVolkare: false,
     ...overrides,
   };
 }
@@ -124,6 +131,7 @@ export function createCombatState(
     declaredAttackTargets: null,
     declaredAttackType: null,
     declaredAttackArmorNeeded: null,
+    isCombatWon: false,
     ...overrides,
   };
 }
@@ -204,6 +212,7 @@ export function createMinimalState(
       units: 20,
     },
     combat: null,
+    pursuingEnemies: [],
     woundPileCount: 16,
     scenarioEndTriggered: false,
     gameEnded: false,
@@ -255,6 +264,7 @@ export function createMockGameContext(
       | "scenarioId"
       | "launchMode"
       | "seed"
+      | "lastActionError"
     >
   > = {}
 ): GameContextValue {
@@ -272,6 +282,7 @@ export function createMockGameContext(
     sessionMode: SESSION_MODE_LOCAL,
     connectionStatus: "connected",
     seed: null,
+    lastActionError: null,
     ...overrides,
   };
 }

@@ -1,13 +1,26 @@
-//! Volkare entity lifecycle, mana die rolling, and movement primitives (Lost Legion).
+//! Volkare entity lifecycle, Deed Deck AI prelude, mana die rolling, and movement primitives (Lost Legion).
 //!
 //! Volkare is a non-player antagonist stored in `GameState::volkare` rather than
 //! `GameState::players` or `DummyPlayer`. When moving, Volkare participates in
 //! `turn_order` under `VOLKARE_ACTOR_ID`.
 
-use mk_types::enums::ManaColor;
+use mk_data::cards::{get_card, CARD_WOUND};
+use mk_data::heroes::build_starting_deck_for_expansions;
+use mk_data::offers::COMPETITIVE_SPELL_IDS;
+use mk_data::pile_helpers::TokenPileStore;
+use mk_types::enums::{BasicManaColor, DeedCardType, Hero, ManaColor, TimeOfDay};
 use mk_types::hex::HexCoord;
-use mk_types::ids::PlayerId;
-use mk_types::state::{GameState, VolkareMovementMode, VolkareState};
+use mk_types::ids::{CardId, EnemyTokenId, PlayerId, SourceDieId};
+use mk_types::legal_action::VolkareAttackDecision;
+use mk_types::pending::{ActivePending, PendingVolkareAttackChoice};
+use mk_types::rng::RngState;
+use mk_types::scoring::ExpansionId;
+use mk_types::state::{
+    GameState, PendingVolkareAttack, PlayerFlags, VolkareArmyState, VolkareAttackOutcome,
+    VolkareAttackPhase, VolkareFleeConsequence, VolkareMovementMode, VolkareState,
+};
+
+use crate::action_result::{ApplyError, ApplyResult};
 
 /// Volkare's actor ID in `turn_order`.
 pub use mk_types::state::VOLKARE_ACTOR_ID;
@@ -37,6 +50,8 @@ pub struct VolkareMoveResult {
 
 /// Spawn Volkare onto `state`, rolling his initial mana die via `state.rng`.
 ///
+/// If Volkare already exists with an attached army, any tokens still owned by that army
+/// are returned to `state.enemy_tokens` discard piles so no tokens are lost from supply.
 /// When `movement_mode == VolkareMovementMode::Moving`, ensures `VOLKARE_ACTOR_ID`
 /// is present in `state.turn_order` without duplicating it.
 pub fn spawn_volkare(
@@ -44,7 +59,12 @@ pub fn spawn_volkare(
     position: Option<HexCoord>,
     movement_mode: VolkareMovementMode,
 ) {
-    let mana_die = crate::mana::roll_die_color(&mut state.rng);
+    if let Some(old_army) = state.volkare.as_mut().and_then(|v| v.army.take()) {
+        for token in old_army.tokens {
+            state.enemy_tokens.discard_token(token.color, &token.token_id);
+        }
+    }
+    let mana_die = ManaColor::roll(&mut state.rng);
     state.volkare = Some(VolkareState {
         position,
         movement_mode,
@@ -52,6 +72,9 @@ pub fn spawn_volkare(
         selected_tactic: None,
         round_order_token_flipped: false,
         is_defeated: false,
+        army: None,
+        deed_deck: Vec::new(),
+        deed_discard: Vec::new(),
     });
     if movement_mode == VolkareMovementMode::Moving {
         let volkare_id = PlayerId::from(VOLKARE_ACTOR_ID);
@@ -79,7 +102,7 @@ pub fn remove_volkare_from_map(state: &mut GameState) {
 /// Roll Volkare's dedicated 6-sided mana die via `state.rng` and store the result.
 pub fn roll_volkare_mana_die(state: &mut GameState) -> Option<ManaColor> {
     let volkare = state.volkare.as_mut()?;
-    let color = crate::mana::roll_die_color(&mut state.rng);
+    let color = ManaColor::roll(&mut state.rng);
     volkare.mana_die = color;
     Some(color)
 }
@@ -113,25 +136,452 @@ pub fn execute_volkare_move(
     })
 }
 
+/// Scenario-parameterized composition for Volkare's persistent Deed Deck.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolkareDeckConfig {
+    pub hero: Hero,
+    pub enabled_expansions: Vec<ExpansionId>,
+    pub include_competitive_spells: bool,
+    pub wound_count: u32,
+    pub extra_cards: Vec<CardId>,
+}
+
+impl VolkareDeckConfig {
+    /// Standard moving-Volkare composition: 16 hero basic actions + 4 competitive spells + `wound_count` Wounds.
+    pub fn standard(
+        hero: Hero,
+        wound_count: u32,
+        enabled_expansions: Vec<ExpansionId>,
+    ) -> Self {
+        Self {
+            hero,
+            enabled_expansions,
+            include_competitive_spells: true,
+            wound_count,
+            extra_cards: Vec::new(),
+        }
+    }
+}
+
+/// Classification of a card flipped from Volkare's Deed Deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolkareCardAction {
+    Wound,
+    Action { color: BasicManaColor },
+    Spell { color: BasicManaColor },
+}
+
+/// A card popped from Volkare's Deed Deck onto his discard pile, paired with its classification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolkareFlippedCard {
+    pub card_id: CardId,
+    pub action: VolkareCardAction,
+}
+
+/// Result of Volkare's shared turn prelude before scenario-specific movement/combat dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VolkareTurnDirective {
+    /// Wound flipped: `rolled_mana` is Volkare's freshly rolled mana die.
+    Wound {
+        card_id: CardId,
+        rolled_mana: ManaColor,
+    },
+    /// Basic or Advanced Action flipped: matching Source die (if present) already rerolled.
+    Action {
+        card_id: CardId,
+        color: BasicManaColor,
+        rerolled_die_id: Option<SourceDieId>,
+    },
+    /// Spell flipped: matching Source die (if present) already rerolled.
+    Spell {
+        card_id: CardId,
+        color: BasicManaColor,
+        rerolled_die_id: Option<SourceDieId>,
+    },
+    /// Deed deck empty (Frenzy in #506): acts as Blue Spell with NO Source die reroll.
+    Frenzy,
+}
+
+/// Build and shuffle Volkare's Deed Deck via `rng`.
+pub fn compose_volkare_deed_deck(config: &VolkareDeckConfig, rng: &mut RngState) -> Vec<CardId> {
+    let mut deck = build_starting_deck_for_expansions(config.hero, &config.enabled_expansions);
+    if config.include_competitive_spells {
+        deck.extend(COMPETITIVE_SPELL_IDS.iter().map(|&id| CardId::from(id)));
+    }
+    deck.extend(
+        std::iter::repeat_with(|| CardId::from(CARD_WOUND)).take(config.wound_count as usize),
+    );
+    deck.extend(config.extra_cards.iter().cloned());
+    rng.shuffle(&mut deck);
+    deck
+}
+
+/// Populate `state.volkare`'s Deed Deck (clearing any prior discard).
+///
+/// Returns `false` without advancing `state.rng` when `state.volkare` is `None`.
+pub fn init_volkare_deed_deck(state: &mut GameState, config: &VolkareDeckConfig) -> bool {
+    let Some(ref mut volkare) = state.volkare else {
+        return false;
+    };
+    volkare.deed_deck = compose_volkare_deed_deck(config, &mut state.rng);
+    volkare.deed_discard.clear();
+    true
+}
+
+/// Classify a Deed card ID for Volkare's AI prelude; returns `None` for artifacts or unknown IDs.
+pub fn classify_volkare_card(card_id: &str) -> Option<VolkareCardAction> {
+    let card = get_card(card_id)?;
+    match card.card_type {
+        DeedCardType::Wound => Some(VolkareCardAction::Wound),
+        DeedCardType::BasicAction | DeedCardType::AdvancedAction => card
+            .color
+            .to_basic_mana_color()
+            .map(|color| VolkareCardAction::Action { color }),
+        DeedCardType::Spell => card
+            .color
+            .to_basic_mana_color()
+            .map(|color| VolkareCardAction::Spell { color }),
+        DeedCardType::Artifact => None,
+    }
+}
+
+/// Flip the top card (index `0`) of Volkare's Deed Deck onto `deed_discard`.
+///
+/// Returns `None` without mutating deck state when Volkare is absent, static, defeated,
+/// or has an empty deck. If a popped card cannot be classified (e.g. an artifact), it is
+/// still discarded and `None` is returned so subsequent turns are not wedged.
+pub fn flip_volkare_card(state: &mut GameState) -> Option<VolkareFlippedCard> {
+    let volkare = state.volkare.as_mut()?;
+    if volkare.movement_mode == VolkareMovementMode::Static
+        || volkare.is_defeated
+        || volkare.deed_deck.is_empty()
+    {
+        return None;
+    }
+    let card_id = volkare.deed_deck.remove(0);
+    volkare.deed_discard.push(card_id.clone());
+    let action = classify_volkare_card(card_id.as_str())?;
+    Some(VolkareFlippedCard { card_id, action })
+}
+
+/// Reroll a Source die matching `color`, falling back to `Gold` during `Day`.
+///
+/// Considers only undepleted dice currently in the Source (`mana::is_in_source`),
+/// preferring an exact color match over a wild `Gold` die.
+pub fn reroll_volkare_matching_source_die(
+    state: &mut GameState,
+    color: BasicManaColor,
+) -> Option<SourceDieId> {
+    let target = ManaColor::from(color);
+    let allow_gold = state.time_of_day == TimeOfDay::Day;
+    let mut exact_match: Option<&SourceDieId> = None;
+    let mut gold_fallback: Option<&SourceDieId> = None;
+
+    for die in &state.source.dice {
+        if !crate::mana::is_in_source(state, die) || die.is_depleted {
+            continue;
+        }
+        if die.color == target {
+            exact_match = Some(&die.id);
+            break;
+        }
+        if allow_gold && gold_fallback.is_none() && die.color == ManaColor::Gold {
+            gold_fallback = Some(&die.id);
+        }
+    }
+
+    let die_id = exact_match.or(gold_fallback)?.clone();
+    crate::mana::reroll_die(&mut state.source, &die_id, state.time_of_day, &mut state.rng);
+    Some(die_id)
+}
+
+/// Execute Volkare's shared card-flip prelude (roll mana die on Wound, reroll matching Source
+/// die on Action/Spell, or emit `Some(Frenzy)` without touching Source when an active moving
+/// Volkare's deck is empty).
+///
+/// Returns `None` when Volkare is absent, static, defeated, or flips an unclassifiable card.
+pub fn resolve_volkare_card_prelude(state: &mut GameState) -> Option<VolkareTurnDirective> {
+    let volkare = state.volkare.as_ref()?;
+    if volkare.movement_mode == VolkareMovementMode::Static || volkare.is_defeated {
+        return None;
+    }
+    if volkare.deed_deck.is_empty() {
+        return Some(VolkareTurnDirective::Frenzy);
+    }
+    let flipped = flip_volkare_card(state)?;
+    match flipped.action {
+        VolkareCardAction::Wound => {
+            let rolled_mana = roll_volkare_mana_die(state)
+                .expect("volkare verified present by flip_volkare_card");
+            Some(VolkareTurnDirective::Wound {
+                card_id: flipped.card_id,
+                rolled_mana,
+            })
+        }
+        VolkareCardAction::Action { color } => {
+            let rerolled_die_id = reroll_volkare_matching_source_die(state, color);
+            Some(VolkareTurnDirective::Action {
+                card_id: flipped.card_id,
+                color,
+                rerolled_die_id,
+            })
+        }
+        VolkareCardAction::Spell { color } => {
+            let rerolled_die_id = reroll_volkare_matching_source_die(state, color);
+            Some(VolkareTurnDirective::Spell {
+                card_id: flipped.card_id,
+                color,
+                rerolled_die_id,
+            })
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct VolkareAttackOptions {
+    pub target_player_idx: usize,
+    pub troop_token_ids: Vec<EnemyTokenId>,
+    pub can_flee: bool,
+    pub flee_consequence: VolkareFleeConsequence,
+    pub pre_rolled_die: Option<ManaColor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VolkareAttackError {
+    NoVolkare,
+    Defeated,
+    NoTroops,
+    InvalidPlayer,
+    CombatAlreadyActive,
+    AttackAlreadyPending,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolkareTurnOutcome {
+    Completed,
+    PausedForInteraction,
+}
+
+impl VolkareAttackOptions {
+    /// Scenario default: all current troops, flight allowed and a fresh combat die.
+    pub fn standard(
+        state: &GameState,
+        target_player_idx: usize,
+        flee_consequence: VolkareFleeConsequence,
+    ) -> Result<Self, VolkareAttackError> {
+        let army = attacking_army(state)?;
+        Ok(Self {
+            target_player_idx,
+            troop_token_ids: army.tokens.iter().map(|t| t.token_id.clone()).collect(),
+            can_flee: true,
+            flee_consequence,
+            pre_rolled_die: None,
+        })
+    }
+}
+
+fn attacking_army(state: &GameState) -> Result<&VolkareArmyState, VolkareAttackError> {
+    let volkare = state
+        .volkare
+        .as_ref()
+        .ok_or(VolkareAttackError::NoVolkare)?;
+    if volkare.is_defeated {
+        return Err(VolkareAttackError::Defeated);
+    }
+    volkare
+        .army
+        .as_ref()
+        .filter(|a| !a.is_defeated())
+        .ok_or(VolkareAttackError::NoTroops)
+}
+
+/// Interrupt Volkare's turn for the scenario-selected defender. The turn slot
+/// stays with Volkare until the response and any ensuing combat are complete.
+pub fn initiate_volkare_attack(
+    state: &mut GameState,
+    options: VolkareAttackOptions,
+) -> Result<(), VolkareAttackError> {
+    if state.pending_volkare_attack.is_some() {
+        return Err(VolkareAttackError::AttackAlreadyPending);
+    }
+    if state.combat.is_some() {
+        return Err(VolkareAttackError::CombatAlreadyActive);
+    }
+    let army = attacking_army(state)?;
+    // An invalid mandatory attack would leave the defender with no executable response.
+    if options.troop_token_ids.is_empty()
+        || options.troop_token_ids.iter().any(|id| {
+            mk_data::enemies::get_enemy(&mk_data::enemy_piles::enemy_id_from_token(id)).is_none()
+        })
+        || crate::combat::validate_volkare_troops(army, &options.troop_token_ids).is_err()
+    {
+        return Err(VolkareAttackError::NoTroops);
+    }
+    let player = state
+        .players
+        .get_mut(options.target_player_idx)
+        .ok_or(VolkareAttackError::InvalidPlayer)?;
+    if player
+        .pending
+        .active
+        .as_ref()
+        .is_some_and(|p| !crate::legal_actions::is_turn_start_tactic_pending(p))
+    {
+        return Err(VolkareAttackError::InvalidPlayer);
+    }
+    let choice = PendingVolkareAttackChoice {
+        can_flee: options.can_flee,
+        token_already_flipped: player
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
+    };
+    player.pending.stash_turn_start_pending();
+    player.pending.active = Some(ActivePending::VolkareAttack(choice));
+    state.pending_volkare_attack = Some(PendingVolkareAttack {
+        target_player_idx: options.target_player_idx,
+        troop_token_ids: options.troop_token_ids,
+        phase: VolkareAttackPhase::AwaitingResponse,
+        can_flee: options.can_flee,
+        flee_consequence: options.flee_consequence,
+        pre_rolled_die: options.pre_rolled_die,
+        combat_outcome: None,
+    });
+    Ok(())
+}
+
+pub(crate) fn volkare_attack_active_player(state: &GameState) -> Option<usize> {
+    state
+        .pending_volkare_attack
+        .as_ref()
+        .map(|a| a.target_player_idx)
+}
+
+pub(crate) fn apply_resolve_volkare_attack(
+    state: &mut GameState,
+    player_idx: usize,
+    decision: VolkareAttackDecision,
+) -> Result<ApplyResult, ApplyError> {
+    let attack = state
+        .pending_volkare_attack
+        .as_ref()
+        .filter(|a| {
+            a.phase == VolkareAttackPhase::AwaitingResponse && a.target_player_idx == player_idx
+        })
+        .ok_or_else(|| {
+            ApplyError::InternalError("No Volkare attack awaiting this player".into())
+        })?;
+    let player = &mut state.players[player_idx];
+    if decision == VolkareAttackDecision::Flee {
+        if !attack.can_flee {
+            return Err(ApplyError::InternalError("Cannot flee this attack".into()));
+        }
+        player.pending.active = None;
+        if let VolkareFleeConsequence::Penalty {
+            wounds_to_hand,
+            reputation_delta,
+            fame_delta,
+        } = attack.flee_consequence
+        {
+            // Flight incurs a fixed scenario penalty (#489). Draw the specified number
+            // from the pile without spending Mist Form's immunity to a TakeWound effect.
+            crate::effect_queue::add_wounds_to_hand(player, wounds_to_hand);
+            if let Some(count) = &mut state.wound_pile_count {
+                *count = count.saturating_sub(wounds_to_hand);
+            }
+            crate::effect_queue::change_reputation(player, i32::from(reputation_delta));
+            player.fame = player.fame.saturating_add_signed(fame_delta);
+        }
+        return crate::action_pipeline::end_turn_result_to_apply(
+            Ok(crate::end_turn::finish_volkare_turn_and_advance(state)),
+            state,
+        );
+    }
+
+    let full = decision == VolkareAttackDecision::FaceVolkareFullTurn;
+    if full
+        && player
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return Err(ApplyError::InternalError(
+            "Round Order token already flipped".into(),
+        ));
+    }
+    let options = crate::combat::VolkareCombatOptions {
+        troop_token_ids: attack.troop_token_ids.clone(),
+        pre_rolled_die: attack.pre_rolled_die,
+        combat_hex_coord: player.position,
+        ..Default::default()
+    };
+    // Entry validates troop membership before consuming RNG or changing the prompt.
+    crate::combat::execute_enter_volkare_combat(state, player_idx, options)
+        .map_err(|err| ApplyError::InternalError(format!("Volkare combat: {err:?}")))?;
+    let player = &mut state.players[player_idx];
+    player.pending.active = None;
+    let attack = state
+        .pending_volkare_attack
+        .as_mut()
+        .expect("validated attack");
+    if full {
+        player.flags.insert(
+            PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::TOOK_TURN_IN_ADVANCE,
+        );
+        attack.phase = VolkareAttackPhase::InFullTurn;
+        crate::end_turn::start_player_turn(state, player_idx);
+    } else {
+        player
+            .flags
+            .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+        attack.phase = VolkareAttackPhase::InLimitedCombat;
+    }
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+/// Scenario hook for retreats, slow-down and subsequent defenders (#506, #508).
+pub(crate) fn on_volkare_attack_finished(
+    state: &mut GameState,
+    outcome: VolkareAttackOutcome,
+) -> VolkareTurnOutcome {
+    state.last_volkare_attack_outcome = Some(outcome);
+    VolkareTurnOutcome::Completed
+}
+
 /// Execute Volkare's turn in `turn_order`.
 ///
-/// Returns immediately when absent, static, or defeated; clears `round_order_token_flipped`
-/// when slowed (Deed Deck movement and combat AI are deferred to `#494`, `#506`, `#508`, and `#489`).
-pub fn execute_volkare_turn(state: &mut GameState) {
+/// Returns immediately when absent, static, or defeated. When slowed (`round_order_token_flipped`),
+/// restores the token face up and ends without flipping a Deed card; otherwise runs the Deed Deck
+/// prelude (scenario movement and combat AI live in `#506` and `#508`).
+pub fn execute_volkare_turn(state: &mut GameState) -> VolkareTurnOutcome {
+    if state.pending_volkare_attack.is_some() {
+        return VolkareTurnOutcome::PausedForInteraction;
+    }
     let Some(ref mut volkare) = state.volkare else {
-        return;
+        return VolkareTurnOutcome::Completed;
     };
     if volkare.movement_mode == VolkareMovementMode::Static || volkare.is_defeated {
-        return;
+        return VolkareTurnOutcome::Completed;
     }
-    volkare.round_order_token_flipped = false;
+    if volkare.round_order_token_flipped {
+        volkare.round_order_token_flipped = false;
+        return VolkareTurnOutcome::Completed;
+    }
+    let _directive = resolve_volkare_card_prelude(state);
+    VolkareTurnOutcome::Completed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use arrayvec::ArrayVec;
-    use mk_data::cards::CARD_MARCH;
+    use mk_data::cards::{
+        CARD_BANNER_OF_COMMAND, CARD_BLOOD_RAGE, CARD_DETERMINATION, CARD_FIREBALL,
+        CARD_IMPROVISATION, CARD_MANA_CLAIM, CARD_MARCH, CARD_RAGE, CARD_TOVAK_COLD_TOUGHNESS,
+        CARD_TOVAK_INSTINCT,
+    };
     use mk_data::enemies::ENEMY_PROWLERS;
     use mk_data::enemy_piles::format_enemy_token_id;
     use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
@@ -141,19 +591,39 @@ mod tests {
         Terrain, TileId, TimeOfDay,
     };
     use mk_types::hex::HexEdge;
-    use mk_types::ids::{CardId, EnemyTokenId, SkillId, TacticId};
+    use mk_types::ids::{CardId, EnemyTokenId, ModifierId, SkillId, TacticId};
     use mk_types::legal_action::LegalAction;
     use mk_types::modifier::{
         ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
         TerrainOrAll,
     };
-    use mk_types::state::{HexEnemy, HexState, Site};
+    use mk_types::state::{HexEnemy, HexState, Site, SourceDie, StoredManaDie};
 
     use crate::action_pipeline::apply_legal_action;
     use crate::legal_actions::enumerate_legal_actions;
     use crate::movement::{evaluate_move_step, execute_move, find_provoked_rampaging_enemies};
     use crate::setup::{create_solo_game, create_two_player_game};
     use crate::undo::UndoStack;
+
+    const DIE_0: &str = "die_0";
+    const DIE_1: &str = "die_1";
+    const DIE_2: &str = "die_2";
+    const DIE_3: &str = "die_3";
+    const DIE_4: &str = "die_4";
+    const DIE_5: &str = "die_5";
+    const DIE_6: &str = "die_6";
+    const MOD_MANA_CLAIM: &str = "mod_mana_claim";
+    const MOD_MANA_CURSE: &str = "mod_mana_curse";
+    const UNKNOWN_CARD_ID: &str = "unknown_volkare_card";
+
+    fn make_source_die(id: &str, color: ManaColor, is_depleted: bool) -> SourceDie {
+        SourceDie {
+            id: SourceDieId::from(id),
+            color,
+            is_depleted,
+            taken_by_player_id: None,
+        }
+    }
 
     fn insert_hex(state: &mut GameState, coord: HexCoord, terrain: Terrain, site: Option<Site>) {
         state.map.hexes.insert(
@@ -178,6 +648,138 @@ mod tests {
         state.turn_order = vec![state.players[0].id.clone()];
         spawn_volkare(&mut state, Some(HexCoord::new(0, 0)), mode);
         state
+    }
+
+    #[test]
+    fn volkare_attack_rejects_unknown_troops_before_a_mandatory_fight() {
+        const UNKNOWN_ENEMY: &str = "unknown_volkare_troop";
+        let mut state = setup_solo_volkare_game(51, VolkareMovementMode::Moving);
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 4,
+            tokens: vec![HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(UNKNOWN_ENEMY, 1)),
+                color: EnemyColor::Green,
+                is_revealed: false,
+            }],
+        });
+        let mut options =
+            VolkareAttackOptions::standard(&state, 0, VolkareFleeConsequence::None).unwrap();
+        options.can_flee = false;
+        assert_eq!(
+            initiate_volkare_attack(&mut state, options),
+            Err(VolkareAttackError::NoTroops)
+        );
+        assert!(state.pending_volkare_attack.is_none());
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn volkare_attack_rejects_invalid_interruptions_without_overwriting_a_choice() {
+        use VolkareAttackError::*;
+        let mut state = create_solo_game(43, Hero::Norowas);
+        let standard = |state: &GameState| {
+            VolkareAttackOptions::standard(state, 0, VolkareFleeConsequence::None)
+        };
+        assert_eq!(standard(&state).unwrap_err(), NoVolkare);
+        spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
+        assert_eq!(standard(&state).unwrap_err(), NoTroops);
+        let army = crate::volkare_army::create_volkare_army(
+            4,
+            false,
+            &mut state.enemy_tokens,
+            &mut state.rng,
+        );
+        state.volkare.as_mut().unwrap().army = Some(army);
+        let options = standard(&state).unwrap();
+        let mut bad = options.clone();
+        bad.troop_token_ids.clear();
+        assert_eq!(initiate_volkare_attack(&mut state, bad), Err(NoTroops));
+        let mut duplicate = options.clone();
+        duplicate
+            .troop_token_ids
+            .push(options.troop_token_ids[0].clone());
+        assert_eq!(
+            initiate_volkare_attack(&mut state, duplicate),
+            Err(NoTroops)
+        );
+        let invalid = VolkareAttackOptions {
+            target_player_idx: 1,
+            ..options.clone()
+        };
+        assert_eq!(
+            initiate_volkare_attack(&mut state, invalid),
+            Err(InvalidPlayer)
+        );
+        state.combat = Some(Box::default());
+        assert_eq!(
+            initiate_volkare_attack(&mut state, options.clone()),
+            Err(CombatAlreadyActive)
+        );
+        state.combat = None;
+        state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+        assert_eq!(
+            initiate_volkare_attack(&mut state, options.clone()),
+            Err(InvalidPlayer)
+        );
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::PlunderDecision)
+        ));
+        assert!(state.pending_volkare_attack.is_none());
+        remove_volkare_from_map(&mut state);
+        assert_eq!(initiate_volkare_attack(&mut state, options), Err(Defeated));
+    }
+
+    #[test]
+    fn volkare_attack_resumes_at_the_prompt_without_replaying_the_deed() {
+        let mut state = setup_solo_volkare_game(41, VolkareMovementMode::Moving);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let army = crate::volkare_army::create_volkare_army(
+            4,
+            false,
+            &mut state.enemy_tokens,
+            &mut state.rng,
+        );
+        let general = state.volkare.as_mut().unwrap();
+        general.army = Some(army);
+        general.deed_deck.push(CardId::from(CARD_WOUND));
+        let mut options =
+            VolkareAttackOptions::standard(&state, 0, VolkareFleeConsequence::None).unwrap();
+        options.can_flee = false;
+        options.troop_token_ids.truncate(1);
+        initiate_volkare_attack(&mut state, options.clone()).unwrap();
+        assert_eq!(
+            initiate_volkare_attack(&mut state, options),
+            Err(VolkareAttackError::AttackAlreadyPending)
+        );
+        let mut restored: GameState =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(matches!(
+            crate::end_turn::advance_turn_pub(&mut restored, 0),
+            crate::end_turn::EndTurnResult::VolkareInteraction
+        ));
+        assert_eq!(restored.current_player_index, 1);
+        assert_eq!(restored.volkare.as_ref().unwrap().deed_deck.len(), 1);
+        let rng = restored.rng;
+        assert!(
+            apply_resolve_volkare_attack(&mut restored, 0, VolkareAttackDecision::Flee).is_err()
+        );
+        assert!(apply_resolve_volkare_attack(
+            &mut restored,
+            1,
+            VolkareAttackDecision::FaceVolkareLimited
+        )
+        .is_err());
+        assert_eq!(restored.rng, rng);
+        apply_resolve_volkare_attack(&mut restored, 0, VolkareAttackDecision::FaceVolkareLimited)
+            .unwrap();
+        assert_eq!(restored.combat.as_ref().unwrap().enemies.len(), 2);
+        assert!(apply_resolve_volkare_attack(
+            &mut restored,
+            0,
+            VolkareAttackDecision::FaceVolkareFullTurn
+        )
+        .is_err());
     }
 
     fn play_first_card_and_end_turn(
@@ -408,7 +1010,7 @@ mod tests {
         // DummyPlayer turn still executes normally in turn_order alongside static Volkare.
         let dummy_idx_before = state.dummy_player.as_ref().unwrap().current_turn_index;
         let mut next_turn_idx = 1; // points to __dummy__
-        crate::end_turn::advance_past_non_player_turns(&mut state, &mut next_turn_idx);
+        crate::end_turn::advance_past_non_player_turns(&mut state, &mut next_turn_idx, None);
         assert_eq!(next_turn_idx, 0);
         assert_eq!(
             state.dummy_player.as_ref().unwrap().current_turn_index,
@@ -807,6 +1409,564 @@ mod tests {
         json.as_object_mut().unwrap().remove("volkare");
         let restored: GameState = serde_json::from_value(json).unwrap();
         assert!(restored.volkare.is_none());
+    }
+
+    #[test]
+    fn volkare_deck_composition_standard_counts_and_contents() {
+        let config = VolkareDeckConfig::standard(Hero::Tovak, 18, vec![ExpansionId::LostLegion]);
+        let mut rng = RngState::new(42);
+        let deck = compose_volkare_deed_deck(&config, &mut rng);
+
+        assert_eq!(deck.len(), 16 + 4 + 18);
+
+        // Verify multiset matches Tovak's 16 Lost Legion basic actions + 4 competitive spells + 18 wounds.
+        let mut expected = build_starting_deck_for_expansions(Hero::Tovak, &[ExpansionId::LostLegion]);
+        assert!(expected.iter().any(|c| c.as_str() == CARD_TOVAK_COLD_TOUGHNESS));
+        assert!(expected.iter().any(|c| c.as_str() == CARD_TOVAK_INSTINCT));
+        assert!(!expected.iter().any(|c| c.as_str() == CARD_DETERMINATION));
+        assert!(!expected.iter().any(|c| c.as_str() == CARD_IMPROVISATION));
+        expected.extend(COMPETITIVE_SPELL_IDS.iter().map(|&id| CardId::from(id)));
+        expected.extend(std::iter::repeat_with(|| CardId::from(CARD_WOUND)).take(18));
+
+        let mut actual_sorted = deck.clone();
+        actual_sorted.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        expected.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        assert_eq!(actual_sorted, expected);
+
+        // Custom composition: omit competitive spells and append extra cards.
+        let custom = VolkareDeckConfig {
+            hero: Hero::Arythea,
+            enabled_expansions: Vec::new(),
+            include_competitive_spells: false,
+            wound_count: 3,
+            extra_cards: vec![CardId::from(CARD_FIREBALL)],
+        };
+        let custom_deck = compose_volkare_deed_deck(&custom, &mut rng);
+        assert_eq!(custom_deck.len(), 16 + 3 + 1);
+        for spell_id in COMPETITIVE_SPELL_IDS {
+            assert!(!custom_deck.iter().any(|c| c.as_str() == spell_id));
+        }
+        assert_eq!(
+            custom_deck
+                .iter()
+                .filter(|c| c.as_str() == CARD_FIREBALL)
+                .count(),
+            1
+        );
+        assert_eq!(
+            custom_deck.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+            3
+        );
+
+        // init_volkare_deed_deck returns false without advancing RNG when Volkare is absent.
+        let mut state = create_solo_game(7, Hero::Arythea);
+        let rng_before = state.rng;
+        assert!(!init_volkare_deed_deck(&mut state, &config));
+        assert_eq!(state.rng, rng_before);
+
+        // When Volkare is present, init populates deed_deck and clears prior discard.
+        spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
+        state
+            .volkare
+            .as_mut()
+            .unwrap()
+            .deed_discard
+            .push(CardId::from(CARD_WOUND));
+        assert!(init_volkare_deed_deck(&mut state, &config));
+        let v = state.volkare.as_ref().unwrap();
+        assert_eq!(v.deed_deck.len(), 38);
+        assert!(v.deed_discard.is_empty());
+    }
+
+    #[test]
+    fn volkare_deck_shuffle_is_deterministic_and_non_trivial() {
+        let config = VolkareDeckConfig::standard(Hero::Tovak, 18, vec![ExpansionId::LostLegion]);
+
+        let mut rng_a = RngState::new(100);
+        let mut rng_b = RngState::new(100);
+        let mut rng_c = RngState::new(200);
+
+        let deck_a = compose_volkare_deed_deck(&config, &mut rng_a);
+        let deck_b = compose_volkare_deed_deck(&config, &mut rng_b);
+        let deck_c = compose_volkare_deed_deck(&config, &mut rng_c);
+
+        assert_eq!(deck_a, deck_b);
+        assert_eq!(rng_a, rng_b);
+        assert_ne!(deck_a, deck_c);
+
+        // Must differ from the unshuffled concatenation order.
+        let mut unshuffled = build_starting_deck_for_expansions(Hero::Tovak, &[ExpansionId::LostLegion]);
+        unshuffled.extend(COMPETITIVE_SPELL_IDS.iter().map(|&id| CardId::from(id)));
+        unshuffled.extend(std::iter::repeat_with(|| CardId::from(CARD_WOUND)).take(18));
+        assert_ne!(deck_a, unshuffled);
+    }
+
+    #[test]
+    fn volkare_flip_moves_top_card_to_discard_and_classifies() {
+        assert_eq!(classify_volkare_card(CARD_BANNER_OF_COMMAND), None);
+        assert_eq!(classify_volkare_card(UNKNOWN_CARD_ID), None);
+
+        let mut state = setup_solo_volkare_game(12, VolkareMovementMode::Moving);
+        state.volkare.as_mut().unwrap().deed_deck = vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_BLOOD_RAGE),
+            CardId::from(CARD_MANA_CLAIM),
+        ];
+
+        let f1 = flip_volkare_card(&mut state).unwrap();
+        assert_eq!(
+            f1,
+            VolkareFlippedCard {
+                card_id: CardId::from(CARD_WOUND),
+                action: VolkareCardAction::Wound,
+            }
+        );
+        let f2 = flip_volkare_card(&mut state).unwrap();
+        assert_eq!(
+            f2,
+            VolkareFlippedCard {
+                card_id: CardId::from(CARD_MARCH),
+                action: VolkareCardAction::Action {
+                    color: BasicManaColor::Green,
+                },
+            }
+        );
+        let f3 = flip_volkare_card(&mut state).unwrap();
+        assert_eq!(
+            f3,
+            VolkareFlippedCard {
+                card_id: CardId::from(CARD_BLOOD_RAGE),
+                action: VolkareCardAction::Action {
+                    color: BasicManaColor::Red,
+                },
+            }
+        );
+        let f4 = flip_volkare_card(&mut state).unwrap();
+        assert_eq!(
+            f4,
+            VolkareFlippedCard {
+                card_id: CardId::from(CARD_MANA_CLAIM),
+                action: VolkareCardAction::Spell {
+                    color: BasicManaColor::Blue,
+                },
+            }
+        );
+        assert_eq!(flip_volkare_card(&mut state), None);
+
+        let v = state.volkare.as_ref().unwrap();
+        assert!(v.deed_deck.is_empty());
+        assert_eq!(
+            v.deed_discard,
+            vec![
+                CardId::from(CARD_WOUND),
+                CardId::from(CARD_MARCH),
+                CardId::from(CARD_BLOOD_RAGE),
+                CardId::from(CARD_MANA_CLAIM),
+            ]
+        );
+
+        // Unclassifiable top card (artifact) is discarded and returns None without wedging cards behind it.
+        state.volkare.as_mut().unwrap().deed_deck = vec![
+            CardId::from(CARD_BANNER_OF_COMMAND),
+            CardId::from(CARD_MARCH),
+        ];
+        assert_eq!(flip_volkare_card(&mut state), None);
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_deck,
+            vec![CardId::from(CARD_MARCH)]
+        );
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_discard.last(),
+            Some(&CardId::from(CARD_BANNER_OF_COMMAND))
+        );
+        assert_eq!(
+            flip_volkare_card(&mut state),
+            Some(VolkareFlippedCard {
+                card_id: CardId::from(CARD_MARCH),
+                action: VolkareCardAction::Action {
+                    color: BasicManaColor::Green,
+                },
+            })
+        );
+
+        // Static, defeated, and absent Volkare return None without mutating deck.
+        state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+        state.volkare.as_mut().unwrap().movement_mode = VolkareMovementMode::Static;
+        assert_eq!(flip_volkare_card(&mut state), None);
+        assert_eq!(state.volkare.as_ref().unwrap().deed_deck.len(), 1);
+
+        state.volkare.as_mut().unwrap().movement_mode = VolkareMovementMode::Moving;
+        state.volkare.as_mut().unwrap().is_defeated = true;
+        assert_eq!(flip_volkare_card(&mut state), None);
+        assert_eq!(state.volkare.as_ref().unwrap().deed_deck.len(), 1);
+
+        state.volkare = None;
+        assert_eq!(flip_volkare_card(&mut state), None);
+    }
+
+    #[test]
+    fn volkare_prelude_rerolls_matching_source_die_and_rolls_on_wound() {
+        // 1. Day: prefers exact color over earlier Gold die; falls back to Gold when exact absent.
+        let mut state = setup_solo_volkare_game(31, VolkareMovementMode::Moving);
+        state.time_of_day = TimeOfDay::Day;
+        state.source.dice = vec![
+            make_source_die(DIE_0, ManaColor::Gold, false),
+            make_source_die(DIE_1, ManaColor::Red, false),
+            make_source_die(DIE_2, ManaColor::Green, false),
+        ];
+        state.volkare.as_mut().unwrap().deed_deck = vec![
+            CardId::from(CARD_RAGE),       // Red Action -> prefers DIE_1 (Red) over DIE_0 (Gold)
+            CardId::from(CARD_MANA_CLAIM), // Blue Spell -> no Blue in Source -> falls back to DIE_0 (Gold)
+        ];
+
+        let mut expected_rng = state.rng;
+        let expected_die_1_color = ManaColor::roll(&mut expected_rng);
+        let d1 = resolve_volkare_card_prelude(&mut state);
+        assert_eq!(
+            d1,
+            Some(VolkareTurnDirective::Action {
+                card_id: CardId::from(CARD_RAGE),
+                color: BasicManaColor::Red,
+                rerolled_die_id: Some(SourceDieId::from(DIE_1)),
+            })
+        );
+        assert_eq!(state.source.dice[0].color, ManaColor::Gold);
+        assert_eq!(state.source.dice[1].color, expected_die_1_color);
+        assert_eq!(
+            state.source.dice[1].is_depleted,
+            crate::mana::is_depleted_for_time(expected_die_1_color, TimeOfDay::Day)
+        );
+        assert_eq!(state.source.dice[2].color, ManaColor::Green);
+        assert_eq!(state.rng, expected_rng);
+
+        // Set DIE_1 to White so Blue is definitely absent, leaving DIE_0 (Gold) as the Day fallback.
+        state.source.dice[1].color = ManaColor::White;
+        state.source.dice[1].is_depleted = false;
+        let mut expected_rng = state.rng;
+        let expected_die_0_color = ManaColor::roll(&mut expected_rng);
+        let d2 = resolve_volkare_card_prelude(&mut state);
+        assert_eq!(
+            d2,
+            Some(VolkareTurnDirective::Spell {
+                card_id: CardId::from(CARD_MANA_CLAIM),
+                color: BasicManaColor::Blue,
+                rerolled_die_id: Some(SourceDieId::from(DIE_0)),
+            })
+        );
+        assert_eq!(state.source.dice[0].color, expected_die_0_color);
+        assert_eq!(state.rng, expected_rng);
+
+        // 2. Night: ignores Gold even if undepleted in fixture, and skips depleted Gold too.
+        state.time_of_day = TimeOfDay::Night;
+        state.source.dice = vec![
+            make_source_die(DIE_0, ManaColor::Gold, true),
+            make_source_die(DIE_1, ManaColor::Gold, false),
+            make_source_die(DIE_2, ManaColor::Black, false),
+        ];
+        state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_RAGE)];
+        let rng_before = state.rng;
+        let d_night = resolve_volkare_card_prelude(&mut state);
+        assert_eq!(
+            d_night,
+            Some(VolkareTurnDirective::Action {
+                card_id: CardId::from(CARD_RAGE),
+                color: BasicManaColor::Red,
+                rerolled_die_id: None,
+            })
+        );
+        assert_eq!(state.rng, rng_before);
+        assert_eq!(state.source.dice[0].color, ManaColor::Gold);
+        assert_eq!(state.source.dice[1].color, ManaColor::Gold);
+
+        // 3. Skips dice held in used_die_ids, mana_draw_die_ids, stored_mana_die, taken_by_player_id,
+        //    ManaClaimSustained, and ManaCurse.
+        state.time_of_day = TimeOfDay::Day;
+        let player_id = state.players[0].id.clone();
+        state.source.dice = vec![
+            make_source_die(DIE_0, ManaColor::Red, false), // in used_die_ids
+            make_source_die(DIE_1, ManaColor::Red, false), // in mana_draw_die_ids
+            make_source_die(DIE_2, ManaColor::Red, false), // in stored_mana_die
+            make_source_die(DIE_3, ManaColor::Red, false), // ManaClaimSustained
+            make_source_die(DIE_4, ManaColor::Red, false), // ManaCurse
+            SourceDie {
+                id: SourceDieId::from(DIE_5),
+                color: ManaColor::Gold,
+                is_depleted: false,
+                taken_by_player_id: Some(player_id.clone()),
+            },
+        ];
+        state.players[0].used_die_ids.push(SourceDieId::from(DIE_0));
+        state.players[0]
+            .mana_draw_die_ids
+            .push(SourceDieId::from(DIE_1));
+        state.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
+            die_id: SourceDieId::from(DIE_2),
+            color: ManaColor::Red,
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_MANA_CLAIM),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MANA_CLAIM),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Round,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::ManaClaimSustained {
+                color: BasicManaColor::Red,
+                claimed_die_id: SourceDieId::from(DIE_3),
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_MANA_CURSE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MANA_CLAIM),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Round,
+            scope: ModifierScope::OtherPlayers,
+            effect: ModifierEffect::ManaCurse {
+                color: BasicManaColor::Red,
+                claimed_die_id: SourceDieId::from(DIE_4),
+                wounded_player_ids_this_turn: Vec::new(),
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        });
+        state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_RAGE)];
+        let rng_before = state.rng;
+        let d_held = resolve_volkare_card_prelude(&mut state);
+        assert_eq!(
+            d_held,
+            Some(VolkareTurnDirective::Action {
+                card_id: CardId::from(CARD_RAGE),
+                color: BasicManaColor::Red,
+                rerolled_die_id: None,
+            })
+        );
+        assert_eq!(state.rng, rng_before);
+        for i in 0..5 {
+            assert_eq!(state.source.dice[i].color, ManaColor::Red);
+        }
+        assert_eq!(state.source.dice[5].color, ManaColor::Gold);
+
+        // With a free Red die appended after all held/claimed dice, only the free die is rerolled.
+        state
+            .source
+            .dice
+            .push(make_source_die(DIE_6, ManaColor::Red, false));
+        state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_RAGE)];
+        let mut expected_rng = state.rng;
+        let expected_die_6_color = ManaColor::roll(&mut expected_rng);
+        let d_free = resolve_volkare_card_prelude(&mut state);
+        assert_eq!(
+            d_free,
+            Some(VolkareTurnDirective::Action {
+                card_id: CardId::from(CARD_RAGE),
+                color: BasicManaColor::Red,
+                rerolled_die_id: Some(SourceDieId::from(DIE_6)),
+            })
+        );
+        assert_eq!(state.source.dice[6].color, expected_die_6_color);
+        assert_eq!(state.rng, expected_rng);
+        for i in 0..5 {
+            assert_eq!(state.source.dice[i].color, ManaColor::Red);
+        }
+        assert_eq!(state.source.dice[5].color, ManaColor::Gold);
+
+        // 4. Wound updates volkare.mana_die deterministically via roll_volkare_mana_die without touching Source.
+        state.players[0].used_die_ids.clear();
+        state.players[0].mana_draw_die_ids.clear();
+        state.players[0].tactic_state.stored_mana_die = None;
+        state.active_modifiers.clear();
+        state.source.dice = vec![make_source_die(DIE_0, ManaColor::Red, false)];
+        state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_WOUND)];
+        let mut expected_rng = state.rng;
+        let expected_mana = ManaColor::roll(&mut expected_rng);
+        let d_wound = resolve_volkare_card_prelude(&mut state);
+        assert_eq!(
+            d_wound,
+            Some(VolkareTurnDirective::Wound {
+                card_id: CardId::from(CARD_WOUND),
+                rolled_mana: expected_mana,
+            })
+        );
+        assert_eq!(state.volkare.as_ref().unwrap().mana_die, expected_mana);
+        assert_eq!(state.rng, expected_rng);
+        assert_eq!(state.source.dice[0].color, ManaColor::Red);
+
+        // 5. Empty deck on active moving Volkare returns Some(Frenzy) without touching Source or advancing RNG.
+        let rng_before = state.rng;
+        let d_frenzy = resolve_volkare_card_prelude(&mut state);
+        assert_eq!(d_frenzy, Some(VolkareTurnDirective::Frenzy));
+        assert_eq!(state.rng, rng_before);
+        assert_eq!(state.source.dice[0].color, ManaColor::Red);
+
+        // 6. Unclassifiable top card in a non-empty deck returns None (NOT Frenzy) and advances past it.
+        state.volkare.as_mut().unwrap().deed_deck = vec![
+            CardId::from(CARD_BANNER_OF_COMMAND),
+            CardId::from(CARD_RAGE),
+        ];
+        let rng_before = state.rng;
+        assert_eq!(resolve_volkare_card_prelude(&mut state), None);
+        assert_eq!(state.rng, rng_before);
+        assert_eq!(state.source.dice[0].color, ManaColor::Red);
+        // Next turn flips CARD_RAGE normally (deck is not wedged).
+        assert!(matches!(
+            resolve_volkare_card_prelude(&mut state),
+            Some(VolkareTurnDirective::Action {
+                ref card_id,
+                color: BasicManaColor::Red,
+                rerolled_die_id: Some(_),
+            }) if card_id.as_str() == CARD_RAGE
+        ));
+
+        // 7. Static, defeated, and absent Volkare return None (never Frenzy).
+        state.volkare.as_mut().unwrap().movement_mode = VolkareMovementMode::Static;
+        assert_eq!(resolve_volkare_card_prelude(&mut state), None);
+
+        state.volkare.as_mut().unwrap().movement_mode = VolkareMovementMode::Moving;
+        state.volkare.as_mut().unwrap().is_defeated = true;
+        assert_eq!(resolve_volkare_card_prelude(&mut state), None);
+
+        state.volkare = None;
+        assert_eq!(resolve_volkare_card_prelude(&mut state), None);
+    }
+
+    #[test]
+    fn volkare_deed_deck_persists_across_end_round_integration() {
+        let mut state = setup_solo_volkare_game(73, VolkareMovementMode::Moving);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+        state.turn_order = vec![
+            state.players[0].id.clone(),
+            PlayerId::from(VOLKARE_ACTOR_ID),
+        ];
+        state.current_player_index = 0;
+
+        let initial_deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_MANA_CLAIM),
+        ];
+        state.volkare.as_mut().unwrap().deed_deck = initial_deck.clone();
+        state.source.dice = vec![make_source_die(DIE_0, ManaColor::Green, false)];
+
+        // Slowed Volkare (`round_order_token_flipped = true`) must NOT flip a card or reroll Source.
+        state.volkare.as_mut().unwrap().round_order_token_flipped = true;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_MARCH),
+        ];
+        let mut undo = UndoStack::new();
+        play_first_card_and_end_turn(&mut state, &mut undo, 0);
+        {
+            let v = state.volkare.as_ref().unwrap();
+            assert!(!v.round_order_token_flipped);
+            assert_eq!(v.deed_deck, initial_deck);
+            assert!(v.deed_discard.is_empty());
+            assert_eq!(state.source.dice[0].color, ManaColor::Green);
+        }
+
+        // Next turn: Volkare flips top card (CARD_MARCH) onto deed_discard.
+        play_first_card_and_end_turn(&mut state, &mut undo, 0);
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_deck,
+            vec![CardId::from(CARD_WOUND), CardId::from(CARD_MANA_CLAIM)]
+        );
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_discard,
+            vec![CardId::from(CARD_MARCH)]
+        );
+
+        // End of round must NOT reshuffle deed_discard back into deed_deck.
+        crate::end_turn::end_round(&mut state);
+        assert_eq!(state.round, 2);
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_deck,
+            vec![CardId::from(CARD_WOUND), CardId::from(CARD_MANA_CLAIM)]
+        );
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_discard,
+            vec![CardId::from(CARD_MARCH)]
+        );
+
+        // Resume Round 2 and deplete Volkare's remaining 2 cards + one Frenzy turn.
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+        state.turn_order = vec![
+            state.players[0].id.clone(),
+            PlayerId::from(VOLKARE_ACTOR_ID),
+        ];
+        state.current_player_index = 0;
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_MARCH),
+        ];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+
+        play_first_card_and_end_turn(&mut state, &mut undo, 0); // flips CARD_WOUND
+        play_first_card_and_end_turn(&mut state, &mut undo, 0); // flips CARD_MANA_CLAIM -> deck hits 0
+        assert!(state.volkare.as_ref().unwrap().deed_deck.is_empty());
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_discard,
+            vec![
+                CardId::from(CARD_MARCH),
+                CardId::from(CARD_WOUND),
+                CardId::from(CARD_MANA_CLAIM),
+            ]
+        );
+        assert_eq!(
+            state.end_of_round_announced_by, None,
+            "Depleting Volkare's Deed Deck must never announce End of Round"
+        );
+
+        // Extra turn on empty deck triggers Frenzy without announcing End of Round or mutating discard.
+        play_first_card_and_end_turn(&mut state, &mut undo, 0);
+        assert!(state.volkare.as_ref().unwrap().deed_deck.is_empty());
+        assert_eq!(state.volkare.as_ref().unwrap().deed_discard.len(), 3);
+        assert_eq!(state.end_of_round_announced_by, None);
+    }
+
+    #[test]
+    fn client_volkare_hides_deed_deck_and_exposes_discard() {
+        let mut state = setup_solo_volkare_game(91, VolkareMovementMode::Moving);
+
+        // Empty deed_deck / deed_discard are omitted from serialized VolkareState,
+        // and legacy JSON missing them deserializes cleanly.
+        let empty_json = serde_json::to_value(state.volkare.as_ref().unwrap()).unwrap();
+        assert!(empty_json.get("deed_deck").is_none());
+        assert!(empty_json.get("deed_discard").is_none());
+        let restored: VolkareState = serde_json::from_value(empty_json).unwrap();
+        assert!(restored.deed_deck.is_empty());
+        assert!(restored.deed_discard.is_empty());
+
+        // Populate deck, flip 2 cards, and verify ClientVolkareState hides deck contents.
+        let config = VolkareDeckConfig::standard(Hero::Tovak, 4, vec![ExpansionId::LostLegion]);
+        assert!(init_volkare_deed_deck(&mut state, &config));
+        let first = flip_volkare_card(&mut state).unwrap().card_id;
+        let second = flip_volkare_card(&mut state).unwrap().card_id;
+
+        let client = crate::client_state::to_client_state(&state, &state.players[0].id);
+        let client_v = client.volkare.expect("client volkare must be projected");
+        assert_eq!(client_v.deed_deck_count, 22);
+        assert_eq!(client_v.deed_discard, vec![first.clone(), second.clone()]);
+
+        let client_json = serde_json::to_value(&client_v).unwrap();
+        assert!(client_json.get("deedDeck").is_none());
+        assert!(client_json.get("deed_deck").is_none());
+        assert_eq!(client_json["deedDeckCount"], 22);
+        assert_eq!(
+            client_json["deedDiscard"],
+            serde_json::json!([first.as_str(), second.as_str()])
+        );
     }
 }
 

@@ -10,7 +10,7 @@ use mk_data::enemies::get_enemy;
 use mk_data::units::get_unit;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events};
 use mk_engine::client_state::to_client_state;
-use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+use mk_engine::legal_actions::{enumerate_legal_actions, enumerate_legal_actions_with_undo};
 use mk_engine::setup::{create_solo_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::*;
@@ -207,9 +207,7 @@ fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) {
             return;
         }
 
-        let mut action_set = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
-        // Filter undo to match RL training action indices
-        action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
+        let action_set = enumerate_legal_actions(&state, player_idx);
 
         if action_set.actions.is_empty() {
             println!("  Step {}: No legal actions — game stuck!", step_num);
@@ -281,8 +279,31 @@ fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) {
 // Artifact generation
 // =============================================================================
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReplayOutcome {
+    Ended,
+    InProgress,
+    Stuck,
+    Error,
+}
+
+impl ReplayOutcome {
+    fn is_failure(self) -> bool {
+        matches!(self, Self::Stuck | Self::Error)
+    }
+}
+
+fn record_stuck(step_num: usize) -> ReplayOutcome {
+    eprintln!("  Step {}: No legal actions — game stuck!", step_num);
+    ReplayOutcome::Stuck
+}
+
+const REPLAY_ARTIFACT_VERSION: u32 = 2;
+
 #[derive(Serialize)]
 struct ArtifactFile {
+    artifact_version: u32,
     run: ArtifactRun,
     #[serde(rename = "messageLog")]
     message_log: Vec<ArtifactMessage>,
@@ -291,7 +312,7 @@ struct ArtifactFile {
 #[derive(Serialize)]
 struct ArtifactRun {
     seed: u32,
-    outcome: String,
+    outcome: ReplayOutcome,
     steps: usize,
     run_index: u32,
     game_id: String,
@@ -309,11 +330,123 @@ struct ArtifactPayload {
     events: Vec<mk_types::events::GameEvent>,
     state: mk_types::client_state::ClientGameState,
     #[serde(skip_serializing_if = "Option::is_none")]
-    legal_actions: Option<Vec<String>>,
+    legal_actions: Option<Vec<LegalAction>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     chosen_action_index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    chosen_action: Option<String>,
+    chosen_action: Option<LegalAction>,
+}
+
+fn build_replay_artifact(replay: &ReplayFile) -> (ArtifactFile, u32) {
+    let hero = parse_replay_hero(&replay.hero);
+    let mut state = create_solo_game(replay.seed, hero);
+    place_initial_tiles(&mut state);
+    build_replay_artifact_from_state(state, replay.seed, hero, &replay.actions)
+}
+
+fn build_replay_artifact_from_state(
+    mut state: GameState,
+    seed: u32,
+    hero: Hero,
+    actions: &[usize],
+) -> (ArtifactFile, u32) {
+    let mut undo = UndoStack::new();
+    let player_idx = 0;
+    let player_id = state.players[player_idx].id.clone();
+    let player_id_str = player_id.as_str().to_string();
+
+    let mut message_log = Vec::new();
+
+    // Initial frame
+    let init_events = initial_events(&state, seed, hero);
+    let init_client = to_client_state(&state, &player_id);
+    message_log.push(ArtifactMessage {
+        player_id: player_id_str.clone(),
+        message_type: "state_update".to_string(),
+        payload: ArtifactPayload {
+            events: init_events,
+            state: init_client,
+            legal_actions: None,
+            chosen_action_index: None,
+            chosen_action: None,
+        },
+    });
+
+    let mut failure_outcome: Option<ReplayOutcome> = None;
+
+    for (step_num, &action_index) in actions.iter().enumerate() {
+        if state.game_ended {
+            break;
+        }
+
+        let action_set = enumerate_legal_actions(&state, player_idx);
+
+        if action_set.actions.is_empty() {
+            failure_outcome = Some(record_stuck(step_num));
+            break;
+        }
+
+        if action_index >= action_set.actions.len() {
+            eprintln!(
+                "  Step {}: action index {} out of range (0..{})",
+                step_num, action_index, action_set.actions.len()
+            );
+            failure_outcome = Some(ReplayOutcome::Error);
+            break;
+        }
+
+        let action = action_set.actions[action_index].clone();
+        let epoch = action_set.epoch;
+
+        match apply_legal_action(&mut state, &mut undo, player_idx, &action, epoch) {
+            Ok(result) => {
+                let client = to_client_state(&state, &player_id);
+                message_log.push(ArtifactMessage {
+                    player_id: player_id_str.clone(),
+                    message_type: "state_update".to_string(),
+                    payload: ArtifactPayload {
+                        events: result.events,
+                        state: client,
+                        legal_actions: Some(action_set.actions),
+                        chosen_action_index: Some(action_index),
+                        chosen_action: Some(action),
+                    },
+                });
+            }
+            Err(e) => {
+                eprintln!("  Step {}: ERROR: {:?}", step_num, e);
+                failure_outcome = Some(ReplayOutcome::Error);
+                break;
+            }
+        }
+    }
+
+    let steps = message_log.len().saturating_sub(1); // subtract initial frame
+    let outcome = match failure_outcome {
+        Some(failure) => failure,
+        None if state.game_ended => ReplayOutcome::Ended,
+        None => {
+            if enumerate_legal_actions(&state, player_idx).actions.is_empty() {
+                record_stuck(steps)
+            } else {
+                ReplayOutcome::InProgress
+            }
+        }
+    };
+
+    let artifact = ArtifactFile {
+        artifact_version: REPLAY_ARTIFACT_VERSION,
+        run: ArtifactRun {
+            seed,
+            outcome,
+            steps,
+            run_index: 0,
+            game_id: format!("replay-{}", seed),
+        },
+        message_log,
+    };
+
+    (artifact, state.players[player_idx].fame)
 }
 
 fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
@@ -333,122 +466,42 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
         }
     };
 
-    let hero = parse_replay_hero(&replay.hero);
-    let hero_name = hero_display_name(hero);
-    let player_id_str = "player_0";
+    let hero_name = hero_display_name(parse_replay_hero(&replay.hero));
 
     println!(
         "  Generating artifact: seed={} hero={} actions={}",
         replay.seed, hero_name, replay.actions.len()
     );
 
-    let mut state = create_solo_game(replay.seed, hero);
-    place_initial_tiles(&mut state);
-    let mut undo = UndoStack::new();
-    let player_idx = 0;
-    let player_id = state.players[player_idx].id.clone();
+    let (artifact, final_fame) = build_replay_artifact(&replay);
+    let outcome = artifact.run.outcome;
 
-    let mut message_log = Vec::new();
-
-    // Initial frame
-    let init_events = initial_events(&state, replay.seed, hero);
-    let init_client = to_client_state(&state, &player_id);
-    message_log.push(ArtifactMessage {
-        player_id: player_id_str.to_string(),
-        message_type: "state_update".to_string(),
-        payload: ArtifactPayload {
-            events: init_events,
-            state: init_client,
-            legal_actions: None,
-            chosen_action_index: None,
-            chosen_action: None,
-        },
-    });
-
-    let mut outcome = "ended".to_string();
-
-    for (step_num, &action_index) in replay.actions.iter().enumerate() {
-        if state.game_ended {
-            break;
+    let serialized = match serde_json::to_string(&artifact) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("  Failed to serialize artifact: {}", e);
+            std::process::exit(1);
         }
-
-        let mut action_set = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
-        // Filter undo to match RL training action indices
-        action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
-
-        if action_set.actions.is_empty() {
-            eprintln!("  Step {}: No legal actions — game stuck!", step_num);
-            outcome = "stuck".to_string();
-            break;
-        }
-
-        if action_index >= action_set.actions.len() {
-            eprintln!(
-                "  Step {}: action index {} out of range (0..{})",
-                step_num, action_index, action_set.actions.len()
-            );
-            outcome = "error".to_string();
-            break;
-        }
-
-        let action = action_set.actions[action_index].clone();
-        let epoch = action_set.epoch;
-
-        // Serialize legal actions for the artifact
-        let legal_action_strings: Vec<String> = action_set
-            .actions
-            .iter()
-            .map(|a| format!("{:?}", a))
-            .collect();
-        let chosen_action_string = format!("{:?}", action);
-
-        match apply_legal_action(&mut state, &mut undo, player_idx, &action, epoch) {
-            Ok(result) => {
-                let client = to_client_state(&state, &player_id);
-                message_log.push(ArtifactMessage {
-                    player_id: player_id_str.to_string(),
-                    message_type: "state_update".to_string(),
-                    payload: ArtifactPayload {
-                        events: result.events,
-                        state: client,
-                        legal_actions: Some(legal_action_strings),
-                        chosen_action_index: Some(action_index),
-                        chosen_action: Some(chosen_action_string),
-                    },
-                });
-            }
-            Err(e) => {
-                eprintln!("  Step {}: ERROR: {:?}", step_num, e);
-                outcome = "error".to_string();
-                break;
-            }
-        }
-    }
-
-    let artifact = ArtifactFile {
-        run: ArtifactRun {
-            seed: replay.seed,
-            outcome,
-            steps: message_log.len().saturating_sub(1), // subtract initial frame
-            run_index: 0,
-            game_id: format!("replay-{}", replay.seed),
-        },
-        message_log,
     };
 
-    match std::fs::write(&artifact_path, serde_json::to_string(&artifact).unwrap()) {
+    match std::fs::write(&artifact_path, serialized) {
         Ok(()) => {
             println!("  Wrote artifact to {}", artifact_path.display());
             println!(
-                "  Frames: {}, Final fame: {}",
+                "  Outcome: {:?}, Frames: {}, Final fame: {}",
+                outcome,
                 artifact.run.steps,
-                state.players[player_idx].fame
+                final_fame
             );
         }
         Err(e) => {
             eprintln!("  Failed to write artifact: {}", e);
             std::process::exit(1);
         }
+    }
+
+    if outcome.is_failure() {
+        std::process::exit(1);
     }
 }
 
@@ -791,6 +844,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::SelectTactic { tactic_id } => {
             format!("Select tactic: {}", tactic_display(tactic_id.as_str()))
         }
+        LegalAction::RemoveTactic { tactic_id } => {
+            format!("Remove tactic: {}", tactic_display(tactic_id.as_str()))
+        }
         LegalAction::PlayCardBasic { card_id, .. } => {
             format!("Play {} (basic)", card_name(card_id.as_str()))
         }
@@ -859,6 +915,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ChallengeRampaging { hex } => {
             format!("Challenge rampaging enemies at ({},{})", hex.q, hex.r)
         }
+        LegalAction::AddRampagingHex { hex } => {
+            format!("Add rampaging enemies at ({},{}) to combat", hex.q, hex.r)
+        }
+        LegalAction::ConfirmRampagingChallenge => {
+            "Confirm rampaging challenge and enter combat".into()
+        }
         LegalAction::DeclareBlock {
             enemy_instance_id,
             attack_index,
@@ -878,6 +940,10 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             format!("Begin interaction with {}", site_name)
         }
         LegalAction::BeginPeacefulMomentHealing => "Begin Peaceful Moment healing".into(),
+        LegalAction::EnterMazePath { path } => {
+            format!("Enter {:?} path ({} Move)", path, path.move_cost())
+        }
+        LegalAction::AbandonMazeEntry => "Abandon Maze/Labyrinth entry".to_string(),
         LegalAction::EnterSite => {
             let site_name = player_site_name(state, player_idx);
             format!("Enter {}", site_name)
@@ -910,6 +976,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             format!("Spend healing points on unit: {}", unit_label)
         }
         LegalAction::PlunderSite => "Plunder site".into(),
+        LegalAction::ResolveVolkareAttack { decision } => {
+            mk_engine::choice_description::volkare_attack_label(*decision).into()
+        }
         LegalAction::DeclinePlunder => "Decline plunder".into(),
         LegalAction::ResolveGladeWound { choice } => {
             format!("Remove wound from {:?}", choice)
@@ -931,6 +1000,7 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::UseSkill { skill_id } => {
             format!("Use skill: {}", skill_id.as_str())
         }
+        LegalAction::RotateMasterOfChaosFree => "Master of Chaos: free clockwise advance".into(),
         LegalAction::ChooseLevelUpSkill {
             skill_index,
             from_common_pool,
@@ -1013,6 +1083,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         }
         LegalAction::ReturnInteractiveSkill { skill_id } => {
             format!("Return interactive skill: {}", skill_id.as_str())
+        }
+        LegalAction::FlipSkillBack { skill_id } => {
+            format!("Flip skill back: {}", skill_id.as_str())
         }
         LegalAction::AnnounceEndOfRound => "Announce end of round".into(),
         LegalAction::ForfeitTurn => "Forfeit turn (no cards)".into(),
@@ -1146,6 +1219,19 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                 format!("Disband unit {}", unit_instance_id)
             }
         }
+        LegalAction::EndMovement => "End movement (resolve pursuing enemies)".into(),
+        LegalAction::ResolvePursuitMove { target } => {
+            format!("Move pursuing enemy to ({},{})", target.q, target.r)
+        }
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa,
+            remove_middle_spell,
+        } => match (*remove_middle_aa, *remove_middle_spell) {
+            (false, false) => "Refresh offers (bottom cards only)".into(),
+            (true, false) => "Refresh offers (also remove middle AA)".into(),
+            (false, true) => "Refresh offers (also remove middle Spell)".into(),
+            (true, true) => "Refresh offers (also remove middle AA & Spell)".into(),
+        },
         LegalAction::ResolveHexCostReduction { coordinate } => {
             format!("Reduce cost at hex ({},{})", coordinate.q, coordinate.r)
         }
@@ -1469,6 +1555,28 @@ mod choice_label_tests {
     }
 
     #[test]
+    fn volkare_response_labels_match_the_client() {
+        use mk_types::legal_action::VolkareAttackDecision::*;
+        use mk_types::pending::PendingVolkareAttackChoice;
+
+        let mut state = create_solo_game(42, Hero::Goldyx);
+        state.players[0].pending.active = Some(ActivePending::VolkareAttack(
+            PendingVolkareAttackChoice { can_flee: true, token_already_flipped: false },
+        ));
+        let client = to_client_state(&state, &state.players[0].id);
+        let options = &client.players[0].pending.as_ref().unwrap().options;
+        for (index, (decision, label)) in [
+            (FaceVolkareLimited, "Face Volkare (Limited)"),
+            (FaceVolkareFullTurn, "Face Volkare (Full Turn)"),
+            (Flee, "Flee"),
+        ].into_iter().enumerate() {
+            let action = LegalAction::ResolveVolkareAttack { decision };
+            assert_eq!(format_action(&action, &state, 0), label);
+            assert_eq!(options[index], label);
+        }
+    }
+
+    #[test]
     fn resolve_choice_cli_uses_same_indexed_labels_as_client() {
         let mut state = create_solo_game(42, Hero::Goldyx);
         state.round_phase = RoundPhase::PlayerTurns;
@@ -1547,5 +1655,160 @@ mod choice_label_tests {
             format_unit_row(&unit, &attachments),
             "Peasants [Ready] (Banner of Courage (used))"
         );
+    }
+}
+
+#[cfg(test)]
+mod replay_outcome_tests {
+    use super::*;
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    const HERO_ARYTHEA: &str = "Arythea";
+    const TEST_SEED: u32 = 42;
+    const OUTCOME_IN_PROGRESS: &str = "in_progress";
+    const OUTCOME_STUCK: &str = "stuck";
+
+    #[test]
+    fn replay_outcome_classifies_empty_actions_and_stuck_state() {
+        // Empty action list does not end the game -> in_progress (non-failure).
+        let empty_replay = ReplayFile {
+            seed: TEST_SEED,
+            hero: HERO_ARYTHEA.to_string(),
+            actions: Vec::new(),
+            steps: None,
+            fame: None,
+            episode: None,
+        };
+        let (empty_artifact, _) = build_replay_artifact(&empty_replay);
+        assert_eq!(empty_artifact.run.outcome, ReplayOutcome::InProgress);
+        assert!(!empty_artifact.run.outcome.is_failure());
+        assert_eq!(empty_artifact.run.steps, 0);
+        let empty_json = serde_json::to_value(&empty_artifact).expect("serialize empty");
+        assert_eq!(empty_json["run"]["outcome"], OUTCOME_IN_PROGRESS);
+
+        // Stuck state (no legal actions while game is still active) -> stuck (failure).
+        let mut stuck_state = create_solo_game(TEST_SEED, Hero::Arythea);
+        place_initial_tiles(&mut stuck_state);
+        stuck_state.round_phase = RoundPhase::PlayerTurns;
+        stuck_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: Vec::new(),
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        // Stuck state at final position even with no further recorded actions -> stuck (failure).
+        let (stuck_end_artifact, _) =
+            build_replay_artifact_from_state(stuck_state.clone(), TEST_SEED, Hero::Arythea, &[]);
+        assert_eq!(stuck_end_artifact.run.outcome, ReplayOutcome::Stuck);
+        assert!(stuck_end_artifact.run.outcome.is_failure());
+        assert_eq!(stuck_end_artifact.run.steps, 0);
+
+        let (stuck_artifact, _) =
+            build_replay_artifact_from_state(stuck_state, TEST_SEED, Hero::Arythea, &[0]);
+        assert_eq!(stuck_artifact.run.outcome, ReplayOutcome::Stuck);
+        assert!(stuck_artifact.run.outcome.is_failure());
+        assert_eq!(stuck_artifact.run.steps, 0);
+        let stuck_json = serde_json::to_value(&stuck_artifact).expect("serialize stuck");
+        assert_eq!(stuck_json["run"]["outcome"], OUTCOME_STUCK);
+    }
+
+    #[test]
+    fn replay_artifact_v2_round_trips_struct_and_unit_legal_actions() {
+        let mut sim_state = create_solo_game(TEST_SEED, Hero::Arythea);
+        place_initial_tiles(&mut sim_state);
+        let mut undo = UndoStack::new();
+        let mut chosen_indices = Vec::new();
+
+        // Step 0: SelectTactic (struct variant)
+        let tactic_set = enumerate_legal_actions(&sim_state, 0);
+        let tactic_idx = tactic_set
+            .actions
+            .iter()
+            .position(|a| matches!(a, LegalAction::SelectTactic { .. }))
+            .expect("SelectTactic should be legal on initial frame");
+        apply_legal_action(
+            &mut sim_state,
+            &mut undo,
+            0,
+            &tactic_set.actions[tactic_idx],
+            tactic_set.epoch,
+        )
+        .expect("apply SelectTactic");
+        chosen_indices.push(tactic_idx);
+
+        // Step 1: PlayCardBasic (struct variant)
+        let card_set = enumerate_legal_actions(&sim_state, 0);
+        let card_idx = card_set
+            .actions
+            .iter()
+            .position(|a| matches!(a, LegalAction::PlayCardBasic { .. }))
+            .expect("PlayCardBasic should be legal after selecting tactic");
+        apply_legal_action(
+            &mut sim_state,
+            &mut undo,
+            0,
+            &card_set.actions[card_idx],
+            card_set.epoch,
+        )
+        .expect("apply PlayCardBasic");
+        chosen_indices.push(card_idx);
+
+        // Step 2: EndTurn (unit variant)
+        let end_turn_set = enumerate_legal_actions(&sim_state, 0);
+        let end_turn_idx = end_turn_set
+            .actions
+            .iter()
+            .position(|a| matches!(a, LegalAction::EndTurn))
+            .expect("EndTurn should be legal after playing a card");
+        chosen_indices.push(end_turn_idx);
+
+        let replay = ReplayFile {
+            seed: TEST_SEED,
+            hero: HERO_ARYTHEA.to_string(),
+            actions: chosen_indices,
+            steps: None,
+            fame: None,
+            episode: None,
+        };
+        let (artifact, _) = build_replay_artifact(&replay);
+        let raw = serde_json::to_string(&artifact).expect("serialize v2 artifact");
+        let parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse artifact JSON");
+
+        assert_eq!(parsed["artifact_version"], REPLAY_ARTIFACT_VERSION);
+        let log = parsed["messageLog"].as_array().expect("messageLog array");
+        assert_eq!(log.len(), 4);
+
+        // Frame 0 omits pre-action fields
+        let f0_payload = &log[0]["payload"];
+        assert!(f0_payload.get("legal_actions").is_none());
+        assert!(f0_payload.get("chosen_action").is_none());
+        assert!(f0_payload.get("chosen_action_index").is_none());
+
+        let mut decoded_chosen = Vec::new();
+        for frame in &log[1..] {
+            let payload = &frame["payload"];
+            let legal_actions: Vec<LegalAction> =
+                serde_json::from_value(payload["legal_actions"].clone())
+                    .expect("deserialize legal_actions as Vec<LegalAction>");
+            let chosen_action: Option<LegalAction> =
+                serde_json::from_value(payload["chosen_action"].clone())
+                    .expect("deserialize chosen_action as Option<LegalAction>");
+            let chosen_action = chosen_action.expect("step frame has chosen_action");
+            let chosen_idx = payload["chosen_action_index"]
+                .as_u64()
+                .expect("chosen_action_index is integer") as usize;
+            assert_eq!(legal_actions[chosen_idx], chosen_action);
+            decoded_chosen.push(chosen_action);
+        }
+
+        assert!(matches!(decoded_chosen[0], LegalAction::SelectTactic { .. }));
+        assert!(matches!(decoded_chosen[1], LegalAction::PlayCardBasic { .. }));
+        assert!(matches!(decoded_chosen[2], LegalAction::EndTurn));
+        // Unit variant encodes as a bare PascalCase JSON string
+        assert_eq!(log[3]["payload"]["chosen_action"], "EndTurn");
+        assert!(log[1]["payload"]["chosen_action"].is_object());
     }
 }

@@ -17,7 +17,7 @@ import {
   UNIT_STATE_READY,
   UNIT_UTEM_SWORDSMEN,
 } from "@mage-knight/shared";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import {
   AnimationDispatcherProvider,
   useAnimationDispatcher,
@@ -157,6 +157,7 @@ describe("tooltip animation stagger indices", () => {
       },
       enemies: [],
       rampagingEnemies: [],
+      ruinsToken: null,
       shieldTokens: [],
     };
     const html = renderToStaticMarkup(
@@ -329,6 +330,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
       },
       enemies: [],
       rampagingEnemies: [],
+      ruinsToken: null,
       shieldTokens: [],
     };
     const siteLegalActions: LegalAction[] = ["BeginInteraction"];
@@ -409,6 +411,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
         declaredAttackTargets: null,
         declaredAttackType: null,
         declaredAttackArmorNeeded: null,
+        isCombatWon: false,
       };
       await act(async () => {
         harness.root.render(renderGrid({ q: 0, r: 0 }, combatState));
@@ -441,6 +444,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
       },
       enemies: [],
       rampagingEnemies: [],
+      ruinsToken: null,
       shieldTokens: [],
     };
     const state = createMinimalState({

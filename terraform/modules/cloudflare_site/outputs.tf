@@ -4,7 +4,7 @@ output "assets_bucket_name" {
 }
 
 output "assets_base_url_v1" {
-  description = "Pinned asset base URL to use for VITE_ASSETS_BASE_URL after assets are uploaded."
+  description = "Pinned asset base URL to use for MK_ASSETS_BASE_URL after assets are uploaded."
   value       = "https://${local.assets_hostname}/${var.asset_pack_path}"
 }
 

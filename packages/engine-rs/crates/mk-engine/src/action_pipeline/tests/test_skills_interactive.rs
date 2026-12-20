@@ -1,12 +1,18 @@
 use super::*;
 use crate::legal_actions::enumerate_legal_actions;
 use mk_data::cards::{CARD_MARCH, CARD_SPACE_BENDING, CARD_WOUND};
-use mk_data::enemies::{ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW};
+use mk_data::enemies::{
+    ENEMY_CRYSTAL_SPRITES, ENEMY_DIGGERS, ENEMY_HYDRA, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS,
+    ENEMY_SHADOW,
+};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
-    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
-    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_MANA_OVERLOAD,
+    SKILL_ARYTHEA_POWER_OF_PAIN, SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE,
+    SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_CURSE, SKILL_KRANG_MANA_ENHANCEMENT,
+    SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_MANA_OVERLOAD,
+    SKILL_WOLFHAWK_WOLFS_HOWL,
 };
+use mk_data::units::UNIT_PEASANTS;
 use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
 
 // =========================================================================
@@ -207,7 +213,7 @@ fn ritual_of_pain_discard_0_wounds() {
             LegalAction::ResolveChoice { choice_index: 1 },
         ]
     );
-    assert_eq!(client_options, vec!["Skip", "Discard 1 wound(s)"]);
+    assert_eq!(client_options, vec!["Skip", "Throw away 1 wound(s)"]);
     assert_eq!(state.wound_pile_count, Some(10));
     assert_eq!(
         state.players[0].hand,
@@ -230,7 +236,7 @@ fn ritual_of_pain_discard_1_wound() {
             LegalAction::ResolveChoice { choice_index: 1 },
         ]
     );
-    assert_eq!(client_options, vec!["Skip", "Discard 1 wound(s)"]);
+    assert_eq!(client_options, vec!["Skip", "Throw away 1 wound(s)"]);
     assert_eq!(state.wound_pile_count, Some(11));
     assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
     assert!(state.players[0].discard.is_empty());
@@ -256,7 +262,7 @@ fn ritual_of_pain_discard_2_wounds() {
     );
     assert_eq!(
         client_options,
-        vec!["Skip", "Discard 1 wound(s)", "Discard 2 wound(s)"]
+        vec!["Skip", "Throw away 1 wound(s)", "Throw away 2 wound(s)"]
     );
     assert_eq!(state.wound_pile_count, Some(12));
     assert_eq!(
@@ -478,15 +484,25 @@ fn natures_vengeance_cumbersome_spend_move() {
 
 #[test]
 fn natures_vengeance_excludes_summoners() {
-    let (state, _undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_ORC_SUMMONERS],
-    );
-    // orc_summoners has Summon ability → should NOT show UseSkill
-    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a|
-        matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
-    ));
+    use mk_data::enemies::ENEMY_DRAGON_SUMMONER;
+
+    for summoner in [ENEMY_ORC_SUMMONERS, ENEMY_DRAGON_SUMMONER] {
+        let (state, _undo) = setup_two_player_combat_with_skill(
+            Hero::Braevalar,
+            SKILL_BRAEVALAR_NATURES_VENGEANCE,
+            &[summoner],
+        );
+        // Summoners (top-level or per-attack like Dragon Summoner) → should NOT show UseSkill
+        let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+        assert!(
+            !actions.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::UseSkill { skill_id }
+                    if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+            )),
+            "Nature's Vengeance must exclude summoner {summoner}"
+        );
+    }
 }
 
 #[test]
@@ -505,19 +521,271 @@ fn natures_vengeance_allows_arcane_immune() {
 }
 
 #[test]
-fn natures_vengeance_center_penalty() {
+fn natures_vengeance_multi_attack_targets_single_attack() {
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_PROWLERS],
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_HYDRA],
     );
     activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
-    // NaturesVengeanceAttackBonus marker in center
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::NaturesVengeanceAttackBonus {
-            amount
-        } if *amount == 1)
-        && matches!(&m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
-        && matches!(&m.duration, mk_types::modifier::ModifierDuration::Round)
-    ));
+    assert!(
+        state.players[0].pending.has_active(),
+        "Multi-attack enemy (Hydra) must prompt for which attack index to reduce"
+    );
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "Token must not be placed in center until attack index selection completes"
+    );
+    let client = crate::client_state::to_client_state(&state, &state.players[0].id);
+    assert_eq!(
+        client.players[0].pending.as_ref().unwrap().options,
+        vec!["Target attack 1", "Target attack 2", "Target attack 3"]
+    );
+
+    resolve_choice(&mut state, &mut undo, 1);
+    assert!(!state.players[0].pending.has_active());
+    assert!(
+        state.interactive_skill_center.iter().any(|p| {
+            p.skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+                && p.owner_id == state.players[0].id
+                && p.payload == InteractiveSkillPayload::NaturesVengeance
+        }),
+        "Token must be placed in center after attack index selection"
+    );
+
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = crate::combat_resolution::enemy_definition(enemy).unwrap();
+    let pid = &state.players[0].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 0, &state.active_modifiers, pid).damage,
+        2,
+        "Unselected attack 0 must remain at printed damage 2"
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 1, &state.active_modifiers, pid).damage,
+        1,
+        "Selected attack 1 must be reduced from 2 to 1"
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 2, &state.active_modifiers, pid).damage,
+        2,
+        "Unselected attack 2 must remain at printed damage 2"
+    );
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::GrantEnemyAbility {
+                ability: EnemyAbilityType::Cumbersome
+            }
+        )
+    }));
+
+    // Undo reverts both modifier and center placement cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(state.players[0].pending.has_active());
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.active_modifiers.is_empty());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(!state.players[0].pending.has_active());
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.active_modifiers.is_empty());
+    assert!(state.players[0].skill_flip_state.flipped_skills.is_empty());
+}
+
+#[test]
+fn natures_vengeance_multi_enemy_with_summoner_and_multi_attack_selection() {
+    // Orc Summoners (excluded) + Prowlers (1 attack) + Hydra (3 attacks) -> prompts for Prowlers vs Hydra,
+    // then selecting Hydra prompts for attack index, reduces only chosen attack, and places in center.
+    let (mut state, mut undo) = setup_two_player_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_HYDRA],
+    );
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let legal = enumerate_legal_actions(&state, 0).actions;
+    assert_eq!(legal.len(), 2, "Only Prowlers and Hydra should be eligible (Summoner excluded)");
+
+    // Select Hydra (index 1)
+    resolve_choice(&mut state, &mut undo, 1);
+    assert!(
+        state.players[0].pending.has_active(),
+        "Selecting multi-attack Hydra should prompt for attack index"
+    );
+    assert!(state.interactive_skill_center.is_empty());
+
+    // Select attack index 0
+    resolve_choice(&mut state, &mut undo, 0);
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.interactive_skill_center.len(), 1);
+
+    let combat = state.combat.as_ref().unwrap();
+    let hydra = &combat.enemies[2];
+    let def = crate::combat_resolution::enemy_definition(hydra).unwrap();
+    let pid = &state.players[0].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, hydra, def, 0, &state.active_modifiers, pid).damage,
+        1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, hydra, def, 1, &state.active_modifiers, pid).damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, hydra, def, 2, &state.active_modifiers, pid).damage,
+        2
+    );
+}
+
+#[test]
+fn natures_vengeance_return_multi_attack_other_player_and_solo_next_turn() {
+    // 1. Multiplayer return by player 1 against Hydra
+    let (mut state, mut undo) = setup_two_player_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_PROWLERS],
+    );
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    state.combat = None;
+    switch_to_player_1(&mut state);
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_HYDRA,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut state, 1, &tokens, false, None, Default::default())
+        .unwrap();
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
+    });
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.players[1].pending.has_active());
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 2 }
+    });
+    assert!(!state.players[1].pending.has_active());
+
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = crate::combat_resolution::enemy_definition(enemy).unwrap();
+    let p1_id = &state.players[1].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 0, &state.active_modifiers, p1_id).damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 1, &state.active_modifiers, p1_id).damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(combat, enemy, def, 2, &state.active_modifiers, p1_id).damage,
+        1
+    );
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::GrantEnemyAbility {
+                ability: EnemyAbilityType::Cumbersome
+            }
+        ) && m.created_by_player_id == *p1_id
+    }));
+
+    // 2. Solo next-turn return against Hydra
+    let (mut solo, mut solo_undo) = setup_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_PROWLERS],
+    );
+    activate_skill(&mut solo, &mut solo_undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    solo.combat = None;
+    solo.active_modifiers.clear();
+    solo.turn_number += 1;
+    let hydra_tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_HYDRA,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut solo, 0, &hydra_tokens, false, None, Default::default())
+        .unwrap();
+
+    apply_enumerated(&mut solo, &mut solo_undo, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
+    });
+    assert!(solo.players[0].pending.has_active());
+    resolve_choice(&mut solo, &mut solo_undo, 1);
+    assert!(!solo.players[0].pending.has_active());
+
+    let s_combat = solo.combat.as_ref().unwrap();
+    let s_enemy = &s_combat.enemies[0];
+    let s_def = crate::combat_resolution::enemy_definition(s_enemy).unwrap();
+    let s_pid = &solo.players[0].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(s_combat, s_enemy, s_def, 0, &solo.active_modifiers, s_pid).damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(s_combat, s_enemy, s_def, 1, &solo.active_modifiers, s_pid).damage,
+        1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(s_combat, s_enemy, s_def, 2, &solo.active_modifiers, s_pid).damage,
+        2
+    );
+}
+
+#[test]
+fn natures_vengeance_center_no_penalty_for_other_player() {
+    let (mut state, mut undo) = setup_two_player_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_PROWLERS],
+    );
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+
+    assert!(
+        state.interactive_skill_center.iter().any(|p| {
+            p.skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+                && p.owner_id == state.players[0].id
+                && p.payload == InteractiveSkillPayload::NaturesVengeance
+        }),
+        "Nature's Vengeance must sit in center"
+    );
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.scope, mk_types::modifier::ModifierScope::OtherPlayers)),
+        "Co-op Nature's Vengeance must emit zero OtherPlayers penalty modifiers"
+    );
+
+    // Another player entering combat while Nature's Vengeance is in center faces normal printed attack.
+    state.combat = None;
+    switch_to_player_1(&mut state);
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_PROWLERS,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut state, 1, &tokens, false, None, Default::default())
+        .unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = crate::combat_resolution::enemy_definition(enemy).unwrap();
+    let p1_id = &state.players[1].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            enemy,
+            def,
+            0,
+            &state.active_modifiers,
+            p1_id
+        )
+        .damage,
+        4,
+        "Other player must face Prowlers' normal printed attack 4 with zero +1 penalty"
+    );
 }
 
 // ---- Infrastructure ----
@@ -780,6 +1048,139 @@ fn ritual_of_pain_wounds_not_playable_sideways_until_returned() {
             None,
         ),
         3
+    );
+}
+
+#[test]
+fn ritual_of_pain_returner_consumed_after_one_wound() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.current_player_index, 1);
+
+    state.players[1].hand = vec![
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_MARCH),
+    ];
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+
+    // 1st Wound plays sideways for 3 and consumes the returner bonus.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_WOUND
+        )
+    });
+    assert_eq!(state.players[1].move_points, 3);
+
+    // 2nd Wound cannot be played sideways.
+    let after_first = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        !after_first.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_WOUND
+        )),
+        "2nd Wound must not be playable sideways after Ritual of Pain returner bonus is consumed"
+    );
+}
+
+#[test]
+fn ritual_of_pain_returner_and_power_of_pain_consume_winning_first() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1]
+        .skills
+        .push(SkillId::from(SKILL_ARYTHEA_POWER_OF_PAIN));
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.current_player_index, 1);
+
+    state.players[1].hand = vec![
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_MARCH),
+    ];
+
+    // Activate Power of Pain (2) AND return Ritual of Pain (3).
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POWER_OF_PAIN
+        )
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+
+    // 1st Wound plays sideways for 3 -> consumes Ritual of Pain only, leaving Power of Pain intact.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_WOUND
+        )
+    });
+    assert_eq!(state.players[1].move_points, 3);
+
+    // 2nd Wound plays sideways for 2 -> consumes Power of Pain.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                card_id,
+                sideways_as: SidewaysAs::Move,
+                ..
+            } if card_id.as_str() == CARD_WOUND
+        )
+    });
+    assert_eq!(state.players[1].move_points, 5);
+
+    // 3rd Wound cannot be played sideways.
+    let after_second = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        !after_second.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_WOUND
+        )),
+        "3rd Wound must not be playable sideways after both Ritual of Pain and Power of Pain are consumed"
     );
 }
 
@@ -1242,8 +1643,8 @@ fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
         "Returner should receive Turn/SelfScope TerrainCost(-1)"
     );
 
-    // 2. Out-of-turn return of Nature's Vengeance removes only Round/OtherPlayers
-    //    NaturesVengeanceAttackBonus and preserves owner's Combat/OneEnemy Attack(-1) + Cumbersome.
+    // 2. Out-of-turn return of Nature's Vengeance preserves owner's Combat/OneEnemy Attack(-1) + Cumbersome
+    //    and emits zero OtherPlayers modifiers.
     let (mut combat_state, mut combat_undo) = setup_two_player_combat_with_skill(
         Hero::Braevalar,
         SKILL_BRAEVALAR_NATURES_VENGEANCE,
@@ -1252,21 +1653,24 @@ fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
     apply_enumerated(&mut combat_state, &mut combat_undo, |a| {
         matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
     });
-    assert!(combat_state.active_modifiers.iter().any(|m| {
-        matches!(m.scope, ModifierScope::OtherPlayers)
-            && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
-    }));
+    assert!(
+        !combat_state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "Placing Nature's Vengeance in center must emit zero OtherPlayers modifiers"
+    );
 
     apply_enumerated_for(&mut combat_state, &mut combat_undo, 1, |a| {
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
     });
     assert!(combat_state.interactive_skill_center.is_empty());
     assert!(
-        !combat_state.active_modifiers.iter().any(|m| {
-            matches!(m.scope, ModifierScope::OtherPlayers)
-                && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })
-        }),
-        "OtherPlayers NaturesVengeanceAttackBonus must be removed on return"
+        !combat_state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "Zero OtherPlayers modifiers after return"
     );
     assert!(
         combat_state.active_modifiers.iter().any(|m| {
@@ -1552,11 +1956,11 @@ fn source_opening_end_to_end_in_turn_and_out_of_turn_across_real_end_turn() {
 
 #[test]
 fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
-    use mk_types::modifier::{ModifierEffect, ModifierScope, ModifierSource};
+    use mk_types::modifier::ModifierScope;
 
     // Setup 2-player game where BOTH player 0 and player 1 hold center placements simultaneously
-    // (including Mana Overload, Mana Enhancement, Source Opening, and Nature's Vengeance with
-    // OtherPlayers modifiers) plus an unsettled pending Source Opening return.
+    // (including Mana Overload, Mana Enhancement, Source Opening, and Nature's Vengeance)
+    // plus an unsettled pending Source Opening return.
     let (mut state, mut undo) =
         setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     state.source.dice.clear();
@@ -1601,6 +2005,12 @@ fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
         &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
         InteractiveSkillPayload::NaturesVengeance,
     );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+        InteractiveSkillPayload::WolfsHowl,
+    );
 
     // Player 1's placements + returned Source Opening settlement
     crate::skills::skills_interactive::place_skill_in_center(
@@ -1615,6 +2025,12 @@ fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
         &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
         InteractiveSkillPayload::NaturesVengeance,
     );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        1,
+        &SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+        InteractiveSkillPayload::WolfsHowl,
+    );
     state
         .pending_source_opening_returns
         .push(ReturnedSourceOpening {
@@ -1624,8 +2040,8 @@ fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
         });
 
     // 1. The Right Moment via real ActivateTactic + EndTurn:
-    //    increments turn_number, expires ALL of player 0's placements + OtherPlayers modifiers,
-    //    and leaves player 1's placements, OtherPlayers modifier, and Source Opening settlement intact.
+    //    increments turn_number, expires ALL of player 0's placements,
+    //    and leaves player 1's placements and Source Opening settlement intact.
     let turn_before = state.turn_number;
     apply_enumerated_for(&mut state, &mut undo, 0, |a| {
         matches!(a, LegalAction::ActivateTactic)
@@ -1647,17 +2063,11 @@ fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
             .iter()
             .filter(|p| p.owner_id.as_str() == TEST_PLAYER_1)
             .count(),
-        2,
+        3,
         "The Right Moment must leave player 1's placements intact"
     );
     assert!(!state.active_modifiers.iter().any(|m| {
         matches!(m.scope, ModifierScope::OtherPlayers)
-            && matches!(&m.source, ModifierSource::Skill { player_id, .. } if player_id.as_str() == TEST_PLAYER_0)
-    }));
-    assert!(state.active_modifiers.iter().any(|m| {
-        matches!(m.scope, ModifierScope::OtherPlayers)
-            && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
-            && matches!(&m.source, ModifierSource::Skill { player_id, .. } if player_id.as_str() == TEST_PLAYER_1)
     }));
     assert_eq!(state.pending_source_opening_returns.len(), 1);
 
@@ -1690,7 +2100,7 @@ fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
 
 #[test]
 fn round_cleanup_via_real_end_turn_clears_center_and_source_opening_returns() {
-    use mk_types::modifier::ModifierEffect;
+    use mk_types::modifier::ModifierScope;
 
     let (mut state, mut undo) =
         setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
@@ -1759,8 +2169,8 @@ fn round_cleanup_via_real_end_turn_clears_center_and_source_opening_returns() {
         !state
             .active_modifiers
             .iter()
-            .any(|m| matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })),
-        "end_round must expire Round-duration NaturesVengeanceAttackBonus modifiers"
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "Co-op interactive skills must have zero OtherPlayers modifiers"
     );
 }
 
@@ -1809,6 +2219,12 @@ fn gamestate_serde_round_trip_preserves_explicit_interactive_skill_center() {
             owner_id: PlayerId::from(TEST_PLAYER_0),
             placement_turn: 5,
             payload: InteractiveSkillPayload::SourceOpening,
+        },
+        InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+            owner_id: PlayerId::from(TEST_PLAYER_1),
+            placement_turn: 6,
+            payload: InteractiveSkillPayload::WolfsHowl,
         },
     ];
     state.pending_source_opening_returns = vec![ReturnedSourceOpening {
@@ -2267,7 +2683,7 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
 
 #[test]
 fn round_end_expires_unsettled_source_opening_extra_die_and_terminal_round_clears_center() {
-    use mk_types::modifier::{ModifierEffect, RuleOverride};
+    use mk_types::modifier::{ModifierScope, RuleOverride};
 
     // Part 1: Normal round end expires a returned Source Opening's Turn-duration ExtraSourceDie
     // modifier so it cannot leak into the next round when the returner didn't take a turn.
@@ -2357,8 +2773,1512 @@ fn round_end_expires_unsettled_source_opening_extra_die_and_terminal_round_clear
         !term
             .active_modifiers
             .iter()
-            .any(|m| matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })),
-        "terminal end_round must clear center OtherPlayers modifiers"
+            .any(|m| matches!(m.scope, ModifierScope::OtherPlayers)),
+        "Co-op interactive skills must have zero OtherPlayers modifiers"
+    );
+}
+
+fn setup_source_opening_with_dice(
+    dice: Vec<(&str, ManaColor, bool)>,
+) -> (GameState, UndoStack) {
+    let (mut state, undo) =
+        setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    state.time_of_day = TimeOfDay::Day;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.source.dice = dice
+        .into_iter()
+        .map(|(id, color, is_depleted)| SourceDie {
+            id: mk_types::ids::SourceDieId::from(id),
+            color,
+            is_depleted,
+            taken_by_player_id: None,
+        })
+        .collect();
+    (state, undo)
+}
+
+fn activate_and_return_source_opening(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    returner_idx: usize,
+) {
+    apply_enumerated(state, undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(state, undo, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    if state.current_player_index as usize != returner_idx {
+        state.current_player_index = returner_idx as u32;
+    }
+    apply_enumerated_for(state, undo, returner_idx, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+}
+
+#[test]
+fn source_opening_day_all_black_depleted_dice_reroll() {
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Black, true),
+        (DIE_1, ManaColor::Black, true),
+    ]);
+    // Ensure deterministic roll to a basic color so we observe is_depleted clearing.
+    state.rng = mk_types::rng::RngState::new(100);
+    let rng_before = state.rng.counter;
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+
+    match &state.players[0].pending.active {
+        Some(mk_types::pending::ActivePending::Choice(choice)) => {
+            assert!(
+                matches!(
+                    choice.resolution,
+                    mk_types::pending::ChoiceResolution::SourceOpeningDieSelect { ref die_ids }
+                        if die_ids.len() == 2
+                ),
+                "All depleted Black dice in Source must be offered for reroll"
+            );
+            assert_eq!(choice.options.len(), 3);
+        }
+        other => panic!("Expected SourceOpeningDieSelect, got {other:?}"),
+    }
+
+    // Reroll first Black die (index 1).
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(state.rng.counter > rng_before);
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::SourceOpening));
+    let rerolled = &state.source.dice[0];
+    assert_eq!(
+        rerolled.is_depleted,
+        crate::mana::is_depleted_for_time(rerolled.color, TimeOfDay::Day)
+    );
+    assert!(rerolled.taken_by_player_id.is_none());
+}
+
+#[test]
+fn source_opening_extra_basic_die_powers_two_actions_and_spell_then_action() {
+    // 1. Two Action cards using two basic Source dice.
+    let (mut two_actions, mut undo_a) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Blue, false),
+    ]);
+    two_actions.players[1].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(mk_data::cards::CARD_STAMINA),
+    ];
+    activate_and_return_source_opening(&mut two_actions, &mut undo_a, 1);
+
+    apply_enumerated_for(&mut two_actions, &mut undo_a, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut two_actions, &mut undo_a, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == mk_data::cards::CARD_STAMINA)
+    });
+    assert_eq!(two_actions.players[1].used_die_ids.len(), 2);
+    assert_eq!(two_actions.players[1].move_points, 8);
+
+    // 2. Spell first, then Action card second (no normal-slot starvation bug).
+    let (mut spell_then_action, mut undo_b) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Blue, false),
+        (DIE_1, ManaColor::Green, false),
+    ]);
+    spell_then_action.players[1].hand =
+        vec![CardId::from(CARD_SPACE_BENDING), CardId::from(CARD_MARCH)];
+    activate_and_return_source_opening(&mut spell_then_action, &mut undo_b, 1);
+
+    apply_enumerated_for(&mut spell_then_action, &mut undo_b, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    apply_enumerated_for(&mut spell_then_action, &mut undo_b, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    assert_eq!(spell_then_action.players[1].used_die_ids.len(), 2);
+    assert_eq!(spell_then_action.players[1].move_points, 4);
+}
+
+fn play_powered_with_die(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    card_id: &str,
+    mana_color: Option<BasicManaColor>,
+    expected_die_id: &str,
+) {
+    apply_enumerated_for(state, undo, player_idx, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id: cid, mana_color: mc, .. }
+                if cid.as_str() == card_id && (mana_color.is_none() || *mc == mana_color)
+        )
+    });
+    if let Some(mk_types::pending::ActivePending::Choice(choice)) =
+        &state.players[player_idx].pending.active
+    {
+        if let mk_types::pending::ChoiceResolution::ManaSourceSelect { payments, .. } =
+            &choice.resolution
+        {
+            let idx = payments
+                .iter()
+                .position(|p| match p.colored_source() {
+                    mk_types::pending::CardManaSource::Spend(info) => {
+                        info.die_id.as_deref() == Some(expected_die_id)
+                    }
+                    _ => false,
+                })
+                .unwrap_or_else(|| {
+                    panic!("Expected die {expected_die_id} in ManaSourceSelect options {payments:?}")
+                });
+            apply_enumerated_for(state, undo, player_idx, |a| {
+                *a == LegalAction::ResolveChoice { choice_index: idx }
+            });
+        }
+    }
+}
+
+#[test]
+fn source_opening_basic_only_order_independent_and_blocks_two_gold_or_gold_black() {
+    use mk_data::cards::{CARD_FIREBALL, CARD_STAMINA};
+    use mk_types::ids::{EnemyId, ModifierId};
+    use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride};
+    use mk_types::state::{CombatEnemy, CombatState};
+
+    const DIE_2: &str = "die_2";
+    const MOD_ALLOW_GOLD_NIGHT: &str = "allow_gold_at_night";
+    const ENEMY_INST_0: &str = "enemy_0";
+
+    // Case 1: basic (Green) first, then Gold -> allowed.
+    let (mut basic_then_gold, mut undo_1) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Gold, false),
+    ]);
+    basic_then_gold.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+    activate_and_return_source_opening(&mut basic_then_gold, &mut undo_1, 1);
+    play_powered_with_die(&mut basic_then_gold, &mut undo_1, 1, CARD_MARCH, None, DIE_0);
+    play_powered_with_die(&mut basic_then_gold, &mut undo_1, 1, CARD_STAMINA, None, DIE_1);
+    assert_eq!(basic_then_gold.players[1].used_die_ids.len(), 2);
+
+    // Case 2: Gold first, then basic (Green) -> allowed.
+    let (mut gold_then_basic, mut undo_2) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Gold, false),
+        (DIE_1, ManaColor::Green, false),
+    ]);
+    gold_then_basic.players[1].hand = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_MARCH)];
+    activate_and_return_source_opening(&mut gold_then_basic, &mut undo_2, 1);
+    play_powered_with_die(&mut gold_then_basic, &mut undo_2, 1, CARD_STAMINA, None, DIE_0);
+    play_powered_with_die(&mut gold_then_basic, &mut undo_2, 1, CARD_MARCH, None, DIE_1);
+    assert_eq!(gold_then_basic.players[1].used_die_ids.len(), 2);
+
+    // Case 3: Gold first, then 2nd Gold -> blocked!
+    let (mut gold_then_gold, mut undo_3) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Gold, false),
+        (DIE_1, ManaColor::Gold, false),
+    ]);
+    gold_then_gold.players[1].hand = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_MARCH)];
+    activate_and_return_source_opening(&mut gold_then_gold, &mut undo_3, 1);
+    play_powered_with_die(&mut gold_then_gold, &mut undo_3, 1, CARD_STAMINA, None, DIE_0);
+    let legal_after_gold = enumerate_legal_actions_with_undo(&gold_then_gold, 1, &undo_3);
+    assert!(
+        !legal_after_gold
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)),
+        "2nd Gold die must not be allowed via Source Opening basic-only slot"
+    );
+
+    // Case 4: Strong Spell with Gold + Black -> blocked (2 non-basic dice need 2 normal slots),
+    // while Red + Black -> allowed.
+    let (mut strong_gold_black, mut undo_4) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Gold, false),
+        (DIE_1, ManaColor::Black, false),
+    ]);
+    strong_gold_black.time_of_day = TimeOfDay::Night;
+    strong_gold_black.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    strong_gold_black.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ALLOW_GOLD_NIGHT),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: strong_gold_black.players[1].id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::AllowGoldAtNight,
+        },
+        created_at_round: 1,
+        created_by_player_id: strong_gold_black.players[1].id.clone(),
+    });
+    activate_and_return_source_opening(&mut strong_gold_black, &mut undo_4, 1);
+    strong_gold_black.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        enemies: vec![CombatEnemy {
+            instance_id: CombatInstanceId::from(ENEMY_INST_0),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: false,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: Default::default(),
+        }],
+        ..CombatState::default()
+    }));
+    let legal_strong_gb = enumerate_legal_actions_with_undo(&strong_gold_black, 1, &undo_4);
+    assert!(
+        !legal_strong_gb
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FIREBALL)),
+        "Strong spell paid with Gold + Black must not fit in 1 normal + 1 basic-only Source Opening slot"
+    );
+
+    // Add a basic Red die -> now Red + Black fits!
+    strong_gold_black.source.dice.push(SourceDie {
+        id: mk_types::ids::SourceDieId::from(DIE_2),
+        color: ManaColor::Red,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let legal_strong_rb = enumerate_legal_actions_with_undo(&strong_gold_black, 1, &undo_4);
+    assert!(
+        legal_strong_rb
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FIREBALL)),
+        "Strong spell paid with Red + Black must be allowed via 1 normal + 1 Source Opening slot"
+    );
+}
+
+#[test]
+fn source_opening_strong_spell_red_plus_black_grants_red_crystal_and_reroll() {
+    use mk_data::cards::CARD_FIREBALL;
+    use mk_types::ids::EnemyId;
+    use mk_types::state::{CombatEnemy, CombatState};
+
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Red, false),
+        (DIE_1, ManaColor::Black, false),
+    ]);
+    const ENEMY_INST_0: &str = "enemy_0";
+    state.time_of_day = TimeOfDay::Night;
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    activate_and_return_source_opening(&mut state, &mut undo, 1);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        enemies: vec![CombatEnemy {
+            instance_id: CombatInstanceId::from(ENEMY_INST_0),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: false,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: Default::default(),
+        }],
+        ..CombatState::default()
+    }));
+
+    // Cast Fireball powered (Red + Black) — used_die_ids ends with Black.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FIREBALL)
+    });
+    assert_eq!(state.players[1].used_die_ids.len(), 2);
+    assert_eq!(state.players[1].used_die_ids[1].as_str(), DIE_1);
+
+    // Exit combat before ending turn (Attack phase EndCombatPhase closes combat).
+    for phase in [CombatPhase::Block, CombatPhase::AssignDamage, CombatPhase::Attack] {
+        state.combat.as_mut().unwrap().phase = phase;
+        apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+            matches!(a, LegalAction::EndCombatPhase)
+        });
+    }
+
+    let red_before = state.players[0].crystals.red;
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    assert_eq!(
+        state.players[0].crystals.red,
+        red_before + 1,
+        "Strong spell (Red + Black) must still grant Goldyx a Red crystal"
+    );
+    assert!(
+        matches!(
+            state.players[1].pending.active,
+            Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+                if die_id.as_str() == DIE_0
+        ),
+        "SourceOpeningReroll must prompt for the basic Red die, not Black"
+    );
+}
+
+#[test]
+fn source_opening_forfeit_and_skipped_turn_clean_up_pending_returns() {
+    // 1. Forfeit turn removes forfeiting player's pending_source_opening_returns while preserving others'.
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Blue, false),
+    ]);
+    // Player 1 returns Source Opening out-of-turn during Player 0's turn, then Player 0 announces
+    // end of round and ends turn -> Player 1 has empty hand & deck and must forfeit.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    state.players[1].hand.clear();
+    state.players[1].deck.clear();
+    state.end_of_round_announced_by = Some(PlayerId::from(TEST_PLAYER_0));
+    state.players_with_final_turn = vec![PlayerId::from(TEST_PLAYER_1), PlayerId::from(TEST_PLAYER_0)];
+    state.current_player_index = 1;
+
+    // Add an unrelated player's entry to verify retain() is scoped to the forfeiting player.
+    state.pending_source_opening_returns.push(ReturnedSourceOpening {
+        owner_id: PlayerId::from(TEST_PLAYER_1),
+        returning_player_id: PlayerId::from(TEST_PLAYER_0),
+        used_die_count_at_return: 0,
+    });
+    assert_eq!(state.pending_source_opening_returns.len(), 2);
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ForfeitTurn)
+    });
+    assert_eq!(state.pending_source_opening_returns.len(), 1);
+    assert_eq!(
+        state.pending_source_opening_returns[0].returning_player_id.as_str(),
+        TEST_PLAYER_0
+    );
+
+    // 2. Flipped-token skipped turn removes skipped player's pending_source_opening_returns.
+    let mut skip_state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Goldyx, Hero::Tovak, Hero::Arythea],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    let mut skip_undo = UndoStack::new();
+    skip_state.round_phase = RoundPhase::PlayerTurns;
+    skip_state.phase = GamePhase::Round;
+    skip_state.time_of_day = TimeOfDay::Day;
+    skip_state.turn_order = skip_state.players.iter().map(|p| p.id.clone()).collect();
+    skip_state.current_player_index = 0;
+    skip_state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    skip_state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    skip_state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_GOLDYX_SOURCE_OPENING));
+    skip_state.source.dice = vec![SourceDie {
+        id: mk_types::ids::SourceDieId::from(DIE_0),
+        color: ManaColor::Green,
+        is_depleted: false,
+        taken_by_player_id: None,
+    }];
+
+    apply_enumerated(&mut skip_state, &mut skip_undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut skip_state, &mut skip_undo, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+    // Player 1 returns Source Opening out-of-turn during Player 0's turn, then gets skipped.
+    apply_enumerated_for(&mut skip_state, &mut skip_undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    skip_state.pending_source_opening_returns.push(ReturnedSourceOpening {
+        owner_id: skip_state.players[0].id.clone(),
+        returning_player_id: skip_state.players[2].id.clone(),
+        used_die_count_at_return: 0,
+    });
+    skip_state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+    play_march_and_end_turn(&mut skip_state, &mut skip_undo, 0);
+    assert_eq!(skip_state.current_player_index, 2);
+    assert_eq!(skip_state.pending_source_opening_returns.len(), 1);
+    assert_eq!(
+        skip_state.pending_source_opening_returns[0].returning_player_id,
+        skip_state.players[2].id
+    );
+}
+
+#[test]
+fn source_opening_extra_basic_die_unlocks_non_spell_mana_uses() {
+    use mk_data::cards::{CARD_CRYSTALLIZE, CARD_FIREBALL, CARD_MANA_BOLT, CARD_PURE_MAGIC, CARD_SONG_OF_WIND};
+    use mk_data::enemies::ENEMY_PROWLERS;
+    use mk_data::skills::{SKILL_ARYTHEA_POLARIZATION, SKILL_GOLDYX_UNIVERSAL_POWER};
+    use mk_data::units::UNIT_FIRE_MAGES;
+    use mk_types::hex::HexCoord;
+    use mk_types::ids::{EnemyId, RuinsTokenId, UnitId, UnitInstanceId};
+    use mk_types::state::{CombatEnemy, CombatState, PlayerUnit, RuinsToken, Site};
+
+    const UNIT_INST_FM: &str = "unit_fm";
+    const ENEMY_INST_0: &str = "enemy_0";
+    const ALTAR_BLUE: &str = "altar_blue";
+
+    // Helper: player 1 has Source Opening returned and spends Gold die (normal slot) first,
+    // leaving only the basic-only Source Opening slot for each non-spell use.
+    let setup_after_gold = |dice: Vec<(&str, ManaColor)>| {
+        let (mut state, mut undo) = setup_source_opening_with_dice(
+            dice.into_iter().map(|(id, c)| (id, c, false)).collect(),
+        );
+        state.players[1].pure_mana.clear();
+        state.players[1].crystals = Crystals::default();
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        activate_and_return_source_opening(&mut state, &mut undo, 1);
+        play_powered_with_die(&mut state, &mut undo, 1, CARD_MARCH, None, DIE_0);
+        assert_eq!(state.players[1].used_die_ids.len(), 1);
+        (state, undo)
+    };
+
+    // 1. Unit ability (Fire Mages powered Red ability).
+    let (mut unit_state, mut unit_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Red)]);
+    unit_state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from(UNIT_INST_FM),
+        unit_id: UnitId::from(UNIT_FIRE_MAGES),
+        level: 3,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    unit_state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        enemies: vec![CombatEnemy {
+            instance_id: mk_types::ids::CombatInstanceId::from(ENEMY_INST_0),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: false,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: Default::default(),
+        }],
+        ..CombatState::default()
+    }));
+    apply_enumerated_for(&mut unit_state, &mut unit_undo, 1, |a| {
+        matches!(a, LegalAction::ActivateUnit { ability_index: 1, .. })
+    });
+    assert_eq!(unit_state.players[1].used_die_ids.len(), 2);
+
+    // 2. BuySpell at Mage Tower.
+    let (mut buy_state, mut buy_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Red)]);
+    let pos = buy_state.players[1].position.unwrap();
+    if let Some(hex) = buy_state.map.hexes.get_mut(&pos.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::MageTower,
+            owner: Some(buy_state.players[1].id.clone()),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    buy_state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    buy_state.players[1].influence_points = 7;
+    apply_enumerated_for(&mut buy_state, &mut buy_undo, 1, |a| {
+        matches!(a, LegalAction::BeginInteraction)
+    });
+    apply_enumerated_for(&mut buy_state, &mut buy_undo, 1, |a| {
+        matches!(a, LegalAction::BuySpell { .. })
+    });
+    assert_eq!(buy_state.players[1].used_die_ids.len(), 2);
+
+    // 3. Altar tribute (altar_blue using Gold die + Blue die -> 2 Blue tokens + 1 Blue die or 1 Blue crystal + Blue token + Blue die).
+    let (mut altar_state, mut altar_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    let altar_pos = altar_state.players[1].position.unwrap();
+    if let Some(hex) = altar_state.map.hexes.get_mut(&altar_pos.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::AncientRuins,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.ruins_token = Some(RuinsToken {
+            token_id: RuinsTokenId::from(ALTAR_BLUE),
+            is_revealed: true,
+        });
+    }
+    altar_state.players[1].pure_mana.extend([
+        ManaToken { color: ManaColor::Blue, source: ManaTokenSource::Effect, cannot_power_spells: false },
+        ManaToken { color: ManaColor::Blue, source: ManaTokenSource::Effect, cannot_power_spells: false },
+    ]);
+    apply_enumerated_for(&mut altar_state, &mut altar_undo, 1, |a| {
+        matches!(a, LegalAction::AltarTribute { .. })
+    });
+    assert_eq!(altar_state.players[1].used_die_ids.len(), 2);
+
+    // 4. Lake movement (Song of Wind powered via White token + Blue Source Opening die).
+    let (mut lake_state, mut lake_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    lake_state.players[1].hand = vec![CardId::from(CARD_SONG_OF_WIND)];
+    lake_state.players[1].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    lake_state.players[1].move_points = 0;
+    let player_pos = lake_state.players[1].position.unwrap();
+    let lake_pos = HexCoord::new(player_pos.q + 1, player_pos.r);
+    if let Some(hex) = lake_state.map.hexes.get_mut(&lake_pos.key()) {
+        hex.terrain = Terrain::Lake;
+        hex.enemies.clear();
+        hex.rampaging_enemies.clear();
+    }
+    apply_enumerated_for(&mut lake_state, &mut lake_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SONG_OF_WIND)
+    });
+    apply_enumerated_for(&mut lake_state, &mut lake_undo, 1, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 1 } // Pay 1 Blue mana
+    });
+    apply_enumerated_for(&mut lake_state, &mut lake_undo, 1, |a| {
+        matches!(a, LegalAction::Move { target, .. } if *target == lake_pos)
+    });
+    assert_eq!(lake_state.players[1].position, Some(lake_pos));
+    assert_eq!(lake_state.players[1].used_die_ids.len(), 2);
+
+    // 5. Pure Magic (basic effect spends White die after Gold die).
+    let (mut pm_state, mut pm_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::White)]);
+    pm_state.players[1].hand = vec![CardId::from(CARD_PURE_MAGIC)];
+    apply_enumerated_for(&mut pm_state, &mut pm_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_PURE_MAGIC)
+    });
+    assert_eq!(pm_state.players[1].used_die_ids.len(), 2);
+    assert_eq!(pm_state.players[1].influence_points, 4);
+
+    // 6. Mana Bolt (cast with Blue token + Blue die for bolt effect).
+    let (mut mb_state, mut mb_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    mb_state.players[1].hand = vec![CardId::from(CARD_MANA_BOLT)];
+    mb_state.players[1].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    mb_state.combat = unit_state.combat.clone();
+    apply_enumerated_for(&mut mb_state, &mut mb_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_BOLT)
+    });
+    apply_enumerated_for(&mut mb_state, &mut mb_undo, 1, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(mb_state.players[1].used_die_ids.len(), 2);
+
+    // 7. Crystallize (basic effect crystallizes Blue die).
+    let (mut crys_state, mut crys_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    crys_state.players[1].hand = vec![CardId::from(CARD_CRYSTALLIZE)];
+    apply_enumerated_for(&mut crys_state, &mut crys_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CRYSTALLIZE)
+    });
+    assert_eq!(crys_state.players[1].used_die_ids.len(), 2);
+    assert_eq!(crys_state.players[1].crystals.blue, 1);
+
+    // 8. Universal Power (spends Blue die).
+    let (mut up_state, mut up_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    up_state.players[1].skills.push(SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER));
+    apply_enumerated_for(&mut up_state, &mut up_undo, 1, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_UNIVERSAL_POWER)
+    });
+    assert_eq!(up_state.players[1].used_die_ids.len(), 2);
+
+    // 9. Polarization (converts Blue die to Red token).
+    let (mut pol_state, mut pol_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
+    pol_state.players[1].skills.push(SkillId::from(SKILL_ARYTHEA_POLARIZATION));
+    apply_enumerated_for(&mut pol_state, &mut pol_undo, 1, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)
+    });
+    assert_eq!(pol_state.players[1].used_die_ids.len(), 2);
+    assert!(pol_state.players[1].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
+// ---- Howl of the Pack (Wolf's Howl) ----
+
+#[test]
+fn wolfs_howl_combat_usable_and_blocked_during_interaction() {
+    let (mut state, _undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    let can_use = |s: &GameState| {
+        enumerate_legal_actions(s, 0).actions.iter().any(|a| {
+            matches!(
+                a,
+                LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+            )
+        })
+    };
+
+    // Blocked while interacting.
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    assert!(
+        !can_use(&state),
+        "Wolf's Howl must not be usable while interacting"
+    );
+    state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
+
+    // Usable across combat phases.
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_PROWLERS,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack] {
+        state.combat.as_mut().unwrap().phase = phase;
+        assert!(
+            can_use(&state),
+            "Wolf's Howl must be usable during {phase:?} phase"
+        );
+    }
+}
+
+#[test]
+fn wolfs_howl_counts_bonds_of_loyalty_empty_slot() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    // Level 1 = 1 slot + Bonds of Loyalty = 2 empty slots -> 4 + 2 = 6.
+    let val = crate::card_play::get_effective_sideways_value(
+        &state,
+        0,
+        false,
+        DeedCardType::BasicAction,
+        Some(BasicManaColor::Green),
+    );
+    assert_eq!(val, 6);
+}
+
+#[test]
+fn wolfs_howl_places_in_center_and_returner_reduces_armor_and_attack() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert_eq!(
+        state.interactive_skill_center[0].skill_id.as_str(),
+        SKILL_WOLFHAWK_WOLFS_HOWL
+    );
+    assert!(state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .iter()
+        .any(|s| s.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL));
+
+    switch_to_player_1(&mut state);
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_PROWLERS,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut state, 1, &tokens, false, None, Default::default())
+        .unwrap();
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+    assert!(state.interactive_skill_center.is_empty());
+
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = crate::combat_resolution::enemy_definition(enemy).unwrap();
+    let pid = &state.players[1].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            enemy,
+            def,
+            &state.active_modifiers,
+            pid,
+            0,
+        ),
+        def.armor - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            enemy,
+            def,
+            0,
+            &state.active_modifiers,
+            pid,
+        )
+        .damage,
+        def.attack - 1
+    );
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL),
+        "Returned interactive skill stays face-down for owner until round end"
+    );
+}
+
+#[test]
+fn wolfs_howl_interaction_gating_and_occupied_bonds_slot() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+    // Peaceful Moment healing window also counts as interaction -> blocks enumeration.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+    assert!(
+        !enumerate_legal_actions(&state, 0).actions.iter().any(|a| {
+            matches!(
+                a,
+                LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+            )
+        }),
+        "Wolf's Howl must not be usable during Peaceful Moment interaction window"
+    );
+    state.players[0]
+        .flags
+        .remove(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+
+    // Direct UseSkill while IS_INTERACTING must return Err without consuming cooldown.
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(state.players[0].skill_cooldowns.used_this_round.is_empty());
+    assert!(state.interactive_skill_center.is_empty());
+    state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
+
+    // Activating outside interaction then entering interaction must NOT boost sideways Influence.
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    assert_eq!(
+        crate::card_play::get_effective_sideways_value(
+            &state,
+            0,
+            false,
+            DeedCardType::BasicAction,
+            Some(BasicManaColor::Green),
+        ),
+        1
+    );
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                sideways_as: SidewaysAs::Influence,
+                ..
+            }
+        )
+    });
+    assert_eq!(state.players[0].influence_points, 1);
+
+    // Bonds of Loyalty occupied vs empty: level 1 (1 normal + 1 Bonds = 2 slots) with 1 unit -> 1 empty -> 4 + 1 = 5.
+    let (mut bonds_state, mut bonds_undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    bonds_state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    bonds_state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    activate_skill(&mut bonds_state, &mut bonds_undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    assert_eq!(
+        crate::card_play::get_effective_sideways_value(
+            &bonds_state,
+            0,
+            false,
+            DeedCardType::BasicAction,
+            Some(BasicManaColor::Green),
+        ),
+        5
+    );
+}
+
+#[test]
+fn wolfs_howl_returner_filtering_multi_enemy_multi_attack_and_clamping() {
+    // 1. Multi-enemy [Prowlers, Diggers]: prompt Armor target -> prompt Attack target (different enemies, or same).
+    let setup_return_combat = |enemy_ids: &[&str]| {
+        let (mut state, mut undo) =
+            setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+        activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+        switch_to_player_1(&mut state);
+        let tokens: Vec<_> = enemy_ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                mk_types::ids::EnemyTokenId::from(format_enemy_token_id(id, (i + 1) as u32))
+            })
+            .collect();
+        crate::combat::execute_enter_combat(
+            &mut state,
+            1,
+            &tokens,
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        (state, undo)
+    };
+
+    let resolve_p1 = |s: &mut GameState, u: &mut UndoStack, choice_index: usize| {
+        apply_enumerated_for(s, u, 1, |a| {
+            *a == LegalAction::ResolveChoice { choice_index }
+        });
+    };
+
+    let (mut state, mut undo) = setup_return_combat(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+    // Armor step: choose Prowlers (index 0).
+    assert!(matches!(
+        &state.players[1].pending.active,
+        Some(ActivePending::Choice(c))
+            if matches!(c.resolution, mk_types::pending::ChoiceResolution::WolfsHowlArmorTarget { .. })
+    ));
+    resolve_p1(&mut state, &mut undo, 0);
+    // Attack step: choose Diggers (index 1).
+    assert!(matches!(
+        &state.players[1].pending.active,
+        Some(ActivePending::Choice(c))
+            if matches!(c.resolution, mk_types::pending::ChoiceResolution::WolfsHowlAttackTarget { .. })
+    ));
+    resolve_p1(&mut state, &mut undo, 1);
+    assert!(!state.players[1].pending.has_active());
+
+    let combat = state.combat.as_ref().unwrap();
+    let pid1 = &state.players[1].id;
+    let prowlers_def = crate::combat_resolution::enemy_definition(&combat.enemies[0]).unwrap();
+    let diggers_def = crate::combat_resolution::enemy_definition(&combat.enemies[1]).unwrap();
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            &combat.enemies[0],
+            prowlers_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        prowlers_def.armor - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[0],
+            prowlers_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        prowlers_def.attack
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            &combat.enemies[1],
+            diggers_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        diggers_def.armor
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[1],
+            diggers_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        diggers_def.attack - 1
+    );
+
+    // 2. [Shadow (ArcaneImmunity), Orc Summoners (Summon)]: both auto-target disjointly with zero prompts.
+    let (mut state, mut undo) = setup_return_combat(&[ENEMY_SHADOW, ENEMY_ORC_SUMMONERS]);
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+    assert!(!state.players[1].pending.has_active());
+    let combat = state.combat.as_ref().unwrap();
+    let pid1 = &state.players[1].id;
+    let shadow_def = crate::combat_resolution::enemy_definition(&combat.enemies[0]).unwrap();
+    let summoner_def = crate::combat_resolution::enemy_definition(&combat.enemies[1]).unwrap();
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            &combat.enemies[0],
+            shadow_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        shadow_def.armor_elusive.unwrap()
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[0],
+            shadow_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        shadow_def.attack - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            &combat.enemies[1],
+            summoner_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        summoner_def.armor - 1
+    );
+
+    // 3. [Prowlers, Shadow]: Prowlers auto-gets Armor -1, prompts Attack target [Prowlers, Shadow]; choose Shadow (index 1).
+    let (mut state, mut undo) = setup_return_combat(&[ENEMY_PROWLERS, ENEMY_SHADOW]);
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+    assert!(matches!(
+        &state.players[1].pending.active,
+        Some(ActivePending::Choice(c))
+            if matches!(c.resolution, mk_types::pending::ChoiceResolution::WolfsHowlAttackTarget { ref eligible_enemy_ids } if eligible_enemy_ids.len() == 2)
+    ));
+    resolve_p1(&mut state, &mut undo, 1);
+    let combat = state.combat.as_ref().unwrap();
+    let pid1 = &state.players[1].id;
+    let prowlers_def = crate::combat_resolution::enemy_definition(&combat.enemies[0]).unwrap();
+    let shadow_def = crate::combat_resolution::enemy_definition(&combat.enemies[1]).unwrap();
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            &combat.enemies[0],
+            prowlers_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        prowlers_def.armor - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[1],
+            shadow_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        shadow_def.attack - 1
+    );
+
+    // 4. [Hydra] (single enemy, 3 attacks): auto-applies Armor -1, prompts EnemyAttackIndex; choose attack 1.
+    let (mut state, mut undo) = setup_return_combat(&[ENEMY_HYDRA]);
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+    assert!(matches!(
+        &state.players[1].pending.active,
+        Some(ActivePending::Choice(c))
+            if matches!(c.resolution, mk_types::pending::ChoiceResolution::EnemyAttackIndex { .. })
+    ));
+    resolve_p1(&mut state, &mut undo, 1);
+    let combat = state.combat.as_ref().unwrap();
+    let hydra = &combat.enemies[0];
+    let hydra_def = crate::combat_resolution::enemy_definition(hydra).unwrap();
+    let pid1 = &state.players[1].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            hydra,
+            hydra_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        hydra_def.armor - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat, hydra, hydra_def, 0, &state.active_modifiers, pid1
+        )
+        .damage,
+        2
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat, hydra, hydra_def, 1, &state.active_modifiers, pid1
+        )
+        .damage,
+        1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat, hydra, hydra_def, 2, &state.active_modifiers, pid1
+        )
+        .damage,
+        2
+    );
+
+    // 5. Clamping: Crystal Sprites (blocked Attack phase: armor 1 -> min 1; attack 0: damage 1 -> 0, and stays min 0 even with Curse -1).
+    let (mut state, mut undo) = setup_return_combat(&[ENEMY_CRYSTAL_SPRITES]);
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        combat.enemies[0].is_blocked = true;
+    }
+    state.players[1]
+        .skills
+        .push(SkillId::from(SKILL_KRANG_CURSE));
+    // Apply Curse Attack -1 on attack 0 first (1 -> 0).
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_CURSE)
+    });
+    resolve_p1(&mut state, &mut undo, 0); // Attack -1
+    resolve_p1(&mut state, &mut undo, 0); // Attack index 0
+    // Now return Wolf's Howl and pick attack index 0 -> Armor stays 1 (min 1), Attack stays 0 (min 0).
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+    resolve_p1(&mut state, &mut undo, 0); // Attack index 0
+    let combat = state.combat.as_ref().unwrap();
+    let sprites = &combat.enemies[0];
+    let sprites_def = crate::combat_resolution::enemy_definition(sprites).unwrap();
+    let pid1 = &state.players[1].id;
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            sprites,
+            sprites_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        1,
+        "Armor -1 must clamp at minimum 1"
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            sprites,
+            sprites_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        0,
+        "Attack -1 must clamp at minimum 0"
+    );
+}
+
+#[test]
+fn wolfs_howl_center_lifecycle_mp_solo_round_end_and_undo() {
+    // 1. Undo reverts owner UseSkill cleanly; ReturnInteractiveSkill creates an undo checkpoint;
+    //    outside combat ReturnInteractiveSkill is NOT offered.
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert!(!state.active_modifiers.is_empty());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.active_modifiers.is_empty());
+    assert!(state.players[0].skill_flip_state.flipped_skills.is_empty());
+    assert!(state.players[0].skill_cooldowns.used_this_round.is_empty());
+
+    // Re-activate, switch to player 1 outside combat -> not returnable until entering combat.
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    switch_to_player_1(&mut state);
+    assert!(!enumerate_legal_actions(&state, 1).actions.iter().any(|a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    }));
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_PROWLERS,
+        1,
+    ))];
+    crate::combat::execute_enter_combat(&mut state, 1, &tokens, false, None, Default::default())
+        .unwrap();
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+    assert!(
+        !undo.can_undo(),
+        "ReturnInteractiveSkill must set an undo checkpoint"
+    );
+
+    // 2. Multiplayer owner next-turn expiration.
+    let (mut mp_state, mut mp_undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    mp_state.source.dice.clear();
+    mp_state.players[0].hand = vec![CardId::from(CARD_MARCH); 2];
+    mp_state.players[0].deck = vec![CardId::from(CARD_MARCH); 5];
+    mp_state.players[1].hand = vec![CardId::from(CARD_MARCH); 2];
+    mp_state.players[1].deck = vec![CardId::from(CARD_MARCH); 5];
+    activate_skill(&mut mp_state, &mut mp_undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    play_march_and_end_turn(&mut mp_state, &mut mp_undo, 0);
+    assert_eq!(mp_state.interactive_skill_center.len(), 1);
+    play_march_and_end_turn(&mut mp_state, &mut mp_undo, 1);
+    assert!(
+        mp_state.interactive_skill_center.is_empty(),
+        "Owner's next turn start must expire unreturned Wolf's Howl"
+    );
+
+    // 3. Round end clears both center placement and flipped_skills.
+    let (mut round_state, mut round_undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    round_state.source.dice.clear();
+    round_state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    round_state.players[0].deck.clear();
+    round_state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    round_state.players[1].deck = vec![CardId::from(CARD_MARCH); 4];
+    activate_skill(&mut round_state, &mut round_undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    assert_eq!(round_state.interactive_skill_center.len(), 1);
+    apply_enumerated_for(&mut round_state, &mut round_undo, 0, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut round_state, &mut round_undo, 0, |a| {
+        matches!(a, LegalAction::AnnounceEndOfRound)
+    });
+    apply_enumerated_for(&mut round_state, &mut round_undo, 0, |a| {
+        matches!(a, LegalAction::ForfeitTurn)
+    });
+    play_march_and_end_turn(&mut round_state, &mut round_undo, 1);
+    assert_eq!(round_state.round, 2);
+    assert!(round_state.interactive_skill_center.is_empty());
+    assert!(round_state.players[0].skill_flip_state.flipped_skills.is_empty());
+
+    // 4. Solo mode (first_reconnaissance: remove_interactive_skills = false):
+    //    blocked on placement turn 0, allowed in combat on turn 1, expired on turn 2.
+    let mut solo_state = crate::setup::try_create_solo_game_with_scenario(
+        42,
+        Hero::Wolfhawk,
+        {
+            let mut cfg = mk_data::scenarios::first_reconnaissance();
+            cfg.enabled_expansions.push(mk_types::scoring::ExpansionId::LostLegion);
+            cfg
+        },
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+    )
+    .unwrap();
+    solo_state.round_phase = RoundPhase::PlayerTurns;
+    solo_state.source.dice.clear();
+    solo_state.players[0].skills = vec![SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL)];
+    solo_state.players[0].hand = vec![CardId::from(CARD_MARCH); 3];
+    solo_state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    let mut solo_undo = UndoStack::new();
+    activate_skill(&mut solo_state, &mut solo_undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    assert_eq!(solo_state.interactive_skill_center.len(), 1);
+    assert_eq!(solo_state.interactive_skill_center[0].placement_turn, 0);
+
+    // Same turn (turn 0) in combat: owner cannot return yet.
+    crate::combat::execute_enter_combat(
+        &mut solo_state,
+        0,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    assert!(!enumerate_legal_actions(&solo_state, 0).actions.iter().any(|a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    }));
+    solo_state.combat = None;
+
+    // Advance to turn 1 -> surviving placement is returnable in combat.
+    play_march_and_end_turn(&mut solo_state, &mut solo_undo, 0);
+    assert_eq!(solo_state.turn_number, 1);
+    assert_eq!(solo_state.interactive_skill_center.len(), 1);
+    let mut solo_return_state = solo_state.clone();
+    let mut solo_return_undo = UndoStack::new();
+    crate::combat::execute_enter_combat(
+        &mut solo_return_state,
+        0,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    apply_enumerated(&mut solo_return_state, &mut solo_return_undo, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+    assert!(solo_return_state.interactive_skill_center.is_empty());
+
+    // Advancing past turn 1 without returning expires placement on turn 2.
+    play_march_and_end_turn(&mut solo_state, &mut solo_undo, 0);
+    assert_eq!(solo_state.turn_number, 2);
+    assert!(solo_state.interactive_skill_center.is_empty());
+}
+
+#[test]
+fn wolfs_howl_not_returnable_out_of_turn_or_in_assign_damage() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 5];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 5];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    assert_eq!(state.interactive_skill_center.len(), 1);
+
+    let prowlers = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
+    let skill_id = SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL);
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: skill_id.clone(),
+    };
+
+    // During Player 0's solo combat, non-active Player 1 must NOT be able to return Wolf's Howl.
+    crate::combat::execute_enter_combat(&mut state, 0, &prowlers, false, None, Default::default())
+        .unwrap();
+    let p1_legal_out_of_turn = enumerate_legal_actions(&state, 1);
+    assert!(
+        !p1_legal_out_of_turn.actions.contains(&return_action),
+        "Out-of-turn player must not see ReturnInteractiveSkill for Wolf's Howl during another player's solo combat"
+    );
+    assert!(
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &return_action,
+            p1_legal_out_of_turn.epoch,
+        )
+        .is_err(),
+        "Applying ReturnInteractiveSkill for Wolf's Howl out of turn must be rejected"
+    );
+
+    // End Player 0's combat & turn cleanly -> now Player 1 is the active player.
+    state.combat = None;
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.current_player_index, 1);
+
+    // In Player 1's own combat: allowed in RangedSiege/Block/Attack, disallowed in AssignDamage.
+    crate::combat::execute_enter_combat(&mut state, 1, &prowlers, false, None, Default::default())
+        .unwrap();
+    assert_eq!(
+        state.combat.as_ref().unwrap().phase,
+        CombatPhase::RangedSiege
+    );
+    assert!(enumerate_legal_actions(&state, 1)
+        .actions
+        .contains(&return_action));
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let p1_assign_damage = enumerate_legal_actions(&state, 1);
+    assert!(
+        !p1_assign_damage.actions.contains(&return_action),
+        "Wolf's Howl must not be returnable during CombatPhase::AssignDamage"
+    );
+    assert!(
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &return_action,
+            p1_assign_damage.epoch,
+        )
+        .is_err(),
+        "Returning Wolf's Howl during AssignDamage must be rejected"
+    );
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(enumerate_legal_actions(&state, 1)
+        .actions
+        .contains(&return_action));
+}
+
+#[test]
+fn wolfs_howl_parity_guards_and_dragon_summoner_filtering() {
+    use mk_data::enemies::ENEMY_DRAGON_SUMMONER;
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    // 1. Execution parity: direct apply_legal_action(ReturnInteractiveSkill) must fail cleanly
+    //    when a blocking PendingChoice or pending_cooperative_assault is active.
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    switch_to_player_1(&mut state);
+    let prowlers = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
+    crate::combat::execute_enter_combat(&mut state, 1, &prowlers, false, None, Default::default())
+        .unwrap();
+
+    state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(CARD_MARCH)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![mk_types::effect::CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+    };
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 1, &return_action, epoch).is_err(),
+        "Direct ReturnInteractiveSkill must reject while an immediate PendingChoice is active"
+    );
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert!(state.players[1].pending.active.is_some());
+
+    // 2. Dragon Summoner in RangedSiege has ArcaneImmunity (excluded from Armor -1) AND
+    //    only Summon per-attack entries (must be excluded from Attack -1 as well).
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_WOLFS_HOWL);
+    switch_to_player_1(&mut state);
+    let mixed = vec![
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DRAGON_SUMMONER, 1)),
+    ];
+    crate::combat::execute_enter_combat(&mut state, 1, &mixed, false, None, Default::default())
+        .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::RangedSiege);
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_WOLFHAWK_WOLFS_HOWL
+        )
+    });
+
+    assert!(
+        state.players[1].pending.active.is_none(),
+        "Dragon Summoner must not trigger Attack target or EnemyAttackIndex prompts"
+    );
+    let combat = state.combat.as_ref().unwrap();
+    let pid1 = &state.players[1].id;
+    let prowlers_def = crate::combat_resolution::enemy_definition(&combat.enemies[0]).unwrap();
+    let dragon_summoner_def =
+        crate::combat_resolution::enemy_definition(&combat.enemies[1]).unwrap();
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_armor(
+            combat,
+            &combat.enemies[0],
+            prowlers_def,
+            &state.active_modifiers,
+            pid1,
+            0,
+        ),
+        prowlers_def.armor - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[0],
+            prowlers_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        prowlers_def.attack - 1
+    );
+    assert_eq!(
+        crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[1],
+            dragon_summoner_def,
+            0,
+            &state.active_modifiers,
+            pid1,
+        )
+        .damage,
+        0
     );
 }
 

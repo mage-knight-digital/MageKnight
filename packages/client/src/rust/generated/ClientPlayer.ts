@@ -11,6 +11,7 @@ import type { Crystals } from "./Crystals";
 import type { Hero } from "./Hero";
 import type { HexCoord } from "./HexCoord";
 import type { KeptEnemyToken } from "./KeptEnemyToken";
+import type { MazeEntryState } from "./MazeEntryState";
 import type { PlayerId } from "./PlayerId";
 import type { SkillId } from "./SkillId";
 import type { TacticId } from "./TacticId";
@@ -26,4 +27,8 @@ hand: Array<CardId>,
 /**
  * Always set — card count (use this for other players).
  */
-handCount: number, deckCount: number, discardCount: number, playArea: Array<CardId>, units: Array<ClientPlayerUnit>, attachedBanners: Array<BannerAttachment>, skills: Array<SkillId>, crystals: Crystals, manaTokens: Array<ClientManaToken>, keptEnemyTokens: Array<KeptEnemyToken>, factionTokens: Array<ClientFactionToken>, movePoints: number, influencePoints: number, healingPoints: number, combatAccumulator: ClientCombatAccumulator, selectedTactic: TacticId | null, tacticFlipped: boolean, stolenManaDie: ClientStolenDie | null, hasMovedThisTurn: boolean, hasTakenActionThisTurn: boolean, hasCombattedThisTurn: boolean, usedManaFromSource: boolean, playedCardFromHandThisTurn: boolean, isResting: boolean, knockedOut: boolean, isInteracting: boolean, reputationBonusAppliedThisTurn: boolean, roundOrderTokenFlipped: boolean, pending: ClientPendingInfo | null, };
+handCount: number, deckCount: number, discardCount: number, playArea: Array<CardId>, units: Array<ClientPlayerUnit>, attachedBanners: Array<BannerAttachment>, skills: Array<SkillId>, crystals: Crystals, manaTokens: Array<ClientManaToken>, keptEnemyTokens: Array<KeptEnemyToken>, factionTokens: Array<ClientFactionToken>, movePoints: number, influencePoints: number, healingPoints: number, combatAccumulator: ClientCombatAccumulator, selectedTactic: TacticId | null, tacticFlipped: boolean, stolenManaDie: ClientStolenDie | null, hasMovedThisTurn: boolean, hasTakenActionThisTurn: boolean, hasCombattedThisTurn: boolean, usedManaFromSource: boolean, playedCardFromHandThisTurn: boolean, isResting: boolean, knockedOut: boolean, isInteracting: boolean, reputationBonusAppliedThisTurn: boolean, roundOrderTokenFlipped: boolean, pending: ClientPendingInfo | null, 
+/**
+ * Pre-combat Move-spending state when entering a Maze or Labyrinth.
+ */
+mazeEntry?: MazeEntryState, };

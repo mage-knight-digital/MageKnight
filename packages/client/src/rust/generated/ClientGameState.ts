@@ -7,12 +7,14 @@ import type { ClientManaSource } from "./ClientManaSource";
 import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
 import type { ClientPlayer } from "./ClientPlayer";
+import type { ClientPursuingEnemy } from "./ClientPursuingEnemy";
 import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
 import type { FinalScoreResult } from "./FinalScoreResult";
 import type { GamePhase } from "./GamePhase";
 import type { PlayerId } from "./PlayerId";
 import type { RoundPhase } from "./RoundPhase";
+import type { ScenarioId } from "./ScenarioId";
 import type { TimeOfDay } from "./TimeOfDay";
 
 /**
@@ -22,7 +24,15 @@ export type ClientGameState = { phase: GamePhase, roundPhase: RoundPhase, timeOf
 /**
  * The player whose private view this filtered snapshot was built for.
  */
-viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: PlayerId | null, players: Array<ClientPlayer>, map: ClientMapState, source: ClientManaSource, offers: ClientOffers, deckCounts: ClientDeckCounts, combat: ClientCombatState | null, woundPileCount: number | null, scenarioEndTriggered: boolean, gameEnded: boolean, winningPlayerId: PlayerId | null, finalScoreResult?: FinalScoreResult, totalRounds: number, dayNightSequence?: DayNightSequence, 
+viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: PlayerId | null, players: Array<ClientPlayer>, map: ClientMapState, source: ClientManaSource, offers: ClientOffers, deckCounts: ClientDeckCounts, combat: ClientCombatState | null, woundPileCount: number | null, scenarioId?: ScenarioId, scenarioEndTriggered: boolean, gameEnded: boolean, 
+/**
+ * True when the viewer is currently permitted to concede the match.
+ */
+concedeAllowed?: boolean, winningPlayerId: PlayerId | null, finalScoreResult?: FinalScoreResult, totalRounds: number, 
+/**
+ * Shades of Tezla Ambush Variant: all non-starting-tile rampaging enemies gain Ambush.
+ */
+ambushVariant?: boolean, dayNightSequence?: DayNightSequence, 
 /**
  * Resolved `TimeOfDay` for each round `1..=total_rounds`, projected from `scenario_config`.
  */
@@ -34,4 +44,12 @@ darknessFallen?: boolean, dummyPlayer: ClientDummyPlayer | null, volkare?: Clien
 /**
  * Pending cooperative city assault proposal visible to participants and table.
  */
-pendingCooperativeAssault?: ClientCooperativeAssaultProposal, };
+pendingCooperativeAssault?: ClientCooperativeAssaultProposal, 
+/**
+ * Active pursuing enemies on the map (Shades of Tezla).
+ */
+pursuingEnemies: Array<ClientPursuingEnemy>, 
+/**
+ * True when the Shades of Tezla Pursuit Variant is enabled for this game.
+ */
+pursuitVariant?: boolean, };

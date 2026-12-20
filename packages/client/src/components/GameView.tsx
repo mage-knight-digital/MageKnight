@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { useGame } from "../hooks/useGame";
+import { useMyPlayer } from "../hooks/useMyPlayer";
 import { useCinematic } from "../contexts/CinematicContext";
 import { useOverlay, useRegisterOverlay } from "../contexts/OverlayContext";
 import { UnifiedCardMenu } from "./CardInteraction";
@@ -20,6 +21,7 @@ import { LongNightDecision } from "./Overlays/LongNightDecision";
 import { ManaSearchReroll } from "./Overlays/ManaSearchReroll";
 import { GladeWoundDecision } from "./Overlays/GladeWoundDecision";
 import { BannerProtectionDecision } from "./Overlays/BannerProtectionDecision";
+import { ControlOverOffersDecision } from "./Overlays/ControlOverOffersDecision";
 import { TrainingDecision } from "./Overlays/TrainingDecision";
 import { BookOfWisdomDecision } from "./Overlays/BookOfWisdomDecision";
 import { TomeOfAllSpellsDecision } from "./Overlays/TomeOfAllSpellsDecision";
@@ -28,8 +30,12 @@ import { CrystalJoyReclaimDecision } from "./Overlays/CrystalJoyReclaimDecision"
 import { MeditationDecision } from "./Overlays/MeditationDecision";
 import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
 import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
+import { PursuitMoveChoiceOverlay } from "./Overlays/PursuitMoveChoiceOverlay";
+import { RampagingChallengeOverlay } from "./Overlays/RampagingChallengeOverlay";
+import { MazePathOverlay } from "./Overlays/MazePathOverlay";
 import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOverlay";
 import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
+import { VolkareAttackOverlay } from "./Overlays/VolkareAttackOverlay";
 import { HandCardQuestion } from "./Overlays/HandCardQuestion";
 import { SpokenQuestionOverlay } from "./Overlays/SpokenQuestionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
@@ -37,7 +43,7 @@ import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
 import { CooperativeAssaultOverlay } from "./Overlays/CooperativeAssaultOverlay";
 import { GameOverOverlay } from "./Overlays/GameOverOverlay";
 import { CombatOverlay, PixiCombatOverlay } from "./Combat";
-import { OfferView, type OfferPane } from "./OfferView";
+import { isUnitRewardActive, OFFER_PANE_UNITS, OfferView, type OfferPane } from "./OfferView";
 import { ReplayControls, PolicyInfoPanel } from "./Replay";
 import { ActivityFeed } from "./ActivityFeed/ActivityFeed";
 
@@ -49,13 +55,23 @@ export interface GameViewProps {
 }
 
 export function GameView({ onReturnToMenu }: GameViewProps = {}) {
-  const { state } = useGame();
+  const { state, legalActions } = useGame();
+  const myPlayer = useMyPlayer();
   const { isInCinematic } = useCinematic();
   const { isOverlayActive } = useOverlay();
   const [isOfferViewVisible, setIsOfferViewVisible] = useState(false);
-  const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>("units");
+  const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>(OFFER_PANE_UNITS);
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
   const [assaultLauncherHost, setAssaultLauncherHost] = useState<HTMLElement | null>(null);
+
+  const isUnitRewardPending = isUnitRewardActive(myPlayer, legalActions);
+  const effectiveOfferViewVisible = isOfferViewVisible || isUnitRewardPending;
+
+  // Clear manual offer-view visibility whenever mandatory unit-reward mode takes over
+  // so OfferView closes cleanly once the reward resolves (or transitions to a Spell/AA reward).
+  if (isUnitRewardPending && isOfferViewVisible) {
+    setIsOfferViewVisible(false);
+  }
 
   // Show combat overlay whenever state.combat is active, including during pending choice
   // resolution when combat actions may be temporarily paused while the player chooses.
@@ -72,21 +88,24 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   // Register combat as an overlay to disable hex tooltips during combat
   useRegisterOverlay(activeCombat !== null);
 
-  // Handle offer view state from PlayerHand
+  // Handle offer view state from PlayerHand (blocked while a mandatory unit reward is active)
   const handleOfferViewChange = useCallback((isVisible: boolean) => {
+    if (isUnitRewardPending) return;
     setIsOfferViewVisible(isVisible);
-  }, []);
+  }, [isUnitRewardPending]);
 
-  // Handle closing offer view (from overlay click or S key in OfferView)
+  // Handle closing offer view (from overlay click or Escape in OfferView)
   const handleOfferViewClose = useCallback(() => {
+    if (isUnitRewardPending) return;
     setIsOfferViewVisible(false);
-  }, []);
+  }, [isUnitRewardPending]);
 
   // Lays one of the offers out over the map, from the site panel or a site's moves
   const handleOpenOffer = useCallback((pane: OfferPane) => {
+    if (isUnitRewardPending) return;
     setOfferViewInitialTab(pane);
     setIsOfferViewVisible(true);
-  }, []);
+  }, [isUnitRewardPending]);
 
   // Handle opening / closing healing allocation overlay
   const handleOpenHealing = useCallback(() => {
@@ -126,6 +145,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <LongNightDecision />
       <ManaSearchReroll />
       <BannerProtectionDecision />
+      <ControlOverOffersDecision />
       <TrainingDecision />
       <BookOfWisdomDecision />
       <TomeOfAllSpellsDecision />
@@ -138,8 +158,12 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         isHealingOpen={isHealingOverlayOpen}
       />
       <HexCostReductionOverlay />
+      <PursuitMoveChoiceOverlay />
+      <RampagingChallengeOverlay />
+      <MazePathOverlay />
       <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />
+      <VolkareAttackOverlay />
       <HandCardQuestion />
       <SpokenQuestionOverlay />
       <HealingAllocationOverlay
@@ -158,8 +182,13 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <RoundBoard />
       <ManaSourceOverlay />
 
-      {/* Offer View - the three offers, laid out over the map */}
-      <OfferView isVisible={isOfferViewVisible} onClose={handleOfferViewClose} initialTab={offerViewInitialTab} />
+      {/* Offer View - the three offers, laid out over the map (auto-opened for unit rewards) */}
+      <OfferView
+        isVisible={effectiveOfferViewVisible}
+        isRewardMode={isUnitRewardPending}
+        onClose={handleOfferViewClose}
+        initialTab={isUnitRewardPending ? OFFER_PANE_UNITS : offerViewInitialTab}
+      />
 
       <main className="app__main">
         <div className="app__board">
@@ -171,11 +200,11 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       </main>
 
       <PolicyInfoPanel />
-      <PlayerHand isOfferViewVisible={isOfferViewVisible} onOfferViewChange={handleOfferViewChange} />
+      <PlayerHand isOfferViewVisible={effectiveOfferViewVisible} onOfferViewChange={handleOfferViewChange} />
       <TurnActions
         onOpenHealing={handleOpenHealing}
         onOpenOffer={handleOpenOffer}
-        areOffersOpen={isOfferViewVisible}
+        areOffersOpen={effectiveOfferViewVisible}
         chronicle={<ActivityFeed />}
         assaultLauncherRef={setAssaultLauncherHost}
       />

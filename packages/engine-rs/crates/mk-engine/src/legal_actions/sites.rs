@@ -4,7 +4,7 @@ use mk_data::sites::{
     adventure_site_enemies, draws_fresh_enemies, is_adventure_site, CITY_AA_PURCHASE_COST,
     CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST,
 };
-use mk_types::enums::{BasicManaColor, SiteType};
+use mk_types::enums::{BasicManaColor, MazePath, SiteType};
 use mk_types::legal_action::LegalAction;
 use mk_types::state::{GameState, PlayerFlags};
 
@@ -51,8 +51,16 @@ pub(super) fn enumerate_site_actions(
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
     {
         // Dungeon/Tomb can be re-entered when conquered (for fame).
+        // Maze/Labyrinth allow entry only if player has no shield here and < 3 paths conquered.
         // MonsterDen/SpawningGrounds cannot be entered when conquered.
-        let can_enter = if draws_fresh_enemies(site.site_type) {
+        let can_enter = if matches!(site.site_type, SiteType::Maze | SiteType::Labyrinth) {
+            let path_shields = state.map.maze_path_shields.get(&pos.key());
+            let player_already_has_shield =
+                path_shields.is_some_and(|m| m.values().any(|owner| owner == &player.id));
+            let open_paths =
+                MazePath::ALL.len().saturating_sub(path_shields.map_or(0, |m| m.len()));
+            !player_already_has_shield && open_paths > 0
+        } else if draws_fresh_enemies(site.site_type) {
             // Dungeon/Tomb: always enterable (draw fresh enemies each time)
             true
         } else {
@@ -163,7 +171,7 @@ pub(super) fn enumerate_site_actions(
     }
 
     // === Inhabited site interactions below — blocked by X-space (rep -7) ===
-    if player.reputation == -7 {
+    if commerce::is_blocked_by_x_space_reputation(state, player_idx) {
         return;
     }
 
@@ -171,7 +179,7 @@ pub(super) fn enumerate_site_actions(
     let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
 
     if !is_interacting {
-        if commerce::can_begin_interaction(player, site) {
+        if commerce::can_begin_interaction(state, player, site) {
             actions.push(LegalAction::BeginInteraction);
         }
         return;
@@ -181,7 +189,7 @@ pub(super) fn enumerate_site_actions(
     let effective_influence = commerce::compute_effective_influence(state, player_idx);
 
     // InteractSite & HealUnitAtSite — healing at inhabited sites (Village: 3 Inf/HP, Monastery: 2 Inf/HP)
-    if let Some(cost) = commerce::site_healing_cost_if_accessible(site) {
+    if let Some(cost) = commerce::site_healing_cost_if_accessible(state, &player.id, site) {
         let max_healing = commerce::max_hero_healing_at_site(player, cost, effective_influence);
         for healing in 1..=max_healing {
             actions.push(LegalAction::InteractSite { healing });
@@ -205,7 +213,7 @@ pub(super) fn enumerate_site_actions(
     }
 
     // BuySpell — at conquered Mage Tower (7 influence + matching-color mana)
-    if commerce::can_buy_spell_at_mage_tower(site, player) {
+    if commerce::can_buy_spell_at_mage_tower(state, site, player) {
         commerce::enumerate_spell_purchases(state, player_idx, effective_influence, actions);
     }
 
@@ -292,8 +300,29 @@ fn collect_altar_mana_sources(
         .unwrap_or_default()
 }
 
+/// Enumerate Maze/Labyrinth path commitments and abandon action while in `player.maze_entry`.
+pub(super) fn enumerate_maze_entry_actions(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    let player = &state.players[player_idx];
+    let Some(ref entry) = player.maze_entry else {
+        return;
+    };
+    let fresh_move = player.move_points.saturating_sub(entry.baseline_move_points);
+    let path_shields = state.map.maze_path_shields.get(&entry.hex_coord.key());
+    for path in MazePath::ALL {
+        let conquered = path_shields.is_some_and(|m| m.contains_key(&path));
+        if !conquered && fresh_move >= path.move_cost() {
+            actions.push(LegalAction::EnterMazePath { path });
+        }
+    }
+    actions.push(LegalAction::AbandonMazeEntry);
+}
+
 /// Check if a color pile has at least `count` tokens available.
-fn pile_has_tokens(
+pub(crate) fn pile_has_tokens(
     state: &GameState,
     color: mk_types::enums::EnemyColor,
     count: u32,

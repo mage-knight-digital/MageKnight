@@ -3,7 +3,7 @@
 //! The setup screens show this before a game starts. Real games grow their maps
 //! by exploring, so this is one possible result rather than the one players get.
 
-use mk_types::enums::MapShape;
+use mk_types::enums::{MapShape, PredefinedTileTier};
 use mk_types::state::{MapState, TilePlacement, TileSlot};
 
 use crate::legal_actions::explore::{is_coastline_slot, row_column_bounds};
@@ -12,7 +12,8 @@ use crate::legal_actions::explore::{is_coastline_slot, row_column_bounds};
 ///
 /// Tiles come off the deck in the order players would draw them, and each one
 /// goes to the free slot nearest the start, middle of the row first. Core tiles
-/// skip the coastline, as they do when exploring.
+/// skip the coastline, as they do when exploring. Predefined maps match each
+/// tile to a free slot of the same `slot_tier`.
 pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
     let mut free_slots: Vec<&TileSlot> = map.tile_slots.values().filter(|s| !s.filled).collect();
     free_slots.sort_by_key(|slot| {
@@ -27,13 +28,25 @@ pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
     for (tile_id, is_core) in countryside.chain(core) {
         let index = free_slots
             .iter()
-            .position(|slot| !(is_core && is_coastline_slot(slot, shape, &map.tile_slots)))
+            .position(|slot| {
+                if shape == MapShape::Predefined {
+                    let needed = if is_core {
+                        PredefinedTileTier::Core
+                    } else {
+                        PredefinedTileTier::Countryside
+                    };
+                    slot.slot_tier == Some(needed)
+                } else {
+                    !(is_core && is_coastline_slot(slot, shape, &map.tile_slots))
+                }
+            })
             .expect("map shapes generate more slots than the scenario has tiles");
         placed.push(TilePlacement {
             tile_id,
             center_coord: free_slots.remove(index).coord,
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
     }
     placed

@@ -8,6 +8,7 @@ use crate::action_result::ApplyError;
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_data::pile_helpers::TokenPileStore;
+use mk_data::volkare_attack::{get_volkare_attack_def, ENEMY_VOLKARE};
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
@@ -22,6 +23,8 @@ use mk_types::state::*;
 pub enum CombatError {
     UnknownEnemy(String),
     NoEnemies,
+    VolkareNotActive,
+    InvalidVolkareTroop(EnemyTokenId),
 }
 
 // =============================================================================
@@ -31,6 +34,8 @@ pub enum CombatError {
 /// Options for entering combat.
 pub struct EnterCombatOptions {
     pub units_allowed: bool,
+    pub allowed_unit_instance_id: Option<UnitInstanceId>,
+    pub maze_path: Option<MazePath>,
     pub night_mana_rules: bool,
     pub assault_origin: Option<HexCoord>,
     pub discard_enemies_on_failure: bool,
@@ -43,6 +48,8 @@ impl Default for EnterCombatOptions {
     fn default() -> Self {
         Self {
             units_allowed: true,
+            allowed_unit_instance_id: None,
+            maze_path: None,
             night_mana_rules: false,
             assault_origin: None,
             discard_enemies_on_failure: false,
@@ -51,6 +58,144 @@ impl Default for EnterCombatOptions {
             city_color: None,
         }
     }
+}
+
+/// Abstraction over `Vec<HexEnemy>` (Volkare army) and `ArrayVec<HexEnemy, N>` (hex garrisons)
+/// for one-for-one token removal and discard.
+pub(crate) trait HexEnemyList {
+    fn as_slice(&self) -> &[HexEnemy];
+    fn remove_at(&mut self, index: usize) -> HexEnemy;
+}
+
+impl HexEnemyList for Vec<HexEnemy> {
+    fn as_slice(&self) -> &[HexEnemy] {
+        self.as_slice()
+    }
+
+    fn remove_at(&mut self, index: usize) -> HexEnemy {
+        self.remove(index)
+    }
+}
+
+impl<const N: usize> HexEnemyList for arrayvec::ArrayVec<HexEnemy, N> {
+    fn as_slice(&self) -> &[HexEnemy] {
+        self.as_slice()
+    }
+
+    fn remove_at(&mut self, index: usize) -> HexEnemy {
+        self.remove(index)
+    }
+}
+
+/// Remove `tokens_to_remove` one-for-one by exact `EnemyTokenId` and return each
+/// removed `(EnemyTokenId, EnemyColor)` in removal order.
+pub(crate) fn remove_enemy_tokens<L: HexEnemyList>(
+    enemies: &mut L,
+    tokens_to_remove: &[EnemyTokenId],
+) -> Vec<(EnemyTokenId, EnemyColor)> {
+    let mut removed_tokens = Vec::new();
+    for token_id in tokens_to_remove {
+        if let Some(pos) = enemies
+            .as_slice()
+            .iter()
+            .position(|he| he.token_id == *token_id)
+        {
+            let removed = enemies.remove_at(pos);
+            removed_tokens.push((removed.token_id, removed.color));
+        }
+    }
+    removed_tokens
+}
+
+/// Remove `tokens_to_remove` one-for-one by exact `EnemyTokenId` and discard each
+/// removed token to its color discard pile, preserving removal order.
+pub(crate) fn remove_and_discard_enemy_tokens<L: HexEnemyList>(
+    enemies: &mut L,
+    enemy_tokens: &mut EnemyTokenPiles,
+    tokens_to_remove: &[EnemyTokenId],
+) -> Vec<(EnemyTokenId, EnemyColor)> {
+    let removed_tokens = remove_enemy_tokens(enemies, tokens_to_remove);
+    for (token_id, color) in &removed_tokens {
+        enemy_tokens.discard_token(*color, token_id);
+    }
+    removed_tokens
+}
+
+/// Return `token`'s underlying physical enemy token (if any) to its discard pile.
+pub(crate) fn discard_kept_enemy_token(
+    token: &KeptEnemyToken,
+    enemy_tokens: &mut EnemyTokenPiles,
+) {
+    if let Some(ref token_id) = token.token_id {
+        if let Some(def) = get_enemy(token.enemy_id.as_str()) {
+            enemy_tokens.discard_token(def.color, token_id);
+        }
+    }
+}
+
+/// Flush any unkept defeated enemy tokens held from this turn back to `enemy_tokens`.
+pub(crate) fn flush_keepable_enemy_tokens(
+    player: &mut PlayerState,
+    enemy_tokens: &mut EnemyTokenPiles,
+) {
+    for token in player.keepable_enemy_tokens.drain(..) {
+        discard_kept_enemy_token(&token, enemy_tokens);
+    }
+}
+
+fn player_has_card(player: &PlayerState, card_id: &str) -> bool {
+    let matches = |c: &CardId| c.as_str() == card_id;
+    player.hand.iter().any(matches)
+        || player.deck.iter().any(matches)
+        || player.discard.iter().any(matches)
+        || player.play_area.iter().any(matches)
+}
+
+fn player_has_circlet_access(state: &GameState, player_idx: usize) -> bool {
+    let player = &state.players[player_idx];
+    if player_has_card(player, mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY) {
+        return true;
+    }
+    match player.mysterious_box_state.as_ref() {
+        Some(box_state) => {
+            box_state.used_as == MysteriousBoxUsage::Unused
+                && box_state.revealed_artifact_id.as_str()
+                    == mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY
+        }
+        None => {
+            !state.offers.artifacts.is_empty()
+                && player_has_card(player, mk_data::cards::CARD_MYSTERIOUS_BOX)
+        }
+    }
+}
+
+/// Whether `player_idx` could legitimately keep a defeated enemy via Puppet Master
+/// this turn (owns it off turn-cooldown, or has Circlet / unrevealed Mysterious Box
+/// access while Puppet Master is owned or in the common offer).
+/// Keeps enemy token piles untouched when Puppet Master cannot be activated this turn;
+/// intentionally does not peek at hidden `decks.artifact_deck` for late Circlet draws.
+fn player_can_keep_enemies(state: &GameState, player_idx: usize) -> bool {
+    let player = &state.players[player_idx];
+    let owns_pm = player
+        .skills
+        .iter()
+        .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER);
+    if owns_pm
+        && !player
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER)
+    {
+        return true;
+    }
+    let pm_borrowable = owns_pm
+        || state
+            .offers
+            .common_skills
+            .iter()
+            .any(|s| s.as_str() == mk_data::skills::SKILL_KRANG_PUPPET_MASTER);
+    pm_borrowable && player_has_circlet_access(state, player_idx)
 }
 
 /// Construct a [`CombatEnemy`] with initialized multi-attack tracking vectors.
@@ -113,11 +258,56 @@ impl CombatEnemyEntry {
             is_required_for_conquest,
         }
     }
+
+    /// Construct a pursuing enemy entry linked to `GameState::pursuing_enemies` (`#515`).
+    pub fn pursuer(pursuer_id: u64, token_id: EnemyTokenId, color: EnemyColor) -> Self {
+        Self {
+            origin: CombatEnemyOrigin::Pursuer {
+                pursuer_id,
+                token_id: token_id.clone(),
+                color,
+            },
+            token_id,
+            is_required_for_conquest: false,
+        }
+    }
 }
 
 // =============================================================================
 // Enter combat
 // =============================================================================
+
+/// Resolve `entries` into indexed `CombatEnemy` values, validating every enemy ID before mutation.
+/// When `force_required_for_conquest` is `Some(flag)`, it overrides each entry's conquest flag.
+fn build_entry_enemies(
+    entries: &[CombatEnemyEntry],
+    index_offset: usize,
+    force_required_for_conquest: Option<bool>,
+) -> Result<Vec<CombatEnemy>, CombatError> {
+    let mut enemies = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let enemy_id_str = enemy_id_from_token(&entry.token_id);
+        let def = get_enemy(&enemy_id_str)
+            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
+        enemies.push(build_combat_enemy(
+            CombatInstanceId::from(format!("enemy_{}", index_offset + i)),
+            EnemyId::from(enemy_id_str),
+            attack_count(def),
+            force_required_for_conquest.unwrap_or(entry.is_required_for_conquest),
+            None,
+            entry.origin.clone(),
+        ));
+    }
+    Ok(enemies)
+}
+
+/// Finalize combat entry: clear unspent healing (rulebook), discard any previous
+/// `completed_combat` snapshot, and install the active `CombatState`.
+fn install_combat_state(state: &mut GameState, player_idx: usize, combat: CombatState) {
+    state.players[player_idx].healing_points = 0;
+    state.completed_combat = None;
+    state.combat = Some(Box::new(combat));
+}
 
 /// Enter combat with explicit per-enemy provenance entries.
 ///
@@ -139,64 +329,26 @@ pub fn execute_enter_combat_entries(
         return Err(CombatError::NoEnemies);
     }
 
-    let mut enemies = Vec::with_capacity(entries.len());
-
-    for (i, entry) in entries.iter().enumerate() {
-        let enemy_id_str = enemy_id_from_token(&entry.token_id);
-        let def = get_enemy(&enemy_id_str)
-            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
-
-        let num_attacks = attack_count(def);
-
-        enemies.push(build_combat_enemy(
-            CombatInstanceId::from(format!("enemy_{}", i)),
-            EnemyId::from(enemy_id_str),
-            num_attacks,
-            entry.is_required_for_conquest,
-            None,
-            entry.origin.clone(),
-        ));
-    }
+    let enemies = build_entry_enemies(entries, 0, None)?;
 
     let combat = CombatState {
         phase: CombatPhase::RangedSiege,
         enemies,
-        wounds_this_combat: 0,
-        wounds_added_to_hand_this_combat: false,
-        fame_gained: 0,
         is_at_fortified_site: is_fortified,
         units_allowed: options.units_allowed,
+        allowed_unit_instance_id: options.allowed_unit_instance_id,
+        maze_path: options.maze_path,
         night_mana_rules: options.night_mana_rules,
         assault_origin: options.assault_origin,
         combat_hex_coord,
-        all_damage_blocked_this_phase: false,
         discard_enemies_on_failure: options.discard_enemies_on_failure,
         combat_context: options.combat_context,
-        per_enemy_attack: BTreeMap::new(),
-        cumbersome_reductions: BTreeMap::new(),
-        cumbersome_attack_reductions: BTreeMap::new(),
-        attack_damage_absorbed: BTreeMap::new(),
-        used_defend: BTreeMap::new(),
-        defend_bonuses: BTreeMap::new(),
-        vampiric_armor_bonus: BTreeMap::new(),
-        paid_thugs_damage_influence: BTreeMap::new(),
-        paid_thugs_damage_influence_by_player: BTreeMap::new(),
-        damage_redirects: BTreeMap::new(),
         enemy_assignments: options.enemy_assignments,
-        paid_heroes_assault_influence: false,
-        declared_attack_targets: None,
-        declared_attack_type: None,
-        has_paralyze_damage_to_hero: false,
-        wounds_to_hand_by_player: BTreeMap::new(),
-        ranged_siege_defeats: 0,
         city_color: options.city_color,
-        defeat_order: Vec::new(),
+        ..CombatState::default()
     };
 
-    // Clear healing points (rulebook: unspent healing disappears when entering combat)
-    state.players[player_idx].healing_points = 0;
-
-    state.combat = Some(Box::new(combat));
+    install_combat_state(state, player_idx, combat);
 
     Ok(())
 }
@@ -254,6 +406,146 @@ pub fn execute_enter_combat(
     )
 }
 
+/// Options for entering combat against General Volkare and his troops (`#487`).
+#[derive(Debug, Clone)]
+pub struct VolkareCombatOptions {
+    pub troop_token_ids: Vec<EnemyTokenId>,
+    pub provoked_entries: Vec<CombatEnemyEntry>,
+    pub pre_rolled_die: Option<ManaColor>,
+    pub is_at_fortified_site: bool,
+    pub is_wall_fortified: bool,
+    pub assault_origin: Option<HexCoord>,
+    pub combat_hex_coord: Option<HexCoord>,
+    pub night_mana_rules: bool,
+    pub units_allowed: bool,
+}
+
+impl Default for VolkareCombatOptions {
+    fn default() -> Self {
+        Self {
+            troop_token_ids: Vec::new(),
+            provoked_entries: Vec::new(),
+            pre_rolled_die: None,
+            is_at_fortified_site: false,
+            is_wall_fortified: false,
+            assault_origin: None,
+            combat_hex_coord: None,
+            night_mana_rules: false,
+            units_allowed: true,
+        }
+    }
+}
+
+pub(crate) fn validate_volkare_troops<'a>(
+    army: &VolkareArmyState,
+    troop_token_ids: impl IntoIterator<Item = &'a EnemyTokenId>,
+) -> Result<(), CombatError> {
+    // Track remaining multiplicity of each army token so every requested troop matches a
+    // distinct token currently in `volkare.army.tokens`.
+    let mut available_troops: BTreeMap<&EnemyTokenId, usize> = BTreeMap::new();
+    for token in &army.tokens {
+        *available_troops.entry(&token.token_id).or_insert(0) += 1;
+    }
+
+    for token_id in troop_token_ids {
+        match available_troops.get_mut(token_id) {
+            Some(remaining) if *remaining > 0 => *remaining -= 1,
+            _ => return Err(CombatError::InvalidVolkareTroop(token_id.clone())),
+        }
+    }
+    Ok(())
+}
+
+/// Enter combat against General Volkare and a slice (or all) of his army tokens.
+///
+/// Validates Volkare's active state, non-empty `troop_token_ids`, enemy definitions,
+/// and one-for-one membership of every requested troop token in `volkare.army.tokens`
+/// before mutating `state` (mana die roll, army reveal, healing clear).
+/// Returns the resolved Volkare mana die color driving his personal attack.
+///
+/// Callers (`#489`, `#490`, `#491`) should mark an irreversible undo checkpoint when
+/// `options.pre_rolled_die.is_none()` or any token transitioned from unrevealed to revealed.
+pub fn execute_enter_volkare_combat(
+    state: &mut GameState,
+    player_idx: usize,
+    options: VolkareCombatOptions,
+) -> Result<ManaColor, CombatError> {
+    let Some(volkare) = state.volkare.as_ref().filter(|v| !v.is_defeated) else {
+        return Err(CombatError::VolkareNotActive);
+    };
+    if options.troop_token_ids.is_empty() {
+        return Err(CombatError::NoEnemies);
+    }
+    let Some(army) = volkare.army.as_ref().filter(|a| !a.is_defeated()) else {
+        return Err(CombatError::VolkareNotActive);
+    };
+
+    // Validate all troop definitions and one-for-one army membership, then provoked definitions,
+    // before mutating state.
+    let troop_entries: Vec<CombatEnemyEntry> = options
+        .troop_token_ids
+        .into_iter()
+        .map(|token_id| CombatEnemyEntry {
+            origin: CombatEnemyOrigin::VolkareTroop {
+                token_id: token_id.clone(),
+            },
+            token_id,
+            is_required_for_conquest: true,
+        })
+        .collect();
+    let mut enemies = Vec::with_capacity(troop_entries.len() + options.provoked_entries.len() + 1);
+    enemies.extend(build_entry_enemies(&troop_entries, 0, None)?);
+    validate_volkare_troops(army, troop_entries.iter().map(|entry| &entry.token_id))?;
+    enemies.extend(build_entry_enemies(
+        &options.provoked_entries,
+        enemies.len(),
+        Some(false),
+    )?);
+
+    // Resolve Volkare's mana die (shared pre-roll or fresh RNG roll).
+    let die_color = match options.pre_rolled_die {
+        Some(color) => {
+            if let Some(ref mut v) = state.volkare {
+                v.mana_die = color;
+            }
+            color
+        }
+        None => crate::volkare::roll_volkare_mana_die(state)
+            .ok_or(CombatError::VolkareNotActive)?,
+    };
+
+    if let Some(army) = state.volkare.as_mut().and_then(|v| v.army.as_mut()) {
+        crate::volkare_army::reveal_all_volkare_tokens(army);
+    }
+
+    let volkare_def = get_volkare_attack_def(die_color);
+    enemies.push(build_combat_enemy(
+        CombatInstanceId::from(VOLKARE_COMBAT_INSTANCE_ID),
+        EnemyId::from(ENEMY_VOLKARE),
+        attack_count(volkare_def),
+        false,
+        None,
+        CombatEnemyOrigin::VolkarePersonal { die_color },
+    ));
+
+    let combat = CombatState {
+        phase: CombatPhase::RangedSiege,
+        enemies,
+        is_at_fortified_site: options.is_at_fortified_site,
+        is_wall_fortified: options.is_wall_fortified,
+        units_allowed: options.units_allowed,
+        night_mana_rules: options.night_mana_rules,
+        assault_origin: options.assault_origin,
+        combat_hex_coord: options.combat_hex_coord,
+        combat_context: CombatContext::Volkare,
+        ..CombatState::default()
+    };
+
+    install_combat_state(state, player_idx, combat);
+
+    Ok(die_color)
+}
+
 // =============================================================================
 // Enemy defeat settlement
 // =============================================================================
@@ -305,6 +597,33 @@ pub(crate) fn collect_city_shield_owners(combat: &CombatState) -> Vec<PlayerId> 
         .collect()
 }
 
+/// Fame awarded for defeating a single non-summoned enemy under `config`.
+///
+/// Includes the +1 bonus from the Shades of Tezla "Just Fame" variant when active
+/// and the enemy belongs to a faction.
+pub(crate) fn enemy_defeat_fame(
+    def: &mk_data::enemies::EnemyDefinition,
+    config: &ScenarioConfig,
+) -> u32 {
+    def.fame + u32::from(crate::setup::is_just_fame_active(config) && def.faction.is_some())
+}
+
+/// Fame awarded for defeating a specific combat enemy instance under `config`.
+///
+/// Returns `0` for summoned enemies and delegates non-summoned enemies to
+/// [`enemy_defeat_fame`].
+pub(crate) fn combat_enemy_defeat_fame(
+    enemy: &CombatEnemy,
+    def: &mk_data::enemies::EnemyDefinition,
+    config: &ScenarioConfig,
+) -> u32 {
+    if enemy.is_summoned() {
+        0
+    } else {
+        enemy_defeat_fame(def, config)
+    }
+}
+
 /// Settle one or more enemies defeated in combat across all defeat paths
 /// (`ResolveAttack`, `BurningShieldMode::Destroy`, `DefeatIfBlocked`, and
 /// `SelectCombatEnemy` `template.defeat`).
@@ -328,6 +647,8 @@ pub(crate) fn settle_defeated_enemies(
         })?
         .id
         .clone();
+    let record_keepable = player_can_keep_enemies(state, player_idx);
+    let scenario_config = &state.scenario_config;
     let combat = state
         .combat
         .as_deref_mut()
@@ -348,10 +669,11 @@ pub(crate) fn settle_defeated_enemies(
     let mut defeated_summoned_flags = Vec::with_capacity(enemy_indices.len());
     let mut defeated_token_ids = Vec::with_capacity(enemy_indices.len());
     let mut defeated_factions = Vec::with_capacity(enemy_indices.len());
+    let mut keepable_tokens = Vec::new();
 
     for &idx in enemy_indices {
         let enemy = &mut combat.enemies[idx];
-        if enemy.is_defeated {
+        if enemy.is_defeated || enemy.is_volkare() {
             continue;
         }
         enemy.is_defeated = true;
@@ -362,12 +684,31 @@ pub(crate) fn settle_defeated_enemies(
             if let Some(token_id) = enemy.token_id() {
                 defeated_token_ids.push(token_id.clone());
             }
-            if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
-                base_fame += def.fame;
+            if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
+                base_fame += enemy_defeat_fame(def, scenario_config);
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
                 if let Some(faction) = def.faction {
                     defeated_factions.push(faction);
+                }
+                if record_keepable {
+                    let pile_token_id = match &enemy.origin {
+                        CombatEnemyOrigin::MapToken { token_id, .. }
+                        | CombatEnemyOrigin::VolkareTroop { token_id }
+                        | CombatEnemyOrigin::Pursuer { token_id, .. } => Some(token_id.clone()),
+                        CombatEnemyOrigin::EncounterOnly { .. }
+                        | CombatEnemyOrigin::Summoned { .. }
+                        | CombatEnemyOrigin::SummonedReturned
+                        | CombatEnemyOrigin::VolkarePersonal { .. } => None,
+                    };
+                    keepable_tokens.push(KeptEnemyToken {
+                        enemy_id: enemy.enemy_id.clone(),
+                        token_id: pile_token_id,
+                        name: def.name.to_string(),
+                        attack: def.attack,
+                        attack_element: def.attack_element,
+                        armor: def.armor,
+                    });
                 }
             }
         }
@@ -400,6 +741,9 @@ pub(crate) fn settle_defeated_enemies(
     }
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
+    }
+    if !keepable_tokens.is_empty() {
+        player.keepable_enemy_tokens.extend(keepable_tokens);
     }
     if rep_delta != 0 {
         player.reputation = (player.reputation as i32 + rep_delta).clamp(-7, 7) as i8;
@@ -513,28 +857,62 @@ fn consume_scout_fame_bonus(
 // Combat accumulator helpers
 // =============================================================================
 
-/// Apply attack to accumulator, respecting `TransformAttacksColdFire` and
-/// `AddSiegeToAttacks` modifiers.
+/// Whether `player_idx` has an active `AddSiegeToAttacks` modifier.
+pub(crate) fn has_add_siege_to_attacks(state: &GameState, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks))
+}
+
+/// Whether the current combat phase allows melee attack additions (Attack, or
+/// Ranged/Siege when `AddSiegeToAttacks` mirrors melee attacks to Siege).
+pub(crate) fn phase_allows_melee_attack(state: &GameState, player_idx: usize) -> bool {
+    match state.combat.as_ref().map(|c| c.phase) {
+        Some(CombatPhase::Attack) => true,
+        Some(CombatPhase::RangedSiege) => has_add_siege_to_attacks(state, player_idx),
+        _ => false,
+    }
+}
+
+/// Whether `player_id` has an active `TransformAttacksColdFire` modifier.
+pub(crate) fn has_transform_attacks_cold_fire(state: &GameState, player_id: &PlayerId) -> bool {
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, mk_types::modifier::ModifierEffect::TransformAttacksColdFire))
+}
+
+/// Combine a base attack/block element with an added element (Fire + Ice → ColdFire).
+pub(crate) fn combine_elements(base: Element, added: Element) -> Element {
+    match (base, added) {
+        (Element::Fire, Element::Ice)
+        | (Element::Ice, Element::Fire)
+        | (Element::ColdFire, _)
+        | (_, Element::ColdFire) => Element::ColdFire,
+        (Element::Physical, other) | (other, Element::Physical) => other,
+        (Element::Fire, Element::Fire) => Element::Fire,
+        (Element::Ice, Element::Ice) => Element::Ice,
+    }
+}
+
+/// Apply attack to accumulator, respecting `TransformAttacksColdFire`,
+/// `PhysicalAttackSourceBonus` (*Vial of Toxin*), and `AddSiegeToAttacks` modifiers.
+/// Returns the effective element applied.
 pub(crate) fn apply_attack_with_modifiers(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
     combat_type: CombatType,
     element: Element,
-) {
-    use mk_types::modifier::ModifierEffect;
-    let player_id = &state.players[player_idx].id;
+) -> Element {
+    let player_id = state.players[player_idx].id.clone();
 
-    let has_coldfire_transform = crate::modifiers::modifiers_for(
-        &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    )
-    .any(|m| matches!(&m.effect, ModifierEffect::TransformAttacksColdFire));
-    let has_siege_add = crate::modifiers::modifiers_for(
-        &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    )
-    .any(|m| matches!(&m.effect, ModifierEffect::AddSiegeToAttacks));
+    let has_coldfire_transform = has_transform_attacks_cold_fire(state, &player_id);
+    let has_siege_add = has_add_siege_to_attacks(state, player_idx);
 
     let effective_element = if has_coldfire_transform {
         Element::ColdFire
@@ -542,28 +920,59 @@ pub(crate) fn apply_attack_with_modifiers(
         element
     };
 
-    let acc = &mut state.players[player_idx].combat_accumulator.attack;
-    match combat_type {
-        CombatType::Melee => {
-            acc.normal += amount;
-            add_to_elemental(&mut acc.normal_elements, effective_element, amount);
-        }
-        CombatType::Ranged => {
-            acc.ranged += amount;
-            add_to_elemental(&mut acc.ranged_elements, effective_element, amount);
-        }
-        CombatType::Siege => {
-            acc.siege += amount;
-            add_to_elemental(&mut acc.siege_elements, effective_element, amount);
+    // Vial of Toxin: one-shot bonus on the next single source of physical attack;
+    // lost (and consumed) if the attack ceases to be physical.
+    let mut total_amount = amount;
+    if amount > 0 {
+        let toxin_pos = state.active_modifiers.iter().position(|m| {
+            crate::modifiers::modifier_applies_to_player(m, &player_id)
+                && matches!(
+                    m.effect,
+                    mk_types::modifier::ModifierEffect::PhysicalAttackSourceBonus { .. }
+                )
+        });
+        if let Some(pos) = toxin_pos {
+            let removed = state.active_modifiers.remove(pos);
+            if effective_element == Element::Physical {
+                if let mk_types::modifier::ModifierEffect::PhysicalAttackSourceBonus {
+                    melee_bonus,
+                    ranged_bonus,
+                    siege_bonus,
+                } = removed.effect
+                {
+                    total_amount += match combat_type {
+                        CombatType::Melee => melee_bonus,
+                        CombatType::Ranged => ranged_bonus,
+                        CombatType::Siege => siege_bonus,
+                    };
+                }
+            }
         }
     }
 
-    // AddSiegeToAttacks: also add same amount to siege pool
-    if has_siege_add {
-        let acc = &mut state.players[player_idx].combat_accumulator.attack;
-        acc.siege += amount;
-        add_to_elemental(&mut acc.siege_elements, effective_element, amount);
+    let acc = &mut state.players[player_idx].combat_accumulator.attack;
+    match combat_type {
+        CombatType::Melee => {
+            acc.normal += total_amount;
+            add_to_elemental(&mut acc.normal_elements, effective_element, total_amount);
+        }
+        CombatType::Ranged => {
+            acc.ranged += total_amount;
+            add_to_elemental(&mut acc.ranged_elements, effective_element, total_amount);
+        }
+        CombatType::Siege => {
+            acc.siege += total_amount;
+            add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
+        }
     }
+
+    // AddSiegeToAttacks: mirror non-Siege attacks into the siege pool.
+    if has_siege_add && combat_type != CombatType::Siege {
+        acc.siege += total_amount;
+        add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
+    }
+
+    effective_element
 }
 
 /// Add `amount` to the appropriate element field of `ElementalValues`.
@@ -890,5 +1299,47 @@ mod tests {
             1,
             "player 0's ScoutFameBonus must remain intact when another player defeats the token"
         );
+    }
+
+    #[test]
+    fn apply_attack_with_modifiers_does_not_double_count_siege() {
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+
+        const MOD_ADD_SIEGE: &str = "add_siege";
+
+        let mut state = setup_playing_game();
+        let p0_id = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_ADD_SIEGE),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::AddSiegeToAttacks,
+            created_at_round: state.round,
+            created_by_player_id: p0_id,
+        });
+
+        let effective =
+            apply_attack_with_modifiers(&mut state, 0, 4, CombatType::Siege, Element::Fire);
+
+        assert_eq!(effective, Element::Fire);
+        let acc = &state.players[0].combat_accumulator.attack;
+        assert_eq!(acc.siege, 4);
+        assert_eq!(
+            acc.siege_elements,
+            ElementalValues {
+                fire: 4,
+                ..ElementalValues::default()
+            }
+        );
+        assert_eq!(acc.ranged, 0);
+        assert_eq!(acc.ranged_elements, ElementalValues::default());
+        assert_eq!(acc.normal, 0);
+        assert_eq!(acc.normal_elements, ElementalValues::default());
     }
 }

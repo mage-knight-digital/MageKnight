@@ -41,6 +41,15 @@ pub enum AchievementMode {
     Solo,
     /// No titles, score only best player per category (co-op).
     CoopBestOnly,
+    /// No titles, score only lowest player per category (co-op Balanced Development).
+    CoopLowestOnly,
+}
+
+impl AchievementMode {
+    /// Returns `true` for cooperative team-achievement modes.
+    pub const fn is_coop(self) -> bool {
+        matches!(self, Self::CoopBestOnly | Self::CoopLowestOnly)
+    }
 }
 
 // =============================================================================
@@ -92,6 +101,7 @@ pub enum ScoringModuleType {
     Relic,
     Faction,
     Volkare,
+    VictoryPoints,
 }
 
 // =============================================================================
@@ -256,6 +266,15 @@ pub struct VolkareModuleConfig {
     pub race_multiplier: f32,
 }
 
+/// Victory Points scoring module (Conquer and Hold controlled Keeps/Mage Towers).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct VictoryPointsModuleConfig {
+    pub keep_points: i32,
+    pub mage_tower_points: i32,
+}
+
 /// Tagged union of all scoring module configurations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -268,6 +287,7 @@ pub enum ScoringModuleConfig {
     Relic(RelicModuleConfig),
     Faction(FactionModuleConfig),
     Volkare(VolkareModuleConfig),
+    VictoryPoints(VictoryPointsModuleConfig),
 }
 
 // =============================================================================
@@ -406,6 +426,10 @@ pub struct FinalScoreResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub objective_completed: Option<bool>,
+    /// Player ID that conceded the match early, if the game ended by concession.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub conceded_by_player_id: Option<String>,
 }
 
 // =============================================================================
@@ -458,5 +482,18 @@ mod tests {
             }
             _ => panic!("Expected CityConquest"),
         }
+    }
+
+    #[test]
+    fn achievement_mode_is_coop_and_coop_lowest_only_serde() {
+        assert!(!AchievementMode::Competitive.is_coop());
+        assert!(!AchievementMode::Solo.is_coop());
+        assert!(AchievementMode::CoopBestOnly.is_coop());
+        assert!(AchievementMode::CoopLowestOnly.is_coop());
+
+        let json = serde_json::to_string(&AchievementMode::CoopLowestOnly).unwrap();
+        assert_eq!(json, "\"coop_lowest_only\"");
+        let parsed: AchievementMode = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, AchievementMode::CoopLowestOnly);
     }
 }

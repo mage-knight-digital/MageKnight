@@ -12,6 +12,7 @@
 use arrayvec::ArrayVec;
 use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_SPACE_BENDING, CARD_WOUND};
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
+use mk_data::sites::acts_as_magical_glade;
 use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_data::tactics::{
     get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
@@ -19,10 +20,12 @@ use mk_data::tactics::{
 };
 use mk_data::units::UNIT_MAGIC_FAMILIARS;
 use mk_types::enums::*;
+pub use mk_types::events::GAME_ENDED_REASON_CONCEDED;
+use mk_types::events::GameEvent;
 use mk_types::ids::*;
 use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::pending::{
-    ActivePending, DeferredPending, PendingLevelUpReward, PendingTacticDecision,
+    ActivePending, DeferredPending, PendingLevelUpReward, PendingQueue, PendingTacticDecision,
     MAX_DEEP_MINE_COLORS, MAX_DRAWN_SKILLS,
 };
 use mk_types::state::*;
@@ -31,6 +34,7 @@ use crate::card_play::is_rule_active;
 use crate::mana;
 use crate::mana::return_player_dice;
 use crate::setup::create_mana_source;
+use crate::undo::UndoStack;
 
 // =============================================================================
 // End turn result
@@ -47,6 +51,8 @@ pub struct DarknessCheckOutcome {
 /// Result of ending a turn.
 #[derive(Debug)]
 pub enum EndTurnResult {
+    /// Volkare's turn is paused for an out-of-turn response.
+    VolkareInteraction,
     /// Turn ended, next player's turn.
     NextPlayer { next_player_idx: usize },
     /// Turn ended, round ended, new round starting (tactics selection).
@@ -60,6 +66,8 @@ pub enum EndTurnResult {
     AwaitingLevelUpRewards,
     /// End-turn artifact choice pending (Crystal Joy, Steady Tempo, Banner Protection).
     AwaitingEndTurnChoice,
+    /// Cooperative round ended; host player must remove one human-used tactic (`VoteOne`).
+    AwaitingTacticRemoval,
 }
 
 /// Errors from end turn.
@@ -69,6 +77,8 @@ pub enum EndTurnError {
     MinimumTurnRequirementNotMet,
     /// Invalid player index.
     InvalidPlayerIndex,
+    /// Pursuit resolution failed before ending turn.
+    PursuitFailed(String),
 }
 
 // =============================================================================
@@ -97,6 +107,38 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 {
                     return Err(EndTurnError::MinimumTurnRequirementNotMet);
                 }
+                // Rulebook "End of the Turn" step 2 (Forced Withdrawal) runs before
+                // Pursuit / step 4 site benefits so they apply to the destination space.
+                crate::movement::apply_forced_withdrawal_from_ally_hex(state, player_idx);
+
+                let is_coop_step8_invitee = state
+                    .pending_cooperative_assault_end_turn
+                    .as_ref()
+                    .is_some_and(|coop| coop.proposer_idx != player_idx);
+                if !is_coop_step8_invitee {
+                    match crate::pursuit::resolve_pursuit_end_of_movement(
+                        state, player_idx, false, false, true, None,
+                    ) {
+                        Ok(crate::pursuit::PursuitResolutionOutcome::Completed {
+                            entered_combat: true,
+                            ..
+                        })
+                        | Ok(crate::pursuit::PursuitResolutionOutcome::AwaitingMoveChoice {
+                            ..
+                        }) => {
+                            return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                        }
+                        Ok(crate::pursuit::PursuitResolutionOutcome::NotApplicable)
+                        | Ok(crate::pursuit::PursuitResolutionOutcome::Completed {
+                            entered_combat: false,
+                            ..
+                        }) => {}
+                        Err(e) => {
+                            return Err(EndTurnError::PursuitFailed(format!("{:?}", e)));
+                        }
+                    }
+                }
+                let player = &mut state.players[player_idx];
 
                 player.end_turn_step = EndTurnStage::ScheduledEffects;
                 // Any unanswered cooperative assault proposal expires when the proposer ends turn.
@@ -204,7 +246,12 @@ pub(crate) fn finish_end_turn_after_level_ups(
         // Compendium Meditation S1 / Trance S1: only consume the hand-limit bonus
         // when at least one card is actually drawn; otherwise preserve it until the next draw.
         let clear_hand_limit_bonus = cards_drawn > 0;
-        reset_player_turn_inner(&mut state.players[player_idx], clear_hand_limit_bonus);
+        reset_player_turn_inner(
+            &mut state.players[player_idx],
+            &mut state.enemy_tokens,
+            clear_hand_limit_bonus,
+            true,
+        );
     }
 
     if awaiting_long_night {
@@ -241,7 +288,7 @@ fn apply_banner_protection_choice(state: &mut GameState, player_idx: usize) -> b
 /// another player's pending Source Opening settlement.
 pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: usize) -> bool {
     let player_id = state.players[player_idx].id.clone();
-    let base_allowance = crate::mana::source_dice_allowance(state, player_idx, false) as u32;
+    let base_allowance = crate::mana::normal_source_dice_allowance(state, player_idx) as u32;
 
     while let Some(idx) = state
         .pending_source_opening_returns
@@ -258,20 +305,24 @@ pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: us
             .saturating_sub(required_baseline);
 
         if extra_dice_used > 0 {
-            if let Some(extra_die_id) = state.players[player_idx].used_die_ids.last().cloned() {
-                if let Some(die) = state.source.dice.iter().find(|d| d.id == extra_die_id) {
-                    let die_color = die.color;
-                    if let Some(basic) = crate::card_play::to_basic_mana_color(die_color) {
-                        if let Some(owner_idx) =
-                            state.players.iter().position(|p| p.id == returned.owner_id)
-                        {
-                            crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
-                        }
-                    }
-                    state.players[player_idx].pending.active =
-                        Some(ActivePending::SourceOpeningReroll { die_id: extra_die_id });
-                    return true;
+            if let Some((extra_die_id, basic)) = state.players[player_idx]
+                .used_die_ids
+                .iter()
+                .rev()
+                .find_map(|die_id| {
+                    let die = state.source.dice.iter().find(|d| d.id == *die_id)?;
+                    let basic = crate::card_play::to_basic_mana_color(die.color)?;
+                    Some((die_id.clone(), basic))
+                })
+            {
+                if let Some(owner_idx) =
+                    state.players.iter().position(|p| p.id == returned.owner_id)
+                {
+                    crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
                 }
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::SourceOpeningReroll { die_id: extra_die_id });
+                return true;
             }
         }
     }
@@ -279,12 +330,9 @@ pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: us
     false
 }
 
-/// Mysterious Box cleanup: return revealed artifact to deck, handle card fate.
-fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
-    let box_state = match state.players[player_idx].mysterious_box_state.take() {
-        Some(bs) => bs,
-        None => return,
-    };
+/// Release the borrowed artifact even when the Box gets no end-turn effect.
+fn return_box_artifact(state: &mut GameState, player_idx: usize) -> Option<MysteriousBoxUsage> {
+    let box_state = state.players[player_idx].mysterious_box_state.take()?;
 
     // Return revealed artifact to bottom of artifact deck
     state
@@ -297,8 +345,15 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
         .attached_banners
         .retain(|b| b.banner_id.as_str() != CARD_MYSTERIOUS_BOX);
 
+    Some(box_state.used_as)
+}
+
+fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
+    let Some(usage) = return_box_artifact(state, player_idx) else {
+        return;
+    };
     let player = &mut state.players[player_idx];
-    match box_state.used_as {
+    match usage {
         MysteriousBoxUsage::Unused => {
             // Return mysterious_box from play_area to hand
             if let Some(idx) = player
@@ -570,6 +625,26 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
     let mut hexes_to_check = vec![player_pos];
     hexes_to_check.extend_from_slice(&player_pos.neighbors());
 
+    let is_coop = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    let owned_keep_count = if is_coop {
+        state
+            .map
+            .hexes
+            .values()
+            .filter(|h| {
+                h.site.as_ref().is_some_and(|s| {
+                    s.site_type == SiteType::Keep
+                        && s.is_conquered
+                        && (s.owner.as_ref() == Some(player_id)
+                            || h.shield_tokens.contains(player_id))
+                })
+            })
+            .count()
+    } else {
+        0
+    };
+    let mut adjacent_to_friendly_keep = false;
+
     let mut bonus = 0usize;
     for coord in &hexes_to_check {
         let key = coord.key();
@@ -579,6 +654,12 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     continue;
                 }
                 match site.site_type {
+                    SiteType::Keep
+                        if is_coop
+                            && (site.owner.is_some() || !hex_state.shield_tokens.is_empty()) =>
+                    {
+                        adjacent_to_friendly_keep = true;
+                    }
                     SiteType::Keep if hex_state.shield_tokens.contains(player_id) => {
                         bonus += 1;
                     }
@@ -593,6 +674,9 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                 }
             }
         }
+    }
+    if adjacent_to_friendly_keep {
+        bonus += owned_keep_count;
     }
     bonus
 }
@@ -773,7 +857,7 @@ fn reset_player_turn_mana(player: &mut PlayerState) {
 pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
-    reset_player_turn_inner(player, true);
+    reset_player_turn_inner(player, &mut state.enemy_tokens, true, true);
 }
 
 /// Clean up a turn that ends without drawing cards (forfeit or flipped-token skip).
@@ -782,13 +866,29 @@ pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
 fn cleanup_turn_without_draw(state: &mut GameState, player_idx: usize) {
     return_player_dice(state, player_idx);
     let player_id = state.players[player_idx].id.clone();
+    state
+        .pending_source_opening_returns
+        .retain(|r| r.returning_player_id != player_id);
     crate::modifiers::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
-    reset_player_turn_inner(player, false);
+    reset_player_turn_inner(player, &mut state.enemy_tokens, false, false);
 }
 
-fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: bool) {
+pub(crate) fn cleanup_limited_combat_turn(state: &mut GameState, player_idx: usize) {
+    return_box_artifact(state, player_idx);
+    let player = &mut state.players[player_idx];
+    player.discard.append(&mut player.play_area);
+    player.flags.remove(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+    cleanup_turn_without_draw(state, player_idx);
+}
+
+fn reset_player_turn_inner(
+    player: &mut PlayerState,
+    enemy_tokens: &mut EnemyTokenPiles,
+    clear_hand_limit_bonus: bool,
+    open_master_of_chaos_free_rotate: bool,
+) {
     player.move_points = 0;
     player.influence_points = 0;
     player.healing_points = 0;
@@ -798,6 +898,7 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
     player.flags.remove(PlayerFlags::HAS_MOVED_THIS_TURN);
     player.flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     player.flags.remove(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    player.flags.remove(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
     player
         .flags
         .remove(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -831,9 +932,11 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
 
     // Clear combat accumulator
     player.combat_accumulator = CombatAccumulator::default();
+    player.maze_entry = None;
 
     // Clear turn tracking
     player.enemies_defeated_this_turn = 0;
+    crate::combat::flush_keepable_enemy_tokens(player, enemy_tokens);
     player.cards_played_this_turn = 0;
     player.wounds_healed_from_hand_this_turn = 0;
     player.units_healed_this_turn.clear();
@@ -852,11 +955,14 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
     player.tactic_state.mana_search_used_this_turn = false;
 
     // Master of Chaos: set free_rotate_available if skill was NOT used this turn
+    // (only after an actual turn, never on forfeit/skipped/limited-combat cleanup).
     // Must check BEFORE clearing used_this_turn cooldowns.
-    if let Some(ref mut moc) = player.master_of_chaos_state {
-        let skill_id = SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS);
-        if !player.skill_cooldowns.used_this_turn.contains(&skill_id) {
-            moc.free_rotate_available = true;
+    if open_master_of_chaos_free_rotate {
+        if let Some(ref mut moc) = player.master_of_chaos_state {
+            let skill_id = SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS);
+            if !player.skill_cooldowns.used_this_turn.contains(&skill_id) {
+                moc.free_rotate_available = true;
+            }
         }
     }
 
@@ -909,6 +1015,17 @@ fn complete_player_end_turn(
     is_time_bending: bool,
 ) -> EndTurnResult {
     let finishing_id = state.players[player_idx].id.clone();
+    if state.pending_volkare_attack.as_ref().is_some_and(|attack| {
+        attack.phase == VolkareAttackPhase::InFullTurn && attack.target_player_idx == player_idx
+    }) {
+        // The skipped regular slot consumes the defender's final turn exactly once.
+        if check_round_end_for_participants(state, player_idx, &[finishing_id]) {
+            let outcome = take_volkare_attack_outcome(state);
+            crate::volkare::on_volkare_attack_finished(state, outcome);
+            return finish_round(state);
+        }
+        return finish_volkare_turn_and_advance(state);
+    }
     let is_current_step8_participant = state
         .pending_cooperative_assault_end_turn
         .as_ref()
@@ -921,15 +1038,9 @@ fn complete_player_end_turn(
         // until the player's own turn actually begins (`advance_turn_with_round_end_candidates`)
         // so a temporarily depleted Source during Step 8 doesn't prematurely drop ManaSteal
         // before earlier players reroll Source dice.
-        if let Some(stashed) = state
-            .pending_cooperative_assault_end_turn
-            .as_mut()
-            .and_then(|step8| step8.stashed_turn_start_pending.take())
-        {
-            if state.players[player_idx].pending.active.is_none() {
-                state.players[player_idx].pending.active = Some(stashed);
-            }
-        }
+        state.players[player_idx]
+            .pending
+            .restore_stashed_turn_start_pending();
 
         let has_more = state
             .pending_cooperative_assault_end_turn
@@ -958,19 +1069,9 @@ fn complete_player_end_turn(
 
             // Stash any deferred turn-start tactic pending (e.g., Rethink/ManaSteal/Preparation)
             // on the incoming invitee so Step 8 runs cleanly without trapping or clobbering it.
-            let stashed_pending = if state.players[next_player_idx]
+            state.players[next_player_idx]
                 .pending
-                .active
-                .as_ref()
-                .is_some_and(crate::legal_actions::is_turn_start_tactic_pending)
-            {
-                state.players[next_player_idx].pending.active.take()
-            } else {
-                None
-            };
-            if let Some(ref mut step8) = state.pending_cooperative_assault_end_turn {
-                step8.stashed_turn_start_pending = stashed_pending;
-            }
+                .stash_turn_start_pending();
 
             state.players[next_player_idx].flags.insert(
                 PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN,
@@ -1002,7 +1103,12 @@ fn complete_player_end_turn(
 
 /// Auto-execute any consecutive non-player turns (dummy player or moving Volkare)
 /// starting at `*next_turn_idx`.
-pub(crate) fn advance_past_non_player_turns(state: &mut GameState, next_turn_idx: &mut usize) {
+/// A resumed attack completes the current Volkare slot without repeating its Deed.
+pub(crate) fn advance_past_non_player_turns(
+    state: &mut GameState,
+    next_turn_idx: &mut usize,
+    mut finished_attack: Option<VolkareAttackOutcome>,
+) {
     let turn_order_len = state.turn_order.len();
     if turn_order_len == 0 {
         return;
@@ -1031,8 +1137,15 @@ pub(crate) fn advance_past_non_player_turns(state: &mut GameState, next_turn_idx
         } else if crate::volkare::is_volkare_actor(actor_id) {
             // Volkare neither announces End of Round nor takes turns after a player
             // announces End of Round or scenario end triggers (#506).
-            if !state.scenario_end_triggered && state.end_of_round_announced_by.is_none() {
-                crate::volkare::execute_volkare_turn(state);
+            let outcome = if let Some(attack) = finished_attack.take() {
+                crate::volkare::on_volkare_attack_finished(state, attack)
+            } else if state.scenario_end_triggered || state.end_of_round_announced_by.is_some() {
+                crate::volkare::VolkareTurnOutcome::Completed
+            } else {
+                crate::volkare::execute_volkare_turn(state)
+            };
+            if outcome == crate::volkare::VolkareTurnOutcome::PausedForInteraction {
+                return;
             }
             *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
             safety += 1;
@@ -1057,8 +1170,52 @@ fn consume_final_turn(state: &mut GameState) -> bool {
     false
 }
 
-/// Finalize the current round and return the resulting `EndTurnResult`.
+/// Finalize the current round, entering `RoundPhase::TacticRemoval` first under
+/// `TacticRemovalMode::VoteOne` on rounds `1..=(total_rounds - 2)`.
 fn finish_round(state: &mut GameState) -> EndTurnResult {
+    let reached_round_limit = state.round >= state.scenario_config.total_rounds;
+    let should_end_from_final_turns =
+        state.scenario_end_triggered && state.final_turns_remaining.is_some_and(|r| r > 0);
+
+    if !reached_round_limit
+        && !should_end_from_final_turns
+        && state.scenario_config.tactic_removal_mode == TacticRemovalMode::VoteOne
+        && state.round <= state.scenario_config.total_rounds.saturating_sub(2)
+        && !crate::action_pipeline::eligible_removable_tactics(state).is_empty()
+    {
+        state.round_phase = RoundPhase::TacticRemoval;
+        state.current_tactic_selector = state.players.first().map(|p| p.id.clone());
+        return EndTurnResult::AwaitingTacticRemoval;
+    }
+
+    finish_round_after_tactic_removal(state)
+}
+
+/// Complete the round transition after tactic removal (or immediately when skipped).
+pub(crate) fn finish_round_after_tactic_removal(state: &mut GameState) -> EndTurnResult {
+    let reached_round_limit = state.round >= state.scenario_config.total_rounds;
+    let should_end_from_final_turns =
+        state.scenario_end_triggered && state.final_turns_remaining.is_some_and(|r| r > 0);
+
+    if reached_round_limit || should_end_from_final_turns {
+        finalize_game_end(state);
+        return EndTurnResult::GameEnded;
+    }
+
+    if state.scenario_config.control_over_offers && state.players.len() == 1 {
+        let can_remove_middle_aa =
+            state.offers.advanced_actions.len() >= mk_data::offers::AA_OFFER_SIZE;
+        let can_remove_middle_spell =
+            state.offers.spells.len() >= mk_data::offers::SPELL_OFFER_SIZE;
+        if can_remove_middle_aa || can_remove_middle_spell {
+            state.players[0].pending.active = Some(ActivePending::ControlOverOffers {
+                can_remove_middle_aa,
+                can_remove_middle_spell,
+            });
+            return EndTurnResult::AwaitingEndTurnChoice;
+        }
+    }
+
     let darkness_check = end_round(state);
     if state.game_ended {
         EndTurnResult::GameEnded
@@ -1112,6 +1269,7 @@ fn advance_turn_with_round_end_candidates(
         state.turn_number += 1;
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
+        apply_turn_start_site_mana(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1130,6 +1288,7 @@ fn advance_turn_with_round_end_candidates(
         // Refresh once-per-turn skill cooldowns (but NOT once-per-round)
         player.skill_cooldowns.used_this_turn.clear();
         player.skill_cooldowns.used_this_combat.clear();
+        apply_turn_start_site_mana(state, current_player_idx);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1140,12 +1299,43 @@ fn advance_turn_with_round_end_candidates(
         return EndTurnResult::GameEnded;
     }
 
-    // Advance through turn_order, auto-executing dummy player turns
-    let turn_order_len = state.turn_order.len();
-    let mut next_turn_idx = (state.current_player_index as usize + 1) % turn_order_len;
+    advance_from_turn_slot(state, None)
+}
 
-    // Auto-execute non-player turns (dummy / moving Volkare) before checking real players (FAQ S17)
-    advance_past_non_player_turns(state, &mut next_turn_idx);
+/// Resume after Volkare without charging a player for an additional turn.
+pub(crate) fn finish_volkare_turn_and_advance(state: &mut GameState) -> EndTurnResult {
+    let outcome = take_volkare_attack_outcome(state);
+    advance_from_turn_slot(state, Some(outcome))
+}
+
+fn take_volkare_attack_outcome(state: &mut GameState) -> VolkareAttackOutcome {
+    let attack = state
+        .pending_volkare_attack
+        .take()
+        .expect("finishing a pending Volkare attack");
+    state.players[attack.target_player_idx]
+        .pending
+        .restore_stashed_turn_start_pending();
+    VolkareAttackOutcome {
+        target_player_idx: attack.target_player_idx,
+        fled: attack.phase == VolkareAttackPhase::AwaitingResponse,
+        took_full_turn: attack.phase == VolkareAttackPhase::InFullTurn,
+        combat_outcome: attack.combat_outcome,
+    }
+}
+
+fn advance_from_turn_slot(
+    state: &mut GameState,
+    finished_attack: Option<VolkareAttackOutcome>,
+) -> EndTurnResult {
+    let turn_order_len = state.turn_order.len();
+    let current = state.current_player_index as usize;
+    let mut next_turn_idx = if finished_attack.is_some() {
+        current
+    } else {
+        (current + 1) % turn_order_len
+    };
+    advance_past_non_player_turns(state, &mut next_turn_idx, finished_attack);
 
     // Auto-skip players with flipped round-order tokens (from cooperative assaults)
     {
@@ -1162,26 +1352,27 @@ fn advance_turn_with_round_end_candidates(
                     .flags
                     .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
                 {
-                    // 1. Clear the flipped flag (flip back)
-                    state.players[pidx]
-                        .flags
-                        .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
-
-                    // 2. Expire UntilNextTurn modifiers and interactive skill center placements owned by this player
+                    let flags = &mut state.players[pidx].flags;
+                    let already_played = flags.contains(PlayerFlags::TOOK_TURN_IN_ADVANCE);
+                    flags.remove(
+                        PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::TOOK_TURN_IN_ADVANCE,
+                    );
                     let skipped_id = state.players[pidx].id.clone();
-                    crate::modifiers::expire_modifiers_turn_start(
-                        &mut state.active_modifiers,
-                        &skipped_id,
-                    );
-                    crate::skills::skills_interactive::expire_interactive_skills_for_player(
-                        state,
-                        &skipped_id,
-                    );
+                    // A Full Turn defense already ran turn-start expiry and EndTurn.
+                    // Its new placements must survive until the next actual turn.
+                    if !already_played {
+                        crate::modifiers::expire_modifiers_turn_start(
+                            &mut state.active_modifiers,
+                            &skipped_id,
+                        );
+                        crate::skills::skills_interactive::expire_interactive_skills_for_player(
+                            state,
+                            &skipped_id,
+                        );
+                        cleanup_turn_without_draw(state, pidx);
+                    }
 
-                    // 3. Return held Source dice, expire Turn modifiers, and reset turn state (no draw occurred)
-                    cleanup_turn_without_draw(state, pidx);
-
-                    // 4. Remove from players_with_final_turn if present, consume one
+                    // Remove from players_with_final_turn if present, consume one
                     //    scenario final turn when scenario_end_triggered (FAQ S17: a flipped
                     //    Round Order token forfeits the player's next turn, even their final turn),
                     //    and end the announced round if skipping emptied players_with_final_turn.
@@ -1196,9 +1387,9 @@ fn advance_turn_with_round_end_candidates(
                         return finish_round(state);
                     }
 
-                    // 5. Advance past this player, skip any non-player actors
+                    // Advance past this player, skip any non-player actors
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-                    advance_past_non_player_turns(state, &mut next_turn_idx);
+                    advance_past_non_player_turns(state, &mut next_turn_idx, None);
 
                     safety += 1;
                     continue;
@@ -1209,7 +1400,9 @@ fn advance_turn_with_round_end_candidates(
     }
 
     state.current_player_index = next_turn_idx as u32;
-    state.turn_number += 1;
+    if crate::volkare::is_volkare_actor(state.turn_order[next_turn_idx].as_str()) {
+        return EndTurnResult::VolkareInteraction;
+    }
 
     // Find the player index in state.players for this turn_order entry
     let next_player_id = &state.turn_order[next_turn_idx];
@@ -1219,33 +1412,7 @@ fn advance_turn_with_round_end_candidates(
         .position(|p| &p.id == next_player_id)
         .expect("Turn order entry not found in players");
 
-    // Expire UntilNextTurn modifiers for the next player (at their turn start)
-    {
-        let player_id = state.players[next_player_idx].id.clone();
-        crate::modifiers::expire_modifiers_turn_start(
-            &mut state.active_modifiers,
-            &player_id,
-        );
-    }
-
-    // Expire interactive skill center placements owned by the next player
-    {
-        let next_pid = state.players[next_player_idx].id.clone();
-        if state.players.len() == 1 {
-            crate::skills::skills_interactive::expire_solo_interactive_skills(state, &next_pid);
-        } else {
-            crate::skills::skills_interactive::expire_interactive_skills_for_player(
-                state,
-                &next_pid,
-            );
-        }
-    }
-
-    // Grant Mana Claim sustained tokens for the next player
-    grant_mana_claim_sustained_tokens(state, next_player_idx);
-
-    // Setup next player: Magical Glade mana
-    apply_magical_glade_mana(state, next_player_idx);
+    start_player_turn(state, next_player_idx);
 
     // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
     // against the player's current hand, deck, and Mana Source BEFORE plunder setup so a
@@ -1353,12 +1520,13 @@ fn finalize_game_end(state: &mut GameState) {
     let result = crate::scoring::calculate_final_scores(state);
 
     // Determine winning player from rankings.
-    // In solo conquest scenarios, failing to conquer all cities is a defeat
-    // even though the player still calculates their score.
-    let solo_conquest_failed = state.players.len() == 1
+    // In solo or cooperative conquest scenarios, failing to conquer all cities is
+    // a defeat even though the score is still calculated.
+    let conquest_failed = (state.players.len() == 1
+        || mk_data::scenarios::is_cooperative_scenario(&state.scenario_config))
         && state.scenario_config.end_trigger == ScenarioEndTrigger::CityConquered
         && result.objective_completed == Some(false);
-    state.winning_player_id = if result.is_tied || solo_conquest_failed {
+    state.winning_player_id = if result.is_tied || conquest_failed {
         None
     } else {
         result
@@ -1372,6 +1540,106 @@ fn finalize_game_end(state: &mut GameState) {
 }
 
 // =============================================================================
+// Early concession (out-of-band, two-sided competitive matches)
+// =============================================================================
+
+/// Reason a player cannot currently concede the match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConcedeError {
+    GameAlreadyEnded,
+    GameNotActive,
+    NotAllowedInScenario,
+    RequiresTwoSides,
+    InvalidPlayer,
+    InCombat,
+}
+
+impl std::fmt::Display for ConcedeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::GameAlreadyEnded => f.write_str("Game has already ended."),
+            Self::GameNotActive => f.write_str("Game is not currently active."),
+            Self::NotAllowedInScenario => {
+                f.write_str("Conceding is not enabled for this scenario.")
+            }
+            Self::RequiresTwoSides => {
+                f.write_str("Conceding is only supported in two-sided games.")
+            }
+            Self::InvalidPlayer => f.write_str("Player index is not valid for this game."),
+            Self::InCombat => f.write_str("Cannot concede while combat is active."),
+        }
+    }
+}
+
+/// Resolve the winning player when `conceding_player_idx` concedes.
+///
+/// Single extension seam for future 2v2 team rosters (`#445`).
+pub fn resolve_concede_winner(
+    state: &GameState,
+    conceding_player_idx: usize,
+) -> Result<PlayerId, ConcedeError> {
+    if conceding_player_idx >= state.players.len() {
+        return Err(ConcedeError::InvalidPlayer);
+    }
+    if state.players.len() != 2 {
+        return Err(ConcedeError::RequiresTwoSides);
+    }
+    Ok(state.players[1 - conceding_player_idx].id.clone())
+}
+
+/// Check whether `player_idx` may currently concede the match.
+pub fn can_concede(state: &GameState, player_idx: usize) -> Result<(), ConcedeError> {
+    if state.game_ended || state.phase == GamePhase::End {
+        return Err(ConcedeError::GameAlreadyEnded);
+    }
+    if state.phase != GamePhase::Round {
+        return Err(ConcedeError::GameNotActive);
+    }
+    if !state.scenario_config.allows_concede {
+        return Err(ConcedeError::NotAllowedInScenario);
+    }
+    if player_idx >= state.players.len() {
+        return Err(ConcedeError::InvalidPlayer);
+    }
+    if state.combat.is_some() {
+        return Err(ConcedeError::InCombat);
+    }
+    resolve_concede_winner(state, player_idx).map(|_| ())
+}
+
+/// Concede the match on behalf of `conceding_player_idx`.
+///
+/// Validates via [`can_concede`] before mutating `state` or `undo_stack`.
+pub fn concede_game(
+    state: &mut GameState,
+    undo_stack: &mut UndoStack,
+    conceding_player_idx: usize,
+) -> Result<Vec<GameEvent>, ConcedeError> {
+    can_concede(state, conceding_player_idx)?;
+    let winner_id = resolve_concede_winner(state, conceding_player_idx)?;
+    let conceder_id = state.players[conceding_player_idx].id.clone();
+
+    undo_stack.clear();
+    state.pending_cooperative_assault = None;
+    state.pending_cooperative_assault_end_turn = None;
+    for player in &mut state.players {
+        player.pending = PendingQueue::new();
+    }
+
+    finalize_game_end(state);
+    state.winning_player_id = Some(winner_id);
+    if let Some(score_result) = state.final_score_result.as_mut() {
+        score_result.is_tied = false;
+        score_result.conceded_by_player_id = Some(conceder_id.as_str().to_string());
+    }
+    state.action_epoch += 1;
+
+    Ok(vec![GameEvent::GameEnded {
+        reason: GAME_ENDED_REASON_CONCEDED.to_string(),
+    }])
+}
+
+// =============================================================================
 // End round helpers
 // =============================================================================
 
@@ -1382,6 +1650,17 @@ fn has_core_tile_revealed(state: &GameState) -> bool {
         .tiles
         .iter()
         .any(|tp| tp.revealed && mk_data::tiles::is_core_tile(tp.tile_id))
+}
+
+/// Whether the upcoming round (`state.round + 1`) should alternate Elite and Regular units.
+fn should_deal_elite_units(state: &GameState) -> bool {
+    if !state.scenario_config.elite_units_enabled {
+        return false;
+    }
+    match state.scenario_config.elite_unlock_round {
+        Some(unlock_round) => state.round + 1 >= unlock_round,
+        None => has_core_tile_revealed(state),
+    }
 }
 
 /// Count unburned monasteries on the map.
@@ -1416,8 +1695,8 @@ pub(crate) fn resolve_next_round_time_of_day(
                 state.time_of_day = TimeOfDay::Night;
                 return None;
             }
-            let die_1 = mana::roll_die_color(&mut state.rng);
-            let die_2 = mana::roll_die_color(&mut state.rng);
+            let die_1 = ManaColor::roll(&mut state.rng);
+            let die_2 = ManaColor::roll(&mut state.rng);
             let darkness_fallen = die_1 == ManaColor::Black || die_2 == ManaColor::Black;
             if darkness_fallen {
                 state.darkness_fallen = true;
@@ -1450,6 +1729,16 @@ pub(crate) fn resolve_next_round_time_of_day(
 ///
 /// Matches TS `createEndRoundCommand()` in `endRound/index.ts`.
 pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
+    end_round_with_offer_choices(state, false, false)
+}
+
+/// Process end of round with optional middle-card removal for the solo
+/// Control Over the Offers variant.
+pub(crate) fn end_round_with_offer_choices(
+    state: &mut GameState,
+    remove_middle_aa: bool,
+    remove_middle_spell: bool,
+) -> Option<DarknessCheckOutcome> {
     let reached_round_limit = state.round >= state.scenario_config.total_rounds;
 
     // Rulebook: "If the Round ends during [final turns], the game ends immediately."
@@ -1528,6 +1817,10 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
     );
 
     // 3. Dummy offer gains (solo mode — before offer refresh)
+    // Capture offer sizes before `process_dummy_offer_gains` pops the bottom AA.
+    let had_aa_middle = state.offers.advanced_actions.len() >= mk_data::offers::AA_OFFER_SIZE;
+    let had_spell_middle = state.offers.spells.len() >= mk_data::offers::SPELL_OFFER_SIZE;
+    let has_dummy = state.dummy_player.is_some();
     if let Some(ref mut dummy) = state.dummy_player {
         crate::dummy_player::process_dummy_offer_gains(
             dummy,
@@ -1537,25 +1830,32 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
     }
 
     // 4. Offer refresh
-    mk_data::offers::refresh_offer(
+    // When dummy player already popped the bottom AA into its discard pile, skip the
+    // second bottom pop here so the solo AA offer replenishes back to `AA_OFFER_SIZE`.
+    mk_data::offers::refresh_offer_slots(
         &mut state.offers.advanced_actions,
         &mut state.decks.advanced_action_deck,
+        mk_data::offers::AA_OFFER_SIZE,
+        !has_dummy,
+        remove_middle_aa && had_aa_middle,
     );
-    mk_data::offers::refresh_offer(
+    mk_data::offers::refresh_offer_slots(
         &mut state.offers.spells,
         &mut state.decks.spell_deck,
+        mk_data::offers::SPELL_OFFER_SIZE,
+        true,
+        remove_middle_spell && had_spell_middle,
     );
     // Unit offer: clear and redraw (player_count + 2)
     let unit_offer_size = state.players.len() + 2;
-    let core_revealed = has_core_tile_revealed(state);
-    let elite_enabled = state.scenario_config.elite_units_enabled;
+    let deal_elites = should_deal_elite_units(state);
     mk_data::unit_offers::refresh_unit_offer(
         &mut state.offers.units,
         &mut state.decks.unit_deck,
         &mut state.decks.elite_unit_deck,
         unit_offer_size,
-        core_revealed,
-        elite_enabled,
+        deal_elites,
+        deal_elites,
     );
 
     // Monastery AA offer refresh: return old → draw new per unburned monastery
@@ -1588,6 +1888,7 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
     state.end_of_round_announced_by = None;
     state.players_with_final_turn.clear();
     state.pending_cooperative_assault = None;
+    state.pending_volkare_attack = None;
     state.pending_cooperative_assault_end_turn = None;
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 
@@ -1611,13 +1912,22 @@ pub(crate) fn end_round(state: &mut GameState) -> Option<DarknessCheckOutcome> {
                     tactic_ids.iter().map(|&s| TacticId::from(s)).collect();
             }
         }
-        TacticRemovalMode::None | TacticRemovalMode::VoteOne | TacticRemovalMode::RemoveOne | TacticRemovalMode::RemoveTwo => {
+        TacticRemovalMode::VoteOne => {
+            state
+                .available_tactics
+                .retain(|t| !state.removed_tactics.contains(t));
+        }
+        TacticRemovalMode::None | TacticRemovalMode::RemoveOne | TacticRemovalMode::RemoveTwo => {
             // None: tactics recycled each round
-            // VoteOne: cooperative mode, not yet implemented
             // RemoveTwo/RemoveOne: handled during tactic selection, not between rounds
         }
     }
     state.dummy_player_tactic = None;
+    if state.dummy_player.is_some()
+        && state.scenario_config.dummy_tactic_order == DummyTacticOrder::BeforeHumans
+    {
+        crate::action_pipeline::assign_dummy_tactic(state);
+    }
     if let Some(ref mut volkare) = state.volkare {
         volkare.selected_tactic = None;
         volkare.round_order_token_flipped = false;
@@ -1694,6 +2004,8 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     player.selected_tactic = None;
     player.flags.remove(PlayerFlags::TACTIC_FLIPPED);
     player.flags.remove(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
+    player.flags.remove(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+    player.flags.remove(PlayerFlags::TOOK_TURN_IN_ADVANCE);
     player.flags.remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
     player.tactic_state = TacticState::default();
@@ -1705,8 +2017,10 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     {
         player.pending.active = None;
     }
+    player.pending.stashed_turn_start_pending = None;
 
     // Reset skill cooldowns
+    crate::combat::flush_keepable_enemy_tokens(player, &mut state.enemy_tokens);
     player.skill_cooldowns.used_this_round.clear();
     player.skill_cooldowns.used_this_turn.clear();
     player.skill_cooldowns.used_this_combat.clear();
@@ -1742,7 +2056,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
 // Site passive effects
 // =============================================================================
 
-use crate::movement::player_hex;
+use crate::movement::{player_hex, player_site_type};
 
 /// Magical Glade: remove a wound at end of turn.
 ///
@@ -1750,9 +2064,10 @@ use crate::movement::player_hex;
 /// pending for the player to choose. If only one has wounds, auto-removes.
 /// Returns true if a pending choice was created (caller should block).
 fn apply_magical_glade_wound(state: &mut GameState, player_idx: usize) -> bool {
-    let on_glade = player_hex(state, player_idx)
-        .and_then(|h| h.site.as_ref())
-        .is_some_and(|s| s.site_type == SiteType::MagicalGlade && !s.is_burned);
+    let on_glade = player_site_type(state, player_idx).is_some_and(acts_as_magical_glade)
+        && !player_hex(state, player_idx)
+            .and_then(|h| h.site.as_ref())
+            .is_some_and(|s| s.is_burned);
 
     if !on_glade {
         return false;
@@ -1843,6 +2158,21 @@ fn apply_deep_mine_choice(state: &mut GameState, player_idx: usize) -> bool {
     false
 }
 
+/// Start the player's turn without installing regular-slot tactic or site prompts.
+pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
+    state.turn_number += 1;
+    let player_id = state.players[player_idx].id.clone();
+    crate::modifiers::expire_modifiers_turn_start(&mut state.active_modifiers, &player_id);
+    if state.players.len() == 1 {
+        crate::skills::skills_interactive::expire_solo_interactive_skills(state, &player_id);
+    } else {
+        crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &player_id);
+    }
+
+    grant_mana_claim_sustained_tokens(state, player_idx);
+    apply_turn_start_site_mana(state, player_idx);
+}
+
 /// Grant Mana Claim sustained tokens: for each ManaClaimSustained modifier owned by the player,
 /// grant 1 mana token of the claimed die's color.
 fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
@@ -1870,26 +2200,75 @@ fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
     }
 }
 
-/// Magical Glade: gain gold (day) or black (night) mana token at turn start.
-fn apply_magical_glade_mana(state: &mut GameState, player_idx: usize) {
-    let on_glade = player_hex(state, player_idx)
-        .and_then(|h| h.site.as_ref())
-        .is_some_and(|s| s.site_type == SiteType::MagicalGlade && !s.is_burned);
-
-    if !on_glade {
+/// Grant turn-start mana tokens for the site currently occupied by `player_idx`:
+/// - `SiteType::MagicalGlade` / `SiteType::HiddenValley`: Gold (Day) or Black (Night)
+/// - `SiteType::Necropolis` / `SiteType::Graveyard`: Black (Night only)
+/// - Conquer and Hold (`mage_tower_turn_start_mana`): standing on or adjacent to a
+///   self-owned conquered Mage Tower grants 1 Gold (Day) / Black (Night) token per
+///   conquered Mage Tower owned by `player_idx` anywhere on the map (stacks with above).
+pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usize) {
+    if crate::legal_actions::utils::must_forfeit_or_announce(state, &state.players[player_idx]) {
         return;
     }
+    if let Some(site_type) = player_site_type(state, player_idx) {
+        let is_burned = player_hex(state, player_idx)
+            .and_then(|h| h.site.as_ref())
+            .is_some_and(|s| s.is_burned);
+        if !is_burned {
+            let mana_color = match state.time_of_day {
+                TimeOfDay::Day if acts_as_magical_glade(site_type) => Some(ManaColor::Gold),
+                TimeOfDay::Night
+                    if acts_as_magical_glade(site_type)
+                        || matches!(site_type, SiteType::Necropolis | SiteType::Graveyard) =>
+                {
+                    Some(ManaColor::Black)
+                }
+                _ => None,
+            };
+            if let Some(color) = mana_color {
+                state.players[player_idx].pure_mana.push(ManaToken {
+                    color,
+                    source: ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                });
+            }
+        }
+    }
 
-    let mana_color = match state.time_of_day {
-        TimeOfDay::Day => ManaColor::Gold,
-        TimeOfDay::Night => ManaColor::Black,
-    };
-
-    state.players[player_idx].pure_mana.push(ManaToken {
-        color: mana_color,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
+    if state.scenario_config.mage_tower_turn_start_mana {
+        let Some(pos) = state.players[player_idx].position else {
+            return;
+        };
+        let player_id = &state.players[player_idx].id;
+        let mut near_own_tower = false;
+        let mut owned_tower_count = 0usize;
+        for hex in state.map.hexes.values() {
+            let is_own_tower = hex.site.as_ref().is_some_and(|s| {
+                s.site_type == SiteType::MageTower
+                    && s.is_conquered
+                    && s.owner.as_ref() == Some(player_id)
+            });
+            if is_own_tower {
+                owned_tower_count += 1;
+                if pos.distance(hex.coord) <= 1 {
+                    near_own_tower = true;
+                }
+            }
+        }
+        if near_own_tower && owned_tower_count > 0 {
+            let color = match state.time_of_day {
+                TimeOfDay::Day => ManaColor::Gold,
+                TimeOfDay::Night => ManaColor::Black,
+            };
+            for _ in 0..owned_tower_count {
+                state.players[player_idx].pure_mana.push(ManaToken {
+                    color,
+                    source: ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                });
+            }
+        }
+    }
 }
 
 /// Plunder decision: if player starts turn at an unconquered, unburned Village.
@@ -2876,6 +3255,159 @@ mod tests {
         assert!(
             state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Black),
             "Glade should grant black mana during night"
+        );
+    }
+
+    fn place_hidden_valley_overlay_over_ruins(state: &mut GameState, terrain: Terrain) -> HexCoord {
+        let coord = place_on_site(state, SiteType::AncientRuins);
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.terrain = terrain;
+        hex.ruins_token = Some(mk_types::state::RuinsToken {
+            token_id: RuinsTokenId::from("ruins_test"),
+            is_revealed: false,
+        });
+        crate::movement::place_overlay_tile(state, OverlayTileType::HiddenValley, coord).unwrap();
+        coord
+    }
+
+    #[test]
+    fn hidden_valley_overlay_over_mountain_and_ruins_has_fixed_cost_and_clears_ruins() {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Mountain);
+        assert!(state.map.hexes.get(&coord.key()).unwrap().ruins_token.is_none());
+        assert_eq!(
+            crate::movement::get_effective_site_type(&state, coord),
+            Some(SiteType::HiddenValley)
+        );
+        assert_eq!(
+            crate::movement::get_effective_hex_move_cost(&state, 0, coord),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn hidden_valley_discards_wound_from_hand_only() {
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Forest);
+
+        play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            !state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "Hidden Valley should auto-remove wound from hand"
+        );
+        assert!(!state.players[0].pending.has_active());
+    }
+
+    #[test]
+    fn hidden_valley_discards_wound_from_discard_only() {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Forest);
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            !state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND),
+            "Hidden Valley should auto-remove wound from discard"
+        );
+        assert!(!state.players[0].pending.has_active());
+    }
+
+    #[test]
+    fn hidden_valley_creates_glade_wound_choice_when_both_piles_have_wounds() {
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Mountain);
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
+
+        play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            matches!(
+                state.players[0].pending.active,
+                Some(ActivePending::GladeWoundChoice)
+            ),
+            "Hidden Valley should set GladeWoundChoice when both hand and discard have wounds"
+        );
+    }
+
+    #[test]
+    fn hidden_valley_forfeit_turn_skips_wound_removal() {
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Mountain);
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
+
+        forfeit_turn(&mut state, 0).unwrap();
+
+        assert!(
+            state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "forfeit_turn on Hidden Valley must not remove hand wound"
+        );
+        assert!(
+            state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND),
+            "forfeit_turn on Hidden Valley must not remove discard wound"
+        );
+        assert!(
+            !state.players[0].pending.has_active(),
+            "forfeit_turn on Hidden Valley must not create GladeWoundChoice"
+        );
+    }
+
+    #[test]
+    fn hidden_valley_mana_at_turn_start_day_and_night() {
+        let mut day_state = setup_playing_game(vec![CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut day_state, Terrain::Mountain);
+        day_state.time_of_day = TimeOfDay::Day;
+
+        play_card(&mut day_state, 0, 0, false, None).unwrap();
+        end_turn(&mut day_state, 0).unwrap();
+
+        assert!(
+            day_state.players[0].pure_mana.iter().any(|t| {
+                t.color == ManaColor::Gold
+                    && t.source == ManaTokenSource::Effect
+                    && !t.cannot_power_spells
+            }),
+            "Hidden Valley should grant gold effect mana during day"
+        );
+
+        let mut night_state = setup_playing_game(vec![CARD_MARCH]);
+        place_hidden_valley_overlay_over_ruins(&mut night_state, Terrain::Mountain);
+        night_state.time_of_day = TimeOfDay::Night;
+
+        play_card(&mut night_state, 0, 0, false, None).unwrap();
+        end_turn(&mut night_state, 0).unwrap();
+
+        assert!(
+            night_state.players[0].pure_mana.iter().any(|t| {
+                t.color == ManaColor::Black
+                    && t.source == ManaTokenSource::Effect
+                    && !t.cannot_power_spells
+            }),
+            "Hidden Valley should grant black effect mana during night"
+        );
+    }
+
+    #[test]
+    fn hidden_valley_burned_suppresses_glade_benefits() {
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+        let coord = place_hidden_valley_overlay_over_ruins(&mut state, Terrain::Plains);
+        state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_burned = true;
+        state.time_of_day = TimeOfDay::Day;
+
+        play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "Burned Hidden Valley must not remove wounds"
+        );
+        assert!(
+            !state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Gold),
+            "Burned Hidden Valley must not grant mana"
         );
     }
 
@@ -4954,6 +5486,7 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
 
         // Set up deterministic decks
@@ -5020,6 +5553,7 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
 
         state.decks.unit_deck = vec![
@@ -5081,11 +5615,12 @@ mod tests {
 
         end_round(&mut state);
 
-        // Old monastery AA should have been returned + 1 new drawn (1 unburned monastery)
+        // Old monastery AA should have been returned + 1 new drawn (1 unburned monastery).
+        // In solo with a dummy player, the dummy takes the bottom AA (net -1 from the deck
+        // to replenish the offer back to AA_OFFER_SIZE), while monastery refresh is net 0.
         assert_eq!(state.offers.monastery_advanced_actions.len(), 1);
-        // The card should be different from mana_storm (returned to deck, new one drawn)
-        // (Deck size stays same: 1 returned + 1 drawn = net 0)
-        assert_eq!(state.decks.advanced_action_deck.len(), aa_deck_size_before);
+        assert_eq!(state.offers.advanced_actions.len(), mk_data::offers::AA_OFFER_SIZE);
+        assert_eq!(state.decks.advanced_action_deck.len(), aa_deck_size_before - 1);
     }
 
     #[test]
@@ -5317,6 +5852,7 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
         assert!(has_core_tile_revealed(&state));
     }
@@ -5329,6 +5865,7 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: false,
             rotation: 0,
+            revealed_by: None,
         });
         assert!(!has_core_tile_revealed(&state));
     }
@@ -6805,8 +7342,8 @@ mod tests {
 
             // Capture RNG right before EndTurn to assert exact 2-die -> create_mana_source ordering.
             let mut expected_rng = state.rng;
-            let expected_die_1 = mana::roll_die_color(&mut expected_rng);
-            let expected_die_2 = mana::roll_die_color(&mut expected_rng);
+            let expected_die_1 = ManaColor::roll(&mut expected_rng);
+            let expected_die_2 = ManaColor::roll(&mut expected_rng);
             assert_ne!(expected_die_1, ManaColor::Black);
             assert_ne!(expected_die_2, ManaColor::Black);
             let expected_source = create_mana_source(
@@ -6969,8 +7506,8 @@ mod tests {
 
         // Predict exact RNG sequence: 2 Darkness Check dice -> create_mana_source(Night).
         let mut expected_r1_rng = state.rng;
-        let expected_die_1 = mana::roll_die_color(&mut expected_r1_rng);
-        let expected_die_2 = mana::roll_die_color(&mut expected_r1_rng);
+        let expected_die_1 = ManaColor::roll(&mut expected_r1_rng);
+        let expected_die_2 = ManaColor::roll(&mut expected_r1_rng);
         assert!(
             expected_die_1 == ManaColor::Black || expected_die_2 == ManaColor::Black,
             "at least one die must be Black"
@@ -7110,5 +7647,167 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn concede_game_2p_overrides_zero_zero_tie_and_higher_score_conceder() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::conquer_and_hold_2p(),
+            mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+        state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+        state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            proposer_idx: 0,
+            hex_coord: mk_types::hex::HexCoord::new(0, 0),
+            invited_player_idxs: vec![1],
+            distribution: vec![(0, 1), (1, 1)],
+            accepted_player_idxs: vec![],
+        });
+        let epoch_before = state.action_epoch;
+
+        assert!(can_concede(&state, 0).is_ok());
+        assert!(can_concede(&state, 1).is_ok());
+        let client_p0 = crate::client_state::to_client_state(&state, &PlayerId::from("player_0"));
+        assert!(client_p0.concede_allowed);
+
+        // Give conceding player higher fame so even a leading conceder loses.
+        state.players[0].fame = 10;
+        let events = concede_game(&mut state, &mut undo, 0).expect("concede should succeed");
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            GameEvent::GameEnded { reason } if reason == GAME_ENDED_REASON_CONCEDED
+        ));
+        assert!(state.game_ended);
+        assert_eq!(state.phase, GamePhase::End);
+        assert_eq!(state.final_turns_remaining, Some(0));
+        assert_eq!(state.winning_player_id, Some(PlayerId::from("player_1")));
+        assert_eq!(state.action_epoch, epoch_before + 1);
+        assert!(!undo.can_undo());
+        assert!(state.pending_cooperative_assault.is_none());
+        assert!(state.pending_cooperative_assault_end_turn.is_none());
+        assert!(state.players[0].pending.active.is_none());
+
+        let score = state.final_score_result.as_ref().expect("final score set");
+        assert!(!score.is_tied);
+        assert_eq!(score.conceded_by_player_id.as_deref(), Some("player_0"));
+
+        let client_after = crate::client_state::to_client_state(&state, &PlayerId::from("player_0"));
+        assert!(!client_after.concede_allowed);
+        assert_eq!(
+            concede_game(&mut state, &mut undo, 1),
+            Err(ConcedeError::GameAlreadyEnded)
+        );
+    }
+
+    #[test]
+    fn concede_game_0_0_tie_sets_winner_and_clears_is_tied() {
+        let mut state = crate::setup::create_multiplayer_game(
+            7,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        assert_eq!(state.players[0].fame, 0);
+        assert_eq!(state.players[1].fame, 0);
+
+        let events = concede_game(&mut state, &mut undo, 0).expect("0-0 concede succeeds");
+        assert!(matches!(
+            events.as_slice(),
+            [GameEvent::GameEnded { reason }] if reason == GAME_ENDED_REASON_CONCEDED
+        ));
+        assert_eq!(state.winning_player_id, Some(PlayerId::from("player_1")));
+        let score = state.final_score_result.as_ref().unwrap();
+        assert!(!score.is_tied);
+        assert_eq!(score.conceded_by_player_id.as_deref(), Some("player_0"));
+    }
+
+    #[test]
+    fn concede_game_rejects_combat_solo_non_concedable_and_invalid_states() {
+        // Non-concedable 2p scenario (first_reconnaissance_2p)
+        let mut non_concedable = crate::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+        assert_eq!(
+            concede_game(&mut non_concedable, &mut undo, 0),
+            Err(ConcedeError::NotAllowedInScenario)
+        );
+        assert!(!non_concedable.game_ended);
+        assert!(
+            !crate::client_state::to_client_state(&non_concedable, &PlayerId::from("player_0"))
+                .concede_allowed
+        );
+
+        // Solo game
+        let mut solo = crate::setup::create_solo_game_with_scenario(
+            1,
+            Hero::Arythea,
+            mk_data::scenarios::solo_conquest(),
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        assert_eq!(
+            can_concede(&solo, 0),
+            Err(ConcedeError::NotAllowedInScenario)
+        );
+        solo.scenario_config.allows_concede = true;
+        assert_eq!(can_concede(&solo, 0), Err(ConcedeError::RequiresTwoSides));
+
+        // 3p game with allows_concede forced true hits RequiresTwoSides seam
+        let mut three_p = crate::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::conquer_and_hold_3p(),
+            mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_3P,
+        );
+        assert_eq!(
+            can_concede(&three_p, 0),
+            Err(ConcedeError::NotAllowedInScenario)
+        );
+        three_p.scenario_config.allows_concede = true;
+        assert_eq!(can_concede(&three_p, 0), Err(ConcedeError::RequiresTwoSides));
+
+        // Active combat, wrong phase, invalid player index
+        let mut two_p = crate::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::blitz_conquest_2p(),
+            mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_2P,
+        );
+        let epoch_before = two_p.action_epoch;
+        assert_eq!(can_concede(&two_p, 2), Err(ConcedeError::InvalidPlayer));
+
+        let token = EnemyTokenId::from(format!("{}_1", mk_data::enemies::ENEMY_PROWLERS));
+        crate::combat::execute_enter_combat(
+            &mut two_p,
+            0,
+            &[token],
+            false,
+            None,
+            Default::default(),
+        )
+        .expect("enter combat");
+        assert_eq!(
+            concede_game(&mut two_p, &mut undo, 0),
+            Err(ConcedeError::InCombat)
+        );
+        assert!(!two_p.game_ended);
+        assert_eq!(two_p.action_epoch, epoch_before);
+        assert!(
+            !crate::client_state::to_client_state(&two_p, &PlayerId::from("player_0"))
+                .concede_allowed
+        );
+
+        two_p.combat = None;
+        two_p.phase = GamePhase::End;
+        assert_eq!(can_concede(&two_p, 0), Err(ConcedeError::GameAlreadyEnded));
     }
 }

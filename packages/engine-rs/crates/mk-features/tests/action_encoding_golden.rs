@@ -31,7 +31,6 @@ use mk_types::ids::{
     CardId, CombatInstanceId, EnemyId, EnemyTokenId, SkillId, SourceDieId, UnitId, UnitInstanceId,
 };
 use mk_types::legal_action::{LegalAction, ManaSourceInfo};
-use mk_types::modifier::ShapeshiftTarget;
 use mk_types::pending::{
     ActivePending, AltemMagesManaScaling, CardManaPayment, CardManaSource, ChoiceResolution,
     InvocationOption, KnowYourPreyApplyOption, PeacefulMomentOption, PendingChoice,
@@ -45,7 +44,9 @@ use mk_data::cards::{
     CARD_BLOOD_RAGE, CARD_FIREBALL, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MARCH,
     CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_RUBY_RING, CARD_SWIFTNESS, CARD_WOUND,
 };
-use mk_data::enemies::{ENEMY_ELEMENTAL_PRIESTS, ENEMY_FREEZERS, ENEMY_MINOTAUR, ENEMY_PROWLERS};
+use mk_data::enemies::{
+    ENEMY_ELEMENTAL_PRIESTS, ENEMY_FREEZERS, ENEMY_HYDRA, ENEMY_MINOTAUR, ENEMY_PROWLERS,
+};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING;
 use mk_data::units::{UNIT_FIRE_MAGES, UNIT_FORESTERS, UNIT_PEASANTS};
@@ -157,6 +158,59 @@ fn setup_base_state() -> GameState {
     place_initial_tiles(&mut state);
     state.round_phase = RoundPhase::PlayerTurns;
     state
+}
+
+#[test]
+fn volkare_attack_encodes_defender_and_distinguishes_responses() {
+    use mk_engine::legal_actions::enumerate_legal_actions;
+    use mk_engine::volkare::{initiate_volkare_attack, spawn_volkare, VolkareAttackOptions};
+    use mk_engine::volkare_army::create_volkare_army;
+    use mk_features::{encode_step, MODE_VOCAB};
+    use mk_types::legal_action::VolkareAttackDecision;
+    use mk_types::state::{VolkareFleeConsequence, VolkareMovementMode};
+
+    const MODE: &str = "pending_volkare_attack";
+    const ACTION: &str = "RESOLVE_VOLKARE_ATTACK";
+    const FLEE: &str = "volkare_attack.flee";
+    const FULL: &str = "volkare_attack.full_turn";
+    const LIMITED: &str = "volkare_attack.limited";
+    const IS_CURRENT: usize = 8;
+
+    let mut state = create_two_player_game(42, Hero::Goldyx, Hero::Tovak);
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    spawn_volkare(
+        &mut state,
+        Some(HexCoord::new(0, 0)),
+        VolkareMovementMode::Moving,
+    );
+    state.current_player_index = (state.turn_order.len() - 1) as u32;
+    state.volkare.as_mut().unwrap().army = Some(create_volkare_army(
+        4,
+        false,
+        &mut state.enemy_tokens,
+        &mut state.rng,
+    ));
+    let options = VolkareAttackOptions::standard(&state, 1, VolkareFleeConsequence::None).unwrap();
+    initiate_volkare_attack(&mut state, options).unwrap();
+
+    let legal = enumerate_legal_actions(&state, 1);
+    let step = encode_step(&state, 1, &legal);
+    assert_eq!(step.state.scalars[IS_CURRENT], 1.0);
+    let other = mk_features::state_encoder::encode_state(&state, 0);
+    assert_eq!(other.scalars[IS_CURRENT], 0.0);
+    assert_eq!(step.state.mode_id, known_vocab_id(&MODE_VOCAB, MODE));
+    assert_eq!(step.actions.len(), 3);
+    for (decision, source) in [
+        (VolkareAttackDecision::Flee, FLEE),
+        (VolkareAttackDecision::FaceVolkareFullTurn, FULL),
+        (VolkareAttackDecision::FaceVolkareLimited, LIMITED),
+    ] {
+        let choice = LegalAction::ResolveVolkareAttack { decision };
+        let idx = legal.actions.iter().position(|a| *a == choice).unwrap();
+        assert_eq!(step.actions[idx].action_type_id, known_action_type(ACTION));
+        assert_eq!(step.actions[idx].source_id, known_source(source));
+    }
 }
 
 // =============================================================================
@@ -859,7 +913,7 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     assert_eq!(encoded[2].scalars[SLOT_IS_POWERED], 0.0);
     assert_eq!(encoded[2].scalars[SLOT_IS_END], 1.0);
 
-    // CurseAttackIndex on Elemental Priests (Fire 3 at idx 0, Ice 3 at idx 1)
+    // EnemyAttackIndex (Curse / Nature's Vengeance) on Elemental Priests (Fire 3 at idx 0, Ice 3 at idx 1)
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         enemies: vec![make_combat_enemy(
@@ -869,29 +923,110 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
         )],
         ..CombatState::default()
     }));
+    for target in [
+        mk_types::pending::EnemyAttackIndexTarget::Curse,
+        mk_types::pending::EnemyAttackIndexTarget::NaturesVengeance { is_return: false },
+        mk_types::pending::EnemyAttackIndexTarget::WolfsHowl,
+    ] {
+        state.players[0].pending.active = Some(make_choice(
+            vec![CardEffect::Noop, CardEffect::Noop],
+            ChoiceResolution::EnemyAttackIndex {
+                enemy_instance_id: ENEMY_INST_0.to_string(),
+                target,
+            },
+        ));
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let encoded = encode_actions(&state, 0, &legal.actions);
+        assert_eq!(
+            encoded[0].enemy_id,
+            known_enemy(ENEMY_ELEMENTAL_PRIESTS)
+        );
+        assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+        assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
+        assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
+        assert_eq!(encoded[1].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+        assert_eq!(encoded[1].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
+        assert_eq!(encoded[1].scalars[SLOT_ELEMENT_ICE], 1.0);
+    }
+
+    for resolution in [
+        ChoiceResolution::WolfsHowlArmorTarget {
+            eligible_enemy_ids: vec![ENEMY_INST_0.to_string()],
+        },
+        ChoiceResolution::WolfsHowlAttackTarget {
+            eligible_enemy_ids: vec![ENEMY_INST_0.to_string()],
+        },
+    ] {
+        state.players[0].pending.active = Some(make_choice(vec![CardEffect::Noop], resolution));
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let encoded = encode_actions(&state, 0, &legal.actions);
+        assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_ELEMENTAL_PRIESTS));
+        assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+    }
+
+    // PuppetMasterMode: Keep sets SLOT_HAS_ENEMY_TARGET, Expend leaves it 0.
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop, CardEffect::Noop],
-        ChoiceResolution::CurseAttackIndex {
-            enemy_instance_id: ENEMY_INST_0.to_string(),
-            attack_count: 2,
+        ChoiceResolution::PuppetMasterMode,
+    ));
+    let encoded = encode_actions(
+        &state,
+        0,
+        &[
+            LegalAction::ResolveChoice { choice_index: 0 },
+            LegalAction::ResolveChoice { choice_index: 1 },
+        ],
+    );
+    assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_HAS_ENEMY_TARGET], 0.0);
+
+    // PuppetMasterKeepSelect encodes enemy_id + attack + armor from keepable_enemy_tokens.
+    state.players[0].keepable_enemy_tokens.push(KeptEnemyToken {
+        enemy_id: EnemyId::from(ENEMY_MINOTAUR),
+        token_id: None,
+        name: "Minotaur".to_string(),
+        attack: 5,
+        attack_element: Element::Physical,
+        armor: 5,
+    });
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop],
+        ChoiceResolution::PuppetMasterKeepSelect {
+            token_indices: vec![0],
         },
     ));
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
-    assert_eq!(
-        encoded[0].enemy_id,
-        known_enemy(ENEMY_ELEMENTAL_PRIESTS)
-    );
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_MINOTAUR));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
-    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
-    assert_eq!(encoded[1].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
-    assert_eq!(encoded[1].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
-    assert_eq!(encoded[1].scalars[SLOT_ELEMENT_ICE], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(5.0, 20.0));
 
-    // PuppetMasterSelectToken encodes enemy_id + attack + armor
+    // Multi-attack enemy with def.attack == 0 (Hydra 2/2/2) encodes halved sum 3 matching expend.
+    state.players[0].keepable_enemy_tokens = vec![KeptEnemyToken {
+        enemy_id: EnemyId::from(ENEMY_HYDRA),
+        token_id: None,
+        name: "Hydra".to_string(),
+        attack: 0,
+        attack_element: Element::Physical,
+        armor: 6,
+    }];
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop],
+        ChoiceResolution::PuppetMasterKeepSelect {
+            token_indices: vec![0],
+        },
+    ));
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let encoded = encode_actions(&state, 0, &legal.actions);
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_HYDRA));
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(6.0, 20.0));
+
+    // PuppetMasterSelectToken encodes enemy_id + halved attack matching expend + armor
     state.players[0].kept_enemy_tokens.push(KeptEnemyToken {
         enemy_id: EnemyId::from(ENEMY_MINOTAUR),
+        token_id: None,
         name: "Minotaur".to_string(),
         attack: 5,
         attack_element: Element::Physical,
@@ -907,28 +1042,26 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_MINOTAUR));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
-    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(5.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(5.0, 20.0));
 
-    // ShapeshiftTypeSelect filters out original_type (Move -> [Attack, Block])
+    // ShapeshiftTypeSelect derives target types and summary metadata from card_id
+    // (single-leaf March -> [Attack, Block], max_amount 4, element Physical).
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop, CardEffect::Noop],
         ChoiceResolution::ShapeshiftTypeSelect {
             card_id: CardId::from(CARD_MARCH),
             hand_index: 0,
-            original_type: ShapeshiftTarget::Move,
-            amount: 4,
-            element: Some(Element::Fire),
         },
     ));
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(encoded[0].scalars[SLOT_ATTACK_VALUE], scale(4.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_AMOUNT], scale(4.0, 10.0));
-    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_ATTACK_VALUE], 0.0);
     assert_eq!(encoded[1].scalars[SLOT_AMOUNT], scale(4.0, 10.0));
-    assert_eq!(encoded[1].scalars[SLOT_ELEMENT_FIRE], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
 
     // KnowYourPreyOption: NullifyAbility, RemoveResistance, ConvertElement
     state.players[0].pending.active = Some(make_choice(
@@ -1129,8 +1262,12 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
         vec![CardEffect::Noop, CardEffect::Noop],
         ChoiceResolution::PuppetMasterUseMode {
             token_index: 0,
-            attack_value: 4,
-            attack_element: Element::Fire,
+            allow_attack: true,
+            allow_block: true,
+            attack_elements: mk_types::state::ElementalValues {
+                fire: 4,
+                ..Default::default()
+            },
             block_value: 5,
             block_element: Element::Ice,
         },
@@ -1147,6 +1284,28 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
     assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_AMOUNT], scale(5.0, 10.0));
     assert_eq!(encoded[1].scalars[SLOT_ELEMENT_ICE], 1.0);
+
+    // Multi-element PuppetMasterUseMode (e.g., Elemental Priests: 2 Fire + 2 Ice) sets both bits.
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop],
+        ChoiceResolution::PuppetMasterUseMode {
+            token_index: 0,
+            allow_attack: true,
+            allow_block: false,
+            attack_elements: mk_types::state::ElementalValues {
+                fire: 2,
+                ice: 2,
+                ..Default::default()
+            },
+            block_value: 2,
+            block_element: Element::ColdFire,
+        },
+    ));
+    let encoded = encode_actions(&state, 0, &[LegalAction::ResolveChoice { choice_index: 0 }]);
+    assert_eq!(encoded[0].scalars[SLOT_ATTACK_VALUE], scale(4.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_ICE], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_COLD_FIRE], 0.0);
 
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop],
@@ -1167,9 +1326,6 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
             options: vec![ShapeshiftCardOption {
                 hand_index: 0,
                 card_id: CardId::from(CARD_RAGE),
-                original_type: ShapeshiftTarget::Attack,
-                amount: 2,
-                element: Some(Element::Physical),
             }],
         },
     ));
@@ -1715,5 +1871,94 @@ fn golden_call_to_arms_ability_select_pins_all_31_units() {
                 "CallToArmsAbilitySelect scalar mismatch for '{unit_id}' slot {slot_idx}"
             );
         }
+    }
+}
+
+#[test]
+fn golden_flight_destination_choice_encodes_relative_coords_and_cost() {
+    let mut state = setup_base_state();
+    state.players[0].position = Some(mk_types::hex::HexCoord::new(1, -1));
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop, CardEffect::Noop],
+        ChoiceResolution::FlightDestination {
+            options: vec![
+                mk_types::pending::FlightOption {
+                    coord: mk_types::hex::HexCoord::new(2, -1),
+                    move_cost: 0,
+                },
+                mk_types::pending::FlightOption {
+                    coord: mk_types::hex::HexCoord::new(3, -1),
+                    move_cost: 2,
+                },
+            ],
+        },
+    ));
+    let encoded = encode_actions(
+        &state,
+        0,
+        &[
+            LegalAction::ResolveChoice { choice_index: 0 },
+            LegalAction::ResolveChoice { choice_index: 1 },
+        ],
+    );
+    assert_eq!(
+        encoded[0].scalars,
+        golden_scalars(&[
+            (SLOT_CHOICE_INDEX, 0.0),
+            (SLOT_TARGET_DQ, scale(1.0, 10.0)),
+            (SLOT_TARGET_DR, 0.0),
+            (SLOT_COST, 0.0),
+        ])
+    );
+    assert_eq!(
+        encoded[1].scalars,
+        golden_scalars(&[
+            (SLOT_CHOICE_INDEX, scale(1.0, 5.0)),
+            (SLOT_TARGET_DQ, scale(2.0, 10.0)),
+            (SLOT_TARGET_DR, 0.0),
+            (SLOT_COST, scale(2.0, 10.0)),
+        ])
+    );
+}
+
+#[test]
+fn golden_control_over_offers_encodes_all_four_boolean_combinations() {
+    let state = create_solo_game(42, Hero::Arythea);
+    let actions = [
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: false,
+            remove_middle_spell: false,
+        },
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: true,
+            remove_middle_spell: false,
+        },
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: false,
+            remove_middle_spell: true,
+        },
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: true,
+            remove_middle_spell: true,
+        },
+    ];
+    let encoded = encode_actions(&state, 0, &actions);
+
+    let expected: [(f32, f32, f32); 4] = [
+        (1.0, 0.0, 0.0),
+        (0.0, 0.5, 1.0 / 5.0),
+        (0.0, 0.5, 2.0 / 5.0),
+        (0.0, 1.0, 3.0 / 5.0),
+    ];
+    for (idx, (is_end, amount, choice_index)) in expected.into_iter().enumerate() {
+        assert_eq!(
+            encoded[idx].scalars,
+            golden_scalars(&[
+                (SLOT_IS_END, is_end),
+                (SLOT_AMOUNT, amount),
+                (SLOT_CHOICE_INDEX, choice_index),
+            ]),
+            "combination index {idx} mismatch"
+        );
     }
 }

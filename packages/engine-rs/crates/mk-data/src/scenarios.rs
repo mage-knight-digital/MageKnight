@@ -1,8 +1,9 @@
 //! Scenario definitions — static configuration for each game scenario.
 
 use mk_types::enums::*;
+use mk_types::hex::HexCoord;
 use mk_types::scoring::*;
-use mk_types::state::ScenarioConfig;
+use mk_types::state::{PredefinedSlotSpec, ScenarioConfig};
 use std::collections::BTreeMap;
 
 /// Defines canonical `pub const SCENARIO_*` wire IDs, `ALL_SCENARIO_IDS`,
@@ -11,7 +12,7 @@ macro_rules! define_scenarios {
     ($($const_name:ident => ($id:literal, $builder:ident)),* $(,)?) => {
         $(pub const $const_name: &str = $id;)*
 
-        /// All 14 scenario IDs in canonical order.
+        /// All scenario IDs in canonical order.
         pub const ALL_SCENARIO_IDS: &[&str] = &[$($const_name),*];
 
         /// Look up a scenario by ID string.
@@ -39,6 +40,14 @@ define_scenarios!(
     SCENARIO_MINE_LIBERATION_2P => ("mine_liberation_2p", mine_liberation_2p),
     SCENARIO_MINE_LIBERATION_3P => ("mine_liberation_3p", mine_liberation_3p),
     SCENARIO_MINE_LIBERATION_4P => ("mine_liberation_4p", mine_liberation_4p),
+    SCENARIO_FULL_COOPERATION_2P => ("full_cooperation_2p", full_cooperation_2p),
+    SCENARIO_FULL_COOPERATION_3P => ("full_cooperation_3p", full_cooperation_3p),
+    SCENARIO_CONQUER_AND_HOLD_2P => ("conquer_and_hold_2p", conquer_and_hold_2p),
+    SCENARIO_CONQUER_AND_HOLD_3P => ("conquer_and_hold_3p", conquer_and_hold_3p),
+    SCENARIO_CONQUER_AND_HOLD_4P => ("conquer_and_hold_4p", conquer_and_hold_4p),
+    SCENARIO_CONQUER_AND_HOLD_2P_REVEALED => ("conquer_and_hold_2p_revealed", conquer_and_hold_2p_revealed),
+    SCENARIO_CONQUER_AND_HOLD_3P_REVEALED => ("conquer_and_hold_3p_revealed", conquer_and_hold_3p_revealed),
+    SCENARIO_CONQUER_AND_HOLD_4P_REVEALED => ("conquer_and_hold_4p_revealed", conquer_and_hold_4p_revealed),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -56,7 +65,7 @@ pub fn is_cooperative_scenario(config: &ScenarioConfig) -> bool {
         && (config.dummy_tactic_order == DummyTacticOrder::BeforeHumans
             || config.tactic_removal_mode == TacticRemovalMode::VoteOne
             || config.scoring_config.as_ref().is_some_and(|s| {
-                s.achievements.mode == AchievementMode::CoopBestOnly
+                s.achievements.mode.is_coop()
                     || s.base_score_mode == BaseScoreMode::LowestFame
             }))
 }
@@ -114,6 +123,29 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -166,6 +198,29 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -210,6 +265,29 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -254,6 +332,29 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -318,6 +419,29 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: true,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -362,6 +486,29 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -406,6 +553,29 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -470,6 +640,29 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: true,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -514,6 +707,29 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -559,6 +775,29 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -635,6 +874,29 @@ pub fn solo_conquest() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -699,6 +961,29 @@ fn mine_liberation_base(
         mines_require_liberation: true,
         cities_friendly_no_leader: true,
         fixed_city_tiles: vec![TileId::Core8RedCity],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::TilesRevealedAndMinesLiberated,
@@ -728,6 +1013,259 @@ pub fn mine_liberation_3p() -> ScenarioConfig {
 /// 4 rounds (2 day + 2 night). Red City is friendly to all players; mines are guarded and must be liberated.
 pub fn mine_liberation_4p() -> ScenarioConfig {
     mine_liberation_base(4, 11, 3, MapShape::Open4, TacticRemovalMode::None)
+}
+
+fn full_cooperation_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::LowestFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::CoopBestOnly,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::ObjectiveCompletion(ObjectiveCompletionModuleConfig {
+                objectives: vec![ObjectiveConfig {
+                    id: OBJECTIVE_CITIES_CONQUERED.to_string(),
+                    description: "Cities conquered".to_string(),
+                    points_each: 10,
+                    all_completed_bonus: Some(15),
+                    every_player_participated_bonus: Some(10),
+                }],
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 30,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+fn full_cooperation_base(
+    player_count: u32,
+    countryside_tile_count: u32,
+    core_tile_count: u32,
+    city_tile_count: u32,
+    city_levels: Vec<u32>,
+) -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count,
+        core_tile_count,
+        city_tile_count,
+        map_shape: MapShape::Open5,
+        day_rounds: 3,
+        night_rounds: 3,
+        total_rounds: 6,
+        day_night_sequence: DayNightSequence::Standard,
+        min_players: player_count,
+        max_players: player_count,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: false,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![],
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level: SOLO_CONQUEST_FIRST_CITY_LEVEL,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels,
+        remove_competitive_spells: true,
+        remove_interactive_skills: true,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
+        tactic_removal_mode: TacticRemovalMode::VoteOne,
+        dummy_tactic_order: DummyTacticOrder::BeforeHumans,
+        end_trigger: ScenarioEndTrigger::CityConquered,
+        scoring_config: Some(full_cooperation_scoring()),
+    }
+}
+
+/// Full Cooperation — 2-player cooperative scenario.
+///
+/// Map: Fully Open (StartingB, max 5 parallel columns), 8 countryside + 2 non-city core + 3 city tiles.
+/// 6 rounds (3 day + 3 night). City levels: 5, 5, 8 (final revealed city is level 8).
+/// Dummy Player active (picks tactic before humans). Competitive spells and interactive skills removed.
+pub fn full_cooperation_2p() -> ScenarioConfig {
+    full_cooperation_base(2, 8, 2, 3, vec![5, 5, 8])
+}
+
+/// Full Cooperation — 3-player cooperative scenario.
+///
+/// Map: Fully Open (StartingB, max 5 parallel columns), 10 countryside + 3 non-city core + 4 city tiles.
+/// 6 rounds (3 day + 3 night). City levels: 5, 5, 5, 11 (final revealed city is level 11).
+/// Dummy Player active (picks tactic before humans). Competitive spells and interactive skills removed.
+pub fn full_cooperation_3p() -> ScenarioConfig {
+    full_cooperation_base(3, 10, 3, 4, vec![5, 5, 5, 11])
+}
+
+/// Predefined Conquer and Hold map layout on Chiral-A flower lattice around `StartingB` at `(0,0)`.
+/// 3 revealed Countryside + 2 hidden Countryside + 4 hidden Core (70 distinct hexes, 0 holes/overlaps).
+fn conquer_and_hold_layout() -> Vec<PredefinedSlotSpec> {
+    vec![
+        PredefinedSlotSpec { coord: HexCoord::new(1, -3), tier: PredefinedTileTier::Countryside, revealed_at_setup: true },
+        PredefinedSlotSpec { coord: HexCoord::new(3, -2), tier: PredefinedTileTier::Countryside, revealed_at_setup: true },
+        PredefinedSlotSpec { coord: HexCoord::new(2, 1), tier: PredefinedTileTier::Countryside, revealed_at_setup: true },
+        PredefinedSlotSpec { coord: HexCoord::new(4, -5), tier: PredefinedTileTier::Countryside, revealed_at_setup: false },
+        PredefinedSlotSpec { coord: HexCoord::new(5, -1), tier: PredefinedTileTier::Countryside, revealed_at_setup: false },
+        PredefinedSlotSpec { coord: HexCoord::new(6, -4), tier: PredefinedTileTier::Core, revealed_at_setup: false },
+        PredefinedSlotSpec { coord: HexCoord::new(7, -7), tier: PredefinedTileTier::Core, revealed_at_setup: false },
+        PredefinedSlotSpec { coord: HexCoord::new(8, -3), tier: PredefinedTileTier::Core, revealed_at_setup: false },
+        PredefinedSlotSpec { coord: HexCoord::new(9, -6), tier: PredefinedTileTier::Core, revealed_at_setup: false },
+    ]
+}
+
+fn conquer_and_hold_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::VictoryPoints,
+        achievements: AchievementsConfig {
+            enabled: false,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![ScoringModuleConfig::VictoryPoints(
+            VictoryPointsModuleConfig {
+                keep_points: 3,
+                mage_tower_points: 2,
+            },
+        )],
+    }
+}
+
+fn conquer_and_hold_base(
+    player_count: u32,
+    day_rounds: u32,
+    night_rounds: u32,
+    tactic_removal_mode: TacticRemovalMode,
+    elite_unlock_round: u32,
+    reveal_all_tiles_at_setup: bool,
+) -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count: 5,
+        core_tile_count: 3,
+        city_tile_count: 1,
+        map_shape: MapShape::Predefined,
+        day_rounds,
+        night_rounds,
+        total_rounds: day_rounds + night_rounds,
+        day_night_sequence: DayNightSequence::Standard,
+        min_players: player_count,
+        max_players: player_count,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: true,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![],
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: false,
+        default_city_level: 1,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![TileId::Core7WhiteCity],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: player_count == 2,
+        initial_overlays: Vec::new(),
+        starting_tile: Some(TileId::StartingB),
+        predefined_layout: conquer_and_hold_layout(),
+        predefined_countryside_tiles: vec![
+            TileId::Countryside3,
+            TileId::Countryside4,
+            TileId::Countryside9,
+            TileId::Countryside10,
+            TileId::Countryside11,
+        ],
+        predefined_core_tiles: vec![TileId::Core2, TileId::Core3, TileId::Core4],
+        reveal_all_tiles_at_setup,
+        remove_level_4_units: true,
+        elite_unlock_round: Some(elite_unlock_round),
+        no_rep_loss_for_keeps_and_towers: true,
+        mage_tower_no_conquest_spell: true,
+        mage_towers_are_ownable: true,
+        mage_tower_turn_start_mana: true,
+        cross_recruit_keep_village_and_tower_monastery: true,
+        scale_owned_site_garrison_by_round: true,
+        tactic_removal_mode,
+        dummy_tactic_order: DummyTacticOrder::None,
+        end_trigger: ScenarioEndTrigger::RoundLimit,
+        scoring_config: Some(conquer_and_hold_scoring()),
+    }
+}
+
+/// Conquer and Hold — 2-player competitive scenario (6 rounds, Elite from Round 4).
+pub fn conquer_and_hold_2p() -> ScenarioConfig {
+    conquer_and_hold_base(2, 3, 3, TacticRemovalMode::RemoveTwo, 4, false)
+}
+
+/// Conquer and Hold — 3-player competitive scenario (4 rounds, Elite from Round 3).
+pub fn conquer_and_hold_3p() -> ScenarioConfig {
+    conquer_and_hold_base(3, 2, 2, TacticRemovalMode::RemoveOne, 3, false)
+}
+
+/// Conquer and Hold — 4-player competitive scenario (4 rounds, Elite from Round 3).
+pub fn conquer_and_hold_4p() -> ScenarioConfig {
+    conquer_and_hold_base(4, 2, 2, TacticRemovalMode::None, 3, false)
+}
+
+/// Conquer and Hold — 2-player Revealed Map variant.
+pub fn conquer_and_hold_2p_revealed() -> ScenarioConfig {
+    conquer_and_hold_base(2, 3, 3, TacticRemovalMode::RemoveTwo, 4, true)
+}
+
+/// Conquer and Hold — 3-player Revealed Map variant.
+pub fn conquer_and_hold_3p_revealed() -> ScenarioConfig {
+    conquer_and_hold_base(3, 2, 2, TacticRemovalMode::RemoveOne, 3, true)
+}
+
+/// Conquer and Hold — 4-player Revealed Map variant.
+pub fn conquer_and_hold_4p_revealed() -> ScenarioConfig {
+    conquer_and_hold_base(4, 2, 2, TacticRemovalMode::None, 3, true)
 }
 
 #[cfg(test)]
@@ -890,6 +1428,22 @@ mod tests {
             assert!(config.city_levels.is_empty(), "{id}: city_levels should be empty");
             assert!(!config.remove_competitive_spells, "{id}");
             assert!(!config.remove_interactive_skills, "{id}");
+            assert!(!config.just_fame_variant, "{id}");
+        }
+        for &id in ALL_SCENARIO_IDS {
+            let config = get_scenario(id).unwrap();
+            assert!(!config.just_fame_variant, "{id}: just_fame_variant should default false");
+            assert!(!config.random_cities, "{id}: random_cities should default false");
+            assert!(!config.ambush_variant, "{id}: ambush_variant should default false");
+            assert!(
+                !config.random_tile_orientation,
+                "{id}: random_tile_orientation should default false"
+            );
+            assert!(!config.pursuit_variant, "{id}: pursuit_variant should default false");
+            assert!(
+                !config.control_over_offers,
+                "{id}: control_over_offers should default false"
+            );
         }
     }
 
@@ -918,8 +1472,16 @@ mod tests {
             (SCENARIO_MINE_LIBERATION_2P, "mine_liberation_2p", mine_liberation_2p),
             (SCENARIO_MINE_LIBERATION_3P, "mine_liberation_3p", mine_liberation_3p),
             (SCENARIO_MINE_LIBERATION_4P, "mine_liberation_4p", mine_liberation_4p),
+            (SCENARIO_FULL_COOPERATION_2P, "full_cooperation_2p", full_cooperation_2p),
+            (SCENARIO_FULL_COOPERATION_3P, "full_cooperation_3p", full_cooperation_3p),
+            (SCENARIO_CONQUER_AND_HOLD_2P, "conquer_and_hold_2p", conquer_and_hold_2p),
+            (SCENARIO_CONQUER_AND_HOLD_3P, "conquer_and_hold_3p", conquer_and_hold_3p),
+            (SCENARIO_CONQUER_AND_HOLD_4P, "conquer_and_hold_4p", conquer_and_hold_4p),
+            (SCENARIO_CONQUER_AND_HOLD_2P_REVEALED, "conquer_and_hold_2p_revealed", conquer_and_hold_2p_revealed),
+            (SCENARIO_CONQUER_AND_HOLD_3P_REVEALED, "conquer_and_hold_3p_revealed", conquer_and_hold_3p_revealed),
+            (SCENARIO_CONQUER_AND_HOLD_4P_REVEALED, "conquer_and_hold_4p_revealed", conquer_and_hold_4p_revealed),
         ];
-        assert_eq!(cases.len(), 14);
+        assert_eq!(cases.len(), 22);
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);
@@ -1069,6 +1631,15 @@ mod tests {
             DummyTacticOrder::None,
             TacticRemovalMode::RemoveOne,
             Some(coop_scoring(
+                BaseScoreMode::IndividualFame,
+                AchievementMode::CoopLowestOnly,
+            )),
+        )));
+        assert!(is_cooperative_scenario(&custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::RemoveOne,
+            Some(coop_scoring(
                 BaseScoreMode::LowestFame,
                 AchievementMode::Competitive,
             )),
@@ -1112,12 +1683,15 @@ mod tests {
             )),
         )));
 
-        // 4. Built-in scenarios (1p, 2p, 3p, 4p) are all non-cooperative
+        // 4. Built-in scenarios classify accurately as cooperative vs non-cooperative
         for &id in ALL_SCENARIO_IDS {
             let cfg = get_scenario(id).unwrap();
-            assert!(
-                !is_cooperative_scenario(&cfg),
-                "built-in scenario '{id}' should not be classified as cooperative"
+            let expected_coop =
+                matches!(id, SCENARIO_FULL_COOPERATION_2P | SCENARIO_FULL_COOPERATION_3P);
+            assert_eq!(
+                is_cooperative_scenario(&cfg),
+                expected_coop,
+                "built-in scenario '{id}' cooperative classification mismatch"
             );
         }
     }
@@ -1315,5 +1889,85 @@ mod tests {
         );
         let parsed_legacy: ScenarioConfig = serde_json::from_value(custom_value).unwrap();
         assert_eq!(parsed_legacy.day_night_sequence, DayNightSequence::Standard);
+    }
+
+    #[test]
+    fn full_cooperation_2p_and_3p_config_values() {
+        assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_COOPERATION_2P));
+        assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_COOPERATION_3P));
+
+        for (id, players, countryside, core, cities, levels) in [
+            (SCENARIO_FULL_COOPERATION_2P, 2, 8, 2, 3, vec![5, 5, 8]),
+            (SCENARIO_FULL_COOPERATION_3P, 3, 10, 3, 4, vec![5, 5, 5, 11]),
+        ] {
+            let config = get_scenario(id).expect("full cooperation scenario must exist");
+            assert_eq!(config.min_players, players);
+            assert_eq!(config.max_players, players);
+            assert_eq!(config.countryside_tile_count, countryside);
+            assert_eq!(config.core_tile_count, core);
+            assert_eq!(config.city_tile_count, cities);
+            assert_eq!(config.city_levels, levels);
+            assert_eq!(config.map_shape, MapShape::Open5);
+            assert_eq!(config.day_rounds, 3);
+            assert_eq!(config.night_rounds, 3);
+            assert_eq!(config.total_rounds, 6);
+            assert!(!config.pvp_enabled);
+            assert!(config.skills_enabled);
+            assert!(config.elite_units_enabled);
+            assert!(config.cities_can_be_entered);
+            assert!(config.remove_competitive_spells);
+            assert!(config.remove_interactive_skills);
+            assert_eq!(config.tactic_removal_mode, TacticRemovalMode::VoteOne);
+            assert_eq!(config.dummy_tactic_order, DummyTacticOrder::BeforeHumans);
+            assert_eq!(config.end_trigger, ScenarioEndTrigger::CityConquered);
+            assert!(is_cooperative_scenario(&config));
+            assert_eq!(
+                effective_tactic_removal_mode(players as usize, &config),
+                TacticRemovalMode::VoteOne
+            );
+
+            let scoring = config.scoring_config.expect("must have scoring config");
+            assert_eq!(scoring.base_score_mode, BaseScoreMode::LowestFame);
+            assert!(scoring.achievements.enabled);
+            assert_eq!(scoring.achievements.mode, AchievementMode::CoopBestOnly);
+            assert_eq!(scoring.modules.len(), 2);
+            match &scoring.modules[0] {
+                ScoringModuleConfig::ObjectiveCompletion(obj) => {
+                    assert_eq!(obj.objectives.len(), 1);
+                    let o = &obj.objectives[0];
+                    assert_eq!(o.id, OBJECTIVE_CITIES_CONQUERED);
+                    assert_eq!(o.points_each, 10);
+                    assert_eq!(o.all_completed_bonus, Some(15));
+                    assert_eq!(o.every_player_participated_bonus, Some(10));
+                }
+                other => panic!("expected ObjectiveCompletion, got {other:?}"),
+            }
+            match &scoring.modules[1] {
+                ScoringModuleConfig::TimeEfficiency(te) => {
+                    assert_eq!(te.points_per_early_round, 30);
+                    assert_eq!(te.points_per_dummy_card, 1);
+                    assert_eq!(te.bonus_if_round_not_announced, 5);
+                }
+                other => panic!("expected TimeEfficiency, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn allows_concede_enabled_only_for_two_player_competitive_scenarios() {
+        for &id in ALL_SCENARIO_IDS {
+            let cfg = get_scenario(id).expect("scenario must exist");
+            let expected = matches!(
+                id,
+                SCENARIO_FULL_CONQUEST_2P
+                    | SCENARIO_BLITZ_CONQUEST_2P
+                    | SCENARIO_CONQUER_AND_HOLD_2P
+                    | SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
+            );
+            assert_eq!(
+                cfg.allows_concede, expected,
+                "scenario '{id}' allows_concede mismatch"
+            );
+        }
     }
 }

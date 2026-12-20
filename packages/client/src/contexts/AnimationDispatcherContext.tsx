@@ -16,6 +16,7 @@ import {
   createContext,
   useContext,
   useCallback,
+  useMemo,
   useRef,
   useEffect,
   type ReactNode,
@@ -123,12 +124,15 @@ export function AnimationDispatcherProvider({
     emittedEventsRef.current.clear();
   }, []);
 
-  const value: AnimationDispatcherContextValue = {
-    emit,
-    on,
-    hasEmitted,
-    reset,
-  };
+  const value = useMemo<AnimationDispatcherContextValue>(
+    () => ({
+      emit,
+      on,
+      hasEmitted,
+      reset,
+    }),
+    [emit, on, hasEmitted, reset]
+  );
 
   return (
     <AnimationDispatcherContext.Provider value={value}>

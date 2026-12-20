@@ -4,6 +4,7 @@
 //! choice resolution must be explicitly classified before it can compile.
 
 use mk_types::effect::{CardEffect, EffectType};
+use mk_types::enums::ManaColor;
 use mk_types::ids::{CardId, SkillId};
 use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::pending::{ActivePending, ChoiceResolution, UnitAbilityChoiceOption};
@@ -123,7 +124,8 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
                 | RuleOverride::NoExploration
                 | RuleOverride::AllowGoldAtNight
                 | RuleOverride::AllowBlackAtDay
-                | RuleOverride::GarrisonRevealDistance2 => effect.describe(),
+                | RuleOverride::GarrisonRevealDistance2
+                | RuleOverride::CannotRecruit => effect.describe(),
             },
             ModifierEffect::LeadershipBonus { .. }
             | ModifierEffect::MoveToAttackConversion { .. }
@@ -205,16 +207,9 @@ pub(crate) fn public_choice_description(
                 ChoiceResolution::MagicTalentDiscardSelect { .. } => {
                     Some("Discard a card".to_string())
                 }
-                ChoiceResolution::InvocationDiscard { options } => {
-                    options.get(index).map(|option| {
-                        let action = if option.is_wound {
-                            "Throw away"
-                        } else {
-                            "Discard"
-                        };
-                        format!("{} a card for {:?} mana", action, option.mana_color)
-                    })
-                }
+                ChoiceResolution::InvocationDiscard { options } => options
+                    .get(index)
+                    .map(|option| format!("Discard a card for {:?} mana", option.mana_color)),
                 ChoiceResolution::DiscardForCrystalSelect { optional, .. } => Some(
                     if *optional && index == 0 {
                         "Skip"
@@ -223,6 +218,38 @@ pub(crate) fn public_choice_description(
                     }
                     .to_string(),
                 ),
+                ChoiceResolution::OrbOfTwilightColor { colors } => {
+                    colors.get(index).map(|color| match color {
+                        ManaColor::Black => "Change Black die to Gold".to_string(),
+                        ManaColor::Gold => "Change Gold die to Black".to_string(),
+                        other => format!("Flip {other:?} die"),
+                    })
+                }
+                ChoiceResolution::MysticalMapSlot { slots } => slots
+                    .get(index)
+                    .map(|coord| format!("Reveal tile at ({}, {})", coord.q, coord.r)),
+                ChoiceResolution::TomeOfRelearningGiveSkill { eligible_skill_ids } => {
+                    eligible_skill_ids
+                        .get(index)
+                        .map(|id| format!("Swap out {}", id.as_str()))
+                }
+                ChoiceResolution::TomeOfRelearningTakeSkill { offer_skill_ids, .. } => {
+                    offer_skill_ids
+                        .get(index)
+                        .map(|id| format!("Take {}", id.as_str()))
+                }
+                ChoiceResolution::MazeUnitSelect {
+                    eligible_unit_indices,
+                    ..
+                } => eligible_unit_indices.get(index).map(|unit_idx_opt| match unit_idx_opt {
+                    None => "Enter alone (no unit)".to_string(),
+                    Some(unit_idx) => state.players[player_idx]
+                        .units
+                        .get(*unit_idx)
+                        .and_then(|u| mk_data::units::get_unit(u.unit_id.as_str()))
+                        .map(|def| def.name.to_string())
+                        .unwrap_or_else(|| "Bring unit".to_string()),
+                }),
                 ChoiceResolution::ShapeshiftCardSelect { .. } => {
                     Some("Select a card to transform".to_string())
                 }
@@ -235,9 +262,11 @@ pub(crate) fn public_choice_description(
                     crate::effect_queue::describe_call_to_arms_ability(unit_id, ability_index)
                 }),
                 ChoiceResolution::Standard
+                | ChoiceResolution::BorrowedSkill
                 | ChoiceResolution::CrystallizeConsume
                 | ChoiceResolution::ManaDrawTakeDie { .. }
                 | ChoiceResolution::ManaOverloadColorSelect
+                | ChoiceResolution::ManaOverloadBonusSelect { .. }
                 | ChoiceResolution::MasterOfChaosGoldChoice => {
                     Some(safe_effect().unwrap_or_else(|| "Choose an option".to_string()))
                 }
@@ -259,20 +288,25 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::HealUnitTarget { .. }
                 | ChoiceResolution::UniversalPowerMana { .. }
                 | ChoiceResolution::SecretWaysLake
+                | ChoiceResolution::FlightDestination { .. }
                 | ChoiceResolution::RegenerateMana { .. }
                 | ChoiceResolution::DuelingTarget { .. }
                 | ChoiceResolution::PolarizationConvert { .. }
                 | ChoiceResolution::CurseTarget { .. }
                 | ChoiceResolution::CurseMode { .. }
-                | ChoiceResolution::CurseAttackIndex { .. }
+                | ChoiceResolution::EnemyAttackIndex { .. }
                 | ChoiceResolution::ForkedLightningTarget { .. }
                 | ChoiceResolution::KnowYourPreyTarget { .. }
                 | ChoiceResolution::KnowYourPreyOption { .. }
+                | ChoiceResolution::PuppetMasterMode
+                | ChoiceResolution::PuppetMasterKeepSelect { .. }
                 | ChoiceResolution::PuppetMasterSelectToken { .. }
                 | ChoiceResolution::PuppetMasterUseMode { .. }
                 | ChoiceResolution::ShapeshiftTypeSelect { .. }
                 | ChoiceResolution::RitualOfPainDiscard { .. }
                 | ChoiceResolution::NaturesVengeanceTarget { .. }
+                | ChoiceResolution::WolfsHowlArmorTarget { .. }
+                | ChoiceResolution::WolfsHowlAttackTarget { .. }
                 | ChoiceResolution::SourceOpeningDieSelect { .. }
                 | ChoiceResolution::EnergyFlowTarget { .. }
                 | ChoiceResolution::ManaBoltTokenSelect { .. }
@@ -349,6 +383,7 @@ pub(crate) fn public_choice_description(
         | ActivePending::SourceOpeningReroll { .. }
         | ActivePending::Meditation(_)
         | ActivePending::PlunderDecision
+        | ActivePending::VolkareAttack(_)
         | ActivePending::UnitMaintenance(_)
         | ActivePending::TerrainCostReduction(_)
         | ActivePending::CardEndTurnEffect(_)
@@ -357,7 +392,11 @@ pub(crate) fn public_choice_description(
         | ActivePending::TomeOfAllSpells(_)
         | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
-        | ActivePending::CrystalRollColorChoice { .. } => None,
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_)
+        | ActivePending::PursuitMoveChoice(_)
+        | ActivePending::ControlOverOffers { .. } => None,
     }
 }
 

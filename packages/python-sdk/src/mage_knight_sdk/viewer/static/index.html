@@ -297,7 +297,7 @@
     <ol>
       <li><strong>Choose an artifact</strong> from the dropdown above (e.g. <code>run_0_seed_1_….json</code>).</li>
       <li>Wait for the list to load (first time may say “Preparing…” for a few seconds).</li>
-      <li><strong>Click any row</strong> to open the game state after that step. The popup defaults to <strong>that row's player</strong> (the one who performed the action), so you see their view and valid actions. Use the <strong>Player 1 / Player 2</strong> tabs to switch to the other player's state at the same step.</li>
+      <li><strong>Click any row</strong> to open the game state after that step. The popup defaults to <strong>that row's player</strong> (the one who performed the action), so you see their view and recorded actions. Use the <strong>Player 1 / Player 2</strong> tabs to switch to the other player's state at the same step.</li>
     </ol>
   </div>
   <div class="main">
@@ -358,7 +358,7 @@
       if (a.powered !== undefined) parts.push(`powered: ${a.powered}`);
       if (a.target) parts.push(`target: ${JSON.stringify(a.target)}`);
       if (a.decision !== undefined) parts.push(`decision: ${JSON.stringify(a.decision)}`);
-      if (a.detail) parts.push(`detail: ${a.detail}`);
+      if (a.detail) parts.push(String(a.detail));
       return parts.join(' · ');
     }
 
@@ -640,10 +640,60 @@
             const fullCheckbox = document.getElementById('state-modal-full-payload');
             fullCheckbox.checked = false;
 
+            function formatSummaryAction(action) {
+              if (typeof action === 'string') return { type: action };
+              if (action && typeof action === 'object' && !Array.isArray(action)) {
+                const keys = Object.keys(action);
+                if (keys.length === 1) {
+                  const variant = keys[0];
+                  const fields = action[variant];
+                  if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+                    const entries = Object.entries(fields);
+                    if (entries.length > 0) {
+                      const detail = entries
+                        .map(([k, v]) => `${k}=${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`)
+                        .join(', ');
+                      return { type: variant, detail };
+                    }
+                  }
+                  return { type: variant };
+                }
+              }
+              return { type: 'unknown', detail: JSON.stringify(action) };
+            }
+
             function getDisplayData(msg, showFull) {
               if (showFull) return msg;
-              const va = msg.payload?.state?.validActions;
-              return va !== undefined && va !== null ? va : { _note: 'No validActions in this state' };
+              const payload = msg.payload || {};
+              const summary = {};
+              if (payload.chosen_action !== undefined && payload.chosen_action !== null) {
+                summary.chosen_action = formatSummaryAction(payload.chosen_action);
+              }
+              if (payload.chosen_action_index !== undefined && payload.chosen_action_index !== null) {
+                summary.chosen_action_index = payload.chosen_action_index;
+              }
+              if (Array.isArray(payload.legal_actions)) {
+                summary.legal_actions = payload.legal_actions.map(formatSummaryAction);
+              }
+              if (msg.policy_info !== undefined && msg.policy_info !== null) {
+                summary.policy_info = {
+                  chosen_index: msg.policy_info.chosen_index,
+                  chosen_action: msg.policy_info.chosen_action != null
+                    ? formatSummaryAction(msg.policy_info.chosen_action)
+                    : null,
+                  entropy: msg.policy_info.entropy,
+                  actions: Array.isArray(msg.policy_info.actions)
+                    ? msg.policy_info.actions.map(a => ({
+                        action: formatSummaryAction(a.action),
+                        prob: a.prob,
+                        logit: a.logit,
+                      }))
+                    : [],
+                };
+              }
+              return Object.keys(summary).length > 0
+                ? summary
+                : { _note: 'No recorded actions or policy_info on this frame' };
             }
 
             function renderTabContents(showFull) {

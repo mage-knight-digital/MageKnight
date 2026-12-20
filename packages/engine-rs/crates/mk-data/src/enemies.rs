@@ -1,4 +1,4 @@
-//! Static enemy definitions for all base game + Lost Legion enemies.
+//! Static enemy definitions for all base game, Lost Legion, and Shades of Tezla faction enemies.
 //!
 //! Each enemy is a `&'static EnemyDefinition` returned by `get_enemy(id)`.
 //! Uses compile-time constants for zero-allocation lookups.
@@ -855,6 +855,14 @@ define_enemy_ids!(
     ],
 );
 
+/// All 72 enemy IDs across every `EnemyColor`.
+pub fn all_enemy_ids() -> Vec<&'static str> {
+    mk_types::enums::ALL_ENEMY_COLORS
+        .into_iter()
+        .flat_map(|color| all_enemy_ids_for_color(color).iter().copied())
+        .collect()
+}
+
 /// All enemy IDs for a given color.
 pub fn all_enemy_ids_for_color(color: EnemyColor) -> &'static [&'static str] {
     match color {
@@ -865,6 +873,18 @@ pub fn all_enemy_ids_for_color(color: EnemyColor) -> &'static [&'static str] {
         EnemyColor::White => WHITE_ENEMY_IDS,
         EnemyColor::Red => RED_ENEMY_IDS,
     }
+}
+
+/// Enemy IDs for a given color filtered by optional faction (`None` = non-faction enemies).
+pub fn enemy_ids_for_color_and_faction(
+    color: EnemyColor,
+    faction: Option<Faction>,
+) -> Vec<&'static str> {
+    all_enemy_ids_for_color(color)
+        .iter()
+        .copied()
+        .filter(|&id| get_enemy(id).and_then(|d| d.faction) == faction)
+        .collect()
 }
 
 /// Number of attacks for an enemy. If multi-attack, returns attacks.len(); otherwise 1.
@@ -1208,5 +1228,47 @@ mod tests {
         assert_eq!(elem_count, 12);
         assert_eq!(dc_count, 10);
         assert_eq!(none_count, 50);
+    }
+
+    #[test]
+    fn enemy_ids_for_color_and_faction_partitions_every_color() {
+        assert_eq!(enemy_ids_for_color_and_faction(EnemyColor::Green, Some(Faction::Elementalist)).len(), 5);
+        assert_eq!(enemy_ids_for_color_and_faction(EnemyColor::Brown, Some(Faction::Elementalist)).len(), 4);
+        assert_eq!(enemy_ids_for_color_and_faction(EnemyColor::Red, Some(Faction::Elementalist)).len(), 3);
+        assert_eq!(enemy_ids_for_color_and_faction(EnemyColor::Green, Some(Faction::DarkCrusaders)).len(), 5);
+        assert_eq!(enemy_ids_for_color_and_faction(EnemyColor::Brown, Some(Faction::DarkCrusaders)).len(), 3);
+        assert_eq!(enemy_ids_for_color_and_faction(EnemyColor::Red, Some(Faction::DarkCrusaders)).len(), 2);
+
+        for color in [
+            EnemyColor::Green,
+            EnemyColor::Gray,
+            EnemyColor::Brown,
+            EnemyColor::Violet,
+            EnemyColor::White,
+            EnemyColor::Red,
+        ] {
+            let elem = enemy_ids_for_color_and_faction(color, Some(Faction::Elementalist));
+            let dc = enemy_ids_for_color_and_faction(color, Some(Faction::DarkCrusaders));
+            let none = enemy_ids_for_color_and_faction(color, None);
+            assert_eq!(
+                elem.len() + dc.len() + none.len(),
+                all_enemy_ids_for_color(color).len()
+            );
+            if matches!(color, EnemyColor::Gray | EnemyColor::Violet | EnemyColor::White) {
+                assert!(elem.is_empty());
+                assert!(dc.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn all_enemy_ids_covers_unique_resolvable_enemies() {
+        let ids = all_enemy_ids();
+        assert_eq!(ids.len(), 72);
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate ID in all_enemy_ids()");
+        for id in ids {
+            assert!(get_enemy(id).is_some(), "all_enemy_ids() entry '{id}' failed get_enemy()");
+        }
     }
 }

@@ -23,8 +23,17 @@ import {
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   EXPANSION_DISPLAY_NAMES,
+  EXPANSION_SHADES_OF_TEZLA,
+  MAX_CITY_LEVEL,
+  MIN_CITY_LEVEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_AMBUSH,
+  VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_PURSUIT_DESCRIPTION,
+  VARIANT_PURSUIT_LABEL,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -33,7 +42,7 @@ import {
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
-import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
+import type { SetupCityLevelInfo, SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
 const DEFAULT_PREVIEW_ROUNDS = 6;
 
@@ -60,6 +69,26 @@ interface AdventureStepProps {
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly savedCustomPattern?: readonly TimeOfDay[];
   readonly onDayNightSequenceChange?: (sequence: DayNightSequenceConfig) => void;
+  readonly balancedDevelopment?: boolean;
+  readonly onToggleBalancedDevelopment?: () => void;
+  readonly revealedMap?: boolean;
+  readonly onToggleRevealedMap?: () => void;
+  readonly justFameVariant?: boolean;
+  readonly onToggleJustFameVariant?: () => void;
+  readonly randomCities?: boolean;
+  readonly onToggleRandomCities?: () => void;
+  readonly randomTileOrientation?: boolean;
+  readonly onToggleRandomTileOrientation?: () => void;
+  readonly ambushVariant?: boolean;
+  readonly onToggleAmbushVariant?: () => void;
+  readonly pursuitVariant?: boolean;
+  readonly onTogglePursuitVariant?: () => void;
+  /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
+  readonly controlOverOffers?: boolean;
+  readonly onToggleControlOverOffers?: () => void;
+  readonly cityLevelInfo?: SetupCityLevelInfo;
+  readonly cityLevel?: number;
+  readonly onCityLevelChange?: (level: number | undefined) => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -79,6 +108,25 @@ export function AdventureStep({
   dayNightSequence,
   savedCustomPattern = DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   onDayNightSequenceChange,
+  balancedDevelopment,
+  onToggleBalancedDevelopment,
+  revealedMap,
+  onToggleRevealedMap,
+  justFameVariant,
+  onToggleJustFameVariant,
+  randomCities,
+  onToggleRandomCities,
+  randomTileOrientation,
+  onToggleRandomTileOrientation,
+  ambushVariant,
+  onToggleAmbushVariant,
+  pursuitVariant,
+  onTogglePursuitVariant,
+  controlOverOffers,
+  onToggleControlOverOffers,
+  cityLevelInfo,
+  cityLevel,
+  onCityLevelChange,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -252,6 +300,155 @@ export function AdventureStep({
             })}
           </div>
         )}
+
+        {enabledExpansions?.includes(EXPANSION_SHADES_OF_TEZLA) &&
+          justFameVariant !== undefined &&
+          onToggleJustFameVariant && (
+            <div className="setup-feature__option" role="group" aria-label="Shades of Tezla Variant">
+              <span className="setup-feature__option-label">Variant</span>
+              <button
+                type="button"
+                className={`setup-toggle ${justFameVariant ? "is-on" : ""}`}
+                onClick={onToggleJustFameVariant}
+                aria-pressed={justFameVariant}
+              >
+                Just Fame (no faction tokens)
+              </button>
+            </div>
+          )}
+
+        {balancedDevelopment !== undefined && onToggleBalancedDevelopment && (
+          <div className="setup-feature__option" role="group" aria-label="Scoring Variant">
+            <span className="setup-feature__option-label">Scoring Variant</span>
+            <button
+              type="button"
+              className={`setup-toggle ${balancedDevelopment ? "is-on" : ""}`}
+              onClick={onToggleBalancedDevelopment}
+              aria-pressed={balancedDevelopment}
+            >
+              Balanced Development
+            </button>
+          </div>
+        )}
+
+        {revealedMap !== undefined && onToggleRevealedMap && (
+          <div className="setup-feature__option" role="group" aria-label="Map Variant">
+            <span className="setup-feature__option-label">Map Variant</span>
+            <button
+              type="button"
+              className={`setup-toggle ${revealedMap ? "is-on" : ""}`}
+              onClick={onToggleRevealedMap}
+              aria-pressed={revealedMap}
+            >
+              Revealed Map
+            </button>
+          </div>
+        )}
+
+        {((randomCities !== undefined && onToggleRandomCities) ||
+          (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
+          (ambushVariant !== undefined && onToggleAmbushVariant) ||
+          (pursuitVariant !== undefined && onTogglePursuitVariant) ||
+          (controlOverOffers !== undefined && onToggleControlOverOffers)) && (
+          <div className="setup-feature__option" role="group" aria-label="Variants">
+            <span className="setup-feature__option-label">Variants</span>
+            {randomCities !== undefined && onToggleRandomCities && (
+              <button
+                type="button"
+                className={`setup-toggle ${randomCities ? "is-on" : ""}`}
+                onClick={onToggleRandomCities}
+                aria-pressed={randomCities}
+              >
+                {VARIANT_LABEL_RANDOM_CITIES}
+              </button>
+            )}
+            {randomTileOrientation !== undefined && onToggleRandomTileOrientation && (
+              <button
+                type="button"
+                className={`setup-toggle ${randomTileOrientation ? "is-on" : ""}`}
+                onClick={onToggleRandomTileOrientation}
+                aria-pressed={randomTileOrientation}
+              >
+                {VARIANT_LABEL_RANDOM_TILE_ORIENTATION}
+              </button>
+            )}
+            {ambushVariant !== undefined && onToggleAmbushVariant && (
+              <button
+                type="button"
+                className={`setup-toggle ${ambushVariant ? "is-on" : ""}`}
+                onClick={onToggleAmbushVariant}
+                aria-pressed={ambushVariant}
+              >
+                {VARIANT_LABEL_AMBUSH}
+              </button>
+            )}
+            {pursuitVariant !== undefined && onTogglePursuitVariant && (
+              <button
+                type="button"
+                className={`setup-toggle ${pursuitVariant ? "is-on" : ""}`}
+                onClick={onTogglePursuitVariant}
+                aria-pressed={pursuitVariant}
+                title={VARIANT_PURSUIT_DESCRIPTION}
+              >
+                {VARIANT_PURSUIT_LABEL}
+              </button>
+            )}
+            {controlOverOffers !== undefined && onToggleControlOverOffers && (
+              <button
+                type="button"
+                className={`setup-toggle ${controlOverOffers ? "is-on" : ""}`}
+                onClick={onToggleControlOverOffers}
+                aria-pressed={controlOverOffers}
+              >
+                {VARIANT_LABEL_CONTROL_OVER_OFFERS}
+              </button>
+            )}
+          </div>
+        )}
+
+        {cityLevelInfo && onCityLevelChange && (() => {
+          const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;
+          return (
+            <div className="setup-feature__option" role="group" aria-label="City level">
+              <span className="setup-feature__option-label">City level</span>
+              <button
+                type="button"
+                className={`setup-toggle ${cityLevel === undefined ? "is-on" : ""}`}
+                onClick={() => onCityLevelChange(undefined)}
+                aria-pressed={cityLevel === undefined}
+              >
+                Default ({cityLevelInfo.defaultLabel})
+              </button>
+              <button
+                type="button"
+                className="setup-toggle setup-day-night__step"
+                onClick={() => onCityLevelChange(Math.max(MIN_CITY_LEVEL, effectiveLevel - 1))}
+                disabled={effectiveLevel <= MIN_CITY_LEVEL}
+                aria-label="Decrease city level"
+              >
+                −
+              </button>
+              <span
+                className={`setup-city-level__value ${cityLevel !== undefined ? "is-custom" : ""}`}
+                aria-live="polite"
+              >
+                Level {effectiveLevel}
+              </span>
+              <button
+                type="button"
+                className="setup-toggle setup-day-night__step"
+                onClick={() => onCityLevelChange(Math.min(MAX_CITY_LEVEL, effectiveLevel + 1))}
+                disabled={effectiveLevel >= MAX_CITY_LEVEL}
+                aria-label="Increase city level"
+              >
+                +
+              </button>
+              <p className="setup-city-level__note">
+                Higher levels add tougher garrison defenders ({MIN_CITY_LEVEL}–{MAX_CITY_LEVEL}; higher levels suit cooperative assaults).
+              </p>
+            </div>
+          );
+        })()}
 
         {dayNightSequence && onDayNightSequenceChange && (
           <div className="setup-feature__option" role="group" aria-label="Day / Night">

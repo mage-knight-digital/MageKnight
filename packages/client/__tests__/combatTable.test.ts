@@ -311,6 +311,34 @@ describe("the gold button in a fight", () => {
     expect(resolveCombatSealState(COMBAT_PHASE_BLOCK, [], true).disabled).toBe(true);
     expect(resolveCombatSealState(COMBAT_PHASE_BLOCK, [END_PHASE], false).disabled).toBe(true);
   });
+
+  it("reads End combat in earlier phases once the combat is won", () => {
+    expect(resolveCombatSealState(COMBAT_PHASE_RANGED_SIEGE, [END_PHASE], true, true)).toMatchObject({
+      label: "End combat",
+      action: END_PHASE,
+      disabled: false,
+    });
+    expect(resolveCombatSealState(COMBAT_PHASE_RANGED_SIEGE, [END_PHASE], true, false)).toMatchObject({
+      label: "On to block",
+      action: END_PHASE,
+      disabled: false,
+    });
+    expect(resolveCombatSealState(COMBAT_PHASE_BLOCK, [END_PHASE], true, true)).toMatchObject({
+      label: "End combat",
+      action: END_PHASE,
+      disabled: false,
+    });
+    expect(resolveCombatSealState(COMBAT_PHASE_ASSIGN_DAMAGE, [END_PHASE], true, true)).toMatchObject({
+      label: "End combat",
+      action: END_PHASE,
+      disabled: false,
+    });
+    expect(resolveCombatSealState(COMBAT_PHASE_RANGED_SIEGE, [END_PHASE, STRIKE], true, true)).toMatchObject({
+      label: "Strike",
+      action: STRIKE,
+      phaseMove: { label: "End combat", action: END_PHASE },
+    });
+  });
 });
 
 describe("blows landing", () => {

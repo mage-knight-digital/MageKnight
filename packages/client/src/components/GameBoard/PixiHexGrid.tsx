@@ -20,7 +20,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Application, Container } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
-import { hexKey } from "@mage-knight/shared";
+import { hexKey, isConquerAndHoldScenario } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -327,6 +327,7 @@ export function PixiHexGrid({
     reachableHexes,
     challengeTargetHexes,
     hexCostReductionTargets,
+    pursuitMoveTargets,
     exploreTargets,
     pathPreview,
     isPathTerminal,
@@ -334,6 +335,7 @@ export function PixiHexGrid({
     rustExploreActions,
     rustChallengeActions,
     rustHexCostReductionActions,
+    rustPursuitMoveActions,
   } = useGameBoardSelectors({
     state,
     hoveredHex,
@@ -350,6 +352,7 @@ export function PixiHexGrid({
     isInitialized,
     map: state?.map ?? null,
     players: state?.players ?? null,
+    pursuingEnemies: state?.pursuingEnemies ?? [],
     timeOfDay: state?.timeOfDay ?? null,
     myPlayerId,
     exploreTargets,
@@ -381,6 +384,7 @@ export function PixiHexGrid({
     reachableHexes,
     challengeTargetHexes,
     hexCostReductionTargets,
+    pursuitMoveTargets,
     playerPosition: player?.position ?? null,
     sendAction,
     epoch,
@@ -389,6 +393,7 @@ export function PixiHexGrid({
     rustExploreActions,
     rustChallengeActions,
     rustHexCostReductionActions,
+    rustPursuitMoveActions,
     isInteractionBlocked: isOverlayActive || inCombat,
   });
 
@@ -550,6 +555,8 @@ export function PixiHexGrid({
         isVisible={isTooltipVisible && isIntroComplete && !isOverlayActive && !isSitePanelOpen}
         timeOfDay={state?.timeOfDay}
         players={state?.players}
+        isConquerAndHold={isConquerAndHoldScenario(state?.scenarioId)}
+        ambushVariant={state?.ambushVariant}
         onMouseEnter={handleTooltipMouseEnter}
         onMouseLeave={handleTooltipMouseLeave}
       />

@@ -2959,7 +2959,6 @@ fn amotep_freezers_freeze_targets_ice_resistant_enemy_after_resistance_removal()
 fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
     const UNIT_DM_WHITE: &str = "unit_dm_white";
     const UNIT_DM_RED: &str = "unit_dm_red";
-    const ENEMY_0: &str = "enemy_0";
     const DELPHANA_DESTROY_IF_BLOCKED_ABILITY: usize = 1;
     const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
 
@@ -2993,11 +2992,11 @@ fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
     );
 
     let player_id = &state.players[0].id;
+    let blood_demon = &state.combat.as_ref().unwrap().enemies[0];
     assert!(
         crate::combat_resolution::enemy_has_resistance(
             &state.active_modifiers,
-            &mk_types::ids::CombatInstanceId::from(ENEMY_0),
-            &mk_types::ids::EnemyId::from(ENEMY_BLOOD_DEMON),
+            blood_demon,
             ResistanceElement::Fire,
             Some(player_id),
         ),
@@ -6074,6 +6073,7 @@ fn setup_assault_combat_with_units(
     .unwrap();
     let combat = state.combat.as_mut().unwrap();
     combat.assault_origin = Some(origin);
+    combat.enemies[0].is_required_for_conquest = true;
     combat.phase = phase;
     (state, UndoStack::new())
 }
@@ -6337,7 +6337,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
             2,
             CombatPhase::Attack,
         );
-        state.combat.as_mut().unwrap().combat_context = CombatContext::OtherPlayerKeep;
+        state.combat.as_mut().unwrap().combat_context = CombatContext::OtherPlayerFortifiedSite;
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
         assert!(legal
             .actions
@@ -6361,7 +6361,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
             let combat = ctx_only.combat.as_mut().unwrap();
             combat.is_at_fortified_site = false;
             combat.assault_origin = None;
-            combat.combat_context = CombatContext::OtherPlayerKeep;
+            combat.combat_context = CombatContext::OtherPlayerFortifiedSite;
         }
         let mut ctx_undo = UndoStack::new();
         let legal_ctx = enumerate_legal_actions_with_undo(&ctx_only, 0, &ctx_undo);

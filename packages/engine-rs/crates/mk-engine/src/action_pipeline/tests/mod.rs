@@ -4,7 +4,7 @@ use super::*;
 use super::skills::push_passive_skill_modifiers;
 use super::skills_complex::{
     classify_basic_action_for_shapeshift, derive_block_element_from_enemy, execute_curse_attack_index,
-    mark_dueling_unit_involvement, resolve_dueling_fame_bonus,
+    resolve_dueling_fame_bonus,
 };
 use crate::legal_actions::enumerate_legal_actions_with_undo;
 use crate::make_unit;
@@ -194,5 +194,11 @@ mod test_multiplayer;
 mod test_banners;
 mod test_artifacts;
 mod test_faction_tokens;
+mod test_faction_token_abilities;
 mod test_roster_events;
 mod test_pipeline_contracts;
+mod volkare_attack;
+mod graveyard;
+mod test_maze_labyrinth;
+mod test_pursuit;
+mod test_control_over_offers;

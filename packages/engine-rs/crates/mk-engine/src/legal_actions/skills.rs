@@ -94,6 +94,24 @@ const CARD_DRAWING_SKILLS: &[&str] = &[
     SKILL_BRAEVALAR_REGENERATE,
 ];
 
+/// Enumerate available skill activations matching `predicate`.
+pub(super) fn enumerate_skills_matching(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+    predicate: impl Fn(&str) -> bool,
+) {
+    let mut all_skills = Vec::new();
+    enumerate_skill_activations(state, player_idx, &mut all_skills);
+    for action in all_skills {
+        if let LegalAction::UseSkill { ref skill_id } = action {
+            if predicate(skill_id.as_str()) {
+                actions.push(action);
+            }
+        }
+    }
+}
+
 /// Enumerate only card-drawing skills available to the player.
 /// Used when must_slow_recover is true — these are the only skills that
 /// can provide a playable card to satisfy the minimum turn requirement.
@@ -102,12 +120,24 @@ pub(super) fn enumerate_card_drawing_skills(
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    // Reuse full skill enumeration, then filter to card-drawing skills only.
-    let mut all_skills = Vec::new();
-    enumerate_skill_activations(state, player_idx, &mut all_skills);
-    for action in all_skills {
-        if let LegalAction::UseSkill { ref skill_id } = action {
-            if CARD_DRAWING_SKILLS.contains(&skill_id.as_str()) {
+    enumerate_skills_matching(state, player_idx, actions, |id| {
+        CARD_DRAWING_SKILLS.contains(&id)
+    });
+}
+
+/// Enumerate `FlipSkillBack` actions for flipped skills whose flip-back trigger
+/// is currently available.
+pub(super) fn enumerate_skill_flip_backs(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    for skill_id in &state.players[player_idx].skill_flip_state.flipped_skills {
+        if crate::skills::activation::can_flip_skill_back(state, player_idx, skill_id) {
+            let action = LegalAction::FlipSkillBack {
+                skill_id: skill_id.clone(),
+            };
+            if !actions.contains(&action) {
                 actions.push(action);
             }
         }
@@ -225,14 +255,22 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_skill_skipped() {
-        let state = test_state_with_skill(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT);
-        // braevalar_shapeshift has effect: None (still a stub)
+    fn shapeshift_enumerated_outside_combat_only_with_eligible_card() {
+        let mut state = test_state_with_skill(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT);
+        state.players[0].hand = vec![mk_types::ids::CardId::from(mk_data::cards::CARD_PROMISE)];
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
             !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT)),
-            "Unimplemented skills should be skipped"
+            "Shapeshift requires an eligible Basic Action card in hand"
+        );
+
+        state.players[0].hand = vec![mk_types::ids::CardId::from(mk_data::cards::CARD_RAGE)];
+        actions.clear();
+        enumerate_skill_activations(&state, 0, &mut actions);
+        assert!(
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT)),
+            "Shapeshift should be usable outside combat when holding Rage"
         );
     }
 

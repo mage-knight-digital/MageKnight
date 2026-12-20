@@ -302,6 +302,24 @@ button.setup-choice:hover,
   line-height: 1.35;
   color: var(--day-text-soft);
 }
+.setup-city-level__value {
+  min-width: 4.5rem;
+  text-align: center;
+  font-family: var(--day-font-text);
+  font-size: 1rem;
+  color: var(--day-text-soft);
+}
+.setup-city-level__value.is-custom {
+  color: var(--day-accent);
+  font-weight: 600;
+}
+.setup-city-level__note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.35;
+  color: var(--day-text-soft);
+}
 
 /* ============================================================
    BEATS II AND III — THE PARTY AND THE MARCH

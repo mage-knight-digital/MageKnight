@@ -26,8 +26,14 @@ pub(super) fn enumerate_pending(
                 .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
             let pre_filter_len = actions.len();
 
+            let skip_domination = matches!(
+                choice.resolution,
+                mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. }
+            );
             for (i, option) in choice.options.iter().enumerate() {
-                if is_pending_option_dominated(option, is_interacting, combat_ctx.as_ref()) {
+                if !skip_domination
+                    && is_pending_option_dominated(option, is_interacting, combat_ctx.as_ref())
+                {
                     continue;
                 }
                 actions.push(LegalAction::ResolveChoice { choice_index: i });
@@ -78,6 +84,11 @@ pub(super) fn enumerate_pending(
             for i in 0..colors.len() {
                 actions.push(LegalAction::ResolveChoice { choice_index: i });
             }
+        }
+        ActivePending::VolkareAttack(choice) => {
+            actions.extend(
+                choice.decisions().map(|decision| LegalAction::ResolveVolkareAttack { decision }),
+            );
         }
         ActivePending::PlunderDecision => {
             actions.push(LegalAction::PlunderSite);
@@ -194,13 +205,18 @@ pub(super) fn enumerate_pending(
         ActivePending::UnitMaintenance(ref entries) => {
             let player = &state.players[player_idx];
             for entry in entries.iter() {
-                // Disband option: always available
-                actions.push(LegalAction::ResolveUnitMaintenance {
-                    unit_instance_id: entry.unit_instance_id.clone(),
-                    keep_unit: false,
-                    crystal_color: None,
-                    new_mana_token_color: None,
-                });
+                // Disband option: blocked for Bonds of Loyalty unit while player holds any crystal
+                if crate::action_pipeline::can_disband_in_unit_maintenance(
+                    player,
+                    &entry.unit_instance_id,
+                ) {
+                    actions.push(LegalAction::ResolveUnitMaintenance {
+                        unit_instance_id: entry.unit_instance_id.clone(),
+                        keep_unit: false,
+                        crystal_color: None,
+                        new_mana_token_color: None,
+                    });
+                }
 
                 // Keep options: one per affordable crystal color × 4 mana token colors
                 let crystal_colors = [
@@ -279,6 +295,49 @@ pub(super) fn enumerate_pending(
             if player.crystals.white < max {
                 actions.push(LegalAction::ResolveCrystalRollColor {
                     color: mk_types::enums::BasicManaColor::White,
+                });
+            }
+        }
+        ActivePending::CrystalChoice { .. } => {
+            for color in mk_types::enums::ALL_BASIC_MANA_COLORS {
+                actions.push(LegalAction::ResolveCrystalRollColor { color });
+            }
+        }
+        ActivePending::ChallengeRampagingSelection(ref pending) => {
+            for &hex in &pending.available_hexes {
+                actions.push(LegalAction::AddRampagingHex { hex });
+            }
+            actions.push(LegalAction::ConfirmRampagingChallenge);
+        }
+        ActivePending::PursuitMoveChoice(ref pending) => {
+            for &target in &pending.candidate_hexes {
+                actions.push(LegalAction::ResolvePursuitMove { target });
+            }
+        }
+        ActivePending::ControlOverOffers {
+            can_remove_middle_aa,
+            can_remove_middle_spell,
+        } => {
+            actions.push(LegalAction::ResolveControlOverOffers {
+                remove_middle_aa: false,
+                remove_middle_spell: false,
+            });
+            if *can_remove_middle_aa {
+                actions.push(LegalAction::ResolveControlOverOffers {
+                    remove_middle_aa: true,
+                    remove_middle_spell: false,
+                });
+            }
+            if *can_remove_middle_spell {
+                actions.push(LegalAction::ResolveControlOverOffers {
+                    remove_middle_aa: false,
+                    remove_middle_spell: true,
+                });
+            }
+            if *can_remove_middle_aa && *can_remove_middle_spell {
+                actions.push(LegalAction::ResolveControlOverOffers {
+                    remove_middle_aa: true,
+                    remove_middle_spell: true,
                 });
             }
         }
@@ -398,7 +457,8 @@ fn enumerate_site_reward_choice(
         }
         SiteReward::Unit => {
             let player = &state.players[player_idx];
-            let available_slots = (player.command_tokens as usize).saturating_sub(player.units.len());
+            let available_slots =
+                crate::commerce::player_command_slots(player).saturating_sub(player.units.len());
 
             if available_slots > 0 {
                 // Has room: offer each unit from the offer

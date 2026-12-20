@@ -14,4 +14,8 @@ rankings: Array<string>, isTied: boolean,
  * Whether the scenario objective was achieved (e.g. all cities conquered).
  * `None` for scenarios without a pass/fail objective (round limit only).
  */
-objectiveCompleted?: boolean, };
+objectiveCompleted?: boolean, 
+/**
+ * Player ID that conceded the match early, if the game ended by concession.
+ */
+concededByPlayerId?: string, };

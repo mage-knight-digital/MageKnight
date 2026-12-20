@@ -13,12 +13,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hexKey, UNIT_STATE_READY } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import type { LegalAction } from "../../rust/types";
 import {
   computeHealingBudget,
   evaluateHealingAllocation,
   pickNextHealingAction,
   type HealingAllocationDraft,
-} from "../../rust/legalActionUtils";
+} from "../../rust/healingAllocation";
 import { TableQuestion } from "../TableQuestion";
 import "./HealingAllocationOverlay.css";
 
@@ -76,57 +77,110 @@ function countWounds(count: number): string {
   return count === 1 ? "1 Wound" : `${count} Wounds`;
 }
 
+interface ActiveSubmission {
+  readonly submitId: number;
+  readonly baselineErrorId: number;
+  readonly dispatchedEpoch: number;
+  readonly remainingPlan: HealingAllocationDraft;
+  readonly queuedAction: LegalAction | null;
+}
+
 function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
-  const { state, legalActions, sendAction, epoch } = useGame();
+  const { state, legalActions, sendAction, epoch, connectionStatus, lastActionError } = useGame();
   const player = useMyPlayer();
 
   const [draft, setDraft] = useState<HealingAllocationDraft>(EMPTY_DRAFT);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const remainingPlanRef = useRef<HealingAllocationDraft | null>(null);
-  const lastDispatchedEpochRef = useRef<number | null>(null);
+  const [submission, setSubmission] = useState<ActiveSubmission | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [shouldClose, setShouldClose] = useState(false);
+  const submitSeqRef = useRef(0);
+  const lastSentKeyRef = useRef<string | null>(null);
+  const isSubmitting = submission !== null;
 
-  // Determine the site type on the player's current hex
-  const currentSiteType = useMemo(() => {
-    if (!state || !player?.position) return null;
-    const hex = state.map.hexes[hexKey(player.position)];
-    return hex?.site?.siteType ?? null;
-  }, [state, player?.position]);
+  // Determine the site on the player's current hex
+  const currentSite =
+    state && player?.position
+      ? state.map.hexes[hexKey(player.position)]?.site ?? null
+      : null;
 
   const budget = useMemo(() => {
     if (!player) return null;
-    return computeHealingBudget(player, currentSiteType, legalActions);
-  }, [player, currentSiteType, legalActions]);
+    return computeHealingBudget(
+      player,
+      currentSite?.siteType ?? null,
+      legalActions,
+      currentSite?.isBurned ?? false,
+    );
+  }, [player, currentSite?.siteType, currentSite?.isBurned, legalActions]);
 
   const evaluation = useMemo(() => {
     if (!budget) return null;
     return evaluateHealingAllocation(budget, draft);
   }, [budget, draft]);
 
-  // Synchronize remaining steps of a multi-action confirmation with incoming server epochs
+  // Adjust submission state during render when an error, disconnect, or new epoch arrives.
+  // This avoids setState-in-effect cascading renders while keeping WebSocket dispatch in an effect.
+  if (submission !== null) {
+    if (lastActionError !== null && lastActionError !== undefined && lastActionError.id > submission.baselineErrorId) {
+      setSubmission(null);
+      setActionError(lastActionError.message);
+    } else if (connectionStatus !== null && connectionStatus !== "connected") {
+      // Drop the uncertain draft because the server may have accepted the in-flight heal before disconnecting.
+      setSubmission(null);
+      setDraft(EMPTY_DRAFT);
+      setActionError(
+        "Connection lost while applying healing. Check your wounds and select any remaining heals after reconnecting.",
+      );
+    } else if (submission.dispatchedEpoch !== epoch) {
+      if (!hasRemainingSteps(submission.remainingPlan)) {
+        setSubmission(null);
+        setShouldClose(true);
+      } else {
+        setDraft(submission.remainingPlan);
+        const next = pickNextHealingAction(submission.remainingPlan, legalActions);
+        if (!next) {
+          setSubmission(null);
+          setActionError(
+            "The remaining healing actions are no longer available. Adjust your allocation or try again.",
+          );
+        } else {
+          setSubmission({
+            ...submission,
+            dispatchedEpoch: epoch,
+            remainingPlan: next.remainingDraft,
+            queuedAction: next.action,
+          });
+        }
+      }
+    }
+  }
+
+  // Close after the final acknowledged epoch completes
   useEffect(() => {
-    const remaining = remainingPlanRef.current;
-    if (!remaining) return;
-    if (lastDispatchedEpochRef.current === epoch) return;
-
-    if (!hasRemainingSteps(remaining)) {
-      remainingPlanRef.current = null;
-      lastDispatchedEpochRef.current = null;
+    if (shouldClose) {
       onClose();
-      return;
     }
+  }, [shouldClose, onClose]);
 
-    const next = pickNextHealingAction(remaining, legalActions);
-    if (!next) {
-      remainingPlanRef.current = null;
-      lastDispatchedEpochRef.current = null;
-      onClose();
-      return;
+  // Dispatch queued follow-up step for the newly advanced epoch
+  useEffect(() => {
+    if (!submission || submission.queuedAction === null) return;
+    const dispatchKey = `${submission.submitId}:${submission.dispatchedEpoch}`;
+    if (lastSentKeyRef.current === dispatchKey) return;
+    lastSentKeyRef.current = dispatchKey;
+    if (sendAction(submission.queuedAction) === false) {
+      let cancelled = false;
+      const failedSubmitId = submission.submitId;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setSubmission((prev) => (prev?.submitId === failedSubmitId ? null : prev));
+        setActionError("Could not send the next healing action. Please try again.");
+      });
+      return () => {
+        cancelled = true;
+      };
     }
-
-    lastDispatchedEpochRef.current = epoch;
-    remainingPlanRef.current = next.remainingDraft;
-    sendAction(next.action);
-  }, [epoch, legalActions, sendAction, onClose]);
+  }, [submission, sendAction]);
 
   const canIncrementHero = useMemo(() => {
     if (!budget || isSubmitting) return false;
@@ -137,6 +191,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
   }, [budget, draft, isSubmitting]);
 
   const handleAdjustHero = useCallback((delta: number) => {
+    setActionError(null);
     setDraft((prev) => ({
       ...prev,
       heroWounds: Math.max(0, prev.heroWounds + delta),
@@ -144,6 +199,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   const handleAdjustUnit = useCallback((instanceId: string, delta: number) => {
+    setActionError(null);
     setDraft((prev) => {
       const current = prev.unitHeals[instanceId] ?? 0;
       const next = Math.max(0, current + delta);
@@ -163,19 +219,45 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
   const handleConfirm = useCallback(() => {
     if (!evaluation?.canConfirm || isSubmitting) return;
     const first = pickNextHealingAction(draft, legalActions);
-    if (!first) return;
+    if (!first) {
+      setActionError("No matching legal healing action is currently available.");
+      return;
+    }
 
     if (!hasRemainingSteps(first.remainingDraft)) {
-      sendAction(first.action);
+      if (sendAction(first.action) === false) {
+        setActionError("Could not send healing action. Please try again.");
+        return;
+      }
       onClose();
       return;
     }
 
-    setIsSubmitting(true);
-    lastDispatchedEpochRef.current = epoch;
-    remainingPlanRef.current = first.remainingDraft;
-    sendAction(first.action);
-  }, [evaluation?.canConfirm, isSubmitting, draft, legalActions, epoch, sendAction, onClose]);
+    if (sendAction(first.action) === false) {
+      setActionError("Could not send healing action. Please try again.");
+      return;
+    }
+
+    const submitId = ++submitSeqRef.current;
+    lastSentKeyRef.current = `${submitId}:${epoch}`;
+    setActionError(null);
+    setSubmission({
+      submitId,
+      baselineErrorId: lastActionError?.id ?? 0,
+      dispatchedEpoch: epoch,
+      remainingPlan: first.remainingDraft,
+      queuedAction: null,
+    });
+  }, [
+    evaluation?.canConfirm,
+    isSubmitting,
+    draft,
+    legalActions,
+    epoch,
+    sendAction,
+    onClose,
+    lastActionError?.id,
+  ]);
 
   // Keyboard shortcuts: Escape to close, Enter to confirm
   useEffect(() => {
@@ -218,6 +300,11 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
         </p>
 
         {!hasAnyTargets && <p className="healing__budget">Nobody is wounded.</p>}
+        {actionError && (
+          <p className="healing__error" role="alert" data-testid="healing-error">
+            {actionError}
+          </p>
+        )}
         <ul className="healing__rows">
           {budget.heroWoundsInHand > 0 && (
             <HealRow

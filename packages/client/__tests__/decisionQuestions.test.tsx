@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import { act, type ReactNode } from "react";
-import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, UNIT_PEASANTS, type CardId, type RustEvent } from "@mage-knight/shared";
+import { CARD_MARCH, CARD_RAGE, MANA_BLUE, MANA_GOLD, ROUND_PHASE_TACTIC_REMOVAL, SITE_HIDDEN_VALLEY, UNIT_PEASANTS, type CardId, type RustEvent } from "@mage-knight/shared";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { getChoicePicture } from "../src/components/ChoicePlates/choicePicture";
 import { PlayerHand } from "../src/components/Hand/PlayerHand";
@@ -13,11 +13,12 @@ import { LongNightDecision } from "../src/components/Overlays/LongNightDecision"
 import { ManaStealDecision } from "../src/components/Overlays/ManaStealDecision";
 import { MeditationDecision } from "../src/components/Overlays/MeditationDecision";
 import { PlunderDecisionOverlay } from "../src/components/Overlays/PlunderDecisionOverlay";
+import { VolkareAttackOverlay } from "../src/components/Overlays/VolkareAttackOverlay";
 import { PreparationDecision } from "../src/components/Overlays/PreparationDecision";
 import { PENDING_KIND_TACTIC_DECISION } from "../src/components/Overlays/tacticDecision";
 import { TerrainCostReductionOverlay } from "../src/components/Overlays/TerrainCostReductionOverlay";
 import { TABLE_GLYPH_ATTACK } from "../src/components/TableGlyph";
-import { GameContext } from "../src/context/GameContext";
+import { GameContext } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
@@ -26,11 +27,16 @@ import type { ClientSourceDie } from "../src/rust/generated/ClientSourceDie";
 import { getSkillDescription } from "../src/rust/generated/skillDescriptions";
 import {
   PENDING_KIND_TERRAIN_COST_REDUCTION,
+  VOLKARE_ATTACK_FLEE,
+  VOLKARE_ATTACK_FULL_TURN,
+  VOLKARE_ATTACK_LIMITED,
   PENDING_PHASE_TERRAIN_COST_REDUCTION,
   type ClientPendingInfo,
   type ClientPlayer,
   type LegalAction,
 } from "../src/rust/types";
+import { extractTacticOptions } from "../src/rust/legalActionUtils";
+import { formatAction } from "../src/utils/formatAction";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
@@ -185,6 +191,35 @@ describe("Meditation", () => {
   });
 });
 
+describe("Volkare attacks", () => {
+  const limited = { ResolveVolkareAttack: { decision: VOLKARE_ATTACK_LIMITED } };
+  const full = { ResolveVolkareAttack: { decision: VOLKARE_ATTACK_FULL_TURN } };
+  const flee = { ResolveVolkareAttack: { decision: VOLKARE_ATTACK_FLEE } };
+
+  it("sends the chosen action even when the engine orders the decisions differently", () => {
+    const table = ask(<VolkareAttackOverlay />, [flee, limited, full]);
+    try {
+      table.press("Face Volkare (Full Turn)");
+      table.press("Flee");
+      table.press("Face Volkare (Limited)");
+      expect(table.sent).toEqual([full, flee, limited]);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("only offers limited combat when the defender cannot flee or take a turn", () => {
+    const table = ask(<VolkareAttackOverlay />, [limited, UNDO]);
+    try {
+      expect(table.answers()).toHaveLength(1);
+      table.press("Face Volkare (Limited)");
+      expect(table.sent).toEqual([limited]);
+    } finally {
+      table.unmount();
+    }
+  });
+});
+
 describe("questions a place asks", () => {
   it("a Magical Glade offers only the piles that hold a Wound", () => {
     const answer = (choice: string) => ({ ResolveGladeWound: { choice } }) as LegalAction;
@@ -192,12 +227,67 @@ describe("questions a place asks", () => {
       pending: pendingOf("glade_wound_choice"),
     });
     try {
+      expect(table.text()).toContain("Magical Glade");
       expect(table.answers()).toEqual(["One from your discard pile", "Keep them all"]);
       table.press("Keep them all");
       table.press("One from your discard pile");
       expect(table.sent).toEqual([answer("skip"), answer("discard")]);
     } finally {
       table.unmount();
+    }
+  });
+
+  it("GladeWoundDecision names Hidden Valley when standing on a hidden_valley hex", () => {
+    const answer = (choice: string) => ({ ResolveGladeWound: { choice } }) as LegalAction;
+    const state = createMinimalState({
+      players: [
+        createMinimalPlayer({
+          position: { q: 1, r: -1 },
+          pending: pendingOf("glade_wound_choice"),
+        }),
+      ],
+      map: {
+        hexes: {
+          "1,-1": {
+            coord: { q: 1, r: -1 },
+            terrain: "mountain",
+            tileId: "starting_a",
+            overlayTile: SITE_HIDDEN_VALLEY,
+            site: {
+              siteType: SITE_HIDDEN_VALLEY,
+              owner: null,
+              isConquered: false,
+              isBurned: false,
+              cityColor: null,
+              mineColor: null,
+            },
+            enemies: [],
+            rampagingEnemies: [],
+            ruinsToken: null,
+            shieldTokens: [],
+          },
+        },
+        tiles: [],
+      },
+    });
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(
+            state,
+            [answer("hand"), answer("discard"), answer("skip")],
+            () => true
+          )}
+        >
+          <GladeWoundDecision />
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+    try {
+      expect(dom.container.textContent).toContain("Hidden Valley");
+      expect(dom.container.textContent).not.toContain("Magical Glade");
+    } finally {
+      dom.unmount();
     }
   });
 
@@ -366,6 +456,52 @@ describe("tactic selection and round-transition regressions", () => {
     }
   });
 
+  it("renders selectable RemoveTactic options in TacticRow during tactic_removal even with selectedTactic set", async () => {
+    const removeA = { RemoveTactic: { tactic_id: "early_bird" } } as unknown as LegalAction;
+    const removeB = { RemoveTactic: { tactic_id: "planning" } } as unknown as LegalAction;
+    const legalActions = [removeA, removeB];
+
+    const extracted = extractTacticOptions(legalActions);
+    expect(extracted).toHaveLength(2);
+    expect(extracted[0]?.kind).toBe("remove");
+    expect(extracted[0]?.tacticId).toBe("early_bird");
+    expect(formatAction(removeA)).toBe("Remove tactic: Early Bird");
+
+    const state = createMinimalState({
+      roundPhase: ROUND_PHASE_TACTIC_REMOVAL,
+      players: [createMinimalPlayer({ selectedTactic: "early_bird" })],
+    });
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const sendAction = (action: LegalAction, epoch?: number) => {
+      sent.push({ action, epoch });
+      return true;
+    };
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <GameContext.Provider value={createMockGameContext(state, legalActions, sendAction, { epoch: 9 })}>
+              <TacticRow viewMode="ready" isActive />
+            </GameContext.Provider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </OverlayProvider>,
+    );
+    try {
+      expect(dom.query("#tactic-row-title")?.textContent).toBe("Remove a tactic from the game");
+      const buttons = dom.queryAll("button.tactic-row__card");
+      expect(buttons).toHaveLength(2);
+      act(() => buttons[1]?.click());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 560));
+      });
+      expect(sent).toEqual([{ action: removeB, epoch: 9 }]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
   it("keeps the Tactics pane active when Units was open and a new round starts with TurnStarted + SelectTactic", () => {
     const unitPlayer = createMinimalPlayer({
       hand: [CARD_MARCH],
@@ -460,7 +596,9 @@ describe("generated skill descriptions", () => {
     expect(getSkillDescription("norowas_bonds_of_loyalty")).toMatch(/^Always: /);
     expect(getSkillDescription("norowas_bonds_of_loyalty")).toContain("cannot be disbanded");
     expect(getSkillDescription("krang_regenerate")).toContain("Red/Gold");
-    expect(getSkillDescription("braevalar_shapeshift")).toContain("not yet implemented");
+    expect(getSkillDescription("braevalar_shapeshift")).toBe(
+      "Once a turn: Transform a Basic Action card's fixed Move, Attack, or Block into another of those types (elements preserved; Ranged/Siege excluded)",
+    );
     expect(getSkillDescription("somebody_elses_trick")).toBeUndefined();
     expect(getSkillDescription("toString")).toBeUndefined();
   });

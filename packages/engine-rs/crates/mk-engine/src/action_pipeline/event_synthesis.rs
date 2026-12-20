@@ -206,7 +206,6 @@ impl EventContext {
         }
 
         // Detect combat start/end
-        let completed_combat = state.completed_combat.take();
         let post_combat = state.combat.is_some();
         if !self.pre_combat && post_combat {
             if let Some(hex) = post_position {
@@ -221,16 +220,14 @@ impl EventContext {
                 });
             }
         } else if self.pre_combat && !post_combat {
-            // Combat ended: report the outcome recorded as it finished. Fame adds any
-            // change from the ending action itself (e.g. Dueling bonus, Keep halving).
-            if let Some(outcome) = completed_combat {
-                let fame_delta =
-                    i64::from(state.players[player_idx].fame) - i64::from(self.pre_fame);
-                let combat_fame = (i64::from(outcome.fame_gained) + fame_delta).max(0) as u32;
+            // Combat ended: report the finalized outcome recorded by `end_combat`
+            // (already includes any end-of-combat adjustments like Dueling, Keep halving,
+            // or immediate site rewards, without re-adding pre-end_combat BowPhaseFameTracking).
+            if let Some(outcome) = state.completed_combat.as_ref() {
                 delta_events.push(GameEvent::CombatEnded {
                     player_id: self.player_id.clone(),
                     victory: Some(outcome.victory),
-                    total_fame_gained: Some(combat_fame),
+                    total_fame_gained: Some(outcome.fame_gained),
                     enemies_defeated: Some(outcome.enemies_defeated),
                 });
             }
@@ -266,11 +263,9 @@ impl EventContext {
         if let Some(combat) = &state.combat {
             for enemy in &combat.enemies {
                 if enemy.is_defeated && !self.pre_defeated.contains(&enemy.instance_id) {
-                    let fame = if enemy.summoned_by_instance_id.is_some() {
-                        Some(0)
-                    } else {
-                        mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).map(|def| def.fame)
-                    };
+                    let fame = crate::combat_resolution::enemy_definition(enemy).map(|def| {
+                        crate::combat::combat_enemy_defeat_fame(enemy, def, &state.scenario_config)
+                    });
                     delta_events.push(GameEvent::EnemyDefeated {
                         player_id: self.player_id.clone(),
                         enemy_id: enemy.enemy_id.clone(),
@@ -401,6 +396,7 @@ fn capture_action_events(
                 tactic_id: tactic_id.clone(),
             });
         }
+        LegalAction::RemoveTactic { .. } => {}
         LegalAction::PlayCardBasic { card_id, .. } => {
             let effect_desc = mk_data::cards::get_card(card_id.as_str())
                 .and_then(|def| def.basic_effect.describe());
@@ -429,6 +425,13 @@ fn capture_action_events(
                 mode: CardPlayMode::Powered,
                 effect_description: effect_desc,
                 mana_color: resolved_mana_color,
+            });
+        }
+        LegalAction::ResolveVolkareAttack { decision } => {
+            pre_events.push(GameEvent::ActionTaken {
+                player_id: player_id.clone(),
+                action_type: action_type_label(action),
+                detail: Some(crate::choice_description::volkare_attack_label(*decision).into()),
             });
         }
         LegalAction::ResolveChoice { choice_index } => {
@@ -668,12 +671,15 @@ fn roster_delta_events(
 fn action_type_label(action: &LegalAction) -> String {
     match action {
         LegalAction::SelectTactic { .. } => "SelectTactic".to_string(),
+        LegalAction::RemoveTactic { .. } => "RemoveTactic".to_string(),
         LegalAction::PlayCardBasic { .. } => "PlayCardBasic".to_string(),
         LegalAction::PlayCardPowered { .. } => "PlayCardPowered".to_string(),
         LegalAction::PlayCardSideways { .. } => "PlayCardSideways".to_string(),
         LegalAction::Move { .. } => "Move".to_string(),
         LegalAction::Explore { .. } => "Explore".to_string(),
         LegalAction::ChallengeRampaging { .. } => "ChallengeRampaging".to_string(),
+        LegalAction::AddRampagingHex { .. } => "AddRampagingHex".to_string(),
+        LegalAction::ConfirmRampagingChallenge => "ConfirmRampagingChallenge".to_string(),
         LegalAction::DeclareBlock { .. } => "DeclareBlock".to_string(),
         LegalAction::ResolveChoice { .. } => "ResolveChoice".to_string(),
         LegalAction::ResolveDiscardForBonus { .. } => "ResolveDiscardForBonus".to_string(),
@@ -692,10 +698,13 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::BeginInteraction => "BeginInteraction".to_string(),
         LegalAction::BeginPeacefulMomentHealing => "BeginPeacefulMomentHealing".to_string(),
         LegalAction::EnterSite => "EnterSite".to_string(),
+        LegalAction::EnterMazePath { .. } => "EnterMazePath".to_string(),
+        LegalAction::AbandonMazeEntry => "AbandonMazeEntry".to_string(),
         LegalAction::InteractSite { .. } => "InteractSite".to_string(),
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite".to_string(),
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit".to_string(),
         LegalAction::PlunderSite => "PlunderSite".to_string(),
+        LegalAction::ResolveVolkareAttack { .. } => "ResolveVolkareAttack".to_string(),
         LegalAction::DeclinePlunder => "DeclinePlunder".to_string(),
         LegalAction::ResolveGladeWound { .. } => "ResolveGladeWound".to_string(),
         LegalAction::RecruitUnit { .. } => "RecruitUnit".to_string(),
@@ -710,7 +719,9 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ResolveAttack => "ResolveAttack".to_string(),
         LegalAction::EndCombatPhase => "EndCombatPhase".to_string(),
         LegalAction::UseSkill { .. } => "UseSkill".to_string(),
+        LegalAction::RotateMasterOfChaosFree => "RotateMasterOfChaosFree".to_string(),
         LegalAction::ReturnInteractiveSkill { .. } => "ReturnInteractiveSkill".to_string(),
+        LegalAction::FlipSkillBack { .. } => "FlipSkillBack".to_string(),
         LegalAction::SubsetSelect { .. } => "SubsetSelect".to_string(),
         LegalAction::SubsetConfirm => "SubsetConfirm".to_string(),
         LegalAction::AnnounceEndOfRound => "AnnounceEndOfRound".to_string(),
@@ -739,6 +750,9 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::PayHeroesAssaultInfluence => "PayHeroesAssaultInfluence".to_string(),
         LegalAction::PayThugsDamageInfluence { .. } => "PayThugsDamageInfluence".to_string(),
         LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance".to_string(),
+        LegalAction::EndMovement => "EndMovement".to_string(),
+        LegalAction::ResolvePursuitMove { .. } => "ResolvePursuitMove".to_string(),
+        LegalAction::ResolveControlOverOffers { .. } => "ResolveControlOverOffers".to_string(),
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction".to_string(),
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction".to_string(),
         LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor".to_string(),
@@ -768,9 +782,22 @@ fn action_type_label(action: &LegalAction) -> String {
 fn action_detail(action: &LegalAction) -> Option<String> {
     match action {
         LegalAction::ResolveTerrainCostReduction { terrain } => Some(format!("{terrain:?}")),
+        LegalAction::ResolvePursuitMove { target } => {
+            Some(format!("hex ({}, {})", target.q, target.r))
+        }
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa,
+            remove_middle_spell,
+        } => Some(match (*remove_middle_aa, *remove_middle_spell) {
+            (false, false) => "bottom cards only".to_string(),
+            (true, false) => "also remove middle AA".to_string(),
+            (false, true) => "also remove middle Spell".to_string(),
+            (true, true) => "also remove middle AA and Spell".to_string(),
+        }),
         LegalAction::ResolveHexCostReduction { coordinate } => {
             Some(format!("hex ({}, {})", coordinate.q, coordinate.r))
         }
+        LegalAction::AddRampagingHex { hex } => Some(format!("hex ({}, {})", hex.q, hex.r)),
         LegalAction::ConvertMoveToAttack {
             move_points,
             attack_type,
@@ -811,6 +838,7 @@ fn action_detail(action: &LegalAction) -> Option<String> {
             }
         }),
         LegalAction::ResolveCrystalRollColor { color } => Some(format!("{color:?}")),
+        LegalAction::EnterMazePath { path } => Some(format!("{path:?} ({})", path.move_cost())),
         LegalAction::ResolveGladeWound { choice } => Some(format!("{choice:?}")),
         LegalAction::Move { target, cost } => {
             Some(format!("to ({}, {}) cost {cost}", target.q, target.r))

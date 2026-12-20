@@ -10,11 +10,10 @@ use mk_data::heroes::{
     HeroSelectionError, LEVEL_1_ARMOR, LEVEL_1_COMMAND_TOKENS, LEVEL_1_HAND_LIMIT,
     STARTING_HAND_SIZE,
 };
-use mk_data::enemy_piles::create_enemy_token_piles;
+use mk_data::enemy_piles::create_enemy_token_piles_with_options;
 use mk_data::faction_tokens::create_faction_token_piles;
 use mk_data::offers::{create_aa_deck_and_offer, create_spell_deck_and_offer_excluding};
 use mk_data::tactics::get_tactics_for_time;
-use mk_data::unit_offers::create_unit_deck_and_offer;
 use mk_data::tiles::{find_portal, get_tile_hexes, starting_tile_hexes};
 use mk_types::enums::*;
 use mk_types::hex::{HexCoord, HexDirection, TILE_PLACEMENT_OFFSETS};
@@ -61,7 +60,7 @@ pub fn create_mana_source(
 
     // Initial roll
     let mut colors: Vec<ManaColor> = (0..dice_count)
-        .map(|_| crate::mana::roll_die_color(rng))
+        .map(|_| ManaColor::roll(rng))
         .collect();
 
     // Reroll gold/black until enough basic colors
@@ -72,7 +71,7 @@ pub fn create_mana_source(
         }
         for color in colors.iter_mut() {
             if !color.is_basic() {
-                *color = crate::mana::roll_die_color(rng);
+                *color = ManaColor::roll(rng);
             }
         }
     }
@@ -148,7 +147,8 @@ fn create_player(
             .collect(),
         master_of_chaos_state: None,
 
-        kept_enemy_tokens: ArrayVec::new(),
+        kept_enemy_tokens: Vec::new(),
+        keepable_enemy_tokens: Vec::new(),
         faction_tokens: Vec::new(),
         used_faction_tokens_this_turn: Vec::new(),
 
@@ -181,6 +181,7 @@ fn create_player(
         wounds_received_this_turn: WoundsReceived::default(),
         time_bending_set_aside_cards: Vec::new(),
         mysterious_box_state: None,
+        maze_entry: None,
         end_turn_step: EndTurnStage::Start,
         scheduled_card_effects: Vec::new(),
 
@@ -231,6 +232,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         center_coord: center,
         revealed: true,
         rotation: 0,
+        revealed_by: None,
     }];
 
     MapState {
@@ -239,6 +241,8 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         tile_deck: TileDeck::default(),
         tile_slots: BTreeMap::new(),
         walls: BTreeSet::new(),
+        overlay_tiles: BTreeMap::new(),
+        maze_path_shields: BTreeMap::new(),
     }
 }
 
@@ -268,7 +272,13 @@ pub fn create_solo_game(seed: u32, hero: Hero) -> GameState {
 
 /// Whether Shades of Tezla faction tokens are active for `config`.
 pub fn are_faction_tokens_enabled(config: &ScenarioConfig) -> bool {
-    config.enabled_expansions.contains(&ExpansionId::ShadesOfTezla)
+    config.enabled_expansions.contains(&ExpansionId::ShadesOfTezla) && !config.just_fame_variant
+}
+
+/// Whether the Shades of Tezla "Just Fame" variant (no faction tokens, +1 Fame on
+/// non-summoned faction enemy defeat) is active for `config`.
+pub fn is_just_fame_active(config: &ScenarioConfig) -> bool {
+    config.enabled_expansions.contains(&ExpansionId::ShadesOfTezla) && config.just_fame_variant
 }
 
 fn init_faction_tokens(config: &ScenarioConfig, rng: &mut RngState) -> FactionTokenPiles {
@@ -326,8 +336,8 @@ pub fn create_solo_game_with_scenario(
 ) -> GameState {
     let mut rng = RngState::new(seed);
 
-    // Place starting tile (StartingA for Wedge, StartingB for Open* shapes)
-    let starting_tile_id = starting_tile_for_shape(scenario_config.map_shape);
+    // Place starting tile (explicit override, else StartingA for Wedge, StartingB for Open*/Predefined)
+    let starting_tile_id = starting_tile_for_config(&scenario_config);
     let mut map = place_starting_tile(starting_tile_id);
 
     // Create tile deck from scenario config
@@ -335,7 +345,7 @@ pub fn create_solo_game_with_scenario(
 
     // Generate tile slots for map shape constraints
     let total_tiles = 1 + map.tile_deck.countryside.len() as u32 + map.tile_deck.core.len() as u32;
-    map.tile_slots = generate_tile_slots(scenario_config.map_shape, total_tiles);
+    map.tile_slots = generate_tile_slots_for_config(&scenario_config, total_tiles);
 
     // Find portal hex for player start position
     let hexes_def_for_portal = starting_tile_hexes(starting_tile_id).unwrap();
@@ -370,14 +380,23 @@ pub fn create_solo_game_with_scenario(
     );
 
     // Create enemy token piles
-    let enemy_tokens = create_enemy_token_piles(&mut rng);
+    let enemy_tokens =
+        create_enemy_token_piles_with_options(&mut rng, scenario_config.sort_enemies_by_faction);
 
     // Create offers and decks
     let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
     let (spell_deck, spell_offer) =
         create_spell_deck_and_offer_excluding(&mut rng, scenario_excluded_spells(&scenario_config));
     let (unit_deck, elite_unit_deck, unit_offer) =
-        create_unit_deck_and_offer(&mut rng, 1 + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
+        mk_data::unit_offers::create_unit_deck_and_offer_with_options(
+            &mut rng,
+            1 + scenario_config.extra_unit_offer_slots as usize,
+            mk_data::unit_offers::UnitDeckOptions {
+                elite_units_enabled: scenario_config.elite_units_enabled,
+                guarantee_village_unit: scenario_config.guarantee_village_unit_in_offer,
+                remove_level_4_units: scenario_config.remove_level_4_units,
+            },
+        );
 
     // Create dummy player for solo mode
     let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
@@ -461,6 +480,9 @@ pub fn create_solo_game_with_scenario(
 
         pending_cooperative_assault: None,
         pending_cooperative_assault_end_turn: None,
+        pursuing_enemies: Vec::new(),
+        pending_volkare_attack: None,
+        last_volkare_attack_outcome: None,
         final_score_result: None,
 
         interactive_skill_center: Vec::new(),
@@ -521,8 +543,8 @@ pub fn create_multiplayer_game(
 
     let mut rng = RngState::new(seed);
 
-    // Place starting tile (StartingA for Wedge, StartingB for Open* shapes)
-    let starting_tile_id = starting_tile_for_shape(scenario_config.map_shape);
+    // Place starting tile (explicit override, else StartingA for Wedge, StartingB for Open*/Predefined)
+    let starting_tile_id = starting_tile_for_config(&scenario_config);
     let mut map = place_starting_tile(starting_tile_id);
 
     // Create tile deck from scenario config
@@ -530,7 +552,7 @@ pub fn create_multiplayer_game(
 
     // Generate tile slots for map shape constraints
     let total_tiles = 1 + map.tile_deck.countryside.len() as u32 + map.tile_deck.core.len() as u32;
-    map.tile_slots = generate_tile_slots(scenario_config.map_shape, total_tiles);
+    map.tile_slots = generate_tile_slots_for_config(&scenario_config, total_tiles);
 
     // Find portal hex for player start position
     let hexes_def_for_portal = starting_tile_hexes(starting_tile_id).unwrap();
@@ -571,23 +593,64 @@ pub fn create_multiplayer_game(
     );
 
     // Create enemy token piles
-    let enemy_tokens = create_enemy_token_piles(&mut rng);
+    let enemy_tokens =
+        create_enemy_token_piles_with_options(&mut rng, scenario_config.sort_enemies_by_faction);
 
     // Create offers and decks
     let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
     let (spell_deck, spell_offer) =
         create_spell_deck_and_offer_excluding(&mut rng, scenario_excluded_spells(&scenario_config));
     let (unit_deck, elite_unit_deck, unit_offer) =
-        create_unit_deck_and_offer(&mut rng, player_count + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
+        mk_data::unit_offers::create_unit_deck_and_offer_with_options(
+            &mut rng,
+            player_count + scenario_config.extra_unit_offer_slots as usize,
+            mk_data::unit_offers::UnitDeckOptions {
+                elite_units_enabled: scenario_config.elite_units_enabled,
+                guarantee_village_unit: scenario_config.guarantee_village_unit_in_offer,
+                remove_level_4_units: scenario_config.remove_level_4_units,
+            },
+        );
 
     // Initial tactics matching Round 1 time of day
-    let available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
+    let mut available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
         .iter()
         .map(|&s| TacticId::from(s))
         .collect();
 
-    // Turn order: all players in order
-    let turn_order = player_ids.clone();
+    // Cooperative multiplayer (2-3 players) includes a Dummy player (rulebook: up to 3 players).
+    let should_spawn_dummy = player_count < 4
+        && mk_data::scenarios::is_cooperative_scenario(&scenario_config)
+        && scenario_config.dummy_tactic_order != DummyTacticOrder::None;
+    let dummy_player = if should_spawn_dummy {
+        let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
+            heroes,
+            &scenario_config.enabled_expansions,
+            &mut rng,
+        );
+        Some(dummy_player::create_dummy_player_for_expansions(
+            dummy_hero,
+            &scenario_config.enabled_expansions,
+            &mut rng,
+        ))
+    } else {
+        None
+    };
+
+    // Turn order: all human players (plus Dummy when active)
+    let mut turn_order = player_ids.clone();
+    if dummy_player.is_some() {
+        turn_order.push(PlayerId::from(dummy_player::DUMMY_PLAYER_ID));
+    }
+
+    // If Dummy picks before humans, assign its Round 1 tactic immediately.
+    let dummy_player_tactic = if dummy_player.is_some()
+        && scenario_config.dummy_tactic_order == DummyTacticOrder::BeforeHumans
+    {
+        rng.random_index(available_tactics.len())
+            .map(|idx| available_tactics.remove(idx))
+    } else {
+        None
+    };
 
     // Tactic selection order: reversed (last player in turn order picks first)
     let tactics_selection_order: Vec<PlayerId> = player_ids.iter().rev().cloned().collect();
@@ -612,7 +675,7 @@ pub fn create_multiplayer_game(
         round_phase: RoundPhase::TacticsSelection,
         available_tactics,
         removed_tactics: Vec::new(),
-        dummy_player_tactic: None,
+        dummy_player_tactic,
         tactics_selection_order,
         current_tactic_selector,
 
@@ -654,12 +717,15 @@ pub fn create_multiplayer_game(
 
         pending_cooperative_assault: None,
         pending_cooperative_assault_end_turn: None,
+        pursuing_enemies: Vec::new(),
+        pending_volkare_attack: None,
+        last_volkare_attack_outcome: None,
         final_score_result: None,
 
         interactive_skill_center: Vec::new(),
         pending_source_opening_returns: Vec::new(),
 
-        dummy_player: None,
+        dummy_player,
         volkare: None,
 
         turn_number: 0,
@@ -689,53 +755,150 @@ pub fn create_two_player_game(seed: u32, hero1: Hero, hero2: Hero) -> GameState 
 /// at NE and E from origin. Should be called after `create_solo_game()` for
 /// games that need the full starting map (e.g., the UI server).
 pub fn place_initial_tiles(state: &mut GameState) {
-    let initial_directions = initial_tile_directions(state.scenario_config.map_shape);
-    let starting_center = HexCoord::new(0, 0);
-
-    let mut placements: Vec<(TileId, HexCoord)> = Vec::new();
-    for &dir in initial_directions {
-        // Draw from countryside deck
-        let tile_id = if !state.map.tile_deck.countryside.is_empty() {
-            state.map.tile_deck.countryside.remove(0)
-        } else {
-            continue;
-        };
-
-        // Calculate placement position
-        let offset = TILE_PLACEMENT_OFFSETS
-            .iter()
-            .find(|(d, _)| *d == dir)
-            .map(|(_, off)| *off)
-            .expect("Invalid direction");
-        let new_center = HexCoord::new(starting_center.q + offset.q, starting_center.r + offset.r);
-
-        // Place tile hexes on map
-        if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-            crate::movement::place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, 0);
+    let random_orientation = state.scenario_config.random_tile_orientation;
+    let mut placements: Vec<(TileId, HexCoord, u8)> = Vec::new();
+    if state.scenario_config.map_shape == MapShape::Predefined {
+        let reveal_all = state.scenario_config.reveal_all_tiles_at_setup;
+        let layout = state.scenario_config.predefined_layout.clone();
+        for spec in layout {
+            if !spec.revealed_at_setup && !reveal_all {
+                continue;
+            }
+            let deck = match spec.tier {
+                PredefinedTileTier::Countryside => &mut state.map.tile_deck.countryside,
+                PredefinedTileTier::Core => &mut state.map.tile_deck.core,
+            };
+            if deck.is_empty() {
+                continue;
+            }
+            let tile_id = deck.remove(0);
+            let rotation = if random_orientation {
+                crate::movement::roll_tile_rotation(&mut state.rng)
+            } else {
+                0
+            };
+            if let Some(tile_hexes) = get_tile_hexes(tile_id) {
+                let city_color =
+                    crate::movement::resolve_revealed_city_color(state, tile_id, tile_hexes);
+                crate::movement::place_tile_on_map_with_city_color(
+                    &mut state.map,
+                    tile_id,
+                    spec.coord,
+                    tile_hexes,
+                    rotation,
+                    city_color,
+                );
+                crate::movement::register_revealed_cities_with_color(
+                    state,
+                    tile_id,
+                    spec.coord,
+                    tile_hexes,
+                    rotation,
+                    city_color,
+                );
+            }
+            state.map.tiles.push(TilePlacement {
+                tile_id,
+                center_coord: spec.coord,
+                revealed: true,
+                rotation,
+                revealed_by: None,
+            });
+            if let Some(slot) = state.map.tile_slots.get_mut(&spec.coord.key()) {
+                slot.filled = true;
+            }
+            placements.push((tile_id, spec.coord, rotation));
         }
+    } else {
+        let initial_directions = initial_tile_directions(state.scenario_config.map_shape);
+        let starting_center = HexCoord::new(0, 0);
 
-        // Track tile placement
-        state.map.tiles.push(TilePlacement {
-            tile_id,
-            center_coord: new_center,
-            revealed: true,
-            rotation: 0,
-        });
+        for &dir in initial_directions {
+            // Draw from countryside deck
+            let tile_id = if !state.map.tile_deck.countryside.is_empty() {
+                state.map.tile_deck.countryside.remove(0)
+            } else {
+                continue;
+            };
 
-        // Mark tile slot as filled
-        if let Some(slot) = state.map.tile_slots.get_mut(&new_center.key()) {
-            slot.filled = true;
+            let rotation = if random_orientation {
+                crate::movement::roll_tile_rotation(&mut state.rng)
+            } else {
+                0
+            };
+
+            // Calculate placement position
+            let offset = TILE_PLACEMENT_OFFSETS
+                .iter()
+                .find(|(d, _)| *d == dir)
+                .map(|(_, off)| *off)
+                .expect("Invalid direction");
+            let new_center = HexCoord::new(starting_center.q + offset.q, starting_center.r + offset.r);
+
+            // Place tile hexes on map
+            if let Some(tile_hexes) = get_tile_hexes(tile_id) {
+                let city_color =
+                    crate::movement::resolve_revealed_city_color(state, tile_id, tile_hexes);
+                crate::movement::place_tile_on_map_with_city_color(
+                    &mut state.map,
+                    tile_id,
+                    new_center,
+                    tile_hexes,
+                    rotation,
+                    city_color,
+                );
+                crate::movement::register_revealed_cities_with_color(
+                    state,
+                    tile_id,
+                    new_center,
+                    tile_hexes,
+                    rotation,
+                    city_color,
+                );
+            }
+
+            // Track tile placement
+            state.map.tiles.push(TilePlacement {
+                tile_id,
+                center_coord: new_center,
+                revealed: true,
+                rotation,
+                revealed_by: None,
+            });
+
+            // Mark tile slot as filled
+            if let Some(slot) = state.map.tile_slots.get_mut(&new_center.key()) {
+                slot.filled = true;
+            }
+
+            placements.push((tile_id, new_center, rotation));
         }
-
-        placements.push((tile_id, new_center));
     }
 
-    // Draw enemies and ruins tokens onto initial countryside tiles (requires full state for RNG + token piles)
-    for (tile_id, center) in placements {
+    // Draw enemies and ruins tokens onto initial tiles (requires full state for RNG + token piles)
+    for (tile_id, center, rotation) in placements {
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-            crate::movement::draw_enemies_on_tile(state, tile_id, center, tile_hexes, 0);
-            crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, 0);
+            crate::movement::draw_enemies_on_tile(
+                state,
+                tile_id,
+                center,
+                tile_hexes,
+                rotation,
+                None,
+            );
+            crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, rotation);
         }
+    }
+
+    apply_scenario_initial_overlays(state);
+}
+
+/// Apply scenario-configured initial location overlay tiles onto revealed map hexes.
+pub fn apply_scenario_initial_overlays(state: &mut GameState) {
+    let placements = state.scenario_config.initial_overlays.clone();
+    for placement in placements {
+        crate::movement::place_overlay_tile(state, placement.overlay_type, placement.coord)
+            .expect("valid scenario initial overlay placement");
     }
 }
 
@@ -776,6 +939,7 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
             row: 0,
             column: 0,
             filled: true,
+            slot_tier: None,
         },
     );
 
@@ -812,6 +976,7 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
                     row,
                     column: col as i32,
                     filled: false,
+                    slot_tier: None,
                 },
             );
         }
@@ -820,20 +985,31 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
     slots
 }
 
-/// Starting tile ID for a given map shape (Rulebook: Wedge uses Side A, Open maps use Side B).
+/// Starting tile ID for a scenario config (uses explicit override if set).
+pub(crate) fn starting_tile_for_config(config: &ScenarioConfig) -> TileId {
+    config
+        .starting_tile
+        .unwrap_or_else(|| starting_tile_for_shape(config.map_shape))
+}
+
+/// Starting tile ID for a given map shape (Rulebook: Wedge uses Side A, Open/Predefined use Side B).
 pub(crate) fn starting_tile_for_shape(shape: MapShape) -> TileId {
     match shape {
         MapShape::Wedge => TileId::StartingA,
-        MapShape::Open | MapShape::Open3 | MapShape::Open4 | MapShape::Open5 => TileId::StartingB,
+        MapShape::Open
+        | MapShape::Open3
+        | MapShape::Open4
+        | MapShape::Open5
+        | MapShape::Predefined => TileId::StartingB,
     }
 }
 
 /// Inclusive `(min_col, max_col)` column bounds for Open map shapes on the
 /// `(NE, E)` flower lattice (`col = -i`, where `NE` is col `-1`, `E` is col `0`,
-/// `SE` is col `+1`). Returns `None` for `MapShape::Wedge`.
+/// `SE` is col `+1`). Returns `None` for `MapShape::Wedge` and `MapShape::Predefined`.
 pub(crate) fn open_map_col_bounds(shape: MapShape) -> Option<(i32, i32)> {
     match shape {
-        MapShape::Wedge => None,
+        MapShape::Wedge | MapShape::Predefined => None,
         MapShape::Open3 => Some((-1, 1)),
         MapShape::Open4 => Some((-1, 2)),
         MapShape::Open5 | MapShape::Open => Some((-2, 2)),
@@ -870,6 +1046,7 @@ fn insert_open_slot_rows(
                 row,
                 column: col,
                 filled: row == 0 && col == 0,
+                slot_tier: None,
             });
         }
     }
@@ -938,6 +1115,51 @@ pub(crate) fn ensure_open_slot_frontier(map: &mut MapState, shape: MapShape) {
     }
 }
 
+/// Generate tile slots for a scenario config (handles `MapShape::Predefined` layouts).
+pub fn generate_tile_slots_for_config(
+    config: &ScenarioConfig,
+    total_tiles: u32,
+) -> BTreeMap<String, TileSlot> {
+    if config.map_shape == MapShape::Predefined {
+        return generate_predefined_slots(&config.predefined_layout);
+    }
+    generate_tile_slots(config.map_shape, total_tiles)
+}
+
+/// Generate exact tile slots from a `MapShape::Predefined` layout using the Chiral-A lattice.
+fn generate_predefined_slots(layout: &[PredefinedSlotSpec]) -> BTreeMap<String, TileSlot> {
+    let mut slots = BTreeMap::new();
+    let origin = HexCoord::new(0, 0);
+    slots.insert(
+        origin.key(),
+        TileSlot {
+            coord: origin,
+            row: 0,
+            column: 0,
+            filled: true,
+            slot_tier: None,
+        },
+    );
+    for spec in layout {
+        // Exact inverse of coord = i * (1, -3) + j * (3, -2) (det = 7).
+        let i = (-2 * spec.coord.q - 3 * spec.coord.r).div_euclid(7);
+        let j = (3 * spec.coord.q + spec.coord.r).div_euclid(7);
+        let row = (2 * j + i).max(0) as u32;
+        let column = -i;
+        slots.insert(
+            spec.coord.key(),
+            TileSlot {
+                coord: spec.coord,
+                row,
+                column,
+                filled: false,
+                slot_tier: Some(spec.tier),
+            },
+        );
+    }
+    slots
+}
+
 /// Generate tile slots for a map shape.
 pub fn generate_tile_slots(shape: MapShape, total_tiles: u32) -> BTreeMap<String, TileSlot> {
     if let Some((min_col, max_col)) = open_map_col_bounds(shape) {
@@ -952,9 +1174,11 @@ pub fn generate_tile_slots(shape: MapShape, total_tiles: u32) -> BTreeMap<String
 fn initial_tile_directions(shape: MapShape) -> &'static [HexDirection] {
     match shape {
         MapShape::Wedge => &[HexDirection::NE, HexDirection::E],
-        MapShape::Open | MapShape::Open3 | MapShape::Open4 | MapShape::Open5 => {
-            &[HexDirection::NE, HexDirection::E, HexDirection::SE]
-        }
+        MapShape::Open
+        | MapShape::Open3
+        | MapShape::Open4
+        | MapShape::Open5
+        | MapShape::Predefined => &[HexDirection::NE, HexDirection::E, HexDirection::SE],
     }
 }
 
@@ -1466,7 +1690,15 @@ mod tests {
 
     #[test]
     fn solo_conquest_removes_interactive_skill() {
-        for hero in [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas, Hero::Krang] {
+        for hero in [
+            Hero::Arythea,
+            Hero::Tovak,
+            Hero::Goldyx,
+            Hero::Norowas,
+            Hero::Wolfhawk,
+            Hero::Krang,
+            Hero::Braevalar,
+        ] {
             let state = solo_conquest_game(42, hero);
             let skills = &state.players[0].remaining_hero_skills;
             assert_eq!(skills.len(), 9, "{hero:?}: 10 skills minus the interactive one");
@@ -2204,6 +2436,90 @@ mod tests {
         assert!(
             saw_gold_no_reroll_mp && saw_black_no_reroll_mp,
             "multiplayer NightArrival(reroll=false) must observe both Gold and Black across 200 seeds"
+        );
+    }
+
+    #[test]
+    fn setup_respects_sort_enemies_by_faction_solo_and_multiplayer() {
+        use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        assert!(!cfg.sort_enemies_by_faction);
+
+        let solo_mixed =
+            create_solo_game_with_scenario(42, Hero::Arythea, cfg.clone(), SCENARIO_FIRST_RECONNAISSANCE);
+        assert!(!solo_mixed.enemy_tokens.is_faction_sorted());
+
+        let mp_mixed = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            cfg.clone(),
+            SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert!(!mp_mixed.enemy_tokens.is_faction_sorted());
+
+        cfg.sort_enemies_by_faction = true;
+        let solo_sorted =
+            create_solo_game_with_scenario(42, Hero::Arythea, cfg.clone(), SCENARIO_FIRST_RECONNAISSANCE);
+        assert!(solo_sorted.enemy_tokens.is_faction_sorted());
+        assert!(solo_sorted
+            .enemy_tokens
+            .faction_piles
+            .contains_key(&mk_types::enums::Faction::Elementalist));
+        assert!(solo_sorted
+            .enemy_tokens
+            .faction_piles
+            .contains_key(&mk_types::enums::Faction::DarkCrusaders));
+
+        let mp_sorted = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            cfg,
+            SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert!(mp_sorted.enemy_tokens.is_faction_sorted());
+    }
+
+    #[test]
+    fn place_initial_tiles_applies_scenario_initial_overlays() {
+        use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        let origin = HexCoord::new(0, 0);
+        let neighbor = HexCoord::new(1, 0);
+        cfg.initial_overlays = vec![
+            ScenarioOverlayPlacement {
+                overlay_type: OverlayTileType::HiddenValley,
+                coord: origin,
+            },
+            ScenarioOverlayPlacement {
+                overlay_type: OverlayTileType::Graveyard,
+                coord: neighbor,
+            },
+        ];
+
+        let mut state = create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert!(state.map.overlay_tiles.is_empty());
+
+        place_initial_tiles(&mut state);
+        assert_eq!(
+            crate::movement::get_overlay_at(&state, origin).map(|o| o.overlay_type),
+            Some(OverlayTileType::HiddenValley)
+        );
+        assert_eq!(
+            crate::movement::get_effective_site_type(&state, origin),
+            Some(SiteType::HiddenValley)
+        );
+        assert_eq!(
+            crate::movement::get_overlay_at(&state, neighbor).map(|o| o.overlay_type),
+            Some(OverlayTileType::Graveyard)
+        );
+        assert_eq!(
+            crate::movement::get_effective_site_type(&state, neighbor),
+            Some(SiteType::Graveyard)
         );
     }
 }

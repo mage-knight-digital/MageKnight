@@ -3,13 +3,31 @@
 //! Multiple tokens per enemy definition based on `copies` count. Token IDs use the format `"{enemy_id}_{counter}"`.
 //! Drawing takes from the top (index 0) of the draw pile. If empty, reshuffles discard.
 
-use mk_types::enums::{EnemyColor, RampagingEnemyType, SiteType};
+use mk_types::enums::{EnemyColor, Faction, ManaColor, RampagingEnemyType, SiteType, ALL_FACTIONS};
 use mk_types::ids::EnemyTokenId;
 use mk_types::rng::RngState;
-use mk_types::state::EnemyTokenPiles;
+use mk_types::state::{EnemyTokenPiles, FactionEnemyPiles};
 
-use crate::enemies::{all_enemy_ids_for_color, get_enemy};
+use crate::enemies::{all_enemy_ids_for_color, enemy_ids_for_color_and_faction, get_enemy};
 use crate::pile_helpers::{create_shuffled_pile, TokenPileStore};
+
+/// Helper returning mutable `(draw, discard)` references for a faction color inside `FactionEnemyPiles`.
+fn faction_color_piles_mut(
+    piles: &mut FactionEnemyPiles,
+    color: EnemyColor,
+) -> Option<(&mut Vec<EnemyTokenId>, &mut Vec<EnemyTokenId>)> {
+    match color {
+        EnemyColor::Green => Some((&mut piles.green_draw, &mut piles.green_discard)),
+        EnemyColor::Brown => Some((&mut piles.brown_draw, &mut piles.brown_discard)),
+        EnemyColor::Red => Some((&mut piles.red_draw, &mut piles.red_discard)),
+        EnemyColor::Gray | EnemyColor::Violet | EnemyColor::White => None,
+    }
+}
+
+/// Returns the faction of an enemy token by looking up its enemy definition.
+fn token_faction(token_id: &EnemyTokenId) -> Option<Faction> {
+    get_enemy(&enemy_id_from_token(token_id)).and_then(|d| d.faction)
+}
 
 impl TokenPileStore<EnemyColor, EnemyTokenId> for EnemyTokenPiles {
     fn piles_mut(&mut self, color: EnemyColor) -> (&mut Vec<EnemyTokenId>, &mut Vec<EnemyTokenId>) {
@@ -21,6 +39,21 @@ impl TokenPileStore<EnemyColor, EnemyTokenId> for EnemyTokenPiles {
             EnemyColor::White => (&mut self.white_draw, &mut self.white_discard),
             EnemyColor::Red => (&mut self.red_draw, &mut self.red_discard),
         }
+    }
+
+    fn discard_token(&mut self, color: EnemyColor, token: &EnemyTokenId) {
+        if self.is_faction_sorted() {
+            if let Some(faction) = token_faction(token) {
+                if let Some(fp) = self.faction_piles.get_mut(&faction) {
+                    if let Some((_, discard)) = faction_color_piles_mut(fp, color) {
+                        discard.push(token.clone());
+                        return;
+                    }
+                }
+            }
+        }
+        let (_, discard) = self.piles_mut(color);
+        discard.push(token.clone());
     }
 }
 
@@ -58,6 +91,156 @@ pub fn create_enemy_token_piles(rng: &mut RngState) -> EnemyTokenPiles {
     }
 
     piles
+}
+
+/// Create shuffled enemy token piles, optionally separating Shades of Tezla faction
+/// enemies into `EnemyTokenPiles::faction_piles`.
+///
+/// When `sort_by_faction` is `false`, delegates directly to [`create_enemy_token_piles`]
+/// (preserving identical mixed-pile contents and RNG sequence).
+/// When `sort_by_faction` is `true`, standard color piles hold only non-faction tokens
+/// (`20/15/18/14/20/12`), `faction_piles` holds per-faction Green/Brown/Red piles
+/// (Elementalist: `10/8/6`, Dark Crusaders: `10/6/4`), and token copy counters remain
+/// globally unique (`1..=143`).
+pub fn create_enemy_token_piles_with_options(
+    rng: &mut RngState,
+    sort_by_faction: bool,
+) -> EnemyTokenPiles {
+    if !sort_by_faction {
+        return create_enemy_token_piles(rng);
+    }
+
+    let mut piles = EnemyTokenPiles::default();
+    let mut counter = 0u32;
+
+    for &color in &[
+        EnemyColor::Green,
+        EnemyColor::Gray,
+        EnemyColor::Brown,
+        EnemyColor::Violet,
+        EnemyColor::White,
+        EnemyColor::Red,
+    ] {
+        let ids = enemy_ids_for_color_and_faction(color, None);
+        let tokens = create_shuffled_pile(
+            ids.iter()
+                .map(|&id| (id, get_enemy(id).map(|e| e.copies).unwrap_or(2))),
+            |id| {
+                counter += 1;
+                EnemyTokenId::from(format_enemy_token_id(id, counter))
+            },
+            rng,
+        );
+        let (draw, _) = piles.piles_mut(color);
+        *draw = tokens;
+    }
+
+    for &faction in &ALL_FACTIONS {
+        let mut faction_piles = FactionEnemyPiles::default();
+        for &color in &[EnemyColor::Green, EnemyColor::Brown, EnemyColor::Red] {
+            let ids = enemy_ids_for_color_and_faction(color, Some(faction));
+            let tokens = create_shuffled_pile(
+                ids.iter()
+                    .map(|&id| (id, get_enemy(id).map(|e| e.copies).unwrap_or(2))),
+                |id| {
+                    counter += 1;
+                    EnemyTokenId::from(format_enemy_token_id(id, counter))
+                },
+                rng,
+            );
+            if let Some((draw, _)) = faction_color_piles_mut(&mut faction_piles, color) {
+                *draw = tokens;
+            }
+        }
+        piles.faction_piles.insert(faction, faction_piles);
+    }
+
+    piles
+}
+
+/// Result of rolling a mana die to pick a Shades of Tezla faction and draw an enemy token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RandomFactionDraw {
+    pub die_color: ManaColor,
+    pub faction: Faction,
+    pub token_id: Option<EnemyTokenId>,
+}
+
+/// Draw an enemy token of `color` belonging to `faction`.
+///
+/// Only `Green`, `Brown`, and `Red` have faction enemies; returns `None` for other colors.
+///
+/// - In faction-sorted mode (`piles.is_faction_sorted()`), draws from
+///   `piles.faction_piles[&faction]` for `color`, reshuffling that faction+color discard
+///   into its draw pile if empty.
+/// - In mixed mode (`piles.faction_piles.is_empty()`), removes the first matching-faction
+///   token from the standard `color` draw pile. If none is in `draw`, extracts all matching
+///   tokens from `discard` (even when non-matching tokens remain in `draw`), shuffles them
+///   with `rng`, removes and returns index 0, and appends any remaining matching tokens to `draw`.
+pub fn draw_enemy_token_for_faction(
+    piles: &mut EnemyTokenPiles,
+    color: EnemyColor,
+    faction: Faction,
+    rng: &mut RngState,
+) -> Option<EnemyTokenId> {
+    if !matches!(color, EnemyColor::Green | EnemyColor::Brown | EnemyColor::Red) {
+        return None;
+    }
+
+    if piles.is_faction_sorted() {
+        let fp = piles.faction_piles.get_mut(&faction)?;
+        let (draw, discard) = faction_color_piles_mut(fp, color)?;
+        if draw.is_empty() {
+            if discard.is_empty() {
+                return None;
+            }
+            let mut reshuffled = std::mem::take(discard);
+            rng.shuffle(&mut reshuffled);
+            *draw = reshuffled;
+        }
+        return Some(draw.remove(0));
+    }
+
+    let (draw, discard) = piles.piles_mut(color);
+    if let Some(pos) = draw.iter().position(|t| token_faction(t) == Some(faction)) {
+        return Some(draw.remove(pos));
+    }
+
+    let mut matching_discard = Vec::new();
+    let mut remaining_discard = Vec::with_capacity(discard.len());
+    for token in discard.drain(..) {
+        if token_faction(&token) == Some(faction) {
+            matching_discard.push(token);
+        } else {
+            remaining_discard.push(token);
+        }
+    }
+    *discard = remaining_discard;
+
+    if matching_discard.is_empty() {
+        return None;
+    }
+
+    rng.shuffle(&mut matching_discard);
+    let drawn = matching_discard.remove(0);
+    draw.extend(matching_discard);
+    Some(drawn)
+}
+
+/// Roll a mana die to select a Shades of Tezla faction and draw an enemy token of `color`.
+pub fn draw_random_faction_enemy(
+    piles: &mut EnemyTokenPiles,
+    color: EnemyColor,
+    rng: &mut RngState,
+) -> RandomFactionDraw {
+    let die_color = ManaColor::roll(rng);
+    let faction = Faction::from_mana_die(die_color);
+    let token_id = draw_enemy_token_for_faction(piles, color, faction, rng);
+    RandomFactionDraw {
+        die_color,
+        faction,
+        token_id,
+    }
 }
 
 // =============================================================================
@@ -114,14 +297,13 @@ pub fn rampaging_reputation_bonus(rampaging_type: RampagingEnemyType) -> i32 {
 
 /// Site type → defender config at tile reveal time, or None for safe/deferred sites.
 ///
-/// NOTE: Dungeon/Tomb/MonsterDen/SpawningGrounds enemies are drawn when the player
-/// enters the site, not at tile reveal. AncientRuins use ruins tokens.
+/// NOTE: Dungeon/Tomb/MonsterDen/SpawningGrounds/Maze/Labyrinth enemies are drawn
+/// when the player enters the site, not at tile reveal. AncientRuins use ruins tokens.
 pub fn site_defender_config(site_type: SiteType) -> Option<SiteDefenderConfig> {
     match site_type {
         SiteType::Keep => Some(SiteDefenderConfig { color: EnemyColor::Gray, count: 1 }),
         SiteType::MageTower => Some(SiteDefenderConfig { color: EnemyColor::Violet, count: 1 }),
-        SiteType::Maze | SiteType::Labyrinth => Some(SiteDefenderConfig { color: EnemyColor::Brown, count: 1 }),
-        // Safe sites, deferred sites, cities
+        // Safe sites, deferred sites (including Maze/Labyrinth), cities
         _ => None,
     }
 }
@@ -282,6 +464,8 @@ mod tests {
     #[test]
     fn site_defender_config_dungeon_none() {
         assert!(site_defender_config(SiteType::Dungeon).is_none());
+        assert!(site_defender_config(SiteType::Maze).is_none());
+        assert!(site_defender_config(SiteType::Labyrinth).is_none());
     }
 
     #[test]
@@ -292,5 +476,214 @@ mod tests {
     #[test]
     fn site_enemy_revealed_monster_den() {
         assert!(is_site_enemy_revealed(SiteType::MonsterDen));
+    }
+
+    #[test]
+    fn create_piles_with_options_false_matches_mixed_mode() {
+        let mut rng_a = RngState::new(77);
+        let mut rng_b = RngState::new(77);
+        let mixed = create_enemy_token_piles(&mut rng_a);
+        let opts_false = create_enemy_token_piles_with_options(&mut rng_b, false);
+        assert_eq!(mixed, opts_false);
+        assert!(!opts_false.is_faction_sorted());
+        assert_eq!(rng_a.counter, rng_b.counter);
+    }
+
+    #[test]
+    fn create_piles_faction_sorted_counts_isolation_and_unique_counters() {
+        let mut rng = RngState::new(42);
+        let mut piles = create_enemy_token_piles_with_options(&mut rng, true);
+        assert!(piles.is_faction_sorted());
+
+        // Main piles contain only non-faction tokens.
+        assert_eq!(piles.green_draw.len(), 20);
+        assert_eq!(piles.gray_draw.len(), 15);
+        assert_eq!(piles.brown_draw.len(), 18);
+        assert_eq!(piles.violet_draw.len(), 14);
+        assert_eq!(piles.white_draw.len(), 20);
+        assert_eq!(piles.red_draw.len(), 12);
+
+        for token in piles
+            .green_draw
+            .iter()
+            .chain(&piles.gray_draw)
+            .chain(&piles.brown_draw)
+            .chain(&piles.violet_draw)
+            .chain(&piles.white_draw)
+            .chain(&piles.red_draw)
+        {
+            assert_eq!(
+                token_faction(token),
+                None,
+                "main pile token {token:?} must be non-faction"
+            );
+        }
+
+        let elem = piles.faction_piles.get(&Faction::Elementalist).unwrap();
+        assert_eq!(elem.green_draw.len(), 10);
+        assert_eq!(elem.brown_draw.len(), 8);
+        assert_eq!(elem.red_draw.len(), 6);
+        for token in elem.green_draw.iter().chain(&elem.brown_draw).chain(&elem.red_draw) {
+            assert_eq!(token_faction(token), Some(Faction::Elementalist));
+        }
+
+        let dc = piles.faction_piles.get(&Faction::DarkCrusaders).unwrap();
+        assert_eq!(dc.green_draw.len(), 10);
+        assert_eq!(dc.brown_draw.len(), 6);
+        assert_eq!(dc.red_draw.len(), 4);
+        for token in dc.green_draw.iter().chain(&dc.brown_draw).chain(&dc.red_draw) {
+            assert_eq!(token_faction(token), Some(Faction::DarkCrusaders));
+        }
+
+        // Token copy counters remain globally unique across 1..=143.
+        let mut counters: Vec<u32> = piles
+            .green_draw
+            .iter()
+            .chain(&piles.gray_draw)
+            .chain(&piles.brown_draw)
+            .chain(&piles.violet_draw)
+            .chain(&piles.white_draw)
+            .chain(&piles.red_draw)
+            .chain(&elem.green_draw)
+            .chain(&elem.brown_draw)
+            .chain(&elem.red_draw)
+            .chain(&dc.green_draw)
+            .chain(&dc.brown_draw)
+            .chain(&dc.red_draw)
+            .map(|t| t.as_str().rsplit('_').next().unwrap().parse::<u32>().unwrap())
+            .collect();
+        counters.sort_unstable();
+        let expected: Vec<u32> = (1..=143).collect();
+        assert_eq!(counters, expected);
+
+        piles.clear();
+        assert!(!piles.is_faction_sorted());
+        assert!(piles.green_draw.is_empty());
+        assert!(piles.faction_piles.is_empty());
+    }
+
+    #[test]
+    fn draw_enemy_token_for_faction_rejects_non_faction_colors() {
+        let mut rng = RngState::new(11);
+        let mut sorted = create_enemy_token_piles_with_options(&mut rng, true);
+        let mut mixed = create_enemy_token_piles(&mut rng);
+        for color in [EnemyColor::Gray, EnemyColor::Violet, EnemyColor::White] {
+            for faction in ALL_FACTIONS {
+                assert!(draw_enemy_token_for_faction(&mut sorted, color, faction, &mut rng).is_none());
+                assert!(draw_enemy_token_for_faction(&mut mixed, color, faction, &mut rng).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn draw_enemy_token_for_faction_sorted_mode_reshuffles_and_discards_isolated() {
+        let mut rng = RngState::new(99);
+        let mut piles = create_enemy_token_piles_with_options(&mut rng, true);
+
+        let mut drawn_dc = Vec::new();
+        for _ in 0..4 {
+            let t = draw_enemy_token_for_faction(
+                &mut piles,
+                EnemyColor::Red,
+                Faction::DarkCrusaders,
+                &mut rng,
+            )
+            .unwrap();
+            assert_eq!(token_faction(&t), Some(Faction::DarkCrusaders));
+            drawn_dc.push(t);
+        }
+        // Exhausted in both draw and discard -> None.
+        assert!(
+            draw_enemy_token_for_faction(
+                &mut piles,
+                EnemyColor::Red,
+                Faction::DarkCrusaders,
+                &mut rng,
+            )
+            .is_none()
+        );
+        // Elementalist and non-faction red piles unaffected.
+        assert_eq!(piles.red_draw.len(), 12);
+        assert_eq!(
+            piles.faction_piles.get(&Faction::Elementalist).unwrap().red_draw.len(),
+            6
+        );
+
+        // Discard via TokenPileStore::discard_token routes back to DarkCrusaders red_discard.
+        for t in &drawn_dc {
+            piles.discard_token(EnemyColor::Red, t);
+        }
+        assert!(piles.red_discard.is_empty());
+        assert_eq!(
+            piles.faction_piles.get(&Faction::DarkCrusaders).unwrap().red_discard.len(),
+            4
+        );
+
+        // Next draw reshuffles DarkCrusaders red_discard into red_draw.
+        let redrawn = draw_enemy_token_for_faction(
+            &mut piles,
+            EnemyColor::Red,
+            Faction::DarkCrusaders,
+            &mut rng,
+        )
+        .unwrap();
+        assert!(drawn_dc.contains(&redrawn));
+        assert_eq!(
+            piles.faction_piles.get(&Faction::DarkCrusaders).unwrap().red_draw.len(),
+            3
+        );
+        assert!(
+            piles.faction_piles.get(&Faction::DarkCrusaders).unwrap().red_discard.is_empty()
+        );
+    }
+
+    #[test]
+    fn draw_enemy_token_for_faction_mixed_mode_reshuffles_discard_while_non_matching_remain_in_draw() {
+        use crate::enemies::{ENEMY_CENTAUR_OUTRIDERS, ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS};
+
+        let mut rng = RngState::new(7);
+        let mut piles = EnemyTokenPiles::default();
+        let prowlers = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        let elem = EnemyTokenId::from(format_enemy_token_id(ENEMY_CENTAUR_OUTRIDERS, 2));
+        let dc_1 = EnemyTokenId::from(format_enemy_token_id(ENEMY_SKELETAL_WARRIORS, 3));
+        let dc_2 = EnemyTokenId::from(format_enemy_token_id(ENEMY_SKELETAL_WARRIORS, 4));
+
+        // Non-matching tokens remain in green_draw while DarkCrusaders tokens are only in discard.
+        piles.green_draw = vec![prowlers.clone(), elem.clone()];
+        piles.green_discard = vec![prowlers.clone(), dc_1.clone(), dc_2.clone()];
+
+        let drawn = draw_enemy_token_for_faction(
+            &mut piles,
+            EnemyColor::Green,
+            Faction::DarkCrusaders,
+            &mut rng,
+        )
+        .expect("should reshuffle matching DarkCrusaders tokens from discard even when draw is non-empty");
+        assert!(drawn == dc_1 || drawn == dc_2);
+        // Non-matching discard token stays in discard.
+        assert_eq!(piles.green_discard, vec![prowlers.clone()]);
+        // Existing draw tokens stay intact, plus the remaining reshuffled DC token.
+        assert_eq!(piles.green_draw.len(), 3);
+        assert!(piles.green_draw.contains(&prowlers));
+        assert!(piles.green_draw.contains(&elem));
+        let other_dc = if drawn == dc_1 { &dc_2 } else { &dc_1 };
+        assert!(piles.green_draw.contains(other_dc));
+    }
+
+    #[test]
+    fn draw_random_faction_enemy_matches_die_roll_table() {
+        let mut rng_actual = RngState::new(2025);
+        let mut rng_expected = RngState::new(2025);
+        let mut piles = create_enemy_token_piles_with_options(&mut rng_actual, true);
+        let _ = create_enemy_token_piles_with_options(&mut rng_expected, true);
+
+        let expected_die = ManaColor::roll(&mut rng_expected);
+        let expected_faction = Faction::from_mana_die(expected_die);
+
+        let result = draw_random_faction_enemy(&mut piles, EnemyColor::Green, &mut rng_actual);
+        assert_eq!(result.die_color, expected_die);
+        assert_eq!(result.faction, expected_faction);
+        let token = result.token_id.expect("should draw a faction green token");
+        assert_eq!(token_faction(&token), Some(expected_faction));
     }
 }

@@ -6,12 +6,13 @@ use tokio::sync::oneshot;
 
 use mk_data::heroes::validate_hero_available;
 use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedApplyError};
+use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::interactive_player_id;
 use mk_engine::setup::{
     place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
 };
 use mk_engine::undo::UndoStack;
-use mk_env::training_scenario::{create_training_game_with_expansions, TrainingScenario};
+use mk_env::training_scenario::{try_create_training_game_with_options, TrainingScenario};
 use mk_types::enums::{DayNightSequence, Hero};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
@@ -20,14 +21,16 @@ use mk_types::scoring::ExpansionId;
 use mk_types::state::GameState;
 
 use crate::lobby::{
-    build_multiplayer_initial_events, constant_time_eq, generate_opaque_token,
-    make_player_state_update, resolve_seed, validate_multiplayer_scenario,
+    apply_balanced_development, apply_city_level_override, build_multiplayer_initial_events,
+    constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
+    validate_multiplayer_scenario, LobbyError,
 };
 use crate::protocol::{
     LaunchMode, NewGamePlayer, ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL,
-    ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
-    ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS,
-    MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX,
+    ERR_CONCEDE_NOT_ALLOWED, ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
+    ERR_SERVER_AT_CAPACITY,
+    ERR_SESSION_SUPERSEDED, ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS,
+    PLAYER_ID_PREFIX,
 };
 
 pub const DEFAULT_MAX_LOCAL_SESSIONS: usize = 1024;
@@ -35,12 +38,16 @@ pub const DEFAULT_MAX_LOCAL_SESSIONS_PER_CALLER: usize = 8;
 pub const DEFAULT_DISCONNECTED_TTL: Duration = Duration::from_secs(15 * 60);
 const MAX_RETAINED_EVENT_BATCHES: usize = 64;
 
-/// Parse a scenario string: either a named preset or raw JSON.
-fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
+/// Parse a scenario string: either a public named preset or (when dev debug is
+/// enabled) a raw JSON `TrainingScenario`.
+fn parse_scenario_string(s: &str, dev_debug_enabled: bool) -> Result<TrainingScenario, LobbyError> {
     match TrainingScenario::preset(s) {
         Some(preset) => Ok(preset),
+        None if !dev_debug_enabled => Err(LobbyError::DebugUnavailable(
+            "Custom scenarios are unavailable for this server or session.".to_string(),
+        )),
         None => serde_json::from_str(s)
-            .map_err(|e| format!("Unknown preset '{s}' and invalid JSON: {e}")),
+            .map_err(|e| LobbyError::InvalidPayload(format!("Unknown preset '{s}' and invalid JSON: {e}"))),
     }
 }
 
@@ -74,16 +81,47 @@ enum SessionView {
 }
 
 impl GameSession {
-    pub(crate) fn new_solo(
+    pub(crate) fn new_solo_with_options(
         seed: u32,
         hero: Hero,
         scenario: &TrainingScenario,
         enabled_expansions: &[ExpansionId],
-    ) -> Self {
-        let result =
-            create_training_game_with_expansions(seed, hero, scenario, enabled_expansions);
+        options: LocalSessionOptions,
+    ) -> Result<Self, LobbyError> {
+        let LocalSessionOptions {
+            just_fame_variant,
+            city_level,
+            random_cities,
+            ambush_variant,
+            random_tile_orientation,
+            pursuit_variant,
+            control_over_offers,
+        } = options;
+        let mut result = try_create_training_game_with_options(
+            seed,
+            hero,
+            scenario,
+            enabled_expansions,
+            just_fame_variant,
+            random_tile_orientation,
+        )
+        .map_err(LobbyError::InvalidPayload)?;
+        result.state.scenario_config.ambush_variant |= ambush_variant;
+        result.state.scenario_config.control_over_offers = control_over_offers;
+        if let Some(level) = city_level {
+            apply_city_level_override(&mut result.state.scenario_config, Some(level))?;
+            result.state.city_level = level;
+        }
+        if random_cities {
+            result.state.scenario_config.random_cities = true;
+            result.state.map.tile_deck.city_colors = mk_data::tiles::build_city_colors_pool(
+                &result.state.scenario_config,
+                &mut result.state.rng,
+            );
+        }
+        result.state.scenario_config.pursuit_variant = pursuit_variant;
         let events = initial_events(&result.state, seed, hero);
-        Self {
+        Ok(Self {
             state: result.state,
             undo_stack: result.undo_stack,
             view: SessionView::Solo {
@@ -91,32 +129,79 @@ impl GameSession {
             },
             pending_events: events,
             retained_event_batches: VecDeque::new(),
-        }
+        })
     }
 
     /// Solo game for a named engine scenario (e.g. `solo_conquest`).
+    #[cfg(test)]
     pub(crate) fn new_solo_scenario(
         seed: u32,
         hero: Hero,
         scenario_id: &str,
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
+        just_fame_variant: bool,
     ) -> Result<Self, String> {
-        day_night_sequence.validate()?;
+        Self::new_solo_scenario_with_options(
+            seed,
+            hero,
+            scenario_id,
+            enabled_expansions,
+            day_night_sequence,
+            LocalSessionOptions {
+                just_fame_variant,
+                city_level: None,
+                random_cities: false,
+                ambush_variant: false,
+                random_tile_orientation: false,
+                pursuit_variant: false,
+                control_over_offers: false,
+            },
+        )
+        .map_err(|e| e.message())
+    }
+
+    pub(crate) fn new_solo_scenario_with_options(
+        seed: u32,
+        hero: Hero,
+        scenario_id: &str,
+        enabled_expansions: &[ExpansionId],
+        day_night_sequence: DayNightSequence,
+        options: LocalSessionOptions,
+    ) -> Result<Self, LobbyError> {
+        let LocalSessionOptions {
+            just_fame_variant,
+            city_level,
+            random_cities,
+            ambush_variant,
+            random_tile_orientation,
+            pursuit_variant,
+            control_over_offers,
+        } = options;
+        day_night_sequence
+            .validate()
+            .map_err(LobbyError::InvalidPayload)?;
         let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
-            .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
+            .ok_or_else(|| LobbyError::InvalidPayload(format!("Unknown scenarioId '{scenario_id}'.")))?;
         if scenario_config.min_players > 1 {
-            return Err(format!(
+            return Err(LobbyError::InvalidPayload(format!(
                 "Scenario '{scenario_id}' requires {}-{} players, got 1.",
                 scenario_config.min_players, scenario_config.max_players
-            ));
+            )));
         }
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
+        scenario_config.just_fame_variant = just_fame_variant;
+        scenario_config.random_cities = random_cities;
+        scenario_config.ambush_variant |= ambush_variant;
+        scenario_config.random_tile_orientation = random_tile_orientation;
+        scenario_config.pursuit_variant = pursuit_variant;
+        scenario_config.control_over_offers = control_over_offers;
+        apply_city_level_override(&mut scenario_config, city_level)?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
         place_initial_tiles(&mut state);
         let events = initial_events(&state, seed, hero);
         Ok(Self {
@@ -130,45 +215,101 @@ impl GameSession {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn new_hotseat(
         seed: u32,
         scenario_id: &str,
         players: &[NewGamePlayer],
         enabled_expansions: &[ExpansionId],
         day_night_sequence: DayNightSequence,
-    ) -> Result<Self, String> {
-        day_night_sequence.validate()?;
+        balanced_development: Option<bool>,
+        just_fame_variant: bool,
+    ) -> Result<Self, LobbyError> {
+        Self::new_hotseat_with_options(
+            seed,
+            scenario_id,
+            players,
+            enabled_expansions,
+            day_night_sequence,
+            balanced_development,
+            LocalSessionOptions {
+                just_fame_variant,
+                city_level: None,
+                random_cities: false,
+                ambush_variant: false,
+                random_tile_orientation: false,
+                pursuit_variant: false,
+                control_over_offers: false,
+            },
+        )
+    }
+
+    pub(crate) fn new_hotseat_with_options(
+        seed: u32,
+        scenario_id: &str,
+        players: &[NewGamePlayer],
+        enabled_expansions: &[ExpansionId],
+        day_night_sequence: DayNightSequence,
+        balanced_development: Option<bool>,
+        options: LocalSessionOptions,
+    ) -> Result<Self, LobbyError> {
+        let LocalSessionOptions {
+            just_fame_variant,
+            city_level,
+            random_cities,
+            ambush_variant,
+            random_tile_orientation,
+            pursuit_variant,
+            control_over_offers,
+        } = options;
+        if control_over_offers {
+            return Err(LobbyError::InvalidPayload(
+                "Control Over the Offers is only available in solo games.".to_string(),
+            ));
+        }
+        day_night_sequence
+            .validate()
+            .map_err(LobbyError::InvalidPayload)?;
         let player_count = players.len();
         if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
-            return Err(format!(
+            return Err(LobbyError::InvalidPayload(format!(
                 "Hotseat requires {MIN_ONLINE_PLAYERS}-{MAX_ONLINE_PLAYERS} players, got {player_count}."
-            ));
+            )));
         }
 
         for (index, player) in players.iter().enumerate() {
             let expected_player_id = format!("{PLAYER_ID_PREFIX}{index}");
             if player.player_id != expected_player_id {
-                return Err(format!(
+                return Err(LobbyError::InvalidPayload(format!(
                     "Hotseat player at seat {} must use playerId '{}'.",
                     index + 1,
                     expected_player_id
-                ));
+                )));
             }
         }
 
-        let mut scenario_config =
-            validate_multiplayer_scenario(player_count, scenario_id).map_err(|e| e.message())?;
+        let mut scenario_config = validate_multiplayer_scenario(player_count, scenario_id)
+            .map_err(|e| LobbyError::InvalidPayload(e.message()))?;
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
+        scenario_config.just_fame_variant = just_fame_variant;
+        scenario_config.random_cities = random_cities;
+        scenario_config.ambush_variant |= ambush_variant;
+        scenario_config.random_tile_orientation = random_tile_orientation;
+        scenario_config.pursuit_variant = pursuit_variant;
+        apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
+        apply_city_level_override(&mut scenario_config, city_level)?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
         place_initial_tiles(&mut state);
         let first_hero = heroes
             .first()
             .copied()
-            .ok_or_else(|| "Hotseat requires at least one hero.".to_string())?;
+            .ok_or_else(|| {
+                LobbyError::InvalidPayload("Hotseat requires at least one hero.".to_string())
+            })?;
         let events = build_multiplayer_initial_events(&state, seed, first_hero);
 
         Ok(Self {
@@ -248,6 +389,13 @@ impl GameSession {
         Ok(())
     }
 
+    pub(crate) fn concede(&mut self) -> Result<(), ConcedeError> {
+        let player_idx = self.view_player_idx();
+        let events = concede_game(&mut self.state, &mut self.undo_stack, player_idx)?;
+        self.pending_events = events;
+        Ok(())
+    }
+
     pub(crate) fn view_player_idx(&self) -> usize {
         let player_id = match &self.view {
             SessionView::Solo { player_id } => player_id.clone(),
@@ -276,6 +424,17 @@ impl GameSession {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct LocalSessionOptions {
+    pub(crate) just_fame_variant: bool,
+    pub(crate) city_level: Option<u32>,
+    pub(crate) random_cities: bool,
+    pub(crate) ambush_variant: bool,
+    pub(crate) random_tile_orientation: bool,
+    pub(crate) pursuit_variant: bool,
+    pub(crate) control_over_offers: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct NewGameParams {
     pub(crate) hero: Option<Hero>,
@@ -286,65 +445,115 @@ pub(crate) struct NewGameParams {
     pub(crate) players: Option<Vec<NewGamePlayer>>,
     pub(crate) enabled_expansions: Option<Vec<ExpansionId>>,
     pub(crate) day_night_sequence: Option<DayNightSequence>,
+    pub(crate) balanced_development: Option<bool>,
+    pub(crate) dev_debug_enabled: bool,
+    pub(crate) just_fame_variant: Option<bool>,
+    pub(crate) random_cities: Option<bool>,
+    pub(crate) ambush_variant: Option<bool>,
+    pub(crate) random_tile_orientation: Option<bool>,
+    pub(crate) pursuit_variant: Option<bool>,
+    pub(crate) control_over_offers: Option<bool>,
+    pub(crate) city_level: Option<u32>,
 }
 
-pub(crate) fn create_session_from_new_game(params: NewGameParams) -> Result<GameSession, String> {
+pub(crate) fn create_session_from_new_game(
+    params: NewGameParams,
+) -> Result<GameSession, LobbyError> {
+    if let Some(level) = params.city_level {
+        if !mk_data::city_garrison::is_valid_city_level(level) {
+            return Err(LobbyError::InvalidCityLevel(level));
+        }
+    }
     let seed = resolve_seed(params.seed);
     let enabled_expansions = params.enabled_expansions.unwrap_or_default();
     let day_night_sequence = params.day_night_sequence.unwrap_or_default();
+    let balanced_development = params.balanced_development;
+    let options = LocalSessionOptions {
+        just_fame_variant: params.just_fame_variant.unwrap_or(false),
+        city_level: params.city_level,
+        random_cities: params.random_cities.unwrap_or(false),
+        ambush_variant: params.ambush_variant.unwrap_or(false),
+        random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
+        pursuit_variant: params.pursuit_variant.unwrap_or(false),
+        control_over_offers: params.control_over_offers.unwrap_or(false),
+    };
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {
+            if balanced_development.unwrap_or(false) {
+                return Err(LobbyError::InvalidScenario(
+                    "Balanced Development scoring is only available for cooperative scenarios."
+                        .to_string(),
+                ));
+            }
             let hero = params
                 .hero
-                .ok_or_else(|| "Solo new_game requires hero.".to_string())?;
+                .ok_or_else(|| LobbyError::InvalidPayload("Solo new_game requires hero.".to_string()))?;
             // A training preset (drills) takes precedence; otherwise a named
             // engine scenario; otherwise the default full game.
             match (params.scenario.as_deref(), params.scenario_id.as_deref()) {
                 (Some(s), _) if !s.is_empty() => {
                     validate_hero_available(hero, &enabled_expansions)
-                        .map_err(|e| e.to_string())?;
-                    let training_scenario = parse_scenario_string(s)?;
-                    Ok(GameSession::new_solo(
+                        .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
+                    let training_scenario =
+                        parse_scenario_string(s, params.dev_debug_enabled)?;
+                    GameSession::new_solo_with_options(
                         seed,
                         hero,
                         &training_scenario,
                         &enabled_expansions,
-                    ))
+                        options,
+                    )
                 }
-                (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario(
+                (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario_with_options(
                     seed,
                     hero,
                     id,
                     &enabled_expansions,
                     day_night_sequence,
+                    options,
                 ),
-                _ => GameSession::new_solo_scenario(
+                _ => GameSession::new_solo_scenario_with_options(
                     seed,
                     hero,
                     mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
                     &enabled_expansions,
                     day_night_sequence,
+                    options,
                 ),
             }
         }
         LaunchMode::Hotseat => {
-            let scenario_id = params
-                .scenario_id
-                .ok_or_else(|| "Hotseat new_game requires scenarioId.".to_string())?;
-            let players = params
-                .players
-                .ok_or_else(|| "Hotseat new_game requires players.".to_string())?;
-            GameSession::new_hotseat(
+            if params.scenario.as_deref().is_some_and(|s| !s.is_empty()) {
+                return Err(LobbyError::InvalidPayload(
+                    "Hotseat new_game does not support training scenario overrides.".to_string(),
+                ));
+            }
+            let scenario_id = params.scenario_id.ok_or_else(|| {
+                LobbyError::InvalidPayload("Hotseat new_game requires scenarioId.".to_string())
+            })?;
+            let players = params.players.ok_or_else(|| {
+                LobbyError::InvalidPayload("Hotseat new_game requires players.".to_string())
+            })?;
+            GameSession::new_hotseat_with_options(
                 seed,
                 &scenario_id,
                 &players,
                 &enabled_expansions,
                 day_night_sequence,
+                balanced_development,
+                options,
             )
         }
         LaunchMode::Online => {
-            Err("Online launch mode uses POST /games or create_room / join_game.".into())
+            if options.control_over_offers {
+                return Err(LobbyError::InvalidPayload(
+                    "Control Over the Offers is only available in solo games.".to_string(),
+                ));
+            }
+            Err(LobbyError::InvalidPayload(
+                "Online launch mode uses POST /games or create_room / join_game.".into(),
+            ))
         }
     }
 }
@@ -366,6 +575,7 @@ pub(crate) enum LocalSessionError {
     SessionSuperseded,
     StaleEpoch { expected: u64, got: u64 },
     ActionNotLegal,
+    ConcedeNotAllowed(ConcedeError),
     ServerAtCapacity,
     Internal(String),
 }
@@ -390,6 +600,7 @@ impl LocalSessionError {
             Self::SessionSuperseded => ERR_SESSION_SUPERSEDED,
             Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
             Self::ActionNotLegal => ERR_ACTION_NOT_LEGAL,
+            Self::ConcedeNotAllowed(_) => ERR_CONCEDE_NOT_ALLOWED,
             Self::ServerAtCapacity => ERR_SERVER_AT_CAPACITY,
             Self::Internal(_) => ERR_INTERNAL,
         }
@@ -406,6 +617,7 @@ impl LocalSessionError {
                 format!("Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions.")
             }
             Self::ActionNotLegal => "Action is not legal in the current state.".to_string(),
+            Self::ConcedeNotAllowed(err) => err.to_string(),
             Self::ServerAtCapacity => {
                 "The game server is currently at local session capacity. Please try again in a moment."
                     .to_string()
@@ -710,6 +922,29 @@ impl LocalSessionRegistry {
         }
 
         entry.session.apply_action(action, epoch)?;
+        Ok(entry.session.make_update())
+    }
+
+    pub(crate) fn concede(
+        &mut self,
+        binding: &AttachedLocalSession,
+        now: Instant,
+    ) -> Result<ServerMessage, LocalSessionError> {
+        self.prune_expired(now);
+
+        let entry = self
+            .sessions
+            .get_mut(&binding.session_id)
+            .ok_or(LocalSessionError::NotFound)?;
+
+        if entry.active_conn_id != Some(binding.conn_id) {
+            return Err(LocalSessionError::SessionSuperseded);
+        }
+
+        entry
+            .session
+            .concede()
+            .map_err(LocalSessionError::ConcedeNotAllowed)?;
         Ok(entry.session.make_update())
     }
 

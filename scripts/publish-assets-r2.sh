@@ -22,15 +22,32 @@ if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   fi
 fi
 
-find_assets() {
+ATLAS_MANIFEST_REL="atlas.json"
+
+find_non_manifest_assets() {
   if [ "$INCLUDE_MUSIC" = "1" ] || [ "$INCLUDE_MUSIC" = "true" ]; then
-    find "$ASSETS_DIR" -type f -print0
+    find "$ASSETS_DIR" \
+      ! -path "$ASSETS_DIR/$ATLAS_MANIFEST_REL" \
+      ! -name '*.tmp' \
+      ! -name '*.tmp.[0-9]*' \
+      -type f -print0
   else
-    find "$ASSETS_DIR" -path "$ASSETS_DIR/audio/music" -prune -o -type f -print0
+    find "$ASSETS_DIR" \
+      -path "$ASSETS_DIR/audio/music" -prune \
+      -o ! -path "$ASSETS_DIR/$ATLAS_MANIFEST_REL" \
+      ! -name '*.tmp' \
+      ! -name '*.tmp.[0-9]*' \
+      -type f -print0
   fi
 }
 
-total=$(find_assets | tr '\0' '\n' | wc -l | tr -d ' ')
+has_manifest=0
+if [ -f "$ASSETS_DIR/$ATLAS_MANIFEST_REL" ]; then
+  has_manifest=1
+fi
+
+non_manifest_total=$(find_non_manifest_assets | tr '\0' '\n' | wc -l | tr -d ' ')
+total=$((non_manifest_total + has_manifest))
 if [ "$INCLUDE_MUSIC" = "1" ] || [ "$INCLUDE_MUSIC" = "true" ]; then
   echo "Publishing assets from $ASSETS_DIR, including experimental music."
 else
@@ -39,10 +56,17 @@ fi
 
 count=0
 
-find_assets | while IFS= read -r -d '' file; do
+while IFS= read -r -d '' file; do
   rel=${file#"$ASSETS_DIR"/}
   key="$R2_PREFIX/$rel"
   count=$((count + 1))
   printf '[%s/%s] %s\n' "$count" "$total" "$key"
   bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --remote >/dev/null
-done
+done < <(find_non_manifest_assets)
+
+if [ "$has_manifest" -eq 1 ]; then
+  key="$R2_PREFIX/$ATLAS_MANIFEST_REL"
+  count=$((count + 1))
+  printf '[%s/%s] %s\n' "$count" "$total" "$key"
+  bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$ASSETS_DIR/$ATLAS_MANIFEST_REL" --remote >/dev/null
+fi

@@ -1,5 +1,7 @@
 //! End-of-combat processing and modifier expiration.
 
+use std::collections::BTreeMap;
+
 use mk_data::enemy_piles::{
     enemy_id_from_token, rampaging_enemy_color, rampaging_reputation_bonus,
 };
@@ -31,24 +33,6 @@ fn push_to_hex_bucket(
     }
 }
 
-/// Remove `tokens_to_remove` from `hex.enemies` one-for-one by exact `EnemyTokenId`
-/// and discard each removed token to its color discard pile.
-fn remove_and_discard_hex_tokens(
-    hex: &mut HexState,
-    enemy_tokens: &mut EnemyTokenPiles,
-    tokens_to_remove: &[EnemyTokenId],
-) -> Vec<(EnemyTokenId, EnemyColor)> {
-    let mut removed_tokens = Vec::new();
-    for token_id in tokens_to_remove {
-        if let Some(pos) = hex.enemies.iter().position(|he| he.token_id == *token_id) {
-            let removed = hex.enemies.remove(pos);
-            enemy_tokens.discard_token(removed.color, &removed.token_id);
-            removed_tokens.push((removed.token_id, removed.color));
-        }
-    }
-    removed_tokens
-}
-
 /// Number of turn ends (counting the current triggering turn) before the game
 /// ends once a scenario's final-round objective is met (e.g., all cities
 /// conquered, or all tiles revealed and all mines liberated).
@@ -65,8 +49,10 @@ fn final_turns_after_scenario_objective(state: &GameState) -> u32 {
 struct CombatEndSummary {
     site_conquered: bool,
     all_non_summoned_defeated: bool,
+    all_volkare_troops_defeated: bool,
     city_shield_owners: Vec<PlayerId>,
     combat_hex_coord: Option<HexCoord>,
+    maze_path: Option<MazePath>,
     combat_context: CombatContext,
     fame_gained: u32,
     defeated_garrison_fame: u32,
@@ -76,6 +62,9 @@ struct CombatEndSummary {
     defeated_map_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)>,
     failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)>,
     summoned_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
+    defeated_volkare_tokens: Vec<EnemyTokenId>,
+    defeated_pursuers: Vec<(u64, EnemyTokenId, EnemyColor)>,
+    surviving_pursuer_ids: Vec<u64>,
     participant_player_ids: Vec<PlayerId>,
 }
 
@@ -84,40 +73,92 @@ struct CombatEndOutcomes {
     conquered_site_type: Option<SiteType>,
     burn_monastery_reward: bool,
     ruins_reward: Option<SiteReward>,
+    maze_reward: Option<SiteReward>,
     withdraw_to: Option<HexCoord>,
 }
 
 /// Outcome reported by `CombatEnded`, taken from the combat as it finishes.
-fn completed_combat(combat: &CombatState) -> CompletedCombat {
+fn completed_combat(
+    combat: &CombatState,
+    player: &PlayerState,
+    all_troops_in_combat_defeated: bool,
+    fame_gained: u32,
+    troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
+    volkare_army_defeated: bool,
+) -> CompletedCombat {
+    let volkare = combat.is_volkare_combat();
+    let wounds = player.wounds_received_this_turn;
     CompletedCombat {
-        victory: combat.enemies.iter().all(|e| e.is_defeated),
-        enemies_defeated: combat.enemies.iter().filter(|e| e.is_defeated).count() as u32,
-        fame_gained: combat.fame_gained,
+        victory: if volkare {
+            all_troops_in_combat_defeated
+        } else {
+            combat.enemies.iter().all(|e| e.is_defeated)
+        },
+        enemies_defeated: combat
+            .enemies
+            .iter()
+            .filter(|e| e.is_defeated && !e.is_volkare())
+            .count() as u32,
+        fame_gained,
+        wounds_taken: wounds.hand + wounds.discard,
+        knocked_out: player.flags.contains(PlayerFlags::KNOCKED_OUT),
+        volkare_outcome: volkare.then_some(VolkareCombatOutcome {
+            troops_defeated,
+            all_troops_in_combat_defeated,
+            volkare_army_defeated,
+        }),
     }
 }
 
-fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
+fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) -> CombatEndSummary {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
     let all_required_defeated = combat
         .enemies
         .iter()
         .filter(|e| e.is_required_for_conquest)
         .all(|e| e.is_defeated);
-    let non_summoned_count = combat.enemies.iter().filter(|e| !e.is_summoned()).count();
-    let all_non_summoned_defeated = non_summoned_count > 0
-        && combat
-            .enemies
-            .iter()
-            .filter(|e| !e.is_summoned())
-            .all(|e| e.is_defeated);
-    let site_conquered = (has_any_required && all_required_defeated)
-        || (!has_any_required && all_non_summoned_defeated);
+    let (non_summoned_count, all_non_summoned_defeated) = combat
+        .enemies
+        .iter()
+        .filter(|e| !e.is_summoned() && !e.is_volkare())
+        .fold((0usize, true), |(count, all_defeated), enemy| {
+            (count + 1, all_defeated && enemy.is_defeated)
+        });
+    let all_non_summoned_defeated = non_summoned_count > 0 && all_non_summoned_defeated;
+    let all_volkare_troops_defeated = combat.all_volkare_troops_defeated();
+    let has_combat_hex_defender = combat.enemies.iter().any(|e| {
+        !e.is_summoned()
+            && !e.is_volkare()
+            && match &e.origin {
+                CombatEnemyOrigin::MapToken { hex_coord, .. } => {
+                    Some(*hex_coord) == combat.combat_hex_coord
+                }
+                CombatEnemyOrigin::EncounterOnly { .. } => true,
+                CombatEnemyOrigin::Pursuer { .. }
+                | CombatEnemyOrigin::Summoned { .. }
+                | CombatEnemyOrigin::SummonedReturned
+                | CombatEnemyOrigin::VolkareTroop { .. }
+                | CombatEnemyOrigin::VolkarePersonal { .. } => false,
+            }
+    });
+    let site_conquered = if combat.is_volkare_combat()
+        || combat.combat_context == CombatContext::Pursuit
+        || !has_combat_hex_defender
+    {
+        false
+    } else {
+        (has_any_required && all_required_defeated)
+            || (!has_any_required && all_non_summoned_defeated)
+    };
 
     let city_shield_owners = crate::combat::collect_city_shield_owners(combat);
 
     let mut defeated_map_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
     let mut failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
     let mut summoned_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
+    let mut defeated_volkare_tokens: Vec<EnemyTokenId> = Vec::new();
+    let mut defeated_pursuers: Vec<(u64, EnemyTokenId, EnemyColor)> = Vec::new();
+    let mut surviving_pursuer_ids: Vec<u64> = Vec::new();
 
     for enemy in &combat.enemies {
         match &enemy.origin {
@@ -144,16 +185,34 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
             CombatEnemyOrigin::Summoned { token_id, color } => {
                 summoned_tokens_to_discard.push((token_id.clone(), *color));
             }
-            CombatEnemyOrigin::EncounterOnly { .. } | CombatEnemyOrigin::SummonedReturned => {}
+            CombatEnemyOrigin::VolkareTroop { token_id } => {
+                if enemy.is_defeated {
+                    defeated_volkare_tokens.push(token_id.clone());
+                }
+            }
+            CombatEnemyOrigin::Pursuer {
+                pursuer_id,
+                token_id,
+                color,
+            } => {
+                if enemy.is_defeated {
+                    defeated_pursuers.push((*pursuer_id, token_id.clone(), *color));
+                } else {
+                    surviving_pursuer_ids.push(*pursuer_id);
+                }
+            }
+            CombatEnemyOrigin::VolkarePersonal { .. }
+            | CombatEnemyOrigin::EncounterOnly { .. }
+            | CombatEnemyOrigin::SummonedReturned => {}
         }
     }
 
     let defeated_garrison_fame: u32 = combat
         .enemies
         .iter()
-        .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned())
-        .filter_map(|e| mk_data::enemies::get_enemy(e.enemy_id.as_str()))
-        .map(|def| def.fame)
+        .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned() && !e.is_volkare())
+        .filter_map(crate::combat_resolution::enemy_definition)
+        .map(|def| crate::combat::enemy_defeat_fame(def, scenario_config))
         .sum();
 
     let participant_player_ids = combat
@@ -170,8 +229,10 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
     CombatEndSummary {
         site_conquered,
         all_non_summoned_defeated,
+        all_volkare_troops_defeated,
         city_shield_owners,
         combat_hex_coord: combat.combat_hex_coord,
+        maze_path: combat.maze_path,
         combat_context: combat.combat_context,
         fame_gained: combat.fame_gained,
         defeated_garrison_fame,
@@ -181,24 +242,50 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
         defeated_map_tokens_by_hex,
         failure_discard_tokens_by_hex,
         summoned_tokens_to_discard,
+        defeated_volkare_tokens,
+        defeated_pursuers,
+        surviving_pursuer_ids,
         participant_player_ids,
     }
 }
 
 /// Remove defeated and failed temporary map tokens, handle Spawning Grounds replacement
-/// and rampaging reputation bonuses, and discard summoned tokens.
+/// and rampaging reputation bonuses, discard summoned tokens, and eliminate defeated
+/// Volkare army tokens. Returns any eliminated `(EnemyTokenId, EnemyColor)` Volkare tokens.
 fn reconcile_combat_tokens(
     state: &mut GameState,
     player_idx: usize,
     summary: &CombatEndSummary,
-) {
-    // 1. Remove defeated map-linked tokens from their exact source hexes, discard them,
-    //    handle Spawning Grounds partial-defeat replacements, and update rampaging slots.
+) -> Vec<(EnemyTokenId, EnemyColor)> {
+    let mut held_counts: BTreeMap<EnemyTokenId, usize> = BTreeMap::new();
+    for token_id in state
+        .players
+        .iter()
+        .flat_map(|p| p.kept_enemy_tokens.iter().chain(&p.keepable_enemy_tokens))
+        .filter_map(|t| t.token_id.as_ref())
+    {
+        *held_counts.entry(token_id.clone()).or_insert(0) += 1;
+    }
+    let mut discard_unless_held = |enemy_tokens: &mut EnemyTokenPiles,
+                                   removed: &[(EnemyTokenId, EnemyColor)]| {
+        for (token_id, color) in removed {
+            if let Some(count) = held_counts.get_mut(token_id).filter(|c| **c > 0) {
+                *count -= 1;
+            } else {
+                enemy_tokens.discard_token(*color, token_id);
+            }
+        }
+    };
+
+    // 1. Remove defeated map-linked tokens from their exact source hexes, discard them
+    //    unless kept/keepable for Puppet Master, handle Spawning Grounds partial-defeat
+    //    replacements, and update rampaging slots.
     for (hex_coord, defeated_tokens) in &summary.defeated_map_tokens_by_hex {
         let hex_key = hex_coord.key();
         if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
             let to_remove =
-                remove_and_discard_hex_tokens(hex, &mut state.enemy_tokens, defeated_tokens);
+                crate::combat::remove_enemy_tokens(&mut hex.enemies, defeated_tokens);
+            discard_unless_held(&mut state.enemy_tokens, &to_remove);
 
             // Spawning Grounds failed combat: undefeated enemies remain on the site and
             // each defeated enemy is replaced by a newly drawn enemy token (face up).
@@ -258,11 +345,15 @@ fn reconcile_combat_tokens(
 
     // 2. If discard_enemies_on_failure is set, remove and discard any undefeated
     //    map-linked enemies from the primary combat hex (e.g., Dungeon/Tomb/BurnMonastery/
-    //    OtherPlayerKeep temporary garrison), without touching other hexes or triggering
+    //    OtherPlayerFortifiedSite temporary garrison), without touching other hexes or triggering
     //    Spawning Grounds replacement or rampaging reputation bonuses.
     for (hex_coord, discard_tokens) in &summary.failure_discard_tokens_by_hex {
         if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
-            remove_and_discard_hex_tokens(hex, &mut state.enemy_tokens, discard_tokens);
+            crate::combat::remove_and_discard_enemy_tokens(
+                &mut hex.enemies,
+                &mut state.enemy_tokens,
+                discard_tokens,
+            );
         }
     }
 
@@ -270,6 +361,57 @@ fn reconcile_combat_tokens(
     //    without touching map hexes.
     for (token_id, color) in &summary.summoned_tokens_to_discard {
         state.enemy_tokens.discard_token(*color, token_id);
+    }
+
+    // 4. Remove defeated pursuing enemies & discard their tokens (unless kept for Puppet Master),
+    //    awarding rampaging reputation bonuses for Pursuit Variant pursuers;
+    //    flip surviving pursuing enemies face-down in place so they recover next turn.
+    if !summary.defeated_pursuers.is_empty() {
+        let mut to_discard = Vec::with_capacity(summary.defeated_pursuers.len());
+        let mut rampaging_rep_delta: i32 = 0;
+        for (pursuer_id, token_id, color) in &summary.defeated_pursuers {
+            if let Some(pos) = state
+                .pursuing_enemies
+                .iter()
+                .position(|p| p.id == *pursuer_id)
+            {
+                if let Some(rampaging_type) = state.pursuing_enemies[pos].rampaging_type {
+                    rampaging_rep_delta += rampaging_reputation_bonus(rampaging_type);
+                }
+                state.pursuing_enemies.remove(pos);
+                to_discard.push((token_id.clone(), *color));
+            }
+        }
+        if rampaging_rep_delta > 0 {
+            state.players[player_idx].reputation =
+                (state.players[player_idx].reputation as i32 + rampaging_rep_delta).clamp(-7, 7)
+                    as i8;
+        }
+        discard_unless_held(&mut state.enemy_tokens, &to_discard);
+    }
+    for &pursuer_id in &summary.surviving_pursuer_ids {
+        if let Some(p) = state
+            .pursuing_enemies
+            .iter_mut()
+            .find(|p| p.id == pursuer_id)
+        {
+            p.is_flipped = true;
+        }
+    }
+
+    // 5. Permanently remove defeated Volkare troops from Volkare's army and discard them
+    //    unless kept/keepable for Puppet Master.
+    if summary.defeated_volkare_tokens.is_empty() {
+        Vec::new()
+    } else if let Some(army) = state.volkare.as_mut().and_then(|v| v.army.as_mut()) {
+        let removed = crate::combat::remove_enemy_tokens(
+            &mut army.tokens,
+            &summary.defeated_volkare_tokens,
+        );
+        discard_unless_held(&mut state.enemy_tokens, &removed);
+        removed
+    } else {
+        Vec::new()
     }
 }
 
@@ -362,13 +504,28 @@ fn resolve_site_conquest(
                 }
             }
         }
-        CombatContext::OtherPlayerKeep => {
-            let keep_conquered = if summary.has_any_required {
+        CombatContext::OtherPlayerFortifiedSite => {
+            let site_conquered = if summary.has_any_required {
                 summary.site_conquered
             } else {
                 summary.all_non_summoned_defeated
             };
-            if keep_conquered {
+            // Half fame (rounded up) for the Keep/Mage Tower garrison only: fame was added
+            // incrementally during attacks, so subtract the excess for defeated garrison
+            // enemies while leaving any provoked rampaging enemy fame intact.
+            // Applies on BOTH full victory AND partial-defeat retreat (Conquer & Hold).
+            let garrison_fame = if summary.has_any_required {
+                summary.defeated_garrison_fame.min(summary.fame_gained)
+            } else {
+                summary.fame_gained
+            };
+            let half_fame = garrison_fame.div_ceil(2);
+            let reduction = garrison_fame - half_fame;
+            if reduction > 0 {
+                state.players[player_idx].fame =
+                    state.players[player_idx].fame.saturating_sub(reduction);
+            }
+            if site_conquered {
                 if let Some(hex_coord) = summary.combat_hex_coord {
                     if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
                         if let Some(ref mut site) = hex.site {
@@ -377,20 +534,6 @@ fn resolve_site_conquest(
                         hex.shield_tokens.clear();
                         hex.shield_tokens.push(player_id);
                     }
-                }
-                // Half fame (rounded up) for the Keep garrison only: fame was added
-                // incrementally during attacks, so subtract the excess for defeated garrison
-                // enemies while leaving any provoked rampaging enemy fame intact.
-                let garrison_fame = if summary.has_any_required {
-                    summary.defeated_garrison_fame.min(summary.fame_gained)
-                } else {
-                    summary.fame_gained
-                };
-                let half_fame = garrison_fame.div_ceil(2);
-                let reduction = garrison_fame - half_fame;
-                if reduction > 0 {
-                    state.players[player_idx].fame =
-                        state.players[player_idx].fame.saturating_sub(reduction);
                 }
             } else if summary.is_at_fortified_site {
                 outcomes.withdraw_to = summary.assault_origin;
@@ -463,28 +606,91 @@ fn resolve_site_conquest(
                 outcomes.withdraw_to = summary.assault_origin;
             }
         }
+        CombatContext::Volkare => {
+            // Fighting Volkare never conquers any site or places shields on combat_hex_coord.
+            if !summary.all_volkare_troops_defeated && summary.assault_origin.is_some() {
+                outcomes.withdraw_to = summary.assault_origin;
+            }
+            if state
+                .volkare
+                .as_ref()
+                .and_then(|v| v.army.as_ref())
+                .is_some_and(VolkareArmyState::is_defeated)
+            {
+                crate::volkare::remove_volkare_from_map(state);
+            }
+        }
+        CombatContext::Pursuit => {
+            // Standalone Pursuit combat never conquers a site or withdraws the Hero.
+        }
+        CombatContext::MazeOrLabyrinth => {
+            if summary.all_non_summoned_defeated {
+                if let (Some(hex_coord), Some(maze_path)) =
+                    (summary.combat_hex_coord, summary.maze_path)
+                {
+                    let hex_key = hex_coord.key();
+                    let site_type = state
+                        .map
+                        .hexes
+                        .get(&hex_key)
+                        .and_then(|h| h.site.as_ref())
+                        .map(|s| s.site_type);
+                    let path_shields = state
+                        .map
+                        .maze_path_shields
+                        .entry(hex_key.clone())
+                        .or_default();
+                    if let std::collections::btree_map::Entry::Vacant(e) =
+                        path_shields.entry(maze_path)
+                    {
+                        e.insert(player_id.clone());
+                        let all_conquered = path_shields.len() >= MazePath::ALL.len();
+                        if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
+                            hex.shield_tokens.push(player_id);
+                            if all_conquered {
+                                if let Some(ref mut site) = hex.site {
+                                    site.is_conquered = true;
+                                }
+                            }
+                        }
+                        if let Some(st) = site_type {
+                            outcomes.maze_reward =
+                                mk_data::sites::maze_labyrinth_reward(st, maze_path);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     outcomes
 }
 
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
-pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
-    state.completed_combat = state.combat.as_deref().map(completed_combat);
-    let summary = state.combat.as_deref().map(summarize_combat_end);
+pub(super) fn end_combat(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Option<crate::end_turn::EndTurnResult> {
+    let fame_before_end_combat = state.players[player_idx].fame;
+    let summary = state
+        .combat
+        .as_deref()
+        .map(|combat| summarize_combat_end(combat, &state.scenario_config));
 
-    let (outcomes, combat_context, participant_player_ids) = if let Some(ref summary) = summary {
-        reconcile_combat_tokens(state, player_idx, summary);
-        let outcomes = resolve_site_conquest(state, player_idx, summary);
-        check_mines_liberation_scenario_end(state);
-        (
-            outcomes,
-            Some(summary.combat_context),
-            summary.participant_player_ids.clone(),
-        )
-    } else {
-        (CombatEndOutcomes::default(), None, Vec::new())
-    };
+    let (outcomes, combat_context, participant_player_ids, eliminated_volkare_tokens) =
+        if let Some(ref summary) = summary {
+            let eliminated_volkare_tokens = reconcile_combat_tokens(state, player_idx, summary);
+            let outcomes = resolve_site_conquest(state, player_idx, summary);
+            check_mines_liberation_scenario_end(state);
+            (
+                outcomes,
+                Some(summary.combat_context),
+                summary.participant_player_ids.clone(),
+                eliminated_volkare_tokens,
+            )
+        } else {
+            (CombatEndOutcomes::default(), None, Vec::new(), Vec::new())
+        };
 
     if outcomes.burn_monastery_reward {
         sites::queue_site_reward(state, player_idx, SiteReward::Artifact { count: 1 });
@@ -492,14 +698,67 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
     if let Some(reward) = outcomes.ruins_reward {
         sites::queue_site_reward(state, player_idx, reward);
     }
+    if let Some(reward) = outcomes.maze_reward {
+        sites::queue_site_reward(state, player_idx, reward);
+    }
     if let Some(site_type) = outcomes.conquered_site_type {
-        if let Some(reward) = conquest_reward(site_type) {
-            sites::queue_site_reward(state, player_idx, reward);
+        let suppress_mage_tower_spell = site_type == SiteType::MageTower
+            && state.scenario_config.mage_tower_no_conquest_spell;
+        if !suppress_mage_tower_spell {
+            if let Some(reward) = conquest_reward(site_type) {
+                sites::queue_site_reward(state, player_idx, reward);
+            }
         }
     }
 
     // Dueling: award fame bonus if target defeated without unit involvement
     skills_complex::resolve_dueling_fame_bonus(state, player_idx);
+
+    let end_combat_fame_delta =
+        i64::from(state.players[player_idx].fame) - i64::from(fame_before_end_combat);
+    let volkare_army_defeated = state
+        .volkare
+        .as_ref()
+        .and_then(|v| v.army.as_ref())
+        .is_some_and(VolkareArmyState::is_defeated);
+    state.completed_combat = state.combat.as_deref().map(|combat| {
+        let total_fame = (i64::from(combat.fame_gained) + end_combat_fame_delta).max(0) as u32;
+        let all_volkare_troops_defeated = summary
+            .as_ref()
+            .is_some_and(|s| s.all_volkare_troops_defeated);
+        completed_combat(
+            combat,
+            &state.players[player_idx],
+            all_volkare_troops_defeated,
+            total_fame,
+            eliminated_volkare_tokens,
+            volkare_army_defeated,
+        )
+    });
+
+    // Vampiric Chalice: discard up to min(enemies_defeated, 4) wounds strictly from hand.
+    if let Some(cc) = state.completed_combat.as_ref() {
+        let enemies_defeated = cc.enemies_defeated;
+        let chalice_player_ids: Vec<PlayerId> = state
+            .active_modifiers
+            .iter()
+            .filter(|m| {
+                matches!(
+                    m.effect,
+                    mk_types::modifier::ModifierEffect::VampiricChalicePending
+                )
+            })
+            .map(|m| m.created_by_player_id.clone())
+            .collect();
+        for chalice_pid in chalice_player_ids {
+            if let Some(p_idx) = state.players.iter().position(|p| p.id == chalice_pid) {
+                crate::faction_tokens::discard_wounds_from_hand_for_chalice(
+                    &mut state.players[p_idx],
+                    enemies_defeated,
+                );
+            }
+        }
+    }
 
     // Expire combat-duration modifiers
     crate::modifiers::expire_modifiers_combat(&mut state.active_modifiers);
@@ -533,5 +792,15 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
             &participant_player_ids,
         );
     }
+
+    if combat_context == Some(CombatContext::Volkare) {
+        let attack = state.pending_volkare_attack.as_mut()?;
+        attack.combat_outcome = state.completed_combat.as_ref()?.volkare_outcome.clone();
+        if attack.phase == VolkareAttackPhase::InLimitedCombat {
+            crate::end_turn::cleanup_limited_combat_turn(state, player_idx);
+            return Some(crate::end_turn::finish_volkare_turn_and_advance(state));
+        }
+    }
+    None
 }
 

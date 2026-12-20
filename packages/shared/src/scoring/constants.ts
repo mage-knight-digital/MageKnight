@@ -49,6 +49,11 @@ export const ACHIEVEMENT_MODE_SOLO = "solo" as const;
  */
 export const ACHIEVEMENT_MODE_COOP_BEST_ONLY = "coop_best_only" as const;
 
+/**
+ * Co-op Lowest Only - No titles, score only lowest player per category (Balanced Development)
+ */
+export const ACHIEVEMENT_MODE_COOP_LOWEST_ONLY = "coop_lowest_only" as const;
+
 // =============================================================================
 // ACHIEVEMENT CATEGORY CONSTANTS
 // =============================================================================
@@ -148,6 +153,11 @@ export const SCORING_MODULE_FACTION = "faction" as const;
 export const SCORING_MODULE_VOLKARE = "volkare" as const;
 
 /**
+ * Victory Points - Controlled Keeps and Mage Towers (Conquer and Hold)
+ */
+export const SCORING_MODULE_VICTORY_POINTS = "victory_points" as const;
+
+/**
  * All scoring module types
  */
 export const ALL_SCORING_MODULE_TYPES = [
@@ -158,4 +168,5 @@ export const ALL_SCORING_MODULE_TYPES = [
   SCORING_MODULE_RELIC,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_VOLKARE,
+  SCORING_MODULE_VICTORY_POINTS,
 ] as const;

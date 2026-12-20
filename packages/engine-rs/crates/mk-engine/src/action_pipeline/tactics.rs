@@ -33,6 +33,61 @@ fn draw_auto_tactic(state: &mut GameState) -> Option<mk_types::ids::TacticId> {
     Some(state.available_tactics.remove(idx))
 }
 
+/// Assign a random tactic from `available_tactics` to the Dummy player.
+pub(crate) fn assign_dummy_tactic(state: &mut GameState) {
+    if let Some(dummy_tactic) = draw_auto_tactic(state) {
+        state.dummy_player_tactic = Some(dummy_tactic);
+    }
+}
+
+/// Distinct human-used tactics eligible for removal during `RoundPhase::TacticRemoval`.
+///
+/// Dummy's tactic is never eligible because Dummy is not in `state.players`.
+pub(crate) fn eligible_removable_tactics(state: &GameState) -> Vec<mk_types::ids::TacticId> {
+    let mut tactics: Vec<mk_types::ids::TacticId> = Vec::new();
+    for player in &state.players {
+        if let Some(ref tid) = player.selected_tactic {
+            if !tactics.contains(tid) {
+                tactics.push(tid.clone());
+            }
+        }
+    }
+    tactics.sort_by(|a, b| {
+        let oa = tactic_turn_order(a.as_str()).unwrap_or(99);
+        let ob = tactic_turn_order(b.as_str()).unwrap_or(99);
+        oa.cmp(&ob).then_with(|| a.as_str().cmp(b.as_str()))
+    });
+    tactics
+}
+
+pub(super) fn apply_remove_tactic(
+    state: &mut GameState,
+    player_idx: usize,
+    tactic_id: &mk_types::ids::TacticId,
+) -> Result<ApplyResult, ApplyError> {
+    if state.round_phase != RoundPhase::TacticRemoval {
+        return Err(ApplyError::InternalError(
+            "RemoveTactic: not in TacticRemoval phase".into(),
+        ));
+    }
+    if player_idx != 0 {
+        return Err(ApplyError::InternalError(
+            "RemoveTactic: only the host player (player 0) may remove a tactic".into(),
+        ));
+    }
+    let eligible = eligible_removable_tactics(state);
+    if !eligible.contains(tactic_id) {
+        return Err(ApplyError::InternalError(
+            "RemoveTactic: tactic is not an eligible human-used tactic".into(),
+        ));
+    }
+    if !state.removed_tactics.contains(tactic_id) {
+        state.removed_tactics.push(tactic_id.clone());
+    }
+    let result = end_turn::finish_round_after_tactic_removal(state);
+    turn_flow::end_turn_result_to_apply(Ok(result), state)
+}
+
 pub(super) fn apply_select_tactic(
     state: &mut GameState,
     player_idx: usize,
@@ -67,13 +122,11 @@ pub(super) fn apply_select_tactic(
 
     // All players have selected — transition to PlayerTurns
 
-    // Auto-select dummy tactic if in solo mode
+    // Auto-select dummy tactic if Dummy picks after humans
     if state.dummy_player.is_some()
         && state.scenario_config.dummy_tactic_order == DummyTacticOrder::AfterHumans
     {
-        if let Some(dummy_tactic) = draw_auto_tactic(state) {
-            state.dummy_player_tactic = Some(dummy_tactic);
-        }
+        assign_dummy_tactic(state);
     }
 
     // Auto-select moving Volkare tactic
@@ -144,8 +197,18 @@ pub(super) fn apply_select_tactic(
 
     // Advance past any leading non-player turns (dummy / moving Volkare).
     let mut next_turn_idx = state.current_player_index as usize;
-    end_turn::advance_past_non_player_turns(state, &mut next_turn_idx);
+    end_turn::advance_past_non_player_turns(state, &mut next_turn_idx, None);
     state.current_player_index = next_turn_idx as u32;
+
+    if let Some(first_player_id) = state.turn_order.get(next_turn_idx) {
+        if let Some(first_player_idx) = state
+            .players
+            .iter()
+            .position(|p| &p.id == first_player_id)
+        {
+            end_turn::apply_turn_start_site_mana(state, first_player_idx);
+        }
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,

@@ -10,6 +10,7 @@ import type { FactionTokenId } from "./FactionTokenId";
 import type { GladeWoundChoice } from "./GladeWoundChoice";
 import type { HexCoord } from "./HexCoord";
 import type { ManaSourceInfo } from "./ManaSourceInfo";
+import type { MazePath } from "./MazePath";
 import type { SidewaysAs } from "./SidewaysAs";
 import type { SkillId } from "./SkillId";
 import type { TacticDecisionData } from "./TacticDecisionData";
@@ -17,6 +18,7 @@ import type { TacticId } from "./TacticId";
 import type { Terrain } from "./Terrain";
 import type { UnitId } from "./UnitId";
 import type { UnitInstanceId } from "./UnitInstanceId";
+import type { VolkareAttackDecision } from "./VolkareAttackDecision";
 
 /**
  * A fully parameterized, executable action.
@@ -25,7 +27,7 @@ import type { UnitInstanceId } from "./UnitInstanceId";
  * lookups or validation required. Enumerated by `enumerate_legal_actions()`
  * in mk-engine, consumed by `apply_legal_action()`.
  */
-export type LegalAction = { "SelectTactic": { tactic_id: TacticId, } } | { "PlayCardBasic": { hand_index: number, card_id: CardId, } } | { "PlayCardPowered": { hand_index: number, card_id: CardId, 
+export type LegalAction = { "SelectTactic": { tactic_id: TacticId, } } | { "RemoveTactic": { tactic_id: TacticId, } } | { "PlayCardBasic": { hand_index: number, card_id: CardId, } } | { "PlayCardPowered": { hand_index: number, card_id: CardId, 
 /**
  * Mana color used to power. `None` for free-powered artifacts.
  */
@@ -33,7 +35,7 @@ mana_color: BasicManaColor | null, } } | { "PlayCardSideways": { hand_index: num
 /**
  * Index of the hand card to decompose (must be BasicAction or AdvancedAction).
  */
-hand_index: number, } } | { "ChallengeRampaging": { hex: HexCoord, } } | { "DeclareBlock": { enemy_instance_id: CombatInstanceId, attack_index: number, } } | { "SpendMoveOnCumbersome": { enemy_instance_id: CombatInstanceId, } } | { "ResolveTacticDecision": { data: TacticDecisionData, } } | "ActivateTactic" | "InitiateManaSearch" | "BeginInteraction" | "BeginPeacefulMomentHealing" | "EnterSite" | { "InteractSite": { healing: number, } } | { "HealUnitAtSite": { unit_instance_id: UnitInstanceId, } } | { "SpendHealingOnUnit": { unit_instance_id: UnitInstanceId, } } | "PlunderSite" | "DeclinePlunder" | { "ResolveGladeWound": { choice: GladeWoundChoice, } } | { "RecruitUnit": { unit_id: UnitId, offer_index: number, influence_cost: number, } } | { "ActivateUnit": { unit_instance_id: UnitInstanceId, ability_index: number, } } | { "AssignDamageToHero": { enemy_index: number, attack_index: number, } } | { "AssignDamageToUnit": { enemy_index: number, attack_index: number, unit_instance_id: UnitInstanceId, } } | { "ChooseLevelUpSkill": { 
+hand_index: number, } } | { "ChallengeRampaging": { hex: HexCoord, } } | { "AddRampagingHex": { hex: HexCoord, } } | "ConfirmRampagingChallenge" | { "DeclareBlock": { enemy_instance_id: CombatInstanceId, attack_index: number, } } | { "SpendMoveOnCumbersome": { enemy_instance_id: CombatInstanceId, } } | { "ResolveTacticDecision": { data: TacticDecisionData, } } | "ActivateTactic" | "InitiateManaSearch" | "BeginInteraction" | "BeginPeacefulMomentHealing" | "EnterSite" | { "EnterMazePath": { path: MazePath, } } | "AbandonMazeEntry" | { "InteractSite": { healing: number, } } | { "HealUnitAtSite": { unit_instance_id: UnitInstanceId, } } | { "SpendHealingOnUnit": { unit_instance_id: UnitInstanceId, } } | "PlunderSite" | "DeclinePlunder" | { "ResolveGladeWound": { choice: GladeWoundChoice, } } | { "RecruitUnit": { unit_id: UnitId, offer_index: number, influence_cost: number, } } | { "ActivateUnit": { unit_instance_id: UnitInstanceId, ability_index: number, } } | { "AssignDamageToHero": { enemy_index: number, attack_index: number, } } | { "AssignDamageToUnit": { enemy_index: number, attack_index: number, unit_instance_id: UnitInstanceId, } } | { "ChooseLevelUpSkill": { 
 /**
  * Index into drawn_skills (if from_common_pool=false) or common_skills (if true).
  */
@@ -45,7 +47,7 @@ from_common_pool: boolean, } } | { "ChooseLevelUpAdvancedAction": { advanced_act
 /**
  * true = remove all wounds received this turn, false = keep them
  */
-remove_all: boolean, } } | "EndTurn" | "DeclareRest" | { "CompleteRest": { discard_hand_index: number | null, } } | { "UseSkill": { skill_id: SkillId, } } | { "ReturnInteractiveSkill": { skill_id: SkillId, } } | { "ResolveSourceOpeningReroll": { reroll: boolean, } } | { "ResolveTraining": { 
+remove_all: boolean, } } | "EndTurn" | "DeclareRest" | { "CompleteRest": { discard_hand_index: number | null, } } | { "UseSkill": { skill_id: SkillId, } } | "RotateMasterOfChaosFree" | { "ReturnInteractiveSkill": { skill_id: SkillId, } } | { "FlipSkillBack": { skill_id: SkillId, } } | { "ResolveSourceOpeningReroll": { reroll: boolean, } } | { "ResolveTraining": { 
 /**
  * In SelectCard phase: hand index of the card to throw away.
  * In SelectFromOffer phase: index into available_offer_cards.
@@ -74,4 +76,4 @@ selection_index: number,
  * In PlaceCards phase: true = all selected cards on top of deck, false = all on bottom of deck.
  * None in SelectCards phase.
  */
-place_on_top: boolean | null, } } | "MeditationDoneSelecting" | "ResolveAttack" | "EndCombatPhase" | "AnnounceEndOfRound" | { "ProposeCooperativeAssault": { hex_coord: HexCoord, invited_player_idxs: Array<number>, distribution: Array<[number, number]>, } } | { "RespondToCooperativeProposal": { accept: boolean, } } | "CancelCooperativeProposal" | { "BuySpell": { card_id: CardId, offer_index: number, mana_color: BasicManaColor, } } | { "LearnAdvancedAction": { card_id: CardId, offer_index: number, } } | "BurnMonastery" | { "SelectReward": { card_id: CardId, reward_index: number, unit_id: UnitId | null, } } | { "AltarTribute": { mana_sources: Array<ManaSourceInfo>, } } | { "AssignBanner": { hand_index: number, card_id: CardId, unit_instance_id: UnitInstanceId, } } | { "UseBannerCourage": { unit_instance_id: UnitInstanceId, } } | { "UseBannerFear": { unit_instance_id: UnitInstanceId, enemy_instance_id: CombatInstanceId, attack_index: number, } } | "BuyArtifact" | { "BuyCityAdvancedAction": { card_id: CardId, offer_index: number, } } | "BuyCityAdvancedActionFromDeck" | "AddEliteToOffer" | { "ConvertMoveToAttack": { move_points: number, attack_type: CombatValueType, } } | { "ConvertInfluenceToBlock": { influence_points: number, element: Element | null, } } | { "ApplyBlockBoost": { element: Element, } } | "PayHeroesAssaultInfluence" | { "PayThugsDamageInfluence": { unit_instance_id: UnitInstanceId, } } | { "ResolveUnitMaintenance": { unit_instance_id: UnitInstanceId, keep_unit: boolean, crystal_color: BasicManaColor | null, new_mana_token_color: BasicManaColor | null, } } | { "ResolveHexCostReduction": { coordinate: HexCoord, } } | { "ResolveTerrainCostReduction": { terrain: Terrain, } } | { "ResolveCrystalRollColor": { color: BasicManaColor, } } | { "SelectArtifact": { card_id: CardId, } } | "ForfeitUnitReward" | { "DisbandUnitForReward": { unit_instance_id: UnitInstanceId, reward_unit_id: UnitId, } } | "ForfeitTurn" | { "UseFactionToken": { token_id: FactionTokenId, } } | { "DiscardFactionTokenForBonus": { token_id: FactionTokenId, bonus: FactionTokenDiscardBonus, } } | "Undo";
+place_on_top: boolean | null, } } | "MeditationDoneSelecting" | "ResolveAttack" | "EndCombatPhase" | "AnnounceEndOfRound" | { "ProposeCooperativeAssault": { hex_coord: HexCoord, invited_player_idxs: Array<number>, distribution: Array<[number, number]>, } } | { "RespondToCooperativeProposal": { accept: boolean, } } | "CancelCooperativeProposal" | { "BuySpell": { card_id: CardId, offer_index: number, mana_color: BasicManaColor, } } | { "LearnAdvancedAction": { card_id: CardId, offer_index: number, } } | "BurnMonastery" | { "SelectReward": { card_id: CardId, reward_index: number, unit_id: UnitId | null, } } | { "AltarTribute": { mana_sources: Array<ManaSourceInfo>, } } | { "AssignBanner": { hand_index: number, card_id: CardId, unit_instance_id: UnitInstanceId, } } | { "UseBannerCourage": { unit_instance_id: UnitInstanceId, } } | { "UseBannerFear": { unit_instance_id: UnitInstanceId, enemy_instance_id: CombatInstanceId, attack_index: number, } } | "BuyArtifact" | { "BuyCityAdvancedAction": { card_id: CardId, offer_index: number, } } | "BuyCityAdvancedActionFromDeck" | "AddEliteToOffer" | { "ConvertMoveToAttack": { move_points: number, attack_type: CombatValueType, } } | { "ConvertInfluenceToBlock": { influence_points: number, element: Element | null, } } | { "ApplyBlockBoost": { element: Element, } } | "PayHeroesAssaultInfluence" | { "PayThugsDamageInfluence": { unit_instance_id: UnitInstanceId, } } | { "ResolveUnitMaintenance": { unit_instance_id: UnitInstanceId, keep_unit: boolean, crystal_color: BasicManaColor | null, new_mana_token_color: BasicManaColor | null, } } | { "ResolveHexCostReduction": { coordinate: HexCoord, } } | { "ResolveTerrainCostReduction": { terrain: Terrain, } } | { "ResolveCrystalRollColor": { color: BasicManaColor, } } | { "SelectArtifact": { card_id: CardId, } } | "ForfeitUnitReward" | { "DisbandUnitForReward": { unit_instance_id: UnitInstanceId, reward_unit_id: UnitId, } } | "ForfeitTurn" | { "UseFactionToken": { token_id: FactionTokenId, } } | { "DiscardFactionTokenForBonus": { token_id: FactionTokenId, bonus: FactionTokenDiscardBonus, } } | "EndMovement" | { "ResolvePursuitMove": { target: HexCoord, } } | { "ResolveVolkareAttack": { decision: VolkareAttackDecision, } } | { "ResolveControlOverOffers": { remove_middle_aa: boolean, remove_middle_spell: boolean, } } | "Undo";

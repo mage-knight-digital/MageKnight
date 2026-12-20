@@ -8,13 +8,33 @@ use std::collections::BTreeMap;
 use mk_data::cards::{CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY};
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_data::units::UnitDefinition;
+use mk_data::volkare_attack::get_volkare_attack_def;
 use mk_types::enums::*;
-use mk_types::ids::{CombatInstanceId, EnemyId, ModifierId, PlayerId, UnitInstanceId};
+use mk_types::ids::{CombatInstanceId, ModifierId, PlayerId, UnitInstanceId};
 use mk_types::state::{
-    AccumulatedAttack, BannerAttachment, CombatAccumulator, CombatEnemy, CombatState,
-    ElementalValues, GameState,
-    PlayerFlags, PlayerState, PlayerUnit,
+    AccumulatedAttack, BannerAttachment, CombatAccumulator, CombatEnemy, CombatEnemyOrigin,
+    CombatState, ElementalValues, GameState, PlayerFlags, PlayerState, PlayerUnit,
+    VOLKARE_COMBAT_INSTANCE_ID,
 };
+
+/// Resolve the static [`EnemyDefinition`] for any combat participant.
+///
+/// Maps `CombatEnemyOrigin::VolkarePersonal { die_color }` to General Volkare's
+/// compile-time attack definition for `die_color`, and all other origins to
+/// `mk_data::enemies::get_enemy`.
+pub fn enemy_definition(enemy: &CombatEnemy) -> Option<&'static EnemyDefinition> {
+    match &enemy.origin {
+        CombatEnemyOrigin::VolkarePersonal { die_color } => Some(get_volkare_attack_def(*die_color)),
+        _ => get_enemy(enemy.enemy_id.as_str()),
+    }
+}
+
+/// Returns true if `enemy` can be targeted or altered by player attacks, skills, spells,
+/// banners, or combat modifiers. General Volkare's personal attack is untargetable and
+/// immune to all player effects (blockable only).
+pub fn is_targetable_by_player_effects(enemy: &CombatEnemy) -> bool {
+    !enemy.is_volkare()
+}
 
 // =============================================================================
 // Elemental attack math
@@ -179,6 +199,22 @@ pub fn get_enemy_armor_for_phase(def: &EnemyDefinition, phase: CombatPhase, is_b
 /// Check if an enemy has a specific ability.
 pub fn has_ability(def: &EnemyDefinition, ability: EnemyAbilityType) -> bool {
     def.abilities.contains(&ability)
+}
+
+/// Check if an enemy is a summoner (top-level `Summon`/`SummonGreen` or
+/// multi-attack whose attacks are all `Summon`/`SummonGreen`, e.g., `Dragon Summoner`).
+pub fn is_summoner(def: &EnemyDefinition) -> bool {
+    has_ability(def, EnemyAbilityType::Summon)
+        || has_ability(def, EnemyAbilityType::SummonGreen)
+        || def.attacks.is_some_and(|attacks| {
+            !attacks.is_empty()
+                && attacks.iter().all(|a| {
+                    matches!(
+                        a.ability,
+                        Some(EnemyAbilityType::Summon | EnemyAbilityType::SummonGreen)
+                    )
+                })
+        })
 }
 
 /// Get total effective armor including phase, vampiric, and defend bonuses.
@@ -386,6 +422,18 @@ pub fn is_knockout_triggered(
     unmodified_hand_limit > 0 && wounds_to_hand_this_combat >= unmodified_hand_limit
 }
 
+/// Find the first active `IgnoreNextWound` modifier (*Cloak of Shielding*) targeting `player_id`.
+pub(crate) fn find_ignore_next_wound_modifier(
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+) -> Option<ModifierId> {
+    crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .find_map(|m| matches!(&m.effect, ModifierEffect::IgnoreNextWound).then(|| m.id.clone()))
+}
+
 /// Shared result of resolving an unblocked enemy attack against the hero.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeroDamageResolution {
@@ -396,6 +444,7 @@ pub(crate) struct HeroDamageResolution {
     pub knocked_out: bool,
     pub wound_immunity_consumed: bool,
     pub consumed_damage_reduction_id: Option<ModifierId>,
+    pub consumed_ignore_next_wound_id: Option<ModifierId>,
 }
 
 /// Shared pure evaluation for manual and auto hero damage assignment.
@@ -427,7 +476,7 @@ pub(crate) fn evaluate_hero_damage(
         }
     }
 
-    let hand_wounds = if effective_damage == 0 || player.armor == 0 {
+    let mut hand_wounds = if effective_damage == 0 || player.armor == 0 {
         0
     } else {
         effective_damage.div_ceil(player.armor)
@@ -442,7 +491,18 @@ pub(crate) fn evaluate_hero_damage(
             knocked_out: false,
             wound_immunity_consumed: true,
             consumed_damage_reduction_id,
+            consumed_ignore_next_wound_id: None,
         };
+    }
+
+    // Cloak of Shielding: ignores strictly one wound and its riders (bypasses ArcaneImmunity),
+    // while preserving Poison/Paralyze/Vampiric/KO math for any remaining wounds.
+    let mut consumed_ignore_next_wound_id = None;
+    if hand_wounds > 0 {
+        if let Some(mod_id) = find_ignore_next_wound_modifier(modifiers, &player.id) {
+            hand_wounds = hand_wounds.saturating_sub(1);
+            consumed_ignore_next_wound_id = Some(mod_id);
+        }
     }
 
     let discard_wounds = if attack.is_poison { hand_wounds } else { 0 };
@@ -461,6 +521,7 @@ pub(crate) fn evaluate_hero_damage(
         knocked_out,
         wound_immunity_consumed: false,
         consumed_damage_reduction_id,
+        consumed_ignore_next_wound_id,
     }
 }
 
@@ -638,9 +699,10 @@ pub(crate) fn evaluate_attack(
         let (index, enemy) = combat.enemies.iter().enumerate().find(|(_, enemy)| {
             enemy.instance_id == *target_id
                 && !enemy.is_defeated
+                && is_targetable_by_player_effects(enemy)
                 && player_faces_enemy(combat, player.id.as_str(), enemy)
         })?;
-        let def = get_enemy(enemy.enemy_id.as_str())?;
+        let def = enemy_definition(enemy)?;
         if combat.phase == CombatPhase::RangedSiege {
             let fortification =
                 enemy_fortification(combat, enemy, def, modifiers, Some(&player.id));
@@ -671,8 +733,12 @@ pub(crate) fn evaluate_attack(
             }
         }
     };
-    // Subtract assigned amounts per pool before combining ranged and siege.
-    let remaining = unspent_attack(&player.combat_accumulator);
+    // Subtract assigned amounts and Possess exclusions per pool before combining ranged and siege.
+    let mut remaining = unspent_attack(&player.combat_accumulator);
+    let (excluded_normal, excluded_siege) =
+        crate::modifiers::possess_excluded_elements(modifiers, &player.id, target_ids);
+    remaining.normal_elements = subtract_elements(&remaining.normal_elements, &excluded_normal);
+    remaining.siege_elements = subtract_elements(&remaining.siege_elements, &excluded_siege);
     let spent_attack = select_pool(&remaining);
     let mut available = spent_attack;
     if crate::modifiers::modifiers_for(
@@ -793,8 +859,7 @@ pub(crate) fn effective_enemy_armor_for_phase(
     }
     let (change, minimum) = get_enemy_armor_modifier_for_player(
         modifiers,
-        &enemy.instance_id,
-        &enemy.enemy_id,
+        enemy,
         Some(player_id),
     );
     if change == 0 {
@@ -850,7 +915,7 @@ fn plan_defend<'a>(
         if enemy.is_defeated || used_defend.contains_key(enemy.instance_id.as_str()) {
             return None;
         }
-        let def = get_enemy(enemy.enemy_id.as_str())?;
+        let def = enemy_definition(enemy)?;
         let bonus = def.defend.filter(|_| {
             effective_enemy_has_ability(
                 def,
@@ -1203,6 +1268,9 @@ pub(crate) fn is_enemy_attacks_skipped_for_player(
     enemy_id: &str,
     player_id: Option<&PlayerId>,
 ) -> bool {
+    if enemy_id == VOLKARE_COMBAT_INSTANCE_ID {
+        return false;
+    }
     crate::modifiers::modifiers_for(
         modifiers,
         crate::modifiers::ModifierTarget::Enemy {
@@ -1216,17 +1284,15 @@ pub(crate) fn is_enemy_attacks_skipped_for_player(
 /// Get armor adjustment from EnemyStat(Armor) modifiers. Returns (total_change, max_minimum).
 pub fn get_enemy_armor_modifier(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
 ) -> (i32, u32) {
-    get_enemy_armor_modifier_for_player(modifiers, instance_id, enemy_id, None)
+    get_enemy_armor_modifier_for_player(modifiers, enemy, None)
 }
 
 /// Get armor adjustment from EnemyStat(Armor) modifiers scoped to an optional acting player.
 pub(crate) fn get_enemy_armor_modifier_for_player(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
     player_id: Option<&PlayerId>,
 ) -> (i32, u32) {
     let mut total_change = 0i32;
@@ -1234,7 +1300,7 @@ pub(crate) fn get_enemy_armor_modifier_for_player(
     for m in crate::modifiers::modifiers_for(
         modifiers,
         crate::modifiers::ModifierTarget::Enemy {
-            enemy_instance_id: instance_id.as_str(),
+            enemy_instance_id: enemy.instance_id.as_str(),
             acting_player_id: player_id,
         },
     ) {
@@ -1248,7 +1314,7 @@ pub(crate) fn get_enemy_armor_modifier_for_player(
         {
             // Skip modifier if enemy has the excluded resistance
             if let Some(resist) = exclude_resistance {
-                if enemy_has_resistance(modifiers, instance_id, enemy_id, *resist, player_id) {
+                if enemy_has_resistance(modifiers, enemy, *resist, player_id) {
                     continue;
                 }
             }
@@ -1265,18 +1331,16 @@ pub(crate) fn get_enemy_armor_modifier_for_player(
 /// Returns (total_change, max_minimum).
 pub fn get_enemy_attack_modifier(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
     attack_index: usize,
 ) -> (i32, u32) {
-    get_enemy_attack_modifier_for_player(modifiers, instance_id, enemy_id, attack_index, None)
+    get_enemy_attack_modifier_for_player(modifiers, enemy, attack_index, None)
 }
 
 /// Get attack adjustment from EnemyStat(Attack) modifiers scoped to an optional acting player.
 pub(crate) fn get_enemy_attack_modifier_for_player(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
     attack_index: usize,
     player_id: Option<&PlayerId>,
 ) -> (i32, u32) {
@@ -1285,7 +1349,7 @@ pub(crate) fn get_enemy_attack_modifier_for_player(
     for m in crate::modifiers::modifiers_for(
         modifiers,
         crate::modifiers::ModifierTarget::Enemy {
-            enemy_instance_id: instance_id.as_str(),
+            enemy_instance_id: enemy.instance_id.as_str(),
             acting_player_id: player_id,
         },
     ) {
@@ -1306,7 +1370,7 @@ pub(crate) fn get_enemy_attack_modifier_for_player(
             }
             // Skip modifier if enemy has the excluded resistance
             if let Some(resist) = exclude_resistance {
-                if enemy_has_resistance(modifiers, instance_id, enemy_id, *resist, player_id) {
+                if enemy_has_resistance(modifiers, enemy, *resist, player_id) {
                     continue;
                 }
             }
@@ -1348,7 +1412,7 @@ pub(crate) fn active_faced_enemies<'a>(
         if player_id.is_some_and(|id| !player_faces_enemy(combat, id, enemy)) {
             return None;
         }
-        let def = get_enemy(enemy.enemy_id.as_str())?;
+        let def = enemy_definition(enemy)?;
         Some((enemy, def))
     })
 }
@@ -1435,6 +1499,20 @@ impl<'a> EnemyModifiers<'a> {
     }
 }
 
+/// Check whether an enemy's `ability` is suppressed by an applicable `AbilityNullifier`.
+pub(crate) fn is_enemy_ability_nullified(
+    def: &EnemyDefinition,
+    enemy_id: &str,
+    player_id: Option<&PlayerId>,
+    ability: EnemyAbilityType,
+    modifiers: &[ActiveModifier],
+) -> bool {
+    EnemyModifiers::new(def, enemy_id, modifiers, player_id)
+        .nullifiers(ability)
+        .next()
+        .is_some()
+}
+
 /// Check whether an enemy effectively has `ability` (either printed on `def` or
 /// granted by an applicable `GrantEnemyAbility` modifier, and not suppressed by an
 /// applicable `AbilityNullifier` modifier).
@@ -1468,15 +1546,45 @@ pub(crate) fn unit_is_healthy_for_damage(unit: &PlayerUnit) -> bool {
         && !unit.used_resistance_this_combat
 }
 
+/// Whether `unit_instance_id` is allowed to participate in `combat`.
+///
+/// Normally gated by `combat.units_allowed` (false in Dungeons, Tombs, and
+/// burning monasteries), except a unit bound to Norowas's Bonds of Loyalty
+/// slot may always participate.
+///
+/// In a Maze or Labyrinth (`CombatContext::MazeOrLabyrinth` or when
+/// `allowed_unit_instance_id` is set), only the single chosen unit may be used
+/// (and if no unit was chosen, no unit — including Bonds of Loyalty — may be used).
+pub(crate) fn is_unit_allowed_in_combat(
+    combat: &CombatState,
+    player: &PlayerState,
+    unit_instance_id: &str,
+) -> bool {
+    if combat.allowed_unit_instance_id.is_some()
+        || combat.combat_context == CombatContext::MazeOrLabyrinth
+    {
+        return combat.units_allowed
+            && combat
+                .allowed_unit_instance_id
+                .as_ref()
+                .is_some_and(|id| id.as_str() == unit_instance_id);
+    }
+    combat.units_allowed
+        || player
+            .bonds_of_loyalty_unit_instance_id
+            .as_ref()
+            .is_some_and(|id| id.as_str() == unit_instance_id)
+}
+
 fn unit_can_absorb_damage(
     combat: &CombatState,
-    player_id: &PlayerId,
+    player: &PlayerState,
     unit: &PlayerUnit,
 ) -> bool {
-    combat.units_allowed
+    is_unit_allowed_in_combat(combat, player, unit.instance_id.as_str())
         && unit_is_healthy_for_damage(unit)
         && (!mk_data::units::requires_damage_influence_payment(unit.unit_id.as_str())
-            || combat.has_paid_thugs_damage_influence(player_id, &unit.instance_id))
+            || combat.has_paid_thugs_damage_influence(&player.id, &unit.instance_id))
 }
 
 /// Returns true if the current combat is an assault (fortified site assault,
@@ -1486,7 +1594,7 @@ pub(crate) fn is_assault_combat(combat: &CombatState) -> bool {
         || combat.assault_origin.is_some()
         || matches!(
             combat.combat_context,
-            CombatContext::CooperativeAssault | CombatContext::OtherPlayerKeep
+            CombatContext::CooperativeAssault | CombatContext::OtherPlayerFortifiedSite
         )
 }
 
@@ -1512,7 +1620,13 @@ pub(crate) fn validate_pay_heroes_assault_influence(
     if !is_assault_combat(combat) {
         return Err("PayHeroesAssaultInfluence: combat is not an assault");
     }
-    if !combat.units_allowed {
+    let player = &state.players[player_idx];
+    if !combat.units_allowed
+        && !player
+            .units
+            .iter()
+            .any(|unit| is_unit_allowed_in_combat(combat, player, unit.instance_id.as_str()))
+    {
         return Err("PayHeroesAssaultInfluence: units are not allowed in this combat");
     }
     if combat.phase == CombatPhase::AssignDamage {
@@ -1522,13 +1636,13 @@ pub(crate) fn validate_pay_heroes_assault_influence(
         return Err("PayHeroesAssaultInfluence: already paid for pending Heroes activation");
     }
 
-    let player = &state.players[player_idx];
     if player.influence_points < mk_data::units::HEROES_ASSAULT_INFLUENCE_COST {
         return Err("PayHeroesAssaultInfluence: need 2 influence");
     }
 
     let has_activatable_heroes = player.units.iter().any(|unit| {
-        unit.state == UnitState::Ready
+        is_unit_allowed_in_combat(combat, player, unit.instance_id.as_str())
+            && unit.state == UnitState::Ready
             && !unit.wounded
             && mk_data::units::requires_assault_influence_payment(unit.unit_id.as_str())
             && mk_data::units::get_unit(unit.unit_id.as_str()).is_some_and(|def| {
@@ -1556,6 +1670,9 @@ fn thugs_unit_can_absorb_pending_attack(
     player: &PlayerState,
     unit: &PlayerUnit,
 ) -> Result<(), &'static str> {
+    if !is_unit_allowed_in_combat(combat, player, unit.instance_id.as_str()) {
+        return Err("PayThugsDamageInfluence: units are not allowed in this combat");
+    }
     if !mk_data::units::requires_damage_influence_payment(unit.unit_id.as_str()) {
         return Err("PayThugsDamageInfluence: unit is not Thugs");
     }
@@ -1580,11 +1697,11 @@ fn thugs_unit_can_absorb_pending_attack(
                                 .iter()
                                 .find(|other| other.instance_id.as_str() == redirected_id.as_str())
                                 .is_some_and(|other| {
-                                    unit_can_absorb_damage(combat, &player.id, other)
+                                    unit_can_absorb_damage(combat, player, other)
                                 })
                     });
                 !redirected_elsewhere
-                    && attack.allows_unit_assignment(combat, &enemy.instance_id, &unit.instance_id)
+                    && attack.allows_unit_assignment(combat, enemy, &unit.instance_id)
             },
         );
     if !can_absorb_pending_attack {
@@ -1602,9 +1719,6 @@ pub(crate) fn has_payable_thugs_for_pending_damage(state: &GameState, player_idx
     let Some(combat) = state.combat.as_deref() else {
         return false;
     };
-    if !combat.units_allowed {
-        return false;
-    }
     let player = &state.players[player_idx];
     if player.influence_points < mk_data::units::THUGS_DAMAGE_INFLUENCE_COST {
         return false;
@@ -1630,9 +1744,6 @@ pub(crate) fn validate_pay_thugs_damage_influence(
         .ok_or("PayThugsDamageInfluence: no combat")?;
     if combat.phase != CombatPhase::AssignDamage {
         return Err("PayThugsDamageInfluence: only allowed in AssignDamage phase");
-    }
-    if !combat.units_allowed {
-        return Err("PayThugsDamageInfluence: units are not allowed in this combat");
     }
 
     if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
@@ -1669,30 +1780,32 @@ pub(crate) fn damage_assignment_options(
     enemy: &CombatEnemy,
     attack: &EffectiveEnemyAttack,
 ) -> DamageAssignmentOptions {
-    if let Some(redirected_unit) = combat
-        .damage_redirects
-        .get(enemy.instance_id.as_str())
-        .and_then(|redirected_id| {
-            player
-                .units
-                .iter()
-                .find(|unit| unit.instance_id.as_str() == redirected_id.as_str())
-        })
-        .filter(|unit| unit_can_absorb_damage(combat, &player.id, unit))
-    {
-        return DamageAssignmentOptions {
-            hero_allowed: false,
-            eligible_unit_ids: vec![redirected_unit.instance_id.clone()],
-            forced_unit_id: Some(redirected_unit.instance_id.clone()),
-        };
+    if !enemy.is_volkare() {
+        if let Some(redirected_unit) = combat
+            .damage_redirects
+            .get(enemy.instance_id.as_str())
+            .and_then(|redirected_id| {
+                player
+                    .units
+                    .iter()
+                    .find(|unit| unit.instance_id.as_str() == redirected_id.as_str())
+            })
+            .filter(|unit| unit_can_absorb_damage(combat, player, unit))
+        {
+            return DamageAssignmentOptions {
+                hero_allowed: false,
+                eligible_unit_ids: vec![redirected_unit.instance_id.clone()],
+                forced_unit_id: Some(redirected_unit.instance_id.clone()),
+            };
+        }
     }
 
     let eligible_unit_ids = player
         .units
         .iter()
         .filter(|unit| {
-            unit_can_absorb_damage(combat, &player.id, unit)
-                && attack.allows_unit_assignment(combat, &enemy.instance_id, &unit.instance_id)
+            unit_can_absorb_damage(combat, player, unit)
+                && attack.allows_unit_assignment(combat, enemy, &unit.instance_id)
         })
         .map(|unit| unit.instance_id.clone())
         .collect();
@@ -1718,17 +1831,40 @@ pub(crate) struct EffectiveEnemyAttack {
 }
 
 impl EffectiveEnemyAttack {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        damage: u32,
+        element: Element,
+        is_poison: bool,
+        is_paralyze: bool,
+        is_vampiric: bool,
+    ) -> Self {
+        Self {
+            damage,
+            reduced_to_zero: false,
+            absorbed_damage: 0,
+            element,
+            is_swift: false,
+            is_poison,
+            is_paralyze,
+            is_assassination: false,
+            is_brutal: false,
+            is_vampiric,
+        }
+    }
+
     pub(crate) fn allows_unit_assignment(
         &self,
         combat: &CombatState,
-        enemy_id: &CombatInstanceId,
+        enemy: &CombatEnemy,
         unit_id: &UnitInstanceId,
     ) -> bool {
         !self.is_assassination
-            || combat
-                .damage_redirects
-                .get(enemy_id.as_str())
-                .is_some_and(|redirected| redirected == unit_id.as_str())
+            || (!enemy.is_volkare()
+                && combat
+                    .damage_redirects
+                    .get(enemy.instance_id.as_str())
+                    .is_some_and(|redirected| redirected == unit_id.as_str()))
     }
 
     pub(crate) fn damage_to_target(&self) -> u32 {
@@ -1748,6 +1884,19 @@ impl EffectiveEnemyAttack {
     }
 }
 
+fn recorded_absorbed_damage(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    attack_index: usize,
+) -> u32 {
+    combat
+        .attack_damage_absorbed
+        .get(enemy.instance_id.as_str())
+        .and_then(|attacks| attacks.get(&attack_index))
+        .copied()
+        .unwrap_or(0)
+}
+
 pub(crate) fn effective_enemy_attack(
     combat: &CombatState,
     enemy: &CombatEnemy,
@@ -1756,6 +1905,24 @@ pub(crate) fn effective_enemy_attack(
     modifiers: &[ActiveModifier],
     player_id: &PlayerId,
 ) -> EffectiveEnemyAttack {
+    // General Volkare's stronger Arcane Immunity ignores all attack stat modifiers,
+    // element conversions, ability nullifiers (even `ignore_arcane_immunity: true`),
+    // and Cumbersome reductions.
+    if enemy.is_volkare() {
+        let (damage, element, is_swift) = get_enemy_attack_info(def, attack_index);
+        return EffectiveEnemyAttack {
+            damage,
+            reduced_to_zero: false,
+            absorbed_damage: recorded_absorbed_damage(combat, enemy, attack_index),
+            element,
+            is_swift,
+            is_poison: has_ability(def, EnemyAbilityType::Poison),
+            is_paralyze: has_ability(def, EnemyAbilityType::Paralyze),
+            is_assassination: has_ability(def, EnemyAbilityType::Assassination),
+            is_brutal: has_ability(def, EnemyAbilityType::Brutal),
+            is_vampiric: has_ability(def, EnemyAbilityType::Vampiric),
+        };
+    }
     let city_color = effective_city_color_for_enemy(combat, enemy);
     let (base_damage, printed_element, _) =
         get_enemy_attack_info_with_city(def, attack_index, city_color);
@@ -1787,8 +1954,7 @@ pub(crate) fn effective_enemy_attack(
     let has_ability = |ability| effects.attack_has_ability(attack_index, ability, city_color);
     let (change, minimum) = get_enemy_attack_modifier_for_player(
         modifiers,
-        &enemy.instance_id,
-        &enemy.enemy_id,
+        enemy,
         attack_index,
         Some(player_id),
     );
@@ -1813,12 +1979,7 @@ pub(crate) fn effective_enemy_attack(
             reduction.saturating_add(legacy_total.saturating_sub(earlier_damage).min(base_damage));
     }
     let damage = modified_damage.saturating_sub(reduction);
-    let absorbed_damage = combat
-        .attack_damage_absorbed
-        .get(id)
-        .and_then(|attacks| attacks.get(&attack_index))
-        .copied()
-        .unwrap_or(0);
+    let absorbed_damage = recorded_absorbed_damage(combat, enemy, attack_index);
     EffectiveEnemyAttack {
         damage,
         reduced_to_zero: damage == 0 && modified_damage.max(base_damage) > 0,
@@ -1840,7 +2001,10 @@ pub(crate) fn next_cumbersome_attack(
     modifiers: &[ActiveModifier],
     player_id: &PlayerId,
 ) -> Option<usize> {
-    let def = get_enemy(enemy.enemy_id.as_str())?;
+    if enemy.is_volkare() {
+        return None;
+    }
+    let def = enemy_definition(enemy)?;
     if !effective_enemy_has_ability(
         def,
         enemy.instance_id.as_str(),
@@ -1856,7 +2020,7 @@ pub(crate) fn next_cumbersome_attack(
     })
 }
 
-/// Shared Dueling target eligibility: assigned to `player_id`, alive, and attacks not skipped.
+/// Shared Dueling target eligibility: assigned to `player_id`, alive, not Volkare, and attacks not skipped.
 pub(crate) fn is_eligible_dueling_target(
     combat: &CombatState,
     enemy: &CombatEnemy,
@@ -1864,6 +2028,7 @@ pub(crate) fn is_eligible_dueling_target(
     modifiers: &[ActiveModifier],
 ) -> bool {
     !enemy.is_defeated
+        && is_targetable_by_player_effects(enemy)
         && player_faces_enemy(combat, player_id.as_str(), enemy)
         && !is_enemy_attacks_skipped_for_player(modifiers, enemy.instance_id.as_str(), Some(player_id))
 }
@@ -1876,10 +2041,13 @@ pub(crate) fn has_cumbersome_enemy_in_combat(
     player_id: &PlayerId,
 ) -> bool {
     combat.enemies.iter().any(|enemy| {
-        if enemy.is_defeated || !player_faces_enemy(combat, player_id.as_str(), enemy) {
+        if enemy.is_defeated
+            || !is_targetable_by_player_effects(enemy)
+            || !player_faces_enemy(combat, player_id.as_str(), enemy)
+        {
             return false;
         }
-        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+        let Some(def) = enemy_definition(enemy) else {
             return false;
         };
         effective_enemy_has_ability(
@@ -1901,22 +2069,21 @@ pub(crate) fn can_attack_player(
     !enemy.is_defeated
         && !enemy.is_summoner_hidden
         && player_faces_enemy(combat, player_id.as_str(), enemy)
-        && !is_enemy_attacks_skipped_for_player(modifiers, enemy.instance_id.as_str(), Some(player_id))
+        && (!is_targetable_by_player_effects(enemy)
+            || !is_enemy_attacks_skipped_for_player(
+                modifiers,
+                enemy.instance_id.as_str(),
+                Some(player_id),
+            ))
 }
 
 pub(crate) fn attack_is_prevented(enemy: &CombatEnemy, index: usize) -> bool {
-    enemy.attacks_blocked.get(index).copied().unwrap_or(false)
-        || enemy.attacks_cancelled.get(index).copied().unwrap_or(false)
+    enemy.attack_is_prevented(index)
 }
 
 /// Whether `attack_index` still needs damage assigned (not blocked, cancelled, or fully assigned).
 pub(crate) fn attack_awaits_assignment(enemy: &CombatEnemy, attack_index: usize) -> bool {
-    !attack_is_prevented(enemy, attack_index)
-        && !enemy
-            .attacks_damage_assigned
-            .get(attack_index)
-            .copied()
-            .unwrap_or(true)
+    enemy.attack_awaits_assignment(attack_index)
 }
 
 /// Unassigned damage left on `attack_index` for `player_id`.
@@ -1953,7 +2120,7 @@ pub(crate) fn unassigned_attacks<'a>(
         .enumerate()
         .filter(move |(_, enemy)| can_attack_player(combat, enemy, player_id, modifiers))
         .flat_map(move |(enemy_index, enemy)| {
-            get_enemy(enemy.enemy_id.as_str())
+            enemy_definition(enemy)
                 .into_iter()
                 .flat_map(move |def| {
                     (0..attack_count(def)).filter_map(move |attack_index| {
@@ -1971,16 +2138,15 @@ pub(crate) fn unassigned_attacks<'a>(
 /// Check whether an enemy still has `resist` after active resistance-removal modifiers for `player_id`.
 pub(crate) fn enemy_has_resistance(
     modifiers: &[ActiveModifier],
-    instance_id: &CombatInstanceId,
-    enemy_id: &EnemyId,
+    enemy: &CombatEnemy,
     resist: ResistanceElement,
     player_id: Option<&PlayerId>,
 ) -> bool {
-    get_enemy(enemy_id.as_str()).is_some_and(|def| {
+    enemy_definition(enemy).is_some_and(|def| {
         def.resistances.contains(&resist)
-            && !modifiers
-                .iter()
-                .any(|modifier| resistance_removed(modifier, instance_id, resist, player_id))
+            && !modifiers.iter().any(|modifier| {
+                resistance_removed(modifier, &enemy.instance_id, resist, player_id)
+            })
     })
 }
 
@@ -2029,18 +2195,19 @@ pub(crate) fn has_defeat_if_blocked_for_player(
     .any(|m| matches!(&m.effect, ModifierEffect::DefeatIfBlocked))
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fortification {
     None,
     Single,
     Double,
+    Triple,
 }
 
 impl Fortification {
     pub(crate) fn allows(&self, attack_type: CombatType) -> bool {
         match attack_type {
             CombatType::Melee => true,
-            CombatType::Siege => *self != Self::Double,
+            CombatType::Siege => matches!(self, Self::None | Self::Single),
             CombatType::Ranged => *self == Self::None,
         }
     }
@@ -2056,16 +2223,36 @@ pub(crate) fn enemy_fortification(
     let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, player_id);
     let printed = has_ability(def, EnemyAbilityType::Fortified)
         && effects.nullifiers(EnemyAbilityType::Fortified).next().is_none();
-    // Only the garrison benefits during an assault. Direct fortified encounters
-    // without assault provenance apply the site flag to the whole encounter.
-    let site = combat.is_at_fortified_site
-        && (combat.assault_origin.is_none() || enemy.is_required_for_conquest)
+    let ignore_site = player_id.is_some_and(|pid| {
+        crate::modifiers::modifiers_for(modifiers, crate::modifiers::ModifierTarget::Player(pid))
+            .any(|m| {
+                matches!(
+                    m.effect,
+                    ModifierEffect::RuleOverride {
+                        rule: mk_types::modifier::RuleOverride::IgnoreFortification,
+                    }
+                )
+            })
+    });
+    // Only the garrison (or Volkare's troops in Volkare combat) benefits from site/wall
+    // fortification; provoked rampaging enemies (`is_required_for_conquest == false`) stay
+    // unfortified. Direct non-Volkare encounters without assault provenance apply to all.
+    let applies_to_enemy = if combat.is_volkare_combat() {
+        enemy.is_required_for_conquest
+    } else {
+        combat.assault_origin.is_none() || enemy.is_required_for_conquest
+    };
+    let can_gain_positional = applies_to_enemy
+        && !ignore_site
         && !has_ability(def, EnemyAbilityType::Unfortified)
         && effects.keeps_granted_ability(EnemyAbilityType::Fortified);
-    match (printed, site) {
-        (true, true) => Fortification::Double,
-        (true, false) | (false, true) => Fortification::Single,
-        (false, false) => Fortification::None,
+    let site = combat.is_at_fortified_site && can_gain_positional;
+    let wall = combat.is_wall_fortified && can_gain_positional;
+    match u8::from(printed) + u8::from(site) + u8::from(wall) {
+        0 => Fortification::None,
+        1 => Fortification::Single,
+        2 => Fortification::Double,
+        _ => Fortification::Triple,
     }
 }
 

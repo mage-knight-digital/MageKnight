@@ -23,6 +23,20 @@ export const GAME_SEAT_CONTROLLER_LOCAL = "local" as const;
 
 export type GameSeatController = typeof GAME_SEAT_CONTROLLER_LOCAL;
 
+export const VARIANT_LABEL_RANDOM_CITIES = "Random Cities" as const;
+export const VARIANT_LABEL_RANDOM_TILE_ORIENTATION = "Random Tile Orientation" as const;
+export const VARIANT_LABEL_AMBUSH = "Ambush" as const;
+export const VARIANT_LABEL_AMBUSH_FULL = "Ambush Variant" as const;
+export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
+/** Minimum valid standard city level (Megapolis 2-24 is out of scope). */
+export const MIN_CITY_LEVEL = 1 as const;
+/** Maximum valid standard city level (Megapolis 2-24 is out of scope). */
+export const MAX_CITY_LEVEL = 11 as const;
+
+export function isValidCityLevel(level: number): boolean {
+  return Number.isInteger(level) && level >= MIN_CITY_LEVEL && level <= MAX_CITY_LEVEL;
+}
+
 export const DAY_NIGHT_MODE_STANDARD = "standard" as const;
 export const DAY_NIGHT_MODE_ALL_DAY = "all_day" as const;
 export const DAY_NIGHT_MODE_ALL_NIGHT = "all_night" as const;
@@ -182,4 +196,23 @@ export interface GameConfig {
 
   /** Optional Day/Night sequence override (defaults to standard alternating Day/Night). */
   readonly dayNightSequence?: DayNightSequenceConfig;
+
+  /** Optional Full Cooperation Balanced Development scoring variant (`coop_lowest_only`). */
+  readonly balancedDevelopment?: boolean;
+
+  /** Optional Shades of Tezla "Just Fame" variant (no faction tokens, +1 Fame per faction enemy). */
+  readonly justFameVariant?: boolean;
+
+  /** Optional Random Cities variant (draw city color randomly from a shuffled pool on reveal). */
+  readonly randomCities?: boolean;
+
+  /** Optional Random Tile Orientation variant (roll uniform 0..=5 rotation on reveal). */
+  readonly randomTileOrientation?: boolean;
+
+  /** Optional Shades of Tezla Ambush Variant (all non-starting-tile rampaging enemies gain Ambush). */
+  readonly ambushVariant?: boolean;
+  /** Optional Shades of Tezla Pursuit Variant (rampaging enemies on newly revealed tiles pursue the revealing player). */
+  readonly pursuitVariant?: boolean;
+  /** Optional Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end. */
+  readonly controlOverOffers?: boolean;
 }

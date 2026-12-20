@@ -1,20 +1,24 @@
-import { formatEntityName } from "@mage-knight/shared";
+import { formatEntityName, splitPascalCase } from "@mage-knight/shared";
 import {
+  ACTION_ADD_RAMPAGING_HEX,
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
+  ACTION_CONFIRM_RAMPAGING_CHALLENGE,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  VOLKARE_ATTACK_FLEE,
+  VOLKARE_ATTACK_FULL_TURN,
+  VOLKARE_ATTACK_LIMITED,
   type LegalAction,
   actionData,
   actionType,
 } from "../rust/types";
 
-/** Insert spaces before capitals in PascalCase: "EndTurn" → "End Turn". */
-function humanizeVariant(name: string): string {
-  return name.replace(/([a-z])([A-Z])/g, "$1 $2");
-}
-
 /** Format a LegalAction into a concise human-readable label. */
 export function formatAction(action: LegalAction): string {
+  if (action === ACTION_CONFIRM_RAMPAGING_CHALLENGE) {
+    return "Enter Combat";
+  }
   if (typeof action === "string") {
     switch (action) {
       case "EndTurn":
@@ -25,13 +29,25 @@ export function formatAction(action: LegalAction): string {
         return "Declare Rest";
       case "ForfeitTurn":
         return "Forfeit Turn";
+      case "RotateMasterOfChaosFree":
+        return "Master of Chaos (free advance)";
       case ACTION_CANCEL_COOPERATIVE_PROPOSAL:
         return "Cancel cooperative assault";
       default:
-        return humanizeVariant(action);
+        return splitPascalCase(action);
     }
   }
 
+  if (ACTION_RESOLVE_VOLKARE_ATTACK in action) {
+    switch (action.ResolveVolkareAttack.decision) {
+      case VOLKARE_ATTACK_LIMITED:
+        return "Face Volkare (Limited)";
+      case VOLKARE_ATTACK_FULL_TURN:
+        return "Face Volkare (Full Turn)";
+      case VOLKARE_ATTACK_FLEE:
+        return "Flee";
+    }
+  }
   if (ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
     const coord = action.ProposeCooperativeAssault.hex_coord;
     return `Propose cooperative assault (${coord.q},${coord.r})`;
@@ -56,6 +72,9 @@ export function formatAction(action: LegalAction): string {
   if ("SelectTactic" in action) {
     return `Tactic: ${formatEntityName(action.SelectTactic.tactic_id)}`;
   }
+  if ("RemoveTactic" in action) {
+    return `Remove tactic: ${formatEntityName(action.RemoveTactic.tactic_id)}`;
+  }
   if ("Move" in action) {
     const t = action.Move.target;
     return `Move to (${t.q},${t.r})`;
@@ -69,8 +88,15 @@ export function formatAction(action: LegalAction): string {
   if ("ChallengeRampaging" in action) {
     return "Challenge rampaging";
   }
+  if (ACTION_ADD_RAMPAGING_HEX in action) {
+    const h = action.AddRampagingHex.hex;
+    return `Add rampaging (${h.q},${h.r})`;
+  }
   if ("UseSkill" in action) {
     return `Skill: ${formatEntityName(action.UseSkill.skill_id)}`;
+  }
+  if ("FlipSkillBack" in action) {
+    return `Flip back: ${formatEntityName(action.FlipSkillBack.skill_id)}`;
   }
   if ("RecruitUnit" in action) {
     return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}`;
@@ -95,7 +121,7 @@ export function formatAction(action: LegalAction): string {
   // Fallback: humanize variant name + first string field value
   const type = actionType(action);
   const data = actionData(action);
-  const label = humanizeVariant(type);
+  const label = splitPascalCase(type);
   if (data) {
     const firstVal = Object.values(data).find((v) => typeof v === "string");
     if (firstVal) return `${label}: ${formatEntityName(firstVal)}`;

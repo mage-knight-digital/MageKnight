@@ -29,12 +29,13 @@ import {
   useContext,
   useState,
   useCallback,
+  useMemo,
   useRef,
   useEffect,
   type ReactNode,
 } from "react";
 import { useAnimationDispatcher } from "./AnimationDispatcherContext";
-import { ReplayContext } from "../context/ReplayContext";
+import { ReplayContext } from "./ReplayContext";
 
 export type IntroPhase =
   | "idle" // Before game loads
@@ -222,15 +223,18 @@ export function GameIntroProvider({
   // Your side of the table comes out with the tactics: which one to pick depends on your hand
   const shouldRevealUI = phase === "tactics" || phase === "ui-settle" || phase === "complete";
 
-  const value: GameIntroContextValue = {
-    phase,
-    isIntroComplete: phase === "complete",
-    shouldRevealManaSource,
-    shouldRevealUI,
-    startIntro,
-    getTileDelay,
-    getEnemyDelay,
-  };
+  const value = useMemo<GameIntroContextValue>(
+    () => ({
+      phase,
+      isIntroComplete: phase === "complete",
+      shouldRevealManaSource,
+      shouldRevealUI,
+      startIntro,
+      getTileDelay,
+      getEnemyDelay,
+    }),
+    [phase, shouldRevealManaSource, shouldRevealUI, startIntro, getTileDelay, getEnemyDelay]
+  );
 
   return (
     <GameIntroContext.Provider value={value}>

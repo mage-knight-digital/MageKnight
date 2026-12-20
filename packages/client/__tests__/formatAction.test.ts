@@ -1,7 +1,22 @@
 import { describe, expect, it } from "bun:test";
+import {
+  VOLKARE_ATTACK_FLEE,
+  VOLKARE_ATTACK_FULL_TURN,
+  VOLKARE_ATTACK_LIMITED,
+} from "../src/rust/types";
 import { formatAction } from "../src/utils/formatAction";
 
 describe("formatAction", () => {
+  it("labels all three responses to Volkare", () => {
+    for (const [decision, label] of [
+      [VOLKARE_ATTACK_LIMITED, "Face Volkare (Limited)"],
+      [VOLKARE_ATTACK_FULL_TURN, "Face Volkare (Full Turn)"],
+      [VOLKARE_ATTACK_FLEE, "Flee"],
+    ] as const) {
+      expect(formatAction({ ResolveVolkareAttack: { decision } })).toBe(label);
+    }
+  });
+
   it("formats card play variants using typed fields", () => {
     expect(formatAction({ PlayCardBasic: { hand_index: 0, card_id: "march" } })).toBe(
       "Play March (basic)"
@@ -29,6 +44,10 @@ describe("formatAction", () => {
       formatAction({ ChooseLevelUpSkill: { skill_index: 0, from_common_pool: true } })
     ).toBe("Level skill #0 (common)");
     expect(formatAction("EndTurn")).toBe("End Turn");
+    expect(formatAction("RotateMasterOfChaosFree")).toBe("Master of Chaos (free advance)");
+    expect(formatAction({ FlipSkillBack: { skill_id: "krang_arcane_disguise" } })).toBe(
+      "Flip back: Arcane Disguise",
+    );
     expect(formatAction("BurnMonastery")).toBe("Burn Monastery");
     expect(formatAction({ SelectArtifact: { card_id: "banner_of_glory" } })).toBe(
       "Select Artifact: Banner of Glory"

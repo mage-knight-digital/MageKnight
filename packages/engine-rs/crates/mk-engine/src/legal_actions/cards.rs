@@ -46,6 +46,22 @@ fn has_attack_conversion_modifier(state: &GameState, player_idx: usize) -> bool 
     })
 }
 
+/// Check if the player has an active `SingleCardRanged` modifier (*Ghostly Elixir*).
+fn has_single_card_ranged_modifier(state: &GameState, player_idx: usize) -> bool {
+    has_player_modifier(state, player_idx, |effect| {
+        matches!(effect, ModifierEffect::SingleCardRanged)
+    })
+}
+
+/// Whether `card_id` is a standalone Action card eligible for *Ghostly Elixir* in `RangedSiege`.
+fn is_ghostly_elixir_card(card_def: &CardDefinition, card_id: &CardId) -> bool {
+    matches!(
+        card_def.card_type,
+        DeedCardType::BasicAction | DeedCardType::AdvancedAction
+    ) && card_id.as_str() != mk_data::cards::CARD_CONCENTRATION
+        && card_id.as_str() != mk_data::cards::CARD_MAXIMAL_EFFECT
+}
+
 /// Check if the player has an active modifier that converts/mirrors Ranged attacks
 /// into Siege attacks during `RangedSiege` (`AddSiegeToAttacks` or `BowAttackTransformation`).
 fn has_ranged_to_siege_modifier(state: &GameState, player_idx: usize) -> bool {
@@ -81,6 +97,8 @@ struct NormalPlayabilityContext {
     is_interacting: bool,
     has_taken_action: bool,
     has_combatted: bool,
+    pursuit_resolved: bool,
+    in_maze_entry: bool,
 }
 
 impl NormalPlayabilityContext {
@@ -88,40 +106,53 @@ impl NormalPlayabilityContext {
         let player = &state.players[player_idx];
         let is_resting = player.flags.contains(PlayerFlags::IS_RESTING);
         let has_rested = player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN);
-        let is_interacting = (player.flags.contains(PlayerFlags::IS_INTERACTING)
-            && !is_resting
-            && !has_rested)
-            || player.flags.contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+        let is_interacting = crate::card_play::is_player_interacting(player);
         Self {
             is_resting,
             has_rested,
             is_interacting,
             has_taken_action: player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
             has_combatted: player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN),
+            pursuit_resolved: player
+                .flags
+                .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
+            in_maze_entry: player.maze_entry.is_some(),
         }
     }
 
-    fn is_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+    fn is_effect_dominated(
+        &self,
+        effect: &CardEffect,
+        categories: &[CardCategory],
+        transformed: bool,
+    ) -> bool {
+        let combat_only = if transformed {
+            is_effect_combat_only(effect)
+        } else {
+            is_combat_only(categories)
+        };
         (!self.is_interacting && is_influence_only(effect))
-            || ((self.is_interacting
-                || self.is_resting
-                || self.has_rested
-                || self.has_taken_action)
+            || (!self.in_maze_entry
+                && (self.is_interacting
+                    || self.is_resting
+                    || self.has_rested
+                    || self.has_taken_action
+                    || self.pursuit_resolved)
                 && is_move_only(effect))
-            || is_combat_only(categories)
+            || combat_only
     }
 
     /// Normal sideways rules:
     /// - While resting or after rest: no sideways plays.
     /// - While interacting (or Peaceful Moment healing window): Influence only.
-    /// - After combat: skip sideways Move (nearly worthless to move 1 after combat).
+    /// - After combat or Pursuit movement end (outside Maze entry): skip sideways Move.
     /// - Otherwise: Move only (no influence outside site interaction).
     fn allowed_sideways(&self) -> Option<SidewaysAs> {
         if self.is_resting || self.has_rested {
             None
         } else if self.is_interacting {
             Some(SidewaysAs::Influence)
-        } else if self.has_combatted {
+        } else if self.has_combatted || (self.pursuit_resolved && !self.in_maze_entry) {
             None
         } else {
             Some(SidewaysAs::Move)
@@ -134,6 +165,8 @@ impl NormalPlayabilityContext {
 pub(crate) struct CombatPlayabilityContext {
     phase: CombatPhase,
     has_attack_conversion: bool,
+    has_single_card_ranged: bool,
+    allow_single_card_ranged: bool,
     has_cumbersome_enemy: bool,
     has_ranged_hittable_enemy: bool,
     has_non_arcane_immune_enemy: bool,
@@ -181,6 +214,9 @@ impl CombatPlayabilityContext {
             phase,
             has_attack_conversion: in_ranged_siege
                 && has_attack_conversion_modifier(state, player_idx),
+            has_single_card_ranged: in_ranged_siege
+                && has_single_card_ranged_modifier(state, player_idx),
+            allow_single_card_ranged: false,
             has_cumbersome_enemy: in_block && has_cumbersome_enemy(state, player_idx),
             has_ranged_hittable_enemy,
             has_non_arcane_immune_enemy,
@@ -225,9 +261,25 @@ impl CardEnumerationMode {
         }
     }
 
-    fn is_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+    fn for_card(self, card_def: &CardDefinition, card_id: &CardId) -> Self {
         match self {
-            Self::Normal(ctx) => ctx.is_effect_dominated(effect, categories),
+            Self::Normal(ctx) => Self::Normal(ctx),
+            Self::Combat(mut ctx) => {
+                ctx.allow_single_card_ranged =
+                    ctx.has_single_card_ranged && is_ghostly_elixir_card(card_def, card_id);
+                Self::Combat(ctx)
+            }
+        }
+    }
+
+    fn is_effect_dominated(
+        &self,
+        effect: &CardEffect,
+        categories: &[CardCategory],
+        transformed: bool,
+    ) -> bool {
+        match self {
+            Self::Normal(ctx) => ctx.is_effect_dominated(effect, categories, transformed),
             Self::Combat(ctx) => ctx.is_card_effect_dominated(effect),
         }
     }
@@ -298,24 +350,35 @@ fn enumerate_hand_cards(
                 card_def: &card_def,
             };
 
+            let basic_effect = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                player_idx,
+                card_id.as_str(),
+                &card_def.basic_effect,
+            );
+
+            let card_mode = mode.for_card(&card_def, card_id);
+
             // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
-            if !mode.is_effect_dominated(&card_def.basic_effect, card_def.basic_categories)
+            if !card_mode.is_effect_dominated(
+                &basic_effect,
+                card_def.basic_categories,
+                matches!(basic_effect, std::borrow::Cow::Owned(_)),
+            )
                 && can_pay_from_hand(
-                    state,
-                    player_idx,
-                    &card_def,
-                    EffectMode::Basic,
-                    None,
-                    Some(hand_index),
-                )
-                && is_effect_playable_with_ctx(
-                    state,
-                    player_idx,
-                    hand_index,
-                    &card_def.basic_effect,
-                    mode.combat_ctx(),
-                )
-            {
+                state,
+                player_idx,
+                &card_def,
+                EffectMode::Basic,
+                None,
+                Some(hand_index),
+            ) && is_effect_playable_with_ctx(
+                state,
+                player_idx,
+                hand_index,
+                &basic_effect,
+                card_mode.combat_ctx(),
+            ) {
                 basic_actions.push(LegalAction::PlayCardBasic {
                     hand_index,
                     card_id: card_id.clone(),
@@ -323,7 +386,7 @@ fn enumerate_hand_cards(
             }
 
             // Category 3: PlayCardPowered — allowed during rest (FAQ S3).
-            enumerate_powered_card(state, player_idx, &entry, mode, &mut powered_actions);
+            enumerate_powered_card(state, player_idx, &entry, card_mode, &mut powered_actions);
         }
 
         // Category 4: PlayCardSideways.
@@ -358,16 +421,23 @@ fn enumerate_powered_card(
     // during a time-bent turn or when extra turns are forbidden (flipped token / Step 8 invitee).
     let time_bending_blocked = entry.card_id.as_str() == CARD_SPACE_BENDING
         && crate::cooperative_assault::is_time_bending_blocked(state, player_idx);
+    let powered_effect = crate::skills::skills_complex::apply_shapeshift_for_card(
+        state,
+        player_idx,
+        entry.card_id.as_str(),
+        &entry.card_def.powered_effect,
+    );
     if time_bending_blocked
         || mode.is_effect_dominated(
-            &entry.card_def.powered_effect,
+            &powered_effect,
             entry.card_def.powered_categories,
+            matches!(powered_effect, std::borrow::Cow::Owned(_)),
         )
         || !is_effect_playable_with_ctx(
             state,
             player_idx,
             entry.hand_index,
-            &entry.card_def.powered_effect,
+            &powered_effect,
             mode.combat_ctx(),
         )
     {
@@ -571,18 +641,25 @@ fn has_playable_card_boost_target(
                 return false;
             }
 
+            let target_powered = crate::skills::skills_complex::apply_shapeshift_for_card(
+                state,
+                player_idx,
+                target_card_id.as_str(),
+                &target_def.powered_effect,
+            );
+
             // Powered target effect itself must be resolvable in current context
             // and remain resource-payable after spending the booster's payment.
             if !is_resolvable_excluding_hand_index(
                 state,
                 player_idx,
-                &target_def.powered_effect,
+                &target_powered,
                 source_hand_index,
             ) || booster_payment.is_some_and(|payment| {
                 !payment_preserves_effect_resources(
                     state,
                     player_idx,
-                    &target_def.powered_effect,
+                    &target_powered,
                     payment,
                 )
             }) {
@@ -591,7 +668,7 @@ fn has_playable_card_boost_target(
 
             // In combat, the target's powered effect must not be dominated in the current phase.
             if let Some(ctx) = combat_ctx {
-                if is_dominated_in_combat(ctx, &target_def.powered_effect) {
+                if is_dominated_in_combat(ctx, &target_powered) {
                     return false;
                 }
             }
@@ -608,7 +685,7 @@ fn has_playable_card_boost_target(
                 })
                 .collect();
 
-            discard_costs_payable_with_hand(&target_def.powered_effect, &remaining_hand)
+            discard_costs_payable_with_hand(&target_powered, &remaining_hand)
         })
 }
 
@@ -708,7 +785,7 @@ enum EffectLeafClass {
     /// Always-useful resource/card-flow effects (`GainMana`, `DrawCards`, `CardBoost`).
     ResourceFlow,
     /// Neutral for move/influence gating outside combat, yet tactically useful in all combat phases
-    /// (`GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`).
+    /// (`GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`, `FamePerEnemyDefeated`).
     NeutralCombatUseful,
     /// Neutral for move/influence gating and not tactically useful on its own in combat
     /// (`ChangeReputation`, `GainFame`, `TakeWound`, `Noop`, `Cure`, unit/banner/hand-limit effects).
@@ -741,12 +818,30 @@ impl EffectLeafClass {
         )
     }
 
+    fn is_combat_leaf(self) -> bool {
+        matches!(
+            self,
+            Self::Attack(_)
+                | Self::RangedOrMeleeSpellAttack
+                | Self::Block
+                | Self::SkipEnemyAttack
+                | Self::SelectCombatEnemy { .. }
+                | Self::StripFortificationOrResistance
+        )
+    }
+
+    fn allows_combat_only(self) -> bool {
+        self.is_combat_leaf() || matches!(self, Self::Disease | Self::Neutral)
+    }
+
     /// Whether a single leaf provides tactical value in the given combat phase and state.
     fn is_useful_in_combat_phase(self, ctx: &CombatPlayabilityContext) -> bool {
         match ctx.phase {
             CombatPhase::RangedSiege => match self {
                 Self::Attack(CombatType::Ranged | CombatType::Siege) => true,
-                Self::Attack(CombatType::Melee) => ctx.has_attack_conversion,
+                Self::Attack(CombatType::Melee) => {
+                    ctx.has_attack_conversion || ctx.allow_single_card_ranged
+                }
                 Self::RangedOrMeleeSpellAttack
                 | Self::SkipEnemyAttack
                 | Self::ResourceFlow
@@ -861,7 +956,9 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         CardEffect::GainBlock { .. } | CardEffect::GainBlockElement { .. } => {
             ClassifiedEffect::Leaf(EffectLeafClass::Block)
         }
-        CardEffect::GainHealing { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Healing),
+        CardEffect::GainHealing { .. } | CardEffect::ThrowAwayWoundFromDiscard => {
+            ClassifiedEffect::Leaf(EffectLeafClass::Healing)
+        }
         CardEffect::Disease => ClassifiedEffect::Leaf(EffectLeafClass::Disease),
         CardEffect::WingsOfNight => ClassifiedEffect::Leaf(EffectLeafClass::SkipEnemyAttack),
         CardEffect::SelectCombatEnemy { template } => {
@@ -899,7 +996,8 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         }
         CardEffect::GainCrystal { .. }
         | CardEffect::ConvertManaToCrystal
-        | CardEffect::ApplyModifier { .. } => {
+        | CardEffect::ApplyModifier { .. }
+        | CardEffect::FamePerEnemyDefeated { .. } => {
             ClassifiedEffect::Leaf(EffectLeafClass::NeutralCombatUseful)
         }
 
@@ -914,7 +1012,6 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::ReadyAllUnits
         | CardEffect::HealAllUnits
         | CardEffect::ActivateBannerProtection
-        | CardEffect::FamePerEnemyDefeated { .. }
         | CardEffect::GrantWoundImmunity
         | CardEffect::RushOfAdrenaline { .. }
         | CardEffect::EnergyFlow { .. }
@@ -1068,6 +1165,15 @@ pub(super) fn is_move_only(effect: &CardEffect) -> bool {
     .is_pure()
 }
 
+fn is_effect_combat_only(effect: &CardEffect) -> bool {
+    analyze_pure_utility(
+        effect,
+        EffectLeafClass::is_combat_leaf,
+        EffectLeafClass::allows_combat_only,
+    )
+    .is_pure()
+}
+
 /// Returns true if the effect tree contains `GainHealing` as a primary component.
 /// Cards with healing effects cannot be played face-up in combat (MK rules: healing icon).
 /// Checks top-level effects and direct Choice/Compound children only — does not flag cards
@@ -1188,5 +1294,34 @@ pub(crate) fn is_pending_option_dominated(
         is_dominated_in_combat(ctx, option)
     } else {
         (!is_interacting && is_influence_only(option)) || (is_interacting && is_move_only(option))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_combat_only_agrees_with_basic_action_categories() {
+        for &id in mk_data::cards::BASIC_ACTION_IDS
+            .iter()
+            .chain(mk_data::cards::HERO_CARD_IDS.iter())
+        {
+            let def = get_card(id).expect("basic/hero card ID must resolve");
+            assert_eq!(
+                is_effect_combat_only(&def.basic_effect),
+                is_combat_only(def.basic_categories),
+                "basic combat-only mismatch for {id}"
+            );
+            // Pre-existing catalog quirk: wolfhawk_swift_reflexes powered_categories includes
+            // Movement even though powered_effect is strictly Choice([Ranged 3, Block 3]).
+            if id != mk_data::cards::CARD_WOLFHAWK_SWIFT_REFLEXES {
+                assert_eq!(
+                    is_effect_combat_only(&def.powered_effect),
+                    is_combat_only(def.powered_categories),
+                    "powered combat-only mismatch for {id}"
+                );
+            }
+        }
     }
 }

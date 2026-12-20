@@ -11,8 +11,8 @@ use mk_data::enemies::{
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::units::{
     UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_CATAPULTS, UNIT_FORESTERS, UNIT_HERBALIST,
-    UNIT_HERO_BLUE, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS, UNIT_UTEM_CROSSBOWMEN,
-    UNIT_UTEM_GUARDSMEN,
+    UNIT_HERO_BLUE, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS,
+    UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_GUARDSMEN,
 };
 
 // =========================================================================
@@ -579,6 +579,347 @@ fn glade_wound_choice_enumeration() {
     assert!(actions.actions.iter().any(|a| matches!(a,
         LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Discard }
     )));
+}
+
+#[test]
+fn hidden_valley_resolve_glade_wound_skip_keeps_both_wounds() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
+    crate::movement::place_overlay_tile(&mut state, OverlayTileType::HiddenValley, coord).unwrap();
+    state.players[0].discard.push(CardId::from(CARD_WOUND));
+    state.players[0].pending.active = Some(ActivePending::GladeWoundChoice);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
+        epoch,
+    ).unwrap();
+
+    assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert!(!state.players[0].pending.has_active());
+}
+
+#[test]
+fn hidden_valley_commerce_recruitment_matches_magical_glade() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].reputation = 5; // Would shift non-glade recruitment costs.
+    let player_id = state.players[0].id.clone();
+
+    let make_site = |site_type: SiteType, is_burned: bool| Site {
+        site_type,
+        owner: None,
+        is_conquered: false,
+        is_burned,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    };
+
+    assert_eq!(
+        crate::commerce::site_type_to_recruit_site(SiteType::HiddenValley),
+        crate::commerce::site_type_to_recruit_site(SiteType::MagicalGlade)
+    );
+    assert_eq!(
+        crate::commerce::site_type_to_recruit_site(SiteType::HiddenValley),
+        Some(RecruitSite::MagicalGlade)
+    );
+
+    let hv_site = make_site(SiteType::HiddenValley, false);
+    let mg_site = make_site(SiteType::MagicalGlade, false);
+    let hv_burned = make_site(SiteType::HiddenValley, true);
+    assert!(crate::commerce::site_accessible_for_recruitment(&hv_site, &player_id, false));
+    assert!(!crate::commerce::site_accessible_for_recruitment(&hv_burned, &player_id, false));
+
+    let unit = mk_data::units::get_unit(mk_data::units::UNIT_MAGIC_FAMILIARS).unwrap();
+    let hv_cost = crate::commerce::compute_unit_recruit_cost(
+        &state,
+        0,
+        &hv_site,
+        RecruitSite::MagicalGlade,
+        unit,
+        10,
+    );
+    let mg_cost = crate::commerce::compute_unit_recruit_cost(
+        &state,
+        0,
+        &mg_site,
+        RecruitSite::MagicalGlade,
+        unit,
+        10,
+    );
+    assert_eq!(hv_cost, mg_cost);
+    assert_eq!(hv_cost, unit.influence_cost);
+}
+
+#[test]
+fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
+    crate::movement::place_overlay_tile(&mut state, OverlayTileType::HiddenValley, coord).unwrap();
+    assert_eq!(
+        crate::movement::get_effective_site_type(&state, coord),
+        Some(SiteType::HiddenValley)
+    );
+    state.players[0].influence_points = 0;
+    state.players[0].reputation = 5; // Must NOT grant bonus on HiddenValley.
+    state.offers.units = vec![
+        UnitId::from(UNIT_MAGIC_FAMILIARS),
+        UnitId::from(UNIT_PEASANTS),
+    ];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
+
+    let mut undo = UndoStack::new();
+    let before_interact = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        before_interact
+            .actions
+            .contains(&LegalAction::BeginInteraction),
+        "Hidden Valley overlay should enumerate BeginInteraction when Magic Familiars is in offer"
+    );
+    assert!(
+        !before_interact
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::RecruitUnit { .. })),
+        "RecruitUnit must not be enumerated before BeginInteraction"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "BeginInteraction on Hidden Valley must not apply reputation bonus"
+    );
+
+    // Gain exact influence cost via normal play progression (no rep bonus).
+    let unit = mk_data::units::get_unit(UNIT_MAGIC_FAMILIARS).unwrap();
+    state.players[0].influence_points = unit.influence_cost;
+    assert_eq!(
+        crate::commerce::compute_effective_influence(&state, 0),
+        unit.influence_cost
+    );
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::InteractSite { .. }
+                | LegalAction::HealUnitAtSite { .. }
+                | LegalAction::BuySpell { .. }
+                | LegalAction::LearnAdvancedAction { .. }
+                | LegalAction::BurnMonastery
+                | LegalAction::PlunderSite
+        )),
+        "Hidden Valley must not expose healing or non-glade commerce actions"
+    );
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS
+        )),
+        "Hidden Valley must not allow recruiting non-glade units"
+    );
+
+    let recruit_action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, offer_index: 0, .. }
+                if unit_id.as_str() == UNIT_MAGIC_FAMILIARS
+        ))
+        .expect("Hidden Valley overlay should enumerate Magic Familiars recruitment after BeginInteraction")
+        .clone();
+    assert_eq!(
+        recruit_action,
+        LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+            offer_index: 0,
+            influence_cost: unit.influence_cost,
+        }
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch).unwrap();
+    assert!(
+        state.players[0]
+            .units
+            .iter()
+            .any(|u| u.unit_id.as_str() == UNIT_MAGIC_FAMILIARS),
+        "Recruiting Magic Familiars on Hidden Valley overlay should add the unit"
+    );
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "Recruiting Magic Familiars on Hidden Valley must deduct exact base cost with zero rep delta"
+    );
+}
+
+#[test]
+fn magical_glade_recruits_magic_familiars_via_pipeline_without_reputation_or_healing() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    let _coord = place_player_on_site(&mut state, SiteType::MagicalGlade);
+    state.players[0].level = 3; // 2 command slots so the wounded unit doesn't fill the cap.
+    state.players[0].units.push(PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("wounded_peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].influence_points = 0;
+    state.players[0].reputation = 5; // Would grant +2 at inhabited sites.
+    state.offers.units = vec![
+        UnitId::from(UNIT_PEASANTS),
+        UnitId::from(UNIT_MAGIC_FAMILIARS),
+    ];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
+
+    let mut undo = UndoStack::new();
+    let before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        before.actions.contains(&LegalAction::BeginInteraction),
+        "Magical Glade should enumerate BeginInteraction when Magic Familiars is in offer"
+    );
+    assert!(
+        !before
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::BurnMonastery | LegalAction::PlunderSite)),
+        "Magical Glade must not expose BurnMonastery or PlunderSite"
+    );
+
+    let epoch = state.action_epoch;
+    let applied = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::BeginInteraction,
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        applied.events.iter().any(|e| matches!(
+            e,
+            mk_types::events::GameEvent::SiteInteractionStarted {
+                site_type: SiteType::MagicalGlade,
+                ..
+            }
+        )),
+        "BeginInteraction on Magical Glade should emit SiteInteractionStarted"
+    );
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "BeginInteraction on Magical Glade must not apply reputation bonus"
+    );
+
+    let unit = mk_data::units::get_unit(UNIT_MAGIC_FAMILIARS).unwrap();
+    state.players[0].influence_points = unit.influence_cost;
+    assert_eq!(
+        crate::commerce::compute_effective_influence(&state, 0),
+        unit.influence_cost
+    );
+
+    let during = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !during.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::InteractSite { .. }
+                | LegalAction::HealUnitAtSite { .. }
+                | LegalAction::BuySpell { .. }
+                | LegalAction::LearnAdvancedAction { .. }
+                | LegalAction::BurnMonastery
+                | LegalAction::PlunderSite
+        )),
+        "Magical Glade must not offer healing or non-glade commerce actions"
+    );
+    assert!(
+        !during.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS
+        )),
+        "Magical Glade must not allow recruiting Peasants"
+    );
+
+    let recruit_action = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+        offer_index: 1,
+        influence_cost: unit.influence_cost,
+    };
+    assert!(
+        during.actions.contains(&recruit_action),
+        "Magical Glade should enumerate RecruitUnit for Magic Familiars at exact base cost"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch).unwrap();
+    assert!(
+        state.players[0]
+            .units
+            .iter()
+            .any(|u| u.unit_id.as_str() == UNIT_MAGIC_FAMILIARS),
+        "Recruiting Magic Familiars on Magical Glade should add the unit"
+    );
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "Recruiting Magic Familiars on Magical Glade must deduct exact base cost with zero rep delta"
+    );
+}
+
+#[test]
+fn glade_and_hidden_valley_suppress_begin_interaction_without_glade_unit_or_when_burned() {
+    let undo = UndoStack::new();
+    for site_type in [SiteType::MagicalGlade, SiteType::HiddenValley] {
+        // Non-glade unit only.
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_player_on_site(&mut state, site_type);
+        state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&LegalAction::BeginInteraction),
+            "{site_type:?} must not enumerate BeginInteraction with only non-glade units in offer"
+        );
+
+        // Empty offer.
+        state.offers.units.clear();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&LegalAction::BeginInteraction),
+            "{site_type:?} must not enumerate BeginInteraction with empty unit offer"
+        );
+
+        // Glade-recruitable unit present, but site is burned.
+        state.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
+        state
+            .map
+            .hexes
+            .get_mut(&coord.key())
+            .unwrap()
+            .site
+            .as_mut()
+            .unwrap()
+            .is_burned = true;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&LegalAction::BeginInteraction),
+            "burned {site_type:?} must not enumerate BeginInteraction"
+        );
+    }
 }
 
 // =========================================================================
@@ -3826,6 +4167,8 @@ fn city_color_populated_on_tile_placement() {
         tile_deck: Default::default(),
         tile_slots: std::collections::BTreeMap::new(),
         walls: std::collections::BTreeSet::new(),
+        overlay_tiles: std::collections::BTreeMap::new(),
+        maze_path_shields: std::collections::BTreeMap::new(),
     };
 
     let center = HexCoord::new(0, 0);
@@ -8284,7 +8627,7 @@ fn mine_liberation_friendly_red_city_and_core_mine_separation() {
     let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Core8RedCity).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Core8RedCity, center, tile_hexes, 0);
     crate::movement::register_revealed_cities(&mut state, TileId::Core8RedCity, center, tile_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, center, tile_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, center, tile_hexes, 0, None);
 
     // City hex (CENTER) is friendly to all players with no owner/leader.
     let city_hex = state.map.hexes.get(&center.key()).unwrap();
@@ -8403,7 +8746,7 @@ fn mine_liberation_guardian_spawning_and_brown_substitute_exhaustion() {
     let center = HexCoord::new(6, -3);
     let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside2).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside2, center, tile_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0, None);
 
     let mine_offset = tile_hexes
         .iter()
@@ -8461,7 +8804,7 @@ fn mine_liberation_enter_site_negative_gates_and_substitute_skipping() {
     let center = HexCoord::new(6, -3);
     let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside2).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside2, center, tile_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0, None);
     let mine_offset = tile_hexes
         .iter()
         .find(|h| h.site_type == Some(SiteType::Mine))
@@ -8536,7 +8879,8 @@ fn mine_liberation_enter_site_negative_gates_and_substitute_skipping() {
             .any(|a| matches!(a, LegalAction::EnterSite)),
         "EnterSite must NOT enumerate when only SUBSTITUTE_BROWN_TOKEN_ID remains and brown piles are empty"
     );
-    let err = super::sites::apply_enter_site(&mut state_only_sub, 0)
+    let mut undo_sub = UndoStack::new();
+    let err = super::sites::apply_enter_site(&mut state_only_sub, 0, &mut undo_sub)
         .expect_err("direct apply_enter_site should fail when no fightable guardian exists");
     assert!(
         matches!(err, ApplyError::InternalError(ref msg) if msg == "EnterSite: no mine guardians available to fight"),
@@ -8566,7 +8910,7 @@ fn mine_liberation_combat_partial_victory_and_cross_player_liberation() {
     let cs_center = HexCoord::new(6, -3);
     let cs_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside3).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside3, cs_center, cs_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside3, cs_center, cs_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside3, cs_center, cs_hexes, 0, None);
     let cs_mine_local = cs_hexes
         .iter()
         .find(|h| h.site_type == Some(SiteType::Mine))
@@ -8649,7 +8993,7 @@ fn mine_liberation_combat_partial_victory_and_cross_player_liberation() {
     let core_center = HexCoord::new(9, 0);
     let core_hexes = mk_data::tiles::get_tile_hexes(TileId::Core8RedCity).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Core8RedCity, core_center, core_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, core_center, core_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, core_center, core_hexes, 0, None);
     let core_mine_local = core_hexes
         .iter()
         .find(|h| h.site_type == Some(SiteType::Mine))
@@ -8675,7 +9019,7 @@ fn mine_liberation_combat_partial_victory_and_cross_player_liberation() {
     let core2_center = HexCoord::new(12, 0);
     let core2_hexes = mk_data::tiles::get_tile_hexes(TileId::Core2).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Core2, core2_center, core2_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core2, core2_center, core2_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core2, core2_center, core2_hexes, 0, None);
     let core2_mine_local = core2_hexes
         .iter()
         .find(|h| h.site_type == Some(SiteType::Mine))

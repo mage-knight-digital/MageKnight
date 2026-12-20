@@ -10,9 +10,9 @@ use mk_types::state::*;
 use crate::undo::UndoStack;
 use crate::unit_eligibility::{heal_unit_target_indices, ready_unit_target_indices};
 
-use mk_types::pending::ChoiceResolution;
+use mk_types::pending::{ChoiceResolution, ManaOverloadTarget};
 
-use super::ResolveResult;
+use super::{ResolveResult, MAX_REPUTATION, MIN_REPUTATION};
 use super::utils::*;
 
 // =============================================================================
@@ -23,17 +23,193 @@ use super::utils::*;
 // Atomic effect handlers
 // =============================================================================
 
+fn record_mana_overload_target(
+    state: &mut GameState,
+    player_idx: usize,
+    target: ManaOverloadTarget,
+) {
+    if let Some(mo) = state.players[player_idx].pending.mana_overload.as_mut() {
+        if !mo.targets.contains(&target) {
+            mo.targets.push(target);
+        }
+    }
+}
+
+pub(super) fn apply_card_bonused_attack(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+    combat_type: CombatType,
+    element: Element,
+    source_card_id: Option<&CardId>,
+) -> Element {
+    let bonus = if source_card_id.is_some() {
+        crate::card_play::consume_attack_card_bonus(state, player_idx)
+    } else {
+        0
+    };
+    let total_amount = amount + bonus;
+    let effective_element = crate::combat::apply_attack_with_modifiers(
+        state,
+        player_idx,
+        total_amount,
+        combat_type,
+        element,
+    );
+    if total_amount > 0 {
+        record_mana_overload_target(
+            state,
+            player_idx,
+            ManaOverloadTarget::Attack {
+                combat_type,
+                element: effective_element,
+            },
+        );
+    }
+    effective_element
+}
+
+fn add_block_to_accumulator(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+    element: Element,
+) {
+    let acc = &mut state.players[player_idx].combat_accumulator;
+    acc.block += amount;
+    crate::combat::add_to_elemental(&mut acc.block_elements, element, amount);
+}
+
+/// Apply Mana Overload's +4 bonus to a single resolved target without re-recording
+/// or re-entering `BowAttackTransformation`.
+pub(super) fn apply_mana_overload_target(
+    state: &mut GameState,
+    player_idx: usize,
+    target: ManaOverloadTarget,
+) {
+    let bonus = crate::skills::skills_interactive::MANA_OVERLOAD_BONUS;
+    match target {
+        ManaOverloadTarget::Move => {
+            state.players[player_idx].move_points += bonus;
+        }
+        ManaOverloadTarget::Influence => {
+            state.players[player_idx].influence_points += bonus;
+        }
+        ManaOverloadTarget::Attack {
+            combat_type,
+            element,
+        } => {
+            if state.combat.is_some() {
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    player_idx,
+                    bonus,
+                    combat_type,
+                    element,
+                );
+            }
+        }
+        ManaOverloadTarget::Block { element } => {
+            if state.combat.is_some() {
+                add_block_to_accumulator(state, player_idx, bonus, element);
+            }
+        }
+    }
+}
+
+pub(super) fn apply_gain_move(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+) -> ResolveResult {
+    state.players[player_idx].move_points += amount;
+    if amount > 0 {
+        record_mana_overload_target(state, player_idx, ManaOverloadTarget::Move);
+    }
+    ResolveResult::Applied
+}
+
+pub(super) fn apply_gain_influence(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+) -> ResolveResult {
+    state.players[player_idx].influence_points += amount;
+    if amount > 0 {
+        record_mana_overload_target(state, player_idx, ManaOverloadTarget::Influence);
+    }
+    ResolveResult::Applied
+}
+
+/// Consume all active `SingleCardElement` modifiers (*Fire Gem* / *Ice Shard*) for
+/// `player_idx` and combine them into `base_element`.
+fn consume_single_card_elements(
+    state: &mut GameState,
+    player_idx: usize,
+    base_element: Element,
+    source_card_id: Option<&CardId>,
+) -> Element {
+    if !super::card_queries::is_eligible_single_action_card_source(state, player_idx, source_card_id)
+    {
+        return base_element;
+    }
+    let player_id = state.players[player_idx].id.clone();
+    let mut effective = base_element;
+    state.active_modifiers.retain(|m| {
+        if crate::modifiers::modifier_applies_to_player(m, &player_id) {
+            if let ModifierEffect::SingleCardElement { element } = m.effect {
+                effective = crate::combat::combine_elements(effective, element);
+                return false;
+            }
+        }
+        true
+    });
+    effective
+}
+
+/// Consume `SingleCardRanged` (*Ghostly Elixir*) when a single Action card emits a Melee attack.
+fn consume_single_card_ranged(
+    state: &mut GameState,
+    player_idx: usize,
+    combat_type: CombatType,
+    source_card_id: Option<&CardId>,
+) -> CombatType {
+    if combat_type != CombatType::Melee
+        || !super::card_queries::is_eligible_single_action_card_source(
+            state,
+            player_idx,
+            source_card_id,
+        )
+    {
+        return combat_type;
+    }
+    let player_id = state.players[player_idx].id.clone();
+    if let Some(pos) = state.active_modifiers.iter().position(|m| {
+        crate::modifiers::modifier_applies_to_player(m, &player_id)
+            && matches!(m.effect, ModifierEffect::SingleCardRanged)
+    }) {
+        state.active_modifiers.remove(pos);
+        CombatType::Ranged
+    } else {
+        combat_type
+    }
+}
+
 pub(super) fn apply_gain_attack(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
     combat_type: CombatType,
     element: Element,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     // Attack only applies in combat
     if state.combat.is_none() {
         return ResolveResult::Skipped;
     }
+
+    let combat_type = consume_single_card_ranged(state, player_idx, combat_type, source_card_id);
+    let element = consume_single_card_elements(state, player_idx, element, source_card_id);
 
     // BowAttackTransformation hook: during RangedSiege, Ranged/Siege attack → choice
     if matches!(combat_type, CombatType::Ranged | CombatType::Siege) {
@@ -79,7 +255,7 @@ pub(super) fn apply_gain_attack(
         }
     }
 
-    crate::combat::apply_attack_with_modifiers(state, player_idx, amount, combat_type, element);
+    apply_card_bonused_attack(state, player_idx, amount, combat_type, element, source_card_id);
     ResolveResult::Applied
 }
 
@@ -91,12 +267,13 @@ pub(super) fn apply_gain_attack_bow_resolved(
     amount: u32,
     combat_type: CombatType,
     element: Element,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     if state.combat.is_none() {
         return ResolveResult::Skipped;
     }
 
-    crate::combat::apply_attack_with_modifiers(state, player_idx, amount, combat_type, element);
+    apply_card_bonused_attack(state, player_idx, amount, combat_type, element, source_card_id);
     ResolveResult::Applied
 }
 
@@ -105,15 +282,18 @@ pub(super) fn apply_gain_block(
     player_idx: usize,
     amount: u32,
     element: Element,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     // Block only applies in combat
     if state.combat.is_none() {
         return ResolveResult::Skipped;
     }
 
-    let acc = &mut state.players[player_idx].combat_accumulator;
-    acc.block += amount;
-    crate::combat::add_to_elemental(&mut acc.block_elements, element, amount);
+    let element = consume_single_card_elements(state, player_idx, element, source_card_id);
+    add_block_to_accumulator(state, player_idx, amount, element);
+    if amount > 0 {
+        record_mana_overload_target(state, player_idx, ManaOverloadTarget::Block { element });
+    }
     ResolveResult::Applied
 }
 
@@ -285,15 +465,54 @@ pub(super) fn apply_gain_crystal(
 }
 
 
+pub(crate) fn change_reputation(player: &mut PlayerState, amount: i32) {
+    player.reputation = i32::from(player.reputation)
+        .saturating_add(amount)
+        .clamp(i32::from(MIN_REPUTATION), i32::from(MAX_REPUTATION)) as i8;
+}
+
+/// Place wounds after the caller resolves any applicable prevention.
+pub(crate) fn add_wounds_to_hand(player: &mut PlayerState, count: u32) {
+    player.hand.extend(
+        std::iter::repeat_with(|| CardId::from(CARD_WOUND)).take(count as usize),
+    );
+}
+
 pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    let player = &mut state.players[player_idx];
     // Check for wound immunity (Mist Form powered)
-    if player.flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE) {
-        player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE)
+    {
+        state.players[player_idx]
+            .flags
+            .remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
         return ResolveResult::Applied; // Wound blocked
     }
-    player.hand.push(CardId::from(CARD_WOUND));
+    // Check for Cloak of Shielding (ignores strictly 1 wound)
+    let player_id = &state.players[player_idx].id;
+    if let Some(mod_id) =
+        crate::combat_resolution::find_ignore_next_wound_modifier(&state.active_modifiers, player_id)
+    {
+        state.active_modifiers.retain(|m| m.id != mod_id);
+        return ResolveResult::Applied;
+    }
+    add_wounds_to_hand(&mut state.players[player_idx], 1);
     ResolveResult::Applied
+}
+
+pub(super) fn apply_throw_away_wound_from_discard(
+    state: &mut GameState,
+    player_idx: usize,
+) -> ResolveResult {
+    let player = &mut state.players[player_idx];
+    if let Some(pos) = player.discard.iter().position(|c| c.as_str() == CARD_WOUND) {
+        let wound = player.discard.remove(pos);
+        player.removed_cards.push(wound);
+        ResolveResult::Applied
+    } else {
+        ResolveResult::Skipped
+    }
 }
 
 
@@ -361,7 +580,14 @@ pub(super) fn apply_ready_unit(state: &mut GameState, player_idx: usize, max_lev
     let player = &state.players[player_idx];
 
     // Find spent units at or below max_level
-    let eligible = ready_unit_target_indices(&player.units, max_level);
+    let mut eligible = ready_unit_target_indices(&player.units, max_level);
+    eligible.retain(|&i| {
+        crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+            state,
+            player_idx,
+            player.units[i].instance_id.as_str(),
+        )
+    });
 
     resolve_eligible_noop_choice(
         eligible,
@@ -384,7 +610,14 @@ pub(super) fn apply_heal_unit(state: &mut GameState, player_idx: usize, max_leve
     let player = &state.players[player_idx];
 
     // Find wounded units at or below max_level
-    let eligible = heal_unit_target_indices(&player.units, max_level);
+    let mut eligible = heal_unit_target_indices(&player.units, max_level);
+    eligible.retain(|&i| {
+        crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+            state,
+            player_idx,
+            player.units[i].instance_id.as_str(),
+        )
+    });
 
     resolve_eligible_noop_choice(
         eligible,

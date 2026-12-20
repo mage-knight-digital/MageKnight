@@ -76,15 +76,15 @@ impl UndoPolicy {
                 }
             }
 
-            // Combat completion (Attack phase exit) is unconditionally irreversible;
+            // Combat completion (Attack phase exit, or early collapse when
+            // `CombatState::is_won()` holds) is unconditionally irreversible;
             // earlier phase exits save speculatively (RangedSiege -> Block dynamically
-            // escalates to checkpoint if resolve_summons draws a hidden enemy token).
+            // escalates to checkpoint if resolve_summons draws a hidden enemy token, and
+            // Block escalates if DefeatIfBlocked or zeroed attacks finish the fight).
             LegalAction::EndCombatPhase => {
-                if state
-                    .combat
-                    .as_ref()
-                    .is_some_and(|c| c.phase == CombatPhase::Attack)
-                {
+                if state.combat.as_ref().is_some_and(|c| {
+                    c.phase == CombatPhase::Attack || c.is_won()
+                }) {
                     Self::Checkpoint
                 } else {
                     Self::Save
@@ -98,6 +98,8 @@ impl UndoPolicy {
             | LegalAction::PlayCardSideways { .. }
             | LegalAction::Move { .. }
             | LegalAction::ChallengeRampaging { .. }
+            | LegalAction::AddRampagingHex { .. }
+            | LegalAction::ConfirmRampagingChallenge
             | LegalAction::DeclareBlock { .. }
             | LegalAction::ResolveChoice { .. }
             | LegalAction::ResolveDiscardForBonus { .. }
@@ -106,6 +108,8 @@ impl UndoPolicy {
             | LegalAction::InitiateManaSearch
             | LegalAction::BeginInteraction
             | LegalAction::BeginPeacefulMomentHealing
+            | LegalAction::EnterSite
+            | LegalAction::AbandonMazeEntry
             | LegalAction::HealUnitAtSite { .. }
             | LegalAction::SpendHealingOnUnit { .. }
             | LegalAction::DeclinePlunder
@@ -118,6 +122,8 @@ impl UndoPolicy {
             | LegalAction::CompleteRest { .. }
             | LegalAction::ResolveAttack
             | LegalAction::UseSkill { .. }
+            | LegalAction::FlipSkillBack { .. }
+            | LegalAction::RotateMasterOfChaosFree
             | LegalAction::ResolveTraining { .. }
             | LegalAction::ResolveBookOfWisdom { .. }
             | LegalAction::ResolveTomeOfAllSpells { .. }
@@ -139,15 +145,19 @@ impl UndoPolicy {
             | LegalAction::ResolveHexCostReduction { .. }
             | LegalAction::ResolveTerrainCostReduction { .. }
             | LegalAction::UseFactionToken { .. }
-            | LegalAction::DiscardFactionTokenForBonus { .. } => Self::Save,
+            | LegalAction::DiscardFactionTokenForBonus { .. }
+            | LegalAction::EndMovement
+            | LegalAction::ResolvePursuitMove { .. } => Self::Save,
 
             // Unconditionally irreversible actions (RNG, hidden draws, offer/pool changes,
             // turn boundaries, or cross-player settlement).
-            LegalAction::SelectTactic { .. }
+            LegalAction::ResolveVolkareAttack { .. }
+            | LegalAction::SelectTactic { .. }
+            | LegalAction::RemoveTactic { .. }
             | LegalAction::Explore { .. }
             | LegalAction::ResolveTacticDecision { .. }
             | LegalAction::ActivateTactic
-            | LegalAction::EnterSite
+            | LegalAction::EnterMazePath { .. }
             | LegalAction::InteractSite { .. }
             | LegalAction::PlunderSite
             | LegalAction::ChooseLevelUpSkill { .. }
@@ -172,7 +182,8 @@ impl UndoPolicy {
             | LegalAction::ResolveUnitMaintenance { .. }
             | LegalAction::ResolveCrystalRollColor { .. }
             | LegalAction::ForfeitUnitReward
-            | LegalAction::DisbandUnitForReward { .. } => Self::Checkpoint,
+            | LegalAction::DisbandUnitForReward { .. }
+            | LegalAction::ResolveControlOverOffers { .. } => Self::Checkpoint,
         };
 
         if is_cross_player {

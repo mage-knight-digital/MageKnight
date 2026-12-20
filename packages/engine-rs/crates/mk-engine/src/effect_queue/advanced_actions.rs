@@ -25,7 +25,17 @@ pub(super) fn apply_select_unit_for_modifier(
     duration: &ModifierDuration,
 ) -> ResolveResult {
     // Find eligible units (all units are either Ready or Spent — no Destroyed state)
-    let eligible: Vec<usize> = state.players[player_idx].units.iter().enumerate()
+    let eligible: Vec<usize> = state.players[player_idx]
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| {
+            crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                state,
+                player_idx,
+                u.instance_id.as_str(),
+            )
+        })
         .map(|(i, _)| i)
         .collect();
 
@@ -56,7 +66,7 @@ pub(super) fn apply_select_unit_for_modifier(
 
 pub(super) fn apply_song_of_wind_powered(state: &mut GameState, player_idx: usize) -> ResolveResult {
     // Apply Move 2 and Plains/Desert/Wasteland -2 terrain cost modifiers immediately.
-    state.players[player_idx].move_points += 2;
+    super::atomic::apply_gain_move(state, player_idx, 2);
     for terrain in [Terrain::Plains, Terrain::Desert, Terrain::Wasteland] {
         super::atomic::apply_modifier(
             state,

@@ -1,6 +1,6 @@
 import type { RustEvent } from "@mage-knight/shared";
-import type { ActionLogEntry } from "../../context/GameContext";
-import type { ReplayContextValue } from "../../context/ReplayContext";
+import type { ActionLogEntry } from "../../contexts/GameContext";
+import type { ReplayContextValue } from "../../contexts/ReplayContext";
 import {
   actionData,
   actionType,
@@ -13,9 +13,6 @@ import type { ClipboardWriteResult } from "../../utils/clipboard";
 import { formatAction } from "../../utils/formatAction";
 
 export const DEBUG_REPORT_SCHEMA_VERSION = 1 as const;
-
-const WIRE_ACTION_VARIANT_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
-const DEBUG_VARIANT_PREFIX_PATTERN = /^([A-Za-z0-9_]+)/;
 
 export interface DebugFeedbackState {
   readonly isError: boolean;
@@ -60,7 +57,7 @@ export interface DebugReportV1 {
   readonly viewerPlayerId: string | null;
   readonly seed: number | null;
   readonly state: ClientGameState | null;
-  readonly legalActions: readonly unknown[];
+  readonly legalActions: readonly LegalAction[];
   readonly events: readonly RustEvent[];
   readonly actionLog: readonly DebugReportActionLogEntry[];
   readonly replay?: DebugReportReplayInfo;
@@ -68,7 +65,7 @@ export interface DebugReportV1 {
 
 export interface BuildDebugReportInput {
   readonly state: ClientGameState | null;
-  readonly legalActions: readonly unknown[];
+  readonly legalActions: readonly LegalAction[];
   readonly events: readonly RustEvent[];
   readonly actionLog: readonly ActionLogEntry[];
   readonly epoch: number;
@@ -83,59 +80,27 @@ export interface BuildDebugReportInput {
 }
 
 export interface FormattedDebugAction {
-  readonly isWire: boolean;
   readonly variant: string;
   readonly label: string;
   readonly rawData?: Record<string, unknown>;
 }
 
-/**
- * Distinguish typed wire `LegalAction` payloads from `#1345` `mk-cli` Debug-formatted strings
- * such as `"PlayCardBasic { hand_index: 0, card_id: CardId(\"march\") }"`.
- */
-export function isWireLegalAction(entry: unknown): entry is LegalAction {
-  if (typeof entry === "string") {
-    return WIRE_ACTION_VARIANT_PATTERN.test(entry);
+/** Format a wire `LegalAction` for the debug panel, falling back to JSON if a field is missing. */
+export function describeDebugLegalAction(action: LegalAction): FormattedDebugAction {
+  const variant = actionType(action);
+  const rawData = actionData(action);
+  try {
+    return {
+      variant,
+      label: formatAction(action),
+      ...(rawData !== undefined ? { rawData } : {}),
+    };
+  } catch {
+    return {
+      variant,
+      label: JSON.stringify(action) ?? variant,
+    };
   }
-  if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
-    const keys = Object.keys(entry);
-    if (keys.length !== 1) return false;
-    const key = keys[0]!;
-    if (!WIRE_ACTION_VARIANT_PATTERN.test(key)) return false;
-    const payload = (entry as Record<string, unknown>)[key];
-    return typeof payload === "object" && payload !== null && !Array.isArray(payload);
-  }
-  return false;
-}
-
-/** Format a wire `LegalAction` or display-only replay action string safely without mangling. */
-export function describeDebugLegalAction(entry: unknown): FormattedDebugAction {
-  if (isWireLegalAction(entry)) {
-    const variant = actionType(entry);
-    const rawData = actionData(entry);
-    try {
-      return {
-        isWire: true,
-        variant,
-        label: formatAction(entry),
-        ...(rawData !== undefined ? { rawData } : {}),
-      };
-    } catch {
-      return {
-        isWire: false,
-        variant,
-        label: JSON.stringify(entry) ?? variant,
-      };
-    }
-  }
-
-  const rawText = typeof entry === "string" ? entry : JSON.stringify(entry) ?? String(entry);
-  const match = DEBUG_VARIANT_PREFIX_PATTERN.exec(rawText.trim());
-  return {
-    isWire: false,
-    variant: match?.[1] ?? "DisplayOnly",
-    label: rawText,
-  };
 }
 
 /**

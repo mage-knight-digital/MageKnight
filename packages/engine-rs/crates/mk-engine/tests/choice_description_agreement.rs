@@ -19,11 +19,12 @@ use mk_data::cards::{
     CARD_BRAEVALAR_DRUIDIC_PATHS, CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH,
     CARD_RESTORATION, CARD_SWIFTNESS, CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
-use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_PROWLERS};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
-    SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS, SKILL_GOLDYX_RED_CRYSTAL_CRAFT,
-    SKILL_GOLDYX_SOURCE_OPENING, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY,
+    SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_POLARIZATION,
+    SKILL_GOLDYX_FLIGHT, SKILL_GOLDYX_RED_CRYSTAL_CRAFT, SKILL_GOLDYX_SOURCE_OPENING,
+    SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY, SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_data::units::UNIT_MAGIC_FAMILIARS;
 
@@ -882,4 +883,149 @@ fn terrain_cost_reduction_client_phase_is_owner_only_and_effects_describe_cleanl
     let opp_pending = opponent.players[0].pending.as_ref().unwrap();
     assert_eq!(opp_pending.kind, KIND_TCR);
     assert!(opp_pending.phase.is_none());
+}
+
+#[test]
+fn flight_destination_choice_describes_hex_and_cost_publicly() {
+    use mk_types::{
+        enums::{Terrain, TileId},
+        hex::HexCoord,
+        state::HexState,
+    };
+
+    let mut state = create_two_player_game(42, Hero::Goldyx, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].skills.push(SkillId::from(SKILL_GOLDYX_FLIGHT));
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let adj = HexCoord::new(1, 0);
+    let dist2 = HexCoord::new(2, 0);
+    for coord in [origin, adj, dist2] {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 2;
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_GOLDYX_FLIGHT),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+
+    assert_choice_agrees(&state, 0, "Fly to (1,0) (free)");
+    assert_choice_agrees(&state, 1, "Fly to (2,0) (Move 2)");
+}
+
+#[test]
+fn polarization_restricted_and_unrestricted_labels_agree_and_are_distinct() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.players[0].skills.push(SkillId::from(SKILL_ARYTHEA_POLARIZATION));
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: true,
+        },
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_POLARIZATION),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+
+    assert_choice_agrees(&state, 0, "Token Red → Blue (cannot power Spells)");
+    assert_choice_agrees(&state, 1, "Token Red → Blue");
+}
+
+#[test]
+fn wolfs_howl_armor_and_attack_target_choices_agree_with_events() {
+    use mk_types::ids::EnemyTokenId;
+
+    let mut state = create_two_player_game(42, Hero::Wolfhawk, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].skills.push(SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL));
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+
+    state.current_player_index = 1;
+    state.turn_order = vec![state.players[1].id.clone(), state.players[0].id.clone()];
+    let tokens = vec![
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+    ];
+    mk_engine::combat::execute_enter_combat(
+        &mut state,
+        1,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    // Swap player indices for assert_choice_agrees (which inspects player 0).
+    let mut p0_combat_state = state.clone();
+    p0_combat_state.players.swap(0, 1);
+    p0_combat_state.current_player_index = 0;
+    p0_combat_state.turn_order = vec![
+        p0_combat_state.players[0].id.clone(),
+        p0_combat_state.players[1].id.clone(),
+    ];
+    let legal_ret = enumerate_legal_actions_with_undo(&p0_combat_state, 0, &UndoStack::new());
+    let mut ret_undo = UndoStack::new();
+    apply_legal_action(
+        &mut p0_combat_state,
+        &mut ret_undo,
+        0,
+        &LegalAction::ReturnInteractiveSkill {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+        },
+        legal_ret.epoch,
+    )
+    .unwrap();
+
+    let after_armor = assert_choice_agrees(&p0_combat_state, 0, "Armor -1: Prowlers");
+    assert_choice_agrees(&after_armor, 1, "Attack -1: Diggers");
 }

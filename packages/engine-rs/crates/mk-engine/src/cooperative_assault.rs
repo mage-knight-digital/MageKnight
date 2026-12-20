@@ -236,11 +236,25 @@ fn execute_agreement(
         assignments.insert(player_id, player_enemies);
     }
 
-    // 4. Enter fortified combat for the proposer (initiator)
-    let entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
+    // 4. Enter fortified combat for the proposer (initiator), including any adjacent
+    //    face-up pursuers targeting the proposer.
+    //    Note: is_assaulting_site is false for the proposer's *standing* hex (they are adjacent
+    //    to the target city, not standing on the assaulted site).
+    let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, proposal.proposer_idx, false)
+        .map_err(|e| ApplyError::InternalError(format!("CoopAssault: pursuit snapshot failed: {:?}", e)))?;
+    let mut entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
         .iter()
         .map(|token| combat::CombatEnemyEntry::map_token(proposal.hex_coord, token.clone(), true))
         .collect();
+    if let Some(ref snap) = pursuit_snapshot {
+        let proposer_id = state.players[proposal.proposer_idx].id.as_str().to_string();
+        let proposer_list = assignments.entry(proposer_id).or_default();
+        let base_idx = entries.len();
+        for (offset, pursuer_entry) in snap.attacking_entries.iter().enumerate() {
+            proposer_list.push(format!("enemy_{}", base_idx + offset));
+            entries.push(pursuer_entry.clone());
+        }
+    }
 
     combat::execute_enter_combat_entries(
         state,
@@ -258,6 +272,18 @@ fn execute_agreement(
     .map_err(|e| {
         ApplyError::InternalError(format!("CoopAssault: enter_combat failed: {:?}", e))
     })?;
+
+    if let Some(snap) = pursuit_snapshot {
+        crate::pursuit::advance_pursuit_movers(
+            state,
+            proposal.proposer_idx,
+            snap.mover_ids,
+            false,
+            None,
+            true,
+            snap.unflipped_count,
+        );
+    }
 
     // Mark proposer as having taken action
     state.players[proposal.proposer_idx]
@@ -317,6 +343,12 @@ fn get_garrison_size(state: &GameState, hex_coord: HexCoord) -> Result<u32, Appl
     if site.site_type != SiteType::City {
         return Err(ApplyError::InternalError(
             "CoopAssault: not a city hex".into(),
+        ));
+    }
+
+    if !state.scenario_config.cities_can_be_entered {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: city entry is blocked by scenario".into(),
         ));
     }
 
@@ -617,7 +649,6 @@ pub fn begin_post_assault_end_turn(
         participant_order,
         completed_participants: Vec::new(),
         proposer_time_bending: false,
-        stashed_turn_start_pending: None,
     });
 }
 
@@ -635,12 +666,12 @@ pub fn cooperative_end_turn_participant(state: &GameState) -> Option<usize> {
 /// Return `true` when `player_idx` may not gain an extra turn (`The Right Moment`
 /// or powered `Space Bending` / Time Bending): either their Round Order token is
 /// flipped (they gave up their next turn) or they are a non-proposer participant
-/// in cooperative assault Step 8.
+/// in cooperative assault Step 8, or they are in Limited Combat.
 pub(crate) fn is_extra_turn_forbidden(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
     if player
         .flags
-        .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+        .intersects(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
     {
         return true;
     }
@@ -724,6 +755,7 @@ mod tests {
             SCENARIO_FIRST_RECONNAISSANCE_3P
         };
         let mut state = create_multiplayer_game(42, heroes, first_reconnaissance_2p(), scenario_id);
+        state.scenario_config.cities_can_be_entered = true;
         state.round_phase = RoundPhase::PlayerTurns;
 
         // Clear tactic selection state so players can act
@@ -2338,7 +2370,7 @@ mod tests {
         assert_eq!(state.players[0].used_die_ids, vec![SourceDieId::from(DIE_0)]);
         assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
         assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
-        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 0), 0);
 
         // Proposing cooperative assault must remain legal after using a Source die pre-assault.
         let legal_propose = enumerate_legal_actions(&state, 0);
@@ -2373,7 +2405,7 @@ mod tests {
 
         // FAQ S13: Initiator gets NO second free Source die during the assault; pre-assault
         // die hold, tokens, and Turn modifiers remain intact.
-        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 0), 0);
         assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
         assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
         assert_eq!(state.players[0].used_die_ids, vec![SourceDieId::from(DIE_0)]);
@@ -2406,7 +2438,7 @@ mod tests {
         );
 
         // Invitee has not spent a Source die yet and enters with 1 free shared die.
-        assert_eq!(mana::source_dice_remaining(&state, 1, false), 1);
+        assert_eq!(mana::source_dice_remaining(&state, 1), 1);
 
         // Positive control: explicit ExtraSourceDie (Mana Draw basic) unlocks powering Swiftness with DIE_1.
         let play_mana_draw = legal_combat
@@ -2417,7 +2449,7 @@ mod tests {
             .clone();
         apply_legal_action(&mut state, &mut undo, 0, &play_mana_draw, legal_combat.epoch).unwrap();
 
-        assert_eq!(mana::source_dice_remaining(&state, 0, false), 1);
+        assert_eq!(mana::source_dice_remaining(&state, 0), 1);
         let legal_after_draw = enumerate_legal_actions(&state, 0);
         let play_swiftness = legal_after_draw
             .actions
@@ -2433,7 +2465,7 @@ mod tests {
             vec![SourceDieId::from(DIE_0), SourceDieId::from(DIE_1)]
         );
         assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p0_id));
-        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 0), 0);
     }
 
     #[test]
@@ -2482,8 +2514,8 @@ mod tests {
             apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
             apply_respond(&mut state, 1, true).unwrap();
 
-            assert_eq!(mana::source_dice_remaining(&state, 0, false), 1);
-            assert_eq!(mana::source_dice_remaining(&state, 1, false), 1);
+            assert_eq!(mana::source_dice_remaining(&state, 0), 1);
+            assert_eq!(mana::source_dice_remaining(&state, 1), 1);
 
             // SourceBlocked (e.g., Who Needs Magic) blocks invitee's shared die without affecting initiator.
             {
@@ -2502,29 +2534,29 @@ mod tests {
                     created_at_round: blocked.round,
                     created_by_player_id: p1_id.clone(),
                 });
-                assert_eq!(mana::source_dice_remaining(&blocked, 1, false), 0);
-                assert!(!mana::spend_source_die(&mut blocked, 1, DIE_1, false));
-                assert_eq!(mana::source_dice_remaining(&blocked, 0, false), 1);
+                assert_eq!(mana::source_dice_remaining(&blocked, 1), 0);
+                assert!(!mana::spend_source_die(&mut blocked, 1, DIE_1));
+                assert_eq!(mana::source_dice_remaining(&blocked, 0), 1);
             }
 
             // Initiator spends DIE_0; cannot spend a second die; invitee cannot see or spend DIE_0.
-            assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
+            assert!(mana::spend_source_die(&mut state, 0, DIE_0));
             assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
             assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
-            assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
-            assert!(!mana::spend_source_die(&mut state, 0, DIE_2, false));
+            assert_eq!(mana::source_dice_remaining(&state, 0), 0);
+            assert!(!mana::spend_source_die(&mut state, 0, DIE_2));
             assert!(
-                !mana::spendable_source_dice(&state, 1, 1).any(|d| d.id.as_str() == DIE_0),
+                !mana::spendable_source_dice(&state, 1, mana::source_dice_budget(&state, 1)).any(|d| d.id.as_str() == DIE_0),
                 "Invitee must not see initiator's held die as spendable"
             );
-            assert!(!mana::spend_source_die(&mut state, 1, DIE_0, false));
+            assert!(!mana::spend_source_die(&mut state, 1, DIE_0));
 
             // Invitee spends DIE_1; cannot spend a second die.
-            assert!(mana::spend_source_die(&mut state, 1, DIE_1, false));
+            assert!(mana::spend_source_die(&mut state, 1, DIE_1));
             assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p1_id));
             assert!(!mana::is_in_source(&state, find_die(&state, DIE_1)));
-            assert_eq!(mana::source_dice_remaining(&state, 1, false), 0);
-            assert!(!mana::spend_source_die(&mut state, 1, DIE_2, false));
+            assert_eq!(mana::source_dice_remaining(&state, 1), 0);
+            assert!(!mana::spend_source_die(&mut state, 1, DIE_2));
 
             // Finish combat (either conquered or withdrawn) via pipeline EndCombatPhase.
             {
@@ -2632,7 +2664,7 @@ mod tests {
         apply_respond(&mut state, 2, true).unwrap();
 
         // Participant 0 holds DIE_0 (Red).
-        assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
+        assert!(mana::spend_source_die(&mut state, 0, DIE_0));
         assert_eq!(find_die(&state, DIE_0).color, ManaColor::Red);
 
         // Participant 1 casts Mana Storm powered using a White token (not a Source die).
@@ -2677,26 +2709,26 @@ mod tests {
         }
 
         // 3x ExtraSourceDie + BlackAsAnyColor + GoldAsAnyColor are SelfScope to Participant 1 only.
-        assert_eq!(mana::source_dice_allowance(&state, 1, false), 4);
+        assert_eq!(mana::source_dice_allowance(&state, 1), 4);
         assert!(is_rule_active(&state, 1, RuleOverride::BlackAsAnyColor));
         assert!(is_rule_active(&state, 1, RuleOverride::GoldAsAnyColor));
-        assert_eq!(mana::source_dice_allowance(&state, 2, false), 1);
+        assert_eq!(mana::source_dice_allowance(&state, 2), 1);
         assert!(!is_rule_active(&state, 2, RuleOverride::BlackAsAnyColor));
         assert!(!is_rule_active(&state, 2, RuleOverride::GoldAsAnyColor));
 
         // Participant 1 spends all 4 remaining Source dice (1 base + 3 ExtraSourceDie).
         for die_id in [DIE_1, DIE_2, DIE_3, DIE_4] {
             assert!(
-                mana::spend_source_die(&mut state, 1, die_id, false),
+                mana::spend_source_die(&mut state, 1, die_id),
                 "Participant 1 should be able to spend {die_id} with Mana Storm powered allowance"
             );
             assert_eq!(find_die(&state, die_id).taken_by_player_id.as_ref(), Some(&p1_id));
         }
-        assert_eq!(mana::source_dice_remaining(&state, 1, false), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 1), 0);
 
         // FAQ S14: Participant 2 still has a 1-die budget, but 0 shared dice remain in Source.
-        assert_eq!(mana::source_dice_remaining(&state, 2, false), 1);
-        assert_eq!(mana::spendable_source_dice(&state, 2, 1).count(), 0);
+        assert_eq!(mana::source_dice_remaining(&state, 2), 1);
+        assert_eq!(mana::spendable_source_dice(&state, 2, mana::source_dice_budget(&state, 2)).count(), 0);
         state.players[2].hand = vec![CardId::from(CARD_SWIFTNESS)];
         state.players[2].pure_mana.clear();
         state.players[2].crystals = Crystals::default();
@@ -2824,10 +2856,10 @@ mod tests {
         assert_eq!(find_die(&state, DIE_2).taken_by_player_id.as_ref(), Some(&p2_id));
 
         for die_id in [DIE_1, DIE_3, DIE_4] {
-            assert!(mana::spend_source_die(&mut state, 1, die_id, false));
+            assert!(mana::spend_source_die(&mut state, 1, die_id));
         }
-        assert!(!mana::spend_source_die(&mut state, 1, DIE_0, false));
-        assert!(!mana::spend_source_die(&mut state, 1, DIE_2, false));
+        assert!(!mana::spend_source_die(&mut state, 1, DIE_0));
+        assert!(!mana::spend_source_die(&mut state, 1, DIE_2));
         assert_eq!(
             state
                 .source
@@ -2839,7 +2871,7 @@ mod tests {
         );
 
         // Even with 0 shared Source dice remaining, Participant 2's private Mana Steal die is spendable.
-        let p2_spendable: Vec<&str> = mana::spendable_source_dice(&state, 2, 1)
+        let p2_spendable: Vec<&str> = mana::spendable_source_dice(&state, 2, mana::source_dice_budget(&state, 2))
             .map(|d| d.id.as_str())
             .collect();
         assert_eq!(p2_spendable, vec![DIE_2]);
@@ -2864,7 +2896,7 @@ mod tests {
         play_card(&mut state, 2, 0, true, None).unwrap();
         assert!(state.players[2].tactic_state.mana_steal_used_this_turn);
         assert_eq!(
-            mana::source_dice_remaining(&state, 2, false),
+            mana::source_dice_remaining(&state, 2),
             1,
             "Spending private Mana Steal die must not consume Participant 2's free shared Source die"
         );
@@ -2975,11 +3007,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(state.pending_source_opening_returns.len(), 1);
-        assert_eq!(mana::source_dice_allowance(&state, 1, true), 2);
+        assert_eq!(mana::source_dice_allowance(&state, 1), 2);
 
-        assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
-        assert!(mana::spend_source_die(&mut state, 1, DIE_2, false));
-        assert!(mana::spend_source_die(&mut state, 1, DIE_1, true));
+        assert!(mana::spend_source_die(&mut state, 0, DIE_0));
+        assert!(mana::spend_source_die(&mut state, 1, DIE_2));
+        assert!(mana::spend_source_die(&mut state, 1, DIE_1));
 
         // End combat cleanly via pipeline.
         {
@@ -3021,7 +3053,7 @@ mod tests {
             1,
             "Owner ending turn first must preserve co-participant's ReturnedSourceOpening"
         );
-        assert_eq!(mana::source_dice_allowance(&state, 1, true), 2);
+        assert_eq!(mana::source_dice_allowance(&state, 1), 2);
         assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p1_id));
         assert_eq!(find_die(&state, DIE_2).taken_by_player_id.as_ref(), Some(&p1_id));
 
@@ -4684,6 +4716,443 @@ mod tests {
         assert_eq!(
             enumerate_legal_actions(&state, 1).actions,
             Vec::<LegalAction>::new()
+        );
+    }
+
+    #[test]
+    fn coop_assault_wolfs_howl_return_scopes_targets_to_faced_enemies() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::combat_resolution::{
+            effective_enemy_armor, effective_enemy_attack, enemy_definition,
+        };
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::enemies::ENEMY_SHADOW;
+        use mk_data::skills::SKILL_WOLFHAWK_WOLFS_HOWL;
+        use mk_types::ids::SkillId;
+
+        let city_pos = HexCoord::new(2, 0);
+        let skill_id = SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL);
+        let return_action = LegalAction::ReturnInteractiveSkill {
+            skill_id: skill_id.clone(),
+        };
+
+        // Subcase A: 2 garrison enemies assigned 1 each to p0 (Wolfhawk) and p1 (Tovak);
+        // p2 (Arythea) is NOT a cooperative assault participant.
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            2,
+            &[Hero::Wolfhawk, Hero::Tovak, Hero::Arythea],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id.clone()];
+        state.current_player_index = 0;
+        state.players[0].skills = vec![skill_id.clone()];
+
+        let mut undo = UndoStack::new();
+        let use_legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseSkill {
+                skill_id: skill_id.clone(),
+            },
+            use_legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.interactive_skill_center.len(), 1);
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Non-participant p2 cannot return Wolf's Howl during the coop assault.
+        let p2_legal = enumerate_legal_actions(&state, 2);
+        assert!(
+            !p2_legal.actions.contains(&return_action),
+            "Non-participant p2 must not see ReturnInteractiveSkill for Wolf's Howl"
+        );
+        assert!(apply_legal_action(&mut state, &mut undo, 2, &return_action, p2_legal.epoch).is_err());
+
+        // Participant p1 CAN return Wolf's Howl, and only targets p1's own faced enemy.
+        let (p0_enemy_idx, p1_enemy_idx, p0_enemy_id, p1_enemy_id) = {
+            let combat = state.combat.as_ref().unwrap();
+            let assignments = combat.enemy_assignments.as_ref().unwrap();
+            let p0_eid = assignments[p0_id.as_str()][0].clone();
+            let p1_eid = assignments[p1_id.as_str()][0].clone();
+            let p0_idx = combat
+                .enemies
+                .iter()
+                .position(|e| e.instance_id.as_str() == p0_eid)
+                .unwrap();
+            let p1_idx = combat
+                .enemies
+                .iter()
+                .position(|e| e.instance_id.as_str() == p1_eid)
+                .unwrap();
+            (p0_idx, p1_idx, p0_eid, p1_eid)
+        };
+        let p0_armor_before = {
+            let combat = state.combat.as_ref().unwrap();
+            let enemy = &combat.enemies[p0_enemy_idx];
+            let def = enemy_definition(enemy).unwrap();
+            effective_enemy_armor(combat, enemy, def, &state.active_modifiers, &p0_id, 0)
+        };
+        let (p1_armor_before, p1_attack_before) = {
+            let combat = state.combat.as_ref().unwrap();
+            let enemy = &combat.enemies[p1_enemy_idx];
+            let def = enemy_definition(enemy).unwrap();
+            (
+                effective_enemy_armor(combat, enemy, def, &state.active_modifiers, &p1_id, 0),
+                effective_enemy_attack(combat, enemy, def, 0, &state.active_modifiers, &p1_id)
+                    .damage,
+            )
+        };
+
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        assert!(p1_legal.actions.contains(&return_action));
+        apply_legal_action(&mut state, &mut undo, 1, &return_action, p1_legal.epoch).unwrap();
+
+        // Must NOT prompt across p0's enemy: single faced enemy auto-resolves both reductions.
+        assert!(
+            state.players[1].pending.active.is_none(),
+            "Player 1 facing 1 enemy must auto-resolve without targeting Player 0's enemy"
+        );
+        let combat = state.combat.as_ref().unwrap();
+        let p0_enemy = &combat.enemies[p0_enemy_idx];
+        let p0_def = enemy_definition(p0_enemy).unwrap();
+        assert_eq!(
+            effective_enemy_armor(combat, p0_enemy, p0_def, &state.active_modifiers, &p0_id, 0),
+            p0_armor_before,
+            "Player 0's enemy must remain unaffected"
+        );
+        let p1_enemy = &combat.enemies[p1_enemy_idx];
+        let p1_def = enemy_definition(p1_enemy).unwrap();
+        assert_eq!(
+            effective_enemy_armor(combat, p1_enemy, p1_def, &state.active_modifiers, &p1_id, 0),
+            p1_armor_before.saturating_sub(1).max(1)
+        );
+        assert_eq!(
+            effective_enemy_attack(combat, p1_enemy, p1_def, 0, &state.active_modifiers, &p1_id)
+                .damage,
+            p1_attack_before.saturating_sub(1)
+        );
+        assert!(!p0_enemy_id.is_empty() && p0_enemy_id != p1_enemy_id);
+
+        // Subcase B: Player 1 faces only Shadow (ArcaneImmunity), Player 0 faces Prowlers (no AI).
+        // Returning Wolf's Howl as Player 1 must skip Armor -1 (cannot hit Player 0's Prowlers)
+        // and auto-apply Attack -1 to Player 1's Shadow.
+        let mut state_b = setup_coop_game_with_heroes(
+            city_pos,
+            2,
+            &[Hero::Wolfhawk, Hero::Tovak, Hero::Arythea],
+        );
+        place_players_adjacent(&mut state_b, city_pos);
+        {
+            let hex = state_b.map.hexes.get_mut(&city_pos.key()).unwrap();
+            hex.enemies.clear();
+            hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_SHADOW, 1)),
+                color: EnemyColor::Brown,
+                is_revealed: true,
+            });
+            hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+                color: EnemyColor::Gray,
+                is_revealed: true,
+            });
+        }
+        state_b.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id];
+        state_b.current_player_index = 0;
+        state_b.players[0].skills = vec![skill_id.clone()];
+
+        let mut undo_b = UndoStack::new();
+        let use_legal_b = enumerate_legal_actions(&state_b, 0);
+        apply_legal_action(
+            &mut state_b,
+            &mut undo_b,
+            0,
+            &LegalAction::UseSkill { skill_id },
+            use_legal_b.epoch,
+        )
+        .unwrap();
+
+        apply_propose(&mut state_b, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state_b, 1, true).unwrap();
+
+        let (prowlers_idx, shadow_idx) = {
+            let combat = state_b.combat.as_ref().unwrap();
+            let assignments = combat.enemy_assignments.as_ref().unwrap();
+            let p0_eid = &assignments[p0_id.as_str()][0];
+            let p1_eid = &assignments[p1_id.as_str()][0];
+            let i0 = combat
+                .enemies
+                .iter()
+                .position(|e| e.instance_id.as_str() == p0_eid)
+                .unwrap();
+            let i1 = combat
+                .enemies
+                .iter()
+                .position(|e| e.instance_id.as_str() == p1_eid)
+                .unwrap();
+            assert_eq!(enemy_definition(&combat.enemies[i0]).unwrap().id, ENEMY_PROWLERS);
+            assert_eq!(enemy_definition(&combat.enemies[i1]).unwrap().id, ENEMY_SHADOW);
+            (i0, i1)
+        };
+
+        let (prowlers_armor_before, shadow_attack_before) = {
+            let combat_b = state_b.combat.as_ref().unwrap();
+            let prowlers = &combat_b.enemies[prowlers_idx];
+            let prowlers_def = enemy_definition(prowlers).unwrap();
+            let shadow = &combat_b.enemies[shadow_idx];
+            let shadow_def = enemy_definition(shadow).unwrap();
+            (
+                effective_enemy_armor(
+                    combat_b,
+                    prowlers,
+                    prowlers_def,
+                    &state_b.active_modifiers,
+                    &p0_id,
+                    0,
+                ),
+                effective_enemy_attack(
+                    combat_b,
+                    shadow,
+                    shadow_def,
+                    0,
+                    &state_b.active_modifiers,
+                    &p1_id,
+                )
+                .damage,
+            )
+        };
+        let p1_legal_b = enumerate_legal_actions(&state_b, 1);
+        apply_legal_action(&mut state_b, &mut undo_b, 1, &return_action, p1_legal_b.epoch).unwrap();
+
+        assert!(state_b.players[1].pending.active.is_none());
+        let combat_b = state_b.combat.as_ref().unwrap();
+        let prowlers = &combat_b.enemies[prowlers_idx];
+        let prowlers_def = enemy_definition(prowlers).unwrap();
+        assert_eq!(
+            effective_enemy_armor(
+                combat_b,
+                prowlers,
+                prowlers_def,
+                &state_b.active_modifiers,
+                &p0_id,
+                0,
+            ),
+            prowlers_armor_before,
+            "Player 1 facing only Shadow must NOT apply Armor -1 to Player 0's Prowlers"
+        );
+        let shadow = &combat_b.enemies[shadow_idx];
+        let shadow_def = enemy_definition(shadow).unwrap();
+        assert_eq!(
+            effective_enemy_attack(
+                combat_b,
+                shadow,
+                shadow_def,
+                0,
+                &state_b.active_modifiers,
+                &p1_id,
+            )
+            .damage,
+            shadow_attack_before - 1,
+            "Player 1's Shadow in Blue City must receive Attack -1"
+        );
+    }
+
+    #[test]
+    fn coop_assault_wolfs_howl_preserves_deferred_tactic_pending() {
+        use crate::action_pipeline::{apply_legal_action, build_turn_start_tactic_pending};
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_WOLFHAWK_WOLFS_HOWL;
+        use mk_data::tactics::TACTIC_MANA_STEAL;
+        use mk_types::ids::SkillId;
+        use mk_types::pending::{ActivePending, ChoiceResolution, PendingTacticDecision};
+
+        const DIE_0: &str = "mana_steal_die_0";
+
+        let city_pos = HexCoord::new(2, 0);
+        // 3 garrison enemies: 1 assigned to proposer (p0), 2 assigned to invitee (p1).
+        let mut state = setup_coop_game_with_heroes(city_pos, 3, &[Hero::Wolfhawk, Hero::Tovak]);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+        state.source.dice = make_source_dice(&[(DIE_0, ManaColor::Green, false)]);
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id, p1_id];
+        state.current_player_index = 0;
+
+        let skill_id = SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL);
+        state.players[0].skills = vec![skill_id.clone()];
+
+        // p1 holds a deferred Mana Steal turn-start tactic pending waiting for p1's turn.
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+        state.players[1].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        state.players[1].pending.active =
+            build_turn_start_tactic_pending(&state, 1, TACTIC_MANA_STEAL);
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+        ));
+
+        let mut undo = UndoStack::new();
+        let use_legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseSkill {
+                skill_id: skill_id.clone(),
+            },
+            use_legal.epoch,
+        )
+        .unwrap();
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 2)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // p1 faces 2 enemies, so returning Wolf's Howl opens Armor target -> Attack target choices.
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        let return_action = LegalAction::ReturnInteractiveSkill { skill_id };
+        assert!(p1_legal.actions.contains(&return_action));
+        apply_legal_action(&mut state, &mut undo, 1, &return_action, p1_legal.epoch).unwrap();
+
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::Choice(ref c))
+                if matches!(c.resolution, ChoiceResolution::WolfsHowlArmorTarget { ref eligible_enemy_ids } if eligible_enemy_ids.len() == 2)
+        ));
+        let armor_legal = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            armor_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::Choice(ref c))
+                if matches!(c.resolution, ChoiceResolution::WolfsHowlAttackTarget { ref eligible_enemy_ids } if eligible_enemy_ids.len() == 2)
+        ));
+        let attack_legal = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            attack_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(
+            matches!(
+                state.players[1].pending.active,
+                Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+            ),
+            "Deferred Mana Steal turn-start tactic pending must be restored after out-of-turn Wolf's Howl choices resolve"
+        );
+    }
+
+    #[test]
+    fn step8_preserves_stashed_turn_start_tactic_across_step8_choice() {
+        use crate::action_pipeline::{apply_legal_action, build_turn_start_tactic_pending};
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_ARYTHEA_DARK_FIRE_MAGIC;
+        use mk_data::tactics::TACTIC_MANA_STEAL;
+        use mk_types::ids::SkillId;
+        use mk_types::pending::{ActivePending, PendingTacticDecision};
+
+        const DIE_0: &str = "step8_mana_steal_die_0";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+        state.source.dice = make_source_dice(&[(DIE_0, ManaColor::Green, false)]);
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+
+        let dark_fire = SkillId::from(SKILL_ARYTHEA_DARK_FIRE_MAGIC);
+        state.players[1].skills.push(dark_fire.clone());
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+        state.players[1].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        state.players[1].pending.active =
+            build_turn_start_tactic_pending(&state, 1, TACTIC_MANA_STEAL);
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+        ));
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        let p0_end = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_end.epoch)
+            .unwrap();
+
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
+        assert!(state.players[1].pending.active.is_none());
+        assert!(state.players[1].pending.stashed_turn_start_pending.is_some());
+
+        // Resolve a skill PendingChoice while in Step 8 -> must keep ManaSteal stashed until Step 8 EndTurn.
+        let p1_step8_use = enumerate_legal_actions(&state, 1);
+        assert!(p1_step8_use
+            .actions
+            .contains(&LegalAction::UseSkill { skill_id: dark_fire.clone() }));
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::UseSkill { skill_id: dark_fire },
+            p1_step8_use.epoch,
+        )
+        .unwrap();
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::Choice(_))
+        ));
+
+        let p1_choice = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            p1_choice.epoch,
+        )
+        .unwrap();
+
+        assert!(
+            state.players[1].pending.active.is_none(),
+            "Step 8 ResolveChoice must NOT prematurely restore Step-8-stashed ManaSteal"
+        );
+        assert!(state.players[1].pending.stashed_turn_start_pending.is_some());
+
+        // Ending p1's Step 8 restores ManaSteal cleanly back into pending.active.
+        let p1_end = enumerate_legal_actions(&state, 1);
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_end.epoch)
+            .unwrap();
+        assert!(state.players[1].pending.stashed_turn_start_pending.is_none());
+        assert!(
+            matches!(
+                state.players[1].pending.active,
+                Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+            ),
+            "Finishing Step 8 must restore stashed ManaSteal pending"
         );
     }
 }

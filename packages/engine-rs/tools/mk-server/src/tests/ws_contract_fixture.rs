@@ -10,8 +10,8 @@ use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_RETHINK};
 use mk_data::units::UNIT_PEASANTS;
 use mk_server::protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, LobbySlot, LobbyState,
-    LobbyStatus, RoomBootstrapResponse, RoomStateResponse, ERR_INVALID_PAYLOAD, PROTOCOL_VERSION,
-    PROTOCOL_VERSION_QUERY_PARAM,
+    LobbyStatus, RoomBootstrapResponse, RoomStateResponse, ERR_DEBUG_UNAVAILABLE,
+    ERR_INVALID_PAYLOAD, PROTOCOL_VERSION, PROTOCOL_VERSION_QUERY_PARAM,
 };
 use mk_types::enums::{
     BasicManaColor, CombatPhase, CombatType, DayNightSequence, Element, EnemyColor, Faction,
@@ -25,7 +25,7 @@ use mk_types::ids::{
     TacticId, UnitId, UnitInstanceId,
 };
 use mk_types::legal_action::{
-    CardEndTurnDecision, LegalAction, ManaSourceInfo, TacticDecisionData,
+    CardEndTurnDecision, LegalAction, ManaSourceInfo, TacticDecisionData, VolkareAttackDecision,
 };
 use mk_types::modifier::CombatValueType;
 use mk_types::state::{HexEnemy, HexState, PlayerFlags, Site};
@@ -71,6 +71,7 @@ fn replace_generated_id(value: &mut Value, replacement: &str) {
 fn legal_action_tag(action: &LegalAction) -> &'static str {
     match action {
         LegalAction::SelectTactic { .. } => "SelectTactic",
+        LegalAction::RemoveTactic { .. } => "RemoveTactic",
         LegalAction::PlayCardBasic { .. } => "PlayCardBasic",
         LegalAction::PlayCardPowered { .. } => "PlayCardPowered",
         LegalAction::PlayCardSideways { .. } => "PlayCardSideways",
@@ -80,6 +81,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::ResolveDiscardForBonus { .. } => "ResolveDiscardForBonus",
         LegalAction::ResolveDecompose { .. } => "ResolveDecompose",
         LegalAction::ChallengeRampaging { .. } => "ChallengeRampaging",
+        LegalAction::AddRampagingHex { .. } => "AddRampagingHex",
+        LegalAction::ConfirmRampagingChallenge => "ConfirmRampagingChallenge",
         LegalAction::DeclareBlock { .. } => "DeclareBlock",
         LegalAction::SpendMoveOnCumbersome { .. } => "SpendMoveOnCumbersome",
         LegalAction::ResolveTacticDecision { .. } => "ResolveTacticDecision",
@@ -88,11 +91,14 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::BeginInteraction => "BeginInteraction",
         LegalAction::BeginPeacefulMomentHealing => "BeginPeacefulMomentHealing",
         LegalAction::EnterSite => "EnterSite",
+        LegalAction::EnterMazePath { .. } => "EnterMazePath",
+        LegalAction::AbandonMazeEntry => "AbandonMazeEntry",
         LegalAction::InteractSite { .. } => "InteractSite",
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite",
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit",
         LegalAction::PlunderSite => "PlunderSite",
         LegalAction::DeclinePlunder => "DeclinePlunder",
+        LegalAction::ResolveVolkareAttack { .. } => "ResolveVolkareAttack",
         LegalAction::ResolveGladeWound { .. } => "ResolveGladeWound",
         LegalAction::RecruitUnit { .. } => "RecruitUnit",
         LegalAction::ActivateUnit { .. } => "ActivateUnit",
@@ -108,7 +114,9 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::DeclareRest => "DeclareRest",
         LegalAction::CompleteRest { .. } => "CompleteRest",
         LegalAction::UseSkill { .. } => "UseSkill",
+        LegalAction::RotateMasterOfChaosFree => "RotateMasterOfChaosFree",
         LegalAction::ReturnInteractiveSkill { .. } => "ReturnInteractiveSkill",
+        LegalAction::FlipSkillBack { .. } => "FlipSkillBack",
         LegalAction::ResolveSourceOpeningReroll { .. } => "ResolveSourceOpeningReroll",
         LegalAction::ResolveTraining { .. } => "ResolveTraining",
         LegalAction::ResolveBookOfWisdom { .. } => "ResolveBookOfWisdom",
@@ -141,6 +149,9 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::PayHeroesAssaultInfluence => "PayHeroesAssaultInfluence",
         LegalAction::PayThugsDamageInfluence { .. } => "PayThugsDamageInfluence",
         LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance",
+        LegalAction::EndMovement => "EndMovement",
+        LegalAction::ResolvePursuitMove { .. } => "ResolvePursuitMove",
+        LegalAction::ResolveControlOverOffers { .. } => "ResolveControlOverOffers",
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction",
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction",
         LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor",
@@ -201,6 +212,8 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::ResolveDecompose { hand_index: 0 },
         LegalAction::ChallengeRampaging { hex: coord },
+        LegalAction::AddRampagingHex { hex: coord },
+        LegalAction::ConfirmRampagingChallenge,
         LegalAction::DeclareBlock {
             enemy_instance_id: enemy_instance_id.clone(),
             attack_index: 0,
@@ -240,6 +253,15 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::PlunderSite,
         LegalAction::DeclinePlunder,
+        LegalAction::ResolveVolkareAttack {
+            decision: VolkareAttackDecision::FaceVolkareLimited,
+        },
+        LegalAction::ResolveVolkareAttack {
+            decision: VolkareAttackDecision::FaceVolkareFullTurn,
+        },
+        LegalAction::ResolveVolkareAttack {
+            decision: VolkareAttackDecision::Flee,
+        },
         LegalAction::ResolveGladeWound {
             choice: GladeWoundChoice::Hand,
         },
@@ -298,7 +320,9 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::UseSkill {
             skill_id: skill_id.clone(),
         },
-        LegalAction::ReturnInteractiveSkill { skill_id },
+        LegalAction::RotateMasterOfChaosFree,
+        LegalAction::ReturnInteractiveSkill { skill_id: skill_id.clone() },
+        LegalAction::FlipSkillBack { skill_id },
         LegalAction::ResolveSourceOpeningReroll { reroll: true },
         LegalAction::ResolveTraining { selection_index: 0 },
         LegalAction::ResolveBookOfWisdom { selection_index: 0 },
@@ -403,6 +427,12 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             crystal_color: Some(BasicManaColor::Blue),
             new_mana_token_color: None,
         },
+        LegalAction::EndMovement,
+        LegalAction::ResolvePursuitMove { target: coord },
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: true,
+            remove_middle_spell: false,
+        },
         LegalAction::ResolveHexCostReduction { coordinate: coord },
         LegalAction::ResolveTerrainCostReduction {
             terrain: Terrain::Forest,
@@ -430,7 +460,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 81);
+    assert_eq!(unique_tags.len(), 89);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -898,6 +928,9 @@ fn verify_inbound_omission_and_null_deserialization() {
         "players": null,
         "enabledExpansions": null,
         "dayNightSequence": null,
+        "justFameVariant": null,
+        "randomCities": null,
+        "pursuitVariant": null,
         "abandonSessionId": null,
         "abandonSessionToken": null
     }))
@@ -989,6 +1022,50 @@ fn verify_inbound_omission_and_null_deserialization() {
             epoch: 0
         }
     ));
+
+    let dev_fixture_empty: ClientMessage =
+        serde_json::from_value(json!({ "type": "dev_launch_fixture" })).unwrap();
+    assert!(matches!(
+        dev_fixture_empty,
+        ClientMessage::DevLaunchFixture { .. }
+    ));
+
+    let dev_fixture_null: ClientMessage = serde_json::from_value(json!({
+        "type": "dev_launch_fixture",
+        "hero": null,
+        "seed": null,
+        "scenario": null,
+        "launchMode": null,
+        "scenarioId": null,
+        "players": null,
+        "enabledExpansions": null,
+        "dayNightSequence": null,
+        "balancedDevelopment": null,
+        "abandonSessionId": null,
+        "abandonSessionToken": null
+    }))
+    .unwrap();
+    assert!(matches!(
+        dev_fixture_null,
+        ClientMessage::DevLaunchFixture { .. }
+    ));
+
+    let dev_fixture_restart_opts: ClientMessage = serde_json::from_value(json!({
+        "type": "dev_launch_fixture",
+        "launchMode": "hotseat",
+        "scenarioId": "full_cooperation_2p",
+        "dayNightSequence": { "mode": "all_night" },
+        "balancedDevelopment": true
+    }))
+    .unwrap();
+    assert!(matches!(
+        dev_fixture_restart_opts,
+        ClientMessage::DevLaunchFixture {
+            day_night_sequence: Some(DayNightSequence::AllNight),
+            balanced_development: Some(true),
+            ..
+        }
+    ));
 }
 
 #[tokio::test]
@@ -1002,6 +1079,7 @@ async fn websocket_contract_fixture() {
         Arc::clone(&rooms),
         Arc::new(Mutex::new(LocalSessionRegistry::new())),
         None,
+        false,
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!(
@@ -1066,6 +1144,16 @@ async fn websocket_contract_fixture() {
     ws_send_json(&mut solo, json!({ "type": "ping" })).await;
     let pong = ws_recv_json(&mut solo).await;
     assert_eq!(pong["type"], "pong");
+
+    let dev_launch_fixture = json!({
+        "type": "dev_launch_fixture",
+        "hero": "arythea",
+        "seed": 99
+    });
+    ws_send_json(&mut solo, dev_launch_fixture.clone()).await;
+    let debug_unavailable_error = ws_recv_json(&mut solo).await;
+    assert_eq!(debug_unavailable_error["type"], "error");
+    assert_eq!(debug_unavailable_error["errorCode"], ERR_DEBUG_UNAVAILABLE);
 
     let (mut online, _) = connect_async(&url).await.unwrap();
     assert_eq!(ws_recv_json(&mut online).await["type"], "hello");
@@ -1285,6 +1373,12 @@ async fn websocket_contract_fixture() {
         day_night_sequence: Some(DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
         }),
+        balanced_development: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        city_level: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,
@@ -1416,6 +1510,8 @@ async fn websocket_contract_fixture() {
             "initial": initial,
             "action": action_frame,
             "staleError": stale_error,
+            "devLaunchFixture": dev_launch_fixture,
+            "debugUnavailableError": debug_unavailable_error,
             "pending": pending,
             "confirm": confirm_frame,
             "resolved": resolved,
@@ -1453,7 +1549,7 @@ async fn darkness_is_coming_propagates_over_http_and_websocket() {
 
     let registry = Arc::new(Mutex::new(RoomRegistry::new()));
     let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-    let app = build_router(registry.clone(), local_sessions.clone(), None);
+    let app = build_router(registry.clone(), local_sessions.clone(), None, false);
 
     // 1. HTTP POST /games propagates darkness_is_coming in LobbyState.
     let req = Request::builder()
@@ -1547,7 +1643,7 @@ async fn night_arrival_propagates_over_http_and_websocket() {
 
     let registry = Arc::new(Mutex::new(RoomRegistry::new()));
     let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
-    let app = build_router(registry.clone(), local_sessions.clone(), None);
+    let app = build_router(registry.clone(), local_sessions.clone(), None, false);
 
     // 1. HTTP POST /games with omitted rerollInitialMana defaults to true in LobbyState.
     let default_req = Request::builder()
@@ -1659,4 +1755,377 @@ async fn night_arrival_propagates_over_http_and_websocket() {
     );
 
     server_task.abort();
+}
+
+#[tokio::test]
+async fn dev_launch_fixture_and_raw_scenario_gating() {
+    use mk_env::training_scenario::PRESET_EXPLORATION;
+
+    let combat_json =
+        r#"{"type":"CombatDrill","enemy_tokens":["diggers_1"],"is_fortified":false}"#;
+    let exploration_json = r#"{"type":"ExplorationDrill","countryside_count":3,"core_tile_count":1,"starting_move_points":10}"#;
+
+    // 1. Disabled server (dev_debug_enabled = false):
+    //    - Rejects DevLaunchFixture and raw-JSON NewGame with ERR_DEBUG_UNAVAILABLE, preserving session.
+    //    - Still accepts public named presets (e.g. "exploration").
+    let disabled_app = build_router(
+        Arc::new(Mutex::new(RoomRegistry::new())),
+        Arc::new(Mutex::new(LocalSessionRegistry::new())),
+        None,
+        false,
+    );
+    let disabled_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let disabled_url = format!(
+        "ws://{}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
+        disabled_listener.local_addr().unwrap()
+    );
+    let disabled_server =
+        tokio::spawn(async move { axum::serve(disabled_listener, disabled_app).await.unwrap() });
+
+    let (mut disabled_ws, _) = connect_async(&disabled_url).await.unwrap();
+    let _ = ws_recv_json(&mut disabled_ws).await;
+    ws_send_json(
+        &mut disabled_ws,
+        json!({ "type": "new_game", "hero": "arythea", "seed": 42 }),
+    )
+    .await;
+    let _ = ws_recv_json(&mut disabled_ws).await;
+    let initial = ws_recv_json(&mut disabled_ws).await;
+    assert_eq!(initial["type"], MSG_STATE_UPDATE);
+    let initial_epoch = initial["epoch"].as_u64().unwrap();
+
+    ws_send_json(
+        &mut disabled_ws,
+        json!({ "type": "dev_launch_fixture", "hero": "arythea", "seed": 123 }),
+    )
+    .await;
+    let err = ws_recv_json(&mut disabled_ws).await;
+    assert_eq!(err["type"], "error");
+    assert_eq!(err["errorCode"], ERR_DEBUG_UNAVAILABLE);
+
+    ws_send_json(
+        &mut disabled_ws,
+        json!({ "type": "new_game", "hero": "arythea", "seed": 123, "scenario": combat_json }),
+    )
+    .await;
+    let err = ws_recv_json(&mut disabled_ws).await;
+    assert_eq!(err["type"], "error");
+    assert_eq!(err["errorCode"], ERR_DEBUG_UNAVAILABLE);
+
+    // Existing local session and epoch must remain intact.
+    let select_rethink = json!({ "SelectTactic": { "tactic_id": TACTIC_RETHINK } });
+    ws_send_json(
+        &mut disabled_ws,
+        json!({ "type": "action", "epoch": initial_epoch, "action": select_rethink }),
+    )
+    .await;
+    let after_action = ws_recv_json(&mut disabled_ws).await;
+    assert_eq!(after_action["type"], MSG_STATE_UPDATE);
+    assert_eq!(after_action["epoch"].as_u64().unwrap(), initial_epoch + 1);
+
+    // Public named presets still work when dev debug is disabled.
+    ws_send_json(
+        &mut disabled_ws,
+        json!({ "type": "new_game", "hero": "arythea", "seed": 7, "scenario": PRESET_EXPLORATION }),
+    )
+    .await;
+    let preset_session = ws_recv_json(&mut disabled_ws).await;
+    assert_eq!(preset_session["type"], "local_session_created");
+    let preset_state = ws_recv_json(&mut disabled_ws).await;
+    assert_eq!(preset_state["type"], MSG_STATE_UPDATE);
+    assert_eq!(preset_state["epoch"].as_u64().unwrap(), 0);
+    disabled_server.abort();
+
+    // 2. Enabled server (dev_debug_enabled = true):
+    let enabled_rooms = Arc::new(Mutex::new(RoomRegistry::new()));
+    let enabled_app = build_router(
+        Arc::clone(&enabled_rooms),
+        Arc::new(Mutex::new(LocalSessionRegistry::new())),
+        None,
+        true,
+    );
+    let enabled_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let enabled_url = format!(
+        "ws://{}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
+        enabled_listener.local_addr().unwrap()
+    );
+    let enabled_server =
+        tokio::spawn(async move { axum::serve(enabled_listener, enabled_app).await.unwrap() });
+
+    // 2a. Fresh socket with no local_binding rejects DevLaunchFixture.
+    let (mut fresh_ws, _) = connect_async(&enabled_url).await.unwrap();
+    let _ = ws_recv_json(&mut fresh_ws).await;
+    ws_send_json(
+        &mut fresh_ws,
+        json!({ "type": "dev_launch_fixture", "hero": "arythea", "seed": 42 }),
+    )
+    .await;
+    let err = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(err["errorCode"], ERR_DEBUG_UNAVAILABLE);
+
+    // 2b. Online room session rejects DevLaunchFixture and raw-JSON NewGame.
+    let (mut room_ws, _) = connect_async(&enabled_url).await.unwrap();
+    let _ = ws_recv_json(&mut room_ws).await;
+    ws_send_json(
+        &mut room_ws,
+        json!({
+            "type": "create_room",
+            "playerCount": 2,
+            "heroId": "arythea",
+            "seed": 55
+        }),
+    )
+    .await;
+    let joined = ws_recv_json(&mut room_ws).await;
+    assert_eq!(joined["type"], "session_joined");
+    let lobby_update = ws_recv_json(&mut room_ws).await;
+    assert_eq!(lobby_update["type"], "lobby_update");
+    let room_id = joined["gameId"].as_str().unwrap().to_string();
+
+    ws_send_json(
+        &mut room_ws,
+        json!({ "type": "dev_launch_fixture", "hero": "arythea", "seed": 99 }),
+    )
+    .await;
+    let err = ws_recv_json(&mut room_ws).await;
+    assert_eq!(err["errorCode"], ERR_DEBUG_UNAVAILABLE);
+
+    ws_send_json(
+        &mut room_ws,
+        json!({ "type": "new_game", "hero": "arythea", "seed": 99, "scenario": combat_json }),
+    )
+    .await;
+    let err = ws_recv_json(&mut room_ws).await;
+    assert_eq!(err["errorCode"], ERR_DEBUG_UNAVAILABLE);
+    assert!(enabled_rooms.lock().await.get_lobby(&room_id).is_ok());
+
+    // 2c. Enabled local session launches CombatDrill, ExplorationDrill, and custom-seed restart,
+    //     and returns ERR_INVALID_PAYLOAD on malformed inputs without dropping the active session.
+    ws_send_json(
+        &mut fresh_ws,
+        json!({ "type": "new_game", "hero": "arythea", "seed": 11 }),
+    )
+    .await;
+    let _ = ws_recv_json(&mut fresh_ws).await;
+    let base_snap = ws_recv_json(&mut fresh_ws).await;
+    let base_epoch = base_snap["epoch"].as_u64().unwrap();
+
+    // LaunchMode::Online rejected.
+    ws_send_json(
+        &mut fresh_ws,
+        json!({ "type": "dev_launch_fixture", "hero": "arythea", "launchMode": "online" }),
+    )
+    .await;
+    let err = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(err["errorCode"], ERR_INVALID_PAYLOAD);
+
+    // Malformed CombatDrill (empty enemy_tokens, bogus enemy_tokens) & out-of-bounds ExplorationDrill.
+    for bad_scenario in [
+        r#"{"type":"CombatDrill","enemy_tokens":[],"is_fortified":false}"#,
+        r#"{"type":"CombatDrill","enemy_tokens":["bogus_1"],"is_fortified":false}"#,
+        r#"{"type":"ExplorationDrill","countryside_count":99}"#,
+    ] {
+        ws_send_json(
+            &mut fresh_ws,
+            json!({
+                "type": "dev_launch_fixture",
+                "hero": "arythea",
+                "seed": 123,
+                "scenario": bad_scenario
+            }),
+        )
+        .await;
+        let err = ws_recv_json(&mut fresh_ws).await;
+        assert_eq!(err["type"], "error");
+        assert_eq!(err["errorCode"], ERR_INVALID_PAYLOAD);
+    }
+
+    // Prior local session must still be live and accept actions at base_epoch.
+    ws_send_json(
+        &mut fresh_ws,
+        json!({
+            "type": "action",
+            "epoch": base_epoch,
+            "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } }
+        }),
+    )
+    .await;
+    let still_alive = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(still_alive["type"], MSG_STATE_UPDATE);
+    assert_eq!(still_alive["epoch"].as_u64().unwrap(), base_epoch + 1);
+
+    // Valid CombatDrill.
+    ws_send_json(
+        &mut fresh_ws,
+        json!({
+            "type": "dev_launch_fixture",
+            "hero": "arythea",
+            "seed": 321,
+            "scenario": combat_json
+        }),
+    )
+    .await;
+    let created = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(created["type"], "local_session_created");
+    let combat_snap = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(combat_snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(combat_snap["epoch"].as_u64().unwrap(), 0);
+    assert!(combat_snap["state"]["combat"].is_object());
+    assert!(!combat_snap["legal_actions"].as_array().unwrap().is_empty());
+
+    // Valid ExplorationDrill.
+    ws_send_json(
+        &mut fresh_ws,
+        json!({
+            "type": "dev_launch_fixture",
+            "hero": "arythea",
+            "seed": 456,
+            "scenario": exploration_json
+        }),
+    )
+    .await;
+    let created = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(created["type"], "local_session_created");
+    let explore_snap = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(explore_snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(explore_snap["epoch"].as_u64().unwrap(), 0);
+    assert!(explore_snap["state"]["combat"].is_null());
+    assert_eq!(explore_snap["state"]["players"][0]["movePoints"], 10);
+
+    // Valid custom-seed restart.
+    ws_send_json(
+        &mut fresh_ws,
+        json!({ "type": "dev_launch_fixture", "hero": "arythea", "seed": 7777 }),
+    )
+    .await;
+    let created = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(created["type"], "local_session_created");
+    let restart_snap = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(restart_snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(restart_snap["epoch"].as_u64().unwrap(), 0);
+    let has_seed_event = restart_snap["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|ev| ev["type"] == "gameStarted" && ev["seed"] == 7777);
+    assert!(has_seed_event, "expected gameStarted event with seed 7777");
+
+    // Hotseat new_game and dev_launch_fixture reject non-empty training scenario overrides (F6).
+    for msg_type in ["new_game", "dev_launch_fixture"] {
+        ws_send_json(
+            &mut fresh_ws,
+            json!({
+                "type": msg_type,
+                "launchMode": "hotseat",
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "players": [
+                    { "playerId": "player_0", "hero": "arythea" },
+                    { "playerId": "player_1", "hero": "tovak" }
+                ],
+                "scenario": combat_json
+            }),
+        )
+        .await;
+        let err = ws_recv_json(&mut fresh_ws).await;
+        assert_eq!(err["type"], "error");
+        assert_eq!(err["errorCode"], ERR_INVALID_PAYLOAD);
+    }
+
+    // Custom-seed restart forwards dayNightSequence (F1).
+    ws_send_json(
+        &mut fresh_ws,
+        json!({
+            "type": "dev_launch_fixture",
+            "hero": "arythea",
+            "seed": 8888,
+            "dayNightSequence": { "mode": "all_night" }
+        }),
+    )
+    .await;
+    let created = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(created["type"], "local_session_created");
+    let night_snap = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(night_snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(night_snap["state"]["timeOfDay"], "night");
+    assert_eq!(
+        night_snap["state"]["dayNightSequence"],
+        json!({ "mode": "all_night" })
+    );
+
+    // Hotseat custom-seed restart forwards balancedDevelopment (F1).
+    ws_send_json(
+        &mut fresh_ws,
+        json!({
+            "type": "dev_launch_fixture",
+            "launchMode": "hotseat",
+            "scenarioId": mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P,
+            "players": [
+                { "playerId": "player_0", "hero": "arythea" },
+                { "playerId": "player_1", "hero": "tovak" }
+            ],
+            "seed": 9999,
+            "balancedDevelopment": true
+        }),
+    )
+    .await;
+    let created = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(created["type"], "local_session_created");
+    let coop_snap = ws_recv_json(&mut fresh_ws).await;
+    assert_eq!(coop_snap["type"], MSG_STATE_UPDATE);
+    assert_eq!(coop_snap["state"]["players"].as_array().unwrap().len(), 2);
+
+    enabled_server.abort();
+}
+
+#[tokio::test]
+async fn new_game_preserves_pending_room_close_reasons() {
+    use super::{handle_ws_text_frame, ConnectionCloseReason, SocketSessionSlot};
+    use mk_server::protocol::{ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT};
+    use tokio::sync::oneshot;
+
+    let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+    let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+    let new_game_json = json!({ "type": "new_game", "hero": "arythea", "seed": 42 }).to_string();
+    let raw_scenario_new_game_json = json!({
+        "type": "new_game",
+        "hero": "arythea",
+        "seed": 42,
+        "scenario": r#"{"type":"CombatDrill","enemy_tokens":["diggers_1"],"is_fortified":false}"#
+    })
+    .to_string();
+    let dev_fixture_json =
+        json!({ "type": "dev_launch_fixture", "hero": "arythea", "seed": 42 }).to_string();
+
+    for payload in [&new_game_json, &raw_scenario_new_game_json, &dev_fixture_json] {
+        for (reason, expected_code) in [
+            (ConnectionCloseReason::Superseded, ERR_SESSION_SUPERSEDED),
+            (ConnectionCloseReason::SlowClient, ERR_SLOW_CLIENT),
+        ] {
+            let (close_tx, close_rx) = oneshot::channel();
+            close_tx.send(reason).unwrap();
+            let mut slot = SocketSessionSlot::new("caller-close-test".to_string());
+            slot.room_close_rx = Some(close_rx);
+
+            let outcome =
+                handle_ws_text_frame(payload, &registry, &local_sessions, &mut slot, false).await;
+            assert_eq!(outcome.close_after_error, Some(reason));
+            assert_eq!(outcome.direct_responses.len(), 1);
+            let resp = serde_json::to_value(&outcome.direct_responses[0]).unwrap();
+            assert_eq!(resp["type"], "error");
+            assert_eq!(resp["errorCode"], expected_code);
+            assert!(slot.local_binding.is_none());
+        }
+    }
+
+    // Without a pending close, room-to-local transition succeeds.
+    let (_close_tx, close_rx) = oneshot::channel::<ConnectionCloseReason>();
+    let mut slot = SocketSessionSlot::new("caller-ok-test".to_string());
+    slot.room_close_rx = Some(close_rx);
+    let outcome =
+        handle_ws_text_frame(&new_game_json, &registry, &local_sessions, &mut slot, false).await;
+    assert_eq!(outcome.close_after_error, None);
+    assert_eq!(outcome.direct_responses.len(), 2);
+    let created = serde_json::to_value(&outcome.direct_responses[0]).unwrap();
+    assert_eq!(created["type"], "local_session_created");
+    assert!(slot.local_binding.is_some());
 }

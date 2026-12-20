@@ -132,35 +132,39 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
               </span>
             </div>
           </div>
-          <div className="enemy-detail-stat">
-            <GameIcon type="armor" className="enemy-detail-stat-icon" />
-            <div className="enemy-detail-stat-content">
-              {isArmorModified ? (
-                <span className="enemy-detail-stat-armor-modified">
-                  <s className="enemy-detail-stat-base">{enemy.armor}</s>
-                  <span
-                    className={`enemy-detail-stat-value ${
-                      effectiveArmor < enemy.armor
-                        ? "enemy-detail-stat-value--reduced"
-                        : "enemy-detail-stat-value--increased"
-                    }`}
-                  >
-                    {effectiveArmor}
-                  </span>
-                </span>
-              ) : (
-                <span className="enemy-detail-stat-value">{enemy.armor}</span>
-              )}
-              <span className="enemy-detail-stat-label">Armor</span>
-            </div>
-          </div>
-          <div className="enemy-detail-stat">
-            <GameIcon type="fame" className="enemy-detail-stat-icon" />
-            <div className="enemy-detail-stat-content">
-              <span className="enemy-detail-stat-value">{enemy.fame}</span>
-              <span className="enemy-detail-stat-label">Fame</span>
-            </div>
-          </div>
+          {!enemy.isVolkare && (
+            <>
+              <div className="enemy-detail-stat">
+                <GameIcon type="armor" className="enemy-detail-stat-icon" />
+                <div className="enemy-detail-stat-content">
+                  {isArmorModified ? (
+                    <span className="enemy-detail-stat-armor-modified">
+                      <s className="enemy-detail-stat-base">{enemy.armor}</s>
+                      <span
+                        className={`enemy-detail-stat-value ${
+                          effectiveArmor < enemy.armor
+                            ? "enemy-detail-stat-value--reduced"
+                            : "enemy-detail-stat-value--increased"
+                        }`}
+                      >
+                        {effectiveArmor}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="enemy-detail-stat-value">{enemy.armor}</span>
+                  )}
+                  <span className="enemy-detail-stat-label">Armor</span>
+                </div>
+              </div>
+              <div className="enemy-detail-stat">
+                <GameIcon type="fame" className="enemy-detail-stat-icon" />
+                <div className="enemy-detail-stat-content">
+                  <span className="enemy-detail-stat-value">{enemy.fame}</span>
+                  <span className="enemy-detail-stat-label">Fame</span>
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Attack Element Info */}

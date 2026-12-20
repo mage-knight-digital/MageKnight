@@ -1,0 +1,57 @@
+# General Volkare Reference (The Lost Legion)
+
+Source: Mage Knight: The Lost Legion Expansion Rulebook & General Volkare Clix Base.
+
+## Clix Base Army Composition (Levels 4–15)
+
+Volkare's army is configured by his Clix Base level (`VOLKARE_MIN_LEVEL = 4`, `VOLKARE_DIAL_MAX_LEVEL = 15`). Volkare is never lower than level `4`.
+
+| Level | White (Lost Legion Elite) | Gray (Lost Legion Common) | Red (Draconum) | Green (Orc Khans) | Total |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 0 | 1 | 1 | 2 | 4 |
+| 5 | 1 | 0 | 1 | 2 | 4 |
+| 6 | 1 | 0 | 1 | 3 | 5 |
+| 7 | 1 | 0 | 2 | 2 | 5 |
+| 8 | 1 | 1 | 2 | 2 | 6 |
+| 9 | 1 | 1 | 2 | 3 | 7 |
+| 10 | 1 | 1 | 2 | 5 | 9 |
+| 11 | 2 | 0 | 2 | 5 | 9 |
+| 12 | 2 | 0 | 2 | 6 | 10 |
+| 13 | 2 | 0 | 2 | 7 | 11 |
+| 14 | 2 | 0 | 3 | 6 | 11 |
+| 15 | 2 | 1 | 3 | 6 | 12 |
+
+## High-Level Scaling (`level > 15`)
+
+For cooperative or higher-difficulty scenarios requiring a level above `15`, `mk_data::volkare_army::get_volkare_army_counts(level)` deterministically splits `level` into `k = ceil(level / 15)` balanced dial parts of sizes `base = level / k` and `base + 1`, summing `rem = level % k` copies of `dial(base + 1)` and `k - rem` copies of `dial(base)`.
+
+- Every component lies in `8..=15` (never dropping below `VOLKARE_MIN_LEVEL = 4`, including odd levels such as `17 = 8 + 9`).
+- Examples: Level `16 = 2 × dial(8) = (2W, 2G, 4R, 4Gr)`, Level `36 = 3 × dial(12) = (6W, 0G, 6R, 18Gr)`, Level `50 = 2 × dial(12) + 2 × dial(13) = (8W, 0G, 8R, 26Gr)`.
+
+## Army Token Lifecycle
+
+- **Draw order**: `mk_engine::volkare_army::create_volkare_army` draws tokens deterministically in canonical order `White → Gray → Red → Green` via `TokenPileStore::draw_token`. If a color's draw and discard piles are both empty, remaining draws for that color are skipped without panicking so subsequent colors still draw normally.
+- **Visibility**: Tokens start face down (`is_revealed: false`) unless scenario rules specify `face_up: true`. `ClientVolkareArmy` redacts `token_id` to `None` while face down via `client_state::to_client_hex_enemy`.
+- **Reinforcements & elimination**: `add_volkare_army_token` appends a drawn token; combat cleanup removes defeated tokens one-for-one by exact `EnemyTokenId` via `combat::remove_enemy_tokens` and discards them to their color discard pile unless held by Puppet Master.
+- **Defeat condition**: `VolkareArmyState::is_defeated()` is `true` once `tokens` is empty (all troops protecting Volkare have been eliminated).
+
+## Personal Attack Table (Mana Die Roll)
+
+Before Volkare combat starts, Volkare's dedicated 6-sided mana die is rolled (or reused via `VolkareCombatOptions::pre_rolled_die` for sequential cooperative combat) to determine his single personal attack (`mk_data::volkare_attack::get_volkare_attack_def`). Every die face includes `Brutal`, `Assassination`, and `ArcaneImmunity`:
+
+| Mana Die | Attack | Element | Abilities |
+|---|---:|---|---|
+| Red | 3 | Fire | Brutal, Assassination, Arcane Immunity |
+| Blue | 3 | Ice | Brutal, Assassination, Arcane Immunity |
+| Green | 4 | Physical | Brutal, Assassination, Arcane Immunity, Poison |
+| White | 3 | Physical | Brutal, Assassination, Arcane Immunity, Swift |
+| Black | 3 | Physical | Brutal, Assassination, Arcane Immunity, Paralyze |
+| Gold | 3 | ColdFire | Brutal, Assassination, Arcane Immunity |
+
+## Combat Core Rules (`CombatContext::Volkare`)
+
+- **Combat structure & fortification**: Uses the standard 4-phase combat pipeline (`RangedSiege -> Block -> AssignDamage -> Attack`). Volkare's troops (`CombatEnemyOrigin::VolkareTroop`, `is_required_for_conquest == true`) are **not fortified by default**; fortification applies only when attacking Volkare at a fortified site (`is_at_fortified_site`) or across a map wall (`is_wall_fortified`), stacking with printed `Fortified` up to `Fortification::Triple` (ignored by `Unfortified` troops or `RuleOverride::IgnoreFortification`, and never applied to provoked rampaging enemies).
+- **Untargetability & stronger Arcane Immunity**: General Volkare (`CombatEnemyOrigin::VolkarePersonal`, `VOLKARE_COMBAT_INSTANCE_ID = "volkare_0"`) cannot be targeted by attacks (`RangedSiege` or `Attack`) and is immune to **all** special effects that would destroy him, skip his attack, reduce/alter his stats or abilities, or redirect his damage — strictly stronger than base-game `ArcaneImmunity` (blocks `Disintegrate`, `Curse`, `Weaken`, `Chilling Stare`, `Taunt`, `Wings of Night`, `Possess`, `Forked Lightning`, `Know Your Prey`, `Dueling`, `Nature's Vengeance`, `Disease`, `Banner of Fear`, `Burning Shield` Destroy, and `Shield Bash`).
+- **Blocking & damage**: Volkare's personal attack can be blocked in any order alongside surviving troops during `Block`. Unblocked personal attacks enforce `Assassination` (units cannot absorb damage; Hero must take it) and `Brutal` (2× damage; wounds go to hand).
+- **Defeat & Ranged/Siege wipeout**: To defeat Volkare, all of his troops must be eliminated. If all `VolkareTroop`s in combat are defeated during `RangedSiege`, Volkare's personal attack is skipped immediately (ending combat right away with an irreversible undo checkpoint when no provoked rampagers survive, or cancelling Volkare's attack while proceeding to `Block` for surviving rampagers).
+- **End-of-combat reconciliation**: Defeated `VolkareTroop` tokens are permanently removed from `VolkareState.army` and discarded to `state.enemy_tokens`, even on partial/failed combats. Fighting Volkare never conquers any site or places shields on `combat_hex_coord`; failed assaults with `assault_origin.is_some()` withdraw the player regardless of `is_at_fortified_site`; once `VolkareState.army` becomes empty, `remove_volkare_from_map` marks Volkare defeated. Exact results are exported via `CompletedCombat::volkare_outcome` (`VolkareCombatOutcome`).

@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import {
+  VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -345,6 +347,21 @@ export function JoinGame({
           <span className="setup-spine__context-value">
             {getScenarioDisplayTitle(lobby.scenarioId)}
           </span>
+          {lobby.cityLevel !== undefined && (
+            <span className="setup-spine__context-value">
+              City Level {lobby.cityLevel}
+            </span>
+          )}
+          {lobby.ambushVariant && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_AMBUSH_FULL}
+            </span>
+          )}
+          {lobby.pursuitVariant && (
+            <span className="setup-spine__context-value">
+              {VARIANT_PURSUIT_LABEL}
+            </span>
+          )}
           {dayNightSummary && (
             <span className="setup-spine__context-value" title={`Cycle: ${dayNightSummary}`}>
               Cycle: {dayNightSummary}

@@ -34,7 +34,7 @@ Designed around *"The Quiet Map Room"* philosophy ([PRODUCT.md](PRODUCT.md), [DE
 | Area | Implemented Scope |
 | :--- | :--- |
 | **Playable Heroes (7)** | **Arythea**, **Tovak**, **Goldyx**, **Norowas** (*Base Game*), **Wolfhawk** (*The Lost Legion*), **Krang** (*Krang Character*), **Braevalar** (*Shades of Tezla*) |
-| **Cards & Decks** | 120+ Action & Advanced Action cards, 24 Spells, 25 Artifacts, 70 Hero Skills, Day & Night Tactics, Wound mechanics, and Solo Dummy Player |
+| **Cards & Decks** | 120+ Action & Advanced Action cards, 24 Spells, 25 Artifacts, 70 Hero Skill definitions (remaining mechanical gaps tracked in #1429), Day & Night Tactics, Wound mechanics, and Solo Dummy Player |
 | **Units & Enemies** | 31 Recruitable Units (regular & elite, 16 ability types) and 72+ Enemy definitions across Green, Gray, Brown, Violet, Red, and White pools |
 | **Hex Map & Sites** | Base + *Lost Legion* Countryside & Core tiles, Villages, Monasteries, Keeps, Mage Towers, Dungeons, Tombs, Ruins, Mines, Magical Glades, Spawning Grounds, Mazes, Labyrinths, and Colored Cities |
 | **4-Phase Combat** | **Ranged/Siege → Block → Assign Damage → Attack** with Physical, Fire, Ice, and Cold Fire resistances, Fortifications, Brutal, Swift, Poison, Paralyze, Summon, Vampiric, Elusive, Arcane Immunity, Assassination, and Cooperative Assaults |
@@ -62,7 +62,7 @@ git config core.hooksPath .githooks
 
 ### 2. Play Locally (Web Client + Rust Server)
 
-Start both the Rust WebSocket server (`mk-server`) and the Vite/React web client in parallel:
+Start both the Rust WebSocket server (`mk-server`) and the Bun/React web client in parallel:
 
 ```bash
 bun run dev
@@ -210,3 +210,5 @@ Contributions, bug reports, rules edge-case reproductions, and AI research exper
 ### Source Code License
 
 All original source code in this repository (Rust engine, TypeScript/React client code, and Python SDK) is released under the **[MIT License](LICENSE)**.
+
+The web client bundles the **IM Fell English SC**, **JetBrains Mono**, and **Spectral** web fonts locally under the **SIL Open Font License 1.1**; full font attributions and license text are in [packages/client/THIRD_PARTY_NOTICES.txt](packages/client/THIRD_PARTY_NOTICES.txt).

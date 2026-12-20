@@ -57,7 +57,7 @@ pub(super) fn apply_declare_block(
         .find(|(_, enemy)| enemy.instance_id == *enemy_instance_id)
         .ok_or_else(|| ApplyError::InternalError("DeclareBlock: enemy not found".into()))?;
     let enemy_id = enemy.enemy_id.clone();
-    let def = get_enemy(enemy_id.as_str())
+    let def = combat_resolution::enemy_definition(enemy)
         .ok_or_else(|| ApplyError::InternalError("DeclareBlock: unknown enemy".into()))?;
     if attack_index >= attack_count(def)
         || attack_index >= enemy.attacks_blocked.len()
@@ -193,29 +193,32 @@ pub(super) fn apply_burning_shield_on_block(
                         ))
                     })?;
                 let enemy = &combat.enemies[enemy_idx];
-                let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
-                    ApplyError::InternalError(format!(
-                        "BurningShield: unknown enemy definition {}",
-                        enemy.enemy_id.as_str()
-                    ))
-                })?;
-
-                // Destroy fails if fire-resistant or arcane immune
-                let has_fire_resist = combat_resolution::enemy_has_resistance(
-                    active_modifiers,
-                    blocked_enemy_id,
-                    &enemy.enemy_id,
-                    ResistanceElement::Fire,
-                    Some(&pid),
-                );
-                let has_arcane_immune = def
-                    .abilities
-                    .contains(&EnemyAbilityType::ArcaneImmunity);
-
-                if !has_fire_resist && !has_arcane_immune {
-                    Some(enemy_idx)
-                } else {
+                if enemy.is_volkare() {
                     None
+                } else {
+                    let def = combat_resolution::enemy_definition(enemy).ok_or_else(|| {
+                        ApplyError::InternalError(format!(
+                            "BurningShield: unknown enemy definition {}",
+                            enemy.enemy_id.as_str()
+                        ))
+                    })?;
+
+                    // Destroy fails if fire-resistant or arcane immune
+                    let has_fire_resist = combat_resolution::enemy_has_resistance(
+                        active_modifiers,
+                        enemy,
+                        ResistanceElement::Fire,
+                        Some(&pid),
+                    );
+                    let has_arcane_immune = def
+                        .abilities
+                        .contains(&EnemyAbilityType::ArcaneImmunity);
+
+                    if !has_fire_resist && !has_arcane_immune {
+                        Some(enemy_idx)
+                    } else {
+                        None
+                    }
                 }
             };
             if let Some(enemy_idx) = destroy_idx {
@@ -280,7 +283,11 @@ fn apply_shield_bash_on_block(
         None => return,
     };
 
-    let def = match get_enemy(enemy.enemy_id.as_str()) {
+    if enemy.is_volkare() {
+        return;
+    }
+
+    let def = match combat_resolution::enemy_definition(enemy) {
         Some(d) => d,
         None => return,
     };
@@ -288,8 +295,7 @@ fn apply_shield_bash_on_block(
     // Ice Resistant enemies are immune (FAQ S7: blue card = ice element)
     if combat_resolution::enemy_has_resistance(
         &state.active_modifiers,
-        &enemy.instance_id,
-        &enemy.enemy_id,
+        enemy,
         ResistanceElement::Ice,
         Some(&pid),
     ) {
@@ -383,10 +389,11 @@ pub(super) fn apply_resolve_attack(
         .map(|&index| combat.enemies[index].enemy_id.clone())
         .collect();
 
+    let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
+
     // Phase 3: Apply mutations on success
     let mut total_fame_gained = 0u32;
     if result.success {
-        let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
         let settlement =
             crate::combat::settle_defeated_enemies(state, player_idx, &target_indices)?;
         crate::combat::maybe_checkpoint_faction_draw(
@@ -403,18 +410,21 @@ pub(super) fn apply_resolve_attack(
         resolve_soul_harvester_crystals(state, player_idx, &settlement.defeated_summoned_flags);
     }
 
+    let player_id = state.players[player_idx].id.clone();
+
     // Mark used attack as assigned (consumed whether success or failure)
-    // In RangedSiege phase, consume from both ranged and siege pools.
+    // In RangedSiege phase, consume from both ranged and siege pools, preserving
+    // any Possess-restricted siege copy excluded from the declared targets.
+    let (_, excluded_siege) =
+        crate::modifiers::possess_excluded_elements(&state.active_modifiers, &player_id, &targets);
     let accumulator = &mut state.players[player_idx].combat_accumulator;
-    if state
-        .combat
-        .as_ref()
-        .is_some_and(|c| c.phase == CombatPhase::RangedSiege)
-    {
-        // Consume all available from both siege and ranged pools
+    if in_ranged_siege {
         let siege_avail = combat_resolution::subtract_elements(
-            &accumulator.attack.siege_elements,
-            &accumulator.assigned_attack.siege_elements,
+            &combat_resolution::subtract_elements(
+                &accumulator.attack.siege_elements,
+                &accumulator.assigned_attack.siege_elements,
+            ),
+            &excluded_siege,
         );
         accumulator.assigned_attack.siege_elements = combat_resolution::add_elements(
             &accumulator.assigned_attack.siege_elements,
@@ -438,14 +448,20 @@ pub(super) fn apply_resolve_attack(
         *assigned = combat_resolution::add_elements(assigned, &evaluation.spent_attack);
     }
 
+    crate::modifiers::consume_possess_attack_restrictions(
+        &mut state.active_modifiers,
+        &player_id,
+        &targets,
+        in_ranged_siege,
+        attack_type,
+    );
+
     // Consume per-enemy attack bonuses for resolved targets
     if let Some(combat) = state.combat.as_mut() {
         for target_id in &targets {
             combat.per_enemy_attack.remove(target_id.as_str());
         }
     }
-
-    let player_id = state.players[player_idx].id.clone();
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -542,6 +558,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
         summoner_idx: usize,
         summoner_instance_id: String,
         color: EnemyColor,
+        faction: Option<Faction>,
         count: usize,
     }
 
@@ -552,7 +569,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
             continue;
         }
 
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
+        let def = match combat_resolution::enemy_definition(enemy) {
             Some(d) => d,
             None => continue,
         };
@@ -585,6 +602,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
                 summoner_idx: idx,
                 summoner_instance_id: enemy.instance_id.as_str().to_string(),
                 color,
+                faction: def.faction,
                 count,
             });
             continue;
@@ -615,6 +633,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
                     summoner_idx: idx,
                     summoner_instance_id: enemy.instance_id.as_str().to_string(),
                     color,
+                    faction: def.faction,
                     count: per_attack_summons.len(),
                 });
             }
@@ -644,9 +663,18 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
         let mut any_summoned = false;
 
         for _ in 0..request.count {
-            let token = state
-                .enemy_tokens
-                .draw_token(request.color, &mut state.rng);
+            let token = match request.faction {
+                Some(faction) => mk_data::enemy_piles::draw_enemy_token_for_faction(
+                    &mut state.enemy_tokens,
+                    request.color,
+                    faction,
+                    &mut state.rng,
+                )
+                .or_else(|| state.enemy_tokens.draw_token(request.color, &mut state.rng)),
+                None => state
+                    .enemy_tokens
+                    .draw_token(request.color, &mut state.rng),
+            };
 
             let token_id = match token {
                 Some(t) => {
@@ -792,6 +820,26 @@ pub(super) fn apply_end_combat_phase(
                 }
             }
 
+            // Early combat collapse: once `CombatState::is_won()` holds (all enemies
+            // defeated in standard combat, or Volkare Ranged/Siege troop wipeout with no
+            // surviving rampagers), end combat right away (irreversible checkpoint);
+            // in Volkare combat with surviving rampagers, cancel Volkare's attack and
+            // proceed to Block for the rampagers.
+            if combat_ref(state, "EndCombatPhase")?.is_won() {
+                undo_stack.set_checkpoint();
+                return finish_combat_phase(state, player_idx);
+            }
+            if combat_ref(state, "EndCombatPhase")
+                .is_ok_and(|c| c.is_volkare_combat() && c.all_volkare_troops_defeated())
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                for enemy in &mut combat.enemies {
+                    if enemy.is_volkare() {
+                        enemy.attacks_cancelled.fill(true);
+                    }
+                }
+            }
+
             combat_mut(state, "EndCombatPhase")?.phase = CombatPhase::Block;
 
             // Resolve summons at the start of Block phase; checkpoint only if a hidden token was drawn.
@@ -823,7 +871,7 @@ pub(super) fn apply_end_combat_phase(
                     ) {
                         continue;
                     }
-                    let def = get_enemy(enemy.enemy_id.as_str());
+                    let def = combat_resolution::enemy_definition(enemy);
                     for (i, &is_blocked) in enemy.attacks_blocked.iter().enumerate() {
                         if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
                             continue;
@@ -854,7 +902,7 @@ pub(super) fn apply_end_combat_phase(
                 let combat = combat_ref(state, "EndCombatPhase")?;
                 let mut indices = Vec::new();
                 for (idx, enemy) in combat.enemies.iter().enumerate() {
-                    if enemy.is_defeated {
+                    if enemy.is_defeated || enemy.is_volkare() {
                         continue;
                     }
                     if !combat_resolution::has_defeat_if_blocked_for_player(
@@ -880,6 +928,16 @@ pub(super) fn apply_end_combat_phase(
                 );
             }
 
+            // Early combat collapse: if all enemies are already defeated (e.g. via
+            // BurningShieldMode::Destroy, SelectCombatEnemy defeat, or DefeatIfBlocked
+            // above), or Volkare's attack is blocked/cancelled/zeroed with no living
+            // non-Volkare enemies, end combat directly instead of stepping through empty
+            // AssignDamage and Attack phases.
+            if combat_ref(state, "EndCombatPhase")?.is_won() {
+                undo_stack.set_checkpoint();
+                return finish_combat_phase(state, player_idx);
+            }
+
             // Clear block accumulator
             let accumulator = &mut state.players[player_idx].combat_accumulator;
             accumulator.block = 0;
@@ -895,9 +953,16 @@ pub(super) fn apply_end_combat_phase(
                     .enemies
                     .iter()
                     .filter(|enemy| {
+                        let volkare_cancelled = enemy.is_volkare()
+                            && enemy.attacks_cancelled.iter().all(|&c| c);
                         !enemy.is_defeated
                             && !enemy.is_summoner_hidden
-                            && combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
+                            && !volkare_cancelled
+                            && combat_resolution::player_faces_enemy(
+                                combat,
+                                player_id.as_str(),
+                                enemy,
+                            )
                     })
                     .all(|enemy| enemy.is_blocked)
             };
@@ -976,6 +1041,17 @@ pub(super) fn apply_end_combat_phase(
                 discard_non_wounds_from_hand(&mut state.players[player_idx]);
             }
 
+            // Early combat collapse: skip empty Attack phase once combat is won (after
+            // applying any Paralyze hand discard above).
+            if combat_ref(state, "EndCombatPhase")?.is_won() {
+                undo_stack.set_checkpoint();
+                return finish_combat_phase(state, player_idx);
+            }
+
+            // Possess: grant deferred Attack-phase attacks before summon cleanup removes
+            // undefeated summoned enemies (defeated enemies are still forfeited).
+            crate::effect_queue::apply_pending_possess_attacks(state);
+
             // Remove undefeated summoned enemies (they don't persist to Attack phase)
             // and return all summon tokens (defeated or undefeated) to their color discard pile.
             let mut discarded_summons = Vec::new();
@@ -1020,12 +1096,7 @@ pub(super) fn apply_end_combat_phase(
         CombatPhase::Attack => {
             // Combat completion is unconditionally irreversible (classified as Checkpoint
             // by undo_policy: conquest rewards, RNG rolls, token reconciliation, scenario end).
-            combat_end::end_combat(state, player_idx);
-            return Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            });
+            return finish_combat_phase(state, player_idx);
         }
     }
 
@@ -1036,6 +1107,17 @@ pub(super) fn apply_end_combat_phase(
     })
 }
 
+
+fn finish_combat_phase(state: &mut GameState, player_idx: usize) -> Result<ApplyResult, ApplyError> {
+    if let Some(result) = combat_end::end_combat(state, player_idx) {
+        return super::end_turn_result_to_apply(Ok(result), state);
+    }
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
 
 /// Zeroing an attack during Block is a successful block, including for Elusive.
 fn record_zeroed_attacks_as_blocked(
@@ -1054,7 +1136,7 @@ fn record_zeroed_attacks_as_blocked(
             ) {
                 continue;
             }
-            let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+            let Some(def) = combat_resolution::enemy_definition(enemy) else {
                 continue;
             };
             for attack_index in 0..attack_count(def) {
@@ -1201,7 +1283,7 @@ fn validate_damage_assignment_target<'a>(
         ))
     })?;
 
-    let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
+    let def = combat_resolution::enemy_definition(enemy).ok_or_else(|| {
         ApplyError::InternalError(format!(
             "{action_name}: unknown enemy '{}'",
             enemy.enemy_id.as_str()
@@ -1281,17 +1363,16 @@ pub(super) fn apply_assign_damage_to_hero(
     if let Some(mod_id) = resolution.consumed_damage_reduction_id {
         state.active_modifiers.retain(|m| m.id != mod_id);
     }
+    if let Some(mod_id) = resolution.consumed_ignore_next_wound_id {
+        state.active_modifiers.retain(|m| m.id != mod_id);
+    }
 
     // Apply wounds to hero
     let player = &mut state.players[player_idx];
     if resolution.wound_immunity_consumed {
         player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
     }
-    for _ in 0..resolution.hand_wounds {
-        player
-            .hand
-            .push(CardId::from(CARD_WOUND));
-    }
+    crate::effect_queue::add_wounds_to_hand(player, resolution.hand_wounds);
     for _ in 0..resolution.discard_wounds {
         player
             .discard
@@ -1396,12 +1477,15 @@ pub(super) fn apply_assign_damage_to_unit(
             });
             let message = if options.forced_unit_id.is_some() {
                 "AssignDamageToUnit: damage is redirected to another unit"
-            } else if !combat.units_allowed {
+            } else if !combat_resolution::is_unit_allowed_in_combat(
+                combat,
+                player,
+                unit_instance_id.as_str(),
+            ) {
                 "AssignDamageToUnit: units are not allowed in this combat"
             } else if unpaid_thugs {
                 "AssignDamageToUnit: Thugs require 2 influence payment before absorbing damage"
-            } else if !attack.allows_unit_assignment(combat, &enemy.instance_id, unit_instance_id)
-            {
+            } else if !attack.allows_unit_assignment(combat, enemy, unit_instance_id) {
                 "AssignDamageToUnit: Assassination requires hero assignment"
             } else {
                 "AssignDamageToUnit: unit is not eligible to absorb damage"
@@ -1477,6 +1561,12 @@ pub(super) fn apply_assign_damage_to_unit(
         combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
     }
     recompute_enemy_damage_assigned(&mut combat.enemies[enemy_index]);
+
+    crate::skills::skills_complex::mark_dueling_unit_involvement(
+        state,
+        player_idx,
+        Some(enemy_instance_id.as_str()),
+    );
 
     let player_id = state.players[player_idx].id.clone();
     let wounds = if unit_took_wound {

@@ -139,7 +139,7 @@ REINFORCE and PPO for training a game-playing agent. Optional dependency (`pip i
 - `native_rl_runner.py` — `run_native_rl_game()` (REINFORCE), `run_native_rl_game_ppo()` (PPO with transitions), `EpisodeTrainingStats`
 - `features.py` — State/action feature encoding (wraps Rust-side `encode_step()`)
 - `rewards.py` — `RewardConfig` for reward shaping (fame deltas, step penalty, terminal bonuses)
-- `vocabularies.py` — Entity ID vocabularies for embedding lookups
+- `vocabularies.py` — Loads all 9 entity ID vocabularies eagerly from `mk_python.get_vocabularies()` (sourced from `mk-data`, `mk-types`, and `mk-features`) rather than maintaining Python tuples
 
 **Training flow:**
 1. `train_rl.py` parses args, resolves run directory, creates policy + reward config
@@ -177,7 +177,7 @@ Flask web app for inspecting simulation artifacts. Optional dependency (`pip ins
 ### Feature Encoding
 - State/action encoding happens in Rust (`mk-features` crate) for performance
 - Python wraps this via `encode_step()` from the `mk_python` module
-- Vocabularies for entity IDs are defined in Rust (`mk-features/src/vocab.rs`)
+- Vocabularies for entity IDs are defined in Rust (`mk-features/src/vocab.rs`, derived from `mk-data` ID helpers and `mk-types` enums) and loaded eagerly in `sim/rl/vocabularies.py` via `mk_python.get_vocabularies()`
 
 ### Run Directory Resolution
 - Explicit `--checkpoint-dir` takes priority
@@ -192,6 +192,8 @@ Flask web app for inspecting simulation artifacts. Optional dependency (`pip ins
 - `test_rl_embedding_network.py` — Network architecture tests
 - `test_native_runner.py` — Native game runner
 - `test_reporting.py` — Run result reporting
+- `test_viewer_ndjson_index.py` — Replay viewer NDJSON event summarization
+- `test_viewer_replay_conversion.py` — Replay-to-artifact conversion, outcome gating, and viewer cache/status handling
 
 ## File Reference
 
@@ -206,7 +208,7 @@ Flask web app for inspecting simulation artifacts. Optional dependency (`pip ins
 | `src/mage_knight_sdk/sim/rl/native_rl_runner.py` | Native engine game loop for RL |
 | `src/mage_knight_sdk/sim/rl/features.py` | State/action feature encoding |
 | `src/mage_knight_sdk/sim/rl/rewards.py` | Reward configuration |
-| `src/mage_knight_sdk/sim/rl/vocabularies.py` | Entity ID vocabularies for embeddings |
+| `src/mage_knight_sdk/sim/rl/vocabularies.py` | Loads all 9 entity ID vocabularies from `mk_python.get_vocabularies()` |
 | `src/mage_knight_sdk/viewer/` | Artifact viewer (Flask app) |
 | `scripts/train` | Training session manager (start/stop/status/list) |
 | `scripts/run-tensorboard` | TensorBoard launcher |

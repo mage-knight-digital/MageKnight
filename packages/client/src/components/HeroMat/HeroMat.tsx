@@ -105,7 +105,7 @@ interface HeroMatProps {
 
 /** Your own pieces: hero, armor, fame, crystals, skills and the round's tactic. */
 export function HeroMat({ tabs }: HeroMatProps) {
-  const { legalActions, sendAction, epoch } = useGame();
+  const { state, legalActions, sendAction, epoch } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const unit = getTableUnit(useViewport());
@@ -116,8 +116,13 @@ export function HeroMat({ tabs }: HeroMatProps) {
 
   if (!player || revealState === REVEAL_HIDDEN) return null;
 
+  // Online multiplayer lets non-active players return interactive skills while waiting.
+  const isOwner = !state?.viewerPlayerId || state.viewerPlayerId === player.id;
   const handleUse = (action: LegalAction) => {
     if (isMyTurn) sendAction(action, epoch);
+  };
+  const handleReturn = (action: LegalAction) => {
+    if (isOwner) sendAction(action, epoch);
   };
 
   const heroName = HERO_NAMES[player.hero as HeroId];
@@ -134,22 +139,25 @@ export function HeroMat({ tabs }: HeroMatProps) {
 
       {hasSkills && (
         <div className="hero-mat__skills">
-          {player.skills.map((skillId) => (
-            <SkillToken
-              key={skillId}
-              skillId={skillId}
-              action={skillActions.usable.get(skillId)}
-              label={formatEntityName(skillId)}
-              onUse={handleUse}
-            />
-          ))}
+          {player.skills.map((skillId) => {
+            const flipAction = skillActions.flippable.get(skillId);
+            return (
+              <SkillToken
+                key={skillId}
+                skillId={skillId}
+                action={skillActions.usable.get(skillId) ?? flipAction}
+                label={flipAction ? `Flip ${formatEntityName(skillId)} back` : formatEntityName(skillId)}
+                onUse={handleUse}
+              />
+            );
+          })}
           {[...skillActions.returnable].map(([skillId, action]) => (
             <SkillToken
               key={`return-${skillId}`}
               skillId={skillId}
-              action={action}
+              action={isOwner ? action : undefined}
               label={`Return ${formatEntityName(skillId)}`}
-              onUse={handleUse}
+              onUse={handleReturn}
             />
           ))}
         </div>

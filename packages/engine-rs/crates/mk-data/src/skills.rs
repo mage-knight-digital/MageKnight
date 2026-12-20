@@ -127,9 +127,12 @@ define_hero_skills!(BRAEVALAR_SKILLS => [
 pub const CURSE_ATTACK_REDUCTION: u32 = 1;
 pub const CURSE_ARMOR_REDUCTION: u32 = 1;
 
-/// Attack modifiers applied by Braevalar's Nature's Vengeance skill (shared across engine and narration).
+/// Attack reduction applied by Braevalar's Nature's Vengeance skill (shared across engine and narration).
 pub const NATURES_VENGEANCE_ATTACK_REDUCTION: u32 = 1;
-pub const NATURES_VENGEANCE_CENTER_ATTACK_BONUS: u32 = 1;
+
+/// Stat reductions applied when returning Wolfhawk's Howl of the Pack (Wolf's Howl) skill.
+pub const WOLFS_HOWL_ARMOR_REDUCTION: u32 = 1;
+pub const WOLFS_HOWL_ATTACK_REDUCTION: u32 = 1;
 
 /// How often a skill can be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +162,8 @@ pub enum SkillPhaseRestriction {
     BlockOnly,
     /// Only outside combat.
     NoCombat,
+    /// Anywhere except during interaction.
+    NotDuringInteraction,
 }
 
 /// Full skill definition.
@@ -175,6 +180,14 @@ pub struct SkillDefinition {
 // =============================================================================
 // Public API
 // =============================================================================
+
+/// All 70 hero skill IDs across every hero in `ALL_HEROES`.
+pub fn all_skill_ids() -> Vec<&'static str> {
+    crate::heroes::ALL_HEROES
+        .into_iter()
+        .flat_map(|hero| get_hero_skill_ids(hero).iter().copied())
+        .collect()
+}
 
 /// Get the 10 skill IDs for a hero.
 pub fn get_hero_skill_ids(hero: Hero) -> &'static [&'static str] {
@@ -223,10 +236,6 @@ pub fn get_passive_modifiers(skill_id: &str) -> Vec<ModifierEffect> {
         SKILL_BRAEVALAR_FERAL_ALLIES => vec![
             // Explore cost reduced by 1
             ModifierEffect::ExploreCostReduction { amount: 1 },
-        ],
-        SKILL_NOROWAS_BONDS_OF_LOYALTY => vec![
-            // -5 influence discount on next recruited unit
-            ModifierEffect::RecruitDiscount { discount: 5, reputation_change: 0 },
         ],
         _ => vec![],
     }
@@ -303,7 +312,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_ARYTHEA_DARK_FIRE_MAGIC => Some(SkillDefinition {
             id: SKILL_ARYTHEA_DARK_FIRE_MAGIC,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -335,21 +344,21 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_ARYTHEA_INVOCATION => Some(SkillDefinition {
             id: SKILL_ARYTHEA_INVOCATION,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
         SKILL_ARYTHEA_POLARIZATION => Some(SkillDefinition {
             id: SKILL_ARYTHEA_POLARIZATION,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
         SKILL_ARYTHEA_MOTIVATION => Some(SkillDefinition {
             id: SKILL_ARYTHEA_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: true,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -382,11 +391,9 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
             phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Conditional {
-                condition: EffectCondition::TimeOfDay {
-                    time: mk_types::enums::TimeOfDay::Day,
-                },
-                then_effect: Box::new(CardEffect::GainMove { amount: 2 }),
-                else_effect: Some(Box::new(CardEffect::GainMove { amount: 1 })),
+                condition: EffectCondition::IsNightOrUnderground,
+                then_effect: Box::new(CardEffect::GainMove { amount: 1 }),
+                else_effect: Some(Box::new(CardEffect::GainMove { amount: 2 })),
             }),
         }),
         SKILL_TOVAK_NIGHT_SHARPSHOOTING => Some(SkillDefinition {
@@ -472,21 +479,21 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_TOVAK_I_DONT_GIVE_A_DAMN => Some(SkillDefinition {
             id: SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop),
         }),
         SKILL_TOVAK_WHO_NEEDS_MAGIC => Some(SkillDefinition {
             id: SKILL_TOVAK_WHO_NEEDS_MAGIC,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop),
         }),
         SKILL_TOVAK_MOTIVATION => Some(SkillDefinition {
             id: SKILL_TOVAK_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: true,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -543,7 +550,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT => Some(SkillDefinition {
             id: SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -560,7 +567,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_GOLDYX_GREEN_CRYSTAL_CRAFT => Some(SkillDefinition {
             id: SKILL_GOLDYX_GREEN_CRYSTAL_CRAFT,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -577,7 +584,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_GOLDYX_RED_CRYSTAL_CRAFT => Some(SkillDefinition {
             id: SKILL_GOLDYX_RED_CRYSTAL_CRAFT,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -603,63 +610,13 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 maximum: None,
             }),
         }),
-        // Flight: Choice A = free adjacent move (all terrain 0), Choice B = 2 move (all terrain 1).
-        // Both options ignore rampaging provocation.
+        // Flight: custom handler — fly 1 hex (cost 0) or 2 hexes (cost 2) to a safe space.
         SKILL_GOLDYX_FLIGHT => Some(SkillDefinition {
             id: SKILL_GOLDYX_FLIGHT,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
-            effect: Some(CardEffect::Choice {
-                options: vec![
-                    CardEffect::Compound {
-                        effects: vec![
-                            CardEffect::ApplyModifier {
-                                effect: ModifierEffect::TerrainCost {
-                                    terrain: TerrainOrAll::All,
-                                    amount: 0,
-                                    minimum: 0,
-                                    replace_cost: Some(0),
-                                    coordinate: None,
-                                },
-                                duration: ModifierDuration::Turn,
-                                scope: ModifierScope::SelfScope,
-                            },
-                            CardEffect::ApplyModifier {
-                                effect: ModifierEffect::RuleOverride {
-                                    rule: RuleOverride::IgnoreRampagingProvoke,
-                                },
-                                duration: ModifierDuration::Turn,
-                                scope: ModifierScope::SelfScope,
-                            },
-                            CardEffect::GainMove { amount: 1 },
-                        ],
-                    },
-                    CardEffect::Compound {
-                        effects: vec![
-                            CardEffect::ApplyModifier {
-                                effect: ModifierEffect::TerrainCost {
-                                    terrain: TerrainOrAll::All,
-                                    amount: 0,
-                                    minimum: 0,
-                                    replace_cost: Some(1),
-                                    coordinate: None,
-                                },
-                                duration: ModifierDuration::Turn,
-                                scope: ModifierScope::SelfScope,
-                            },
-                            CardEffect::ApplyModifier {
-                                effect: ModifierEffect::RuleOverride {
-                                    rule: RuleOverride::IgnoreRampagingProvoke,
-                                },
-                                duration: ModifierDuration::Turn,
-                                scope: ModifierScope::SelfScope,
-                            },
-                            CardEffect::GainMove { amount: 2 },
-                        ],
-                    },
-                ],
-            }),
+            effect: Some(CardEffect::Noop),
         }),
         SKILL_GOLDYX_UNIVERSAL_POWER => Some(SkillDefinition {
             id: SKILL_GOLDYX_UNIVERSAL_POWER,
@@ -671,7 +628,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_GOLDYX_MOTIVATION => Some(SkillDefinition {
             id: SKILL_GOLDYX_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: true,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -701,7 +658,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_NOROWAS_FORWARD_MARCH => Some(SkillDefinition {
             id: SKILL_NOROWAS_FORWARD_MARCH,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Scaling {
                 factor: ScalingFactor::PerUnit {
@@ -762,7 +719,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_NOROWAS_LEAVES_IN_THE_WIND => Some(SkillDefinition {
             id: SKILL_NOROWAS_LEAVES_IN_THE_WIND,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -779,7 +736,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS => Some(SkillDefinition {
             id: SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -793,7 +750,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        // Leadership: Turn-duration LeadershipBonus modifier (+3 Block, +2 Attack, or +1 Ranged Attack)
+        // Leadership: Single-unit-activation LeadershipBonus modifier (+3 Block, +2 Attack, or +1 Ranged Attack; expires at end of turn if unused)
         SKILL_NOROWAS_LEADERSHIP => Some(SkillDefinition {
             id: SKILL_NOROWAS_LEADERSHIP,
             usage_type: SkillUsageType::OncePerTurn,
@@ -838,7 +795,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_NOROWAS_MOTIVATION => Some(SkillDefinition {
             id: SKILL_NOROWAS_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: true,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -897,7 +854,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_WOLFHAWK_HAWK_EYES => Some(SkillDefinition {
             id: SKILL_WOLFHAWK_HAWK_EYES,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -927,11 +884,27 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
             is_motivation: false,
             effect: Some(CardEffect::Conditional {
                 condition: EffectCondition::NoUnitRecruitedThisTurn,
-                then_effect: Box::new(CardEffect::GainInfluence { amount: 3 }),
+                then_effect: Box::new(CardEffect::Choice {
+                    options: vec![
+                        CardEffect::Compound {
+                            effects: vec![
+                                CardEffect::GainInfluence { amount: 3 },
+                                CardEffect::ApplyModifier {
+                                    effect: ModifierEffect::RuleOverride {
+                                        rule: RuleOverride::CannotRecruit,
+                                    },
+                                    duration: ModifierDuration::Turn,
+                                    scope: ModifierScope::SelfScope,
+                                },
+                            ],
+                        },
+                        CardEffect::GainInfluence { amount: 1 },
+                    ],
+                }),
                 else_effect: Some(Box::new(CardEffect::GainInfluence { amount: 1 })),
             }),
         }),
-        // Deadly Aim: Ranged/Siege phase → Ranged Attack 1, Attack phase → Attack 2
+        // Deadly Aim: Next Attack card +1 (Ranged/Siege phase) or +2 (Attack phase)
         SKILL_WOLFHAWK_DEADLY_AIM => Some(SkillDefinition {
             id: SKILL_WOLFHAWK_DEADLY_AIM,
             usage_type: SkillUsageType::OncePerTurn,
@@ -941,15 +914,23 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 condition: EffectCondition::InPhase {
                     phases: vec![CombatPhase::Attack],
                 },
-                then_effect: Box::new(CardEffect::GainAttack {
-                    amount: 2,
-                    combat_type: CombatType::Melee,
-                    element: Element::Physical,
+                then_effect: Box::new(CardEffect::ApplyModifier {
+                    effect: ModifierEffect::AttackBlockCardBonus {
+                        attack_bonus: 2,
+                        block_bonus: 0,
+                        ranged_siege_attack_bonus: None,
+                    },
+                    duration: ModifierDuration::Combat,
+                    scope: ModifierScope::SelfScope,
                 }),
-                else_effect: Some(Box::new(CardEffect::GainAttack {
-                    amount: 1,
-                    combat_type: CombatType::Ranged,
-                    element: Element::Physical,
+                else_effect: Some(Box::new(CardEffect::ApplyModifier {
+                    effect: ModifierEffect::AttackBlockCardBonus {
+                        attack_bonus: 0,
+                        block_bonus: 0,
+                        ranged_siege_attack_bonus: Some(1),
+                    },
+                    duration: ModifierDuration::Combat,
+                    scope: ModifierScope::SelfScope,
                 })),
             }),
         }),
@@ -999,7 +980,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_WOLFHAWK_MOTIVATION => Some(SkillDefinition {
             id: SKILL_WOLFHAWK_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: true,
             effect: Some(CardEffect::Compound {
                 effects: vec![
@@ -1014,8 +995,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         SKILL_WOLFHAWK_WOLFS_HOWL => Some(SkillDefinition {
             id: SKILL_WOLFHAWK_WOLFS_HOWL,
-            usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            usage_type: SkillUsageType::Interactive,
+            phase_restriction: SkillPhaseRestriction::NotDuringInteraction,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
@@ -1095,7 +1076,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_KRANG_SHAMANIC_RITUAL => Some(SkillDefinition {
             id: SKILL_KRANG_SHAMANIC_RITUAL,
             usage_type: SkillUsageType::OncePerRound,
-            phase_restriction: SkillPhaseRestriction::NoCombat,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Choice {
                 options: vec![
@@ -1138,7 +1119,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_KRANG_PUPPET_MASTER => Some(SkillDefinition {
             id: SKILL_KRANG_PUPPET_MASTER,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::CombatOnly,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
@@ -1156,7 +1137,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        SKILL_KRANG_MANA_ENHANCEMENT => Some(stub(SKILL_KRANG_MANA_ENHANCEMENT, SkillUsageType::Interactive, SkillPhaseRestriction::NoCombat)),
+        SKILL_KRANG_MANA_ENHANCEMENT => Some(stub(SKILL_KRANG_MANA_ENHANCEMENT, SkillUsageType::Interactive, SkillPhaseRestriction::None)),
 
         // =====================================================================
         // Braevalar
@@ -1277,14 +1258,14 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         SKILL_BRAEVALAR_FORKED_LIGHTNING => Some(SkillDefinition {
             id: SKILL_BRAEVALAR_FORKED_LIGHTNING,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::CombatOnly,
+            phase_restriction: SkillPhaseRestriction::RangedSiegeOrAttack,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
         SKILL_BRAEVALAR_SHAPESHIFT => Some(SkillDefinition {
             id: SKILL_BRAEVALAR_SHAPESHIFT,
             usage_type: SkillUsageType::OncePerTurn,
-            phase_restriction: SkillPhaseRestriction::CombatOnly,
+            phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
@@ -1329,33 +1310,47 @@ pub fn get_skill_description(id: &str) -> Option<String> {
     }
     if id == SKILL_BRAEVALAR_NATURES_VENGEANCE {
         return Some(format!(
-            "Enemy Attack -{NATURES_VENGEANCE_ATTACK_REDUCTION} and Cumbersome; place in center (+{NATURES_VENGEANCE_CENTER_ATTACK_BONUS} enemy Attack to others not yet implemented)"
+            "Enemy Attack -{NATURES_VENGEANCE_ATTACK_REDUCTION} and Cumbersome; place in center"
+        ));
+    }
+    // Avoid redundant "OR Influence 1 (if no unit recruited this turn) or Influence 1" from nested Conditional/Choice.
+    if id == SKILL_WOLFHAWK_ON_HER_OWN {
+        return Some(
+            "Influence 3 (cannot recruit units for Influence this turn) or Influence 1".to_string(),
+        );
+    }
+    if id == SKILL_WOLFHAWK_WOLFS_HOWL {
+        return Some(format!(
+            "Play 1 card sideways as 4 + empty command slots; place in center (returner: Enemy Armor -{WOLFS_HOWL_ARMOR_REDUCTION}, Enemy Attack -{WOLFS_HOWL_ATTACK_REDUCTION} in combat)"
         ));
     }
 
     // Manual descriptions strictly for custom-handler (`Noop`) and passive/stub skills.
     let manual: Option<&str> = match id {
-        SKILL_ARYTHEA_POWER_OF_PAIN => Some("Wounds playable sideways as 2"),
+        SKILL_ARYTHEA_POWER_OF_PAIN => Some("Play 1 Wound sideways as 2"),
         SKILL_ARYTHEA_INVOCATION => {
-            Some("Discard a card for White/Green mana, or throw away a Wound for Red/Black mana")
+            Some("Discard a card for White/Green mana, or discard a Wound for Red/Black mana")
         }
         SKILL_ARYTHEA_POLARIZATION => {
             Some("Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)")
         }
         SKILL_ARYTHEA_RITUAL_OF_PAIN => {
-            Some("Throw away up to 2 Wounds; place in center (returner plays Wounds sideways as 3)")
+            Some("Throw away up to 2 Wounds; place in center (returner plays 1 Wound sideways as 3)")
         }
         SKILL_TOVAK_I_DONT_GIVE_A_DAMN => {
-            Some("Play cards sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)")
+            Some("Play 1 card sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)")
         }
         SKILL_TOVAK_WHO_NEEDS_MAGIC => {
-            Some("Play cards sideways as 2 (or 3 without using Source dice)")
+            Some("Play 1 card sideways as 2 (or 3 without using Source dice)")
         }
         SKILL_TOVAK_MANA_OVERLOAD => {
             Some("Gain 1 non-Gold mana; place in center (+4 to next matching powered card)")
         }
+        SKILL_GOLDYX_FLIGHT => {
+            Some("Fly 1 hex (cost 0) or 2 hexes (cost 2) to a safe space, ignoring terrain, walls, and enemies")
+        }
         SKILL_GOLDYX_UNIVERSAL_POWER => {
-            Some("Spend 1 mana: play cards sideways as 3 (4 if card matches color)")
+            Some("Spend 1 mana: play 1 card sideways as 3 (4 if card matches color)")
         }
         SKILL_GOLDYX_SOURCE_OPENING => {
             Some("Optionally reroll a Source die; place in center (returner gets +1 Source die)")
@@ -1372,11 +1367,12 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         SKILL_WOLFHAWK_DUELING => {
             Some("Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)")
         }
-        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Play cards sideways as 4 + empty command slots"),
         SKILL_KRANG_REGENERATE => {
             Some("Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)")
         }
-        SKILL_KRANG_PUPPET_MASTER => Some("Use a defeated enemy as Attack or Block"),
+        SKILL_KRANG_PUPPET_MASTER => {
+            Some("Keep a defeated enemy token, or discard one for half Attack or Block (rounded up)")
+        }
         SKILL_KRANG_MASTER_OF_CHAOS => {
             Some("Rotate chaos shield clockwise for a color-based effect")
         }
@@ -1387,7 +1383,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
             Some("Ranged ColdFire Attack 1 against up to 3 different enemies")
         }
         SKILL_BRAEVALAR_SHAPESHIFT => {
-            Some("Select a Basic Action card's target type (transformation not yet implemented)")
+            Some("Transform a Basic Action card's fixed Move, Attack, or Block into another of those types (elements preserved; Ranged/Siege excluded)")
         }
         SKILL_BRAEVALAR_SECRET_WAYS => {
             Some("Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)")
@@ -1407,9 +1403,13 @@ pub fn get_skill_description(id: &str) -> Option<String> {
 
     // Engine-level skill nuances not encoded in `CardEffect`.
     if id == SKILL_KRANG_BATTLE_FRENZY {
-        desc.push_str(" (flips face-down)");
+        desc.push_str(" (flips face-down; flips back on rest)");
+    } else if id == SKILL_KRANG_SHAMANIC_RITUAL {
+        desc.push_str(" (flips face-down; flip back as turn action)");
+    } else if id == SKILL_KRANG_ARCANE_DISGUISE {
+        desc.push_str(" (flips face-down; flip back for Green mana)");
     } else if id == SKILL_NOROWAS_LEADERSHIP {
-        desc.push_str(" (this turn; unit bonuses not yet implemented)");
+        desc.push_str(" (one unit activation this turn)");
     }
 
     let passives: Vec<String> = get_passive_modifiers(id)
@@ -1446,13 +1446,13 @@ mod tests {
 
     #[test]
     fn interactive_skill_counts_per_hero() {
-        // Every hero except Wolfhawk (a loner with no interactive skill) has 1 interactive skill.
+        // Every hero has 1 interactive skill.
         for (hero, expected) in [
             (Hero::Arythea, 1),
             (Hero::Tovak, 1),
             (Hero::Goldyx, 1),
             (Hero::Norowas, 1),
-            (Hero::Wolfhawk, 0),
+            (Hero::Wolfhawk, 1),
             (Hero::Krang, 1),
             (Hero::Braevalar, 1),
         ] {
@@ -1625,8 +1625,8 @@ mod tests {
             );
             assert_eq!(
                 skill.phase_restriction,
-                SkillPhaseRestriction::NoCombat,
-                "{} should be NoCombat",
+                SkillPhaseRestriction::None,
+                "{} should have no phase restriction",
                 id
             );
         }
@@ -1677,9 +1677,12 @@ mod tests {
         let passives = get_passive_modifiers(SKILL_BRAEVALAR_FERAL_ALLIES);
         assert_eq!(passives.len(), 1, "Feral Allies should have 1 passive modifier");
 
-        // Bonds of Loyalty has 1 passive modifier
+        // Bonds of Loyalty has no passive modifier (handled via command slot & recruit discount logic)
         let passives = get_passive_modifiers(SKILL_NOROWAS_BONDS_OF_LOYALTY);
-        assert_eq!(passives.len(), 1, "Bonds of Loyalty should have 1 passive modifier");
+        assert!(
+            passives.is_empty(),
+            "Bonds of Loyalty should not push a dead RecruitDiscount passive modifier"
+        );
 
         // Non-passive skill has 0
         let passives = get_passive_modifiers(SKILL_ARYTHEA_DARK_PATHS);
@@ -1814,20 +1817,20 @@ mod tests {
             (SKILL_ARYTHEA_HOT_SWORDSMANSHIP, "Attack 2 OR Attack 2 Fire"),
             (SKILL_ARYTHEA_DARK_NEGOTIATION, "Influence 2 (Day) or Influence 3 (Night/Underground)"),
             (SKILL_ARYTHEA_DARK_FIRE_MAGIC, "Red Crystal, (Red Mana 1 OR Black Mana 1)"),
-            (SKILL_ARYTHEA_POWER_OF_PAIN, "Wounds playable sideways as 2"),
-            (SKILL_ARYTHEA_INVOCATION, "Discard a card for White/Green mana, or throw away a Wound for Red/Black mana"),
+            (SKILL_ARYTHEA_POWER_OF_PAIN, "Play 1 Wound sideways as 2"),
+            (SKILL_ARYTHEA_INVOCATION, "Discard a card for White/Green mana, or discard a Wound for Red/Black mana"),
             (SKILL_ARYTHEA_POLARIZATION, "Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)"),
             (SKILL_ARYTHEA_MOTIVATION, "Draw 2, Red Mana 1 if lowest Fame"),
-            (SKILL_ARYTHEA_RITUAL_OF_PAIN, "Throw away up to 2 Wounds; place in center (returner plays Wounds sideways as 3)"),
+            (SKILL_ARYTHEA_RITUAL_OF_PAIN, "Throw away up to 2 Wounds; place in center (returner plays 1 Wound sideways as 3)"),
             // Tovak (10)
-            (SKILL_TOVAK_DOUBLE_TIME, "Move 2 (Day) or Move 1 (Night)"),
+            (SKILL_TOVAK_DOUBLE_TIME, "Move 2 (Day) or Move 1 (Night/Underground)"),
             (SKILL_TOVAK_NIGHT_SHARPSHOOTING, "Ranged Attack 1 (Day) or Ranged Attack 2 (Night/Underground)"),
             (SKILL_TOVAK_COLD_SWORDSMANSHIP, "Attack 2 OR Attack 2 Ice"),
             (SKILL_TOVAK_SHIELD_MASTERY, "Block 3 OR Block 2 Fire OR Block 2 Ice"),
             (SKILL_TOVAK_RESISTANCE_BREAK, "Enemy Armor -1 per resistance (min 1, not Arcane Immune)"),
             (SKILL_TOVAK_I_FEEL_NO_PAIN, "Discard Wound → Draw 1"),
-            (SKILL_TOVAK_I_DONT_GIVE_A_DAMN, "Play cards sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)"),
-            (SKILL_TOVAK_WHO_NEEDS_MAGIC, "Play cards sideways as 2 (or 3 without using Source dice)"),
+            (SKILL_TOVAK_I_DONT_GIVE_A_DAMN, "Play 1 card sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)"),
+            (SKILL_TOVAK_WHO_NEEDS_MAGIC, "Play 1 card sideways as 2 (or 3 without using Source dice)"),
             (SKILL_TOVAK_MOTIVATION, "Draw 2, Blue Mana 1 if lowest Fame"),
             (SKILL_TOVAK_MANA_OVERLOAD, "Gain 1 non-Gold mana; place in center (+4 to next matching powered card)"),
             // Goldyx (10)
@@ -1837,8 +1840,8 @@ mod tests {
             (SKILL_GOLDYX_GREEN_CRYSTAL_CRAFT, "Blue Crystal, Green Mana 1"),
             (SKILL_GOLDYX_RED_CRYSTAL_CRAFT, "Blue Crystal, Red Mana 1"),
             (SKILL_GOLDYX_GLITTERING_FORTUNE, "Influence 1 per crystal color"),
-            (SKILL_GOLDYX_FLIGHT, "All terrain cost 0, Ignore provocation, Move 1 OR All terrain cost 1, Ignore provocation, Move 2"),
-            (SKILL_GOLDYX_UNIVERSAL_POWER, "Spend 1 mana: play cards sideways as 3 (4 if card matches color)"),
+            (SKILL_GOLDYX_FLIGHT, "Fly 1 hex (cost 0) or 2 hexes (cost 2) to a safe space, ignoring terrain, walls, and enemies"),
+            (SKILL_GOLDYX_UNIVERSAL_POWER, "Spend 1 mana: play 1 card sideways as 3 (4 if card matches color)"),
             (SKILL_GOLDYX_MOTIVATION, "Draw 2, Green Mana 1 if lowest Fame"),
             (SKILL_GOLDYX_SOURCE_OPENING, "Optionally reroll a Source die; place in center (returner gets +1 Source die)"),
             // Norowas (10)
@@ -1848,7 +1851,7 @@ mod tests {
             (SKILL_NOROWAS_BRIGHT_NEGOTIATION, "Influence 3 (Day) or Influence 2 (Night/Underground)"),
             (SKILL_NOROWAS_LEAVES_IN_THE_WIND, "Green Crystal, White Mana 1"),
             (SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS, "White Crystal, Green Mana 1"),
-            (SKILL_NOROWAS_LEADERSHIP, "Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (this turn; unit bonuses not yet implemented)"),
+            (SKILL_NOROWAS_LEADERSHIP, "Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (one unit activation this turn)"),
             (SKILL_NOROWAS_BONDS_OF_LOYALTY, "Extra command slot, -5 Influence unit recruit discount, cannot be disbanded (passive)"),
             (SKILL_NOROWAS_MOTIVATION, "Draw 2, White Mana 1 if lowest Fame"),
             (SKILL_NOROWAS_PRAYER_OF_WEATHER, "Terrain costs -2 (min 1) this turn; place in center (returner gets -1)"),
@@ -1856,21 +1859,21 @@ mod tests {
             (SKILL_WOLFHAWK_REFRESHING_BATH, "Healing 1, Blue Crystal"),
             (SKILL_WOLFHAWK_REFRESHING_BREEZE, "Healing 1, White Crystal"),
             (SKILL_WOLFHAWK_HAWK_EYES, "Move 1, Moving reveals newly in-range garrisons at distance 2 (Day) or Explore cost -1 (Night/Underground)"),
-            (SKILL_WOLFHAWK_ON_HER_OWN, "Influence 3 (if no unit recruited this turn) or Influence 1"),
-            (SKILL_WOLFHAWK_DEADLY_AIM, "Ranged Attack 1 (Ranged/Siege phase) or Attack 2 (Attack phase)"),
+            (SKILL_WOLFHAWK_ON_HER_OWN, "Influence 3 (cannot recruit units for Influence this turn) or Influence 1"),
+            (SKILL_WOLFHAWK_DEADLY_AIM, "Next Attack card +1 (Ranged/Siege phase) or Next Attack card +2 (Attack phase)"),
             (SKILL_WOLFHAWK_KNOW_YOUR_PREY, "Remove an enemy ability, resistance, or elemental attack property"),
             (SKILL_WOLFHAWK_TAUNT, "Enemy Attack -1 OR Enemy Attack +2, Enemy Armor -2 (min 1)"),
             (SKILL_WOLFHAWK_DUELING, "Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)"),
             (SKILL_WOLFHAWK_MOTIVATION, "Draw 2, Fame 1 if lowest Fame"),
-            (SKILL_WOLFHAWK_WOLFS_HOWL, "Play cards sideways as 4 + empty command slots"),
+            (SKILL_WOLFHAWK_WOLFS_HOWL, "Play 1 card sideways as 4 + empty command slots; place in center (returner: Enemy Armor -1, Enemy Attack -1 in combat)"),
             // Krang (10)
             (SKILL_KRANG_SPIRIT_GUIDES, "Move 1, Block +1"),
             (SKILL_KRANG_BATTLE_HARDENED, "Reduce next matching Physical hit assigned to hero by 2 OR Reduce next matching Fire/Ice/ColdFire hit assigned to hero by 1"),
-            (SKILL_KRANG_BATTLE_FRENZY, "Attack 2 OR Attack 4 (flips face-down)"),
-            (SKILL_KRANG_SHAMANIC_RITUAL, "Red Mana 1 OR Blue Mana 1 OR Green Mana 1 OR White Mana 1 OR Gold Mana 1 OR Black Mana 1"),
+            (SKILL_KRANG_BATTLE_FRENZY, "Attack 2 OR Attack 4 (flips face-down; flips back on rest)"),
+            (SKILL_KRANG_SHAMANIC_RITUAL, "Red Mana 1 OR Blue Mana 1 OR Green Mana 1 OR White Mana 1 OR Gold Mana 1 OR Black Mana 1 (flips face-down; flip back as turn action)"),
             (SKILL_KRANG_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)"),
-            (SKILL_KRANG_ARCANE_DISGUISE, "Influence 2 OR Ignore reputation"),
-            (SKILL_KRANG_PUPPET_MASTER, "Use a defeated enemy as Attack or Block"),
+            (SKILL_KRANG_ARCANE_DISGUISE, "Influence 2 OR Ignore reputation (flips face-down; flip back for Green mana)"),
+            (SKILL_KRANG_PUPPET_MASTER, "Keep a defeated enemy token, or discard one for half Attack or Block (rounded up)"),
             (SKILL_KRANG_MASTER_OF_CHAOS, "Rotate chaos shield clockwise for a color-based effect"),
             (SKILL_KRANG_CURSE, "Enemy Attack -1 (min 0), or Armor -1 (min 1, not Arcane Immune)"),
             (SKILL_KRANG_MANA_ENHANCEMENT, "On powered card play or mana-powered unit/effect payment, gain that basic crystal; place in center (returner gains 1 mana)"),
@@ -1881,10 +1884,10 @@ mod tests {
             (SKILL_BRAEVALAR_LIGHTNING_STORM, "(Blue Mana 1 OR Green Mana 1), (Blue Mana 1 OR Red Mana 1)"),
             (SKILL_BRAEVALAR_BEGUILE, "Influence 4 (Magical Glade) or Influence 2 (fortified site) or Influence 3"),
             (SKILL_BRAEVALAR_FORKED_LIGHTNING, "Ranged ColdFire Attack 1 against up to 3 different enemies"),
-            (SKILL_BRAEVALAR_SHAPESHIFT, "Select a Basic Action card's target type (transformation not yet implemented)"),
+            (SKILL_BRAEVALAR_SHAPESHIFT, "Transform a Basic Action card's fixed Move, Attack, or Block into another of those types (elements preserved; Ranged/Siege excluded)"),
             (SKILL_BRAEVALAR_SECRET_WAYS, "Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)"),
             (SKILL_BRAEVALAR_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Green/Gold mana or strictly lowest Fame in multiplayer)"),
-            (SKILL_BRAEVALAR_NATURES_VENGEANCE, "Enemy Attack -1 and Cumbersome; place in center (+1 enemy Attack to others not yet implemented)"),
+            (SKILL_BRAEVALAR_NATURES_VENGEANCE, "Enemy Attack -1 and Cumbersome; place in center"),
         ];
 
         let all_hero_skills: Vec<&str> = crate::heroes::ALL_HEROES
@@ -1913,5 +1916,16 @@ mod tests {
             }
         }
         assert!(get_skill_description("nonexistent_skill").is_none());
+    }
+
+    #[test]
+    fn all_skill_ids_covers_unique_resolvable_skills() {
+        let ids = all_skill_ids();
+        assert_eq!(ids.len(), 70);
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate ID in all_skill_ids()");
+        for id in ids {
+            assert!(get_skill(id).is_some(), "all_skill_ids() entry '{id}' failed get_skill()");
+        }
     }
 }

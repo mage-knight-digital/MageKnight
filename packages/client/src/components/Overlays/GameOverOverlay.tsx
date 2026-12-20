@@ -6,7 +6,9 @@ import {
   ACHIEVEMENT_GREATEST_KNOWLEDGE,
   ACHIEVEMENT_GREATEST_LEADER,
   ACHIEVEMENT_GREATEST_LOOT,
+  ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   ALL_ACHIEVEMENT_CATEGORIES,
+  BASE_SCORE_VICTORY_POINTS,
   HERO_NAMES,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
@@ -14,6 +16,7 @@ import {
   SCORING_MODULE_OBJECTIVE_COMPLETION,
   SCORING_MODULE_RELIC,
   SCORING_MODULE_TIME_EFFICIENCY,
+  SCORING_MODULE_VICTORY_POINTS,
   SCORING_MODULE_VOLKARE,
 } from "@mage-knight/shared";
 import type {
@@ -46,6 +49,7 @@ const MODULE_LABELS: Record<ScoringModuleType, string> = {
   [SCORING_MODULE_RELIC]: "Relic Hunting",
   [SCORING_MODULE_FACTION]: "Faction Standing",
   [SCORING_MODULE_VOLKARE]: "Volkare's Defeat",
+  [SCORING_MODULE_VICTORY_POINTS]: "Victory Points",
 };
 
 export interface GameOverOverlayProps {
@@ -183,6 +187,7 @@ function GameOverScoreboard({
   };
 
   const isSoloFailure = players.length === 1 && finalScore?.objectiveCompleted === false;
+  const concededByPlayerId = finalScore?.concededByPlayerId;
 
   const rankedEntries = useMemo<readonly RankedEntry[]>(() => {
     if (!finalScore) return [];
@@ -209,9 +214,11 @@ function GameOverScoreboard({
       }
       const isWinner = isSoloFailure
         ? false
-        : finalScore.isTied
-          ? score.totalScore === topScore
-          : winningPlayerId === score.playerId;
+        : concededByPlayerId != null
+          ? winningPlayerId === score.playerId
+          : finalScore.isTied
+            ? score.totalScore === topScore
+            : winningPlayerId === score.playerId;
       return {
         rank: currentRank,
         playerId: score.playerId,
@@ -221,22 +228,39 @@ function GameOverScoreboard({
         score,
       };
     });
-  }, [finalScore, isSoloFailure, players, myPlayerId, winningPlayerId]);
+  }, [finalScore, isSoloFailure, concededByPlayerId, players, myPlayerId, winningPlayerId]);
 
   const objectiveBanner = finalScore ? formatObjectiveBanner(finalScore) : null;
 
+  const isVictoryPointsMode =
+    finalScore?.config.baseScoreMode === BASE_SCORE_VICTORY_POINTS;
   let headline = "Game Over";
   let subheadline: string | null = null;
   if (isSoloFailure) {
     const soloName = resolvePlayerName(players[0]!.id, players);
     headline = `Defeat — ${soloName}`;
+  } else if (concededByPlayerId != null && winningPlayerId) {
+    const winnerName = resolvePlayerName(winningPlayerId, players);
+    const concederName = resolvePlayerName(concededByPlayerId, players);
+    headline = `${winnerName} Wins!`;
+    subheadline = `${concederName} conceded`;
   } else if (finalScore?.isTied) {
-    headline = "Shared Victory (Tie)";
-    const tiedNames = rankedEntries
-      .filter((entry) => entry.isWinner)
-      .map((entry) => entry.playerName);
-    if (tiedNames.length > 0) {
-      subheadline = `${tiedNames.join(" & ")} tied for highest total score`;
+    if (isVictoryPointsMode) {
+      headline = "No Winner (Tie)";
+      const tiedNames = rankedEntries
+        .filter((entry) => entry.isWinner)
+        .map((entry) => entry.playerName);
+      if (tiedNames.length > 0) {
+        subheadline = `${tiedNames.join(" & ")} tied on Victory Points`;
+      }
+    } else {
+      headline = "Shared Victory (Tie)";
+      const tiedNames = rankedEntries
+        .filter((entry) => entry.isWinner)
+        .map((entry) => entry.playerName);
+      if (tiedNames.length > 0) {
+        subheadline = `${tiedNames.join(" & ")} tied for highest total score`;
+      }
     }
   } else if (winningPlayerId) {
     const winnerName = resolvePlayerName(winningPlayerId, players);
@@ -287,6 +311,7 @@ function GameOverScoreboard({
     }
   }
   const hasModules = moduleTypes.length > 0;
+  const hideBaseColumn = isVictoryPointsMode && moduleTypes.includes(SCORING_MODULE_VICTORY_POINTS);
 
   return (
     <div
@@ -332,9 +357,17 @@ function GameOverScoreboard({
                   <tr>
                     <th>Rank</th>
                     <th>Hero</th>
-                    <th className="game-over-table__num">Base Fame</th>
+                    {!hideBaseColumn && (
+                      <th className="game-over-table__num">
+                        {isVictoryPointsMode ? "Victory Points" : "Base Fame"}
+                      </th>
+                    )}
                     {hasAchievements && <th className="game-over-table__num">Achievements</th>}
-                    {hasModules && <th className="game-over-table__num">Scenario Bonus</th>}
+                    {hasModules && (
+                      <th className="game-over-table__num">
+                        {hideBaseColumn ? "Victory Points" : "Scenario Bonus"}
+                      </th>
+                    )}
                     <th className="game-over-table__num">Total</th>
                   </tr>
                 </thead>
@@ -358,11 +391,18 @@ function GameOverScoreboard({
                           {entry.isMe && <span className="game-over-badge game-over-badge--you">You</span>}
                           {entry.isWinner && (
                             <span className="game-over-badge game-over-badge--winner">
-                              {finalScore?.isTied ? "Tied" : "Winner"}
+                              {finalScore?.isTied && concededByPlayerId == null ? "Tied" : "Winner"}
+                            </span>
+                          )}
+                          {concededByPlayerId === entry.playerId && (
+                            <span className="game-over-badge game-over-badge--conceded">
+                              Conceded
                             </span>
                           )}
                         </td>
-                        <td className="game-over-table__num">{entry.score.baseScore}</td>
+                        {!hideBaseColumn && (
+                          <td className="game-over-table__num">{entry.score.baseScore}</td>
+                        )}
                         {hasAchievements && (
                           <td className="game-over-table__num">
                             {formatSignedPoints(achievementTotal)}
@@ -385,7 +425,11 @@ function GameOverScoreboard({
 
             {hasAchievements && (
               <section className="game-over-section" aria-label="Achievements Breakdown">
-                <h2 className="game-over-section__title">Achievements</h2>
+                <h2 className="game-over-section__title">
+                  {finalScore?.config.achievements.mode === ACHIEVEMENT_MODE_COOP_LOWEST_ONLY
+                    ? "Achievements (Balanced Development)"
+                    : "Achievements"}
+                </h2>
                 <table className="game-over-table" data-testid="game-over-achievements-table">
                   <thead>
                     <tr>

@@ -3,7 +3,6 @@
 //! Hides private information (other players' hands, deck contents, unrevealed
 //! enemies/tiles) and hydrates combat enemy definitions from `mk-data`.
 
-use mk_data::enemies::get_enemy;
 use mk_types::client_state::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
@@ -17,6 +16,10 @@ pub const PENDING_PHASE_SELECT_SPELL: &str = "select_spell";
 pub const PENDING_PHASE_HEX_COST_REDUCTION: &str = "hex";
 pub const PENDING_PHASE_TERRAIN_COST_REDUCTION: &str = "terrain";
 
+const PENDING_KIND_VOLKARE_ATTACK: &str = "volkare_attack";
+const PENDING_KIND_CRYSTAL_CHOICE: &str = "crystal_choice";
+const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_selection";
+pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -40,6 +43,11 @@ pub(crate) fn subset_selection_kind_label(kind: &SubsetSelectionKind) -> &'stati
 /// The `for_player_id` determines which player sees full hand cards vs counts.
 pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGameState {
     let current_player_id = resolve_current_player_id(state);
+    let concede_allowed = state
+        .players
+        .iter()
+        .position(|p| p.id == *for_player_id)
+        .is_some_and(|idx| crate::end_turn::can_concede(state, idx).is_ok());
 
     ClientGameState {
         phase: state.phase,
@@ -57,15 +65,17 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .map(|p| to_client_player(p, p.id == *for_player_id, state))
             .collect(),
 
-        map: to_client_map(&state.map),
+        map: to_client_map(state),
         source: to_client_source(&state.source, &state.players),
         offers: to_client_offers(&state.offers),
         deck_counts: to_client_deck_counts(&state.decks),
         combat: state.combat.as_ref().map(|c| to_client_combat(c, state, &current_player_id)),
 
         wound_pile_count: state.wound_pile_count,
+        scenario_id: Some(state.scenario_id.clone()),
         scenario_end_triggered: state.scenario_end_triggered,
         game_ended: state.game_ended,
+        concede_allowed,
         winning_player_id: if state.game_ended {
             state.winning_player_id.clone()
         } else {
@@ -77,6 +87,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             None
         },
         total_rounds: state.scenario_config.total_rounds,
+        ambush_variant: state.scenario_config.ambush_variant,
         day_night_sequence: state.scenario_config.day_night_sequence.as_non_standard(),
         round_schedule: (state.scenario_config.total_rounds > 0
             && !matches!(
@@ -100,6 +111,21 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .pending_cooperative_assault
             .as_ref()
             .and_then(|proposal| to_client_cooperative_assault(proposal, state)),
+        pursuing_enemies: state
+            .pursuing_enemies
+            .iter()
+            .map(|p| ClientPursuingEnemy {
+                id: p.id,
+                token_id: p.token_id.clone(),
+                enemy_id: p.enemy_id.clone(),
+                color: p.color,
+                target_player_id: p.target_player_id.clone(),
+                coord: p.coord,
+                is_flipped: p.is_flipped,
+                rampaging_type: p.rampaging_type,
+            })
+            .collect(),
+        pursuit_variant: state.scenario_config.pursuit_variant,
     }
 }
 
@@ -272,6 +298,11 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             .active
             .as_ref()
             .map(|active| to_client_pending(active, player, is_self, state)),
+        maze_entry: if is_self {
+            player.maze_entry.clone()
+        } else {
+            None
+        },
     }
 }
 
@@ -343,9 +374,21 @@ fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool)
             mk_types::pending::MeditationPhase::PlaceCards => Vec::new(),
         },
         ActivePending::CardEndTurnEffect(pending)
-            if matches!(pending.effect, mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }) =>
+            if matches!(
+                pending.effect,
+                mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }
+            ) =>
         {
             player.discard.clone()
+        }
+        ActivePending::CardEndTurnEffect(pending)
+            if is_self
+                && matches!(
+                    pending.effect,
+                    mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. }
+                ) =>
+        {
+            vec![pending.source_card_id.clone()]
         }
         ActivePending::TacticDecision(td) => {
             use mk_types::pending::PendingTacticDecision;
@@ -427,6 +470,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::SourceOpeningReroll { .. } => "source_opening_reroll",
         ActivePending::Meditation(_) => "meditation",
         ActivePending::PlunderDecision => "plunder_decision",
+        ActivePending::VolkareAttack(_) => PENDING_KIND_VOLKARE_ATTACK,
         ActivePending::UnitMaintenance(_) => "unit_maintenance",
         ActivePending::TerrainCostReduction(_) => "terrain_cost_reduction",
         ActivePending::CardEndTurnEffect(pending) => match pending.effect {
@@ -441,6 +485,12 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::CircletOfProficiency(_) => "circlet_of_proficiency",
         ActivePending::ArtifactSelection(_) => "artifact_selection",
         ActivePending::CrystalRollColorChoice { .. } => "crystal_roll_color",
+        ActivePending::CrystalChoice { .. } => PENDING_KIND_CRYSTAL_CHOICE,
+        ActivePending::ChallengeRampagingSelection(_) => {
+            PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION
+        }
+        ActivePending::PursuitMoveChoice(_) => "pursuit_move_choice",
+        ActivePending::ControlOverOffers { .. } => PENDING_KIND_CONTROL_OVER_OFFERS,
     }
 }
 
@@ -448,40 +498,63 @@ fn pending_kind(active: &ActivePending) -> &'static str {
 // Map filtering
 // =============================================================================
 
-fn to_client_map(map: &MapState) -> ClientMapState {
+pub(crate) fn to_client_hex_enemy(enemy: &HexEnemy) -> ClientHexEnemy {
+    ClientHexEnemy {
+        color: enemy.color,
+        is_revealed: enemy.is_revealed,
+        token_id: if enemy.is_revealed {
+            Some(enemy.token_id.clone())
+        } else {
+            None
+        },
+    }
+}
+
+fn to_client_map(state: &GameState) -> ClientMapState {
+    let map = &state.map;
     ClientMapState {
         hexes: map
             .hexes
             .values()
             .map(|hex| {
                 let key = format!("{},{}", hex.coord.q, hex.coord.r);
+                let overlay_tile = map.overlay_tiles.get(&key).map(|o| o.overlay_type);
                 let value = ClientHexState {
                     coord: hex.coord,
                     terrain: hex.terrain,
                     tile_id: hex.tile_id,
-                    site: hex.site.as_ref().map(|s| ClientSite {
-                        site_type: s.site_type,
-                        owner: s.owner.clone(),
-                        is_conquered: s.is_conquered,
-                        is_burned: s.is_burned,
-                        city_color: s.city_color,
-                        mine_color: s.mine_color,
+                    site: hex.site.as_ref().map(|s| {
+                        let site_type = overlay_tile
+                            .map(mk_data::sites::overlay_site_type)
+                            .unwrap_or(s.site_type);
+                        ClientSite {
+                            site_type,
+                            owner: s.owner.clone(),
+                            is_conquered: s.is_conquered,
+                            is_burned: s.is_burned,
+                            city_color: s.city_color,
+                            city_level: (site_type == SiteType::City)
+                                .then(|| crate::movement::city_level_at(state, hex.coord)),
+                            mine_color: s.mine_color,
+                            maze_paths: map
+                                .maze_path_shields
+                                .get(&key)
+                                .cloned()
+                                .unwrap_or_default(),
+                        }
                     }),
                     rampaging_enemies: hex.rampaging_enemies.to_vec(),
-                    enemies: hex
-                        .enemies
-                        .iter()
-                        .map(|e| ClientHexEnemy {
-                            color: e.color,
-                            is_revealed: e.is_revealed,
-                            token_id: if e.is_revealed {
-                                Some(e.token_id.clone())
-                            } else {
-                                None
-                            },
-                        })
-                        .collect(),
+                    enemies: hex.enemies.iter().map(to_client_hex_enemy).collect(),
+                    ruins_token: hex.ruins_token.as_ref().map(|rt| ClientRuinsToken {
+                        is_revealed: rt.is_revealed,
+                        token_id: if rt.is_revealed {
+                            Some(rt.token_id.clone())
+                        } else {
+                            None
+                        },
+                    }),
                     shield_tokens: hex.shield_tokens.clone(),
+                    overlay_tile,
                 };
                 (key, value)
             })
@@ -648,6 +721,7 @@ fn to_client_combat(
         declared_attack_armor_needed,
         pending_damage_enemy_id,
         eligible_attack_targets,
+        is_combat_won: combat.is_won(),
     }
 }
 
@@ -657,7 +731,7 @@ fn hydrate_combat_enemy(
     enemy: &CombatEnemy,
     current_player_id: &PlayerId,
 ) -> ClientCombatEnemy {
-    let def = get_enemy(enemy.enemy_id.as_str());
+    let def = crate::combat_resolution::enemy_definition(enemy);
     let armor = def.map(|d| d.armor).unwrap_or(0);
     let acting_player_id = if combat.enemy_assignments.is_some() {
         state
@@ -689,8 +763,7 @@ fn hydrate_combat_enemy(
             .filter(|&resist| {
                 crate::combat_resolution::enemy_has_resistance(
                     &state.active_modifiers,
-                    &enemy.instance_id,
-                    &enemy.enemy_id,
+                    enemy,
                     resist,
                     Some(acting_player_id),
                 )
@@ -735,6 +808,7 @@ fn hydrate_combat_enemy(
 
         name: def.map(|d| d.name.to_string()).unwrap_or_else(|| "???".into()),
         color: def.map(|d| d.color).unwrap_or(EnemyColor::Brown),
+        faction: def.and_then(|d| d.faction),
         attack: def.map(|d| d.attack).unwrap_or(0),
         attack_element: def.map(|d| d.attack_element).unwrap_or(Element::Physical),
         armor,
@@ -760,6 +834,7 @@ fn hydrate_combat_enemy(
 
         is_blocked: enemy.is_blocked,
         is_defeated: enemy.is_defeated,
+        is_volkare: enemy.is_volkare(),
     }
 }
 
@@ -784,6 +859,12 @@ fn to_client_volkare(volkare: &VolkareState) -> ClientVolkareState {
         selected_tactic: volkare.selected_tactic.clone(),
         round_order_token_flipped: volkare.round_order_token_flipped,
         is_defeated: volkare.is_defeated,
+        army: volkare
+            .army
+            .as_ref()
+            .map(crate::volkare_army::to_client_volkare_army),
+        deed_deck_count: volkare.deed_deck.len(),
+        deed_discard: volkare.deed_discard.clone(),
     }
 }
 
@@ -1059,6 +1140,34 @@ mod tests {
             other_pending.card_ids.is_empty(),
             "Opponent should not see private artifact selection card IDs"
         );
+    }
+
+    #[test]
+    fn volkare_attack_options_match_the_remaining_decisions_for_the_defender() {
+        use mk_types::legal_action::{LegalAction, VolkareAttackDecision};
+        use mk_types::pending::PendingVolkareAttackChoice;
+
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.players[1].pending.active = Some(ActivePending::VolkareAttack(
+            PendingVolkareAttackChoice {
+                can_flee: true,
+                token_already_flipped: true,
+            },
+        ));
+        let defender = &state.players[1];
+        let owner_view = to_client_state(&state, &defender.id);
+        let prompt = owner_view.players[1].pending.as_ref().unwrap();
+        assert_eq!(prompt.kind, PENDING_KIND_VOLKARE_ATTACK);
+        assert_eq!(prompt.options, ["Face Volkare (Limited)", "Flee"]);
+        let active = defender.pending.active.as_ref().unwrap();
+        assert_eq!(
+            crate::choice_identity::option_action_identity(active, defender, 1),
+            Some(LegalAction::ResolveVolkareAttack {
+                decision: VolkareAttackDecision::Flee,
+            })
+        );
+        let other_view = to_client_state(&state, &state.players[0].id);
+        assert!(other_view.players[1].pending.as_ref().unwrap().options.is_empty());
     }
 
     #[test]
@@ -1954,7 +2063,7 @@ mod tests {
                 continue;
             };
             let enemy = &combat.enemies[*enemy_index];
-            let def = get_enemy(enemy.enemy_id.as_str()).unwrap();
+            let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
             let engine_remaining = crate::combat_resolution::effective_enemy_attack(
                 combat,
                 enemy,
@@ -2490,7 +2599,7 @@ mod tests {
         let die_before = before.players[0].stolen_mana_die.as_ref().unwrap();
         assert_eq!(die_before.is_used, None);
 
-        assert!(crate::mana::spend_source_die(&mut state, 0, DIE_ID, false));
+        assert!(crate::mana::spend_source_die(&mut state, 0, DIE_ID));
         let after = to_client_state(&state, &player_id);
         let die_after = after.players[0].stolen_mana_die.as_ref().unwrap();
         assert_eq!(die_after.is_used, Some(true));
@@ -2506,12 +2615,14 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(1, -3),
             revealed: false,
             rotation: 4,
+            revealed_by: None,
         });
         state.map.tiles.push(mk_types::state::TilePlacement {
             tile_id: TileId::Countryside2,
             center_coord: mk_types::hex::HexCoord::new(3, -2),
             revealed: true,
             rotation: 4,
+            revealed_by: None,
         });
 
         let client = to_client_state(&state, &player_id);
@@ -2698,5 +2809,227 @@ mod tests {
         let decoded_fallen_client: ClientGameState =
             serde_json::from_value(dic_fallen_json).unwrap();
         assert!(decoded_fallen_client.darkness_fallen);
+    }
+
+    #[test]
+    fn client_hex_state_projects_and_filters_ruins_token() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+
+        let all_ids = mk_data::ruins_tokens::all_ruins_token_ids();
+        let unrevealed_token_id = all_ids[0].clone();
+        let revealed_token_id = all_ids[1].clone();
+        assert_ne!(unrevealed_token_id, revealed_token_id);
+
+        let hex_keys: Vec<String> = state.map.hexes.keys().cloned().collect();
+        assert!(hex_keys.len() >= 3, "starting tile must provide at least 3 hexes");
+        let empty_key = hex_keys[0].clone();
+        let unrevealed_key = hex_keys[1].clone();
+        let revealed_key = hex_keys[2].clone();
+
+        state.map.hexes.get_mut(&empty_key).unwrap().ruins_token = None;
+        state.map.hexes.get_mut(&unrevealed_key).unwrap().ruins_token = Some(RuinsToken {
+            token_id: unrevealed_token_id.clone(),
+            is_revealed: false,
+        });
+        state.map.hexes.get_mut(&revealed_key).unwrap().ruins_token = Some(RuinsToken {
+            token_id: revealed_token_id.clone(),
+            is_revealed: true,
+        });
+
+        let client = to_client_state(&state, &player_id);
+
+        // 1. Hex without a ruins token projects None and serializes explicit JSON null.
+        let empty_hex = &client.map.hexes[&empty_key];
+        assert!(empty_hex.ruins_token.is_none());
+
+        // 2. Unrevealed ruins token hides token_id in both struct and JSON.
+        let unrevealed_hex = &client.map.hexes[&unrevealed_key];
+        let unrevealed = unrevealed_hex
+            .ruins_token
+            .as_ref()
+            .expect("unrevealed ruins token must be projected");
+        assert!(!unrevealed.is_revealed);
+        assert!(unrevealed.token_id.is_none());
+
+        // 3. Revealed ruins token exposes token_id in both struct and JSON.
+        let revealed_hex = &client.map.hexes[&revealed_key];
+        let revealed = revealed_hex
+            .ruins_token
+            .as_ref()
+            .expect("revealed ruins token must be projected");
+        assert!(revealed.is_revealed);
+        assert_eq!(revealed.token_id.as_ref(), Some(&revealed_token_id));
+
+        let json = serde_json::to_value(&client).unwrap();
+        let hexes_json = &json["map"]["hexes"];
+        assert_eq!(
+            hexes_json[&empty_key].get("ruinsToken"),
+            Some(&serde_json::Value::Null),
+            "empty hex must explicitly serialize ruinsToken: null"
+        );
+        assert_eq!(
+            hexes_json[&unrevealed_key]["ruinsToken"],
+            serde_json::json!({ "isRevealed": false, "tokenId": null })
+        );
+        assert_eq!(
+            hexes_json[&revealed_key]["ruinsToken"],
+            serde_json::json!({ "isRevealed": true, "tokenId": revealed_token_id.as_str() })
+        );
+
+        let raw_json = serde_json::to_string(&hexes_json[&unrevealed_key]).unwrap();
+        assert!(
+            !raw_json.contains(unrevealed_token_id.as_str()),
+            "unrevealed ruins hex JSON must not leak token_id: {raw_json}"
+        );
+
+        // 4. Round-trip deserialization back into ClientGameState preserves all three states.
+        let round_tripped: ClientGameState = serde_json::from_value(json).unwrap();
+        assert!(round_tripped.map.hexes[&empty_key].ruins_token.is_none());
+        assert_eq!(
+            round_tripped.map.hexes[&unrevealed_key]
+                .ruins_token
+                .as_ref()
+                .map(|rt| (rt.is_revealed, rt.token_id.as_ref())),
+            Some((false, None))
+        );
+        assert_eq!(
+            round_tripped.map.hexes[&revealed_key]
+                .ruins_token
+                .as_ref()
+                .map(|rt| (rt.is_revealed, rt.token_id.as_ref())),
+            Some((true, Some(&revealed_token_id)))
+        );
+    }
+
+    #[test]
+    fn client_map_projects_overlay_tile_and_omits_when_absent() {
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        let overlay_coord = mk_types::hex::HexCoord::new(1, 0);
+        let plain_coord = mk_types::hex::HexCoord::new(0, 0);
+        crate::movement::place_overlay_tile(&mut state, OverlayTileType::Necropolis, overlay_coord)
+            .unwrap();
+
+        let client_state = to_client_state(&state, &state.players[0].id);
+        let overlay_hex = &client_state.map.hexes[&overlay_coord.key()];
+        assert_eq!(overlay_hex.overlay_tile, Some(OverlayTileType::Necropolis));
+        assert_eq!(
+            overlay_hex.site.as_ref().map(|s| s.site_type),
+            Some(SiteType::Necropolis)
+        );
+        let overlay_json = serde_json::to_value(overlay_hex).unwrap();
+        assert_eq!(overlay_json.get("overlayTile"), Some(&serde_json::json!("necropolis")));
+
+        let plain_hex = &client_state.map.hexes[&plain_coord.key()];
+        assert_eq!(plain_hex.overlay_tile, None);
+        let plain_json = serde_json::to_value(plain_hex).unwrap();
+        assert!(plain_json.get("overlayTile").is_none());
+    }
+
+    #[test]
+    fn discard_bonus_reroll_and_deck_placement_expose_owner_metadata_and_redact_for_opponent() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let self_id = state.players[0].id.clone();
+        let other_id = PlayerId::from("other_player");
+
+        // 1. DiscardForBonus (WoundOnly and AnyMaxOneWound)
+        for (filter, expected_suffix) in [
+            (
+                mk_types::enums::DiscardForBonusFilter::WoundOnly,
+                "(+2 per wound)",
+            ),
+            (
+                mk_types::enums::DiscardForBonusFilter::AnyMaxOneWound,
+                "(+2 per card, max 1 wound)",
+            ),
+        ] {
+            state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
+                mk_types::pending::PendingDiscardForBonus {
+                    source_card_id: CardId::from(mk_data::cards::CARD_STOUT_RESOLVE),
+                    choice_options: vec![
+                        mk_types::effect::CardEffect::GainMove { amount: 2 },
+                        mk_types::effect::CardEffect::GainInfluence { amount: 2 },
+                    ],
+                    bonus_per_card: 2,
+                    max_discards: 2,
+                    discard_filter: filter,
+                },
+            ));
+            let self_view = to_client_state(&state, &self_id);
+            let self_pending = self_view.players[0].pending.as_ref().unwrap();
+            assert_eq!(self_pending.kind, "discard_for_bonus");
+            assert_eq!(
+                self_pending.options,
+                vec![
+                    format!("Move 2 {expected_suffix}"),
+                    format!("Influence 2 {expected_suffix}"),
+                ]
+            );
+            let other_view = to_client_state(&state, &other_id);
+            assert!(other_view.players[0].pending.as_ref().unwrap().options.is_empty());
+        }
+
+        // 2. SourceOpeningReroll (matching die color + missing-die fallback)
+        let first_die_id = state.source.dice[0].id.clone();
+        let first_die_color = state.source.dice[0].color;
+        state.players[0].pending.active = Some(ActivePending::SourceOpeningReroll {
+            die_id: first_die_id,
+        });
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.kind, "source_opening_reroll");
+        assert_eq!(
+            self_pending.options,
+            vec![format!("Reroll {first_die_color:?} Source die")]
+        );
+        let other_view = to_client_state(&state, &other_id);
+        assert!(other_view.players[0].pending.as_ref().unwrap().options.is_empty());
+
+        state.players[0].pending.active = Some(ActivePending::SourceOpeningReroll {
+            die_id: mk_types::ids::SourceDieId::from("missing_die"),
+        });
+        let fallback_view = to_client_state(&state, &self_id);
+        assert_eq!(
+            fallback_view.players[0].pending.as_ref().unwrap().options,
+            vec!["Reroll Source die".to_string()]
+        );
+
+        // 3. CardEndTurnEffect::OfferDeckPlacement (Top and Bottom, owner-only card_ids & options)
+        for (destination, expected_place) in [
+            (
+                mk_types::effect::CardDeckPosition::Top,
+                "Place on top of deck",
+            ),
+            (
+                mk_types::effect::CardDeckPosition::Bottom,
+                "Place on bottom of deck",
+            ),
+        ] {
+            state.players[0].pending.active = Some(ActivePending::CardEndTurnEffect(
+                mk_types::pending::PendingCardEndTurnEffect {
+                    source_card_id: CardId::from(mk_data::cards::CARD_STEADY_TEMPO),
+                    effect: mk_types::effect::CardEndTurnEffect::OfferDeckPlacement {
+                        destination,
+                        requires_non_empty_deck: false,
+                    },
+                },
+            ));
+            let self_view = to_client_state(&state, &self_id);
+            let self_pending = self_view.players[0].pending.as_ref().unwrap();
+            assert_eq!(self_pending.kind, "card_end_turn_effect");
+            assert_eq!(
+                self_pending.options,
+                vec![expected_place.to_string(), "Discard normally".to_string()]
+            );
+            assert_eq!(
+                self_pending.card_ids,
+                vec![CardId::from(mk_data::cards::CARD_STEADY_TEMPO)]
+            );
+
+            let other_view = to_client_state(&state, &other_id);
+            let other_pending = other_view.players[0].pending.as_ref().unwrap();
+            assert!(other_pending.options.is_empty());
+            assert!(other_pending.card_ids.is_empty());
+        }
     }
 }

@@ -12,7 +12,7 @@ import {
 import {
   ACTION_LOG_TYPE_ACTION,
   ACTION_LOG_TYPE_EVENTS,
-} from "../src/context/GameContext";
+} from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";

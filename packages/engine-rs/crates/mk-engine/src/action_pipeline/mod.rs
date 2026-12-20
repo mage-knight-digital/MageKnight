@@ -35,11 +35,15 @@ pub use event_synthesis::initial_events;
 pub use sites::try_negate_wound_with_fortitude;
 pub use crate::select_enemy::apply_select_enemy_effects_pub;
 pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
+pub(crate) use choices::on_skill_acquired;
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use combat_end::check_mines_liberation_scenario_end;
+pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
-pub(crate) use tactics::build_turn_start_tactic_pending;
+pub(crate) use tactics::{
+    assign_dummy_tactic, build_turn_start_tactic_pending, eligible_removable_tactics,
+};
 pub(crate) use turn_flow::end_turn_result_to_apply;
 
 // =============================================================================
@@ -125,6 +129,7 @@ pub fn apply_legal_action(
 
     let undo_tx = policy.begin(state, undo_stack);
     let event_ctx = EventContext::capture(state, player_idx, action);
+    let pre_in_combat = state.combat.is_some();
 
     let mut result = match dispatch_action(state, undo_stack, player_idx, action) {
         Ok(result) => result,
@@ -145,6 +150,15 @@ pub fn apply_legal_action(
         );
     }
 
+    if !pre_in_combat
+        && state.pending_cooperative_assault_end_turn.is_none()
+        && action_leaves_turn_start(action)
+    {
+        if let Some(ref mut moc) = state.players[player_idx].master_of_chaos_state {
+            moc.free_rotate_available = false;
+        }
+    }
+
     if let Some(combat) = &mut state.combat {
         combat_actions::prune_defeated_attack_targets(combat);
     }
@@ -162,9 +176,49 @@ fn dispatch_action(
     player_idx: usize,
     action: &LegalAction,
 ) -> Result<ApplyResult, ApplyError> {
+    if matches!(
+        action,
+        LegalAction::EnterSite
+            | LegalAction::AltarTribute { .. }
+            | LegalAction::BeginInteraction
+            | LegalAction::BurnMonastery
+            | LegalAction::DeclareRest
+    ) {
+        match crate::pursuit::resolve_pursuit_end_of_movement(
+            state,
+            player_idx,
+            false,
+            false,
+            false,
+            Some(Box::new(action.clone())),
+        )
+        .map_err(|e| ApplyError::InternalError(format!("Pursuit resolution failed: {:?}", e)))?
+        {
+            crate::pursuit::PursuitResolutionOutcome::Completed {
+                entered_combat: true,
+                ..
+            }
+            | crate::pursuit::PursuitResolutionOutcome::AwaitingMoveChoice { .. } => {
+                return Ok(ApplyResult {
+                    needs_reenumeration: true,
+                    game_ended: false,
+                    events: Vec::new(),
+                });
+            }
+            crate::pursuit::PursuitResolutionOutcome::NotApplicable
+            | crate::pursuit::PursuitResolutionOutcome::Completed {
+                entered_combat: false,
+                ..
+            } => {}
+        }
+    }
+
     match action {
         LegalAction::SelectTactic { tactic_id } => {
             tactics::apply_select_tactic(state, player_idx, tactic_id)
+        }
+        LegalAction::RemoveTactic { tactic_id } => {
+            tactics::apply_remove_tactic(state, player_idx, tactic_id)
         }
         LegalAction::PlayCardBasic { hand_index, .. } => {
             turn_flow::apply_play_card(state, player_idx, *hand_index, false, None, undo_stack)
@@ -194,6 +248,12 @@ fn dispatch_action(
         }
         LegalAction::ChallengeRampaging { hex } => {
             turn_flow::apply_challenge_rampaging(state, player_idx, *hex)
+        }
+        LegalAction::AddRampagingHex { hex } => {
+            turn_flow::apply_add_rampaging_hex(state, player_idx, *hex)
+        }
+        LegalAction::ConfirmRampagingChallenge => {
+            turn_flow::apply_confirm_rampaging_challenge(state, player_idx)
         }
         LegalAction::DeclareBlock {
             enemy_instance_id,
@@ -249,7 +309,11 @@ fn dispatch_action(
                 events: Vec::new(),
             })
         }
-        LegalAction::EnterSite => sites::apply_enter_site(state, player_idx),
+        LegalAction::EnterSite => sites::apply_enter_site(state, player_idx, undo_stack),
+        LegalAction::EnterMazePath { path } => {
+            sites::apply_enter_maze_path(state, player_idx, *path)
+        }
+        LegalAction::AbandonMazeEntry => sites::apply_abandon_maze_entry(state, player_idx),
         LegalAction::InteractSite { healing } => {
             sites::apply_interact_site(state, player_idx, *healing)
         }
@@ -260,6 +324,62 @@ fn dispatch_action(
             sites::apply_spend_healing_on_unit(state, player_idx, unit_instance_id)
         }
         LegalAction::PlunderSite => sites::apply_plunder_site(state, player_idx),
+        LegalAction::EndMovement => {
+            crate::pursuit::resolve_pursuit_end_of_movement(
+                state,
+                player_idx,
+                false,
+                false,
+                false,
+                None,
+            )
+            .map_err(|e| ApplyError::InternalError(format!("EndMovement failed: {:?}", e)))?;
+            Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
+            })
+        }
+        LegalAction::ResolvePursuitMove { target } => {
+            match crate::pursuit::apply_resolve_pursuit_move(state, player_idx, *target)
+                .map_err(ApplyError::InternalError)?
+            {
+                crate::pursuit::PursuitMoveApplyOutcome::AwaitingNextChoice
+                | crate::pursuit::PursuitMoveApplyOutcome::Done => Ok(ApplyResult {
+                    needs_reenumeration: true,
+                    game_ended: false,
+                    events: Vec::new(),
+                }),
+                crate::pursuit::PursuitMoveApplyOutcome::ResumeEndTurn => {
+                    let res = turn_flow::apply_end_turn(state, player_idx)?;
+                    undo_stack.set_checkpoint();
+                    Ok(res)
+                }
+                crate::pursuit::PursuitMoveApplyOutcome::DispatchDeferred(deferred) => {
+                    let needs_checkpoint = matches!(
+                        undo_policy::UndoPolicy::classify(state, player_idx, &deferred, false),
+                        undo_policy::UndoPolicy::Checkpoint
+                    );
+                    let res = dispatch_action(state, undo_stack, player_idx, &deferred)?;
+                    if needs_checkpoint {
+                        undo_stack.set_checkpoint();
+                    }
+                    Ok(res)
+                }
+            }
+        }
+        LegalAction::ResolveVolkareAttack { decision } => {
+            crate::volkare::apply_resolve_volkare_attack(state, player_idx, *decision)
+        }
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa,
+            remove_middle_spell,
+        } => choices::apply_resolve_control_over_offers(
+            state,
+            player_idx,
+            *remove_middle_aa,
+            *remove_middle_spell,
+        ),
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
@@ -331,8 +451,14 @@ fn dispatch_action(
         LegalAction::UseSkill { skill_id } => {
             skills::apply_use_skill(state, player_idx, skill_id, undo_stack)
         }
+        LegalAction::RotateMasterOfChaosFree => {
+            skills_interactive::apply_rotate_master_of_chaos_free(state, player_idx)
+        }
         LegalAction::ReturnInteractiveSkill { skill_id } => {
             skills_interactive::apply_return_interactive_skill(state, player_idx, skill_id)
+        }
+        LegalAction::FlipSkillBack { skill_id } => {
+            skills::apply_flip_skill_back(state, player_idx, skill_id)
         }
         LegalAction::SubsetSelect { index } => {
             tactics::apply_subset_select(state, player_idx, *index, undo_stack)
@@ -341,7 +467,7 @@ fn dispatch_action(
         LegalAction::AnnounceEndOfRound => turn_flow::apply_announce_end_of_round(state, player_idx),
         LegalAction::ForfeitTurn => turn_flow::apply_forfeit_turn(state, player_idx),
         LegalAction::UseFactionToken { token_id } => {
-            crate::faction_tokens::apply_use_faction_token(state, player_idx, token_id)
+            crate::faction_tokens::apply_use_faction_token(state, player_idx, token_id, undo_stack)
         }
         LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
             crate::faction_tokens::apply_discard_faction_token_for_bonus(
@@ -536,6 +662,104 @@ fn dispatch_action(
             unit_instance_id,
             reward_unit_id,
         ),
+    }
+}
+
+fn action_leaves_turn_start(action: &LegalAction) -> bool {
+    match action {
+        LegalAction::PlayCardBasic { .. }
+        | LegalAction::PlayCardPowered { .. }
+        | LegalAction::PlayCardSideways { .. }
+        | LegalAction::Move { .. }
+        | LegalAction::Explore { .. }
+        | LegalAction::ChallengeRampaging { .. }
+        | LegalAction::BeginInteraction
+        | LegalAction::BeginPeacefulMomentHealing
+        | LegalAction::EnterSite
+        | LegalAction::EnterMazePath { .. }
+        | LegalAction::AbandonMazeEntry
+        | LegalAction::InteractSite { .. }
+        | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnUnit { .. }
+        | LegalAction::RecruitUnit { .. }
+        | LegalAction::ActivateUnit { .. }
+        | LegalAction::DeclareRest
+        | LegalAction::CompleteRest { .. }
+        | LegalAction::UseSkill { .. }
+        | LegalAction::FlipSkillBack { .. }
+        | LegalAction::RotateMasterOfChaosFree
+        | LegalAction::AnnounceEndOfRound
+        | LegalAction::ProposeCooperativeAssault { .. }
+        | LegalAction::BuySpell { .. }
+        | LegalAction::LearnAdvancedAction { .. }
+        | LegalAction::BurnMonastery
+        | LegalAction::AltarTribute { .. }
+        | LegalAction::BuyArtifact
+        | LegalAction::BuyCityAdvancedAction { .. }
+        | LegalAction::BuyCityAdvancedActionFromDeck
+        | LegalAction::AddEliteToOffer
+        | LegalAction::UseFactionToken { .. }
+        | LegalAction::DiscardFactionTokenForBonus { .. } => true,
+
+        LegalAction::SelectTactic { .. }
+        | LegalAction::RemoveTactic { .. }
+        | LegalAction::ActivateTactic
+        | LegalAction::InitiateManaSearch
+        | LegalAction::ResolveTacticDecision { .. }
+        | LegalAction::SubsetSelect { .. }
+        | LegalAction::SubsetConfirm
+        | LegalAction::PlunderSite
+        | LegalAction::DeclinePlunder
+        | LegalAction::AssignBanner { .. }
+        | LegalAction::UseBannerCourage { .. }
+        | LegalAction::ReturnInteractiveSkill { .. }
+        | LegalAction::RespondToCooperativeProposal { .. }
+        | LegalAction::CancelCooperativeProposal
+        | LegalAction::EndMovement
+        | LegalAction::ResolvePursuitMove { .. }
+        | LegalAction::ResolveVolkareAttack { .. }
+        | LegalAction::EndTurn
+        | LegalAction::ForfeitTurn
+        | LegalAction::Undo
+        | LegalAction::DeclareBlock { .. }
+        | LegalAction::SpendMoveOnCumbersome { .. }
+        | LegalAction::AssignDamageToHero { .. }
+        | LegalAction::AssignDamageToUnit { .. }
+        | LegalAction::UseBannerFear { .. }
+        | LegalAction::ConvertMoveToAttack { .. }
+        | LegalAction::ConvertInfluenceToBlock { .. }
+        | LegalAction::ApplyBlockBoost { .. }
+        | LegalAction::PayHeroesAssaultInfluence
+        | LegalAction::PayThugsDamageInfluence { .. }
+        | LegalAction::ResolveAttack
+        | LegalAction::EndCombatPhase
+        | LegalAction::ResolveChoice { .. }
+        | LegalAction::ResolveDiscardForBonus { .. }
+        | LegalAction::ResolveDecompose { .. }
+        | LegalAction::ChooseLevelUpSkill { .. }
+        | LegalAction::ChooseLevelUpAdvancedAction { .. }
+        | LegalAction::ResolveCardEndTurnEffect { .. }
+        | LegalAction::ResolveBannerProtection { .. }
+        | LegalAction::ResolveSourceOpeningReroll { .. }
+        | LegalAction::ResolveTraining { .. }
+        | LegalAction::ResolveBookOfWisdom { .. }
+        | LegalAction::ResolveTomeOfAllSpells { .. }
+        | LegalAction::ResolveCircletOfProficiency { .. }
+        | LegalAction::ResolveMaximalEffect { .. }
+        | LegalAction::ResolveMeditation { .. }
+        | LegalAction::MeditationDoneSelecting
+        | LegalAction::SelectReward { .. }
+        | LegalAction::ResolveUnitMaintenance { .. }
+        | LegalAction::ResolveHexCostReduction { .. }
+        | LegalAction::ResolveTerrainCostReduction { .. }
+        | LegalAction::ResolveCrystalRollColor { .. }
+        | LegalAction::SelectArtifact { .. }
+        | LegalAction::ForfeitUnitReward
+        | LegalAction::DisbandUnitForReward { .. }
+        | LegalAction::AddRampagingHex { .. }
+        | LegalAction::ConfirmRampagingChallenge
+        | LegalAction::ResolveControlOverOffers { .. }
+        | LegalAction::ResolveGladeWound { .. } => false,
     }
 }
 

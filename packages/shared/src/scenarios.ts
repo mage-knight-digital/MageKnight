@@ -22,6 +22,20 @@ export const SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 export const SCENARIO_MINE_LIBERATION_2P = "mine_liberation_2p" as const;
 export const SCENARIO_MINE_LIBERATION_3P = "mine_liberation_3p" as const;
 export const SCENARIO_MINE_LIBERATION_4P = "mine_liberation_4p" as const;
+export const SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
+export const SCENARIO_FULL_COOPERATION_2P = "full_cooperation_2p" as const;
+export const SCENARIO_FULL_COOPERATION_3P = "full_cooperation_3p" as const;
+export const SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
+export const SCENARIO_CONQUER_AND_HOLD_2P = "conquer_and_hold_2p" as const;
+export const SCENARIO_CONQUER_AND_HOLD_3P = "conquer_and_hold_3p" as const;
+export const SCENARIO_CONQUER_AND_HOLD_4P = "conquer_and_hold_4p" as const;
+export const SCENARIO_CONQUER_AND_HOLD_2P_REVEALED = "conquer_and_hold_2p_revealed" as const;
+export const SCENARIO_CONQUER_AND_HOLD_3P_REVEALED = "conquer_and_hold_3p_revealed" as const;
+export const SCENARIO_CONQUER_AND_HOLD_4P_REVEALED = "conquer_and_hold_4p_revealed" as const;
+
+export const VARIANT_PURSUIT_LABEL = "Pursuit Variant" as const;
+export const VARIANT_PURSUIT_DESCRIPTION =
+  "Rampaging enemies on newly revealed tiles pursue the player who revealed them (while remaining rampaging for all players)." as const;
 
 export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE
@@ -40,7 +54,17 @@ export type ScenarioId =
   | typeof SCENARIO_MINE_LIBERATION
   | typeof SCENARIO_MINE_LIBERATION_2P
   | typeof SCENARIO_MINE_LIBERATION_3P
-  | typeof SCENARIO_MINE_LIBERATION_4P;
+  | typeof SCENARIO_MINE_LIBERATION_4P
+  | typeof SCENARIO_FULL_COOPERATION
+  | typeof SCENARIO_FULL_COOPERATION_2P
+  | typeof SCENARIO_FULL_COOPERATION_3P
+  | typeof SCENARIO_CONQUER_AND_HOLD
+  | typeof SCENARIO_CONQUER_AND_HOLD_2P
+  | typeof SCENARIO_CONQUER_AND_HOLD_3P
+  | typeof SCENARIO_CONQUER_AND_HOLD_4P
+  | typeof SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
+  | typeof SCENARIO_CONQUER_AND_HOLD_3P_REVEALED
+  | typeof SCENARIO_CONQUER_AND_HOLD_4P_REVEALED;
 
 /** Human-readable scenario titles for UI copy */
 export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
@@ -61,7 +85,38 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_MINE_LIBERATION_2P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_3P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_4P]: "Mine Liberation",
+  [SCENARIO_FULL_COOPERATION]: "Full Cooperation",
+  [SCENARIO_FULL_COOPERATION_2P]: "Full Cooperation",
+  [SCENARIO_FULL_COOPERATION_3P]: "Full Cooperation",
+  [SCENARIO_CONQUER_AND_HOLD]: "Conquer and Hold",
+  [SCENARIO_CONQUER_AND_HOLD_2P]: "Conquer and Hold",
+  [SCENARIO_CONQUER_AND_HOLD_3P]: "Conquer and Hold",
+  [SCENARIO_CONQUER_AND_HOLD_4P]: "Conquer and Hold",
+  [SCENARIO_CONQUER_AND_HOLD_2P_REVEALED]: "Conquer and Hold (Revealed Map)",
+  [SCENARIO_CONQUER_AND_HOLD_3P_REVEALED]: "Conquer and Hold (Revealed Map)",
+  [SCENARIO_CONQUER_AND_HOLD_4P_REVEALED]: "Conquer and Hold (Revealed Map)",
 };
+
+/** Returns `true` for Conquer and Hold scenario IDs (including Revealed Map variants). */
+export function isConquerAndHoldScenario(scenarioId: string | undefined): boolean {
+  return (
+    scenarioId === SCENARIO_CONQUER_AND_HOLD ||
+    scenarioId === SCENARIO_CONQUER_AND_HOLD_2P ||
+    scenarioId === SCENARIO_CONQUER_AND_HOLD_3P ||
+    scenarioId === SCENARIO_CONQUER_AND_HOLD_4P ||
+    scenarioId === SCENARIO_CONQUER_AND_HOLD_2P_REVEALED ||
+    scenarioId === SCENARIO_CONQUER_AND_HOLD_3P_REVEALED ||
+    scenarioId === SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
+  );
+}
+
+/** Returns `true` for scenarios that support the Balanced Development scoring variant. */
+export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
+  return (
+    scenarioId === SCENARIO_FULL_COOPERATION_2P ||
+    scenarioId === SCENARIO_FULL_COOPERATION_3P
+  );
+}
 
 // === Expansion IDs ===
 export const EXPANSION_LOST_LEGION = "lost_legion" as const;

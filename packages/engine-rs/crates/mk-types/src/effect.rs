@@ -368,6 +368,7 @@ pub enum CardEffect {
         color: Option<BasicManaColor>,
     },
     TakeWound,
+    ThrowAwayWoundFromDiscard,
     Noop,
     /// Schedule an effect to run during the player's end-turn processing.
     ScheduleEndTurn {
@@ -740,6 +741,9 @@ impl CardEffect {
                 }
             }
             CardEffect::TakeWound => Some("Take wound".to_string()),
+            CardEffect::ThrowAwayWoundFromDiscard => {
+                Some("Throw away a Wound from discard".to_string())
+            }
             CardEffect::ReadyUnit { .. } => Some("Ready unit".to_string()),
             CardEffect::HealUnit { .. } => Some("Heal unit".to_string()),
             CardEffect::Cure { amount } => {

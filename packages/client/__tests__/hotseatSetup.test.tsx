@@ -22,14 +22,28 @@ import {
   HERO_TOVAK,
   HERO_WOLFHAWK,
   SCENARIO_BLITZ_CONQUEST_3P,
+  SCENARIO_CONQUER_AND_HOLD_2P,
+  SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_3P,
+  SCENARIO_CONQUER_AND_HOLD_3P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_4P,
+  SCENARIO_CONQUER_AND_HOLD_4P_REVEALED,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_FULL_COOPERATION_2P,
+  SCENARIO_FULL_COOPERATION_3P,
   SCENARIO_MINE_LIBERATION_2P,
+  VARIANT_PURSUIT_LABEL,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
   SCENARIO_SOLO_CONQUEST,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_AMBUSH,
+  VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   getAvailableHeroes,
   isHeroAvailable,
   type GameConfig,
@@ -91,6 +105,31 @@ describe("hotseat setup", () => {
     );
     expect(getSetupScenarioLaunchConfig("mine_liberation", 4)?.scenarioId).toBe(
       SCENARIO_MINE_LIBERATION_4P
+    );
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 2)?.scenarioId).toBe(
+      SCENARIO_FULL_COOPERATION_2P
+    );
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 3)?.scenarioId).toBe(
+      SCENARIO_FULL_COOPERATION_3P
+    );
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 4)).toBeUndefined();
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 2)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_2P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 3)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_3P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_4P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 2, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 3, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_3P_REVEALED
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
     );
   });
 
@@ -620,6 +659,676 @@ describe("day / night sequence setup", () => {
       expect(launched[0]?.dayNightSequence).toEqual({
         mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING,
       });
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("toggles Balanced Development on Full Cooperation and resets it when switching to Full Conquest", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_HOTSEAT}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden on competitive scenarios by default.
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain("Balanced Development");
+
+      // Shown and toggleable on Full Cooperation.
+      click("Full Cooperation");
+      expect(button("Balanced Development").getAttribute("aria-pressed")).toBe("false");
+      click("Balanced Development");
+      expect(button("Balanced Development").getAttribute("aria-pressed")).toBe("true");
+
+      // Switching back to Full Conquest hides and resets the flag (no leakage on launch).
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain("Balanced Development");
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      expect(dom.container.textContent).not.toContain("Balanced Development");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.scenarioId).toBe(SCENARIO_FULL_CONQUEST_2P);
+      expect(launched[0]?.balancedDevelopment).toBeUndefined();
+
+      // Re-selecting Full Cooperation starts with Balanced Development reset to false,
+      // and toggling it on surfaces Variant in MarchReview and launches with balancedDevelopment: true.
+      click("IAdventure");
+      click("Full Cooperation");
+      expect(button("Balanced Development").getAttribute("aria-pressed")).toBe("false");
+      click("Balanced Development");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain("<dt>Variant</dt><dd>Balanced Development</dd>");
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.scenarioId).toBe(SCENARIO_FULL_COOPERATION_2P);
+      expect(launched[1]?.balancedDevelopment).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("forwards balancedDevelopment when creating an online Full Cooperation room", () => {
+    const created: unknown[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      click("Full Cooperation");
+      click("Balanced Development");
+      expect(button("Balanced Development").getAttribute("aria-pressed")).toBe("true");
+      click("Choose your hero");
+      click("Arythea");
+      click("Create room");
+      expect(created).toEqual([
+        {
+          playerCount: 2,
+          scenarioId: SCENARIO_FULL_COOPERATION_2P,
+          heroId: HERO_ARYTHEA,
+          balancedDevelopment: true,
+        },
+      ]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("toggles Revealed Map on Conquer and Hold and launches the revealed scenario variant", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_HOTSEAT}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain("Revealed Map");
+
+      click("Conquer and Hold");
+      expect(button("Revealed Map").getAttribute("aria-pressed")).toBe("false");
+      click("Revealed Map");
+      expect(button("Revealed Map").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.scenarioId).toBe(SCENARIO_CONQUER_AND_HOLD_2P_REVEALED);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("gates createGameConfigForSetup justFameVariant on Shades of Tezla", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const withoutSot = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_LOST_LEGION],
+      undefined,
+      false,
+      true
+    );
+    expect(withoutSot?.justFameVariant).toBeUndefined();
+
+    const withSotOff = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      false
+    );
+    expect(withSotOff?.justFameVariant).toBeUndefined();
+
+    const withSotOn = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      true
+    );
+    expect(withSotOn?.justFameVariant).toBe(true);
+  });
+
+  it("shows Just Fame only with Shades of Tezla, resets on deselect, and summarizes in MarchReview", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden until Shades of Tezla is enabled.
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+
+      click("Shades of Tezla");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("false");
+      click("Just Fame (no faction tokens)");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("true");
+
+      // Disabling Shades of Tezla clears Just Fame so no stale flag leaks into GameConfig.
+      click("Shades of Tezla");
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.textContent).not.toContain("Just Fame (no faction tokens)");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.justFameVariant).toBeUndefined();
+
+      // Re-enabling Shades of Tezla starts with Just Fame reset to false.
+      click("IAdventure");
+      click("Shades of Tezla");
+      expect(button("Just Fame (no faction tokens)").getAttribute("aria-pressed")).toBe("false");
+      click("Just Fame (no faction tokens)");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain(
+        "<dt>Variant</dt><dd>Just Fame (no faction tokens)</dd>"
+      );
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.justFameVariant).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("propagates randomCities through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false
+    );
+    expect(offConfig?.randomCities).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      true
+    );
+    expect(onConfig?.randomCities).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with randomCities: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(localControls.button(VARIANT_LABEL_RANDOM_CITIES).getAttribute("aria-pressed")).toBe(
+        "false"
+      );
+      localControls.click(VARIANT_LABEL_RANDOM_CITIES);
+      expect(localControls.button(VARIANT_LABEL_RANDOM_CITIES).getAttribute("aria-pressed")).toBe(
+        "true"
+      );
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_RANDOM_CITIES}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.randomCities).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives randomCities: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_LABEL_RANDOM_CITIES);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.randomCities).toBe(true);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+
+  it("propagates randomTileOrientation through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false
+    );
+    expect(offConfig?.randomTileOrientation).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      true
+    );
+    expect(onConfig?.randomTileOrientation).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with randomTileOrientation: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(
+        localControls.button(VARIANT_LABEL_RANDOM_TILE_ORIENTATION).getAttribute("aria-pressed")
+      ).toBe("false");
+      localControls.click(VARIANT_LABEL_RANDOM_TILE_ORIENTATION);
+      expect(
+        localControls.button(VARIANT_LABEL_RANDOM_TILE_ORIENTATION).getAttribute("aria-pressed")
+      ).toBe("true");
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.randomTileOrientation).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives randomTileOrientation: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_LABEL_RANDOM_TILE_ORIENTATION);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.randomTileOrientation).toBe(true);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+
+  it("propagates ambushVariant through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false
+    );
+    expect(offConfig?.ambushVariant).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      true
+    );
+    expect(onConfig?.ambushVariant).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with ambushVariant: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(localControls.button(VARIANT_LABEL_AMBUSH).getAttribute("aria-pressed")).toBe("false");
+      localControls.click(VARIANT_LABEL_AMBUSH);
+      expect(localControls.button(VARIANT_LABEL_AMBUSH).getAttribute("aria-pressed")).toBe("true");
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_AMBUSH_FULL}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.ambushVariant).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives ambushVariant: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_LABEL_AMBUSH);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.ambushVariant).toBe(true);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+
+  it("propagates pursuitVariant through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false
+    );
+    expect(offConfig?.pursuitVariant).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      true
+    );
+    expect(onConfig?.pursuitVariant).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with pursuitVariant: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(localControls.button(VARIANT_PURSUIT_LABEL).getAttribute("aria-pressed")).toBe(
+        "false"
+      );
+      localControls.click(VARIANT_PURSUIT_LABEL);
+      expect(localControls.button(VARIANT_PURSUIT_LABEL).getAttribute("aria-pressed")).toBe("true");
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_PURSUIT_LABEL}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.pursuitVariant).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives pursuitVariant: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_PURSUIT_LABEL);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.pursuitVariant).toBe(true);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+
+  it("validates cityLevel bounds in createGameConfigForSetup", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 0)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 12)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 1.5)
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 1)?.cityLevel
+    ).toBe(1);
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, 11)?.cityLevel
+    ).toBe(11);
+    expect(
+      createGameConfigForSetup(1, [HERO_ARYTHEA], soloLaunch, [], undefined, false, false, undefined)?.cityLevel
+    ).toBeUndefined();
+  });
+
+  it("shows City level stepper on Conquest scenarios, resets on scenario switch, and summarizes in MarchReview", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen onComplete={(config) => launched.push(config)} />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden on First Reconnaissance (cities cannot be entered).
+      expect(dom.container.textContent).not.toContain("City level");
+
+      // Shown on Full Conquest with default 4; step up to 6 and verify MarchReview.
+      click("Full Conquest");
+      expect(button("Default (4)").getAttribute("aria-pressed")).toBe("true");
+      const inc = dom.container.querySelector(
+        'button[aria-label="Increase city level"]'
+      ) as HTMLButtonElement;
+      act(() => {
+        inc.click();
+      });
+      act(() => {
+        inc.click();
+      });
+      expect(button("Default (4)").getAttribute("aria-pressed")).toBe("false");
+      expect(dom.container.textContent).toContain("Level 6");
+
+      // Switch to First Reconnaissance -> control hidden and stale override cleared.
+      click("First Reconnaissance");
+      expect(dom.container.textContent).not.toContain("City level");
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.innerHTML).not.toContain("<dt>Cities</dt>");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.cityLevel).toBeUndefined();
+
+      // Switch to Solo Conquest -> reset to Default (5 / 8); clamp to 11 then back to Default.
+      click("IAdventure");
+      click("Solo Conquest");
+      expect(button("Default (5 / 8)").getAttribute("aria-pressed")).toBe("true");
+      const incSolo = () =>
+        (
+          dom.container.querySelector(
+            'button[aria-label="Increase city level"]'
+          ) as HTMLButtonElement
+        );
+      for (let i = 0; i < 6; i++) {
+        act(() => {
+          incSolo().click();
+        });
+      }
+      expect(dom.container.textContent).toContain("Level 11");
+      expect(incSolo().disabled).toBe(true);
+      const decSolo = dom.container.querySelector(
+        'button[aria-label="Decrease city level"]'
+      ) as HTMLButtonElement;
+      expect(decSolo.disabled).toBe(false);
+
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain("<dt>Cities</dt><dd>Level 11</dd>");
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.cityLevel).toBe(11);
+
+      // Clicking Default clears the override back to undefined.
+      click("IAdventure");
+      click("Default (5 / 8)");
+      expect(button("Default (5 / 8)").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).not.toContain("<dt>Cities</dt>");
+      click("March out");
+      expect(launched).toHaveLength(3);
+      expect(launched[2]?.cityLevel).toBeUndefined();
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("gates Control Over the Offers strictly to 1p local setup across 1p -> 2p -> 1p", () => {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen onComplete={(config) => launched.push(config)} />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // 1p: Solo Conquest displays the toggle, initially off.
+      click("Solo Conquest");
+      expect(button(VARIANT_LABEL_CONTROL_OVER_OFFERS).getAttribute("aria-pressed")).toBe("false");
+
+      // Turn it on in 1p.
+      click(VARIANT_LABEL_CONTROL_OVER_OFFERS);
+      expect(button(VARIANT_LABEL_CONTROL_OVER_OFFERS).getAttribute("aria-pressed")).toBe("true");
+
+      // Switch to 2p (Full Conquest): toggle disappears and hotseat launch omits controlOverOffers.
+      click("Full Conquest");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_CONTROL_OVER_OFFERS);
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_CONTROL_OVER_OFFERS);
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.controlOverOffers).toBeUndefined();
+
+      // Switch back to 1p (Solo Conquest): toggle reappears and solo launch carries controlOverOffers: true.
+      click("IAdventure");
+      click("Solo Conquest");
+      expect(button(VARIANT_LABEL_CONTROL_OVER_OFFERS).getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_CONTROL_OVER_OFFERS}</dd>`
+      );
+      click("March out");
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.controlOverOffers).toBe(true);
     } finally {
       dom.unmount();
     }

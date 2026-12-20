@@ -44,6 +44,8 @@ export type {
   ClientPendingInfo,
   ClientPlayer,
   ClientPlayerUnit,
+  ClientPursuingEnemy,
+  ClientRuinsToken,
   ClientSite,
   ClientTilePlacement,
   ClientTileSlot,
@@ -59,9 +61,13 @@ export type {
   LobbySlot,
   LobbyState,
   ManaSourceInfo,
+  MazeEntryState,
+  MazePath,
+  OverlayTileType,
   PlayerScoreResult,
   RoomBootstrapResponse,
   RoomStateResponse,
+  RuinsTokenId,
   ScoringModuleType,
   ServerMessage,
   SiteType,
@@ -69,6 +75,7 @@ export type {
   TacticId,
   TileId,
   UnitId,
+  VolkareAttackDecision,
 } from "./generated";
 
 // =============================================================================
@@ -79,27 +86,48 @@ export const TACTIC_DECISION_DATA_LONG_NIGHT_ACTIVATE = "long_night_activate" as
 export const TACTIC_DECISION_DATA_LONG_NIGHT_SKIP = "long_night_skip" as const;
 
 export const PENDING_KIND_BANNER_PROTECTION = "banner_protection" as const;
+export const PENDING_KIND_DISCARD_FOR_BONUS = "discard_for_bonus" as const;
+export const PENDING_KIND_SOURCE_OPENING_REROLL = "source_opening_reroll" as const;
+export const PENDING_KIND_UNIT_MAINTENANCE = "unit_maintenance" as const;
+export const PENDING_KIND_CARD_END_TURN = "card_end_turn_effect" as const;
+export const PENDING_KIND_REST_WOUND_DISCARD = "rest_wound_discard" as const;
 export const PENDING_KIND_TRAINING = "training" as const;
 export const PENDING_KIND_BOOK_OF_WISDOM = "book_of_wisdom" as const;
 export const PENDING_KIND_TOME_OF_ALL_SPELLS = "tome_of_all_spells" as const;
 export const PENDING_KIND_CIRCLET_OF_PROFICIENCY = "circlet_of_proficiency" as const;
 export const PENDING_KIND_MANA_SEARCH = "mana_search" as const;
+export const PENDING_KIND_SITE_REWARD_CHOICE = "site_reward_choice" as const;
+export const PENDING_KIND_CRYSTAL_CHOICE = "crystal_choice" as const;
 export const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction" as const;
+export const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION = "challenge_rampaging_selection" as const;
+export const PENDING_KIND_PURSUIT_MOVE_CHOICE = "pursuit_move_choice" as const;
+export const PENDING_KIND_CONTROL_OVER_OFFERS = "control_over_offers" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
 export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
 export const PENDING_PHASE_HEX_COST_REDUCTION = "hex" as const;
 export const PENDING_PHASE_TERRAIN_COST_REDUCTION = "terrain" as const;
 
+export const ACTION_ENTER_MAZE_PATH = "EnterMazePath" as const;
+export const ACTION_ABANDON_MAZE_ENTRY = "AbandonMazeEntry" as const;
 export const ACTION_PROPOSE_COOPERATIVE_ASSAULT = "ProposeCooperativeAssault" as const;
 export const ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL = "RespondToCooperativeProposal" as const;
 export const ACTION_CANCEL_COOPERATIVE_PROPOSAL = "CancelCooperativeProposal" as const;
 export const ACTION_UNDO = "Undo" as const;
 export const ACTION_SUBSET_CONFIRM = "SubsetConfirm" as const;
 export const ACTION_RESOLVE_ATTACK = "ResolveAttack" as const;
+export const ACTION_RESOLVE_VOLKARE_ATTACK = "ResolveVolkareAttack" as const;
+export const VOLKARE_ATTACK_LIMITED = "face_volkare_limited" as const;
+export const VOLKARE_ATTACK_FULL_TURN = "face_volkare_full_turn" as const;
+export const VOLKARE_ATTACK_FLEE = "flee" as const;
 export const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect" as const;
 export const ACTION_RESOLVE_HEX_COST_REDUCTION = "ResolveHexCostReduction" as const;
 export const ACTION_RESOLVE_TERRAIN_COST_REDUCTION = "ResolveTerrainCostReduction" as const;
+export const ACTION_CHALLENGE_RAMPAGING = "ChallengeRampaging" as const;
+export const ACTION_ADD_RAMPAGING_HEX = "AddRampagingHex" as const;
+export const ACTION_CONFIRM_RAMPAGING_CHALLENGE = "ConfirmRampagingChallenge" as const;
+export const ACTION_END_MOVEMENT = "EndMovement" as const;
+export const ACTION_RESOLVE_PURSUIT_MOVE = "ResolvePursuitMove" as const;
 
 export const SERVER_MSG_HELLO = "hello" as const;
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;
@@ -159,6 +187,27 @@ export function toWireDayNightSequence(
     };
   }
   return { mode: nonStandard.mode };
+}
+
+const WIRE_ACTION_VARIANT_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
+
+/**
+ * Envelope-level check that a value matches externally-tagged wire `LegalAction` JSON:
+ * either a PascalCase unit-variant string or a single-key plain object `{ [PascalCase]: PlainObject }`.
+ */
+export function isWireLegalAction(entry: unknown): entry is LegalAction {
+  if (typeof entry === "string") {
+    return WIRE_ACTION_VARIANT_PATTERN.test(entry);
+  }
+  if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+    const keys = Object.keys(entry);
+    if (keys.length !== 1) return false;
+    const key = keys[0]!;
+    if (!WIRE_ACTION_VARIANT_PATTERN.test(key)) return false;
+    const payload = (entry as Record<string, unknown>)[key];
+    return typeof payload === "object" && payload !== null && !Array.isArray(payload);
+  }
+  return false;
 }
 
 /** Check if a LegalAction matches a given variant name. */

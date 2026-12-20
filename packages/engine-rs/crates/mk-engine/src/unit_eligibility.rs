@@ -1,7 +1,96 @@
 //! Shared eligibility rules for effects and abilities that target player units.
 
-use mk_types::enums::UnitState;
-use mk_types::state::PlayerUnit;
+use mk_types::enums::{CombatContext, UnitState};
+use mk_types::state::{GameState, PlayerUnit};
+
+/// Whether `unit_instance_id` may currently be targeted or used under an active
+/// Maze/Labyrinth action restriction (both Move-spending sub-phase and combat).
+pub(crate) fn is_unit_allowed_by_maze_restriction(
+    state: &GameState,
+    player_idx: usize,
+    unit_instance_id: &str,
+) -> bool {
+    let player = &state.players[player_idx];
+    if let Some(ref entry) = player.maze_entry {
+        return entry
+            .chosen_unit_instance_id
+            .as_ref()
+            .is_some_and(|id| id.as_str() == unit_instance_id);
+    }
+    if let Some(ref combat) = state.combat {
+        if combat.allowed_unit_instance_id.is_some()
+            || combat.combat_context == CombatContext::MazeOrLabyrinth
+        {
+            return combat.units_allowed
+                && combat
+                    .allowed_unit_instance_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == unit_instance_id);
+        }
+    }
+    true
+}
+
+/// Check whether a Ready Unit effect has a legal target allowed by any active Maze/Labyrinth restriction.
+pub(crate) fn has_allowed_ready_unit_target(
+    state: &GameState,
+    player_idx: usize,
+    max_level: u8,
+) -> bool {
+    has_allowed_unit_target(state, player_idx, |unit| {
+        unit.level <= max_level && is_ready_unit_target(unit)
+    })
+}
+
+/// Check whether a Heal Unit effect has a legal target allowed by any active Maze/Labyrinth restriction.
+pub(crate) fn has_allowed_heal_unit_target(
+    state: &GameState,
+    player_idx: usize,
+    max_level: u8,
+) -> bool {
+    has_allowed_unit_target(state, player_idx, |unit| {
+        unit.level <= max_level && is_heal_unit_target(unit)
+    })
+}
+
+/// Check whether any wounded unit is allowed by any active Maze/Labyrinth restriction.
+pub(crate) fn has_allowed_wounded_unit(state: &GameState, player_idx: usize) -> bool {
+    has_allowed_unit_target(state, player_idx, is_heal_unit_target)
+}
+
+/// Check whether any spent unit is allowed by any active Maze/Labyrinth restriction.
+pub(crate) fn has_allowed_spent_unit(state: &GameState, player_idx: usize) -> bool {
+    has_allowed_unit_target(state, player_idx, is_ready_unit_target)
+}
+
+fn has_allowed_unit_target(
+    state: &GameState,
+    player_idx: usize,
+    is_eligible: impl Fn(&PlayerUnit) -> bool,
+) -> bool {
+    state.players[player_idx].units.iter().any(|unit| {
+        is_eligible(unit)
+            && is_unit_allowed_by_maze_restriction(state, player_idx, unit.instance_id.as_str())
+    })
+}
+
+/// Return indices of units matching `is_eligible` that obey any active Maze/Labyrinth restriction.
+pub(crate) fn allowed_unit_indices(
+    state: &GameState,
+    player_idx: usize,
+    is_eligible: impl Fn(&PlayerUnit) -> bool,
+) -> Vec<usize> {
+    state.players[player_idx]
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, unit)| {
+            is_eligible(unit)
+                && is_unit_allowed_by_maze_restriction(state, player_idx, unit.instance_id.as_str())
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
 
 /// Return spent units at or below the level cap that a Ready Unit effect can target.
 pub(crate) fn ready_unit_target_indices(units: &[PlayerUnit], max_level: u8) -> Vec<usize> {
@@ -11,16 +100,6 @@ pub(crate) fn ready_unit_target_indices(units: &[PlayerUnit], max_level: u8) -> 
 /// Return wounded units at or below the level cap that a Heal Unit effect can target.
 pub(crate) fn heal_unit_target_indices(units: &[PlayerUnit], max_level: u8) -> Vec<usize> {
     eligible_unit_indices(units, max_level, is_heal_unit_target)
-}
-
-/// Check whether a Ready Unit effect has a legal target.
-pub(crate) fn has_ready_unit_target(units: &[PlayerUnit], max_level: u8) -> bool {
-    has_eligible_unit(units, max_level, is_ready_unit_target)
-}
-
-/// Check whether a Heal Unit effect has a legal target.
-pub(crate) fn has_heal_unit_target(units: &[PlayerUnit], max_level: u8) -> bool {
-    has_eligible_unit(units, max_level, is_heal_unit_target)
 }
 
 /// Return spent units that Peaceful Moment can refresh with the available influence.
@@ -51,16 +130,6 @@ fn eligible_unit_indices(
         .collect()
 }
 
-fn has_eligible_unit(
-    units: &[PlayerUnit],
-    max_level: u8,
-    is_eligible: impl Fn(&PlayerUnit) -> bool,
-) -> bool {
-    units
-        .iter()
-        .any(|unit| unit.level <= max_level && is_eligible(unit))
-}
-
 fn is_ready_unit_target(unit: &PlayerUnit) -> bool {
     unit.state == UnitState::Spent
 }
@@ -84,8 +153,7 @@ mod tests {
         let units = vec![spent_in_cap, ready_in_cap, spent_over_cap];
 
         assert_eq!(ready_unit_target_indices(&units, 1), vec![0]);
-        assert!(has_ready_unit_target(&units, 1));
-        assert!(!has_ready_unit_target(&units, 0));
+        assert!(!ready_unit_target_indices(&units, 0).contains(&0));
     }
 
     #[test]
@@ -97,7 +165,6 @@ mod tests {
         ];
 
         assert_eq!(heal_unit_target_indices(&units, 1), vec![0]);
-        assert!(has_heal_unit_target(&units, 1));
-        assert!(!has_heal_unit_target(&units, 0));
+        assert!(!heal_unit_target_indices(&units, 0).contains(&0));
     }
 }

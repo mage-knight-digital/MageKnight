@@ -7,7 +7,7 @@ use mk_types::modifier::RuleOverride;
 use mk_types::pending::EffectMode;
 use mk_types::state::*;
 
-use super::{MAX_REPUTATION, MIN_REPUTATION, ResolveResult};
+use super::ResolveResult;
 use super::advanced_actions::*;
 use super::mana_storm::{apply_mana_storm_basic, apply_mana_storm_powered};
 use super::artifacts::*;
@@ -40,21 +40,22 @@ pub(super) fn resolve_one(
 ) -> ResolveResult {
     match effect {
         // === Atomic effects ===
-        CardEffect::GainMove { amount } => {
-            state.players[player_idx].move_points += amount;
-            ResolveResult::Applied
-        }
-        CardEffect::GainInfluence { amount } => {
-            state.players[player_idx].influence_points += amount;
-            ResolveResult::Applied
-        }
+        CardEffect::GainMove { amount } => apply_gain_move(state, player_idx, *amount),
+        CardEffect::GainInfluence { amount } => apply_gain_influence(state, player_idx, *amount),
         CardEffect::GainAttack {
             amount,
             combat_type,
             element,
-        } => apply_gain_attack(state, player_idx, *amount, *combat_type, *element),
+        } => apply_gain_attack(
+            state,
+            player_idx,
+            *amount,
+            *combat_type,
+            *element,
+            source_card_id,
+        ),
         CardEffect::GainBlock { amount, element } => {
-            apply_gain_block(state, player_idx, *amount, *element)
+            apply_gain_block(state, player_idx, *amount, *element, source_card_id)
         }
         CardEffect::GainHealing { amount } => apply_gain_healing(state, player_idx, *amount),
         CardEffect::GainMana { color, amount } => {
@@ -67,14 +68,14 @@ pub(super) fn resolve_one(
             ResolveResult::Applied
         }
         CardEffect::ChangeReputation { amount } => {
-            let player = &mut state.players[player_idx];
-            let new_rep = (player.reputation as i32 + *amount)
-                .clamp(MIN_REPUTATION as i32, MAX_REPUTATION as i32);
-            player.reputation = new_rep as i8;
+            change_reputation(&mut state.players[player_idx], *amount);
             ResolveResult::Applied
         }
         CardEffect::GainCrystal { color } => apply_gain_crystal(state, player_idx, *color),
         CardEffect::TakeWound => apply_take_wound(state, player_idx),
+        CardEffect::ThrowAwayWoundFromDiscard => {
+            apply_throw_away_wound_from_discard(state, player_idx)
+        }
         CardEffect::Noop => ResolveResult::Skipped,
         CardEffect::ScheduleEndTurn { effect } => {
             if let Some(source_card_id) = source_card_id {
@@ -109,7 +110,7 @@ pub(super) fn resolve_one(
             scope,
         } => apply_modifier(state, player_idx, effect, duration, scope),
         CardEffect::GainBlockElement { amount, element } => {
-            apply_gain_block(state, player_idx, *amount, *element)
+            apply_gain_block(state, player_idx, *amount, *element, source_card_id)
         }
         CardEffect::HandLimitBonus { bonus } => {
             state.players[player_idx].hand_limit += bonus;
@@ -146,12 +147,15 @@ pub(super) fn resolve_one(
         } => apply_attack_with_defeat_bonus(
             state,
             player_idx,
-            *amount,
-            *combat_type,
-            *element,
-            *reputation_per_defeat,
-            *fame_per_defeat,
-            *armor_reduction_per_defeat,
+            AttackWithDefeatBonusParams {
+                amount: *amount,
+                combat_type: *combat_type,
+                element: *element,
+                reputation_per_defeat: *reputation_per_defeat,
+                fame_per_defeat: *fame_per_defeat,
+                armor_reduction_per_defeat: *armor_reduction_per_defeat,
+            },
+            source_card_id,
         ),
 
         // === Structural effects ===
@@ -293,7 +297,14 @@ pub(super) fn resolve_one(
             amount,
             combat_type,
             element,
-        } => apply_gain_attack_bow_resolved(state, player_idx, *amount, *combat_type, *element),
+        } => apply_gain_attack_bow_resolved(
+            state,
+            player_idx,
+            *amount,
+            *combat_type,
+            *element,
+            source_card_id,
+        ),
 
         // === Terrain-based block (Braevalar One With The Land) ===
         CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {

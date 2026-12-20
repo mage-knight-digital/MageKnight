@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::enums::*;
 use crate::hex::HexCoord;
 use crate::ids::*;
+use crate::state::ElementalValues;
 
 // =============================================================================
 // Duration
@@ -26,8 +27,12 @@ pub enum ModifierDuration {
 // Scope
 // =============================================================================
 
+fn default_physical() -> Element {
+    Element::Physical
+}
+
 /// What a modifier applies to.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ModifierScope {
     #[serde(rename = "self")]
@@ -49,7 +54,7 @@ pub enum ModifierScope {
 // =============================================================================
 
 /// What created a modifier.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ModifierSource {
     Skill {
@@ -69,6 +74,10 @@ pub enum ModifierSource {
     },
     Tactic {
         tactic_id: TacticId,
+        player_id: PlayerId,
+    },
+    FactionToken {
+        token_id: FactionTokenId,
         player_id: PlayerId,
     },
 }
@@ -121,6 +130,7 @@ pub enum RuleOverride {
     AllowGoldAtNight,
     AllowBlackAtDay,
     GarrisonRevealDistance2,
+    CannotRecruit,
 }
 
 /// Shapeshift target type.
@@ -147,10 +157,11 @@ pub enum LeadershipBonusType {
 pub enum SidewaysCondition {
     NoManaUsed,
     WithManaMatchingColor,
+    NotInteracting,
 }
 
 /// Union of all modifier effects.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ModifierEffect {
     TerrainCost {
@@ -173,6 +184,10 @@ pub enum ModifierEffect {
         /// Empty = all card types match. Non-empty = only listed types match.
         #[serde(default)]
         for_card_types: Vec<DeedCardType>,
+        /// Internal per-activation group ID so paired modifiers from one skill
+        /// activation are consumed together without touching other activations.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activation_group: Option<u32>,
     },
     MovementCardBonus {
         amount: i32,
@@ -286,7 +301,29 @@ pub enum ModifierEffect {
     },
     PossessAttackRestriction {
         possessed_enemy_id: String,
+        #[serde(default)]
         attack_amount: u32,
+        #[serde(default = "default_physical")]
+        element: Element,
+        /// Per-element restricted attack totals (takes precedence over legacy
+        /// `(attack_amount, element)` when `Some`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elements: Option<ElementalValues>,
+        #[serde(default)]
+        also_siege: bool,
+    },
+    PossessPendingAttack {
+        possessed_enemy_id: String,
+        #[serde(default)]
+        attack_amount: u32,
+        #[serde(default = "default_physical")]
+        element: Element,
+        /// Per-element deferred attack totals (takes precedence over legacy
+        /// `(attack_amount, element)` when `Some`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elements: Option<ElementalValues>,
+        #[serde(default)]
+        mana_overload_bonus: u32,
     },
     AttackBlockCardBonus {
         attack_bonus: i32,
@@ -317,9 +354,6 @@ pub enum ModifierEffect {
     },
     GrantEnemyAbility {
         ability: EnemyAbilityType,
-    },
-    NaturesVengeanceAttackBonus {
-        amount: i32,
     },
     BowPhaseFameTracking {
         fame_per_enemy: u32,
@@ -357,6 +391,22 @@ pub enum ModifierEffect {
         remaining_draws: u32,
         thrown_first_wound: bool,
     },
+    /// Fire Gem / Ice Shard: add an element to the next attack or block from a single Action card.
+    SingleCardElement {
+        element: Element,
+    },
+    /// Ghostly Elixir: convert the next melee attack from a single Action card into a Ranged attack.
+    SingleCardRanged,
+    /// Vial of Toxin: next single source of physical attack gains +3/+2/+1 (lost if no longer physical).
+    PhysicalAttackSourceBonus {
+        melee_bonus: u32,
+        ranged_bonus: u32,
+        siege_bonus: u32,
+    },
+    /// Cloak of Shielding: ignore the next single wound and its riders (bypasses ArcaneImmunity).
+    IgnoreNextWound,
+    /// Vampiric Chalice: discard up to min(enemies_defeated, 4) wounds from hand when combat ends.
+    VampiricChalicePending,
 }
 
 /// Burning Shield mode.
@@ -424,6 +474,7 @@ impl ModifierEffect {
                     RO::GarrisonRevealDistance2 => {
                         "Moving reveals newly in-range garrisons at distance 2".to_string()
                     }
+                    RO::CannotRecruit => "Cannot recruit units for Influence".to_string(),
                     _ => format!("{rule:?}"),
                 })
             }
@@ -533,8 +584,42 @@ impl ModifierEffect {
                     Some(format!("Prohibit {}", names.join("/")))
                 }
             }
+            ModifierEffect::AttackBlockCardBonus {
+                attack_bonus,
+                block_bonus,
+                ranged_siege_attack_bonus,
+            } => {
+                let mut parts = Vec::new();
+                if let Some(rs) = ranged_siege_attack_bonus.filter(|&v| v != 0) {
+                    parts.push(format!("Next Attack card {rs:+}"));
+                }
+                if *attack_bonus != 0 {
+                    parts.push(format!("Next Attack card {attack_bonus:+}"));
+                }
+                if *block_bonus != 0 {
+                    parts.push(format!("Block card {block_bonus:+}"));
+                }
+                (!parts.is_empty()).then(|| parts.join(" / "))
+            }
             ModifierEffect::ExploreCostReduction { amount } => {
                 Some(format!("Explore cost -{amount}"))
+            }
+            ModifierEffect::SingleCardElement { element } => {
+                Some(format!("Add {} to next Action card attack/block", element.label()))
+            }
+            ModifierEffect::SingleCardRanged => {
+                Some("Next Action card melee attack becomes Ranged".to_string())
+            }
+            ModifierEffect::PhysicalAttackSourceBonus {
+                melee_bonus,
+                ranged_bonus,
+                siege_bonus,
+            } => Some(format!(
+                "Next physical attack +{melee_bonus}/+{ranged_bonus} ranged/+{siege_bonus} siege"
+            )),
+            ModifierEffect::IgnoreNextWound => Some("Ignore next 1 wound".to_string()),
+            ModifierEffect::VampiricChalicePending => {
+                Some("After combat, discard up to 4 wounds from hand".to_string())
             }
             _ => None,
         }
@@ -546,7 +631,7 @@ impl ModifierEffect {
 // =============================================================================
 
 /// A modifier that is currently active in the game.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveModifier {
     pub id: ModifierId,
     pub source: ModifierSource,
@@ -575,7 +660,7 @@ mod tests {
 
     #[test]
     fn rule_override_variants() {
-        // Ensure we have all 21 rule overrides from TS
+        // Ensure we have all 22 rule overrides
         let rules = [
             RuleOverride::IgnoreFortification,
             RuleOverride::IgnoreReputation,
@@ -598,8 +683,9 @@ mod tests {
             RuleOverride::AllowGoldAtNight,
             RuleOverride::AllowBlackAtDay,
             RuleOverride::GarrisonRevealDistance2,
+            RuleOverride::CannotRecruit,
         ];
-        assert_eq!(rules.len(), 21);
+        assert_eq!(rules.len(), 22);
     }
 
     #[test]
@@ -718,5 +804,50 @@ mod tests {
             .as_deref(),
             Some("Moving reveals newly in-range garrisons at distance 2")
         );
+        assert_eq!(
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::CannotRecruit,
+            }
+            .describe()
+            .as_deref(),
+            Some("Cannot recruit units for Influence")
+        );
+        assert_eq!(
+            ModifierEffect::AttackBlockCardBonus {
+                attack_bonus: 0,
+                block_bonus: 0,
+                ranged_siege_attack_bonus: Some(1),
+            }
+            .describe()
+            .as_deref(),
+            Some("Next Attack card +1")
+        );
+        assert_eq!(
+            ModifierEffect::AttackBlockCardBonus {
+                attack_bonus: 2,
+                block_bonus: 0,
+                ranged_siege_attack_bonus: None,
+            }
+            .describe()
+            .as_deref(),
+            Some("Next Attack card +2")
+        );
+        assert_eq!(
+            ModifierEffect::AttackBlockCardBonus {
+                attack_bonus: 1,
+                block_bonus: 2,
+                ranged_siege_attack_bonus: None,
+            }
+            .describe()
+            .as_deref(),
+            Some("Next Attack card +1 / Block card +2")
+        );
+        assert!(ModifierEffect::AttackBlockCardBonus {
+            attack_bonus: 0,
+            block_bonus: 0,
+            ranged_siege_attack_bonus: None,
+        }
+        .describe()
+        .is_none());
     }
 }

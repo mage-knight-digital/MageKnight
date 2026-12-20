@@ -217,17 +217,13 @@ pub(super) fn to_basic_mana_color(color: ManaColor) -> Option<BasicManaColor> {
     }
 }
 
-/// Return true if a combat enemy is active, visible, and not Arcane Immune.
+/// Return true if a combat enemy is active, visible, not Volkare, and not Arcane Immune.
 pub(super) fn is_spell_targetable_enemy(enemy: &CombatEnemy) -> bool {
     !enemy.is_defeated
         && !enemy.is_summoner_hidden
-        && !is_enemy_arcane_immune_by_id(enemy.enemy_id.as_str())
-}
-
-pub(super) fn is_enemy_arcane_immune_by_id(enemy_id: &str) -> bool {
-    mk_data::enemies::get_enemy(enemy_id)
-        .map(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))
-        .unwrap_or(false)
+        && !enemy.is_volkare()
+        && !crate::combat_resolution::enemy_definition(enemy)
+            .is_some_and(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))
 }
 
 /// Wrapper for gain_crystal_color (no return value, for use in ChoiceResolution handlers).
@@ -243,7 +239,7 @@ pub(super) fn resume_continuation(
     continuation: Vec<ContinuationEntry>,
     undo: Option<&mut UndoStack>,
 ) {
-    if continuation.is_empty() {
+    if continuation.is_empty() && state.players[player_idx].pending.mana_overload.is_none() {
         return;
     }
     super::continuation::run_continuation(

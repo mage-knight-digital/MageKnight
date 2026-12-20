@@ -13,9 +13,9 @@ import type { RustEvent } from "@mage-knight/shared";
 import {
   ACTION_LOG_TYPE_ACTION,
   type ActionLogEntry,
-} from "../../context/GameContext";
+} from "../../contexts/GameContext";
 import { useGame } from "../../hooks/useGame";
-import { SESSION_MODE_REPLAY } from "../../rust";
+import { SESSION_MODE_REPLAY, type LegalAction } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";
 import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import {
@@ -106,7 +106,7 @@ export function EventLogTab() {
     const isAction = entry.type === ACTION_LOG_TYPE_ACTION;
 
     const summary = isAction
-      ? describeDebugLegalAction(entry.data).variant
+      ? describeDebugLegalAction(entry.data as LegalAction).variant
       : formatEventsSummary(entry.data as readonly RustEvent[]);
 
     return (

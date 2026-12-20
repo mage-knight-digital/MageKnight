@@ -91,18 +91,20 @@ export interface CombatSealState extends TurnSealState {
 export function resolveCombatSealState(
   phase: CombatPhase,
   legalActions: LegalAction[],
-  isMyTurn: boolean
+  isMyTurn: boolean,
+  isWon = false
 ): CombatSealState {
   const endPhase = extractTurnOptions(legalActions).endCombatPhaseAction;
   const strike = findAction(legalActions, ACTION_RESOLVE_ATTACK);
   const confirm = findAction(legalActions, ACTION_SUBSET_CONFIRM);
   const attack = strike ?? confirm;
-  if (!attack) return { ...PHASE_SEALS[phase], action: endPhase, disabled: !isMyTurn || endPhase == null };
+  const phaseSeal = isWon ? PHASE_SEALS[COMBAT_PHASE_ATTACK] : PHASE_SEALS[phase];
+  if (!attack) return { ...phaseSeal, action: endPhase, disabled: !isMyTurn || endPhase == null };
   return {
     ...(strike ? RESOLVE_ATTACK_SEAL : CONFIRM_TARGETS_SEAL),
     action: attack,
     disabled: !isMyTurn,
-    phaseMove: endPhase && isMyTurn ? { label: PHASE_SEALS[phase].label, action: endPhase } : undefined,
+    phaseMove: endPhase && isMyTurn ? { label: phaseSeal.label, action: endPhase } : undefined,
   };
 }
 
@@ -205,8 +207,11 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
 
   const canUndo = turnOptions.canUndo;
   const canDeclareRest = turnOptions.canDeclareRest;
+  const canEndMovement = turnOptions.canEndMovement;
   const canAnnounceEndOfRound = turnOptions.canAnnounceEndOfRound;
-  const combatSeal = state?.combat ? resolveCombatSealState(state.combat.phase, legalActions, isMyTurn) : null;
+  const combatSeal = state?.combat
+    ? resolveCombatSealState(state.combat.phase, legalActions, isMyTurn, state.combat.isCombatWon)
+    : null;
   const sealState = combatSeal ?? resolveTurnSealState(turnOptions, isMyTurn, hasTactic);
 
   // Ctrl+Z / Cmd+Z keyboard shortcut for undo
@@ -235,6 +240,12 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
   const handleDeclareRest = () => {
     if (turnOptions.declareRestAction) {
       sendAction(turnOptions.declareRestAction, epoch);
+    }
+  };
+
+  const handleEndMovement = () => {
+    if (turnOptions.endMovementAction) {
+      sendAction(turnOptions.endMovementAction, epoch);
     }
   };
 
@@ -297,6 +308,17 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
               >
                 <TableGlyph name={TABLE_GLYPH_HEAL} />
                 Heal
+              </button>
+            )}
+            {canEndMovement && (
+              <button
+                className="turn-plate__btn"
+                onClick={handleEndMovement}
+                type="button"
+                title="End movement and resolve pursuing enemies"
+                data-testid="end-movement-btn"
+              >
+                End Movement
               </button>
             )}
             {canDeclareRest && (

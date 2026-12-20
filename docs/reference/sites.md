@@ -90,6 +90,13 @@ This document contains the text from all Site Description Cards in Mage Knight U
 
 **While Conquered:** Any player can recruit Units and buy Spells here. Spells can be bought for 7 Influence plus a mana that is the same color as the Spell being bought.
 
+**Conquer and Hold Variations (`#465`):**
+- **No Reputation Loss:** Assaulting Keeps or Mage Towers incurs `0` Reputation loss (`no_rep_loss_for_keeps_and_towers`).
+- **Ownable Mage Towers:** Conquering a Mage Tower grants no Spell reward (`mage_tower_no_conquest_spell`) and assigns ownership to the conqueror (`mage_towers_are_ownable`). Rivals may assault an unoccupied owned Mage Tower against Violet garrison token(s) (`OtherPlayerFortifiedSite`).
+- **Scaled Rival Garrisons:** Assaulting a rival-owned Keep (Gray) or Mage Tower (Violet) draws `1` token in Rounds 1–2, `2` in Rounds 3–4, and `3` in Rounds 5–6 (`scale_owned_site_garrison_by_round`). Total defeated garrison Fame is halved (rounded up) on both full victory and partial-defeat retreat; provoked rampaging Fame stays unhalved.
+- **Start-of-Turn Mage Tower Mana:** Starting a turn on or adjacent to a self-owned Mage Tower grants 1 Gold (Day) or Black (Night) mana token per self-owned Mage Tower on the map (`mage_tower_turn_start_mana`), stacking independently with Keep hand-limit bonuses and Magical Glade mana. Forfeiting a turn grants no mana.
+- **Cross-Recruitment:** Village units may also be recruited at Keeps, and Monastery units at Mage Towers (`cross_recruit_keep_village_and_tower_monastery`).
+
 ---
 
 ## Adventure Sites
@@ -252,15 +259,19 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Site Type:** Special terrain
 
-**Imbued With Dark Magic:** If you start your turn on a necropolis or graveyard during the day, night rules apply. If you start your turn on a necropolis or graveyard during the night, you gain a black mana token.
+**Imbued With Dark Magic:**
+- **Necropolis:** If you start your turn on a necropolis during the day, night rules apply. If you start your turn on a necropolis during the night, you gain a black mana token.
+- **Graveyard:** During the day, night rules apply while you are in a graveyard (whether you started your turn there or moved onto it mid-turn, ending immediately if you leave). At night, if you start your turn in a graveyard, you gain a black mana token.
 
-**Necropolis Move Cost:** The Move Cost of the necropolis space is 2.
+**Move Cost:**
+- **Necropolis:** The move cost of the necropolis space is fixed at `2`.
+- **Graveyard:** Inherits the move cost of the underlying terrain (unaffected by night-rules-during-day, so entering a Graveyard on a Forest during the day still costs `3`, not `5`).
 
 ---
 
 ### Hidden Valley
 
-**Site Type:** Special terrain (Lost Legion expansion)
+**Site Type:** Special terrain (Shades of Tezla expansion)
 
 **Healing Essence:** If you end your turn on the hidden valley, you can throw away one Wound card from your hand or discard pile. This is not the same as Healing and the effect cannot be combined with other Healing effects.
 
@@ -314,13 +325,15 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Conquest Reward:** Spells can be bought at the corresponding Mage Tower color bonus. The conquering player becomes the city leader.
 
+**Random Cities Variant (`#478`):** When `ScenarioConfig::random_cities` is enabled, `TileDeck::city_colors` stores a shuffled pool of the 4 `BasicManaColor` values (leaving standard-mode RNG bit-identical when disabled). Each revealed city tile pops a color from `city_colors` via `movement::resolve_revealed_city_color()` (falling back to `city_color_for_tile()` only if the pool is already exhausted), and both `Site.city_color` and `CityState.color` receive that drawn color regardless of the tile's printed color. On the Pixi map, `cityMarkers` overlays `assets/sites/city_<color>.png` only when `site.cityColor` differs from the tile PNG's baked-in color.
+
 ---
 
 ### Volkare's Camp
 
-**Site Type:** Fortified (Lost Legion expansion)
+**Site Type:** Volkare's Camp (Lost Legion expansion); currently not treated as fortified by the engine.
 
-**Special Rules:** See Lost Legion scenario rules for Volkare's Camp mechanics.
+**Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration can exclude it, require it in the non-city core section, or replace a city tile using guaranteed, final challenge, or random placement. Camp assault mechanics are pending (#490 and #499).
 
 ---
 

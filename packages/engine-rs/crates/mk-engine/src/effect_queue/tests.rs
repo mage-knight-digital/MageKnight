@@ -81,11 +81,14 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             winning_player_id: None,
             pending_cooperative_assault: None,
             pending_cooperative_assault_end_turn: None,
+            pending_volkare_attack: None,
+            last_volkare_attack_outcome: None,
             final_score_result: None,
             interactive_skill_center: Vec::new(),
             pending_source_opening_returns: Vec::new(),
             dummy_player: None,
             volkare: None,
+            pursuing_enemies: Vec::new(),
             turn_number: 0,
             event_buffer: Vec::new(),
             completed_combat: None,
@@ -121,6 +124,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             remaining_hero_skills: vec![],
             master_of_chaos_state: None,
             kept_enemy_tokens: Default::default(),
+            keepable_enemy_tokens: Default::default(),
             faction_tokens: vec![],
             used_faction_tokens_this_turn: vec![],
             crystals: Crystals::default(),
@@ -147,6 +151,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             wounds_received_this_turn: Default::default(),
             time_bending_set_aside_cards: vec![],
             mysterious_box_state: None,
+            maze_entry: None,
             end_turn_step: EndTurnStage::Start,
             scheduled_card_effects: vec![],
             flags: PlayerFlags::empty(),
@@ -3086,6 +3091,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     #[test]
     fn possess_enemy_auto_resolves_single_eligible_enemy() {
+        // In RangedSiege (default phase): skips attack and queues PossessPendingAttack (0 attack now).
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState {
             enemies: vec![make_combat_enemy(
@@ -3099,10 +3105,64 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(CardEffect::PossessEnemy, None);
 
         assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
-        assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
         assert!(state.active_modifiers.iter().any(|modifier| matches!(
             &modifier.effect,
             ModifierEffect::EnemySkipAttack
+        )));
+        assert!(state.active_modifiers.iter().any(|modifier| matches!(
+            &modifier.effect,
+            ModifierEffect::PossessPendingAttack {
+                possessed_enemy_id,
+                attack_amount: 4,
+                element: Element::Physical,
+                elements: Some(ElementalValues {
+                    physical: 4,
+                    fire: 0,
+                    ice: 0,
+                    cold_fire: 0,
+                }),
+                mana_overload_bonus: 0,
+            } if possessed_enemy_id == TEST_ENEMY_INSTANCE_0
+        )));
+
+        // In Attack phase: skips attack and grants Melee attack immediately.
+        let mut attack_state = test_state();
+        attack_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![make_combat_enemy(
+                TEST_ENEMY_INSTANCE_0,
+                ENEMY_PROWLERS,
+                false,
+            )],
+            ..Default::default()
+        }));
+        let mut attack_queue = EffectQueue::new();
+        attack_queue.push(CardEffect::PossessEnemy, None);
+
+        assert!(matches!(
+            attack_queue.drain(&mut attack_state, 0),
+            DrainResult::Complete
+        ));
+        assert_eq!(attack_state.players[0].combat_accumulator.attack.normal, 4);
+        assert!(attack_state.active_modifiers.iter().any(|modifier| matches!(
+            &modifier.effect,
+            ModifierEffect::EnemySkipAttack
+        )));
+        assert!(attack_state.active_modifiers.iter().any(|modifier| matches!(
+            &modifier.effect,
+            ModifierEffect::PossessAttackRestriction {
+                possessed_enemy_id,
+                attack_amount: 4,
+                element: Element::Physical,
+                elements: Some(ElementalValues {
+                    physical: 4,
+                    fire: 0,
+                    ice: 0,
+                    cold_fire: 0,
+                }),
+                also_siege: false,
+            } if possessed_enemy_id == TEST_ENEMY_INSTANCE_0
         )));
     }
 
@@ -4376,12 +4436,41 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(matches!(result, DrainResult::Complete));
     }
 
+    fn assert_song_of_wind_terrain_mods(state: &GameState) {
+        let expected = [Terrain::Plains, Terrain::Desert, Terrain::Wasteland];
+        assert_eq!(
+            state.active_modifiers.len(),
+            expected.len(),
+            "expected exactly {} active modifiers, got {:?}",
+            expected.len(),
+            state.active_modifiers
+        );
+        let terrains: Vec<Terrain> = state
+            .active_modifiers
+            .iter()
+            .map(|m| match &m.effect {
+                ModifierEffect::TerrainCost {
+                    terrain: TerrainOrAll::Specific(terrain),
+                    ..
+                } => *terrain,
+                other => panic!("expected TerrainCost for specific terrain, got {other:?}"),
+            })
+            .collect();
+        for terrain in expected {
+            assert!(
+                terrains.contains(&terrain),
+                "missing terrain modifier for {terrain:?}; got {terrains:?}"
+            );
+        }
+    }
+
     #[test]
     fn song_of_wind_powered_terrain_mods_turn_duration() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SongOfWindPowered, None);
         queue.drain(&mut state, 0);
+        assert_song_of_wind_terrain_mods(&state);
         for m in &state.active_modifiers {
             assert!(matches!(m.duration, ModifierDuration::Turn));
             assert!(matches!(m.scope, ModifierScope::SelfScope));
@@ -4394,10 +4483,16 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SongOfWindPowered, None);
         queue.drain(&mut state, 0);
+        assert_song_of_wind_terrain_mods(&state);
         for m in &state.active_modifiers {
-            if let ModifierEffect::TerrainCost { amount, minimum, .. } = &m.effect {
-                assert_eq!(*amount, -2);
-                assert_eq!(*minimum, 0);
+            match &m.effect {
+                ModifierEffect::TerrainCost {
+                    amount, minimum, ..
+                } => {
+                    assert_eq!(*amount, -2);
+                    assert_eq!(*minimum, 0);
+                }
+                other => panic!("expected TerrainCost modifier, got {other:?}"),
             }
         }
     }
@@ -7838,10 +7933,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.offers.units = vec![UnitId::from(TEST_FREE_RECRUIT_UNIT_ID)];
         assert!(is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
-        state.players[0].command_tokens = 0;
+        // Fill the 1 available level-1 command slot
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 1, false));
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
-        state.players[0].command_tokens = 1;
+        state.players[0].units.clear();
         state.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
     }

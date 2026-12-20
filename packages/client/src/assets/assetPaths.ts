@@ -9,10 +9,14 @@ import {
   MANA_GREEN,
   MANA_RED,
   MANA_WHITE,
+  SITE_GRAVEYARD,
+  SITE_HIDDEN_VALLEY,
+  SITE_NECROPOLIS,
   TIME_OF_DAY_NIGHT,
   type ManaColor,
   type TimeOfDay,
 } from "@mage-knight/shared";
+import type { OverlayTileType } from "../rust";
 
 /** Default web path for static game assets (served as `/assets` in dev and production). */
 const DEFAULT_ASSETS_BASE = "/assets";
@@ -31,7 +35,7 @@ const MANA_ICON_FILES: Record<ManaColor, string> = {
 type RuntimeImportMeta = ImportMeta & {
   env?: {
     DEV?: boolean;
-    VITE_ASSETS_BASE_URL?: string;
+    MK_ASSETS_BASE_URL?: string;
   };
 };
 
@@ -64,7 +68,7 @@ export function setAssetsBaseUrlForSession(baseUrl: string | null): void {
 export function getAssetsBaseUrl(): string {
   const url =
     sessionAssetsBaseUrl ??
-    normalizeAssetsBaseUrl((import.meta as RuntimeImportMeta).env?.VITE_ASSETS_BASE_URL) ??
+    normalizeAssetsBaseUrl((import.meta as RuntimeImportMeta).env?.MK_ASSETS_BASE_URL) ??
     DEFAULT_ASSETS_BASE;
   logAssetsBaseUrlForDevelopment(url);
   return url;
@@ -88,10 +92,14 @@ export function getEnemyImageUrl(enemyId: string): string {
   return assetUrl(`enemies/${enemyId}.jpg`);
 }
 
-export type EnemyTokenColor = "green" | "grey" | "brown" | "violet" | "red" | "white";
+export type EnemyTokenColor = "green" | "grey" | "brown" | "violet" | "red" | "white" | "yellow";
 
 export function getEnemyTokenBackUrl(color: EnemyTokenColor): string {
   return assetUrl(`enemies/backs/${color}.png`);
+}
+
+export function getRuinsTokenFaceUrl(tokenId: string): string {
+  return assetUrl(`sites/ruins/${tokenId}.png`);
 }
 
 /**
@@ -106,6 +114,18 @@ export function tokenIdToEnemyId(tokenId: string): string {
 
 export function getTileImageUrl(tileId: string): string {
   return assetUrl(`tiles/${tileId}.png`);
+}
+
+export function getOverlayTileImageUrl(overlayType: OverlayTileType): string | null {
+  switch (overlayType) {
+    case SITE_NECROPOLIS:
+      return assetUrl("sites/necropolis.png");
+    case SITE_GRAVEYARD:
+      return assetUrl("sites/graveyard.png");
+    case SITE_HIDDEN_VALLEY:
+      // No sprite asset exists yet; renderer uses programmatic hex fallback.
+      return null;
+  }
 }
 
 export function getCardSheetUrl(sheet: "basic_actions" | "advanced_actions" | "spells" | "artifacts"): string {

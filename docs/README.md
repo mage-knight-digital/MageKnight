@@ -31,14 +31,21 @@ docs/
 - `reference/enemy-abilities.md` - Enemy abilities
 - `reference/faction-tokens.md` - Shades of Tezla faction token lifecycle & enemy factions
 - `reference/sites.md` - Sites and interactions
+- `reference/volkare.md` - Lost Legion General Volkare Clix Base army composition & lifecycle
 
 ### Design
-- `design/adding-new-card-effects.md` - How to model card effect systems
-- `design/enemy-targeting-effects.md` - Enemy targeting rules
-- `design/mana-draw-powered-effect.md` - Multi-step powered effects
-- `design/tactic-effects-design.md` - Tactic effects
-- `design/incremental-combat-allocation.md` - Combat allocation design
-- `design/concentration-card-boost.md` - Concentration boost effect
+
+#### Current (Rust engine)
+- `design/adding-new-card-effects.md` - How to add card effects in `packages/engine-rs/`
+
+#### Historical (TS-era — paths refer to the deleted TypeScript engine)
+These documents retain useful rules/design context, but their file paths (`packages/core`, `packages/server`, `shared/src/types/validActions.ts`) predate the Rust migration (commit `8523a94d`). Use `packages/engine-rs/` as the source of truth:
+- `design/enemy-targeting-effects.md` - Enemy targeting rules (historical TS paths)
+- `design/mana-draw-powered-effect.md` - Multi-step powered effects (historical TS paths)
+- `design/tactic-effects-design.md` - Tactic effects (historical TS paths)
+- `design/incremental-combat-allocation.md` - Combat allocation design (historical TS paths)
+- `design/concentration-card-boost.md` - Concentration boost effect (historical TS paths)
+- `design/scoring-system-architecture.md` - Scenario scoring architecture (historical TS paths)
 
 ### Plans and Tickets
 - `plans/` - Proposals and early drafts for features

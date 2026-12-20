@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::effect::{CardEndTurnEffect, CardEffect};
 use crate::enums::*;
+use crate::hex::HexCoord;
 use crate::ids::*;
 use crate::legal_action::ManaSourceInfo;
-use crate::modifier::ShapeshiftTarget;
+use crate::state::ElementalValues;
 
 // =============================================================================
 // Max capacities (derived from replay data + safety margin)
@@ -172,7 +173,7 @@ pub struct InvocationOption {
 }
 
 /// Source type for Polarization conversion.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PolarizationSourceType {
     Token,
@@ -230,9 +231,6 @@ impl std::fmt::Display for KnowYourPreyApplyOption {
 pub struct ShapeshiftCardOption {
     pub hand_index: usize,
     pub card_id: CardId,
-    pub original_type: ShapeshiftTarget,
-    pub amount: u32,
-    pub element: Option<Element>,
 }
 
 /// Which action a Peaceful Moment conversion option maps to.
@@ -257,11 +255,29 @@ pub struct MagicTalentSpellEntry {
     pub mode: EffectMode,
 }
 
+/// Discriminator for multi-attack enemy index selection (`Curse`, `Nature's Vengeance`, `Wolf's Howl`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EnemyAttackIndexTarget {
+    Curse,
+    NaturesVengeance { is_return: bool },
+    WolfsHowl,
+}
+
+/// A legal destination hex and movement cost for Goldyx's Flight skill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlightOption {
+    pub coord: HexCoord,
+    pub move_cost: u32,
+}
+
 /// How a pending choice should be resolved beyond just enqueueing the chosen effect.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ChoiceResolution {
     /// Standard: just enqueue the chosen effect.
     Standard,
+    /// Borrowed skill choice (via Circlet of Proficiency): behaves like Standard
+    /// without triggering flip side-effects on an owned copy of the skill.
+    BorrowedSkill,
     /// Crystallize: consume a matching mana token before gaining the crystal.
     CrystallizeConsume,
     /// Discard a card before enqueueing the then_effect.
@@ -296,6 +312,8 @@ pub enum ChoiceResolution {
     UniversalPowerMana { available_colors: Vec<ManaColor> },
     /// Secret Ways: choosing option 1 consumes 1 Blue mana and applies lake modifiers.
     SecretWaysLake,
+    /// Goldyx Flight: select a 1-hex (cost 0) or 2-hex (cost 2) safe destination.
+    FlightDestination { options: Vec<FlightOption> },
     /// Regenerate: consume 1 mana from the chosen source, remove wound, conditionally draw.
     RegenerateMana {
         sources: Vec<RegenerateManaSource>,
@@ -323,10 +341,10 @@ pub enum ChoiceResolution {
         has_arcane_immunity: bool,
         has_multi_attack: bool,
     },
-    /// Curse step 3: choose which attack index to reduce (multi-attack enemies).
-    CurseAttackIndex {
+    /// Curse, Nature's Vengeance, or Wolf's Howl: choose which attack index to reduce on a multi-attack enemy.
+    EnemyAttackIndex {
         enemy_instance_id: String,
-        attack_count: usize,
+        target: EnemyAttackIndexTarget,
     },
     /// Forked Lightning: iterative target selection (up to 3).
     ForkedLightningTarget {
@@ -342,15 +360,23 @@ pub enum ChoiceResolution {
         enemy_instance_id: String,
         options: Vec<KnowYourPreyApplyOption>,
     },
-    /// Puppet Master step 1: select which kept token to expend.
+    /// Puppet Master mode selection when both keeping a defeated enemy and expending a kept token are legal.
+    /// Option 0 = keep a defeated enemy, Option 1 = expend a kept token.
+    PuppetMasterMode,
+    /// Puppet Master keep step: select which non-summoned defeated enemy from this turn to keep.
+    PuppetMasterKeepSelect {
+        token_indices: Vec<usize>,
+    },
+    /// Puppet Master expend step 1: select which kept token to expend.
     PuppetMasterSelectToken {
         token_indices: Vec<usize>,
     },
-    /// Puppet Master step 2: choose Attack or Block with the selected token.
+    /// Puppet Master expend step 2: choose a phase-legal mode (Attack or Block) with the selected token.
     PuppetMasterUseMode {
         token_index: usize,
-        attack_value: u32,
-        attack_element: Element,
+        allow_attack: bool,
+        allow_block: bool,
+        attack_elements: ElementalValues,
         block_value: u32,
         block_element: Element,
     },
@@ -358,13 +384,11 @@ pub enum ChoiceResolution {
     ShapeshiftCardSelect {
         options: Vec<ShapeshiftCardOption>,
     },
-    /// Shapeshift step 2: choose the target type (the two types other than original).
+    /// Shapeshift step 2: choose a target type that changes `basic_effect` or `powered_effect`
+    /// via `shapeshift_target_types(card_id)` (1–3 options depending on the card).
     ShapeshiftTypeSelect {
         card_id: CardId,
         hand_index: usize,
-        original_type: ShapeshiftTarget,
-        amount: u32,
-        element: Option<Element>,
     },
     /// Ritual of Pain: discard 0, 1, or 2 wounds from hand.
     RitualOfPainDiscard {
@@ -375,8 +399,21 @@ pub enum ChoiceResolution {
         eligible_enemy_ids: Vec<String>,
         is_return: bool,
     },
+    /// Howl of the Pack (Wolf's Howl) return step 1: select enemy for Armor -1 (min 1).
+    WolfsHowlArmorTarget {
+        eligible_enemy_ids: Vec<String>,
+    },
+    /// Howl of the Pack (Wolf's Howl) return step 2: select enemy for Attack -1 (min 0).
+    WolfsHowlAttackTarget {
+        eligible_enemy_ids: Vec<String>,
+    },
     /// Mana Overload: choose which non-Gold mana color to gain.
     ManaOverloadColorSelect,
+    /// Mana Overload: choose which resolved numerical effect receives +4.
+    ManaOverloadBonusSelect {
+        marked_color: ManaColor,
+        targets: Vec<ManaOverloadTarget>,
+    },
     /// Source Opening: choose which source die to reroll (or skip).
     SourceOpeningDieSelect {
         die_ids: Vec<SourceDieId>,
@@ -542,6 +579,32 @@ pub enum ChoiceResolution {
     MysteriousBoxUse {
         revealed_artifact_id: CardId,
     },
+
+    // === Faction Token ChoiceResolutions ===
+
+    /// Orb of Twilight: choose which color die in the Source to flip (Black->Gold or Gold->Black).
+    OrbOfTwilightColor {
+        colors: Vec<ManaColor>,
+    },
+    /// Mystical Map: choose an eligible tile slot center coordinate to reveal at distance <= 3.
+    MysticalMapSlot {
+        slots: Vec<HexCoord>,
+    },
+    /// Tome of Relearning step 1: choose one of the player's own swappable skills.
+    TomeOfRelearningGiveSkill {
+        eligible_skill_ids: Vec<SkillId>,
+    },
+    /// Tome of Relearning step 2: choose a skill from the common skills offer to take.
+    TomeOfRelearningTakeSkill {
+        give_skill_id: SkillId,
+        offer_skill_ids: Vec<SkillId>,
+    },
+    /// Maze/Labyrinth entry: choose 0 or 1 ready, unwounded unit to accompany you.
+    MazeUnitSelect {
+        hex_coord: HexCoord,
+        site_type: SiteType,
+        eligible_unit_indices: Vec<Option<usize>>,
+    },
 }
 
 /// Pending choice — when a card, skill, or unit ability requires player selection.
@@ -625,6 +688,15 @@ impl CardManaPayment {
         match self {
             Self::Single(colored) | Self::WithBlack { colored, .. } => colored,
         }
+    }
+
+    /// Iterate all mana sources paid for this card play (`colored`, then optional `black`).
+    pub fn sources(&self) -> impl Iterator<Item = &CardManaSource> {
+        let black = match self {
+            Self::Single(_) => None,
+            Self::WithBlack { black, .. } => Some(black),
+        };
+        std::iter::once(self.colored_source()).chain(black)
     }
 
     pub fn describe(&self) -> String {
@@ -864,6 +936,8 @@ pub enum SiteReward {
     Spell { count: u32 },
     Artifact { count: u32 },
     CrystalRoll { count: u32 },
+    /// Player manually chooses `count` basic-color crystals (overflow converts to mana token).
+    CrystalChoice { count: u32 },
     AdvancedAction { count: u32 },
     Fame { amount: u32 },
     Unit,
@@ -875,6 +949,21 @@ pub enum SiteReward {
 // =============================================================================
 // ActivePending — the single blocking resolution
 // =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingVolkareAttackChoice {
+    pub can_flee: bool,
+    pub token_already_flipped: bool,
+}
+
+impl PendingVolkareAttackChoice {
+    pub fn decisions(&self) -> impl Iterator<Item = crate::legal_action::VolkareAttackDecision> {
+        use crate::legal_action::VolkareAttackDecision::*;
+        std::iter::once(FaceVolkareLimited)
+            .chain((!self.token_already_flipped).then_some(FaceVolkareFullTurn))
+            .chain(self.can_flee.then_some(Flee))
+    }
+}
 
 /// The single blocking resolution the player must address right now.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -897,6 +986,7 @@ pub enum ActivePending {
         die_id: SourceDieId,
     },
     Meditation(PendingMeditation),
+    VolkareAttack(PendingVolkareAttackChoice),
     PlunderDecision,
     UnitMaintenance(ArrayVec<UnitMaintenanceEntry, MAX_UNIT_MAINTENANCE>),
     TerrainCostReduction(PendingTerrainCostReduction),
@@ -935,6 +1025,78 @@ pub enum ActivePending {
     CrystalRollColorChoice {
         remaining_rolls: u32,
     },
+    /// Player chooses `remaining` crystals of any basic color (Maze/Labyrinth short path).
+    CrystalChoice {
+        remaining: u32,
+    },
+    /// Player is selecting additional adjacent rampaging enemy hexes to include in one combat.
+    ChallengeRampagingSelection(PendingRampagingChallenge),
+    /// Player is choosing which tied closest revealed hex a pursuing enemy moves into.
+    PursuitMoveChoice(PendingPursuitMoveChoice),
+    /// Lost Legion solo variant: optional middle-card removal before round-end offer refresh.
+    ControlOverOffers {
+        can_remove_middle_aa: bool,
+        can_remove_middle_spell: bool,
+    },
+}
+
+/// Pending tie-break hex choice for a pursuing enemy token's end-of-movement step.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPursuitMoveChoice {
+    pub pursuer_id: u64,
+    pub enemy_id: EnemyId,
+    pub from: crate::hex::HexCoord,
+    pub candidate_hexes: Vec<crate::hex::HexCoord>,
+    pub remaining_pursuer_ids: Vec<u64>,
+    #[serde(default)]
+    pub resume_end_turn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_action: Option<Box<crate::legal_action::LegalAction>>,
+}
+
+/// How a multi-hex rampaging challenge selection was triggered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RampagingChallengeOrigin {
+    /// Player initiated `ChallengeRampaging` voluntarily from their current hex.
+    Voluntary,
+    /// Move provoked rampaging enemies and additional adjacent rampaging hexes exist.
+    Provocation,
+    /// Move entered an unconquered fortified site (or other-player Keep/Mage Tower) and
+    /// additional adjacent rampaging hexes exist.
+    Assault {
+        assault_origin: crate::hex::HexCoord,
+        target: crate::hex::HexCoord,
+        city_color: Option<BasicManaColor>,
+        #[serde(alias = "is_other_player_keep")]
+        is_other_player_fortified_site: bool,
+    },
+}
+
+/// Pending state for selecting additional adjacent rampaging enemy hexes into a single combat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingRampagingChallenge {
+    /// Rampaging hexes already locked into this combat (initial challenge or provoked hexes).
+    pub selected_hexes: Vec<crate::hex::HexCoord>,
+    /// Remaining adjacent rampaging hexes that may still be added, sorted by `(q, r)`.
+    pub available_hexes: Vec<crate::hex::HexCoord>,
+    /// Combat context determining how combat is constructed on confirmation.
+    pub origin: RampagingChallengeOrigin,
+}
+
+impl ActivePending {
+    /// Whether this pending belongs to a deferred turn-start tactic choice
+    /// (`Rethink`, `Mana Steal`, or `Preparation`) that waits until the owner's turn begins.
+    pub fn is_turn_start_tactic(&self) -> bool {
+        matches!(
+            self,
+            Self::TacticDecision(_)
+                | Self::SubsetSelection(SubsetSelectionState {
+                    kind: SubsetSelectionKind::Rethink,
+                    ..
+                })
+        )
+    }
 }
 
 // =============================================================================
@@ -955,6 +1117,34 @@ pub enum DeferredPending {
 // PendingQueue — owns both active and deferred state
 // =============================================================================
 
+/// A resolved numerical card effect eligible for Mana Overload's +4 bonus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ManaOverloadTarget {
+    Move,
+    Influence,
+    Attack {
+        combat_type: CombatType,
+        element: Element,
+    },
+    Block {
+        element: Element,
+    },
+}
+
+/// Active Mana Overload bonus tracking scoped to a single paid card resolution.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingManaOverload {
+    pub marked_color: ManaColor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_card_id: Option<CardId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<ManaOverloadTarget>,
+    /// Outer continuation entries delayed until the overloaded card finishes resolving.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outer_continuation: Vec<ContinuationEntry>,
+}
+
 /// Consolidated pending state replacing 20+ separate Option fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingQueue {
@@ -963,6 +1153,14 @@ pub struct PendingQueue {
     /// Effects waiting for the current custom pending to finish.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continuation: Vec<ContinuationEntry>,
+    /// Deferred turn-start tactic pending (`Rethink`, `ManaSteal`, `Preparation`)
+    /// temporarily stashed while an out-of-turn choice resolves and restored once
+    /// `active` clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stashed_turn_start_pending: Option<Box<ActivePending>>,
+    /// In-flight Mana Overload trigger waiting for the current card's resolved leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_overload: Option<PendingManaOverload>,
 }
 
 impl PendingQueue {
@@ -971,6 +1169,8 @@ impl PendingQueue {
             active: None,
             deferred: ArrayVec::new(),
             continuation: Vec::new(),
+            stashed_turn_start_pending: None,
+            mana_overload: None,
         }
     }
 
@@ -983,7 +1183,31 @@ impl PendingQueue {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.active.is_none() && self.deferred.is_empty()
+        self.active.is_none()
+            && self.deferred.is_empty()
+            && self.stashed_turn_start_pending.is_none()
+    }
+
+    /// Move any deferred turn-start tactic pending from `active` into `stashed_turn_start_pending`
+    /// while an interrupting encounter or choice uses `active`.
+    pub fn stash_turn_start_pending(&mut self) {
+        if self.stashed_turn_start_pending.is_none()
+            && self
+                .active
+                .as_ref()
+                .is_some_and(ActivePending::is_turn_start_tactic)
+        {
+            self.stashed_turn_start_pending = self.active.take().map(Box::new);
+        }
+    }
+
+    /// Restore any stashed turn-start tactic pending once `active` is empty.
+    pub fn restore_stashed_turn_start_pending(&mut self) {
+        if self.active.is_none() {
+            if let Some(stashed) = self.stashed_turn_start_pending.take() {
+                self.active = Some(*stashed);
+            }
+        }
     }
 }
 

@@ -10,11 +10,16 @@ from mage_knight_sdk.sim.reporting import (
     OUTCOME_ENDED,
     OUTCOME_INVARIANT_FAILURE,
     OUTCOME_MAX_STEPS,
+    REPLAY_ARTIFACT_VERSION,
+    ActionTraceEntry,
     MessageLogEntry,
     RunResult,
     RunSummary,
+    build_replay_artifact,
     build_run_summary_record,
+    build_state_update_frame,
     summarize,
+    write_failure_artifact,
     write_run_summary,
 )
 
@@ -165,6 +170,59 @@ class ReportingTest(unittest.TestCase):
             summary,
             RunSummary(total_runs=4, ended=2, max_steps=1, invariant_failure=1),
         )
+
+    def test_build_state_update_frame_and_replay_artifact_v2(self) -> None:
+        """Test centralized v2 frame and envelope builders and ActionTraceEntry unit variants."""
+        frame = build_state_update_frame(
+            "player_0",
+            [{"type": "turnEnded", "player_id": "player_0"}],
+            {"round": 1},
+            legal_actions=["EndTurn"],
+            chosen_action_index=0,
+            chosen_action="EndTurn",
+            policy_info={"chosen_index": 0, "chosen_action": "EndTurn", "entropy": 0.0, "actions": []},
+        )
+        self.assertEqual(frame["player_id"], "player_0")
+        self.assertEqual(frame["message_type"], "state_update")
+        self.assertEqual(frame["payload"]["chosen_action"], "EndTurn")
+        self.assertEqual(frame["policy_info"]["entropy"], 0.0)
+
+        artifact = build_replay_artifact(
+            {"seed": 42, "outcome": OUTCOME_ENDED, "steps": 1},
+            [frame],
+            extra={"hero": "arythea"},
+        )
+        self.assertEqual(artifact["artifact_version"], REPLAY_ARTIFACT_VERSION)
+        self.assertEqual(list(artifact.keys())[:3], ["artifact_version", "run", "messageLog"])
+        self.assertEqual(artifact["hero"], "arythea")
+
+        with self.assertRaises(ValueError):
+            build_replay_artifact({"seed": 1}, [], extra={"artifact_version": 1})
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = RunResult(
+                run_index=0,
+                seed=99,
+                outcome=OUTCOME_INVARIANT_FAILURE,
+                steps=1,
+                game_id="native-99",
+                reason="test",
+            )
+            trace = [
+                ActionTraceEntry(
+                    step=0,
+                    player_id="player_0",
+                    action="EndTurn",
+                    source="random",
+                    mode="native",
+                    current_player_id="player_0",
+                )
+            ]
+            msg = MessageLogEntry(**build_state_update_frame("player_0", [], {"round": 1}))
+            out_path = write_failure_artifact(tmpdir, result, trace, [msg])
+            written = json.loads(Path(out_path).read_text(encoding="utf-8"))
+            self.assertEqual(written["artifact_version"], REPLAY_ARTIFACT_VERSION)
+            self.assertEqual(written["actionTrace"][0]["action"], "EndTurn")
 
 
 if __name__ == "__main__":

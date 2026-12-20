@@ -1,0 +1,293 @@
+import { describe, expect, it, mock } from "bun:test";
+import { act } from "react";
+import {
+  RECRUIT_SITE_MONASTERY,
+  RECRUIT_SITE_VILLAGE,
+  TIME_OF_DAY_DAY,
+  TIME_OF_DAY_NIGHT,
+  type SiteOptions,
+} from "@mage-knight/shared";
+import { SiteTooltipContent } from "../src/components/HexTooltip/SiteTooltipContent";
+import { SiteActionList } from "../src/components/SiteActionList/SiteActionList";
+import { SitePanel } from "../src/components/SitePanel/SitePanel";
+import { GameContext } from "../src/contexts/GameContext";
+import { OverlayProvider } from "../src/contexts/OverlayContext";
+import type { ClientHexState, ClientSite, LegalAction } from "../src/rust";
+import { extractSiteActions } from "../src/rust/selectors/sites";
+import { createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
+import { mountInDom } from "./helpers/domTestHarness";
+
+function makeSite(siteType: ClientSite["siteType"], overrides: Partial<ClientSite> = {}): ClientSite {
+  return {
+    siteType,
+    owner: null,
+    isConquered: false,
+    isBurned: false,
+    cityColor: null,
+    mineColor: null,
+    ...overrides,
+  };
+}
+
+function makeHex(site: ClientSite, overrides: Partial<ClientHexState> = {}): ClientHexState {
+  return {
+    coord: { q: 1, r: 0 },
+    terrain: "plains",
+    site,
+    enemies: [],
+    shieldTokens: [],
+    rampagingEnemies: [],
+    ...overrides,
+  } as ClientHexState;
+}
+
+describe("SitePanel and SiteTooltipContent parity after shared siteInfo migration", () => {
+  it("renders Rules special bullets for all migrated adventure sites in scouting mode", () => {
+    const cases: Array<{
+      siteType: ClientSite["siteType"];
+      expectedName: string;
+      expectedRule: string;
+      expectedReward: string;
+    }> = [
+      {
+        siteType: "dungeon",
+        expectedName: "Dungeon",
+        expectedRule: "Night mana rules (no gold, black available)",
+        expectedReward: "Spell (gold/black die) or Artifact (color die)",
+      },
+      {
+        siteType: "monster_den",
+        expectedName: "Monster Den",
+        expectedRule: "Undefeated enemy remains",
+        expectedReward: "2 Crystal rolls",
+      },
+      {
+        siteType: "spawning_grounds",
+        expectedName: "Spawning Grounds",
+        expectedRule: "Undefeated enemies remain",
+        expectedReward: "1 Artifact + 3 Crystal rolls",
+      },
+      {
+        siteType: "maze",
+        expectedName: "Maze",
+        expectedRule: "One unit allowed",
+        expectedReward: "Varies by path (2/4/6 Move cost)",
+      },
+      {
+        siteType: "labyrinth",
+        expectedName: "Labyrinth",
+        expectedRule: "Enemy discarded after combat",
+        expectedReward: "Varies by path + Advanced Action",
+      },
+    ];
+
+    for (const c of cases) {
+      const hex = makeHex(makeSite(c.siteType));
+      const dom = mountInDom(
+        <OverlayProvider>
+          <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+            <SitePanel
+              isOpen
+              siteOptions={null}
+              hex={hex}
+              onClose={() => {}}
+              timeOfDay={TIME_OF_DAY_DAY}
+            />
+          </GameContext.Provider>
+        </OverlayProvider>,
+      );
+      try {
+        expect(dom.query(".site-panel__name")?.textContent).toBe(c.expectedName);
+        expect(dom.container.textContent).toContain("Rules");
+        expect(dom.container.textContent).toContain(c.expectedRule);
+        expect(dom.container.textContent).toContain(c.expectedReward);
+      } finally {
+        dom.unmount();
+      }
+    }
+  });
+
+  it("renders unconquered city fortification & Assault rule, and conquered city services", () => {
+    const unconqueredHex = makeHex(
+      makeSite("city", { cityColor: "green", cityLevel: 9, isConquered: false })
+    );
+    const domUnconquered = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+          <SitePanel
+            isOpen
+            siteOptions={null}
+            hex={unconqueredHex}
+            onClose={() => {}}
+            timeOfDay={TIME_OF_DAY_NIGHT}
+          />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      expect(domUnconquered.query(".site-panel__name")?.textContent).toBe("Green City");
+      expect(domUnconquered.container.textContent).toContain("Level 9 City garrison");
+      expect(domUnconquered.container.textContent).toContain("Fortified Site");
+      expect(domUnconquered.container.textContent).toContain("Assault: −1 Reputation");
+    } finally {
+      domUnconquered.unmount();
+    }
+
+    const conqueredHex = makeHex(makeSite("city", { cityColor: "red", isConquered: true }));
+    const domConquered = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+          <SitePanel isOpen siteOptions={null} hex={conqueredHex} onClose={() => {}} />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      expect(domConquered.query(".site-panel__name")?.textContent).toBe("Red City");
+      expect(domConquered.container.textContent).toContain("Full city services available");
+    } finally {
+      domConquered.unmount();
+    }
+  });
+
+  it("reports Burned Monastery with no services when isBurned=true and isConquered=false", () => {
+    const burnedSite = makeSite(RECRUIT_SITE_MONASTERY, { isBurned: true, isConquered: false });
+    const panelDom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+          <SitePanel isOpen siteOptions={null} hex={makeHex(burnedSite)} onClose={() => {}} />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      expect(panelDom.query(".site-panel__name")?.textContent).toBe("Burned Monastery");
+      expect(panelDom.container.textContent).toContain("Destroyed");
+      expect(panelDom.container.textContent).not.toContain("2 Influence = 1 Healing");
+    } finally {
+      panelDom.unmount();
+    }
+
+    const tooltipDom = mountInDom(
+      <SiteTooltipContent site={burnedSite} isAnimating={false} />,
+    );
+    try {
+      expect(tooltipDom.query(".site-tooltip__name")?.textContent).toBe("Burned Monastery");
+      expect(tooltipDom.container.textContent).toContain("Destroyed - no services available");
+    } finally {
+      tooltipDom.unmount();
+    }
+  });
+
+  it("preserves crystal icon rendering in SiteTooltipContent for crystal sites", () => {
+    for (const siteType of ["monster_den", "spawning_grounds", "deep_mine"] as const) {
+      const dom = mountInDom(
+        <SiteTooltipContent site={makeSite(siteType)} isAnimating={false} />,
+      );
+      try {
+        expect(dom.queryAll(".game-icon").length).toBeGreaterThan(0);
+        // Ensure all 4 basic crystal icons are rendered inside the tooltip line
+        const crystals = dom.queryAll(".crystal-icon");
+        expect(crystals).toHaveLength(4);
+      } finally {
+        dom.unmount();
+      }
+    }
+  });
+
+  it("wires arrival-mode SitePanel actions and SiteActionList keyboard shortcuts", () => {
+    const onClose = mock(() => {});
+    const onOpenHealing = mock(() => {});
+    const onNavigateToUnitOffer = mock(() => {});
+
+    const siteOptions: SiteOptions = {
+      siteType: RECRUIT_SITE_VILLAGE,
+      siteName: "Village",
+      owner: null,
+      isConquered: false,
+      canEnter: false,
+      canInteract: true,
+      interactOptions: {
+        canHeal: true,
+        healCost: 3,
+        canRecruit: true,
+        canBuySpells: false,
+        canBuyAdvancedActions: false,
+      },
+    };
+
+    const panelDom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+          <SitePanel
+            isOpen
+            siteOptions={siteOptions}
+            hex={makeHex(makeSite(RECRUIT_SITE_VILLAGE))}
+            onClose={onClose}
+            isArrivalMode
+            canHealNow
+            onOpenHealing={onOpenHealing}
+            onNavigateToUnitOffer={onNavigateToUnitOffer}
+          />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+
+    try {
+      const actionButtons = panelDom.queryAll("button.site-panel__view-offer-link") as HTMLButtonElement[];
+      expect(actionButtons.map((b) => b.textContent?.trim())).toEqual([
+        "Allocate Healing",
+        "View in Offer",
+      ]);
+      act(() => actionButtons[0]!.click());
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onOpenHealing).toHaveBeenCalledTimes(1);
+
+      act(() => actionButtons[1]!.click());
+      expect(onNavigateToUnitOffer).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(onClose).toHaveBeenCalledTimes(2);
+    } finally {
+      panelDom.unmount();
+    }
+
+    const actions: LegalAction[] = [
+      { InteractSite: { healing: 1 } },
+      { RecruitUnit: { unit_id: "peasants", offer_index: 0, influence_cost: 4 } },
+    ];
+    const onSiteAction = mock(() => {});
+    const onListClose = mock(() => {});
+    const listDom = mountInDom(
+      <SiteActionList
+        siteInfo={extractSiteActions(actions)}
+        position={{ x: 200, y: 200 }}
+        onAction={onSiteAction}
+        onClose={onListClose}
+      />,
+    );
+    try {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "h" }));
+      });
+      expect(onSiteAction).toHaveBeenCalledWith({ kind: "openHealing" });
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
+      });
+      expect(onSiteAction).toHaveBeenCalledWith({ kind: "openUnitOffer" });
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "d" }));
+      });
+      expect(onSiteAction).toHaveBeenCalledWith({ kind: "openDetails" });
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(onListClose).toHaveBeenCalledTimes(1);
+    } finally {
+      listDom.unmount();
+    }
+  });
+});

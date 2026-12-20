@@ -37,7 +37,7 @@ NC='\033[0m' # No Color
 # --exclude-regex: Skip temp/backup files
 SYNC_OPTS=(
     --compare-versions size
-    --exclude-regex '.*\.(bak|tmp|DS_Store)$'
+    --exclude-regex '.*\.(bak|tmp(\.[0-9]+)?|DS_Store)$'
     --exclude-regex '.*/\..*'
 )
 

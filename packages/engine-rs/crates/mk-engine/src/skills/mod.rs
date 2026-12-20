@@ -2,7 +2,7 @@
 
 use mk_types::effect::CardEffect;
 use mk_types::ids::SkillId;
-use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
+use mk_types::pending::{ActivePending, ChoiceResolution, EnemyAttackIndexTarget, PendingChoice};
 use mk_types::state::GameState;
 
 pub(crate) mod activation;
@@ -19,7 +19,9 @@ pub(crate) fn set_skill_placeholder_choice(
     option_count: usize,
     resolution: ChoiceResolution,
 ) {
-    state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+    let pending = &mut state.players[player_idx].pending;
+    pending.stash_turn_start_pending();
+    pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: None,
         skill_id: Some(skill_id.clone()),
         unit_instance_id: None,
@@ -28,4 +30,44 @@ pub(crate) fn set_skill_placeholder_choice(
         movement_bonus_applied: false,
         resolution,
     }));
+}
+
+/// Prompt for an attack index when `enemy_instance_id` has multiple attacks, or apply
+/// the single-attack effect immediately otherwise.
+pub(crate) fn resolve_enemy_attack_index_or_apply(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    target: EnemyAttackIndexTarget,
+    apply_single_attack: impl FnOnce(&mut GameState),
+) {
+    let Some(combat) = state.combat.as_deref() else {
+        return;
+    };
+    let Some(enemy) = combat
+        .enemies
+        .iter()
+        .find(|e| e.instance_id.as_str() == enemy_instance_id)
+    else {
+        return;
+    };
+    let num_attacks = crate::combat_resolution::enemy_definition(enemy)
+        .map(mk_data::enemies::attack_count)
+        .unwrap_or(1);
+
+    if num_attacks > 1 {
+        set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            num_attacks,
+            ChoiceResolution::EnemyAttackIndex {
+                enemy_instance_id: enemy_instance_id.to_string(),
+                target,
+            },
+        );
+    } else {
+        apply_single_attack(state);
+    }
 }

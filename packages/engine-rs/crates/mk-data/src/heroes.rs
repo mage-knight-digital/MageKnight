@@ -6,6 +6,7 @@ use std::fmt;
 
 use mk_types::enums::{BasicManaColor, Hero};
 use mk_types::ids::CardId;
+use mk_types::rng::RngState;
 use mk_types::scoring::ExpansionId;
 
 use crate::cards::{
@@ -128,6 +129,22 @@ pub fn available_heroes(enabled_expansions: &[ExpansionId]) -> Vec<Hero> {
         .copied()
         .filter(|&hero| is_hero_available(hero, enabled_expansions))
         .collect()
+}
+
+/// Select a random hero not in `used_heroes` from the heroes unlocked by `enabled_expansions`.
+pub fn select_unused_hero(
+    used_heroes: &[Hero],
+    enabled_expansions: &[ExpansionId],
+    rng: &mut RngState,
+) -> Hero {
+    let available: Vec<Hero> = available_heroes(enabled_expansions)
+        .into_iter()
+        .filter(|h| !used_heroes.contains(h))
+        .collect();
+    let idx = rng
+        .random_index(available.len())
+        .expect("No unused heroes available for enabled expansions");
+    available[idx]
 }
 
 /// Validate that `hero` is playable given `enabled_expansions`.
@@ -514,5 +531,31 @@ mod tests {
             ),
             Ok(())
         );
+    }
+
+    #[test]
+    fn select_unused_hero_excludes_used_and_respects_expansions() {
+        let mut rng_a = RngState::new(42);
+        let mut rng_b = RngState::new(42);
+        let used = [Hero::Arythea, Hero::Tovak, Hero::Goldyx];
+        // Base expansions leave only Norowas.
+        assert_eq!(select_unused_hero(&used, &[], &mut rng_a), Hero::Norowas);
+        assert_eq!(select_unused_hero(&used, &[], &mut rng_b), Hero::Norowas);
+        assert_eq!(rng_a, rng_b);
+
+        // With Lost Legion enabled, both Norowas and Wolfhawk are selectable and deterministic.
+        let mut saw_norowas = false;
+        let mut saw_wolfhawk = false;
+        for seed in 0..64 {
+            let mut rng = RngState::new(seed);
+            let picked = select_unused_hero(&used, &[ExpansionId::LostLegion], &mut rng);
+            assert!(
+                matches!(picked, Hero::Norowas | Hero::Wolfhawk),
+                "unexpected hero {picked:?}"
+            );
+            saw_norowas |= picked == Hero::Norowas;
+            saw_wolfhawk |= picked == Hero::Wolfhawk;
+        }
+        assert!(saw_norowas && saw_wolfhawk);
     }
 }

@@ -38,6 +38,10 @@ pub fn option_action_identity(
         } => (index < eligible_enemy_ids.len()).then_some(LegalAction::ResolveChoice {
             choice_index: index,
         }),
+        ActivePending::VolkareAttack(choice) => choice
+            .decisions()
+            .nth(index)
+            .map(|decision| LegalAction::ResolveVolkareAttack { decision }),
         ActivePending::BannerProtectionChoice => match index {
             0 => Some(LegalAction::ResolveBannerProtection { remove_all: true }),
             1 => Some(LegalAction::ResolveBannerProtection { remove_all: false }),
@@ -101,6 +105,10 @@ pub fn option_action_identity(
         | ActivePending::CardEndTurnEffect(_)
         | ActivePending::SiteRewardChoice { .. }
         | ActivePending::ArtifactSelection(_)
-        | ActivePending::CrystalRollColorChoice { .. } => None,
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_)
+        | ActivePending::PursuitMoveChoice(_)
+        | ActivePending::ControlOverOffers { .. } => None,
     }
 }

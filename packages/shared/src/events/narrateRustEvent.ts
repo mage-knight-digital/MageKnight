@@ -16,7 +16,7 @@ import {
   COMBAT_PHASE_RANGED_SIEGE,
 } from "../combatPhases.js";
 import { EVENT_CATEGORY, type EventCategory } from "./categories.js";
-import { formatEntityName } from "./entityName.js";
+import { formatEntityName, splitPascalCase } from "./entityName.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "../stateConstants.js";
 
 // ============================================================================
@@ -155,12 +155,18 @@ function describeAction(actionType: string): string | null {
       return "stole a mana die (Mana Steal)";
     case "EndCombatPhase":
       return "ended combat phase";
+    case "EndMovement":
+      return "ended movement";
+    case "ResolvePursuitMove":
+      return "moved pursuing enemy";
     case "ResolveAttack":
       return "resolved attack";
     case "ActivateTactic":
       return "activated tactic";
     case "InitiateManaSearch":
       return "initiated mana search";
+    case "RotateMasterOfChaosFree":
+      return "advanced Master of Chaos for free";
     case "AnnounceEndOfRound":
       return "announced end of round";
     case "ForfeitTurn":
@@ -254,14 +260,11 @@ function describeAction(actionType: string): string | null {
       return "kept Long Night for later";
     case "ReturnInteractiveSkill":
       return "used a skill from the middle of the table";
+    case "FlipSkillBack":
+      return "flipped a skill back face-up";
     default:
       return null;
   }
-}
-
-/** "SomethingAddedLater" as "something added later". */
-function splitPascalCase(id: string): string {
-  return id.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
 }
 
 const MANA_PAYMENT = /^Spend (.+)$/i;
@@ -841,7 +844,7 @@ export function narrateRustEvent(
       const label = actionTypeStr ? describeAction(actionTypeStr) : "took an action";
       const suffix = detail ? `: ${detail}` : "";
       return msg(
-        label ? `${name} ${label}${suffix}` : `${name}: ${splitPascalCase(actionTypeStr ?? "")}${suffix}`,
+        label ? `${name} ${label}${suffix}` : `${name}: ${splitPascalCase(actionTypeStr ?? "").toLowerCase()}${suffix}`,
         EVENT_CATEGORY.LIFECYCLE,
         pid,
       );

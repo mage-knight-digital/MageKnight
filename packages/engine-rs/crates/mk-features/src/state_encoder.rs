@@ -3,19 +3,22 @@
 //! Directly accesses Rust structs instead of crawling JSON dicts.
 
 use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
-use mk_data::enemies::{get_enemy, EnemyDefinition};
+use mk_data::enemies::EnemyDefinition;
 use mk_data::enemy_piles::enemy_id_from_token;
+use mk_engine::legal_actions::active_player_id;
 use mk_engine::movement::evaluate_move_step;
 use mk_types::enums::{
     BasicManaColor, CombatPhase, Element, EnemyAbilityType, EnemyColor, ManaColor,
-    ResistanceElement, SiteType, Terrain, TimeOfDay,
+    ResistanceElement, TimeOfDay,
 };
 use mk_types::hex::{HexCoord, HexDirection};
 use mk_types::state::{DummyPlayer, GameState, PlayerFlags, PlayerState};
 
 use crate::mode_derivation::derive_mode;
 use crate::types::{scale, terrain_difficulty, StateFeatures, COMBAT_ENEMY_SCALAR_DIM};
-use crate::vocab::{CARD_VOCAB, ENEMY_VOCAB, SITE_VOCAB, SKILL_VOCAB, TERRAIN_VOCAB, UNIT_VOCAB};
+use crate::vocab::{
+    encode_site_type, encode_terrain, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+};
 
 /// Encode the full state observation for the given player.
 pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
@@ -23,7 +26,7 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
     let pos = player.position.unwrap_or(HexCoord::new(0, 0));
 
     // Build scalar groups
-    let player_core = extract_player_core(state, player, player_idx); // 10
+    let player_core = extract_player_core(state, player); // 10
     let resources = extract_resources(player); // 13
     let tempo = extract_tempo(state, player); // 12
     let (combat_scalars, combat_enemy_ids, combat_enemy_scalars) =
@@ -120,12 +123,8 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
 // Player Core (10 scalars)
 // =============================================================================
 
-fn extract_player_core(state: &GameState, player: &PlayerState, player_idx: usize) -> [f32; 10] {
-    let is_current = if state.current_player_index as usize == player_idx {
-        1.0
-    } else {
-        0.0
-    };
+fn extract_player_core(state: &GameState, player: &PlayerState) -> [f32; 10] {
+    let is_current = f32::from(active_player_id(state) == Some(&player.id));
     let wounds_in_hand = player
         .hand
         .iter()
@@ -462,7 +461,7 @@ fn extract_combat(
     let eff_block = compute_effective_block(acc);
 
     for enemy in &combat.enemies {
-        let def = get_enemy(enemy.enemy_id.as_str());
+        let def = mk_engine::combat_resolution::enemy_definition(enemy);
 
         // Primary attack: use first multi-attack entry if present, else single attack fields
         let (armor, attack_damage, attack_elem) = if let Some(d) = def {
@@ -622,9 +621,9 @@ fn extract_current_hex(state: &GameState, pos: HexCoord) -> ([f32; 3], u16, u16)
     match state.map.hexes.get(&key) {
         Some(hex) => {
             let td = terrain_difficulty(hex.terrain);
-            let terrain_id = terrain_str(hex.terrain);
+            let terrain_id = encode_terrain(hex.terrain);
             let (has_site, site_conquered, site_type_id) = if let Some(ref site) = hex.site {
-                (1.0, if site.is_conquered { 1.0 } else { 0.0 }, site_type_str(site.site_type))
+                (1.0, if site.is_conquered { 1.0 } else { 0.0 }, encode_site_type(site.site_type))
             } else {
                 (0.0, 0.0, 0)
             };
@@ -725,7 +724,7 @@ fn extract_map_hex_features(
                 0.0
             };
 
-            visible_site_ids.push(SITE_VOCAB.encode(site_type_to_str(site.site_type)));
+            visible_site_ids.push(encode_site_type(site.site_type));
             visible_site_scalars.push(vec![
                 scale(dist, 15.0),
                 scale(dq, 10.0),
@@ -738,7 +737,7 @@ fn extract_map_hex_features(
             ]);
         }
 
-        revealed_hex_terrain_ids.push(terrain_str(hex.terrain));
+        revealed_hex_terrain_ids.push(encode_terrain(hex.terrain));
         revealed_hex_scalars.push(vec![
             scale(dist, 15.0),
             scale(dq, 10.0),
@@ -892,6 +891,28 @@ fn extract_map_enemies(
         }
     }
 
+    // Pursuing enemies (always visible; `!is_flipped` in the is_revealed slot)
+    for pursuer in &state.pursuing_enemies {
+        let dist = pos.distance(pursuer.coord) as f32;
+        let dq = (pursuer.coord.q - pos.q) as f32;
+        let dr = (pursuer.coord.r - pos.r) as f32;
+        let color_oh = enemy_color_one_hot(pursuer.color);
+        let eid = ENEMY_VOCAB.encode(pursuer.enemy_id.as_str());
+        enemy_ids.push(eid);
+        let mut s = Vec::with_capacity(11);
+        s.extend_from_slice(&color_oh);
+        s.push(scale(dist, 15.0));
+        s.push(scale(dq, 10.0));
+        s.push(scale(dr, 10.0));
+        s.push(if pursuer.is_flipped { 0.0 } else { 1.0 });
+        s.push(if pursuer.rampaging_type.is_some() {
+            1.0
+        } else {
+            0.0
+        }); // is_rampaging
+        enemy_scalars.push(s);
+    }
+
     (enemy_ids, enemy_scalars)
 }
 
@@ -907,48 +928,6 @@ fn mana_color_index(color: ManaColor) -> usize {
         ManaColor::White => 3,
         ManaColor::Gold => 4,
         ManaColor::Black => 5,
-    }
-}
-
-fn terrain_str(terrain: Terrain) -> u16 {
-    let s = match terrain {
-        Terrain::Plains => "plains",
-        Terrain::Hills => "hills",
-        Terrain::Forest => "forest",
-        Terrain::Wasteland => "wasteland",
-        Terrain::Desert => "desert",
-        Terrain::Swamp => "swamp",
-        Terrain::Lake => "lake",
-        Terrain::Mountain => "mountain",
-        Terrain::Ocean => "ocean",
-    };
-    TERRAIN_VOCAB.encode(s)
-}
-
-fn site_type_str(site_type: SiteType) -> u16 {
-    SITE_VOCAB.encode(site_type_to_str(site_type))
-}
-
-fn site_type_to_str(site_type: SiteType) -> &'static str {
-    match site_type {
-        SiteType::Village => "village",
-        SiteType::Monastery => "monastery",
-        SiteType::MagicalGlade => "magical_glade",
-        SiteType::Keep => "keep",
-        SiteType::MageTower => "mage_tower",
-        SiteType::AncientRuins => "ancient_ruins",
-        SiteType::Dungeon => "dungeon",
-        SiteType::Tomb => "tomb",
-        SiteType::MonsterDen => "monster_den",
-        SiteType::SpawningGrounds => "spawning_grounds",
-        SiteType::Mine => "mine",
-        SiteType::DeepMine => "deep_mine",
-        SiteType::Portal => "portal",
-        SiteType::City => "city",
-        SiteType::Maze => "maze",
-        SiteType::Labyrinth => "labyrinth",
-        SiteType::RefugeeCamp => "refugee_camp",
-        SiteType::VolkaresCamp => "volkares_camp",
     }
 }
 
@@ -971,7 +950,7 @@ mod tests {
     use mk_data::enemy_piles::format_enemy_token_id;
     use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
     use mk_engine::setup::{create_solo_game, place_initial_tiles};
-    use mk_types::enums::Hero;
+    use mk_types::enums::{Hero, SiteType, Terrain};
 
     #[test]
     fn encode_state_produces_99_scalars() {
@@ -1009,15 +988,15 @@ mod tests {
     }
 
     #[test]
-    fn terrain_str_round_trip() {
-        assert!(terrain_str(Terrain::Plains) > 0);
-        assert!(terrain_str(Terrain::Mountain) > 0);
-    }
-
-    #[test]
-    fn site_type_str_round_trip() {
-        assert!(site_type_str(SiteType::Village) > 0);
-        assert!(site_type_str(SiteType::City) > 0);
+    fn encode_terrain_and_site_type_match_vocab() {
+        use crate::vocab::{SITE_VOCAB, TERRAIN_VOCAB};
+        assert_eq!(encode_terrain(Terrain::Plains), TERRAIN_VOCAB.encode(Terrain::Plains.as_str()));
+        assert_eq!(
+            encode_terrain(Terrain::Mountain),
+            TERRAIN_VOCAB.encode(Terrain::Mountain.as_str())
+        );
+        assert_eq!(encode_site_type(SiteType::Village), SITE_VOCAB.encode(SiteType::Village.as_str()));
+        assert_eq!(encode_site_type(SiteType::City), SITE_VOCAB.encode(SiteType::City.as_str()));
     }
 
     #[test]
@@ -1241,7 +1220,6 @@ mod tests {
     #[test]
     fn state_encoder_reflects_wall_move_cost() {
         use mk_engine::setup::{create_solo_game, place_initial_tiles};
-        use mk_types::enums::Hero;
         use mk_types::hex::HexEdge;
 
         let mut state = create_solo_game(42, Hero::Arythea);
@@ -1265,5 +1243,87 @@ mod tests {
             (walled_cost_scalar - base_cost_scalar - 0.1).abs() < 1e-6,
             "Expected +0.1 (+1 / 10.0) move-cost scalar for walled neighbor: before={base_cost_scalar}, after={walled_cost_scalar}"
         );
+    }
+
+    #[test]
+    fn state_encoder_hydrates_volkare_personal_attack_from_enemy_definition() {
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::combat::{execute_enter_volkare_combat, VolkareCombatOptions};
+        use mk_engine::setup::create_solo_game;
+        use mk_engine::volkare::spawn_volkare;
+        use mk_types::enums::{EnemyColor, Hero, ManaColor};
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::state::{HexEnemy, VolkareArmyState, VolkareMovementMode};
+
+        let mut state = create_solo_game(7, Hero::Arythea);
+        spawn_volkare(&mut state, None, VolkareMovementMode::Moving);
+        let tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 4,
+            tokens: vec![HexEnemy {
+                token_id: tok.clone(),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            }],
+        });
+        // White die = 3 Physical + Brutal + Swift
+        execute_enter_volkare_combat(
+            &mut state,
+            0,
+            VolkareCombatOptions {
+                troop_token_ids: vec![tok],
+                pre_rolled_die: Some(ManaColor::White),
+                units_allowed: true,
+                ..VolkareCombatOptions::default()
+            },
+        )
+        .unwrap();
+
+        let features = encode_state(&state, 0);
+        // VolkarePersonal is the second combat enemy (index 1).
+        let volkare_scalars = &features.combat_enemy_scalars[1];
+        assert_eq!(volkare_scalars[0], 0.0, "Volkare armor is 0");
+        assert!(
+            (volkare_scalars[1] - scale(3.0, 10.0)).abs() < 1e-6,
+            "Volkare White die attack must be 3/10"
+        );
+        assert_eq!(volkare_scalars[2], 1.0, "White die element is Physical");
+        assert_eq!(volkare_scalars[11], 1.0, "White die has Swift");
+        assert_eq!(volkare_scalars[12], 1.0, "Volkare always has Brutal");
+    }
+
+    #[test]
+    fn encode_pursuing_enemy_is_rampaging_flag() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let pos = state.players[0].position.unwrap();
+        let p0_id = state.players[0].id.clone();
+
+        state.pursuing_enemies.push(mk_types::state::PursuingEnemy {
+            id: 100,
+            token_id: mk_types::ids::EnemyTokenId::from("prowlers_1"),
+            enemy_id: mk_types::ids::EnemyId::from("prowlers"),
+            color: EnemyColor::Green,
+            target_player_id: p0_id.clone(),
+            coord: pos,
+            is_flipped: false,
+            rampaging_type: None,
+        });
+        state.pursuing_enemies.push(mk_types::state::PursuingEnemy {
+            id: 101,
+            token_id: mk_types::ids::EnemyTokenId::from("diggers_1"),
+            enemy_id: mk_types::ids::EnemyId::from("diggers"),
+            color: EnemyColor::Green,
+            target_player_id: p0_id,
+            coord: pos,
+            is_flipped: false,
+            rampaging_type: Some(mk_types::enums::RampagingEnemyType::OrcMarauder),
+        });
+
+        let features = encode_state(&state, 0);
+        let n = features.map_enemy_scalars.len();
+        assert!(n >= 2);
+        assert_eq!(features.map_enemy_scalars[n - 2][10], 0.0);
+        assert_eq!(features.map_enemy_scalars[n - 1][10], 1.0);
     }
 }

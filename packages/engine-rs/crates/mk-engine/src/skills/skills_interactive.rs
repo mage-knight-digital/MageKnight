@@ -4,19 +4,16 @@
 //! Unreturned center occupancy lives explicitly in `GameState::interactive_skill_center`
 //! keyed by `(skill_id, owner_id)` with per-placement `placement_turn` and typed
 //! `InteractiveSkillPayload`, while post-return Source Opening end-of-turn settlement
-//! lives in `GameState::pending_source_opening_returns`. Genuine mechanical modifiers
-//! (such as Nature's Vengeance's `NaturesVengeanceAttackBonus`) are kept separate from
-//! occupancy.
+//! lives in `GameState::pending_source_opening_returns`.
 
 use mk_data::cards::CARD_WOUND;
 use mk_data::skills::{
-    NATURES_VENGEANCE_ATTACK_REDUCTION, NATURES_VENGEANCE_CENTER_ATTACK_BONUS,
-    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
-    SKILL_KRANG_MASTER_OF_CHAOS, SKILL_TOVAK_MANA_OVERLOAD,
+    NATURES_VENGEANCE_ATTACK_REDUCTION, SKILL_ARYTHEA_RITUAL_OF_PAIN,
+    SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MASTER_OF_CHAOS,
+    SKILL_TOVAK_MANA_OVERLOAD, WOLFS_HOWL_ARMOR_REDUCTION, WOLFS_HOWL_ATTACK_REDUCTION,
 };
 use mk_types::enums::*;
 use mk_types::ids::{PlayerId, SkillId, SourceDieId};
-use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
 
@@ -31,26 +28,8 @@ use super::activation as skills;
 // Interactive skill center lifecycle helpers
 // =============================================================================
 
-/// Remove only `OtherPlayers` mechanical modifiers created by `(skill_id, owner_id)`.
-/// Never touches `SelfScope` or `OneEnemy` modifiers owned by that player.
-fn remove_center_modifiers_for_placement(
-    active_modifiers: &mut Vec<ActiveModifier>,
-    skill_id: &SkillId,
-    owner_id: &PlayerId,
-) {
-    active_modifiers.retain(|m| {
-        !(matches!(
-            &m.source,
-            ModifierSource::Skill {
-                skill_id: sid,
-                player_id: oid,
-            } if sid == skill_id && oid == owner_id
-        ) && matches!(m.scope, ModifierScope::OtherPlayers))
-    });
-}
-
-/// Place an interactive skill in the center: flip face-down, upsert explicit placement
-/// with per-placement `placement_turn`, and attach any genuine `OtherPlayers` mechanical modifier.
+/// Place an interactive skill in the center: flip face-down and upsert explicit placement
+/// with per-placement `placement_turn`.
 pub(crate) fn place_skill_in_center(
     state: &mut GameState,
     player_idx: usize,
@@ -64,11 +43,10 @@ pub(crate) fn place_skill_in_center(
         flipped.push(skill_id.clone());
     }
 
-    // Guarantee at most one placement (and mechanical center modifier) per (skill_id, owner_id).
+    // Guarantee at most one placement per (skill_id, owner_id).
     state
         .interactive_skill_center
         .retain(|p| !(p.skill_id == *skill_id && p.owner_id == owner_id));
-    remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, &owner_id);
 
     state.interactive_skill_center.push(InteractiveSkillPlacement {
         skill_id: skill_id.clone(),
@@ -76,19 +54,6 @@ pub(crate) fn place_skill_in_center(
         placement_turn: state.turn_number,
         payload,
     });
-
-    if matches!(payload, InteractiveSkillPayload::NaturesVengeance) {
-        skills::push_skill_modifier(
-            state,
-            player_idx,
-            skill_id,
-            ModifierDuration::Round,
-            ModifierScope::OtherPlayers,
-            ModifierEffect::NaturesVengeanceAttackBonus {
-                amount: NATURES_VENGEANCE_CENTER_ATTACK_BONUS as i32,
-            },
-        );
-    }
 }
 
 /// Uniform cooperative/solo eligibility shared by `ReturnInteractiveSkill` and `ManaOverload`.
@@ -121,6 +86,21 @@ fn can_player_return_interactive_skills(state: &GameState, player_id: &PlayerId)
     is_active || state.players_with_final_turn.contains(player_id)
 }
 
+/// Combat-ownership gate for returning *Howl of the Pack* (`WolfsHowl`):
+/// - In cooperative assault (`enemy_assignments.is_some()`), only assigned assault participants may return it.
+/// - Otherwise, only the turn/combat owner (`turn_owner_player_id`, covering solo next-turn,
+///   multiplayer active-turn combat, and Volkare defenders) may return it.
+fn can_return_wolfs_howl_in_combat(state: &GameState, player_id: &PlayerId) -> bool {
+    let Some(combat) = state.combat.as_ref() else {
+        return false;
+    };
+    if let Some(assignments) = &combat.enemy_assignments {
+        assignments.contains_key(player_id.as_str())
+    } else {
+        crate::legal_actions::turn_owner_player_id(state) == Some(player_id)
+    }
+}
+
 /// Full manual-return eligibility predicate for a center placement: combines the end-of-round
 /// final-turn gate, manual returnability, combat requirement, and cooperative/solo ownership window.
 pub(crate) fn is_center_placement_returnable_by(
@@ -131,7 +111,48 @@ pub(crate) fn is_center_placement_returnable_by(
     can_player_return_interactive_skills(state, player_id)
         && placement.payload.is_manually_returnable()
         && (!placement.payload.requires_combat_to_return() || state.combat.is_some())
+        && (placement.payload != InteractiveSkillPayload::WolfsHowl
+            || can_return_wolfs_howl_in_combat(state, player_id))
         && is_center_placement_usable_by(state, placement, player_id)
+}
+
+/// Bonus added by Mana Overload to one resolved numerical Move/Influence/Attack/Block effect.
+pub(crate) const MANA_OVERLOAD_BONUS: u32 = 4;
+
+fn find_usable_mana_overload_idx(
+    state: &GameState,
+    player_idx: usize,
+    consumed_color: ManaColor,
+) -> Option<usize> {
+    let player_id = &state.players[player_idx].id;
+    state.interactive_skill_center.iter().position(|p| {
+        matches!(
+            p.payload,
+            InteractiveSkillPayload::ManaOverload { marked_color } if marked_color == consumed_color
+        ) && is_center_placement_usable_by(state, p, player_id)
+    })
+}
+
+/// Return whether an eligible `ManaOverload` placement in the center matches `consumed_color`.
+pub(crate) fn has_usable_mana_overload_for_player(
+    state: &GameState,
+    player_idx: usize,
+    consumed_color: ManaColor,
+) -> bool {
+    find_usable_mana_overload_idx(state, player_idx, consumed_color).is_some()
+}
+
+/// Return the first mana color paid for a card that matches an eligible `ManaOverload` placement.
+/// Stops at the first match so at most one Overload triggers per card play (duplicate-hero safety).
+pub(crate) fn find_matching_mana_overload_color(
+    state: &GameState,
+    player_idx: usize,
+    payment: &mk_types::pending::CardManaPayment,
+) -> Option<ManaColor> {
+    payment
+        .sources()
+        .map(mk_types::pending::CardManaSource::color)
+        .find(|&color| has_usable_mana_overload_for_player(state, player_idx, color))
 }
 
 /// Auto-trigger and consume an eligible `ManaOverload` center placement matching `consumed_color`.
@@ -140,45 +161,22 @@ pub(crate) fn consume_mana_overload_for_player(
     player_idx: usize,
     consumed_color: ManaColor,
 ) -> bool {
-    let player_id = &state.players[player_idx].id;
-    let Some(idx) = state.interactive_skill_center.iter().position(|p| {
-        matches!(
-            p.payload,
-            InteractiveSkillPayload::ManaOverload { marked_color } if marked_color == consumed_color
-        ) && is_center_placement_usable_by(state, p, player_id)
-    }) else {
+    let Some(idx) = find_usable_mana_overload_idx(state, player_idx, consumed_color) else {
         return false;
     };
-    let placement = state.interactive_skill_center.remove(idx);
-    remove_center_modifiers_for_placement(
-        &mut state.active_modifiers,
-        &placement.skill_id,
-        &placement.owner_id,
-    );
+    state.interactive_skill_center.remove(idx);
     true
 }
 
-/// Remove all center placements matching `should_expire` and strip their `OtherPlayers`
-/// mechanical modifiers.
+/// Remove all center placements matching `should_expire`.
 fn expire_interactive_skills_where(
     state: &mut GameState,
     mut should_expire: impl FnMut(&InteractiveSkillPlacement) -> bool,
 ) {
-    let mut expired = Vec::new();
-    state.interactive_skill_center.retain(|p| {
-        if should_expire(p) {
-            expired.push((p.skill_id.clone(), p.owner_id.clone()));
-            false
-        } else {
-            true
-        }
-    });
-    for (skill_id, owner_id) in &expired {
-        remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, owner_id);
-    }
+    state.interactive_skill_center.retain(|p| !should_expire(p));
 }
 
-/// Expire all center placements owned by `player_id` and their `OtherPlayers` mechanical modifiers.
+/// Expire all center placements owned by `player_id`.
 /// Used on multiplayer turn start, skipped flipped-token turns, and extended consecutive turns
 /// (`The Right Moment` and `Time Bending`).
 pub(crate) fn expire_interactive_skills_for_player(
@@ -197,7 +195,7 @@ pub(crate) fn expire_solo_interactive_skills(state: &mut GameState, player_id: &
     });
 }
 
-/// Clear all remaining center placements (and their `OtherPlayers` modifiers) and unsettled
+/// Clear all remaining center placements and unsettled
 /// Source Opening returns at round end or terminal game end, expiring any Turn-duration modifiers
 /// held by unsettled returners so allowances such as `ExtraSourceDie` cannot leak into the next round.
 pub(crate) fn clear_interactive_skill_center_for_round(state: &mut GameState) {
@@ -317,39 +315,82 @@ pub(crate) fn execute_ritual_of_pain_discard(
 }
 
 
-/// Nature's Vengeance: target an enemy for attack -1 + cumbersome.
-pub(crate) fn apply_natures_vengeance(
+/// Undefeated, non-hidden, player-targetable combat enemy predicate shared by
+/// Nature's Vengeance and Howl of the Pack.
+fn is_targetable_active_enemy(enemy: &CombatEnemy) -> bool {
+    !enemy.is_defeated
+        && !enemy.is_summoner_hidden
+        && combat_resolution::is_targetable_by_player_effects(enemy)
+}
+
+/// Nature's Vengeance / Howl of the Pack Attack -1 eligible enemies: undefeated,
+/// non-hidden, player-targetable enemies excluding summoners.
+pub(crate) fn natures_vengeance_eligible_enemies(
+    combat: &CombatState,
+) -> impl Iterator<Item = &CombatEnemy> {
+    combat.enemies.iter().filter(|e| {
+        is_targetable_active_enemy(e)
+            && combat_resolution::enemy_definition(e)
+                .is_some_and(|def| !combat_resolution::is_summoner(def))
+    })
+}
+
+/// Howl of the Pack Armor -1 eligible enemies for `player_id`: undefeated, non-hidden,
+/// player-targetable enemies faced by `player_id` excluding ArcaneImmunity.
+fn wolfs_howl_armor_eligible_enemies<'a>(
+    combat: &'a CombatState,
+    player_id: &'a str,
+) -> impl Iterator<Item = &'a CombatEnemy> {
+    combat.enemies.iter().filter(move |e| {
+        is_targetable_active_enemy(e)
+            && combat_resolution::player_faces_enemy(combat, player_id, e)
+            && combat_resolution::enemy_definition(e).is_some_and(|def| {
+                !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
+            })
+    })
+}
+
+/// Howl of the Pack Attack -1 eligible enemies for `player_id`: undefeated,
+/// non-hidden, player-targetable enemies faced by `player_id` excluding summoners.
+fn wolfs_howl_attack_eligible_enemies<'a>(
+    combat: &'a CombatState,
+    player_id: &'a str,
+) -> impl Iterator<Item = &'a CombatEnemy> {
+    natures_vengeance_eligible_enemies(combat)
+        .filter(move |e| combat_resolution::player_faces_enemy(combat, player_id, e))
+}
+
+/// Shared target and attack-index resolution for both initial Nature's Vengeance
+/// activation (`is_return = false`) and returning it from the center (`is_return = true`).
+fn resolve_natures_vengeance_combat(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
-) -> Result<ApplyResult, ApplyError> {
+    is_return: bool,
+) -> Result<(), ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
-    let combat = state.combat.as_ref()
-        .ok_or_else(|| ApplyError::InternalError("Nature's Vengeance: no combat".into()))?;
-
-    let eligible: Vec<String> = combat.enemies.iter()
-        .filter(|e| {
-            !e.is_defeated && !e.is_summoner_hidden
-            && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and( |def| {
-                !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                && !combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
-            })
+    let combat = state.combat.as_ref().ok_or_else(|| {
+        ApplyError::InternalError(if is_return {
+            "ReturnNaturesVengeance: no combat".into()
+        } else {
+            "Nature's Vengeance: no combat".into()
         })
+    })?;
+
+    let eligible: Vec<String> = natures_vengeance_eligible_enemies(combat)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
     match eligible.len() {
-        0 => {
-            // Fizzle — don't place in center
-        }
+        0 => {} // Fizzle — don't place in center
         1 => {
-            apply_natures_vengeance_effects(state, player_idx, &eligible[0]);
-            place_skill_in_center(
+            resolve_natures_vengeance_on_enemy(
                 state,
                 player_idx,
                 skill_id,
-                InteractiveSkillPayload::NaturesVengeance,
+                &eligible[0],
+                is_return,
             );
         }
         count => {
@@ -360,18 +401,80 @@ pub(crate) fn apply_natures_vengeance(
                 count,
                 ChoiceResolution::NaturesVengeanceTarget {
                     eligible_enemy_ids: eligible,
-                    is_return: false,
+                    is_return,
                 },
             );
         }
     }
 
+    Ok(())
+}
+
+/// Resolve Nature's Vengeance on a chosen enemy: prompt for `attack_index` when the enemy
+/// has multiple attacks, or apply directly (and place in center if `!is_return`) otherwise.
+fn resolve_natures_vengeance_on_enemy(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    is_return: bool,
+) {
+    super::resolve_enemy_attack_index_or_apply(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        mk_types::pending::EnemyAttackIndexTarget::NaturesVengeance { is_return },
+        |state| {
+            apply_natures_vengeance_and_maybe_place(
+                state,
+                player_idx,
+                skill_id,
+                enemy_instance_id,
+                None,
+                is_return,
+            );
+        },
+    );
+}
+
+fn apply_natures_vengeance_and_maybe_place(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    attack_index: Option<usize>,
+    is_return: bool,
+) {
+    apply_natures_vengeance_effects(state, player_idx, enemy_instance_id, attack_index);
+    if !is_return {
+        place_skill_in_center(
+            state,
+            player_idx,
+            skill_id,
+            InteractiveSkillPayload::NaturesVengeance,
+        );
+    }
+}
+
+pub(crate) fn apply_natures_vengeance(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<ApplyResult, ApplyError> {
+    resolve_natures_vengeance_combat(state, player_idx, skill_id, false)?;
     Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
 }
 
 
-/// Apply Nature's Vengeance effects to a target enemy: Attack -1 + Cumbersome.
-pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx: usize, enemy_instance_id: &str) {
+/// Apply Nature's Vengeance effects to a target enemy: Attack -1 (optionally scoped to
+/// `attack_index`) + Cumbersome.
+pub(crate) fn apply_natures_vengeance_effects(
+    state: &mut GameState,
+    player_idx: usize,
+    enemy_instance_id: &str,
+    attack_index: Option<usize>,
+) {
     let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
 
     // Attack -1 modifier
@@ -381,7 +484,7 @@ pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx:
         &skill_id,
         enemy_instance_id,
         -(NATURES_VENGEANCE_ATTACK_REDUCTION as i32),
-        None,
+        attack_index.map(|idx| idx as u32),
     );
 
     // GrantEnemyAbility(Cumbersome) modifier
@@ -394,26 +497,38 @@ pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx:
 }
 
 
-/// Execute Nature's Vengeance target resolution (from choice).
+/// Execute Nature's Vengeance target resolution (from enemy choice).
 pub(crate) fn execute_natures_vengeance_target(
     state: &mut GameState,
     player_idx: usize,
+    skill_id: &SkillId,
     eligible_enemy_ids: &[String],
     choice_index: usize,
     is_return: bool,
 ) {
     if let Some(enemy_id) = eligible_enemy_ids.get(choice_index) {
-        apply_natures_vengeance_effects(state, player_idx, enemy_id);
-        if !is_return {
-            let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
-            place_skill_in_center(
-                state,
-                player_idx,
-                &skill_id,
-                InteractiveSkillPayload::NaturesVengeance,
-            );
-        }
+        resolve_natures_vengeance_on_enemy(state, player_idx, skill_id, enemy_id, is_return);
     }
+}
+
+
+/// Execute Nature's Vengeance attack index resolution (multi-attack enemy).
+pub(crate) fn execute_natures_vengeance_attack_index(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    choice_index: usize,
+    is_return: bool,
+) {
+    apply_natures_vengeance_and_maybe_place(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        Some(choice_index),
+        is_return,
+    );
 }
 
 
@@ -424,7 +539,12 @@ pub(crate) fn apply_return_interactive_skill(
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::modifier::*;
-    use mk_types::pending::ChoiceResolution;
+
+    if !crate::legal_actions::can_execute_return_interactive_skill(state, player_idx) {
+        return Err(ApplyError::InternalError(format!(
+            "ReturnInteractiveSkill: not legal for player {player_idx} in current turn/pending state"
+        )));
+    }
 
     let returner_id = state.players[player_idx].id.clone();
 
@@ -442,11 +562,6 @@ pub(crate) fn apply_return_interactive_skill(
         })?;
 
     let placement = state.interactive_skill_center.remove(placement_idx);
-    remove_center_modifiers_for_placement(
-        &mut state.active_modifiers,
-        &placement.skill_id,
-        &placement.owner_id,
-    );
 
     match placement.payload {
         InteractiveSkillPayload::PrayerOfWeather => {
@@ -466,71 +581,13 @@ pub(crate) fn apply_return_interactive_skill(
             );
         }
         InteractiveSkillPayload::RitualOfPain => {
-            skills::push_skill_modifier(
-                state,
-                player_idx,
-                skill_id,
-                ModifierDuration::Turn,
-                ModifierScope::SelfScope,
-                ModifierEffect::RuleOverride {
-                    rule: RuleOverride::WoundsPlayableSideways,
-                },
-            );
-            skills::push_skill_modifier(
-                state,
-                player_idx,
-                skill_id,
-                ModifierDuration::Turn,
-                ModifierScope::SelfScope,
-                ModifierEffect::SidewaysValue {
-                    new_value: 3,
-                    for_wounds: true,
-                    condition: None,
-                    mana_color: None,
-                    for_card_types: vec![],
-                },
-            );
+            super::activation::push_wound_sideways_modifiers(state, player_idx, skill_id, 3);
         }
         InteractiveSkillPayload::NaturesVengeance => {
-            let combat = state.combat.as_ref().ok_or_else(|| {
-                ApplyError::InternalError("ReturnNaturesVengeance: no combat".into())
-            })?;
-
-            let eligible: Vec<String> = combat
-                .enemies
-                .iter()
-                .filter(|e| {
-                    !e.is_defeated
-                        && !e.is_summoner_hidden
-                        && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and(|def| {
-                            !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                                && !combat_resolution::has_ability(
-                                    def,
-                                    EnemyAbilityType::SummonGreen,
-                                )
-                        })
-                })
-                .map(|e| e.instance_id.as_str().to_string())
-                .collect();
-
-            match eligible.len() {
-                0 => {} // No eligible → benefit fizzles
-                1 => {
-                    apply_natures_vengeance_effects(state, player_idx, &eligible[0]);
-                }
-                count => {
-                    super::set_skill_placeholder_choice(
-                        state,
-                        player_idx,
-                        skill_id,
-                        count,
-                        ChoiceResolution::NaturesVengeanceTarget {
-                            eligible_enemy_ids: eligible,
-                            is_return: true,
-                        },
-                    );
-                }
-            }
+            resolve_natures_vengeance_combat(state, player_idx, skill_id, true)?;
+        }
+        InteractiveSkillPayload::WolfsHowl => {
+            resolve_wolfs_howl_return(state, player_idx, skill_id)?;
         }
         InteractiveSkillPayload::ManaEnhancement { marked_color } => {
             state.players[player_idx].pure_mana.push(ManaToken {
@@ -576,14 +633,21 @@ pub(crate) fn apply_return_interactive_skill(
 // =============================================================================
 
 /// Initialize Master of Chaos wheel position when the skill is acquired.
-pub(crate) fn init_master_of_chaos_if_needed(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
+/// Returns `true` when `state.rng` was consumed to roll the initial position.
+pub(crate) fn init_master_of_chaos_if_needed(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> bool {
     if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS {
         let position = roll_master_of_chaos_initial_position(&mut state.rng);
         state.players[player_idx].master_of_chaos_state = Some(MasterOfChaosState {
             position,
             free_rotate_available: false,
         });
+        return true;
     }
+    false
 }
 
 
@@ -695,9 +759,9 @@ pub(crate) fn apply_source_opening(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
-    // Find available dice
+    // Find available dice (including depleted dice, which can be rerolled to change color)
     let die_ids: Vec<SourceDieId> = state.source.dice.iter()
-        .filter(|die| crate::mana::is_in_source(state, die) && !die.is_depleted)
+        .filter(|die| crate::mana::is_in_source(state, die))
         .map(|d| d.id.clone())
         .collect();
 
@@ -737,8 +801,11 @@ pub(crate) fn execute_source_opening_die_select(
     // Index 0 is Skip; indices 1..=die_ids.len() correspond to die_ids[choice_index - 1].
     if choice_index > 0 {
         if let Some(die_id) = die_ids.get(choice_index - 1).filter(|id| {
-            state.source.dice.iter().any(|die| die.id == **id
-                && !die.is_depleted && crate::mana::is_in_source(state, die))
+            state
+                .source
+                .dice
+                .iter()
+                .any(|die| die.id == **id && crate::mana::is_in_source(state, die))
         }) {
             crate::mana::reroll_die(&mut state.source, die_id, state.time_of_day, &mut state.rng);
             if let Some(stack) = undo {
@@ -797,6 +864,33 @@ pub(crate) fn apply_master_of_chaos(
 }
 
 
+/// Master of Chaos free turn-start clockwise advance (no bonus effect, does not consume skill cooldown).
+pub(crate) fn apply_rotate_master_of_chaos_free(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    if state.players[player_idx].pending.has_active()
+        || !crate::legal_actions::turn_options::can_rotate_master_of_chaos_free(state, player_idx)
+    {
+        return Err(ApplyError::InternalError(
+            "Master of Chaos free rotation is not available right now".into(),
+        ));
+    }
+    let moc = state.players[player_idx]
+        .master_of_chaos_state
+        .as_mut()
+        .ok_or_else(|| ApplyError::InternalError("Player has no Master of Chaos state".into()))?;
+    moc.position = rotate_clockwise(moc.position);
+    moc.free_rotate_available = false;
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+
 /// Resolve Source Opening reroll choice at end-of-turn.
 pub(crate) fn apply_resolve_source_opening_reroll(
     state: &mut GameState,
@@ -823,5 +917,208 @@ pub(crate) fn apply_resolve_source_opening_reroll(
         crate::end_turn::end_turn(state, player_idx),
         state,
     )
+}
+
+// =============================================================================
+// Howl of the Pack (Wolf's Howl) — Lost Legion co-op interactive skill
+// =============================================================================
+
+/// Howl of the Pack: play 1 card sideways as 4 + empty command slots (outside
+/// interaction), then place in center.
+pub(crate) fn apply_wolfs_howl(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<ApplyResult, ApplyError> {
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, SidewaysCondition};
+
+    let player = &state.players[player_idx];
+    let empty_slots =
+        crate::commerce::player_command_slots(player).saturating_sub(player.units.len()) as u32;
+    let value = 4 + empty_slots;
+    let group = skills::next_sideways_activation_group(state);
+
+    skills::push_skill_modifier(
+        state,
+        player_idx,
+        skill_id,
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::SidewaysValue {
+            new_value: value,
+            for_wounds: false,
+            condition: Some(SidewaysCondition::NotInteracting),
+            mana_color: None,
+            for_card_types: vec![],
+            activation_group: Some(group),
+        },
+    );
+
+    place_skill_in_center(
+        state,
+        player_idx,
+        skill_id,
+        InteractiveSkillPayload::WolfsHowl,
+    );
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+fn apply_wolfs_howl_armor_reduction(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+) {
+    skills::push_enemy_armor_modifier(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        -(WOLFS_HOWL_ARMOR_REDUCTION as i32),
+        1,
+    );
+}
+
+fn resolve_wolfs_howl_return(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<(), ApplyError> {
+    use mk_types::pending::ChoiceResolution;
+
+    let player_id = state.players[player_idx].id.as_str();
+    let combat = state
+        .combat
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("ReturnWolfsHowl: no combat".into()))?;
+
+    let armor_eligible: Vec<String> = wolfs_howl_armor_eligible_enemies(combat, player_id)
+        .map(|e| e.instance_id.as_str().to_string())
+        .collect();
+
+    match armor_eligible.len() {
+        0 => resolve_wolfs_howl_attack_step(state, player_idx, skill_id),
+        1 => {
+            apply_wolfs_howl_armor_reduction(state, player_idx, skill_id, &armor_eligible[0]);
+            resolve_wolfs_howl_attack_step(state, player_idx, skill_id);
+        }
+        count => {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                count,
+                ChoiceResolution::WolfsHowlArmorTarget {
+                    eligible_enemy_ids: armor_eligible,
+                },
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn resolve_wolfs_howl_attack_step(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) {
+    use mk_types::pending::ChoiceResolution;
+
+    let player_id = state.players[player_idx].id.as_str();
+    let Some(combat) = state.combat.as_ref() else {
+        return;
+    };
+    let attack_eligible: Vec<String> = wolfs_howl_attack_eligible_enemies(combat, player_id)
+        .map(|e| e.instance_id.as_str().to_string())
+        .collect();
+
+    match attack_eligible.len() {
+        0 => {}
+        1 => resolve_wolfs_howl_attack_on_enemy(state, player_idx, skill_id, &attack_eligible[0]),
+        count => {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                count,
+                ChoiceResolution::WolfsHowlAttackTarget {
+                    eligible_enemy_ids: attack_eligible,
+                },
+            );
+        }
+    }
+}
+
+fn resolve_wolfs_howl_attack_on_enemy(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+) {
+    super::resolve_enemy_attack_index_or_apply(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        mk_types::pending::EnemyAttackIndexTarget::WolfsHowl,
+        |state| {
+            skills::push_enemy_attack_modifier(
+                state,
+                player_idx,
+                skill_id,
+                enemy_instance_id,
+                -(WOLFS_HOWL_ATTACK_REDUCTION as i32),
+                None,
+            );
+        },
+    );
+}
+
+pub(crate) fn execute_wolfs_howl_armor_target(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    eligible_enemy_ids: &[String],
+    choice_index: usize,
+) {
+    if let Some(enemy_id) = eligible_enemy_ids.get(choice_index) {
+        apply_wolfs_howl_armor_reduction(state, player_idx, skill_id, enemy_id);
+        resolve_wolfs_howl_attack_step(state, player_idx, skill_id);
+    }
+}
+
+pub(crate) fn execute_wolfs_howl_attack_target(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    eligible_enemy_ids: &[String],
+    choice_index: usize,
+) {
+    if let Some(enemy_id) = eligible_enemy_ids.get(choice_index) {
+        resolve_wolfs_howl_attack_on_enemy(state, player_idx, skill_id, enemy_id);
+    }
+}
+
+pub(crate) fn execute_wolfs_howl_attack_index(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    enemy_instance_id: &str,
+    choice_index: usize,
+) {
+    skills::push_enemy_attack_modifier(
+        state,
+        player_idx,
+        skill_id,
+        enemy_instance_id,
+        -(WOLFS_HOWL_ATTACK_REDUCTION as i32),
+        Some(choice_index as u32),
+    );
 }
 

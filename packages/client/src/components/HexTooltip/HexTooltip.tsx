@@ -11,6 +11,13 @@
  */
 
 import type { HexCoord, TimeOfDay } from "@mage-knight/shared";
+import {
+  SITE_GRAVEYARD,
+  SITE_HIDDEN_VALLEY,
+  SITE_NECROPOLIS,
+  SITE_VOLKARES_CAMP,
+  isStartingTile,
+} from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
@@ -37,7 +44,7 @@ function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): num
     count += 3; // fight + reward + 1 special
   } else if (type === "ancient_ruins") {
     count += 3; // fight + reward + 1 special
-  } else if (type === "village") {
+  } else if (type === "village" || type === SITE_VOLKARES_CAMP) {
     count += 2; // interaction + 1 special
   } else if (type === "monastery") {
     count += 2; // interaction + 1 special
@@ -51,6 +58,10 @@ function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): num
     count += 1; // just interaction
   } else if (["maze", "labyrinth"].includes(type)) {
     count += 4; // fight + reward + 2 special
+  } else if (type === SITE_HIDDEN_VALLEY || type === SITE_NECROPOLIS) {
+    count += 2; // move cost + overlay note
+  } else if (type === SITE_GRAVEYARD) {
+    count += 3; // interaction + 2 special
   } else {
     count += 1; // fallback
   }
@@ -77,6 +88,10 @@ export interface HexTooltipProps {
   timeOfDay?: TimeOfDay;
   /** Players in game (for resolving city shield hero names & colors) */
   players?: readonly Pick<ClientPlayer, "id" | "hero">[];
+  /** True in Conquer and Hold scenarios */
+  isConquerAndHold?: boolean;
+  /** True when Shades of Tezla Ambush Variant is active */
+  ambushVariant?: boolean;
   /** Show site information (default true) */
   showSite?: boolean;
   /** Show enemy information (default true) */
@@ -95,6 +110,8 @@ export function HexTooltip({
   isVisible,
   timeOfDay,
   players,
+  isConquerAndHold,
+  ambushVariant,
   showSite = true,
   showEnemies = true,
   onMouseEnter,
@@ -143,6 +160,7 @@ export function HexTooltip({
             enemies={hex.enemies}
             shieldTokens={hex.shieldTokens}
             players={players}
+            isConquerAndHold={isConquerAndHold}
           />
         )}
         {hasEnemies && hex.enemies && hex.enemies.length > 0 && (
@@ -152,6 +170,12 @@ export function HexTooltip({
             showHeader={hasSite}
             startIndex={enemyStartIndex}
             isRampaging={hex.rampagingEnemies && hex.rampagingEnemies.length > 0}
+            hasVariantAmbush={Boolean(
+              ambushVariant &&
+                hex.rampagingEnemies &&
+                hex.rampagingEnemies.length > 0 &&
+                !isStartingTile(hex.tileId)
+            )}
           />
         )}
         {/* Interaction hint - only show when there's a site */}

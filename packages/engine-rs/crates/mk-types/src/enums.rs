@@ -55,6 +55,12 @@ impl ManaColor {
             _ => None,
         }
     }
+
+    /// Roll a single 6-sided mana die uniformly across [`ALL_MANA_COLORS`].
+    pub fn roll(rng: &mut crate::rng::RngState) -> Self {
+        let index = (rng.next_f64() * ALL_MANA_COLORS.len() as f64) as usize;
+        ALL_MANA_COLORS[index]
+    }
 }
 
 impl From<BasicManaColor> for ManaColor {
@@ -141,7 +147,34 @@ pub enum Terrain {
     Ocean,
 }
 
+pub const ALL_TERRAINS: [Terrain; 9] = [
+    Terrain::Plains,
+    Terrain::Hills,
+    Terrain::Forest,
+    Terrain::Wasteland,
+    Terrain::Desert,
+    Terrain::Swamp,
+    Terrain::Lake,
+    Terrain::Mountain,
+    Terrain::Ocean,
+];
+
 impl Terrain {
+    /// Canonical `snake_case` wire/vocabulary identifier matching `serde` serialization.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plains => "plains",
+            Self::Hills => "hills",
+            Self::Forest => "forest",
+            Self::Wasteland => "wasteland",
+            Self::Desert => "desert",
+            Self::Swamp => "swamp",
+            Self::Lake => "lake",
+            Self::Mountain => "mountain",
+            Self::Ocean => "ocean",
+        }
+    }
+
     /// Base movement cost during the day. `None` means impassable.
     pub fn day_cost(self) -> Option<u8> {
         match self {
@@ -319,6 +352,7 @@ impl DayNightSequence {
 #[serde(rename_all = "snake_case")]
 pub enum RoundPhase {
     TacticsSelection,
+    TacticRemoval,
     PlayerTurns,
 }
 
@@ -350,6 +384,31 @@ pub enum CombatType {
 }
 
 // =============================================================================
+// Maze / Labyrinth Path
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MazePath {
+    Short,
+    Medium,
+    Long,
+}
+
+impl MazePath {
+    pub const ALL: [Self; 3] = [Self::Short, Self::Medium, Self::Long];
+
+    pub const fn move_cost(self) -> u32 {
+        match self {
+            Self::Short => 2,
+            Self::Medium => 4,
+            Self::Long => 6,
+        }
+    }
+}
+
+// =============================================================================
 // Combat Context
 // =============================================================================
 
@@ -360,7 +419,11 @@ pub enum CombatContext {
     BurnMonastery,
     CooperativeAssault,
     AncientRuins,
-    OtherPlayerKeep,
+    #[serde(alias = "other_player_keep")]
+    OtherPlayerFortifiedSite,
+    Volkare,
+    MazeOrLabyrinth,
+    Pursuit,
 }
 
 // =============================================================================
@@ -429,12 +492,27 @@ pub enum Hero {
 // Faction (Shades of Tezla)
 // =============================================================================
 
+/// Shades of Tezla enemy factions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Faction {
     Elementalist,
     DarkCrusaders,
+}
+
+/// All Shades of Tezla factions in canonical order.
+pub const ALL_FACTIONS: [Faction; 2] = [Faction::Elementalist, Faction::DarkCrusaders];
+
+impl Faction {
+    /// Map a rolled mana die color to a Shades of Tezla faction per the rulebook:
+    /// Gold, Green, White -> Elementalist; Black, Red, Blue -> DarkCrusaders.
+    pub const fn from_mana_die(color: ManaColor) -> Self {
+        match color {
+            ManaColor::Gold | ManaColor::Green | ManaColor::White => Self::Elementalist,
+            ManaColor::Black | ManaColor::Red | ManaColor::Blue => Self::DarkCrusaders,
+        }
+    }
 }
 
 // =============================================================================
@@ -452,6 +530,15 @@ pub enum EnemyColor {
     Gray,
     White,
 }
+
+pub const ALL_ENEMY_COLORS: [EnemyColor; 6] = [
+    EnemyColor::Green,
+    EnemyColor::Red,
+    EnemyColor::Brown,
+    EnemyColor::Violet,
+    EnemyColor::Gray,
+    EnemyColor::White,
+];
 
 // =============================================================================
 // Enemy Ability Type
@@ -479,6 +566,7 @@ pub enum EnemyAbilityType {
     Assassination,
     Defend,
     Ambush,
+    Pursuit,
 }
 
 /// Resistance element (subset of Element — no ColdFire).
@@ -509,6 +597,7 @@ pub enum EnemyAbility {
     ArcaneImmunity,
     Assassination,
     Defend,
+    Pursuit,
     Resistance { element: ResistanceElement },
 }
 
@@ -538,6 +627,76 @@ pub enum SiteType {
     Labyrinth,
     RefugeeCamp,
     VolkaresCamp,
+    HiddenValley,
+    Necropolis,
+    Graveyard,
+}
+
+// =============================================================================
+// Overlay Tile Type (Shades of Tezla)
+// =============================================================================
+
+/// Single-hex location overlay tiles placed on top of revealed map hexes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayTileType {
+    HiddenValley,
+    Necropolis,
+    Graveyard,
+}
+
+pub const ALL_SITE_TYPES: [SiteType; 21] = [
+    SiteType::Village,
+    SiteType::Monastery,
+    SiteType::MagicalGlade,
+    SiteType::Keep,
+    SiteType::MageTower,
+    SiteType::AncientRuins,
+    SiteType::Dungeon,
+    SiteType::Tomb,
+    SiteType::MonsterDen,
+    SiteType::SpawningGrounds,
+    SiteType::Mine,
+    SiteType::DeepMine,
+    SiteType::Portal,
+    SiteType::City,
+    SiteType::Maze,
+    SiteType::Labyrinth,
+    SiteType::RefugeeCamp,
+    SiteType::VolkaresCamp,
+    SiteType::HiddenValley,
+    SiteType::Necropolis,
+    SiteType::Graveyard,
+];
+
+impl SiteType {
+    /// Canonical `snake_case` wire/vocabulary identifier matching `serde` serialization.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Village => "village",
+            Self::Monastery => "monastery",
+            Self::MagicalGlade => "magical_glade",
+            Self::Keep => "keep",
+            Self::MageTower => "mage_tower",
+            Self::AncientRuins => "ancient_ruins",
+            Self::Dungeon => "dungeon",
+            Self::Tomb => "tomb",
+            Self::MonsterDen => "monster_den",
+            Self::SpawningGrounds => "spawning_grounds",
+            Self::Mine => "mine",
+            Self::DeepMine => "deep_mine",
+            Self::Portal => "portal",
+            Self::City => "city",
+            Self::Maze => "maze",
+            Self::Labyrinth => "labyrinth",
+            Self::RefugeeCamp => "refugee_camp",
+            Self::VolkaresCamp => "volkares_camp",
+            Self::HiddenValley => "hidden_valley",
+            Self::Necropolis => "necropolis",
+            Self::Graveyard => "graveyard",
+        }
+    }
 }
 
 // =============================================================================
@@ -815,6 +974,15 @@ pub enum MapShape {
     Open3,
     Open4,
     Open5,
+    Predefined,
+}
+
+/// Which tile deck supplies a slot in a `MapShape::Predefined` layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PredefinedTileTier {
+    Countryside,
+    Core,
 }
 
 // =============================================================================
@@ -1053,5 +1221,90 @@ mod tests {
                 reroll_initial_mana: true,
             }
         );
+    }
+
+    #[test]
+    fn faction_from_mana_die_maps_all_six_colors() {
+        assert_eq!(Faction::from_mana_die(ManaColor::Gold), Faction::Elementalist);
+        assert_eq!(Faction::from_mana_die(ManaColor::Green), Faction::Elementalist);
+        assert_eq!(Faction::from_mana_die(ManaColor::White), Faction::Elementalist);
+        assert_eq!(Faction::from_mana_die(ManaColor::Black), Faction::DarkCrusaders);
+        assert_eq!(Faction::from_mana_die(ManaColor::Red), Faction::DarkCrusaders);
+        assert_eq!(Faction::from_mana_die(ManaColor::Blue), Faction::DarkCrusaders);
+    }
+
+    #[test]
+    fn mana_color_roll_covers_all_colors_and_is_deterministic() {
+        let mut rng_a = crate::rng::RngState::new(123);
+        let mut rng_b = crate::rng::RngState::new(123);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..200 {
+            let a = ManaColor::roll(&mut rng_a);
+            let b = ManaColor::roll(&mut rng_b);
+            assert_eq!(a, b);
+            seen.insert(a);
+        }
+        assert_eq!(seen.len(), ALL_MANA_COLORS.len());
+    }
+
+    #[test]
+    fn all_terrains_unique_and_match_serde() {
+        let mut seen = std::collections::BTreeSet::new();
+        for terrain in ALL_TERRAINS {
+            let serialized = serde_json::to_string(&terrain).unwrap();
+            assert_eq!(serialized, format!("\"{}\"", terrain.as_str()));
+            assert!(
+                seen.insert(terrain.as_str()),
+                "duplicate terrain in ALL_TERRAINS: {}",
+                terrain.as_str()
+            );
+        }
+        assert_eq!(seen.len(), ALL_TERRAINS.len());
+    }
+
+    #[test]
+    fn all_site_types_unique_and_match_serde() {
+        let mut seen = std::collections::BTreeSet::new();
+        for site_type in ALL_SITE_TYPES {
+            let serialized = serde_json::to_string(&site_type).unwrap();
+            assert_eq!(serialized, format!("\"{}\"", site_type.as_str()));
+            assert!(
+                seen.insert(site_type.as_str()),
+                "duplicate site type in ALL_SITE_TYPES: {}",
+                site_type.as_str()
+            );
+        }
+        assert_eq!(seen.len(), ALL_SITE_TYPES.len());
+    }
+
+    #[test]
+    fn all_enemy_colors_are_unique() {
+        let mut seen = std::collections::BTreeSet::new();
+        for color in ALL_ENEMY_COLORS {
+            let serialized = serde_json::to_string(&color).unwrap();
+            assert!(
+                seen.insert(serialized.clone()),
+                "duplicate enemy color in ALL_ENEMY_COLORS: {serialized}"
+            );
+        }
+        assert_eq!(seen.len(), ALL_ENEMY_COLORS.len());
+    }
+}
+
+/// Controls inclusion of Volkare's Camp in the tile deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareCampTileMode {
+    #[default]
+    Excluded,
+    RequiredInCoreDeck,
+    CityReplacementGuaranteed,
+    CityReplacementFinalChallenge,
+    CityReplacementRandom,
+}
+
+impl VolkareCampTileMode {
+    pub fn is_excluded(&self) -> bool {
+        *self == Self::Excluded
     }
 }

@@ -20,18 +20,25 @@ import {
 import {
   computeHealingBudget,
   evaluateHealingAllocation,
+  extractAddRampagingHexTargets,
   extractArtifactSelectionOptions,
+  extractChallengeTargets,
   extractCircletOfProficiencyOptions,
+  extractConfirmRampagingChallenge,
+  extractControlOverOffersOptions,
   extractCooperativeAssaultActions,
   extractCrystalRollColorOptions,
   extractDamageToHeroOptions,
   extractDamageToUnitOptions,
   extractHexCostReductionTargets,
+  extractMazeEntryActions,
+  extractPursuitMoveTargets,
   extractRewardSelectionActions,
   extractSiteActions,
   extractTerrainCostReductionOptions,
   extractThugsDamagePayment,
   extractTomeOfAllSpellsOptions,
+  extractTurnOptions,
   getEnemyDamageAssignment,
   getSiteHealingCost,
   groupCardActions,
@@ -39,12 +46,15 @@ import {
   pickNextHealingAction,
   reputationInfluenceBonus,
 } from "../legalActionUtils";
-import type {
-  ClientCombatState,
-  ClientGameState,
-  ClientPlayer,
-  ClientPlayerUnit,
-  LegalAction,
+import {
+  PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION,
+  PENDING_KIND_CONTROL_OVER_OFFERS,
+  PENDING_KIND_PURSUIT_MOVE_CHOICE,
+  type ClientCombatState,
+  type ClientGameState,
+  type ClientPlayer,
+  type ClientPlayerUnit,
+  type LegalAction,
 } from "../types";
 import {
   createMinimalPlayer,
@@ -95,6 +105,17 @@ describe("site conquest reward legal action extractors", () => {
 
     const options = extractCrystalRollColorOptions(actions);
     expect(options.map((o) => o.color)).toEqual(["red", "blue", "white"]);
+  });
+
+  it("extracts Maze/Labyrinth path and abandon actions", () => {
+    const actions: LegalAction[] = [
+      { EnterMazePath: { path: "short" } },
+      { EnterMazePath: { path: "long" } },
+      "AbandonMazeEntry",
+    ];
+    const parsed = extractMazeEntryActions(actions);
+    expect(parsed.pathOptions.map((o) => o.path)).toEqual(["short", "long"]);
+    expect(parsed.abandonAction).toBe("AbandonMazeEntry");
   });
 
   it("extracts SelectReward, DisbandUnitForReward, and ForfeitUnitReward options", () => {
@@ -370,6 +391,83 @@ describe("site & unit healing allocation helpers", () => {
     const done = pickNextHealingAction(step3!.remainingDraft, []);
     expect(done).toBeNull();
   });
+
+  it("blocks site healing at a burned monastery even when isConquered is false", () => {
+    const unit: ClientPlayerUnit = {
+      instanceId: "u_peasants",
+      unitId: "peasants",
+      state: UNIT_STATE_READY,
+      wounded: true,
+      level: 1,
+      woundCount: 1,
+    };
+    const player: ClientPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      hand: [CARD_WOUND],
+      influencePoints: 10,
+      reputation: 5,
+      healingPoints: 1,
+      units: [unit],
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: false,
+    });
+
+    const budget = computeHealingBudget(
+      player,
+      RECRUIT_SITE_MONASTERY,
+      [{ SpendHealingOnUnit: { unit_instance_id: "u_peasants" } }],
+      true,
+    );
+
+    expect(budget.mode).toBe("pool");
+    expect(budget.siteName).toBeNull();
+    expect(budget.healCost).toBeNull();
+    expect(budget.buyableHealingPoints).toBe(0);
+    expect(budget.reputationBonusPending).toBe(0);
+    expect(budget.effectiveInfluence).toBe(0);
+    expect(budget.poolHealingPoints).toBe(1);
+    expect(budget.canHealHero).toBe(false);
+  });
+
+  it("matches mk-engine commerce.rs reputation influence bonus table and X-space (-7) block", () => {
+    const expectedTable: ReadonlyArray<[number, number]> = [
+      [-8, -5],
+      [-7, -5],
+      [-6, -5],
+      [-5, -3],
+      [-4, -2],
+      [-3, -1],
+      [-2, -1],
+      [-1, 0],
+      [0, 0],
+      [1, 0],
+      [2, 1],
+      [3, 1],
+      [4, 2],
+      [5, 2],
+      [6, 3],
+      [7, 5],
+      [8, 5],
+    ];
+    for (const [rep, bonus] of expectedTable) {
+      expect(reputationInfluenceBonus(rep)).toBe(bonus);
+    }
+
+    const xSpacePlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      hand: [CARD_WOUND],
+      influencePoints: 12,
+      reputation: -7,
+      healingPoints: 2,
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: false,
+    });
+    const budget = computeHealingBudget(xSpacePlayer, RECRUIT_SITE_VILLAGE, []);
+    expect(budget.mode).toBe("pool");
+    expect(budget.buyableHealingPoints).toBe(0);
+    expect(budget.poolHealingPoints).toBe(2);
+    expect(budget.canHealHero).toBe(false);
+  });
 });
 
 describe("getEnemyDamageAssignment", () => {
@@ -607,6 +705,7 @@ describe("cooperative assault legal action extractors", () => {
       declaredAttackTargets: null,
       declaredAttackType: null,
       declaredAttackArmorNeeded: null,
+      isCombatWon: false,
     };
     expect(
       isCooperativeAssaultResponder({ ...state, combat: activeCombat }, "player_1", [accept, decline]),
@@ -644,5 +743,64 @@ describe("terrain and hex cost reduction legal action extractors", () => {
     expect(extracted[0]?.action).toBe(plains);
     expect(extracted[1]?.action).toBe(forest);
     expect(extracted[2]?.action).toBe(desert);
+  });
+});
+
+describe("multi-hex rampaging challenge helpers", () => {
+  it("extracts both ChallengeRampaging and AddRampagingHex in extractChallengeTargets", () => {
+    const challenge: LegalAction = { ChallengeRampaging: { hex: { q: 1, r: 0 } } };
+    const add: LegalAction = { AddRampagingHex: { hex: { q: 2, r: -1 } } };
+    const confirm: LegalAction = "ConfirmRampagingChallenge";
+
+    const extracted = extractChallengeTargets([challenge, add, confirm, "Undo"]);
+    expect(extracted).toHaveLength(2);
+    expect(extracted[0]).toEqual({ hex: { q: 1, r: 0 }, action: challenge });
+    expect(extracted[1]).toEqual({ hex: { q: 2, r: -1 }, action: add });
+  });
+
+  it("extracts AddRampagingHex targets and ConfirmRampagingChallenge separately", () => {
+    const addA: LegalAction = { AddRampagingHex: { hex: { q: 0, r: -1 } } };
+    const addB: LegalAction = { AddRampagingHex: { hex: { q: 1, r: 0 } } };
+    const confirm: LegalAction = "ConfirmRampagingChallenge";
+
+    expect(extractAddRampagingHexTargets([addA, confirm, addB, "Undo"])).toEqual([
+      { hex: { q: 0, r: -1 }, action: addA },
+      { hex: { q: 1, r: 0 }, action: addB },
+    ]);
+    expect(extractConfirmRampagingChallenge([addA, confirm])).toBe(confirm);
+    expect(extractConfirmRampagingChallenge([addA, "Undo"])).toBeUndefined();
+    expect(PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION).toBe("challenge_rampaging_selection");
+  });
+});
+
+describe("Pursuit legal action helpers", () => {
+  it("extracts ResolvePursuitMove targets and EndMovement turn option", () => {
+    const moveA: LegalAction = { ResolvePursuitMove: { target: { q: -1, r: 1 } } };
+    const moveB: LegalAction = { ResolvePursuitMove: { target: { q: 1, r: 1 } } };
+
+    expect(extractPursuitMoveTargets(["Undo", moveA, "EndMovement", moveB])).toEqual([
+      { target: { q: -1, r: 1 }, action: moveA },
+      { target: { q: 1, r: 1 }, action: moveB },
+    ]);
+    const turnOptions = extractTurnOptions(["Undo", "EndMovement"]);
+    expect(turnOptions.canEndMovement).toBe(true);
+    expect(turnOptions.endMovementAction).toBe("EndMovement");
+    expect(PENDING_KIND_PURSUIT_MOVE_CHOICE).toBe("pursuit_move_choice");
+  });
+});
+
+describe("Control Over the Offers legal action helpers", () => {
+  it("extracts ResolveControlOverOffers options and exports pending kind constant", () => {
+    const none: LegalAction = {
+      ResolveControlOverOffers: { remove_middle_aa: false, remove_middle_spell: false },
+    };
+    const aaOnly: LegalAction = {
+      ResolveControlOverOffers: { remove_middle_aa: true, remove_middle_spell: false },
+    };
+    expect(extractControlOverOffersOptions(["Undo", none, aaOnly])).toEqual([
+      { removeMiddleAa: false, removeMiddleSpell: false, action: none },
+      { removeMiddleAa: true, removeMiddleSpell: false, action: aaOnly },
+    ]);
+    expect(PENDING_KIND_CONTROL_OVER_OFFERS).toBe("control_over_offers");
   });
 });

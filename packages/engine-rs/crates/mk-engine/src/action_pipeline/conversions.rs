@@ -3,7 +3,7 @@
 
 use mk_data::cards::CARD_BRAEVALAR_DRUIDIC_PATHS;
 use mk_types::enums::*;
-use mk_types::ids::CardId;
+use mk_types::ids::{CardId, UnitInstanceId};
 use mk_types::state::*;
 
 use super::{ApplyError, ApplyResult};
@@ -208,6 +208,22 @@ pub(super) fn apply_pay_thugs_damage_influence(
     })
 }
 
+/// Whether `unit_instance_id` may be voluntarily disbanded during `UnitMaintenance`
+/// (Magic Familiars). A Bonds of Loyalty unit cannot be disbanded while the player
+/// holds at least one crystal, though forced disband at 0 crystals remains legal.
+pub(crate) fn can_disband_in_unit_maintenance(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> bool {
+    if player.bonds_of_loyalty_unit_instance_id.as_ref() != Some(unit_instance_id) {
+        return true;
+    }
+    player.crystals.red == 0
+        && player.crystals.blue == 0
+        && player.crystals.green == 0
+        && player.crystals.white == 0
+}
+
 pub(super) fn apply_resolve_unit_maintenance(
     state: &mut GameState,
     player_idx: usize,
@@ -259,6 +275,12 @@ pub(super) fn apply_resolve_unit_maintenance(
             cannot_power_spells: false,
         });
     } else {
+        if !can_disband_in_unit_maintenance(&state.players[player_idx], unit_instance_id) {
+            return Err(ApplyError::InternalError(format!(
+                "ResolveUnitMaintenance: Bonds of Loyalty unit '{}' cannot be disbanded while holding a crystal",
+                unit_instance_id.as_str()
+            )));
+        }
         // Disband: remove unit and return attached banners to discard
         let unit_idx = state.players[player_idx]
             .units

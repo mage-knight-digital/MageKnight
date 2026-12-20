@@ -46,8 +46,6 @@ pub const MAX_HEX_ENEMIES: usize = 8;
 pub const MAX_RAMPAGING_PER_HEX: usize = 4;
 /// Max attached banners (matches MAX_UNITS; covers all 6 banners plus temporary Mysterious Box).
 pub const MAX_BANNERS: usize = 8;
-/// Max kept enemy tokens (Puppet Master).
-pub const MAX_KEPT_ENEMIES: usize = 4;
 /// Max removed cards per player.
 pub const MAX_REMOVED_CARDS: usize = 8;
 /// Max time-bending set-aside cards.
@@ -87,6 +85,9 @@ bitflags! {
         const DISCARDED_CARD_THIS_TURN         = 1 << 19;
         const IS_PEACEFUL_MOMENT_HEALING       = 1 << 20;
         const PEACEFUL_MOMENT_ALLOW_REFRESH    = 1 << 21;
+        const IS_OUT_OF_TURN_LIMITED_COMBAT     = 1 << 22;
+        const TOOK_TURN_IN_ADVANCE              = 1 << 23;
+        const PURSUIT_RESOLVED_THIS_TURN        = 1 << 24;
     }
 }
 
@@ -216,6 +217,9 @@ pub struct BannerAttachment {
 #[serde(rename_all = "camelCase")]
 pub struct KeptEnemyToken {
     pub enemy_id: EnemyId,
+    /// Underlying pile token ID for `MapToken` / `VolkareTroop` enemies (`None` for `EncounterOnly`).
+    #[serde(default)]
+    pub token_id: Option<EnemyTokenId>,
     pub name: String,
     pub attack: u32,
     pub attack_element: Element,
@@ -388,6 +392,17 @@ impl TryFrom<SerializedEndTurnStage> for EndTurnStage {
     }
 }
 
+/// Pre-combat Move-spending state after announcing entry to a Maze or Labyrinth.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MazeEntryState {
+    pub hex_coord: HexCoord,
+    pub site_type: SiteType,
+    pub chosen_unit_instance_id: Option<UnitInstanceId>,
+    pub baseline_move_points: u32,
+}
+
 /// Full player state. Uses `PendingQueue` instead of 20+ separate Option fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerState {
@@ -427,7 +442,10 @@ pub struct PlayerState {
     pub master_of_chaos_state: Option<MasterOfChaosState>,
 
     // Puppet Master
-    pub kept_enemy_tokens: ArrayVec<KeptEnemyToken, MAX_KEPT_ENEMIES>,
+    pub kept_enemy_tokens: Vec<KeptEnemyToken>,
+    /// Non-summoned enemies defeated by this player this turn, eligible to be kept via Puppet Master.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keepable_enemy_tokens: Vec<KeptEnemyToken>,
 
     // Faction Tokens (Shades of Tezla)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -476,6 +494,10 @@ pub struct PlayerState {
     // Mysterious Box
     pub mysterious_box_state: Option<MysteriousBoxState>,
 
+    // Maze / Labyrinth pre-combat Move-spending state
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maze_entry: Option<MazeEntryState>,
+
     // End-turn artifact tracking
     pub end_turn_step: EndTurnStage,
     pub scheduled_card_effects: Vec<crate::effect::ScheduledCardEffect>,
@@ -512,8 +534,11 @@ impl PlayerState {
 // Combat Types
 // =============================================================================
 
+/// Canonical combat instance ID for General Volkare's personal attack participant.
+pub const VOLKARE_COMBAT_INSTANCE_ID: &str = "volkare_0";
+
 /// Provenance of a combat enemy — keeps map-linked tokens, summoned tokens,
-/// and encounter-only enemies distinct during combat cleanup.
+/// Volkare troops/personal attack, and encounter-only enemies distinct during combat cleanup.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CombatEnemyOrigin {
     /// Linked to a specific enemy token on a specific map hex.
@@ -532,6 +557,16 @@ pub enum CombatEnemyOrigin {
     EncounterOnly {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token_id: Option<EnemyTokenId>,
+    },
+    /// Enemy token drawn from `VolkareState.army`.
+    VolkareTroop { token_id: EnemyTokenId },
+    /// General Volkare's personal attack participant (untargetable, immune to special effects).
+    VolkarePersonal { die_color: ManaColor },
+    /// Pursuing enemy token tracked in `GameState::pursuing_enemies` (Shades of Tezla).
+    Pursuer {
+        pursuer_id: u64,
+        token_id: EnemyTokenId,
+        color: EnemyColor,
     },
 }
 
@@ -569,14 +604,42 @@ impl CombatEnemy {
             )
     }
 
+    /// Whether this participant is General Volkare's personal attack.
+    pub fn is_volkare(&self) -> bool {
+        matches!(self.origin, CombatEnemyOrigin::VolkarePersonal { .. })
+    }
+
+    /// Whether this enemy is one of General Volkare's army troops.
+    pub fn is_volkare_troop(&self) -> bool {
+        matches!(self.origin, CombatEnemyOrigin::VolkareTroop { .. })
+    }
+
     /// Underlying enemy token identity, if this combat enemy originated from a concrete token.
     pub fn token_id(&self) -> Option<&EnemyTokenId> {
         match &self.origin {
             CombatEnemyOrigin::MapToken { token_id, .. }
-            | CombatEnemyOrigin::Summoned { token_id, .. } => Some(token_id),
+            | CombatEnemyOrigin::Summoned { token_id, .. }
+            | CombatEnemyOrigin::VolkareTroop { token_id }
+            | CombatEnemyOrigin::Pursuer { token_id, .. } => Some(token_id),
             CombatEnemyOrigin::EncounterOnly { token_id } => token_id.as_ref(),
-            CombatEnemyOrigin::SummonedReturned => None,
+            CombatEnemyOrigin::SummonedReturned | CombatEnemyOrigin::VolkarePersonal { .. } => None,
         }
+    }
+
+    /// Whether `attack_index` has been prevented (blocked or cancelled).
+    pub fn attack_is_prevented(&self, index: usize) -> bool {
+        self.attacks_blocked.get(index).copied().unwrap_or(false)
+            || self.attacks_cancelled.get(index).copied().unwrap_or(false)
+    }
+
+    /// Whether `attack_index` still needs damage assigned (not blocked, cancelled, or assigned).
+    pub fn attack_awaits_assignment(&self, attack_index: usize) -> bool {
+        !self.attack_is_prevented(attack_index)
+            && !self
+                .attacks_damage_assigned
+                .get(attack_index)
+                .copied()
+                .unwrap_or(true)
     }
 }
 
@@ -589,7 +652,15 @@ pub struct CombatState {
     pub wounds_added_to_hand_this_combat: bool,
     pub fame_gained: u32,
     pub is_at_fortified_site: bool,
+    #[serde(default)]
+    pub is_wall_fortified: bool,
     pub units_allowed: bool,
+    /// When set (Maze/Labyrinth with a chosen unit), only this unit instance may participate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_unit_instance_id: Option<UnitInstanceId>,
+    /// Chosen path when fighting inside a Maze or Labyrinth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maze_path: Option<MazePath>,
     pub night_mana_rules: bool,
     pub assault_origin: Option<HexCoord>,
     pub combat_hex_coord: Option<HexCoord>,
@@ -659,7 +730,10 @@ impl Default for CombatState {
             wounds_added_to_hand_this_combat: false,
             fame_gained: 0,
             is_at_fortified_site: false,
+            is_wall_fortified: false,
             units_allowed: true,
+            allowed_unit_instance_id: None,
+            maze_path: None,
             night_mana_rules: false,
             assault_origin: None,
             combat_hex_coord: None,
@@ -690,6 +764,71 @@ impl Default for CombatState {
 }
 
 impl CombatState {
+    /// Returns true if `unit_instance_id` is allowed under this combat's unit restriction.
+    pub fn is_unit_allowed(&self, unit_instance_id: &UnitInstanceId) -> bool {
+        if !self.units_allowed {
+            return false;
+        }
+        match &self.allowed_unit_instance_id {
+            Some(allowed) => allowed == unit_instance_id,
+            None => true,
+        }
+    }
+
+    /// Returns true if this combat is against General Volkare's army.
+    pub fn is_volkare_combat(&self) -> bool {
+        self.combat_context == CombatContext::Volkare
+    }
+
+    /// Returns true iff at least one `VolkareTroop` exists in `self.enemies`
+    /// and every `VolkareTroop` has been defeated.
+    pub fn all_volkare_troops_defeated(&self) -> bool {
+        let mut saw_troop = false;
+        for enemy in &self.enemies {
+            if enemy.is_volkare_troop() {
+                saw_troop = true;
+                if !enemy.is_defeated {
+                    return false;
+                }
+            }
+        }
+        saw_troop
+    }
+
+    /// Returns true when ending `CombatPhase::RangedSiege` immediately concludes
+    /// a Volkare combat: Volkare combat with all `VolkareTroop`s defeated and no
+    /// surviving non-Volkare enemies (such as provoked rampagers).
+    pub fn volkare_wipeout_ends_combat(&self) -> bool {
+        self.is_volkare_combat()
+            && self.all_volkare_troops_defeated()
+            && self.enemies.iter().all(|e| e.is_volkare() || e.is_defeated)
+    }
+
+    /// Returns true once no non-Volkare enemy remains undefeated AND, in Volkare
+    /// combat, General Volkare's personal attack has no remaining work in the
+    /// current phase (`RangedSiege` wipeout, `Attack`, blocked/cancelled in `Block`,
+    /// or blocked/cancelled/assigned in `AssignDamage`).
+    pub fn is_won(&self) -> bool {
+        if !self.enemies.iter().any(|e| !e.is_volkare())
+            || !self.enemies.iter().all(|e| e.is_volkare() || e.is_defeated)
+        {
+            return false;
+        }
+        if !self.is_volkare_combat() {
+            return true;
+        }
+        match self.phase {
+            CombatPhase::RangedSiege => self.volkare_wipeout_ends_combat(),
+            CombatPhase::Attack => true,
+            CombatPhase::Block => self.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
+                (0..e.attacks_blocked.len()).all(|i| e.attack_is_prevented(i))
+            }),
+            CombatPhase::AssignDamage => self.enemies.iter().filter(|e| e.is_volkare()).all(|e| {
+                (0..e.attacks_damage_assigned.len()).all(|i| !e.attack_awaits_assignment(i))
+            }),
+        }
+    }
+
     /// Wounds taken to hand by `player_id` during this combat.
     pub fn wounds_to_hand_for_player(&self, player_id: &PlayerId) -> u32 {
         self.wounds_to_hand_by_player
@@ -787,6 +926,9 @@ pub struct TilePlacement {
     /// Clockwise 60° rotation steps (`0..=5`, normalized mod 6).
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub rotation: u8,
+    /// Player who revealed this tile during exploration (`None` for starting/setup tiles).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revealed_by: Option<PlayerId>,
 }
 
 /// Tile slot for constrained map shapes.
@@ -796,6 +938,16 @@ pub struct TileSlot {
     pub row: u32,
     pub column: i32,
     pub filled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_tier: Option<PredefinedTileTier>,
+}
+
+/// Slot specification for `MapShape::Predefined` layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PredefinedSlotSpec {
+    pub coord: HexCoord,
+    pub tier: PredefinedTileTier,
+    pub revealed_at_setup: bool,
 }
 
 /// Tile draw piles.
@@ -803,6 +955,9 @@ pub struct TileSlot {
 pub struct TileDeck {
     pub countryside: Vec<TileId>,
     pub core: Vec<TileId>,
+    /// Shuffled city color draw pool when `ScenarioConfig::random_cities` is enabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub city_colors: Vec<BasicManaColor>,
 }
 
 /// Full map state.
@@ -815,6 +970,26 @@ pub struct MapState {
     pub tile_slots: BTreeMap<String, TileSlot>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub walls: BTreeSet<HexEdge>,
+    /// Placed single-hex location overlay tiles, keyed by `HexCoord::key()`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overlay_tiles: BTreeMap<String, OverlayTile>,
+    /// Per-path conquered shield ownership for Maze/Labyrinth hexes, keyed by `HexCoord::key()`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub maze_path_shields: BTreeMap<String, BTreeMap<MazePath, PlayerId>>,
+}
+
+/// A single-hex location overlay tile placed over a revealed map hex.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayTile {
+    pub overlay_type: OverlayTileType,
+    pub coord: HexCoord,
+}
+
+/// Scenario-configured initial placement of a location overlay tile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScenarioOverlayPlacement {
+    pub overlay_type: OverlayTileType,
+    pub coord: HexCoord,
 }
 
 // =============================================================================
@@ -840,6 +1015,17 @@ pub struct ManaSource {
 // Game-level types
 // =============================================================================
 
+/// Per-faction enemy token piles (draw + discard for Green, Brown, and Red).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FactionEnemyPiles {
+    pub green_draw: Vec<EnemyTokenId>,
+    pub green_discard: Vec<EnemyTokenId>,
+    pub brown_draw: Vec<EnemyTokenId>,
+    pub brown_discard: Vec<EnemyTokenId>,
+    pub red_draw: Vec<EnemyTokenId>,
+    pub red_discard: Vec<EnemyTokenId>,
+}
+
 /// Enemy token piles (draw + discard per color).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EnemyTokenPiles {
@@ -855,6 +1041,33 @@ pub struct EnemyTokenPiles {
     pub gray_discard: Vec<EnemyTokenId>,
     pub white_draw: Vec<EnemyTokenId>,
     pub white_discard: Vec<EnemyTokenId>,
+    /// Separated per-faction enemy piles when `ScenarioConfig::sort_enemies_by_faction` is true.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub faction_piles: BTreeMap<Faction, FactionEnemyPiles>,
+}
+
+impl EnemyTokenPiles {
+    /// Clear all standard color piles and any separated faction piles.
+    pub fn clear(&mut self) {
+        self.green_draw.clear();
+        self.green_discard.clear();
+        self.red_draw.clear();
+        self.red_discard.clear();
+        self.brown_draw.clear();
+        self.brown_discard.clear();
+        self.violet_draw.clear();
+        self.violet_discard.clear();
+        self.gray_draw.clear();
+        self.gray_discard.clear();
+        self.white_draw.clear();
+        self.white_discard.clear();
+        self.faction_piles.clear();
+    }
+
+    /// Returns `true` when enemies are separated into per-faction piles.
+    pub fn is_faction_sorted(&self) -> bool {
+        !self.faction_piles.is_empty()
+    }
 }
 
 /// Ruins token piles.
@@ -958,10 +1171,6 @@ pub struct CooperativeAssaultEndTurn {
     /// Whether the proposer finished Step 8 with Time Bending (`Space Bending` powered) active.
     #[serde(default)]
     pub proposer_time_bending: bool,
-    /// Unresolved turn-start tactic pending (`Rethink`, `ManaSteal`, `Preparation`, `SparingPower`)
-    /// stashed while the current invitee takes their Step 8 window and restored afterward.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stashed_turn_start_pending: Option<crate::pending::ActivePending>,
 }
 
 /// Skill-specific payload for an unreturned interactive skill placed in the center.
@@ -973,6 +1182,7 @@ pub enum InteractiveSkillPayload {
     ManaOverload { marked_color: ManaColor },
     ManaEnhancement { marked_color: BasicManaColor },
     SourceOpening,
+    WolfsHowl,
 }
 
 impl InteractiveSkillPayload {
@@ -984,7 +1194,7 @@ impl InteractiveSkillPayload {
 
     /// Whether returning this placement requires active combat.
     pub fn requires_combat_to_return(&self) -> bool {
-        matches!(self, Self::NaturesVengeance)
+        matches!(self, Self::NaturesVengeance | Self::WolfsHowl)
     }
 }
 
@@ -1026,6 +1236,49 @@ pub enum VolkareMovementMode {
     Moving,
 }
 
+/// General Volkare's army tokens and configured Clix Base level.
+///
+/// Uses `Vec<HexEnemy>` instead of `ArrayVec<HexEnemy, MAX_HEX_ENEMIES>` because
+/// scaled Volkare levels (`> 15`) routinely exceed `MAX_HEX_ENEMIES` (`8`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareArmyState {
+    pub level: u32,
+    pub tokens: Vec<HexEnemy>,
+}
+
+impl VolkareArmyState {
+    /// Returns `true` when all enemy tokens protecting Volkare have been eliminated.
+    pub fn is_defeated(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
+    /// Number of enemy tokens still remaining in Volkare's army.
+    pub fn remaining_count(&self) -> usize {
+        self.tokens.len()
+    }
+
+    /// Number of face-down (unrevealed) enemy tokens in Volkare's army.
+    pub fn unrevealed_count(&self) -> usize {
+        self.tokens.iter().filter(|t| !t.is_revealed).count()
+    }
+}
+
+/// A pursuing enemy token marked with a Hero's shield (Shades of Tezla).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PursuingEnemy {
+    pub id: u64,
+    pub token_id: EnemyTokenId,
+    pub enemy_id: EnemyId,
+    pub color: EnemyColor,
+    pub target_player_id: PlayerId,
+    pub coord: HexCoord,
+    /// True after surviving combat undefeated (flips back on the next turn it would move or attack).
+    pub is_flipped: bool,
+    /// Rampaging encounter type when spawned via the Pursuit Variant (`None` for non-rampaging pursuers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rampaging_type: Option<RampagingEnemyType>,
+}
+
 /// Volkare entity state (Lost Legion antagonist).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolkareState {
@@ -1035,6 +1288,12 @@ pub struct VolkareState {
     pub selected_tactic: Option<TacticId>,
     pub round_order_token_flipped: bool,
     pub is_defeated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub army: Option<VolkareArmyState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deed_deck: Vec<CardId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deed_discard: Vec<CardId>,
 }
 
 /// Dummy player for solo mode.
@@ -1107,6 +1366,79 @@ pub struct ScenarioConfig {
     /// Fixed city tiles placed in deck order instead of shuffling all city core tiles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixed_city_tiles: Vec<TileId>,
+    /// Location overlay tiles placed onto revealed hexes during initial map setup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_overlays: Vec<ScenarioOverlayPlacement>,
+    /// Controls how Volkare's Camp enters the tile deck.
+    #[serde(default, skip_serializing_if = "VolkareCampTileMode::is_excluded")]
+    pub volkare_camp_tile: VolkareCampTileMode,
+    /// Separate Elementalist and Dark Crusaders enemies into per-faction piles at setup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sort_enemies_by_faction: bool,
+    /// Optional explicit starting tile override (falls back to shape default when `None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting_tile: Option<TileId>,
+    /// Explicit tile slots for `MapShape::Predefined` scenarios.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predefined_layout: Vec<PredefinedSlotSpec>,
+    /// Explicit Countryside tile pool for scenarios that fix exact tiles (e.g. Conquer and Hold).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predefined_countryside_tiles: Vec<TileId>,
+    /// Explicit Core tile pool (shuffled together with `fixed_city_tiles`) for fixed-pool scenarios.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predefined_core_tiles: Vec<TileId>,
+    /// Reveal every slot in `predefined_layout` during initial setup (Revealed Map variant).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reveal_all_tiles_at_setup: bool,
+    /// Exclude level 4 (city-only) units from the Elite unit deck at setup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_level_4_units: bool,
+    /// Round number at which Elite units begin alternating into the offer (overrides core reveal check).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elite_unlock_round: Option<u32>,
+    /// Skip the -1 Reputation penalty when assaulting Keeps or Mage Towers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_rep_loss_for_keeps_and_towers: bool,
+    /// Suppress the Spell reward when conquering an unconquered Mage Tower.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mage_tower_no_conquest_spell: bool,
+    /// Treat conquered Mage Towers as ownable fortified sites (assaultable by rivals).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mage_towers_are_ownable: bool,
+    /// Starting turn on/adjacent to a self-owned Mage Tower grants 1 Gold/Black mana per owned Mage Tower.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mage_tower_turn_start_mana: bool,
+    /// Allow recruiting Village units at Keeps and Monastery units at Mage Towers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cross_recruit_keep_village_and_tower_monastery: bool,
+    /// Scale garrison draw count on rival-owned Keeps/Mage Towers by round (`ceil(round / 2)`, max 3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scale_owned_site_garrison_by_round: bool,
+    /// Shades of Tezla "Just Fame" variant: play without faction tokens and grant +1 Fame
+    /// when defeating a non-summoned faction enemy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub just_fame_variant: bool,
+    /// Random Cities variant: draw a random city color from `TileDeck::city_colors`
+    /// whenever a city tile is revealed, regardless of the printed tile color.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random_cities: bool,
+    /// Shades of Tezla Ambush Variant: all non-starting-tile rampaging enemies gain Ambush.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_variant: bool,
+    /// Random Tile Orientation variant: roll a uniform 60° clockwise rotation (`0..=5`)
+    /// whenever revealing a new tile during initial setup or exploration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random_tile_orientation: bool,
+    /// Pursuit Variant (Shades of Tezla): all rampaging enemies on newly revealed
+    /// tiles gain Pursuit targeting the player who revealed that tile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pursuit_variant: bool,
+    /// Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_over_offers: bool,
+    /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allows_concede: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
@@ -1185,6 +1517,11 @@ pub struct GameState {
     pub game_ended: bool,
     pub winning_player_id: Option<PlayerId>,
 
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_volkare_attack: Option<PendingVolkareAttack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_volkare_attack_outcome: Option<VolkareAttackOutcome>,
+
     // Cooperative
     pub pending_cooperative_assault: Option<CooperativeAssaultProposal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1202,6 +1539,10 @@ pub struct GameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare: Option<VolkareState>,
 
+    // Shades of Tezla pursuing enemies
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pursuing_enemies: Vec<PursuingEnemy>,
+
     /// Monotonically increasing turn counter (incremented each time a real player starts a turn).
     /// Used for solo interactive skill self-return window tracking.
     pub turn_number: u32,
@@ -1211,21 +1552,79 @@ pub struct GameState {
     #[serde(skip)]
     pub event_buffer: Vec<crate::events::GameEvent>,
 
-    /// Transient outcome recorded when combat ends, consumed by the action pipeline
-    /// to synthesize `CombatEnded`. Not persisted or serialized.
+    /// Transient outcome recorded when the most recent combat ended, read by the
+    /// action pipeline to synthesize `CombatEnded` and retained for post-combat
+    /// scenario/assault/coop hooks until cleared on the next combat entry. Not persisted or serialized.
     #[serde(skip)]
     pub completed_combat: Option<CompletedCombat>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum VolkareFleeConsequence {
+    None,
+    Penalty {
+        #[serde(default)]
+        wounds_to_hand: u32,
+        #[serde(default)]
+        reputation_delta: i8,
+        #[serde(default)]
+        fame_delta: i32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareAttackPhase {
+    AwaitingResponse,
+    InLimitedCombat,
+    InFullTurn,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingVolkareAttack {
+    pub target_player_idx: usize,
+    pub troop_token_ids: Vec<EnemyTokenId>,
+    pub phase: VolkareAttackPhase,
+    pub can_flee: bool,
+    pub flee_consequence: VolkareFleeConsequence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_rolled_die: Option<ManaColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combat_outcome: Option<VolkareCombatOutcome>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareAttackOutcome {
+    pub target_player_idx: usize,
+    pub fled: bool,
+    pub took_full_turn: bool,
+    pub combat_outcome: Option<VolkareCombatOutcome>,
+}
+
+/// Volkare-specific outcome recorded on `CompletedCombat` for downstream
+/// scenario/assault/coop handling (`#489`, `#490`, `#491`, `#499`, `#506`, `#508`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareCombatOutcome {
+    pub troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
+    pub all_troops_in_combat_defeated: bool,
+    pub volkare_army_defeated: bool,
+}
+
 /// Outcome of a combat as it actually finished (recorded at combat end).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletedCombat {
-    /// Every enemy in the combat was defeated.
+    /// Every enemy in the combat was defeated (or all Volkare troops in Volkare combat).
     pub victory: bool,
     /// Number of defeated enemies remaining in combat at its end.
     pub enemies_defeated: u32,
     /// Fame accumulated by the combat's attacks before end-of-combat adjustments.
     pub fame_gained: u32,
+    /// Damage for the acting hero before out-of-turn cleanup resets the turn counters.
+    pub wounds_taken: u32,
+    pub knocked_out: bool,
+    /// Volkare-specific defeat details when `combat_context == CombatContext::Volkare`.
+    pub volkare_outcome: Option<VolkareCombatOutcome>,
 }
 
 #[cfg(test)]
@@ -1331,7 +1730,8 @@ mod tests {
         });
         let legacy: TilePlacement = serde_json::from_value(legacy_json.clone()).unwrap();
         assert_eq!(legacy.rotation, 0);
-        // rotation == 0 omits "rotation" for baseline GameState snapshot compatibility
+        assert_eq!(legacy.revealed_by, None);
+        // rotation == 0 and revealed_by == None omit fields for baseline GameState snapshot compatibility
         assert_eq!(serde_json::to_value(&legacy).unwrap(), legacy_json);
 
         for r in 1..=5u8 {
@@ -1340,10 +1740,12 @@ mod tests {
                 center_coord: HexCoord::new(1, -3),
                 revealed: true,
                 rotation: r,
+                revealed_by: Some(PlayerId::from("player_0")),
             };
             let serialized = serde_json::to_value(&placement).unwrap();
             let restored: TilePlacement = serde_json::from_value(serialized).unwrap();
             assert_eq!(restored.rotation, r);
+            assert_eq!(restored.revealed_by, Some(PlayerId::from("player_0")));
             assert_eq!(restored.tile_id, TileId::Countryside1);
             assert_eq!(restored.center_coord, HexCoord::new(1, -3));
         }

@@ -184,26 +184,129 @@ pub(crate) fn run_effects(
     run_effects_internal(state, player_idx, effects, attribution, undo, false).0
 }
 
+fn mana_overload_target_effect(target: mk_types::pending::ManaOverloadTarget) -> mk_types::effect::CardEffect {
+    use mk_types::effect::CardEffect;
+    use mk_types::pending::ManaOverloadTarget;
+    let amount = crate::skills::skills_interactive::MANA_OVERLOAD_BONUS;
+    match target {
+        ManaOverloadTarget::Move => CardEffect::GainMove { amount },
+        ManaOverloadTarget::Influence => CardEffect::GainInfluence { amount },
+        ManaOverloadTarget::Attack {
+            combat_type,
+            element,
+        } => CardEffect::GainAttack {
+            amount,
+            combat_type,
+            element,
+        },
+        ManaOverloadTarget::Block { element } => CardEffect::GainBlock { amount, element },
+    }
+}
+
+fn finalize_mana_overload(
+    state: &mut GameState,
+    player_idx: usize,
+    undo: Option<&mut UndoStack>,
+    defer_mana_enhancement: bool,
+    deferred_colors: &mut Vec<mk_types::enums::ManaColor>,
+) -> ContinuationOutcome {
+    let Some(mo) = state.players[player_idx].pending.mana_overload.take() else {
+        return ContinuationOutcome::Complete;
+    };
+
+    if mo.targets.len() >= 2
+        && crate::skills::skills_interactive::has_usable_mana_overload_for_player(
+            state,
+            player_idx,
+            mo.marked_color,
+        )
+    {
+        let options = mo.targets.iter().copied().map(mana_overload_target_effect).collect();
+        state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: mo.source_card_id,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: mo.outer_continuation,
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::ManaOverloadBonusSelect {
+                marked_color: mo.marked_color,
+                targets: mo.targets,
+            },
+        }));
+        return ContinuationOutcome::ChoiceInstalled;
+    }
+
+    if let [target] = mo.targets.as_slice() {
+        if crate::skills::skills_interactive::consume_mana_overload_for_player(
+            state,
+            player_idx,
+            mo.marked_color,
+        ) {
+            super::atomic::apply_mana_overload_target(state, player_idx, *target);
+        }
+    }
+
+    if mo.outer_continuation.is_empty() {
+        return ContinuationOutcome::Complete;
+    }
+
+    let outer_effects = mo
+        .outer_continuation
+        .into_iter()
+        .map(|entry| QueuedEffect {
+            effect: entry.effect,
+            source_card_id: entry.source_card_id,
+        })
+        .collect();
+    let (outcome, outer_deferred) = run_effects_internal(
+        state,
+        player_idx,
+        outer_effects,
+        PendingChoiceAttribution::none(),
+        undo,
+        defer_mana_enhancement,
+    );
+    deferred_colors.extend(outer_deferred);
+    outcome
+}
+
 fn run_effects_internal(
     state: &mut GameState,
     player_idx: usize,
     effects: Vec<QueuedEffect>,
     attribution: PendingChoiceAttribution,
-    undo: Option<&mut UndoStack>,
+    mut undo: Option<&mut UndoStack>,
     defer_mana_enhancement: bool,
 ) -> (ContinuationOutcome, Vec<mk_types::enums::ManaColor>) {
     let mut queue = EffectQueue::new();
     queue.push_continuation(effects);
 
     let drain_result = if defer_mana_enhancement {
-        queue.drain_with_undo_deferring_mana_enhancement(state, player_idx, undo)
+        queue.drain_with_undo_deferring_mana_enhancement(state, player_idx, undo.as_deref_mut())
     } else {
-        queue.drain_with_undo(state, player_idx, undo)
+        queue.drain_with_undo(state, player_idx, undo.as_deref_mut())
     };
-    let deferred_colors = queue.take_deferred_mana_enhancement_colors();
+    let mut deferred_colors = queue.take_deferred_mana_enhancement_colors();
 
     let outcome = match drain_result {
-        DrainResult::Complete => ContinuationOutcome::Complete,
+        DrainResult::Complete => {
+            let pending = &state.players[player_idx].pending;
+            if pending.active.is_none()
+                && pending.continuation.is_empty()
+                && pending.mana_overload.is_some()
+            {
+                finalize_mana_overload(
+                    state,
+                    player_idx,
+                    undo,
+                    defer_mana_enhancement,
+                    &mut deferred_colors,
+                )
+            } else {
+                ContinuationOutcome::Complete
+            }
+        }
         DrainResult::NeedsChoice {
             options,
             continuation,

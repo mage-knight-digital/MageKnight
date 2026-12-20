@@ -8,6 +8,11 @@
 import type { DayNightSequenceConfig, ExpansionId, HeroId } from "@mage-knight/shared";
 import {
   EXPANSION_DISPLAY_NAMES,
+  VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -24,6 +29,14 @@ interface MarchReviewProps {
   readonly mapTiles: readonly ScenarioMapTile[] | undefined;
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly dayNightSequence?: DayNightSequenceConfig;
+  readonly balancedDevelopment?: boolean;
+  readonly justFameVariant?: boolean;
+  readonly randomCities?: boolean;
+  readonly randomTileOrientation?: boolean;
+  readonly ambushVariant?: boolean;
+  readonly pursuitVariant?: boolean;
+  readonly controlOverOffers?: boolean;
+  readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -35,6 +48,14 @@ export function MarchReview({
   mapTiles,
   enabledExpansions = [],
   dayNightSequence,
+  balancedDevelopment = false,
+  justFameVariant = false,
+  randomCities = false,
+  randomTileOrientation = false,
+  ambushVariant = false,
+  pursuitVariant = false,
+  controlOverOffers = false,
+  cityLevel,
   isLaunchable,
   onBack,
   onLaunch,
@@ -65,6 +86,54 @@ export function MarchReview({
             <div>
               <dt>Cycle</dt>
               <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
+            </div>
+          )}
+          {balancedDevelopment && (
+            <div>
+              <dt>Variant</dt>
+              <dd>Balanced Development</dd>
+            </div>
+          )}
+          {justFameVariant && (
+            <div>
+              <dt>Variant</dt>
+              <dd>Just Fame (no faction tokens)</dd>
+            </div>
+          )}
+          {randomCities && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_RANDOM_CITIES}</dd>
+            </div>
+          )}
+          {randomTileOrientation && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_RANDOM_TILE_ORIENTATION}</dd>
+            </div>
+          )}
+          {ambushVariant && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_AMBUSH_FULL}</dd>
+            </div>
+          )}
+          {pursuitVariant && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_PURSUIT_LABEL}</dd>
+            </div>
+          )}
+          {controlOverOffers && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_CONTROL_OVER_OFFERS}</dd>
+            </div>
+          )}
+          {cityLevel !== undefined && (
+            <div>
+              <dt>Cities</dt>
+              <dd>Level {cityLevel}</dd>
             </div>
           )}
         </dl>

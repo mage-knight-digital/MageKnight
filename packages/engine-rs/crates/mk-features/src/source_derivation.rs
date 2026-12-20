@@ -5,11 +5,17 @@
 
 use mk_types::effect::CardEffect;
 use mk_types::enums::{FactionTokenDiscardBonus, SidewaysAs};
-use mk_types::legal_action::LegalAction;
+use mk_types::legal_action::{LegalAction, VolkareAttackDecision};
 use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
-use crate::vocab::SOURCE_VOCAB;
+use crate::vocab::{
+    SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_CONTROL_OVER_OFFERS_RESOLVE, SOURCE_MAZE_ABANDON,
+    SOURCE_MAZE_PATH, SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK,
+    SOURCE_PURSUIT_MOVE_CHOICE, SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
+    SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
+    SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
+};
 
 /// Derive the source string for a legal action and return its SOURCE_VOCAB index.
 pub fn derive_source(action: &LegalAction, state: &GameState, player_idx: usize) -> u16 {
@@ -26,6 +32,11 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::Move { .. } => "normal.move",
         LegalAction::Explore { .. } => "normal.explore",
         LegalAction::ChallengeRampaging { .. } => "normal.challenge",
+        LegalAction::EndMovement => SOURCE_NORMAL_END_MOVEMENT,
+        LegalAction::ResolvePursuitMove { .. } => SOURCE_PURSUIT_MOVE_CHOICE,
+        LegalAction::ResolveControlOverOffers { .. } => SOURCE_CONTROL_OVER_OFFERS_RESOLVE,
+        LegalAction::AddRampagingHex { .. } => SOURCE_RAMPAGING_CHALLENGE_ADD,
+        LegalAction::ConfirmRampagingChallenge => SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
 
         // === Card Play — context-dependent ===
         LegalAction::PlayCardBasic { .. } => {
@@ -77,7 +88,9 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::Undo => "turn.undo",
 
         // === Tactics ===
-        LegalAction::SelectTactic { .. } => "tactics.available",
+        // RemoveTactic only occurs in multiplayer cooperative VoteOne; reuse the
+        // tactics.available source to avoid shifting FEATURE_VOCABULARY_VERSION.
+        LegalAction::SelectTactic { .. } | LegalAction::RemoveTactic { .. } => "tactics.available",
         LegalAction::ActivateTactic => "normal.tactic.activate",
         LegalAction::InitiateManaSearch => "normal.tactic.reroll",
         LegalAction::ResolveTacticDecision { data } => {
@@ -86,6 +99,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
 
         // === Sites ===
         LegalAction::EnterSite => "normal.site.enter",
+        LegalAction::EnterMazePath { .. } => SOURCE_MAZE_PATH,
+        LegalAction::AbandonMazeEntry => SOURCE_MAZE_ABANDON,
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
         | LegalAction::SpendHealingOnUnit { .. } => "normal.site.interact",
@@ -109,9 +124,22 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::UseSkill { .. } => {
             if in_combat { "combat.skills.activate" } else { "normal.skills.activate" }
         }
+        LegalAction::RotateMasterOfChaosFree => SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
         LegalAction::ReturnInteractiveSkill { .. } => "normal.skills.return",
+        LegalAction::FlipSkillBack { .. } => {
+            if in_combat {
+                SOURCE_COMBAT_FLIP_SKILL_BACK
+            } else {
+                SOURCE_NORMAL_FLIP_SKILL_BACK
+            }
+        }
 
         // === Pending resolutions ===
+        LegalAction::ResolveVolkareAttack { decision } => match decision {
+            VolkareAttackDecision::Flee => SOURCE_VOLKARE_FLEE,
+            VolkareAttackDecision::FaceVolkareFullTurn => SOURCE_VOLKARE_FULL_TURN,
+            VolkareAttackDecision::FaceVolkareLimited => SOURCE_VOLKARE_LIMITED,
+        },
         LegalAction::ResolveChoice { choice_index } => {
             derive_resolve_choice_source(state, player_idx, *choice_index)
         }
@@ -401,9 +429,14 @@ mod tests {
             LegalAction::ActivateTactic,
             LegalAction::InitiateManaSearch,
             LegalAction::EnterSite,
+            LegalAction::EnterMazePath { path: mk_types::enums::MazePath::Short },
+            LegalAction::AbandonMazeEntry,
             LegalAction::InteractSite { healing: 1 },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
+            LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
+            LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::FaceVolkareFullTurn },
+            LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::FaceVolkareLimited },
             LegalAction::ResolveGladeWound {
                 choice: GladeWoundChoice::Hand,
             },
@@ -421,6 +454,7 @@ mod tests {
             LegalAction::ReturnInteractiveSkill {
                 skill_id: skill_id.clone(),
             },
+            LegalAction::RotateMasterOfChaosFree,
             LegalAction::ResolveDiscardForBonus {
                 choice_index: 0,
                 discard_count: 1,
@@ -546,6 +580,14 @@ mod tests {
                 new_mana_token_color: None,
             },
             LegalAction::ResolveHexCostReduction { coordinate: hex },
+            LegalAction::AddRampagingHex { hex },
+            LegalAction::ConfirmRampagingChallenge,
+            LegalAction::EndMovement,
+            LegalAction::ResolvePursuitMove { target: hex },
+            LegalAction::ResolveControlOverOffers {
+                remove_middle_aa: false,
+                remove_middle_spell: false,
+            },
             LegalAction::ResolveTerrainCostReduction {
                 terrain: Terrain::Plains,
             },
@@ -606,6 +648,12 @@ mod tests {
             add(
                 base_state(in_combat),
                 LegalAction::UseSkill {
+                    skill_id: skill_id.clone(),
+                },
+            );
+            add(
+                base_state(in_combat),
+                LegalAction::FlipSkillBack {
                     skill_id: skill_id.clone(),
                 },
             );
@@ -843,5 +891,18 @@ mod tests {
 
         let vocab_entries: BTreeSet<&str> = SOURCE_VOCAB.values().iter().copied().collect();
         assert_eq!(derived, vocab_entries);
+
+        // Verify FlipSkillBack maps to distinct normal vs combat source IDs (not swapped).
+        let flip_action = LegalAction::FlipSkillBack {
+            skill_id: SkillId::from(mk_data::skills::SKILL_KRANG_ARCANE_DISGUISE),
+        };
+        assert_eq!(
+            derive_source(&flip_action, &base_state(false), 0),
+            SOURCE_VOCAB.encode(SOURCE_NORMAL_FLIP_SKILL_BACK)
+        );
+        assert_eq!(
+            derive_source(&flip_action, &base_state(true), 0),
+            SOURCE_VOCAB.encode(SOURCE_COMBAT_FLIP_SKILL_BACK)
+        );
     }
 }

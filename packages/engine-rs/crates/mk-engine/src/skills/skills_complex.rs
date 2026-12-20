@@ -19,31 +19,99 @@ use super::activation as skills;
 // Puppet Master + Shapeshift skill handlers
 // =============================================================================
 
+/// Compute halved (rounded up) attack values grouped by element for a kept enemy token.
+/// Multi-attack enemies (`def.attacks` non-empty) sum `damage.div_ceil(2)` per attack element
+/// because `def.attack` is 0 for most multi-attack definitions.
+pub(crate) fn compute_puppet_master_attacks(token: &KeptEnemyToken) -> ElementalValues {
+    let mut ev = ElementalValues::default();
+    if let Some(attacks) = mk_data::enemies::get_enemy(token.enemy_id.as_str())
+        .and_then(|d| d.attacks)
+        .filter(|a| !a.is_empty())
+    {
+        for atk in attacks {
+            let dmg = atk.damage.div_ceil(2);
+            if dmg > 0 {
+                crate::combat::add_to_elemental(&mut ev, atk.element, dmg);
+            }
+        }
+    } else {
+        let dmg = token.attack.div_ceil(2);
+        if dmg > 0 {
+            crate::combat::add_to_elemental(&mut ev, token.attack_element, dmg);
+        }
+    }
+    ev
+}
+
+/// Phase-legal `(allow_attack, allow_block)` flags for expending a kept token with Puppet Master.
+pub(crate) fn puppet_master_expend_modes(state: &GameState, player_idx: usize) -> (bool, bool) {
+    let allow_attack = crate::combat::phase_allows_melee_attack(state, player_idx);
+    let allow_block = state.combat.as_ref().map(|c| c.phase) == Some(CombatPhase::Block);
+    (allow_attack, allow_block)
+}
+
+/// Indices into `player.kept_enemy_tokens` usable in the current combat phase.
+/// Excludes zero-attack tokens (e.g. summoners deferred to `#1482`) during Attack
+/// so they cannot be discarded for zero effect; Block remains available in Block phase.
+fn puppet_master_usable_token_indices(state: &GameState, player_idx: usize) -> Vec<usize> {
+    let (phase_attack, phase_block) = puppet_master_expend_modes(state, player_idx);
+    if !phase_attack && !phase_block {
+        return Vec::new();
+    }
+    state.players[player_idx]
+        .kept_enemy_tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, token)| {
+            let can_attack = phase_attack && compute_puppet_master_attacks(token).total() > 0;
+            (can_attack || phase_block).then_some(idx)
+        })
+        .collect()
+}
+
+/// Whether `player_idx` can currently expend a kept enemy token via Puppet Master.
+pub(crate) fn puppet_master_can_expend(state: &GameState, player_idx: usize) -> bool {
+    !puppet_master_usable_token_indices(state, player_idx).is_empty()
+}
+
+/// Map a `PuppetMasterUseMode` option index to `Some(true)` (Attack) or `Some(false)` (Block).
+pub(crate) fn puppet_master_use_mode_is_attack(
+    allow_attack: bool,
+    allow_block: bool,
+    choice_index: usize,
+) -> Option<bool> {
+    match (allow_attack, allow_block, choice_index) {
+        (true, _, 0) => Some(true),
+        (true, true, 1) | (false, true, 0) => Some(false),
+        _ => None,
+    }
+}
+
 pub(crate) fn apply_puppet_master(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    let player = &state.players[player_idx];
-    if player.kept_enemy_tokens.is_empty() {
-        return Err(ApplyError::InternalError(
-            "Puppet Master: no kept enemy tokens".into(),
-        ));
-    }
+    let can_keep = !state.players[player_idx].keepable_enemy_tokens.is_empty();
+    let can_expend = puppet_master_can_expend(state, player_idx);
 
-    if player.kept_enemy_tokens.len() == 1 {
-        // Auto-select the only token, go straight to use mode
-        setup_puppet_master_use_mode(state, player_idx, skill_id, 0);
-    } else {
-        // Multiple tokens: present selection
-        let token_indices: Vec<usize> = (0..player.kept_enemy_tokens.len()).collect();
-        super::set_skill_placeholder_choice(
-            state,
-            player_idx,
-            skill_id,
-            token_indices.len(),
-            mk_types::pending::ChoiceResolution::PuppetMasterSelectToken { token_indices },
-        );
+    match (can_keep, can_expend) {
+        (true, true) => {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                2,
+                mk_types::pending::ChoiceResolution::PuppetMasterMode,
+            );
+        }
+        (true, false) => start_puppet_master_keep(state, player_idx, skill_id),
+        (false, true) => start_puppet_master_expend(state, player_idx, skill_id)?,
+        (false, false) => {
+            return Err(ApplyError::InternalError(
+                "Puppet Master: no keepable defeated enemies or usable kept tokens".into(),
+            ));
+        }
     }
 
     Ok(ApplyResult {
@@ -53,6 +121,91 @@ pub(crate) fn apply_puppet_master(
     })
 }
 
+fn start_puppet_master_keep(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) {
+    let keepable_len = state.players[player_idx].keepable_enemy_tokens.len();
+    if keepable_len == 1 {
+        let token = state.players[player_idx].keepable_enemy_tokens.remove(0);
+        state.players[player_idx].kept_enemy_tokens.push(token);
+    } else if keepable_len > 1 {
+        let token_indices: Vec<usize> = (0..keepable_len).collect();
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            token_indices.len(),
+            mk_types::pending::ChoiceResolution::PuppetMasterKeepSelect { token_indices },
+        );
+    }
+}
+
+fn start_puppet_master_expend(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+) -> Result<(), ApplyError> {
+    let usable_indices = puppet_master_usable_token_indices(state, player_idx);
+    if usable_indices.is_empty() {
+        return Err(ApplyError::InternalError(
+            "Puppet Master: no usable kept enemy tokens".into(),
+        ));
+    }
+    if usable_indices.len() == 1 {
+        setup_puppet_master_use_mode(state, player_idx, skill_id, usable_indices[0]);
+    } else {
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            usable_indices.len(),
+            mk_types::pending::ChoiceResolution::PuppetMasterSelectToken {
+                token_indices: usable_indices,
+            },
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn execute_puppet_master_mode(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    choice_index: usize,
+) -> Result<(), String> {
+    match choice_index {
+        0 => {
+            if state.players[player_idx].keepable_enemy_tokens.is_empty() {
+                return Err("Puppet Master: no keepable defeated enemies".into());
+            }
+            start_puppet_master_keep(state, player_idx, skill_id);
+            Ok(())
+        }
+        1 => {
+            if !puppet_master_can_expend(state, player_idx) {
+                return Err("Puppet Master: cannot expend a kept token in this phase".into());
+            }
+            start_puppet_master_expend(state, player_idx, skill_id).map_err(|e| format!("{e:?}"))
+        }
+        _ => Err("Puppet Master: invalid mode choice index".into()),
+    }
+}
+
+pub(crate) fn execute_puppet_master_keep_select(
+    state: &mut GameState,
+    player_idx: usize,
+    token_index: usize,
+) -> Result<(), String> {
+    let player = &mut state.players[player_idx];
+    if token_index >= player.keepable_enemy_tokens.len() {
+        return Err("Puppet Master: keepable enemy token index out of range".into());
+    }
+    let token = player.keepable_enemy_tokens.remove(token_index);
+    player.kept_enemy_tokens.push(token);
+    Ok(())
+}
 
 fn setup_puppet_master_use_mode(
     state: &mut GameState,
@@ -60,25 +213,28 @@ fn setup_puppet_master_use_mode(
     skill_id: &SkillId,
     token_index: usize,
 ) {
-    let player = &state.players[player_idx];
-    let token = &player.kept_enemy_tokens[token_index];
+    let (phase_attack, allow_block) = puppet_master_expend_modes(state, player_idx);
+    let token = &state.players[player_idx].kept_enemy_tokens[token_index];
+    let attack_elements = compute_puppet_master_attacks(token);
+    let allow_attack = phase_attack && attack_elements.total() > 0;
+    let option_count = usize::from(allow_attack) + usize::from(allow_block);
+    if option_count == 0 {
+        return;
+    }
 
-    let attack_value = token.attack.div_ceil(2);
-    let attack_element = token.attack_element;
     let block_value = token.armor.div_ceil(2);
-
-    // Derive block element from enemy resistances
     let block_element = derive_block_element_from_enemy(token.enemy_id.as_str());
 
     super::set_skill_placeholder_choice(
         state,
         player_idx,
         skill_id,
-        2, // Attack or Block
+        option_count,
         mk_types::pending::ChoiceResolution::PuppetMasterUseMode {
             token_index,
-            attack_value,
-            attack_element,
+            allow_attack,
+            allow_block,
+            attack_elements,
             block_value,
             block_element,
         },
@@ -118,39 +274,62 @@ pub(crate) fn execute_puppet_master_use_mode(
     state: &mut GameState,
     player_idx: usize,
     token_index: usize,
+    allow_attack: bool,
+    allow_block: bool,
     choice_index: usize,
-    attack_value: u32,
-    attack_element: Element,
+    attack_elements: ElementalValues,
     block_value: u32,
     block_element: Element,
-) {
-    // Remove the token from kept_enemy_tokens
-    let player = &mut state.players[player_idx];
-    if token_index < player.kept_enemy_tokens.len() {
-        player.kept_enemy_tokens.remove(token_index);
+) -> Result<(), String> {
+    let is_attack = puppet_master_use_mode_is_attack(allow_attack, allow_block, choice_index)
+        .ok_or_else(|| "Puppet Master: invalid use mode index".to_string())?;
+    if token_index >= state.players[player_idx].kept_enemy_tokens.len() {
+        return Err("Puppet Master: kept enemy token index out of range".into());
     }
 
-    if choice_index == 0 {
-        // Attack: add melee attack to combat accumulator
-        let acc = &mut state.players[player_idx].combat_accumulator.attack;
-        acc.normal += attack_value;
-        match attack_element {
-            Element::Physical => acc.normal_elements.physical += attack_value,
-            Element::Fire => acc.normal_elements.fire += attack_value,
-            Element::Ice => acc.normal_elements.ice += attack_value,
-            Element::ColdFire => acc.normal_elements.cold_fire += attack_value,
+    let token = state.players[player_idx].kept_enemy_tokens.remove(token_index);
+    // If this physical token is still a defeated MapToken/VolkareTroop in the active
+    // combat, let `reconcile_combat_tokens` discard it once at `end_combat` instead of
+    // discarding it twice.
+    let deferred_to_combat_end = token.token_id.as_ref().is_some_and(|tid| {
+        state.combat.as_deref().is_some_and(|combat| {
+            combat.enemies.iter().any(|enemy| {
+                enemy.is_defeated
+                    && matches!(
+                        enemy.origin,
+                        CombatEnemyOrigin::MapToken { .. } | CombatEnemyOrigin::VolkareTroop { .. }
+                    )
+                    && enemy.token_id() == Some(tid)
+            })
+        })
+    });
+    if !deferred_to_combat_end {
+        crate::combat::discard_kept_enemy_token(&token, &mut state.enemy_tokens);
+    }
+
+    if is_attack {
+        for (element, amount) in [
+            (Element::Physical, attack_elements.physical),
+            (Element::Fire, attack_elements.fire),
+            (Element::Ice, attack_elements.ice),
+            (Element::ColdFire, attack_elements.cold_fire),
+        ] {
+            if amount > 0 {
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    player_idx,
+                    amount,
+                    CombatType::Melee,
+                    element,
+                );
+            }
         }
     } else {
-        // Block: add block value to combat accumulator
         let acc = &mut state.players[player_idx].combat_accumulator;
         acc.block += block_value;
-        match block_element {
-            Element::Physical => acc.block_elements.physical += block_value,
-            Element::Fire => acc.block_elements.fire += block_value,
-            Element::Ice => acc.block_elements.ice += block_value,
-            Element::ColdFire => acc.block_elements.cold_fire += block_value,
-        }
+        crate::combat::add_to_elemental(&mut acc.block_elements, block_element, block_value);
     }
+    Ok(())
 }
 
 
@@ -165,13 +344,10 @@ pub(crate) fn apply_shapeshift(
     let mut options: Vec<ShapeshiftCardOption> = Vec::new();
 
     for (hand_index, card_id) in player.hand.iter().enumerate() {
-        if let Some(opt) = classify_basic_action_for_shapeshift(card_id.as_str()) {
+        if classify_basic_action_for_shapeshift(card_id.as_str()).is_some() {
             options.push(ShapeshiftCardOption {
                 hand_index,
                 card_id: card_id.clone(),
-                original_type: opt.0,
-                amount: opt.1,
-                element: opt.2,
             });
         }
     }
@@ -204,40 +380,361 @@ pub(crate) fn apply_shapeshift(
 }
 
 
-/// Classify a card as a basic action eligible for Shapeshift.
-/// Returns (original_type, amount, element) or None if not eligible.
-///
-/// Eligible: cards whose basic effect is GainMove, GainAttack, GainBlock,
-/// or a Choice where the first option is GainAttack/GainBlock (rage, determination).
-pub(crate) fn classify_basic_action_for_shapeshift(card_id: &str) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
-    let def = mk_data::cards::get_basic_action_card(card_id)?;
-    if def.card_type != DeedCardType::BasicAction {
+const ALL_SHAPESHIFT_TARGETS: [mk_types::modifier::ShapeshiftTarget; 3] = [
+    mk_types::modifier::ShapeshiftTarget::Move,
+    mk_types::modifier::ShapeshiftTarget::Attack,
+    mk_types::modifier::ShapeshiftTarget::Block,
+];
+
+fn classify_shapeshift_leaf(
+    effect: &mk_types::effect::CardEffect,
+) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
+    use mk_types::effect::CardEffect;
+    use mk_types::modifier::ShapeshiftTarget;
+
+    match effect {
+        CardEffect::GainMove { amount } => Some((ShapeshiftTarget::Move, *amount, None)),
+        CardEffect::GainAttack {
+            amount,
+            combat_type: CombatType::Melee,
+            element,
+        } => Some((ShapeshiftTarget::Attack, *amount, Some(*element))),
+        CardEffect::GainBlock { amount, element } => {
+            Some((ShapeshiftTarget::Block, *amount, Some(*element)))
+        }
+        _ => None,
+    }
+}
+
+/// Collect eligible fixed Move/Melee-Attack/Block leaves from `effect`, descending
+/// into `Choice` and `Compound` only (excluding `DiscardCost`, `Ranged`/`Siege`,
+/// `GainBlockElement`, and `TerrainBasedBlock`).
+fn collect_shapeshift_leaves(
+    effect: &mk_types::effect::CardEffect,
+    out: &mut Vec<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)>,
+) {
+    use mk_types::effect::CardEffect;
+
+    match effect {
+        CardEffect::Choice { options } => {
+            for option in options {
+                collect_shapeshift_leaves(option, out);
+            }
+        }
+        CardEffect::Compound { effects } => {
+            for sub in effects {
+                collect_shapeshift_leaves(sub, out);
+            }
+        }
+        _ => {
+            if let Some(leaf) = classify_shapeshift_leaf(effect) {
+                out.push(leaf);
+            }
+        }
+    }
+}
+
+/// Classify a card as a Basic Action eligible for Shapeshift (including hero-specific
+/// Basic Actions, excluding Wounds and cards without eligible fixed M/A/B leaves).
+/// Returns `(original_type, amount, element)` for the first eligible leaf across
+/// `basic_effect` then `powered_effect`.
+pub(crate) fn classify_basic_action_for_shapeshift(
+    card_id: &str,
+) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
+    if card_id == mk_data::cards::CARD_WOUND {
+        return None;
+    }
+    let def = mk_data::cards::get_card(card_id)?;
+    if def.card_type != DeedCardType::BasicAction || shapeshift_target_types(card_id).is_empty() {
         return None;
     }
 
     classify_effect_for_shapeshift(&def.basic_effect)
+        .or_else(|| classify_effect_for_shapeshift(&def.powered_effect))
 }
 
+pub(crate) fn classify_effect_for_shapeshift(
+    effect: &mk_types::effect::CardEffect,
+) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
+    let mut leaves = Vec::new();
+    collect_shapeshift_leaves(effect, &mut leaves);
+    leaves.into_iter().next()
+}
 
-pub(crate) fn classify_effect_for_shapeshift(effect: &mk_types::effect::CardEffect) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
+/// Compute reachable Shapeshift target types for `card_id` in deterministic
+/// `[Move, Attack, Block]` order, keeping only targets that change either
+/// `basic_effect` or `powered_effect`.
+pub(crate) fn shapeshift_target_types(
+    card_id: &str,
+) -> Vec<mk_types::modifier::ShapeshiftTarget> {
+    if card_id == mk_data::cards::CARD_WOUND {
+        return Vec::new();
+    }
+    let Some(def) = mk_data::cards::get_card(card_id) else {
+        return Vec::new();
+    };
+    if def.card_type != DeedCardType::BasicAction {
+        return Vec::new();
+    }
+
+    ALL_SHAPESHIFT_TARGETS
+        .into_iter()
+        .filter(|&target| {
+            transform_effect_for_shapeshift(&def.basic_effect, target).1
+                || transform_effect_for_shapeshift(&def.powered_effect, target).1
+        })
+        .collect()
+}
+
+/// Transform eligible fixed Move/Melee-Attack/Block leaves within `effect` to
+/// `target_type`, preserving each leaf's element (Move -> Physical Attack/Block;
+/// Attack/Block -> same Element; -> Move drops Element). Returns `(effect, changed)`.
+pub(crate) fn transform_effect_for_shapeshift(
+    effect: &mk_types::effect::CardEffect,
+    target_type: mk_types::modifier::ShapeshiftTarget,
+) -> (mk_types::effect::CardEffect, bool) {
+    use mk_types::effect::CardEffect;
     use mk_types::modifier::ShapeshiftTarget;
 
-    match effect {
-        mk_types::effect::CardEffect::GainMove { amount } => {
-            Some((ShapeshiftTarget::Move, *amount, None))
+    if let Some((orig, amount, element)) = classify_shapeshift_leaf(effect) {
+        if orig != target_type {
+            let converted = match target_type {
+                ShapeshiftTarget::Move => CardEffect::GainMove { amount },
+                ShapeshiftTarget::Attack => CardEffect::GainAttack {
+                    amount,
+                    combat_type: CombatType::Melee,
+                    element: element.unwrap_or(Element::Physical),
+                },
+                ShapeshiftTarget::Block => CardEffect::GainBlock {
+                    amount,
+                    element: element.unwrap_or(Element::Physical),
+                },
+            };
+            return (converted, true);
         }
-        mk_types::effect::CardEffect::GainAttack { amount, element, .. } => {
-            Some((ShapeshiftTarget::Attack, *amount, Some(*element)))
-        }
-        mk_types::effect::CardEffect::GainBlock { amount, element } => {
-            Some((ShapeshiftTarget::Block, *amount, Some(*element)))
-        }
-        mk_types::effect::CardEffect::Choice { options } => {
-            // For Choice cards like Rage (Attack 2 or Block 2), classify by first option
-            options.first().and_then(classify_effect_for_shapeshift)
-        }
-        _ => None,
+        return (effect.clone(), false);
     }
+
+    match effect {
+        CardEffect::Choice { options } => {
+            let orig_leaves: Vec<_> = options
+                .iter()
+                .filter_map(classify_shapeshift_leaf)
+                .collect();
+            let mut introduced_change = false;
+            let mut seen_leaves = Vec::new();
+            let mut new_options = Vec::with_capacity(options.len());
+            for opt in options {
+                let (transformed, opt_changed) = transform_effect_for_shapeshift(opt, target_type);
+                let leaf = classify_shapeshift_leaf(&transformed);
+                if let Some(leaf) = leaf {
+                    if seen_leaves.contains(&leaf) {
+                        continue;
+                    }
+                    seen_leaves.push(leaf);
+                }
+                if opt_changed && leaf.is_none_or(|l| !orig_leaves.contains(&l)) {
+                    introduced_change = true;
+                }
+                new_options.push(transformed);
+            }
+            if !introduced_change {
+                (effect.clone(), false)
+            } else {
+                (CardEffect::Choice { options: new_options }, true)
+            }
+        }
+        CardEffect::Compound { effects } => {
+            let mut changed = false;
+            let mut new_effects = Vec::with_capacity(effects.len());
+            for sub in effects {
+                let (transformed, sub_changed) = transform_effect_for_shapeshift(sub, target_type);
+                changed |= sub_changed;
+                new_effects.push(transformed);
+            }
+            if !changed {
+                (effect.clone(), false)
+            } else {
+                (CardEffect::Compound { effects: new_effects }, true)
+            }
+        }
+        _ => (effect.clone(), false),
+    }
+}
+
+fn introduced_shapeshift_leaves(
+    orig: &mk_types::effect::CardEffect,
+    transformed: &mk_types::effect::CardEffect,
+) -> Vec<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
+    use mk_types::effect::CardEffect;
+
+    match (orig, transformed) {
+        (
+            CardEffect::Choice { options: orig_opts },
+            CardEffect::Choice { options: new_opts },
+        ) => {
+            let orig_leaves: Vec<_> = orig_opts
+                .iter()
+                .filter_map(classify_shapeshift_leaf)
+                .collect();
+            new_opts
+                .iter()
+                .filter_map(classify_shapeshift_leaf)
+                .filter(|leaf| !orig_leaves.contains(leaf))
+                .collect()
+        }
+        _ => {
+            let mut leaves = Vec::new();
+            collect_shapeshift_leaves(transformed, &mut leaves);
+            let mut orig_leaves = Vec::new();
+            collect_shapeshift_leaves(orig, &mut orig_leaves);
+            leaves
+                .into_iter()
+                .filter(|leaf| !orig_leaves.contains(leaf))
+                .collect()
+        }
+    }
+}
+
+/// Summarize qualifying transformed leaves for `card_id` converted to `target_type`:
+/// returns `(uniform_amount, max_amount, uniform_element)` across all basic/powered
+/// leaves genuinely introduced by the transformation.
+pub(crate) fn shapeshift_target_summary(
+    card_id: &str,
+    target_type: mk_types::modifier::ShapeshiftTarget,
+) -> (Option<u32>, u32, Option<Element>) {
+    let Some(def) = mk_data::cards::get_card(card_id) else {
+        return (None, 0, None);
+    };
+    let mut introduced = Vec::new();
+    for raw in [&def.basic_effect, &def.powered_effect] {
+        let (transformed, changed) = transform_effect_for_shapeshift(raw, target_type);
+        if changed {
+            introduced.extend(introduced_shapeshift_leaves(raw, &transformed));
+        }
+    }
+    let Some(&(_, first_amt, first_elem)) = introduced.first() else {
+        return (None, 0, None);
+    };
+    let uniform_amount = introduced
+        .iter()
+        .all(|&(_, amt, _)| amt == first_amt)
+        .then_some(first_amt);
+    let max_amount = introduced
+        .iter()
+        .map(|&(_, amt, _)| amt)
+        .max()
+        .unwrap_or(0);
+    let uniform_element = introduced
+        .iter()
+        .all(|&(_, _, elem)| elem == first_elem)
+        .then_some(first_elem)
+        .flatten();
+    (uniform_amount, max_amount, uniform_element)
+}
+
+/// Find the first `ShapeshiftActive` modifier matching `card_id` for `player_idx`
+/// that introduces a genuinely new, combat-phase-useful transformation for `effect`,
+/// returning `(modifier_index, transformed_effect)`.
+fn find_transforming_shapeshift(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &str,
+    effect: &mk_types::effect::CardEffect,
+) -> Option<(usize, mk_types::effect::CardEffect)> {
+    use mk_types::effect::CardEffect;
+
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.iter().enumerate().find_map(|(idx, m)| {
+        if !crate::modifiers::modifier_applies_to_player(m, player_id) {
+            return None;
+        }
+        match &m.effect {
+            mk_types::modifier::ModifierEffect::ShapeshiftActive {
+                target_card_id,
+                target_type,
+                ..
+            } if target_card_id.as_str() == card_id => {
+                let (transformed, changed) =
+                    transform_effect_for_shapeshift(effect, *target_type);
+                if !changed {
+                    return None;
+                }
+                if let (
+                    CardEffect::Choice { options: orig_opts },
+                    CardEffect::Choice { options: new_opts },
+                ) = (effect, &transformed)
+                {
+                    let orig_leaves: Vec<_> = orig_opts
+                        .iter()
+                        .filter_map(classify_shapeshift_leaf)
+                        .collect();
+                    let has_useful_new_option = new_opts.iter().any(|opt| {
+                        let phase_useful = state.combat.as_ref().is_none_or(|combat| {
+                            !crate::legal_actions::cards::is_combat_effect_dominated(
+                                state,
+                                player_idx,
+                                combat.phase,
+                                opt,
+                            )
+                        });
+                        phase_useful
+                            && classify_shapeshift_leaf(opt)
+                                .is_some_and(|leaf| !orig_leaves.contains(&leaf))
+                    });
+                    if !has_useful_new_option {
+                        return None;
+                    }
+                }
+                Some((idx, transformed))
+            }
+            _ => None,
+        }
+    })
+}
+
+/// Apply the first transforming `ShapeshiftActive` modifier for `card_id` without
+/// consuming it. Returns `Cow::Owned` iff the effect was transformed.
+pub(crate) fn apply_shapeshift_for_card<'a>(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &str,
+    effect: &'a mk_types::effect::CardEffect,
+) -> std::borrow::Cow<'a, mk_types::effect::CardEffect> {
+    match find_transforming_shapeshift(state, player_idx, card_id, effect) {
+        Some((_, transformed)) => std::borrow::Cow::Owned(transformed),
+        None => std::borrow::Cow::Borrowed(effect),
+    }
+}
+
+/// Consume the first transforming `ShapeshiftActive` modifier matching `card_id`
+/// for `effect`, returning `true` if a charge was consumed.
+pub(crate) fn consume_shapeshift_charge(
+    state: &mut GameState,
+    player_idx: usize,
+    card_id: &str,
+    effect: &mk_types::effect::CardEffect,
+) -> bool {
+    let Some((idx, _)) = find_transforming_shapeshift(state, player_idx, card_id, effect) else {
+        return false;
+    };
+    state.active_modifiers.remove(idx);
+    true
+}
+
+/// Apply and consume the first transforming `ShapeshiftActive` modifier for `card_id`.
+pub(crate) fn consume_shapeshift_for_card(
+    state: &mut GameState,
+    player_idx: usize,
+    card_id: &str,
+    effect: mk_types::effect::CardEffect,
+) -> mk_types::effect::CardEffect {
+    let Some((idx, transformed)) = find_transforming_shapeshift(state, player_idx, card_id, &effect)
+    else {
+        return effect;
+    };
+    state.active_modifiers.remove(idx);
+    transformed
 }
 
 
@@ -247,15 +744,7 @@ pub(crate) fn setup_shapeshift_type_select(
     skill_id: &SkillId,
     card_opt: &mk_types::pending::ShapeshiftCardOption,
 ) {
-    use mk_types::modifier::ShapeshiftTarget;
-
-    // Build 2 options: the two types other than the original
-    let all_types = [ShapeshiftTarget::Move, ShapeshiftTarget::Attack, ShapeshiftTarget::Block];
-    let target_types: Vec<ShapeshiftTarget> = all_types
-        .iter()
-        .filter(|t| **t != card_opt.original_type)
-        .copied()
-        .collect();
+    let target_types = shapeshift_target_types(card_opt.card_id.as_str());
 
     super::set_skill_placeholder_choice(
         state,
@@ -265,9 +754,6 @@ pub(crate) fn setup_shapeshift_type_select(
         mk_types::pending::ChoiceResolution::ShapeshiftTypeSelect {
             card_id: card_opt.card_id.clone(),
             hand_index: card_opt.hand_index,
-            original_type: card_opt.original_type,
-            amount: card_opt.amount,
-            element: card_opt.element,
         },
     );
 }
@@ -287,43 +773,31 @@ pub(crate) fn execute_shapeshift_card_select(
 }
 
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_shapeshift_type_select(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
     card_id: &CardId,
-    _hand_index: usize,
-    original_type: mk_types::modifier::ShapeshiftTarget,
-    _amount: u32,
-    element: Option<Element>,
     choice_index: usize,
 ) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ShapeshiftTarget};
 
-    let all_types = [ShapeshiftTarget::Move, ShapeshiftTarget::Attack, ShapeshiftTarget::Block];
-    let target_types: Vec<ShapeshiftTarget> = all_types
-        .iter()
-        .filter(|t| **t != original_type)
-        .copied()
-        .collect();
-
-    if choice_index >= target_types.len() {
+    let target_types = shapeshift_target_types(card_id.as_str());
+    let Some(&target_type) = target_types.get(choice_index) else {
         return;
-    }
+    };
 
-    let target_type = target_types[choice_index];
-
-    // Determine combat_type and element for the new type
+    // Per-leaf elements are preserved dynamically at transformation time.
+    let (_, _, summary_element) = shapeshift_target_summary(card_id.as_str(), target_type);
     let (combat_type, new_element) = match target_type {
         ShapeshiftTarget::Move => (None, None),
         ShapeshiftTarget::Attack => (
             Some(CombatType::Melee),
-            Some(element.unwrap_or(Element::Physical)),
+            Some(summary_element.unwrap_or(Element::Physical)),
         ),
         ShapeshiftTarget::Block => (
             None,
-            Some(element.unwrap_or(Element::Physical)),
+            Some(summary_element.unwrap_or(Element::Physical)),
         ),
     };
 
@@ -360,8 +834,139 @@ pub(crate) fn has_shapeshift_eligible_cards_excluding(
 
 
 // =============================================================================
-// Secret Ways, Regenerate, Dueling skill handlers
+// Goldyx Flight, Secret Ways, Regenerate, Dueling skill handlers
 // =============================================================================
+
+/// Compute all legal destination options for Goldyx's Flight, sorted deterministically
+/// by `(move_cost, coord.q, coord.r)`.
+///
+/// - Distance 1 (`neighbors`): `move_cost: 0` if `is_safe_space`.
+/// - Distance 2 (`hexes_within_distance_2` minus distance <= 1): `move_cost: 2` only when
+///   `player.move_points >= 2`, destination is `is_safe_space`, and at least one common
+///   neighbor exists in `state.map.hexes` (revealed intermediate hex).
+pub(crate) fn flight_destinations(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<mk_types::pending::FlightOption> {
+    use mk_types::pending::FlightOption;
+
+    let player = &state.players[player_idx];
+    let Some(pos) = player.position else {
+        return Vec::new();
+    };
+
+    let mut options = Vec::new();
+    let pos_neighbors = pos.neighbors();
+
+    for coord in pos_neighbors {
+        if crate::movement::is_safe_space(state, player_idx, coord) {
+            options.push(FlightOption {
+                coord,
+                move_cost: 0,
+            });
+        }
+    }
+
+    if player.move_points >= 2 {
+        for coord in pos.hexes_within_distance_2() {
+            if pos.distance(coord) != 2 {
+                continue;
+            }
+            if !crate::movement::is_safe_space(state, player_idx, coord) {
+                continue;
+            }
+            let has_revealed_bridge = coord
+                .neighbors()
+                .iter()
+                .any(|mid| pos_neighbors.contains(mid) && state.map.hexes.contains_key(&mid.key()));
+            if has_revealed_bridge {
+                options.push(FlightOption {
+                    coord,
+                    move_cost: 2,
+                });
+            }
+        }
+    }
+
+    options.sort_by_key(|opt| (opt.move_cost, opt.coord.q, opt.coord.r));
+    options
+}
+
+pub(crate) fn apply_flight(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    undo: Option<&mut UndoStack>,
+) -> Result<ApplyResult, ApplyError> {
+    use mk_types::pending::ChoiceResolution;
+
+    let options = flight_destinations(state, player_idx);
+    if options.is_empty() {
+        return Err(ApplyError::InternalError(
+            "Flight: no safe destinations available".into(),
+        ));
+    }
+
+    if options.len() == 1 {
+        execute_flight_destination(state, player_idx, &options[0], undo)
+            .map_err(ApplyError::InternalError)?;
+    } else {
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            options.len(),
+            ChoiceResolution::FlightDestination { options },
+        );
+    }
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(crate) fn execute_flight_destination(
+    state: &mut GameState,
+    player_idx: usize,
+    option: &mk_types::pending::FlightOption,
+    undo: Option<&mut UndoStack>,
+) -> Result<(), String> {
+    let from = state.players[player_idx]
+        .position
+        .ok_or_else(|| "Flight: player has no position".to_string())?;
+    if state.players[player_idx].move_points < option.move_cost {
+        return Err("Flight: insufficient move points".to_string());
+    }
+    if !crate::movement::is_safe_space(state, player_idx, option.coord) {
+        return Err("Flight: destination is not a safe space".to_string());
+    }
+
+    let player = &mut state.players[player_idx];
+    player.move_points -= option.move_cost;
+    player.position = Some(option.coord);
+    player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+    player.units_recruited_this_interaction.clear();
+
+    let mut revealed =
+        crate::movement::reveal_garrison_at_adjacent_sites(state, player_idx, from, option.coord);
+    if let Some(hex) = state.map.hexes.get_mut(&option.coord.key()) {
+        if let Some(ref mut ruins_token) = hex.ruins_token {
+            if !ruins_token.is_revealed {
+                ruins_token.is_revealed = true;
+                revealed = true;
+            }
+        }
+    }
+    if revealed {
+        if let Some(u) = undo {
+            u.set_checkpoint();
+        }
+    }
+
+    Ok(())
+}
 
 pub(crate) fn apply_secret_ways(
     state: &mut GameState,
@@ -844,21 +1449,28 @@ pub(crate) fn resolve_dueling_fame_bonus(
 }
 
 
-/// Mark unit involvement on the DuelingTarget modifier.
-/// Called when any unit combat ability is activated.
+/// Mark unit involvement on matching `DuelingTarget` modifiers owned by `player_idx`.
+///
+/// When `target_enemy_id` is `Some(enemy_id)` (e.g. damage assignment or Banner of Fear),
+/// only modifiers targeting that enemy are marked. When `None` (e.g. pooled unit combat
+/// abilities), all Dueling targets owned by the player are marked.
 pub(crate) fn mark_dueling_unit_involvement(
     state: &mut GameState,
     player_idx: usize,
+    target_enemy_id: Option<&str>,
 ) {
     let player_id = &state.players[player_idx].id;
     for m in &mut state.active_modifiers {
         if crate::modifiers::modifier_applies_to_player(m, player_id) {
             if let mk_types::modifier::ModifierEffect::DuelingTarget {
+                ref enemy_instance_id,
                 ref mut unit_involved,
                 ..
             } = m.effect
             {
-                *unit_involved = true;
+                if target_enemy_id.is_none_or(|id| enemy_instance_id == id) {
+                    *unit_involved = true;
+                }
             }
         }
     }
@@ -920,18 +1532,13 @@ pub(crate) fn apply_invocation(
         }
     }
 
-    if options.len() == 1 {
-        // Auto-resolve single option
-        execute_invocation(state, player_idx, &options[0]);
-    } else {
-        super::set_skill_placeholder_choice(
-            state,
-            player_idx,
-            skill_id,
-            options.len(),
-            ChoiceResolution::InvocationDiscard { options },
-        );
-    }
+    super::set_skill_placeholder_choice(
+        state,
+        player_idx,
+        skill_id,
+        options.len(),
+        ChoiceResolution::InvocationDiscard { options },
+    );
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -949,21 +1556,18 @@ pub(crate) fn execute_invocation(
 ) {
     let player = &mut state.players[player_idx];
 
-    // Remove first matching card from hand
-    if let Some(pos) = player.hand.iter().position(|c| *c == opt.card_id) {
-        player.hand.remove(pos);
-        if opt.is_wound {
-            state.wound_pile_count = Some(state.wound_pile_count.unwrap_or(0) + 1);
-        } else {
-            state.players[player_idx].discard.push(opt.card_id.clone());
-        }
-        state.players[player_idx]
-            .flags
-            .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
-    }
+    // Remove first matching card from hand; bail out if missing so no mana is conjured.
+    let Some(pos) = player.hand.iter().position(|c| *c == opt.card_id) else {
+        return;
+    };
+    player.hand.remove(pos);
+    player.discard.push(opt.card_id.clone());
+    player
+        .flags
+        .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
 
     // Gain mana token
-    state.players[player_idx].pure_mana.push(ManaToken {
+    player.pure_mana.push(ManaToken {
         color: opt.mana_color,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
@@ -975,6 +1579,23 @@ pub(crate) fn execute_invocation(
 // Polarization skill handler
 // =============================================================================
 
+fn polarization_source_dice(
+    state: &GameState,
+    player_idx: usize,
+    is_day: bool,
+) -> impl Iterator<Item = &SourceDie> {
+    crate::mana::spendable_source_dice(
+        state,
+        player_idx,
+        crate::mana::source_dice_budget(state, player_idx),
+    )
+    .filter(move |die| {
+        !die.is_depleted
+            || (die.color == ManaColor::Black && is_day)
+            || (die.color == ManaColor::Gold && !is_day)
+    })
+}
+
 pub(crate) fn apply_polarization(
     state: &mut GameState,
     player_idx: usize,
@@ -982,7 +1603,7 @@ pub(crate) fn apply_polarization(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::{ChoiceResolution, PolarizationOption, PolarizationSourceType};
 
-    let is_day = state.time_of_day == TimeOfDay::Day;
+    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
 
     fn opposite_basic(c: ManaColor) -> Option<ManaColor> {
         match c {
@@ -995,20 +1616,25 @@ pub(crate) fn apply_polarization(
     }
 
     let mut options: Vec<PolarizationOption> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = std::collections::BTreeSet::new();
 
     // 1. Tokens
     let player = &state.players[player_idx];
     for (idx, token) in player.pure_mana.iter().enumerate() {
         // Basic color → opposite
         if let Some(target) = opposite_basic(token.color) {
-            let key = (PolarizationSourceType::Token, token.color, target);
+            let key = (
+                PolarizationSourceType::Token,
+                token.color,
+                target,
+                token.cannot_power_spells,
+            );
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Token,
                     source_color: token.color,
                     target_color: target,
-                    cannot_power_spells: false,
+                    cannot_power_spells: token.cannot_power_spells,
                     token_index: Some(idx),
                     die_id: None,
                 });
@@ -1017,7 +1643,7 @@ pub(crate) fn apply_polarization(
         // Black (day) → any basic (cannot_power_spells)
         if token.color == ManaColor::Black && is_day {
             for target in &[ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White] {
-                let key = (PolarizationSourceType::Token, ManaColor::Black, *target);
+                let key = (PolarizationSourceType::Token, ManaColor::Black, *target, true);
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Token,
@@ -1032,13 +1658,18 @@ pub(crate) fn apply_polarization(
         }
         // Gold (night) → Black
         if token.color == ManaColor::Gold && !is_day {
-            let key = (PolarizationSourceType::Token, ManaColor::Gold, ManaColor::Black);
+            let key = (
+                PolarizationSourceType::Token,
+                ManaColor::Gold,
+                ManaColor::Black,
+                token.cannot_power_spells,
+            );
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Token,
                     source_color: ManaColor::Gold,
                     target_color: ManaColor::Black,
-                    cannot_power_spells: false,
+                    cannot_power_spells: token.cannot_power_spells,
                     token_index: Some(idx),
                     die_id: None,
                 });
@@ -1056,7 +1687,7 @@ pub(crate) fn apply_polarization(
         if count > 0 {
             let src = ManaColor::from(basic);
             if let Some(target) = opposite_basic(src) {
-                let key = (PolarizationSourceType::Crystal, src, target);
+                let key = (PolarizationSourceType::Crystal, src, target, false);
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Crystal,
@@ -1072,10 +1703,10 @@ pub(crate) fn apply_polarization(
     }
 
     // 3. Source dice
-    for die in crate::mana::exact_source_dice(state, player_idx) {
+    for die in polarization_source_dice(state, player_idx, is_day) {
         // Basic → opposite
         if let Some(target) = opposite_basic(die.color) {
-            let key = (PolarizationSourceType::Die, die.color, target);
+            let key = (PolarizationSourceType::Die, die.color, target, false);
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Die,
@@ -1090,7 +1721,7 @@ pub(crate) fn apply_polarization(
         // Black (day) → any basic
         if die.color == ManaColor::Black && is_day {
             for target in &[ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White] {
-                let key = (PolarizationSourceType::Die, ManaColor::Black, *target);
+                let key = (PolarizationSourceType::Die, ManaColor::Black, *target, true);
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Die,
@@ -1105,7 +1736,7 @@ pub(crate) fn apply_polarization(
         }
         // Gold (night) → Black
         if die.color == ManaColor::Gold && !is_day {
-            let key = (PolarizationSourceType::Die, ManaColor::Gold, ManaColor::Black);
+            let key = (PolarizationSourceType::Die, ManaColor::Gold, ManaColor::Black, false);
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Die,
@@ -1155,68 +1786,76 @@ pub(crate) fn execute_polarization(
 ) -> bool {
     use mk_types::pending::PolarizationSourceType;
 
+    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
+
     match opt.source_type {
         PolarizationSourceType::Token => {
-            // Remove the token at the given index (or first matching color)
+            // Remove the token at the given index (or first matching color + restriction)
             let player = &mut state.players[player_idx];
             if let Some(idx) = opt.token_index {
                 if idx < player.pure_mana.len() && player.pure_mana[idx].color == opt.source_color {
                     player.pure_mana.remove(idx);
-                } else if let Some(pos) = player.pure_mana.iter().position(|t| t.color == opt.source_color) {
+                } else if let Some(pos) = player.pure_mana.iter().position(|t| {
+                    t.color == opt.source_color
+                        && (opt.source_color == ManaColor::Black
+                            || t.cannot_power_spells == opt.cannot_power_spells)
+                }) {
                     player.pure_mana.remove(pos);
+                } else if let Some(pos) =
+                    player.pure_mana.iter().position(|t| t.color == opt.source_color)
+                {
+                    player.pure_mana.remove(pos);
+                } else {
+                    return false;
                 }
+            } else {
+                return false;
             }
         }
         PolarizationSourceType::Crystal => {
             let player = &mut state.players[player_idx];
-            if let Some(basic) = opt.source_color.to_basic() {
-                let crystal = match basic {
-                    BasicManaColor::Red => &mut player.crystals.red,
-                    BasicManaColor::Blue => &mut player.crystals.blue,
-                    BasicManaColor::Green => &mut player.crystals.green,
-                    BasicManaColor::White => &mut player.crystals.white,
-                };
-                if *crystal > 0 {
-                    *crystal -= 1;
-                    match basic {
-                        BasicManaColor::Red => player.spent_crystals_this_turn.red += 1,
-                        BasicManaColor::Blue => player.spent_crystals_this_turn.blue += 1,
-                        BasicManaColor::Green => player.spent_crystals_this_turn.green += 1,
-                        BasicManaColor::White => player.spent_crystals_this_turn.white += 1,
-                    }
-                }
+            let Some(basic) = opt.source_color.to_basic() else {
+                return false;
+            };
+            let crystal = match basic {
+                BasicManaColor::Red => &mut player.crystals.red,
+                BasicManaColor::Blue => &mut player.crystals.blue,
+                BasicManaColor::Green => &mut player.crystals.green,
+                BasicManaColor::White => &mut player.crystals.white,
+            };
+            if *crystal == 0 {
+                return false;
             }
-            // Gain target crystal (polarization crystal→crystal keeps it as crystal)
-            if let Some(target_basic) = opt.target_color.to_basic() {
-                let target_crystal = match target_basic {
-                    BasicManaColor::Red => &mut state.players[player_idx].crystals.red,
-                    BasicManaColor::Blue => &mut state.players[player_idx].crystals.blue,
-                    BasicManaColor::Green => &mut state.players[player_idx].crystals.green,
-                    BasicManaColor::White => &mut state.players[player_idx].crystals.white,
-                };
-                if *target_crystal < 3 {
-                    *target_crystal += 1;
-                }
+            *crystal -= 1;
+            match basic {
+                BasicManaColor::Red => player.spent_crystals_this_turn.red += 1,
+                BasicManaColor::Blue => player.spent_crystals_this_turn.blue += 1,
+                BasicManaColor::Green => player.spent_crystals_this_turn.green += 1,
+                BasicManaColor::White => player.spent_crystals_this_turn.white += 1,
             }
-            return true; // Crystal→Crystal, no token added
         }
         PolarizationSourceType::Die => {
             let Some(die_id) = opt.die_id.as_ref().filter(|id| {
-                crate::mana::exact_source_dice(state, player_idx)
+                polarization_source_dice(state, player_idx, is_day)
                     .any(|die| die.id == **id && die.color == opt.source_color)
             }) else {
                 return false;
             };
-            if !crate::mana::spend_source_die(state, player_idx, die_id.as_str(), false) {
+            if !crate::mana::spend_source_die(state, player_idx, die_id.as_str()) {
                 return false;
             }
         }
     }
 
-    // Gain target mana token (for Token and Die sources)
+    let source = match opt.source_type {
+        PolarizationSourceType::Crystal => ManaTokenSource::Crystal,
+        PolarizationSourceType::Token | PolarizationSourceType::Die => ManaTokenSource::Effect,
+    };
+
+    // Gain target mana token
     state.players[player_idx].pure_mana.push(ManaToken {
         color: opt.target_color,
-        source: ManaTokenSource::Effect,
+        source,
         cannot_power_spells: opt.cannot_power_spells,
     });
     true
@@ -1226,6 +1865,33 @@ pub(crate) fn execute_polarization(
 // =============================================================================
 // Curse skill handler (3-step)
 // =============================================================================
+
+pub(crate) fn curse_eligible_enemies<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    combat: &'a CombatState,
+) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
+    let player_id = &state.players[player_idx].id;
+    let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
+    combat.enemies.iter().filter(move |e| {
+        if e.is_defeated || e.is_volkare() {
+            return false;
+        }
+        if !is_ranged_siege {
+            return true;
+        }
+        crate::combat_resolution::enemy_definition(e).is_some_and(|def| {
+            crate::combat_resolution::enemy_fortification(
+                combat,
+                e,
+                def,
+                &state.active_modifiers,
+                Some(player_id),
+            )
+            .allows(CombatType::Ranged)
+        })
+    })
+}
 
 pub(crate) fn apply_curse(
     state: &mut GameState,
@@ -1239,15 +1905,7 @@ pub(crate) fn apply_curse(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Curse: not in combat".into()))?;
 
-    let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
-
-    let eligible: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| {
-            !e.is_defeated
-                && (!is_ranged_siege || !is_enemy_fortified(e.enemy_id.as_str()))
-        })
+    let eligible: Vec<String> = curse_eligible_enemies(state, player_idx, combat)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -1299,8 +1957,11 @@ pub(crate) fn setup_curse_mode(
     else {
         return;
     };
+    if enemy.is_volkare() {
+        return;
+    }
 
-    let enemy_def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str());
+    let enemy_def = combat_resolution::enemy_definition(enemy);
     let has_ai = enemy_def
         .map(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))
         .unwrap_or(false);
@@ -1344,69 +2005,36 @@ pub(crate) fn execute_curse_mode(
     player_idx: usize,
     skill_id: &SkillId,
     enemy_instance_id: &str,
-    has_multi_attack: bool,
     choice_index: usize,
 ) {
-    use mk_types::pending::ChoiceResolution;
-
     if choice_index == 0 {
         // Attack -1
-        if has_multi_attack {
-            // Need to choose which attack index
-            let enemy_def = {
-                let Some(combat) = state.combat.as_deref() else {
-                    return;
-                };
-                let Some(enemy) = combat
-                    .enemies
-                    .iter()
-                    .find(|e| e.instance_id.as_str() == enemy_instance_id)
-                else {
-                    return;
-                };
-                mk_data::enemies::get_enemy(enemy.enemy_id.as_str())
-            };
-            let num_attacks = enemy_def.map(mk_data::enemies::attack_count).unwrap_or(1);
-            super::set_skill_placeholder_choice(
-                state,
-                player_idx,
-                skill_id,
-                num_attacks,
-                ChoiceResolution::CurseAttackIndex {
-                    enemy_instance_id: enemy_instance_id.to_string(),
-                    attack_count: num_attacks,
-                },
-            );
-        } else {
-            // Single attack: apply directly
-            skills::push_enemy_attack_modifier(
-                state,
-                player_idx,
-                skill_id,
-                enemy_instance_id,
-                -(CURSE_ATTACK_REDUCTION as i32),
-                None,
-            );
-        }
-    } else {
-        // Armor -1 (choice_index == 1)
-        skills::push_skill_modifier(
+        super::resolve_enemy_attack_index_or_apply(
             state,
             player_idx,
             skill_id,
-            mk_types::modifier::ModifierDuration::Combat,
-            mk_types::modifier::ModifierScope::OneEnemy {
-                enemy_id: enemy_instance_id.to_string(),
+            enemy_instance_id,
+            mk_types::pending::EnemyAttackIndexTarget::Curse,
+            |state| {
+                skills::push_enemy_attack_modifier(
+                    state,
+                    player_idx,
+                    skill_id,
+                    enemy_instance_id,
+                    -(CURSE_ATTACK_REDUCTION as i32),
+                    None,
+                );
             },
-            mk_types::modifier::ModifierEffect::EnemyStat {
-                stat: mk_types::modifier::EnemyStat::Armor,
-                amount: -(CURSE_ARMOR_REDUCTION as i32),
-                minimum: 1,
-                attack_index: None,
-                per_resistance: false,
-                fortified_amount: None,
-                exclude_resistance: None,
-            },
+        );
+    } else {
+        // Armor -1 (choice_index == 1)
+        skills::push_enemy_armor_modifier(
+            state,
+            player_idx,
+            skill_id,
+            enemy_instance_id,
+            -(CURSE_ARMOR_REDUCTION as i32),
+            1,
         );
     }
 }
@@ -1435,6 +2063,22 @@ pub(crate) fn execute_curse_attack_index(
 // Forked Lightning skill handler (iterative loop)
 // =============================================================================
 
+/// Eligible undefeated, non-Volkare enemies for Braevalar's Forked Lightning
+/// not yet included in `already_targeted`. Shared across skill activation,
+/// execution, and `choice_description` so labels and indices never drift.
+pub(crate) fn forked_lightning_eligible_enemies<'a>(
+    combat: &'a CombatState,
+    already_targeted: &'a [String],
+) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
+    combat.enemies.iter().filter(move |e| {
+        !e.is_defeated
+            && !e.is_volkare()
+            && !already_targeted
+                .iter()
+                .any(|targeted| targeted.as_str() == e.instance_id.as_str())
+    })
+}
+
 pub(crate) fn apply_forked_lightning(
     state: &mut GameState,
     player_idx: usize,
@@ -1447,10 +2091,7 @@ pub(crate) fn apply_forked_lightning(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Forked Lightning: not in combat".into()))?;
 
-    let eligible: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| !e.is_defeated)
+    let eligible: Vec<String> = forked_lightning_eligible_enemies(combat, &[])
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -1515,15 +2156,12 @@ pub(crate) fn execute_forked_lightning_target(
 ) {
     use mk_types::pending::ChoiceResolution;
 
-    // Build eligible list (alive, not already targeted)
+    // Build eligible list (alive, non-Volkare, not already targeted)
     let eligible: Vec<String> = {
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
-        combat
-            .enemies
-            .iter()
-            .filter(|e| !e.is_defeated && !already_targeted.contains(&e.instance_id.as_str().to_string()))
+        forked_lightning_eligible_enemies(combat, already_targeted)
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };
@@ -1555,10 +2193,7 @@ pub(crate) fn execute_forked_lightning_target(
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
-        combat
-            .enemies
-            .iter()
-            .filter(|e| !e.is_defeated && !new_targeted.contains(&e.instance_id.as_str().to_string()))
+        forked_lightning_eligible_enemies(combat, &new_targeted)
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };
@@ -1649,7 +2284,7 @@ pub(crate) fn setup_know_your_prey_options(
     else {
         return;
     };
-    let enemy_def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str());
+    let enemy_def = combat_resolution::enemy_definition(enemy);
 
     let mut strip_options: Vec<KnowYourPreyApplyOption> = Vec::new();
 
@@ -1773,13 +2408,6 @@ pub(crate) fn execute_know_your_prey_option(
 // Enemy helpers
 // =============================================================================
 
-pub(crate) fn is_enemy_fortified(enemy_id: &str) -> bool {
-    mk_data::enemies::get_enemy(enemy_id)
-        .map(|d| d.abilities.contains(&EnemyAbilityType::Fortified))
-        .unwrap_or(false)
-}
-
-
 const KNOW_YOUR_PREY_ABILITIES: [EnemyAbilityType; 9] = [
     EnemyAbilityType::Assassination,
     EnemyAbilityType::Brutal,
@@ -1799,8 +2427,9 @@ pub(crate) fn know_your_prey_targets<'a>(
     combat.enemies.iter().filter(move |enemy| {
         !enemy.is_defeated
             && !enemy.is_summoner_hidden
+            && combat_resolution::is_targetable_by_player_effects(enemy)
             && combat_resolution::player_faces_enemy(combat, player_id, enemy)
-            && mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
+            && combat_resolution::enemy_definition(enemy).is_some_and(|def| {
                 !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
                     && (!def.resistances.is_empty()
                         || def
@@ -1827,7 +2456,7 @@ pub(crate) fn know_your_prey_targets<'a>(
 /// Short-circuit check for polarization options (used by enumeration gate).
 pub(crate) fn has_polarization_options(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
-    let is_day = state.time_of_day == TimeOfDay::Day;
+    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
 
     fn is_basic(c: ManaColor) -> bool {
         matches!(c, ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White)
@@ -1848,7 +2477,7 @@ pub(crate) fn has_polarization_options(state: &GameState, player_idx: usize) -> 
     }
 
     // Check source dice
-    for die in crate::mana::exact_source_dice(state, player_idx) {
+    for die in polarization_source_dice(state, player_idx, is_day) {
         if is_basic(die.color) { return true; }
         if die.color == ManaColor::Black && is_day { return true; }
         if die.color == ManaColor::Gold && !is_day { return true; }

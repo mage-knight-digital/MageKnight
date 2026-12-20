@@ -14,7 +14,7 @@ use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
 use crate::state::{
     AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, KeptEnemyToken,
-    VolkareMovementMode,
+    MazeEntryState, VolkareMovementMode,
 };
 
 // =============================================================================
@@ -46,13 +46,22 @@ pub struct ClientGameState {
     pub combat: Option<ClientCombatState>,
 
     pub wound_pile_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub scenario_id: Option<ScenarioId>,
     pub scenario_end_triggered: bool,
     pub game_ended: bool,
+    /// True when the viewer is currently permitted to concede the match.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub concede_allowed: bool,
     pub winning_player_id: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,
     pub total_rounds: u32,
+    /// Shades of Tezla Ambush Variant: all non-starting-tile rampaging enemies gain Ambush.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_variant: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub day_night_sequence: Option<DayNightSequence>,
@@ -71,6 +80,30 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub pending_cooperative_assault: Option<ClientCooperativeAssaultProposal>,
+    /// Active pursuing enemies on the map (Shades of Tezla).
+    #[serde(default)]
+    pub pursuing_enemies: Vec<ClientPursuingEnemy>,
+    /// True when the Shades of Tezla Pursuit Variant is enabled for this game.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pursuit_variant: bool,
+}
+
+/// Client-visible pursuing enemy token marked with a Hero's shield.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientPursuingEnemy {
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub id: u64,
+    pub token_id: EnemyTokenId,
+    pub enemy_id: EnemyId,
+    pub color: EnemyColor,
+    pub target_player_id: PlayerId,
+    pub coord: HexCoord,
+    pub is_flipped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub rampaging_type: Option<RampagingEnemyType>,
 }
 
 /// Filtered cooperative city assault proposal visible to all players.
@@ -175,6 +208,10 @@ pub struct ClientPlayer {
 
     // Pending state description (for UI display)
     pub pending: Option<ClientPendingInfo>,
+    /// Pre-combat Move-spending state when entering a Maze or Labyrinth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub maze_entry: Option<MazeEntryState>,
 }
 
 /// Minimal mana token info for client display.
@@ -312,11 +349,25 @@ pub struct ClientHexState {
     pub site: Option<ClientSite>,
     pub rampaging_enemies: Vec<RampagingEnemyType>,
     pub enemies: Vec<ClientHexEnemy>,
+    pub ruins_token: Option<ClientRuinsToken>,
     pub shield_tokens: Vec<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub overlay_tile: Option<OverlayTileType>,
+}
+
+/// Filtered ruins token — token_id hidden when unrevealed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientRuinsToken {
+    pub is_revealed: bool,
+    /// Only present when `is_revealed` is true.
+    pub token_id: Option<RuinsTokenId>,
 }
 
 /// Filtered hex enemy — token_id hidden when unrevealed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientHexEnemy {
@@ -336,7 +387,14 @@ pub struct ClientSite {
     pub is_conquered: bool,
     pub is_burned: bool,
     pub city_color: Option<BasicManaColor>,
+    /// Effective city level (reveal-order or scenario default). Only set for cities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub city_level: Option<u32>,
     pub mine_color: Option<BasicManaColor>,
+    /// Per-path shield ownership for Maze/Labyrinth sites.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub maze_paths: std::collections::BTreeMap<MazePath, PlayerId>,
 }
 
 /// Filtered tile placement — tile_id hidden when unrevealed.
@@ -405,6 +463,10 @@ pub struct ClientCombatState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub eligible_attack_targets: Option<Vec<CombatInstanceId>>,
+    /// True once all non-Volkare enemies are defeated and (in Volkare combat)
+    /// Volkare's personal attack has no remaining work in the current phase.
+    #[serde(default)]
+    pub is_combat_won: bool,
 }
 
 /// Combat enemy with hydrated definition fields.
@@ -418,6 +480,10 @@ pub struct ClientCombatEnemy {
     // Hydrated from EnemyDefinition
     pub name: String,
     pub color: EnemyColor,
+    /// Optional Shades of Tezla faction association.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub faction: Option<Faction>,
     pub attack: u32,
     pub attack_element: Element,
     pub armor: u32,
@@ -441,6 +507,9 @@ pub struct ClientCombatEnemy {
     // Per-enemy combat state
     pub is_blocked: bool,
     pub is_defeated: bool,
+    /// True when this combat participant is General Volkare's personal attack.
+    #[serde(default)]
+    pub is_volkare: bool,
 }
 
 /// Per-attack damage assignment state exposed during `CombatPhase::AssignDamage`.
@@ -516,6 +585,16 @@ pub struct ClientDummyPlayer {
 // Volkare
 // =============================================================================
 
+/// Client-visible Volkare army — unrevealed tokens redact `token_id` to `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientVolkareArmy {
+    pub level: u32,
+    pub tokens: Vec<ClientHexEnemy>,
+    pub is_defeated: bool,
+}
+
 /// Client-visible Volkare state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -527,6 +606,13 @@ pub struct ClientVolkareState {
     pub selected_tactic: Option<TacticId>,
     pub round_order_token_flipped: bool,
     pub is_defeated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub army: Option<ClientVolkareArmy>,
+    #[serde(default)]
+    pub deed_deck_count: usize,
+    #[serde(default)]
+    pub deed_discard: Vec<CardId>,
 }
 
 #[cfg(test)]

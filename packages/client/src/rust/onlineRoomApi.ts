@@ -37,7 +37,9 @@ export const ERR_SESSION_SUPERSEDED = "session_superseded" as const;
 export const ERR_HERO_ALREADY_TAKEN = "hero_already_taken" as const;
 export const ERR_HERO_NOT_AVAILABLE = "hero_not_available" as const;
 export const ERR_NOT_IN_LOBBY = "not_in_lobby" as const;
+export const ERR_CONCEDE_NOT_ALLOWED = "concede_not_allowed" as const;
 export const ERR_INVALID_PAYLOAD = "invalid_payload" as const;
+export const ERR_DEBUG_UNAVAILABLE = "debug_unavailable" as const;
 export const ERR_SERVER_AT_CAPACITY = "server_at_capacity" as const;
 export const ERR_PROTOCOL_MISMATCH = "protocol_mismatch" as const;
 export const ERR_NETWORK = "network_error" as const;
@@ -100,6 +102,8 @@ export function formatOnlineError(code: string | undefined, fallbackMessage?: st
       return "Selected scenario is not valid for that player count.";
     case ERR_NOT_IN_LOBBY:
       return "This room is no longer in the pre-game lobby.";
+    case ERR_CONCEDE_NOT_ALLOWED:
+      return "Conceding is not allowed right now.";
     case ERR_SERVER_AT_CAPACITY:
       return "The game server is currently at room capacity. Please try again in a moment.";
     case ERR_PROTOCOL_MISMATCH:

@@ -114,6 +114,11 @@ export const ABILITY_ARCANE_IMMUNITY = "arcane_immunity" as const;
 export const ABILITY_DEFEND = "defend" as const;
 
 /**
+ * Pursuit - enemy chases a target Hero until adjacent, then attacks (Shades of Tezla)
+ */
+export const ABILITY_PURSUIT = "pursuit" as const;
+
+/**
  * Union type of all enemy ability types
  */
 export type EnemyAbilityType =
@@ -134,7 +139,8 @@ export type EnemyAbilityType =
   | typeof ABILITY_ARCANE_IMMUNITY
   | typeof ABILITY_ASSASSINATION
   | typeof ABILITY_DEFEND
-  | typeof ABILITY_AMBUSH;
+  | typeof ABILITY_AMBUSH
+  | typeof ABILITY_PURSUIT;
 
 // =============================================================================
 // ABILITY DESCRIPTIONS
@@ -277,5 +283,11 @@ export const ABILITY_DESCRIPTIONS: Record<EnemyAbilityType, AbilityDescription> 
     shortDesc: "defends self or others",
     fullDesc: "Enemies with the Defend ability will defend themselves or other enemies when you attack them.",
     icon: "block",
+  },
+  [ABILITY_PURSUIT]: {
+    name: "Pursuit",
+    shortDesc: "chases target hero and attacks when adjacent",
+    fullDesc: "At the end of the pursued Hero's movement, the pursuing enemy moves one revealed space closer (may enter mountains/lakes; skips fortified sites and other Heroes). If already adjacent at an attackable location, it attacks instead of moving. Undefeated pursuers flip face-down and recover on the next turn they would move or attack.",
+    icon: "move",
   },
 };

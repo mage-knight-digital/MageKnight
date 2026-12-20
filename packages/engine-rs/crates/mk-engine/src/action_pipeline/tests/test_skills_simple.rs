@@ -1,7 +1,10 @@
 use super::*;
 use mk_data::cards::{
-    CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_SWIFTNESS,
-    CARD_WOUND,
+    CARD_AGILITY, CARD_AMBUSH, CARD_BANNER_OF_COMMAND, CARD_BOW_OF_STARSDAWN, CARD_CHIVALRY,
+    CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL, CARD_FIRE_BOLT, CARD_ICE_BOLT, CARD_MANA_BOLT,
+    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MOUNTAIN_LORE, CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC,
+    CARD_RAGE,
+    CARD_SWIFTNESS, CARD_THREATEN, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS};
 use mk_data::skills::{
@@ -13,8 +16,8 @@ use mk_data::skills::{
     SKILL_GOLDYX_MOTIVATION, SKILL_GOLDYX_POTION_MAKING, SKILL_GOLDYX_RED_CRYSTAL_CRAFT,
     SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT, SKILL_KRANG_ARCANE_DISGUISE,
     SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_BATTLE_HARDENED, SKILL_KRANG_CURSE,
-    SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
-    SKILL_KRANG_SHAMANIC_RITUAL, SKILL_KRANG_SPIRIT_GUIDES, SKILL_NOROWAS_BONDS_OF_LOYALTY,
+    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER,
+    SKILL_KRANG_REGENERATE, SKILL_KRANG_SHAMANIC_RITUAL, SKILL_KRANG_SPIRIT_GUIDES, SKILL_NOROWAS_BONDS_OF_LOYALTY,
     SKILL_NOROWAS_BRIGHT_NEGOTIATION, SKILL_NOROWAS_DAY_SHARPSHOOTING,
     SKILL_NOROWAS_FORWARD_MARCH, SKILL_NOROWAS_INSPIRATION, SKILL_NOROWAS_LEADERSHIP,
     SKILL_NOROWAS_LEAVES_IN_THE_WIND, SKILL_NOROWAS_MOTIVATION, SKILL_NOROWAS_PRAYER_OF_WEATHER,
@@ -24,6 +27,7 @@ use mk_data::skills::{
     SKILL_WOLFHAWK_DEADLY_AIM, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_HAWK_EYES,
     SKILL_WOLFHAWK_KNOW_YOUR_PREY, SKILL_WOLFHAWK_MOTIVATION, SKILL_WOLFHAWK_ON_HER_OWN,
     SKILL_WOLFHAWK_REFRESHING_BATH, SKILL_WOLFHAWK_REFRESHING_BREEZE, SKILL_WOLFHAWK_TAUNT,
+    SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_data::units::UNIT_PEASANTS;
 
@@ -123,6 +127,100 @@ fn flipped_battle_frenzy_not_activatable() {
             LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY
         )),
         "Flipped battle_frenzy should not be activatable"
+    );
+}
+
+#[test]
+fn battle_frenzy_flips_back_on_rest_and_allows_reuse() {
+    // 1. Standard rest (with non-wound card; wounds trigger RestWoundDiscard subset -> finish_rest)
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_BATTLE_FRENZY);
+    state.players[0].skills.push(SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL));
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_BATTLE_FRENZY));
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL));
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::DeclareRest));
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::CompleteRest { discard_hand_index: Some(_) })
+    });
+    // While RestWoundDiscard selection is pending, finish_rest has not run yet.
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_BATTLE_FRENZY),
+        "Battle Frenzy must stay flipped while RestWoundDiscard selection is pending"
+    );
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
+        "Other flipped skills must stay flipped while RestWoundDiscard is pending"
+    );
+
+    // Wound discard subset -> SubsetConfirm calls turn_flow::finish_rest via tactics.rs
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetConfirm));
+
+    assert!(
+        !state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_BATTLE_FRENZY),
+        "Standard rest (via RestWoundDiscard finish_rest) must flip Battle Frenzy back face-up"
+    );
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
+        "Rest must only flip Battle Frenzy back, leaving other flipped skills face-down"
+    );
+
+    // Same-round combat on a subsequent turn offers and executes Battle Frenzy (+4) again.
+    state.players[0].flags.remove(PlayerFlags::HAS_RESTED_THIS_TURN);
+    state.players[0].flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    state.players[0].flags.remove(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY)
+    });
+    resolve_choice(&mut state, &mut undo, 1);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+
+    // 2. Slow recovery (all wounds in hand -> CompleteRest calls finish_rest directly)
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_BATTLE_FRENZY);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_BATTLE_FRENZY));
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::DeclareRest));
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::CompleteRest { discard_hand_index: Some(0) })
+    });
+
+    assert!(
+        !state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_BATTLE_FRENZY),
+        "Slow recovery rest must flip Battle Frenzy back face-up"
     );
 }
 
@@ -899,6 +997,35 @@ fn double_time_night_move_1() {
 }
 
 #[test]
+fn double_time_day_in_dungeon_move_1() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_DOUBLE_TIME);
+    state.time_of_day = mk_types::enums::TimeOfDay::Day;
+    let token = mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1"));
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[token],
+        false,
+        None,
+        crate::combat::EnterCombatOptions {
+            units_allowed: false,
+            night_mana_rules: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(state.combat.as_ref().is_some_and(|c| c.night_mana_rules));
+
+    let before = state.players[0].move_points;
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_DOUBLE_TIME);
+    assert_eq!(
+        state.players[0].move_points,
+        before + 1,
+        "Day inside a Dungeon (night_mana_rules == true) should grant Move 1"
+    );
+}
+
+#[test]
 fn double_time_turn_cooldown() {
     let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_DOUBLE_TIME);
     activate_skill(&mut state, &mut undo, SKILL_TOVAK_DOUBLE_TIME);
@@ -991,9 +1118,11 @@ fn bright_negotiation_turn_cooldown() {
 #[test]
 fn on_her_own_no_unit_recruited_influence_3() {
     let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_ON_HER_OWN);
-    // No unit recruited flag → should get 3
+    // No unit recruited flag → offers choice: 0 = +3 & CannotRecruit, 1 = +1
     let before = state.players[0].influence_points;
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 0);
     assert_eq!(state.players[0].influence_points, before + 3);
 }
 
@@ -1014,6 +1143,500 @@ fn on_her_own_turn_cooldown() {
         .any(|s| s.as_str() == SKILL_WOLFHAWK_ON_HER_OWN));
 }
 
+fn setup_wolfhawk_at_site(
+    site_type: SiteType,
+    is_conquered: bool,
+    city_color: Option<BasicManaColor>,
+) -> (GameState, UndoStack) {
+    let (mut state, undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_ON_HER_OWN);
+    let coord = mk_types::hex::HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        mk_types::state::HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(mk_types::state::Site {
+                site_type,
+                owner: None,
+                is_conquered,
+                is_burned: false,
+                city_color,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(coord);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    (state, undo)
+}
+
+#[test]
+fn on_her_own_plus_3_blocks_recruit_unit() {
+    // Standard 4-cost unit blocked
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].influence_points = 1;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::RecruitUnit { .. })),
+        "RecruitUnit must not be legal after On Her Own +3 Influence"
+    );
+    let recruit_err = crate::commerce::validate_recruit_unit(
+        &state,
+        0,
+        &mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        0,
+        4,
+    );
+    assert!(
+        recruit_err.is_err(),
+        "validate_recruit_unit must reject recruitment after On Her Own +3 Influence"
+    );
+
+    // 0-cost unit discounted by Bonds of Loyalty is also blocked
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0);
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::RecruitUnit { .. })),
+        "RecruitUnit must remain hidden even for 0-cost Bonds of Loyalty unit"
+    );
+    assert!(
+        crate::commerce::validate_recruit_unit(
+            &state,
+            0,
+            &mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            0,
+            0,
+        )
+        .is_err(),
+        "validate_recruit_unit must reject 0-cost Bonds of Loyalty recruitment when CannotRecruit is active"
+    );
+}
+
+#[test]
+fn on_her_own_cannot_recruit_does_not_block_other_commerce_free_recruit_or_unit_reward() {
+    // 1. HealUnitAtSite at Village
+    const WOUNDED_UNIT_INSTANCE_ID: &str = "u_wounded";
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from(WOUNDED_UNIT_INSTANCE_ID),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 Influence & CannotRecruit
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::HealUnitAtSite { .. })));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(WOUNDED_UNIT_INSTANCE_ID),
+        },
+        epoch,
+    )
+    .expect("HealUnitAtSite must succeed under CannotRecruit");
+    assert!(!state.players[0].units[0].wounded);
+
+    // 2. LearnAdvancedAction at Monastery
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Monastery, false, None);
+    state.players[0].influence_points = 3;
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_AGILITY)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 -> 6 Influence & CannotRecruit
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::LearnAdvancedAction { .. })));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::LearnAdvancedAction {
+            card_id: CardId::from(CARD_AGILITY),
+            offer_index: 0,
+        },
+        epoch,
+    )
+    .expect("LearnAdvancedAction must succeed under CannotRecruit");
+
+    // 3. BuySpell at conquered MageTower
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::MageTower, true, None);
+    state.players[0].influence_points = 4;
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Red,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 -> 7 Influence & CannotRecruit
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::BuySpell { .. })));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::BuySpell {
+            card_id: CardId::from(CARD_FIREBALL),
+            offer_index: 0,
+            mana_color: BasicManaColor::Red,
+        },
+        epoch,
+    )
+    .expect("BuySpell must succeed under CannotRecruit");
+
+    // 4. AddEliteToOffer at conquered White City
+    let (mut state, mut undo) =
+        setup_wolfhawk_at_site(SiteType::City, true, Some(BasicManaColor::White));
+    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 Influence & CannotRecruit
+
+    let offer_len_before = state.offers.units.len();
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions.actions.contains(&LegalAction::AddEliteToOffer));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AddEliteToOffer, epoch)
+        .expect("AddEliteToOffer must succeed under CannotRecruit");
+    assert_eq!(state.offers.units.len(), offer_len_before + 1);
+
+    // 5. FreeRecruit (Banner of Command powered)
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .expect("FreeRecruit card must remain playable under CannotRecruit");
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].units[0].unit_id.as_str(), UNIT_PEASANTS);
+
+    // 6. SiteReward::Unit
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+    state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: mk_types::pending::SiteReward::Unit,
+        reward_index: 0,
+    });
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let reward_action = LegalAction::SelectReward {
+        card_id: CardId::from(UNIT_PEASANTS),
+        unit_id: Some(mk_types::ids::UnitId::from(UNIT_PEASANTS)),
+        reward_index: 0,
+    };
+    assert!(actions.actions.contains(&reward_action));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &reward_action, epoch)
+        .expect("SiteReward::Unit must remain selectable under CannotRecruit");
+    assert_eq!(state.players[0].units.len(), 1);
+}
+
+#[test]
+fn on_her_own_choice_1_allows_recruit_and_recruit_first_auto_grants_1() {
+    // Part A: choosing +1 allows RecruitUnit immediately afterward
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].influence_points = 3;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 1); // +1 Influence, no CannotRecruit
+
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(!crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+
+    let recruit_action = LegalAction::RecruitUnit {
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+    };
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions.actions.contains(&recruit_action));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch)
+        .expect("RecruitUnit should succeed after choosing On Her Own +1");
+    assert_eq!(state.players[0].units.len(), 1);
+
+    // Part B: recruiting first auto-grants +1 with no choice prompt
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].influence_points = 4;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::HAS_RECRUITED_UNIT_THIS_TURN));
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "No choice prompt should appear after already recruiting a unit"
+    );
+    assert_eq!(state.players[0].influence_points, 1);
+}
+
+#[test]
+fn on_her_own_circlet_basic_both_orders() {
+    // Order 1: +1 first, then +3 & CannotRecruit → total +4 Influence and recruiting blocked
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].skills.clear();
+    state.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_ON_HER_OWN)];
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    resolve_choice(&mut state, &mut undo, 1); // +1
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+    assert!(state.players[0].pending.active.is_none());
+
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RecruitUnit { .. })));
+
+    // Order 2: +3 & CannotRecruit first, then +1 → total +4 Influence and recruiting still blocked
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].skills.clear();
+    state.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_ON_HER_OWN)];
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+    assert!(state.players[0].pending.active.is_some());
+    resolve_choice(&mut state, &mut undo, 1); // +1
+    assert!(state.players[0].pending.active.is_none());
+
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!actions
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RecruitUnit { .. })));
+}
+
+#[test]
+fn on_her_own_hidden_outside_interaction_is_influence_only() {
+    let def = mk_data::skills::get_skill(SKILL_WOLFHAWK_ON_HER_OWN).unwrap();
+    assert!(crate::legal_actions::cards::is_influence_only(
+        def.effect.as_ref().unwrap()
+    ));
+
+    let (mut state, undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_ON_HER_OWN);
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_ON_HER_OWN
+        )),
+        "On Her Own must stay hidden outside interaction"
+    );
+
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_ON_HER_OWN
+        )),
+        "On Her Own must be available during interaction"
+    );
+}
+
+#[test]
+fn on_her_own_undo_restores_cannot_recruit_and_reenables_recruit() {
+    let (mut state, mut undo) = setup_wolfhawk_at_site(SiteType::Village, false, None);
+    state.players[0].influence_points = 4;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    let recruit_action = LegalAction::RecruitUnit {
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+    };
+
+    let before_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(before_actions.actions.contains(&recruit_action));
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
+    resolve_choice(&mut state, &mut undo, 0); // +3 & CannotRecruit
+
+    assert_eq!(state.players[0].influence_points, 7);
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    let blocked_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!blocked_actions.actions.contains(&recruit_action));
+
+    // Undo choice resolution → CannotRecruit cleared, pending choice restored
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(!crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    assert!(state.players[0].pending.active.is_some());
+
+    // Undo skill activation → influence restored and RecruitUnit re-enabled
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(!crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::CannotRecruit
+    ));
+    let restored_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(restored_actions.actions.contains(&recruit_action));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch)
+        .expect("RecruitUnit must succeed after Undo");
+    assert_eq!(state.players[0].units.len(), 1);
+}
+
 // ---- Arcane Disguise (Krang) ----
 
 #[test]
@@ -1024,6 +1647,14 @@ fn arcane_disguise_choice_influence_2() {
     let before = state.players[0].influence_points;
     resolve_choice(&mut state, &mut undo, 0); // Influence 2
     assert_eq!(state.players[0].influence_points, before + 2);
+    assert!(
+        !state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE),
+        "Option 0 (Influence 2) must not flip Arcane Disguise"
+    );
 }
 
 #[test]
@@ -1043,6 +1674,764 @@ fn arcane_disguise_turn_cooldown() {
     activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE));
+}
+
+fn setup_krang_at_site(
+    site_type: SiteType,
+    is_conquered: bool,
+    city_color: Option<BasicManaColor>,
+) -> (GameState, UndoStack) {
+    let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    let coord = mk_types::hex::HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        mk_types::state::HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(mk_types::state::Site {
+                site_type,
+                owner: None,
+                is_conquered,
+                is_burned: false,
+                city_color,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(coord);
+    (state, undo)
+}
+
+#[test]
+fn arcane_disguise_x_space_bypass_for_interaction_and_commerce() {
+    // At X-space (rep == -7) at a Village: BeginInteraction is blocked before Arcane Disguise.
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::Village, false, None);
+    state.players[0].reputation = -7;
+    state.players[0].level = 3; // 2 command slots so wounded unit + recruited Peasants both fit
+    state.players[0].influence_points = 4;
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.players[0].units.push(PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+
+    let before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !before.actions.contains(&LegalAction::BeginInteraction),
+        "BeginInteraction must be blocked at X-space (-7) before Arcane Disguise"
+    );
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation
+
+    let after_skill = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        after_skill.actions.contains(&LegalAction::BeginInteraction),
+        "BeginInteraction must be allowed at -7 once IgnoreReputation is active"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    let interacting = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        interacting.actions.contains(&LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        }),
+        "HealUnitAtSite must be available at neutral cost (3) after IgnoreReputation"
+    );
+    let recruit_peasants = LegalAction::RecruitUnit {
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+    };
+    assert!(
+        interacting.actions.contains(&recruit_peasants),
+        "RecruitUnit must be available at neutral cost (4) after IgnoreReputation"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_peasants, epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.players[0].units.len(), 2);
+
+    // Also verify BuySpell at conquered MageTower at -7 succeeds at neutral cost 7.
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::MageTower, true, None);
+    state.players[0].reputation = -7;
+    state.players[0].influence_points = 7;
+    state.players[0].crystals.red = 1;
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    let buy_spell = LegalAction::BuySpell {
+        card_id: CardId::from(CARD_FIREBALL),
+        offer_index: 0,
+        mana_color: BasicManaColor::Red,
+    };
+    let tower_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(tower_actions.actions.contains(&buy_spell));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &buy_spell, epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+
+    // BurnMonastery stays unaffected by X-space (-7) even before Arcane Disguise.
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::Monastery, false, None);
+    state.players[0].reputation = -7;
+    let monastery_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        monastery_before.actions.contains(&LegalAction::BurnMonastery),
+        "BurnMonastery must remain available at -7 before Arcane Disguise"
+    );
+    assert!(
+        !monastery_before.actions.contains(&LegalAction::BeginInteraction),
+        "Monastery BeginInteraction must still be blocked at -7 before Arcane Disguise"
+    );
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+    let monastery_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(monastery_after.actions.contains(&LegalAction::BurnMonastery));
+    assert!(monastery_after.actions.contains(&LegalAction::BeginInteraction));
+}
+
+#[test]
+fn arcane_disguise_plus_5_suppresses_bonus_and_thugs_penalty() {
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::Village, false, None);
+    state.players[0].reputation = 5; // +2 normal bonus, -2 reversed penalty for Thugs, -4 doubled for Heroes
+    state.players[0].influence_points = 5;
+    state.offers.units = vec![
+        mk_types::ids::UnitId::from(mk_data::units::UNIT_THUGS),
+        mk_types::ids::UnitId::from(mk_data::units::UNIT_HERO_BLUE),
+    ];
+
+    // Without IgnoreReputation: 5 influence - 2 Thugs reversed penalty = 3 < 5 -> cannot recruit Thugs,
+    // whereas Hero Blue (base 9, -2 rep cost mod = 7, with 5+2=7 effective influence) IS recruitable.
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == mk_data::units::UNIT_THUGS
+        )),
+        "Thugs should be unaffordable at rep +5 with 5 base influence"
+    );
+    assert!(
+        before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == mk_data::units::UNIT_HERO_BLUE
+        )),
+        "Hero Blue should be affordable at rep +5 with 5 base influence (5+2 vs 9-2)"
+    );
+
+    // Activate Arcane Disguise option 2 (IgnoreReputation) before spending influence.
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+
+    let after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let recruit_thugs = LegalAction::RecruitUnit {
+        unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_THUGS),
+        offer_index: 0,
+        influence_cost: 5,
+    };
+    assert!(
+        after.actions.contains(&recruit_thugs),
+        "Thugs must cost neutral 5 and be recruitable once IgnoreReputation suppresses +5/-5"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_thugs, epoch).unwrap();
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "+2 reputation bonus must NOT be added when IgnoreReputation is active"
+    );
+
+    // Also verify Hero unit does NOT receive doubled reputation discount when IgnoreReputation is active.
+    // (Tested in a fresh interaction so Hero/Thug exclusion from recruiting Thugs doesn't apply.)
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::Village, false, None);
+    state.players[0].reputation = 5;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![mk_types::ids::UnitId::from(mk_data::units::UNIT_HERO_BLUE)];
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+
+    state.players[0].influence_points = 7; // Without IgnoreReputation, +2 blanket + -2 hero = 9 cost with 7+2=9!
+    let hero_check = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !hero_check
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == mk_data::units::UNIT_HERO_BLUE)),
+        "Hero Blue (cost 9) must stay unaffordable at 7 influence when IgnoreReputation suppresses +5 bonus"
+    );
+    state.players[0].influence_points = 9;
+    let hero_check_9 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        hero_check_9.actions.contains(&LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_HERO_BLUE),
+            offer_index: 0,
+            influence_cost: 9,
+        }),
+        "Hero Blue must cost neutral 9 when IgnoreReputation is active"
+    );
+}
+
+#[test]
+fn arcane_disguise_option_2_flips_owned_and_circlet_does_not_flip_owned() {
+    // 1) Owned Arcane Disguise option 2 (choice_index: 1) flips the token face-down
+    //    and blocks re-use until round end.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE),
+        "Option 2 (IgnoreReputation) must flip owned Arcane Disguise face-down"
+    );
+
+    // Even on a subsequent turn in the same round (used_this_turn cleared), flipped token blocks re-use.
+    state.players[0].skill_cooldowns.used_this_turn.clear();
+    let same_round_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !same_round_actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_ARCANE_DISGUISE
+        )),
+        "Flipped Arcane Disguise must remain unusable until round end"
+    );
+
+    // End of round unflips Arcane Disguise and makes it usable again.
+    crate::end_turn::end_round(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    assert!(
+        state.players[0].skill_flip_state.flipped_skills.is_empty(),
+        "end_round must unflip Arcane Disguise"
+    );
+    let next_round_actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        next_round_actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_ARCANE_DISGUISE
+        )),
+        "Unflipped Arcane Disguise must be usable again after end_round"
+    );
+
+    // 2) Borrowing Arcane Disguise via Circlet while ALSO owning it (face-up) must NOT flip owned token.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_ARCANE_DISGUISE)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation via Circlet
+
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::IgnoreReputation
+    ));
+    assert!(
+        !state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE),
+        "Circlet-borrowed Arcane Disguise must NOT flip the player's owned token"
+    );
+    let post_circlet_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        post_circlet_actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_ARCANE_DISGUISE
+        )),
+        "Owned Arcane Disguise must remain usable after borrowing via Circlet"
+    );
+}
+
+#[test]
+fn arcane_disguise_preserves_city_shield_bonus_and_reputation_mutations() {
+    // 1) City shield_bonus still applies when IgnoreReputation suppresses rep +5 (+2).
+    let (mut state, mut undo) = setup_krang_at_site(SiteType::City, true, Some(BasicManaColor::Blue));
+    let coord = state.players[0].position.unwrap();
+    let pid = state.players[0].id.clone();
+    state
+        .map
+        .hexes
+        .get_mut(&coord.key())
+        .unwrap()
+        .shield_tokens = vec![pid.clone(), pid];
+    state.players[0].reputation = 5; // +2 rep would apply without IgnoreReputation
+    state.players[0].influence_points = 5; // +2 city shields -> 7 total, enough for BuySpell (7)
+    state.players[0].crystals.red = 1;
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    let buy_spell = LegalAction::BuySpell {
+        card_id: CardId::from(CARD_FIREBALL),
+        offer_index: 0,
+        mana_color: BasicManaColor::Red,
+    };
+    let city_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        city_actions.actions.contains(&buy_spell),
+        "City shield bonus (+2) must still apply alongside IgnoreReputation"
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &buy_spell, epoch).unwrap();
+    assert_eq!(
+        state.players[0].influence_points, 0,
+        "Only +2 shield bonus (not +2 rep bonus) should be added before paying 7"
+    );
+
+    // 2) PlunderSite still mutates player.reputation (-1) even with IgnoreReputation active.
+    state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlunderSite, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 4, "PlunderSite must still reduce reputation by 1");
+
+    // 3) Threaten powered still mutates player.reputation (-1) even with IgnoreReputation active.
+    state.players[0].hand = vec![CardId::from(CARD_THREATEN)];
+    state.players[0].crystals.red = 1;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_THREATEN),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].reputation, 3, "Threaten powered must still reduce reputation by 1");
+}
+
+#[test]
+fn arcane_disguise_option_2_undo_restores_modifier_and_flip_state() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+
+    assert!(crate::modifiers::is_rule_active(
+        &state,
+        0,
+        mk_types::modifier::RuleOverride::IgnoreReputation
+    ));
+    assert!(state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .iter()
+        .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+
+    assert!(
+        !crate::modifiers::is_rule_active(
+            &state,
+            0,
+            mk_types::modifier::RuleOverride::IgnoreReputation
+        ),
+        "Undo must remove IgnoreReputation modifier"
+    );
+    assert!(
+        state.players[0].skill_flip_state.flipped_skills.is_empty(),
+        "Undo must restore flipped_skills"
+    );
+    assert!(
+        state.players[0].pending.active.is_some(),
+        "Undo must restore pending choice"
+    );
+}
+
+#[test]
+fn arcane_disguise_flips_back_with_green_mana_and_triggers_mana_enhancement() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.source.dice.clear();
+    state.players[0].skills.push(SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT));
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1); // IgnoreReputation -> flips face-down
+
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+    };
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&flip_back),
+        "FlipSkillBack should be offered when Arcane Disguise is flipped and green mana is affordable"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+
+    assert!(state.players[0].pure_mana.is_empty(), "Green token must be consumed");
+    assert!(
+        !state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE),
+        "Arcane Disguise must be flipped back face-up"
+    );
+    assert_eq!(state.players[0].crystals.green, 1, "Mana Enhancement must grant 1 green crystal");
+    assert!(
+        state
+            .interactive_skill_center
+            .iter()
+            .any(|p| p.skill_id.as_str() == SKILL_KRANG_MANA_ENHANCEMENT),
+        "Mana Enhancement must move to center when green mana flips Arcane Disguise back"
+    );
+
+    // Undo restores flipped_skills, green token, and Mana Enhancement state.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE),
+        "Undo must restore Arcane Disguise into flipped_skills"
+    );
+    assert_eq!(state.players[0].pure_mana.len(), 1, "Undo must restore consumed green token");
+    assert_eq!(state.players[0].crystals.green, 0, "Undo must revert Mana Enhancement crystal");
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "Undo must remove Mana Enhancement from center"
+    );
+}
+
+#[test]
+fn arcane_disguise_flip_back_gold_day_vs_night_combat_and_reuse() {
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+    };
+    let use_skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+    };
+
+    // 1. Gold token by Day pays for flip-back without triggering Mana Enhancement;
+    //    same-turn UseSkill stays blocked by used_this_turn, then unlocks on next turn.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.source.dice.clear();
+    state.time_of_day = TimeOfDay::Day;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 4];
+    state.players[0].skills.push(SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT));
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Gold,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_ARCANE_DISGUISE);
+    resolve_choice(&mut state, &mut undo, 1);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&flip_back), "Gold token by Day must afford green flip-back");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[0].crystals.green, 0, "Gold is not basic, so Mana Enhancement must not trigger");
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(
+        crate::modifiers::is_rule_active(
+            &state,
+            0,
+            mk_types::modifier::RuleOverride::IgnoreReputation
+        ),
+        "Flipping back must preserve this turn's active IgnoreReputation modifier"
+    );
+    let same_turn = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!same_turn.actions.contains(&use_skill), "OncePerTurn cooldown still blocks same-turn reuse");
+
+    // Play a card and end the turn via the normal action pipeline so turn cleanup resets used_this_turn.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.round, 1, "Dummy turn still leaves Round 1 active");
+
+    let next_turn = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(next_turn.actions.contains(&use_skill), "Flipped-back Arcane Disguise is reusable next turn in same round");
+
+    // 2. Hidden when unaffordable (Night with only Gold mana, or no green mana).
+    let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.source.dice.clear();
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Gold,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!actions.actions.contains(&flip_back), "Gold at Night cannot pay green flip-back");
+
+    // 3. Available during combat (RangedSiege/Block/Attack), hidden in AssignDamage and limited combat.
+    let (mut state, mut undo) =
+        setup_combat_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE, &[ENEMY_PROWLERS]);
+    state.source.dice.clear();
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+    state.players[0].crystals.green = 1;
+
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack] {
+        state.combat.as_mut().unwrap().phase = phase;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.contains(&flip_back),
+            "Arcane Disguise flip-back should be legal in {phase:?}"
+        );
+    }
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let assign_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !assign_legal.actions.contains(&flip_back),
+        "Arcane Disguise flip-back must be hidden in CombatPhase::AssignDamage"
+    );
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].flags.insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+    let limited_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !limited_legal.actions.contains(&flip_back),
+        "Arcane Disguise flip-back must be hidden during out-of-turn limited combat"
+    );
+
+    // Execute with green crystal in Attack phase and verify crystal spend + undo.
+    state.players[0].flags.remove(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+    assert_eq!(state.players[0].crystals.green, 0);
+    assert!(state.players[0].skill_flip_state.flipped_skills.is_empty());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].crystals.green, 1);
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_ARCANE_DISGUISE)
+    );
+}
+
+#[test]
+fn arcane_disguise_flip_back_source_die_undo_and_checked_rejection() {
+    const DIE_GREEN: &str = "die_0";
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+    };
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.players[0].skills.push(SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT));
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+    state.source.dice = vec![SourceDie {
+        id: mk_types::ids::SourceDieId::from(DIE_GREEN),
+        color: ManaColor::Green,
+        is_depleted: false,
+        taken_by_player_id: None,
+    }];
+
+    // 1. Consuming green Source die triggers Mana Enhancement, sets Source usage, and undoes cleanly.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&flip_back));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+    assert!(state.players[0].flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+    assert_eq!(
+        state.players[0].used_die_ids,
+        vec![mk_types::ids::SourceDieId::from(DIE_GREEN)]
+    );
+    assert_eq!(
+        state.source.dice[0].taken_by_player_id.as_ref(),
+        Some(&state.players[0].id)
+    );
+    assert_eq!(state.players[0].crystals.green, 1);
+    assert_eq!(
+        state.players[0].skill_flip_state.flipped_skills,
+        vec![SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT)],
+        "Arcane Disguise must unflip while Mana Enhancement flips from the basic green Source die"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(!state.players[0].flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+    assert!(state.players[0].used_die_ids.is_empty());
+    assert!(state.source.dice[0].taken_by_player_id.is_none());
+    assert_eq!(state.players[0].crystals.green, 0);
+    assert_eq!(
+        state.players[0].skill_flip_state.flipped_skills,
+        vec![SkillId::from(SKILL_KRANG_ARCANE_DISGUISE)]
+    );
+
+    // 2. When Source die budget is already spent, flip-back is hidden and apply_checked_action rejects without mutation.
+    state.players[0].flags.insert(PlayerFlags::USED_MANA_FROM_SOURCE);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&flip_back));
+
+    let epoch = state.action_epoch;
+    let err = apply_checked_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap_err();
+    assert!(
+        matches!(err, crate::action_result::CheckedApplyError::ActionNotLegal),
+        "expected ActionNotLegal, got {err:?}"
+    );
+    assert_eq!(state.players[0].skill_flip_state.flipped_skills.len(), 1);
+    assert!(state.source.dice[0].taken_by_player_id.is_none());
+    assert_eq!(state.players[0].crystals.green, 0);
+}
+
+#[test]
+fn arcane_disguise_flips_back_while_resting() {
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+    };
+
+    // 1. Standard rest: DeclareRest sets IS_RESTING; Arcane Disguise can still flip back.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].crystals.green = 1;
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::DeclareRest));
+    assert!(state.players[0].flags.contains(PlayerFlags::IS_RESTING));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&flip_back),
+        "Arcane Disguise flip-back should be offered while IS_RESTING"
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+    assert_eq!(state.players[0].crystals.green, 0);
+    assert!(state.players[0].skill_flip_state.flipped_skills.is_empty());
+    assert!(state.players[0].flags.contains(PlayerFlags::IS_RESTING));
+
+    // 2. Slow recovery: all wounds in hand + DeclareRest (IS_RESTING) -> still allows Arcane Disguise flip-back.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_ARCANE_DISGUISE);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
+    state.players[0].crystals.green = 1;
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::DeclareRest));
+    assert!(state.players[0].flags.contains(PlayerFlags::IS_RESTING));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&flip_back),
+        "Arcane Disguise flip-back should be offered during slow recovery IS_RESTING"
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+    assert!(state.players[0].skill_flip_state.flipped_skills.is_empty());
+}
+
+#[test]
+fn flip_skill_back_blocked_by_other_players_immediate_blocking_pending() {
+    use mk_types::effect::CardEffect;
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+    };
+
+    let mut state = crate::setup::create_two_player_game(42, Hero::Krang, Hero::Braevalar);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.current_player_index = 0;
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_ARCANE_DISGUISE));
+    state.players[0].crystals.green = 1;
+    state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop, CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&flip_back));
+
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).is_err(),
+        "Direct apply_legal_action for FlipSkillBack must reject while another player holds an immediate blocking pending"
+    );
 }
 
 // ---- Shamanic Ritual (Krang) ----
@@ -1074,8 +2463,239 @@ fn shamanic_ritual_choice_black_mana() {
 fn shamanic_ritual_round_cooldown() {
     let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_SHAMANIC_RITUAL);
     activate_skill(&mut state, &mut undo, SKILL_KRANG_SHAMANIC_RITUAL);
-    assert!(state.players[0].skill_cooldowns.used_this_round.iter()
-        .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL));
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
+        "Shamanic Ritual must track its flip state in flipped_skills"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
+        "Shamanic Ritual must not block itself via used_this_round"
+    );
+}
+
+#[test]
+fn shamanic_ritual_resets_across_real_round_transition_when_left_flipped() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_SHAMANIC_RITUAL);
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_SHAMANIC_RITUAL);
+    resolve_choice(&mut state, &mut undo, 0);
+
+    let use_skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL),
+    };
+    let same_round = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!same_round.actions.contains(&use_skill));
+
+    // Real round transition without using FlipSkillBack: tactics -> SelectTactic -> Round 2 Turn 1.
+    crate::end_turn::end_round(&mut state);
+    assert_eq!(state.round, 2);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert!(
+        state.players[0].skill_flip_state.flipped_skills.is_empty(),
+        "end_round must unflip Shamanic Ritual even if left face-down"
+    );
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::SelectTactic { tactic_id } if tactic_id.as_str() == mk_data::tactics::TACTIC_FROM_THE_DUSK)
+    });
+    assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+
+    let round2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        round2.actions.contains(&use_skill),
+        "Shamanic Ritual must be usable on Round 2 Turn 1 after real TacticsSelection transition"
+    );
+}
+
+#[test]
+fn shamanic_ritual_flips_back_as_turn_action_and_allows_reuse() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_SHAMANIC_RITUAL);
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_SHAMANIC_RITUAL);
+    resolve_choice(&mut state, &mut undo, 0);
+
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL),
+    };
+    let use_skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL),
+    };
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&use_skill), "Flipped Shamanic Ritual cannot be reused");
+    assert!(legal.actions.contains(&flip_back), "FlipSkillBack should be legal before turn action");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &flip_back, epoch).unwrap();
+
+    assert!(
+        !state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
+        "FlipSkillBack must remove Shamanic Ritual from flipped_skills"
+    );
+    assert!(
+        state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
+        "FlipSkillBack for Shamanic Ritual must consume the turn action"
+    );
+
+    let after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !after.actions.contains(&LegalAction::EndTurn),
+        "Flipping Shamanic Ritual back must not satisfy mandatory card-play Rule 5a"
+    );
+    assert!(
+        after.actions.contains(&use_skill),
+        "Shamanic Ritual must be usable again in the same round once flipped back"
+    );
+    assert!(
+        !after.actions.contains(&LegalAction::DeclareRest),
+        "DeclareRest must be blocked after FlipSkillBack takes the turn action"
+    );
+
+    // Undo on FlipSkillBack restores flipped_skills and clears HAS_TAKEN_ACTION_THIS_TURN.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(
+        state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_SHAMANIC_RITUAL),
+        "Undo must restore Shamanic Ritual into flipped_skills"
+    );
+    assert!(
+        !state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
+        "Undo must clear HAS_TAKEN_ACTION_THIS_TURN"
+    );
+}
+
+#[test]
+fn shamanic_ritual_flip_back_gating_and_circlet_borrow_guard() {
+    let flip_back = LegalAction::FlipSkillBack {
+        skill_id: SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL),
+    };
+
+    // 1. Movement or playing a non-action card earlier this turn still permits FlipSkillBack.
+    let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_SHAMANIC_RITUAL);
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL));
+    state.players[0].flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&flip_back),
+        "Moving/playing a movement card must not block Shamanic Ritual flip-back"
+    );
+
+    // 2. Blocked by HAS_TAKEN_ACTION_THIS_TURN, IS_RESTING, HAS_RESTED_THIS_TURN,
+    //    IS_INTERACTING, or combat.
+    for flag in [
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+        PlayerFlags::IS_RESTING,
+        PlayerFlags::HAS_RESTED_THIS_TURN,
+        PlayerFlags::IS_INTERACTING,
+    ] {
+        let mut blocked = state.clone();
+        blocked.players[0].flags.insert(flag);
+        let actions = enumerate_legal_actions_with_undo(&blocked, 0, &UndoStack::new());
+        assert!(
+            !actions.actions.contains(&flip_back),
+            "Shamanic Ritual flip-back must be blocked when {flag:?} is set"
+        );
+        let epoch = blocked.action_epoch;
+        let mut test_undo = UndoStack::new();
+        assert!(
+            apply_legal_action(&mut blocked, &mut test_undo, 0, &flip_back, epoch).is_err(),
+            "apply_legal_action must also reject Shamanic Ritual flip-back when {flag:?} is set"
+        );
+    }
+
+    let (mut combat_state, _) =
+        setup_combat_with_skill(Hero::Krang, SKILL_KRANG_SHAMANIC_RITUAL, &[ENEMY_PROWLERS]);
+    combat_state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL));
+    let combat_actions = enumerate_legal_actions_with_undo(&combat_state, 0, &UndoStack::new());
+    assert!(
+        !combat_actions.actions.contains(&flip_back),
+        "Shamanic Ritual flip-back must be blocked in combat"
+    );
+
+    // 3. Circlet borrowing Shamanic Ritual executes once and never flips owned copy.
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_SHAMANIC_RITUAL);
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.players[0].pure_mana.clear();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::Choice(choice))
+                if matches!(choice.resolution, mk_types::pending::ChoiceResolution::BorrowedSkill)
+        ),
+        "Circlet borrowing Shamanic Ritual must install ChoiceResolution::BorrowedSkill"
+    );
+    resolve_choice(&mut state, &mut undo, 0); // Red mana once
+
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "Circlet borrowing Shamanic Ritual must run once (no second choice)"
+    );
+    assert_eq!(state.players[0].pure_mana.len(), 1, "Must gain exactly 1 mana token");
+    assert!(
+        state.players[0].skill_flip_state.flipped_skills.is_empty(),
+        "Circlet borrowing Shamanic Ritual must never flip owned token"
+    );
+    assert!(
+        state.players[0].skill_cooldowns.used_this_round.is_empty(),
+        "Circlet borrowing Shamanic Ritual must not mark used_this_round"
+    );
+    let post_circlet = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        post_circlet.actions.contains(&LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_KRANG_SHAMANIC_RITUAL),
+        }),
+        "Owned Shamanic Ritual must remain usable after borrowing via Circlet"
+    );
 }
 
 // =========================================================================
@@ -1272,22 +2892,164 @@ fn shield_mastery_turn_cooldown() {
         .any(|s| s.as_str() == SKILL_TOVAK_SHIELD_MASTERY));
 }
 
-// ---- Deadly Aim (Wolfhawk): Ranged 1 in R/S, Melee 2 in Attack ----
+// ---- Deadly Aim (Wolfhawk): next Attack card +1 in R/S, +2 in Attack ----
 
 #[test]
-fn deadly_aim_ranged_phase_ranged_1() {
+fn deadly_aim_no_flat_attack_without_card() {
+    // RangedSiege: 0 flat attack and does not trigger BowAttackTransformation
     let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
-    // Default phase is RangedSiege
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_bow"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_BOW_OF_STARSDAWN),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
-    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 0);
+
+    // Attack phase: 0 flat attack without playing an Attack card
+    let (mut state2, mut undo2) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state2.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    activate_skill(&mut state2, &mut undo2, SKILL_WOLFHAWK_DEADLY_AIM);
+    assert_eq!(state2.players[0].combat_accumulator.attack.normal, 0);
 }
 
 #[test]
-fn deadly_aim_attack_phase_melee_2() {
+fn deadly_aim_ranged_phase_boosts_ranged_attack_card_preserving_element() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_FIRE_BOLT)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FIRE_BOLT),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Fire Bolt powered (Ranged 3 Fire) + Deadly Aim (+1) = Ranged 4 Fire (no Physical)
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.fire, 4);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.physical, 0);
+}
+
+#[test]
+fn deadly_aim_attack_phase_boosts_ranged_card_and_sideways_attack() {
+    // Ranged/Siege card played in Attack phase gets +2 while keeping its Ranged/Fire type
     let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_ICE_BOLT)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_ICE_BOLT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.ice, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+
+    // Sideways Attack in Attack phase gets +2 (1 + 2 = 3) and consumes the modifier
+    let (mut state2, mut undo2) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state2.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state2.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state2, &mut undo2, SKILL_WOLFHAWK_DEADLY_AIM);
+    assert!(state2.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus {
+            attack_bonus: 2,
+            block_bonus: 0,
+            ranged_siege_attack_bonus: None,
+        }
+    )));
+    let epoch2 = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch2,
+    )
+    .unwrap();
+    assert_eq!(state2.players[0].combat_accumulator.attack.normal, 3);
+    assert!(!state2.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { .. }
+    )));
+}
+
+#[test]
+fn deadly_aim_sideways_block_does_not_consume_bonus() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Block,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].combat_accumulator.block, 1);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus {
+            attack_bonus: 0,
+            block_bonus: 0,
+            ranged_siege_attack_bonus: Some(1),
+        }
+    )));
 }
 
 #[test]
@@ -1305,6 +3067,488 @@ fn deadly_aim_turn_cooldown() {
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_WOLFHAWK_DEADLY_AIM));
+}
+
+#[test]
+fn deadly_aim_ignores_skill_and_unit_abilities() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].skills.push(SkillId::from(SKILL_TOVAK_COLD_SWORDSMANSHIP));
+    state.players[0].units.push(make_unit("u_peasants", UNIT_PEASANTS, 1, false));
+    state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+
+    // Activate Cold Swordsmanship (choice 0 = Attack 2) -> neither receives nor consumes Deadly Aim
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_COLD_SWORDSMANSHIP);
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { .. }
+    )));
+
+    // Activate Peasants Attack 2 -> neither receives nor consumes Deadly Aim
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_peasants"),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { .. }
+    )));
+
+    // Finally play Rage basic (Attack 2) -> gets +2 from Deadly Aim (4 + 2 + 2 = 8) and consumes it
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { .. }
+    )));
+}
+
+#[test]
+fn deadly_aim_swiftness_coldfire_bow_maximal_chivalry_pure_magic_and_ambush() {
+    // 1. Swiftness powered (Ranged 3) in RangedSiege -> Ranged 4
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SWIFTNESS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+
+    // 2. Mana Bolt (ColdFire Melee 7 with Red mana) in Attack phase preserves ColdFire element (+2 = 9)
+    let (mut state_cf, mut undo_cf) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_cf.source.dice.clear();
+    state_cf.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_cf.players[0].hand = vec![CardId::from(CARD_MANA_BOLT)];
+    state_cf.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state_cf.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state_cf, &mut undo_cf, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_cf.action_epoch;
+    apply_legal_action(
+        &mut state_cf,
+        &mut undo_cf,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_BOLT),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state_cf.players[0].combat_accumulator.attack.normal, 9);
+    assert_eq!(state_cf.players[0].combat_accumulator.attack.normal_elements.cold_fire, 9);
+
+    // 3. Maximal Effect powered (2x Swiftness powered) applies Deadly Aim once: (3 + 1) + 3 = 7
+    let (mut state_max, mut undo_max) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_max.source.dice.clear();
+    state_max.players[0].hand = vec![CardId::from(CARD_MAXIMAL_EFFECT), CardId::from(CARD_SWIFTNESS)];
+    state_max.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state_max, &mut undo_max, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_max.action_epoch;
+    apply_legal_action(
+        &mut state_max,
+        &mut undo_max,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAXIMAL_EFFECT),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state_max.action_epoch;
+    apply_legal_action(
+        &mut state_max,
+        &mut undo_max,
+        0,
+        &LegalAction::ResolveMaximalEffect { hand_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state_max.players[0].combat_accumulator.attack.ranged, 7);
+
+    // 4. BowAttackTransformation + Deadly Aim: doubles printed Ranged 3 -> 6, then adds +1 -> 7
+    let (mut state_bow, mut undo_bow) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_bow.source.dice.clear();
+    let pid = state_bow.players[0].id.clone();
+    state_bow.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_bow_2"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_BOW_OF_STARSDAWN),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state_bow.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    state_bow.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state_bow, &mut undo_bow, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_bow.action_epoch;
+    apply_legal_action(
+        &mut state_bow,
+        &mut undo_bow,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SWIFTNESS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state_bow, &mut undo_bow, 0);
+    assert_eq!(state_bow.players[0].combat_accumulator.attack.ranged, 7);
+
+    // 5. AttackWithDefeatBonus (Chivalry basic option 1: Attack 2) + Deadly Aim (+2) = 4
+    let (mut state_chiv, mut undo_chiv) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_chiv.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_chiv.players[0].hand = vec![CardId::from(CARD_CHIVALRY)];
+    activate_skill(&mut state_chiv, &mut undo_chiv, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_chiv.action_epoch;
+    apply_legal_action(
+        &mut state_chiv,
+        &mut undo_chiv,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CHIVALRY),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state_chiv, &mut undo_chiv, 1);
+    assert_eq!(state_chiv.players[0].combat_accumulator.attack.normal, 4);
+
+    // 6. Pure Magic (Red option: Attack 4) + Deadly Aim (+2) = 6
+    let (mut state_pm, mut undo_pm) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_pm.source.dice.clear();
+    state_pm.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_pm.players[0].hand = vec![CardId::from(CARD_PURE_MAGIC)];
+    state_pm.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    activate_skill(&mut state_pm, &mut undo_pm, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state_pm.action_epoch;
+    apply_legal_action(
+        &mut state_pm,
+        &mut undo_pm,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_PURE_MAGIC),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state_pm.players[0].combat_accumulator.attack.normal, 6);
+
+    // 7. Ambush basic also boosts a non-sideways Attack card (Rage basic: 2 + 1 = 3)
+    let (mut state_amb, mut undo_amb) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state_amb.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_amb.players[0].hand = vec![CardId::from(CARD_AMBUSH), CardId::from(CARD_RAGE)];
+    let epoch = state_amb.action_epoch;
+    apply_legal_action(
+        &mut state_amb,
+        &mut undo_amb,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_AMBUSH),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state_amb.action_epoch;
+    apply_legal_action(
+        &mut state_amb,
+        &mut undo_amb,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state_amb, &mut undo_amb, 0);
+    assert_eq!(state_amb.players[0].combat_accumulator.attack.normal, 3);
+}
+
+#[test]
+fn deadly_aim_sideways_attack_in_ranged_siege_with_add_siege() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_add_siege"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::AddSiegeToAttacks,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch,
+    )
+    .unwrap();
+    // Base 1 + Deadly Aim RangedSiege bonus 1 = 2 (applied to both normal and siege via AddSiegeToAttacks)
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 2);
+}
+
+#[test]
+fn deadly_aim_unused_ranged_siege_bonus_does_not_apply_in_attack_phase() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    // Activate in RangedSiege without playing any Attack card
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+
+    // Advance to Attack phase -> unused RangedSiege bonus must NOT grant +2 or be consumed
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+
+    // Sideways Attack in Attack phase also gets 0 bonus (1 only)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+}
+
+#[test]
+fn deadly_aim_second_card_circlet_x2_and_undo() {
+    // 1. Second attack card in same phase gets no bonus
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DEADLY_AIM, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_RAGE), CardId::from(CARD_RAGE)];
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DEADLY_AIM);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+
+    // Undo ResolveChoice then PlayCardBasic -> restores Deadly Aim modifier and returns Rage to hand
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].hand.len(), 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { attack_bonus: 2, .. }
+    )));
+
+    // Replay first Rage (+2 = 4) and then second Rage (no bonus = +2 -> 6)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+
+    // 2. Circlet basic x2 borrows Deadly Aim twice, pushing two modifiers that buff two cards
+    let (mut state_c, mut undo_c) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_DARK_PATHS, &[ENEMY_PROWLERS]);
+    state_c.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state_c.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_DEADLY_AIM)];
+    state_c.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_RAGE),
+    ];
+    let epoch = state_c.action_epoch;
+    apply_legal_action(
+        &mut state_c,
+        &mut undo_c,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state_c.action_epoch;
+    apply_legal_action(
+        &mut state_c,
+        &mut undo_c,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let count = state_c.active_modifiers.iter().filter(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::AttackBlockCardBonus { attack_bonus: 2, .. }
+    )).count();
+    assert_eq!(count, 2);
+
+    // First Rage -> 2 + 2 = 4 (1 modifier left); second Rage -> 2 + 2 = 4 (total 8, 0 left)
+    for (expected_attack, expected_remaining) in [(4, 1), (8, 0)] {
+        let epoch = state_c.action_epoch;
+        apply_legal_action(
+            &mut state_c,
+            &mut undo_c,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_RAGE),
+            },
+            epoch,
+        )
+        .unwrap();
+        resolve_choice(&mut state_c, &mut undo_c, 0);
+        assert_eq!(
+            state_c.players[0].combat_accumulator.attack.normal,
+            expected_attack
+        );
+        let remaining = state_c
+            .active_modifiers
+            .iter()
+            .filter(|m| {
+                matches!(
+                    &m.effect,
+                    mk_types::modifier::ModifierEffect::AttackBlockCardBonus {
+                        attack_bonus: 2,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(remaining, expected_remaining);
+    }
 }
 
 // ---- Taunt (Wolfhawk): Block phase, SelectCombatEnemy ----
@@ -1495,6 +3739,17 @@ fn beguile_at_magical_glade_influence_4() {
 }
 
 #[test]
+fn beguile_at_hidden_valley_influence_4() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_BEGUILE);
+    let pos = mk_types::hex::HexCoord { q: 0, r: 0 };
+    state.players[0].position = Some(pos);
+    crate::movement::place_overlay_tile(&mut state, OverlayTileType::HiddenValley, pos).unwrap();
+    let before = state.players[0].influence_points;
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_BEGUILE);
+    assert_eq!(state.players[0].influence_points, before + 4);
+}
+
+#[test]
 fn beguile_at_fortified_site_influence_2() {
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_BEGUILE);
     let pos = mk_types::hex::HexCoord { q: 0, r: 0 };
@@ -1523,54 +3778,571 @@ fn beguile_turn_cooldown() {
         .any(|s| s.as_str() == SKILL_BRAEVALAR_BEGUILE));
 }
 
-// ---- Flight (Goldyx): Choice A (all cost=0, Move 1) vs B (all cost=1, Move 2) ----
+// ---- Flight (Goldyx): bounded 1-hex free / 2-hex (2 Move) safe-space flight ----
+
+fn insert_test_hex(
+    state: &mut GameState,
+    coord: mk_types::hex::HexCoord,
+    terrain: Terrain,
+    site: Option<mk_types::state::Site>,
+) {
+    state.map.hexes.insert(
+        coord.key(),
+        mk_types::state::HexState {
+            coord,
+            terrain,
+            tile_id: TileId::StartingA,
+            site,
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+}
 
 #[test]
-fn flight_choice_a_move_1_terrain_cost_zero() {
+fn flight_distance_1_is_free_and_distance_2_costs_2_move() {
+    use mk_types::hex::HexCoord;
+
     let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    let adj_plains = HexCoord::new(1, 0);
+    insert_test_hex(&mut state, adj_plains, Terrain::Plains, None);
+    let adj_forest = HexCoord::new(0, -1);
+    insert_test_hex(&mut state, adj_forest, Terrain::Forest, None);
+    let dist2_plains = HexCoord::new(2, 0);
+    insert_test_hex(&mut state, dist2_plains, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+
+    // With move_points == 1 (< 2), only distance-1 safe spaces are offered (cost 0).
+    state.players[0].move_points = 1;
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    assert!(
+        state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .iter()
+            .any(|s| s.as_str() == SKILL_GOLDYX_FLIGHT),
+        "Flight must use OncePerRound cooldown"
+    );
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected Flight choice, got {:?}", state.players[0].pending.active);
+    };
+    // Sorted by (move_cost, q, r): (0, -1) then (1, 0); (2, 0) omitted because move_points < 2
+    assert_eq!(choice.options.len(), 2);
+    resolve_choice(&mut state, &mut undo, 1); // fly to (1, 0)
+    assert_eq!(state.players[0].position, Some(adj_plains));
+    assert_eq!(state.players[0].move_points, 1, "distance-1 flight must cost 0 move");
+    assert!(state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+    assert!(state.active_modifiers.is_empty(), "Flight must not push turn-long modifiers");
+
+    // Undo back before activation and test distance 2 with move_points == 2
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].position, Some(origin));
+
+    state.players[0].move_points = 2;
+    state.players[0].units_recruited_this_interaction.push(mk_types::ids::UnitId::from(UNIT_PEASANTS));
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected Flight choice with distance-2 option");
+    };
+    // (0, -1) [cost 0], (1, 0) [cost 0], (2, 0) [cost 2]
+    assert_eq!(choice.options.len(), 3);
+    resolve_choice(&mut state, &mut undo, 2);
+    assert_eq!(state.players[0].position, Some(dist2_plains));
+    assert_eq!(state.players[0].move_points, 0, "distance-2 flight must deduct 2 move");
+    assert!(state.players[0].units_recruited_this_interaction.is_empty());
+}
+
+#[test]
+fn flight_blocks_unrevealed_hexes_and_unrevealed_gaps() {
+    use mk_types::hex::HexCoord;
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    let adj_safe = HexCoord::new(1, 0);
+    insert_test_hex(&mut state, adj_safe, Terrain::Plains, None);
+    // Distance-2 hex (0, -2) is revealed, but its ONLY common neighbor with (0,0) is (0,-1) which is unrevealed.
+    let isolated_dist2 = HexCoord::new(0, -2);
+    insert_test_hex(&mut state, isolated_dist2, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 4;
+
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    // Only adj_safe (1 option) is valid — unrevealed (0,-1) and gap-isolated (0,-2) are excluded,
+    // so single-option Flight auto-resolves to (1,0).
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
+    assert_eq!(state.players[0].position, Some(adj_safe));
+    assert_eq!(state.players[0].move_points, 4);
+}
+
+#[test]
+fn flight_enforces_safe_space_and_flies_over_unsafe_intermediates() {
+    use mk_types::hex::HexCoord;
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope};
+
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+
+    // Surroundings at distance 1 — all unsafe except portal/conquered city with other hero:
+    // (1, -1): Mountain
+    insert_test_hex(&mut state, HexCoord::new(1, -1), Terrain::Mountain, None);
+    // (1, 0): Lake
+    insert_test_hex(&mut state, HexCoord::new(1, 0), Terrain::Lake, None);
+    // (0, 1): Ocean
+    insert_test_hex(&mut state, HexCoord::new(0, 1), Terrain::Ocean, None);
+    // (-1, 1): Rampaging enemies
+    let rampaging_coord = HexCoord::new(-1, 1);
+    insert_test_hex(&mut state, rampaging_coord, Terrain::Forest, None);
+    {
+        let h = state.map.hexes.get_mut(&rampaging_coord.key()).unwrap();
+        h.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        h.enemies.push(mk_types::state::HexEnemy {
+            token_id: mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+    // (-1, 0): Unconquered Keep
+    insert_test_hex(
+        &mut state,
+        HexCoord::new(-1, 0),
+        Terrain::Hills,
+        Some(mk_types::state::Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    // (0, -1): Hills blocked by TerrainProhibition (Mist Form) AND has another hero on a non-Portal/City
+    let prohibited_and_hero = HexCoord::new(0, -1);
+    insert_test_hex(&mut state, prohibited_and_hero, Terrain::Hills, None);
+    state.players[1].position = Some(prohibited_and_hero);
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("mist_form_test"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_SWIFTNESS),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::TerrainProhibition {
+            prohibited_terrains: vec![Terrain::Hills],
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    // Distance-2 hexes:
+    // (2, -2): behind Mountain (1,-1) -> safe Plains!
+    let over_mountain = HexCoord::new(2, -2);
+    insert_test_hex(&mut state, over_mountain, Terrain::Plains, None);
+    // (2, 0): behind Lake (1,0) -> Volkare's hex (unsafe!)
+    let volkare_hex = HexCoord::new(2, 0);
+    insert_test_hex(&mut state, volkare_hex, Terrain::Plains, None);
+    crate::volkare::spawn_volkare(&mut state, Some(volkare_hex), VolkareMovementMode::Static);
+    // (-2, 0): behind unconquered Keep (-1,0) -> opponent-owned conquered Keep (unsafe!)
+    let opp_keep = HexCoord::new(-2, 0);
+    let p1_id = state.players[1].id.clone();
+    insert_test_hex(
+        &mut state,
+        opp_keep,
+        Terrain::Plains,
+        Some(mk_types::state::Site {
+            site_type: SiteType::Keep,
+            owner: Some(p1_id),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 2;
+
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    // Only valid destination is `over_mountain` (2, -2) flying over the Mountain at (1, -1)!
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
+    assert_eq!(state.players[0].position, Some(over_mountain));
+    assert_eq!(state.players[0].move_points, 0);
+    assert!(state.combat.is_none(), "flying over Keep/rampaging must not trigger combat");
+}
+
+#[test]
+fn flight_allows_landing_with_other_hero_only_on_portal_or_conquered_city() {
+    use mk_types::hex::HexCoord;
+
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+
+    let portal_hex = HexCoord::new(1, 0);
+    insert_test_hex(
+        &mut state,
+        portal_hex,
+        Terrain::Plains,
+        Some(mk_types::state::Site {
+            site_type: SiteType::Portal,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    state.players[1].position = Some(portal_hex);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
+    assert_eq!(state.players[0].position, Some(portal_hex));
+
+    // Now test conquered City with another hero on it
+    let (mut state2, mut undo2) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state2.map.hexes.clear();
+    insert_test_hex(&mut state2, origin, Terrain::Plains, None);
+    let city_hex = HexCoord::new(1, 0);
+    let p1_id = state2.players[1].id.clone();
+    insert_test_hex(
+        &mut state2,
+        city_hex,
+        Terrain::Plains,
+        Some(mk_types::state::Site {
+            site_type: SiteType::City,
+            owner: Some(p1_id),
+            is_conquered: true,
+            is_burned: false,
+            city_color: Some(BasicManaColor::Blue),
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    state2.players[1].position = Some(city_hex);
+    state2.players[0].position = Some(origin);
+    state2.players[0].move_points = 0;
+
+    activate_skill(&mut state2, &mut undo2, SKILL_GOLDYX_FLIGHT);
+    assert!(
+        state2.players[0].pending.active.is_none(),
+        "single safe destination should auto-resolve"
+    );
+    assert_eq!(state2.players[0].position, Some(city_hex));
+}
+
+#[test]
+fn flight_ignores_walls_and_provocation_and_keeps_normal_subsequent_move_costs() {
+    use mk_types::hex::{HexCoord, HexEdge};
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let adj_plains = HexCoord::new(1, 0);
+    let rampaging_adj = HexCoord::new(0, 1); // common neighbor of (0,0) and (1,0)
+    let after_forest = HexCoord::new(2, 0);
+
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, adj_plains, Terrain::Plains, None);
+    insert_test_hex(&mut state, after_forest, Terrain::Forest, None);
+    insert_test_hex(&mut state, rampaging_adj, Terrain::Plains, None);
+    {
+        let h = state.map.hexes.get_mut(&rampaging_adj.key()).unwrap();
+        h.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        h.enemies.push(mk_types::state::HexEnemy {
+            token_id: mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+    // Wall between (0,0) and (1,0)
+    state.map.walls.insert(HexEdge::new(origin, adj_plains));
+
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 3; // 3 Move, enough for Forest (cost 3) afterward
+
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    // (1,0) [cost 0], (2,0) [cost 2]
+    let Some(ActivePending::Choice(_)) = state.players[0].pending.active else {
+        panic!("expected Flight choice");
+    };
+    resolve_choice(&mut state, &mut undo, 0); // Fly to (1,0) across the wall, skirting rampaging (0,1)
+
+    assert_eq!(state.players[0].position, Some(adj_plains));
+    assert_eq!(state.players[0].move_points, 3, "wall must add 0 extra cost during Flight");
+    assert!(state.combat.is_none(), "Flight must not provoke adjacent rampaging enemies");
+
+    // Subsequent normal move into Forest (2,0) must pay normal Forest cost (3)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move {
+            target: after_forest,
+            cost: 3,
+        },
+        epoch,
+    )
+    .expect("subsequent move into Forest should cost normal 3 move points");
+    assert_eq!(state.players[0].position, Some(after_forest));
+    assert_eq!(state.players[0].move_points, 0);
+}
+
+#[test]
+fn flight_preconditions_block_activation() {
+    use mk_types::hex::HexCoord;
+
+    let has_flight = |state: &GameState| {
+        crate::legal_actions::enumerate_legal_actions(state, 0)
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_FLIGHT))
+    };
+
+    for flag in [
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+        PlayerFlags::IS_INTERACTING,
+        PlayerFlags::IS_RESTING,
+        PlayerFlags::HAS_RESTED_THIS_TURN,
+    ] {
+        let (mut state, _) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+        state.players[0].flags.insert(flag);
+        assert!(!has_flight(&state), "Flight must be suppressed when {flag:?} is set");
+    }
+
+    // Surrounded by unsafe hexes with move_points < 2 -> 0 destinations -> suppressed
+    let (mut state, _) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    for n in origin.neighbors() {
+        insert_test_hex(&mut state, n, Terrain::Mountain, None);
+    }
+    insert_test_hex(&mut state, HexCoord::new(2, 0), Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 1;
+    assert!(!has_flight(&state), "Flight must be suppressed when 0 destinations exist");
+}
+
+#[test]
+fn flight_garrison_reveal_sets_undo_checkpoint_while_no_reveal_stays_undoable() {
+    use mk_types::hex::HexCoord;
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    state.time_of_day = TimeOfDay::Day;
+    let origin = HexCoord::new(0, 0);
+    let safe_far = HexCoord::new(1, 0);
+    let keep_coord = HexCoord::new(2, 0);
+    let safe_other = HexCoord::new(-1, 0);
+
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, safe_far, Terrain::Plains, None);
+    insert_test_hex(&mut state, safe_other, Terrain::Plains, None);
+    insert_test_hex(
+        &mut state,
+        keep_coord,
+        Terrain::Hills,
+        Some(mk_types::state::Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    state.map.hexes.get_mut(&keep_coord.key()).unwrap().enemies.push(mk_types::state::HexEnemy {
+        token_id: mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
+        color: EnemyColor::Gray,
+        is_revealed: false,
+    });
+
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    // 1. Fly to (-1, 0): no garrison revealed -> Undo works
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    resolve_choice(&mut state, &mut undo, 0); // (-1, 0) comes before (1, 0)
+    assert_eq!(state.players[0].position, Some(safe_other));
+    assert!(!state.map.hexes[&keep_coord.key()].enemies[0].is_revealed);
+    assert!(undo.can_undo(), "Flight with no hidden info reveal must remain undoable");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
     assert!(state.players[0].pending.active.is_some());
-    let before = state.players[0].move_points;
-    resolve_choice(&mut state, &mut undo, 0); // Option A: cost 0, move 1
-    assert_eq!(state.players[0].move_points, before + 1);
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::TerrainCost {
-            replace_cost: Some(0), ..
-        })
-    ));
+
+    // 2. Fly to (1, 0) adjacent to Keep -> reveals garrison & sets undo checkpoint
+    resolve_choice(&mut state, &mut undo, 1); // (1, 0)
+    assert_eq!(state.players[0].position, Some(safe_far));
+    assert!(state.map.hexes[&keep_coord.key()].enemies[0].is_revealed);
+    assert!(!undo.can_undo(), "Revealing adjacent garrison on Flight arrival must set undo checkpoint");
 }
 
 #[test]
-fn flight_choice_b_move_2_terrain_cost_one() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
-    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
-    let before = state.players[0].move_points;
-    resolve_choice(&mut state, &mut undo, 1); // Option B: cost 1, move 2
-    assert_eq!(state.players[0].move_points, before + 2);
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::TerrainCost {
-            replace_cost: Some(1), ..
-        })
-    ));
+fn flight_via_circlet_executes_once_and_sets_destination_choice() {
+    use mk_types::hex::HexCoord;
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.offers.common_skills.push(SkillId::from(SKILL_GOLDYX_FLIGHT));
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let dest_a = HexCoord::new(-1, 0);
+    let dest_b = HexCoord::new(1, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, dest_a, Terrain::Plains, None);
+    insert_test_hex(&mut state, dest_b, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let flight_idx = match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(c)) => c
+            .available_skills
+            .iter()
+            .position(|s| s.as_str() == SKILL_GOLDYX_FLIGHT)
+            .expect("Flight should be borrowable via Circlet"),
+        other => panic!("expected CircletOfProficiency, got {other:?}"),
+    };
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency {
+            selection_index: flight_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::Choice(c))
+                if matches!(c.resolution, mk_types::pending::ChoiceResolution::FlightDestination { ref options } if options.len() == 2)
+        ),
+        "Circlet borrowing Flight should present FlightDestination choice"
+    );
+
+    resolve_choice(&mut state, &mut undo, 1); // (1, 0)
+    assert_eq!(state.players[0].position, Some(dest_b));
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].skill_cooldowns.used_this_round.is_empty());
 }
 
 #[test]
-fn flight_grants_ignore_rampaging_provoke() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
-    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
-    resolve_choice(&mut state, &mut undo, 0);
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::RuleOverride { rule }
-            if *rule == mk_types::modifier::RuleOverride::IgnoreRampagingProvoke)
-    ));
-}
+fn flight_with_mountain_lore_powered_allows_landing_on_mountain() {
+    use mk_types::hex::HexCoord;
 
-#[test]
-fn flight_round_cooldown() {
     let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_FLIGHT);
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let mountain = HexCoord::new(1, 0);
+    let lake = HexCoord::new(0, -1);
+    let plains = HexCoord::new(-1, 0);
+    insert_test_hex(&mut state, origin, Terrain::Plains, None);
+    insert_test_hex(&mut state, mountain, Terrain::Mountain, None);
+    insert_test_hex(&mut state, lake, Terrain::Lake, None);
+    insert_test_hex(&mut state, plains, Terrain::Plains, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 0;
+
+    // 1. Without Mountain Lore powered: only Plains (-1, 0) is safe (Mountain and Lake excluded).
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
-    assert!(state.players[0].skill_cooldowns.used_this_round.iter()
-        .any(|s| s.as_str() == SKILL_GOLDYX_FLIGHT));
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "without TerrainSafe, only Plains (-1,0) is safe so Flight auto-resolves there"
+    );
+    assert_eq!(state.players[0].position, Some(plains));
+
+    // Undo Flight activation back to origin
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].position, Some(origin));
+
+    // 2. Play Mountain Lore powered (Green mana) -> grants TerrainSafe(Mountain).
+    state.players[0].hand = vec![CardId::from(CARD_MOUNTAIN_LORE)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MOUNTAIN_LORE),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Now Flight must offer Plains (-1, 0) AND Mountain (1, 0), while still excluding Lake (0, -1).
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_FLIGHT);
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected Flight choice with Plains and Mountain options");
+    };
+    let mk_types::pending::ChoiceResolution::FlightDestination { ref options } = choice.resolution
+    else {
+        panic!("expected FlightDestination, got {:?}", choice.resolution);
+    };
+    assert_eq!(
+        options.iter().map(|o| o.coord).collect::<Vec<_>>(),
+        vec![plains, mountain]
+    );
+
+    resolve_choice(&mut state, &mut undo, 1); // fly onto Mountain (1, 0)
+    assert_eq!(state.players[0].position, Some(mountain));
 }
 
 // ---- Leadership (Norowas): 3 choices (Block+3, Attack+2, Ranged+1) ----
@@ -1636,6 +4408,495 @@ fn leadership_turn_cooldown() {
     activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_NOROWAS_LEADERSHIP));
+}
+
+const LEADERSHIP_UNIT_0: &str = "unit_0";
+const LEADERSHIP_UNIT_1: &str = "unit_1";
+const LEADERSHIP_UNIT_2: &str = "unit_2";
+const LEADERSHIP_ENEMY_0: &str = "enemy_0";
+
+fn activate_unit_ability(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    unit_instance_id: &str,
+    ability_index: usize,
+) {
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        state,
+        undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(unit_instance_id),
+            ability_index,
+        },
+        epoch,
+    )
+    .unwrap();
+}
+
+#[test]
+fn leadership_block_bonus_applies_to_unit_block_and_consumes() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 0); // Block +3
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Peasants Block 2
+
+    assert_eq!(state.players[0].combat_accumulator.block, 5);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 5);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )),
+        "LeadershipBonus should be consumed after boosting the first matching unit"
+    );
+}
+
+#[test]
+fn leadership_attack_bonus_applies_to_unit_melee_and_consumes() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 1); // Attack +2
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Peasants Attack 2
+
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 4);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )),
+        "LeadershipBonus should be consumed after boosting the first matching unit"
+    );
+}
+
+#[test]
+fn leadership_ranged_bonus_applies_to_unit_ranged_and_consumes() {
+    use mk_data::units::UNIT_UTEM_CROSSBOWMEN;
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_UTEM_CROSSBOWMEN, 2, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 2); // RangedAttack +1
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 2); // Utem Crossbowmen Ranged Attack 2
+
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.physical, 3);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )),
+        "LeadershipBonus should be consumed after boosting the first matching unit"
+    );
+}
+
+#[test]
+fn leadership_second_unit_in_same_combat_receives_no_bonus() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_1, UNIT_PEASANTS, 1, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 1); // Attack +2
+
+    // First unit receives +2 (2 + 2 = 4) and consumes the bonus.
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+
+    // Second unit receives NO bonus (4 + 2 = 6).
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_1, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+}
+
+#[test]
+fn leadership_block_stays_queued_across_melee_and_non_combat_until_block_unit() {
+    use mk_data::units::UNIT_HERBALIST;
+
+    // Case 1: Queue Block +3, activate Melee unit -> Block +3 stays queued, applies to subsequent Block unit.
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_1, UNIT_PEASANTS, 1, false));
+
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 0); // Block +3
+
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Peasants Attack 2
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus {
+                bonus_type: mk_types::modifier::LeadershipBonusType::Block,
+                amount: 3,
+            }
+        )),
+        "Block +3 must remain queued after non-matching Melee activation"
+    );
+
+    // Subsequent combat in Block phase on the same turn consumes Block +3.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_1, 1); // Peasants Block 2
+    assert_eq!(state.players[0].combat_accumulator.block, 5);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+    )));
+
+    // Case 2: Move, Influence, and Heal unit activations outside combat neither receive nor consume Block +3.
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 0); // Block +3
+    state.combat = None;
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_1, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_2, UNIT_HERBALIST, 1, false));
+
+    for (uid, ability_index) in [(LEADERSHIP_UNIT_0, 2), (LEADERSHIP_UNIT_1, 3), (LEADERSHIP_UNIT_2, 0)] {
+        activate_unit_ability(&mut state, &mut undo, uid, ability_index);
+    }
+    assert_eq!(state.players[0].influence_points, 2);
+    assert_eq!(state.players[0].move_points, 2);
+    assert!(state.players[0].hand.is_empty(), "Herbalist Heal 2 should heal 1 wound");
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus {
+                bonus_type: mk_types::modifier::LeadershipBonusType::Block,
+                amount: 3,
+            }
+        )),
+        "Move/Influence/Heal must leave LeadershipBonus queued"
+    );
+}
+
+#[test]
+fn leadership_siege_neither_receives_nor_consumes_attack_or_ranged() {
+    use mk_data::units::UNIT_CATAPULTS;
+
+    for (choice_idx, expected_kind) in [
+        (1, mk_types::modifier::LeadershipBonusType::Attack),
+        (2, mk_types::modifier::LeadershipBonusType::RangedAttack),
+    ] {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_CATAPULTS, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, choice_idx);
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Catapults Siege Attack 3
+
+        assert_eq!(
+            state.players[0].combat_accumulator.attack.siege, 3,
+            "SiegeAttack must not receive {expected_kind:?}"
+        );
+        assert!(
+            state.active_modifiers.iter().any(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::LeadershipBonus { bonus_type, .. }
+                    if *bonus_type == expected_kind
+            )),
+            "SiegeAttack must not consume {expected_kind:?}"
+        );
+    }
+}
+
+#[test]
+fn leadership_preserves_elements_and_boosts_bundled_ranged_and_choice_abilities() {
+    use mk_data::units::{
+        UNIT_ALTEM_MAGES, UNIT_FIRE_MAGES, UNIT_ICE_MAGES, UNIT_SHOCKTROOPS, UNIT_SORCERERS,
+        UNIT_THUGS, UNIT_UTEM_SWORDSMEN,
+    };
+
+    // 1. Fire Mages Ranged Attack 3 Fire -> 4 Fire (element preserved).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_FIRE_MAGES, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 2); // RangedAttack +1
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Fire Mages Ranged Attack 3 Fire
+
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.fire, 4);
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.physical, 0);
+    }
+
+    // 2. Ice Mages Attack 4 Ice -> 6 Ice (element preserved).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_ICE_MAGES, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 1); // Attack +2
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Ice Mages Attack 4 Ice
+
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 6);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 0);
+    }
+
+    // 3. Fire Mages Block 6 Fire (cost Red) -> 9 Fire (element preserved).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_FIRE_MAGES, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 0); // Block +3
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 2); // Fire Mages Block 6 Fire
+
+        assert_eq!(state.players[0].combat_accumulator.block, 9);
+        assert_eq!(state.players[0].combat_accumulator.block_elements.fire, 9);
+        assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 0);
+    }
+
+    // 4. Sorcerers bundled_ranged_attack (Strip Fortification + Ranged 3) receives RangedAttack +1 -> 4.
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_SORCERERS, 3, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 2); // RangedAttack +1
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Sorcerers STRIP_FORT_RANGED_TEMPLATE
+
+        let enemy_entry = state
+            .combat
+            .as_ref()
+            .unwrap()
+            .per_enemy_attack
+            .get(LEADERSHIP_ENEMY_0)
+            .expect("bundled_ranged_attack should populate per_enemy_attack");
+        assert_eq!(enemy_entry.ranged, 4);
+        assert_eq!(enemy_entry.ranged_elements.physical, 4);
+        assert!(!state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )));
+    }
+
+    // 5. Altem Mages choice-based GainColdFireAttack (+2 -> 7 ColdFire) & GainColdFireBlock (+3 -> 8 ColdFire).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_ALTEM_MAGES, 4, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 1); // Attack +2
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Altem Mages ColdFire choice
+        resolve_choice(&mut state, &mut undo, 0); // GainColdFireAttack (base 5)
+
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 7);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 7);
+        assert!(!state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )));
+    }
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_ALTEM_MAGES, 4, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 0); // Block +3
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Altem Mages ColdFire choice
+        resolve_choice(&mut state, &mut undo, 1); // GainColdFireBlock (base 5)
+
+        assert_eq!(state.players[0].combat_accumulator.block, 8);
+        assert_eq!(state.players[0].combat_accumulator.block_elements.cold_fire, 8);
+        assert!(!state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )));
+    }
+
+    // 6. Utem Swordsmen AttackOrBlockWoundSelf choice (GainAttack 6 -> 8).
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_UTEM_SWORDSMEN, 2, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 1); // Attack +2
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 2); // AttackOrBlockWoundSelf 6
+        resolve_choice(&mut state, &mut undo, 0); // GainAttack 6
+
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+        assert!(state.players[0].units[0].wounded);
+    }
+
+    // 7. Thugs AttackWithRepCost (Attack 3, -1 rep) +2 -> 5; Shocktroops CoordinatedFire (Ranged 1) +1 -> 2.
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_THUGS, 1, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 1); // Attack +2
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 1); // Thugs Attack 3, -1 rep
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    }
+    {
+        let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+        state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_SHOCKTROOPS, 2, false));
+
+        activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+        resolve_choice(&mut state, &mut undo, 2); // RangedAttack +1
+        activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0); // Shocktroops CoordinatedFire
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 2);
+    }
+}
+
+#[test]
+fn leadership_applies_to_call_to_arms_borrowed_unit_and_consumes() {
+    use mk_data::cards::CARD_CALL_TO_ARMS;
+
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_LEADERSHIP, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(state.players[0].units.is_empty(), "player holds no recruited units");
+    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+
+    // Activating Leadership must be allowed even with 0 recruited units.
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_LEADERSHIP);
+    resolve_choice(&mut state, &mut undo, 1); // Attack +2
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Single borrowable unit (Peasants) auto-selects Attack 2 upon choosing the unit.
+    resolve_choice(&mut state, &mut undo, 0);
+
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::LeadershipBonus { .. }
+        )),
+        "Call to Arms borrowed unit must consume LeadershipBonus"
+    );
+}
+
+#[test]
+fn leadership_circlet_double_activation_boosts_two_units_and_undo_restores() {
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Norowas, SKILL_NOROWAS_INSPIRATION, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.offers.common_skills = vec![SkillId::from(SKILL_NOROWAS_LEADERSHIP)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_0, UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit(LEADERSHIP_UNIT_1, UNIT_PEASANTS, 1, false));
+
+    // Circlet of Proficiency basic borrows OncePerTurn Leadership and executes it twice.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    resolve_choice(&mut state, &mut undo, 1); // 1st repetition: Attack +2
+    resolve_choice(&mut state, &mut undo, 1); // 2nd repetition: Attack +2
+
+    let count_leadership_attack = |s: &GameState| {
+        s.active_modifiers
+            .iter()
+            .filter(|m| {
+                matches!(
+                    &m.effect,
+                    mk_types::modifier::ModifierEffect::LeadershipBonus {
+                        bonus_type: mk_types::modifier::LeadershipBonusType::Attack,
+                        amount: 2,
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(
+        count_leadership_attack(&state),
+        2,
+        "Circlet basic should queue 2 LeadershipBonus modifiers"
+    );
+
+    // Activating unit_0 consumes only ONE modifier (+2, not +4).
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert_eq!(count_leadership_attack(&state), 1);
+
+    // Undo restores the consumed modifier and readies unit_0.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    assert_eq!(count_leadership_attack(&state), 2);
+
+    // Re-activate both units: each receives +2 (2+2 + 2+2 = 8).
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_0, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(count_leadership_attack(&state), 1);
+
+    activate_unit_ability(&mut state, &mut undo, LEADERSHIP_UNIT_1, 0);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+    assert_eq!(count_leadership_attack(&state), 0);
 }
 
 // ---- I Feel No Pain (Tovak): Discard wound → draw 1 ----
@@ -1886,14 +5147,55 @@ fn wolfhawk_motivation_cross_player_cooldown() {
 }
 
 #[test]
-fn wolfhawk_motivation_tied_fame_counts_as_lowest() {
+fn wolfhawk_motivation_tied_fame_does_not_count_as_lowest() {
     let (mut state, mut undo) = setup_motivation(Hero::Wolfhawk, SKILL_WOLFHAWK_MOTIVATION);
     state.players[0].fame = 5;
     state.players[1].fame = 5;
     let before_fame = state.players[0].fame;
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_MOTIVATION);
-    assert_eq!(state.players[0].fame, before_fame + 1,
-        "Tied fame should count as lowest (<=)");
+    assert_eq!(state.players[0].fame, before_fame,
+        "Tied fame must not count as strictly lowest");
+}
+
+#[test]
+fn arythea_motivation_tied_zero_fame_no_bonus_strictly_lower_grants_bonus() {
+    let (mut state, mut undo) = setup_motivation(Hero::Arythea, SKILL_ARYTHEA_MOTIVATION);
+    state.players[0].fame = 0;
+    state.players[1].fame = 0;
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_MOTIVATION);
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Tied lowest Fame (0 == 0) should NOT grant Motivation mana bonus"
+    );
+
+    let (mut state_lower, mut undo_lower) = setup_motivation(Hero::Arythea, SKILL_ARYTHEA_MOTIVATION);
+    state_lower.players[0].fame = 0;
+    state_lower.players[1].fame = 1;
+    activate_skill(&mut state_lower, &mut undo_lower, SKILL_ARYTHEA_MOTIVATION);
+    assert!(
+        state_lower.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red),
+        "Strictly lowest Fame (0 < 1) should grant Red mana"
+    );
+}
+
+#[test]
+fn motivation_solo_no_lowest_fame_bonus() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_MOTIVATION);
+    state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_MOTIVATION);
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Solo Motivation should NOT grant lowest-Fame mana bonus"
+    );
+
+    let (mut wh_state, mut wh_undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_MOTIVATION);
+    wh_state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    let before_fame = wh_state.players[0].fame;
+    activate_skill(&mut wh_state, &mut wh_undo, SKILL_WOLFHAWK_MOTIVATION);
+    assert_eq!(
+        wh_state.players[0].fame, before_fame,
+        "Solo Motivation should NOT grant lowest-Fame fame bonus"
+    );
 }
 
 
@@ -2626,9 +5928,10 @@ fn circlet_basic_excludes_unborrowable_skills_from_available_skills() {
         SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
         SkillId::from(SKILL_KRANG_CURSE),             // CombatOnly
         SkillId::from(SKILL_ARYTHEA_POLARIZATION),    // Needs convertible mana
-        SkillId::from(SKILL_KRANG_PUPPET_MASTER),     // CombatOnly + kept enemy tokens
+        SkillId::from(SKILL_KRANG_PUPPET_MASTER),     // Needs keepable defeated enemy or (in combat) kept enemy tokens
         SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),// Passive
         SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),// Interactive
+        SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),      // Interactive
         SkillId::from(SKILL_ARYTHEA_DARK_NEGOTIATION),              // Influence-only outside interaction
     ];
     state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
@@ -3124,8 +6427,7 @@ fn circlet_basic_arcane_disguise_available_outside_and_during_interaction() {
 }
 
 #[test]
-fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
-
+fn circlet_basic_borrows_shapeshift_and_applies_two_charges() {
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
@@ -3137,7 +6439,11 @@ fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
         SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT),
         SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
     ];
-    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY), CardId::from(CARD_MARCH)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+    ];
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -3156,10 +6462,82 @@ fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
     match &state.players[0].pending.active {
         Some(ActivePending::CircletOfProficiency(c)) => {
             let ids: Vec<&str> = c.available_skills.iter().map(SkillId::as_str).collect();
-            assert_eq!(ids, vec![SKILL_ARYTHEA_DARK_PATHS]);
+            assert_eq!(
+                ids,
+                vec![SKILL_BRAEVALAR_SHAPESHIFT, SKILL_ARYTHEA_DARK_PATHS]
+            );
         }
         other => panic!("expected CircletOfProficiency pending, got {other:?}"),
     }
+
+    // Borrow Shapeshift (runs twice for a OncePerTurn skill): select March -> Attack both times.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        // Card select (March at index 0) -> Type select (Attack at index 0)
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(
+        state
+            .active_modifiers
+            .iter()
+            .filter(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::ShapeshiftActive {
+                    target_card_id,
+                    target_type: mk_types::modifier::ShapeshiftTarget::Attack,
+                    ..
+                } if target_card_id.as_str() == CARD_MARCH
+            ))
+            .count(),
+        2
+    );
+
+    // Playing both March cards deals 2 + 2 = 4 Melee Attack and consumes both charges.
+    for _ in 0..2 {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+    )));
 }
 
 #[test]

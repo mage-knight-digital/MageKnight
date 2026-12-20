@@ -6,7 +6,7 @@ import {
   parseDarknessCheckEvent,
   type NarrationPlayer,
 } from "../src/events/narrateRustEvent.js";
-import { formatEntityName } from "../src/events/entityName.js";
+import { formatEntityName, splitPascalCase } from "../src/index.js";
 
 const PLAYERS: readonly NarrationPlayer[] = [
   { id: "player_0", hero: "krang" },
@@ -422,6 +422,8 @@ describe("narrateRustEvent", () => {
     expect(took("SubsetSelect")).toBeNull();
     expect(took("SubsetConfirm")).toBeNull();
     expect(took("AssignBanner")?.text).toBe("Krang gave a Unit a banner");
+    expect(took("RotateMasterOfChaosFree")?.text).toBe("Krang advanced Master of Chaos for free");
+    expect(took("FlipSkillBack")?.text).toBe("Krang flipped a skill back face-up");
     expect(took("SomethingAddedLater")?.text).toBe("Krang: something added later");
   });
 
@@ -433,6 +435,15 @@ describe("narrateRustEvent", () => {
     expect(formatEntityName("from_the_dusk")).toBe("From the Dusk");
     expect(formatEntityName("krang")).toBe("Krang");
     expect(formatEntityName("constructor")).toBe("Constructor");
+  });
+
+  it("splits PascalCase identifiers into space-separated words", () => {
+    expect(splitPascalCase("EndTurn")).toBe("End Turn");
+    expect(splitPascalCase("SomethingAddedLater")).toBe("Something Added Later");
+    expect(splitPascalCase("BurnMonastery")).toBe("Burn Monastery");
+    expect(splitPascalCase("Move")).toBe("Move");
+    expect(splitPascalCase("")).toBe("");
+    expect(splitPascalCase("ALREADY_UPPER")).toBe("ALREADY_UPPER");
   });
 
   it("names a skill without the engine's short notes on it", () => {

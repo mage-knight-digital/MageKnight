@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_PLAYER_ID: &str = "player_0";
 pub const PLAYER_ID_PREFIX: &str = "player_";
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 4;
 pub const PROTOCOL_VERSION_HEADER: &str = "X-MK-Protocol-Version";
 pub const PROTOCOL_VERSION_QUERY_PARAM: &str = "protocolVersion";
 pub const ERR_PROTOCOL_MISMATCH: &str = "protocol_mismatch";
@@ -45,8 +45,10 @@ pub const ERR_HERO_NOT_AVAILABLE: &str = "hero_not_available";
 pub const ERR_NOT_IN_LOBBY: &str = "not_in_lobby";
 pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
 pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
+pub const ERR_CONCEDE_NOT_ALLOWED: &str = "concede_not_allowed";
 pub const ERR_STALE_EPOCH: &str = "stale_epoch";
 pub const ERR_INVALID_PAYLOAD: &str = "invalid_payload";
+pub const ERR_DEBUG_UNAVAILABLE: &str = "debug_unavailable";
 pub const ERR_SERVER_AT_CAPACITY: &str = "server_at_capacity";
 pub const ERR_SLOW_CLIENT: &str = "slow_client";
 pub const ERR_INTERNAL: &str = "internal_error";
@@ -93,6 +95,19 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub day_night_sequence: Option<DayNightSequence>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub balanced_development: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random_cities: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_variant: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random_tile_orientation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pursuit_variant: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub city_level: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +145,24 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub day_night_sequence: Option<DayNightSequence>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub balanced_development: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub random_cities: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub ambush_variant: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub random_tile_orientation: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub pursuit_variant: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub city_level: Option<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -200,6 +233,67 @@ pub enum ClientMessage {
         #[serde(default, rename = "dayNightSequence")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         day_night_sequence: Option<DayNightSequence>,
+        #[serde(default, rename = "balancedDevelopment")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        balanced_development: Option<bool>,
+        #[serde(default, rename = "justFameVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        just_fame_variant: Option<bool>,
+        #[serde(default, rename = "randomCities")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        random_cities: Option<bool>,
+        #[serde(default, rename = "ambushVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        ambush_variant: Option<bool>,
+        #[serde(default, rename = "randomTileOrientation")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        random_tile_orientation: Option<bool>,
+        #[serde(default, rename = "pursuitVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        pursuit_variant: Option<bool>,
+        #[serde(default, rename = "controlOverOffers")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        control_over_offers: Option<bool>,
+        #[serde(default, rename = "cityLevel")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        city_level: Option<u32>,
+        #[serde(default, rename = "abandonSessionId")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        abandon_session_id: Option<String>,
+        #[serde(default, rename = "abandonSessionToken")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        abandon_session_token: Option<String>,
+    },
+    /// Dev-gated local playtest fixture launch (requires debug/dev-debug build,
+    /// `MK_DEV_DEBUG=1`, an active local session, and no online room binding).
+    DevLaunchFixture {
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        hero: Option<Hero>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        seed: Option<u32>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        scenario: Option<String>,
+        #[serde(default, rename = "launchMode")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        launch_mode: Option<LaunchMode>,
+        #[serde(default, rename = "scenarioId")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        scenario_id: Option<String>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        players: Option<Vec<NewGamePlayer>>,
+        #[serde(default, rename = "enabledExpansions")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        enabled_expansions: Option<Vec<ExpansionId>>,
+        #[serde(default, rename = "dayNightSequence")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        day_night_sequence: Option<DayNightSequence>,
+        #[serde(default, rename = "balancedDevelopment")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        balanced_development: Option<bool>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -211,6 +305,8 @@ pub enum ClientMessage {
         action: LegalAction,
         epoch: u64,
     },
+    /// Out-of-band early concession for two-sided competitive matches (no epoch).
+    Concede,
     Ping,
     CreateRoom {
         #[serde(rename = "playerCount")]
@@ -227,6 +323,24 @@ pub enum ClientMessage {
         #[serde(default, rename = "dayNightSequence")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         day_night_sequence: Option<DayNightSequence>,
+        #[serde(default, rename = "balancedDevelopment")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        balanced_development: Option<bool>,
+        #[serde(default, rename = "randomCities")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        random_cities: Option<bool>,
+        #[serde(default, rename = "ambushVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        ambush_variant: Option<bool>,
+        #[serde(default, rename = "randomTileOrientation")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        random_tile_orientation: Option<bool>,
+        #[serde(default, rename = "pursuitVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        pursuit_variant: Option<bool>,
+        #[serde(default, rename = "cityLevel")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        city_level: Option<u32>,
     },
     JoinGame {
         #[serde(rename = "gameId")]

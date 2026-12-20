@@ -66,11 +66,14 @@ fn ability_is_borrowable(
             return false;
         }
     }
+    if state.players[player_idx].maze_entry.is_some() {
+        return false;
+    }
     if let Some(combat) = state.combat.as_deref() {
         let gate = if require_heroes_paid {
-            unit_combat_gate(state, player_idx, combat, unit.id)
+            unit_combat_gate(state, player_idx, combat, unit.id, None)
         } else {
-            unit_combat_base_gate(state, player_idx, combat)
+            unit_combat_base_gate(state, player_idx, combat, None)
         };
         if gate.is_err() {
             return false;
@@ -190,7 +193,7 @@ pub(crate) fn can_borrow_heroes_after_assault_payment(
     let Some(combat) = state.combat.as_deref() else {
         return false;
     };
-    if unit_combat_base_gate(state, player_idx, combat).is_err() {
+    if unit_combat_base_gate(state, player_idx, combat, None).is_err() {
         return false;
     }
     if call_to_arms_unit_indices(

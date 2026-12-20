@@ -21,7 +21,6 @@ import {
   DEBUG_REPORT_SCHEMA_VERSION,
   buildDebugReport,
   describeDebugLegalAction,
-  isWireLegalAction,
   type DebugReportV1,
 } from "../src/components/DebugPanel/debugReport";
 import {
@@ -33,17 +32,24 @@ import {
   deriveSeedFromEvents,
   type ActionLogEntry,
   type GameContextValue,
-} from "../src/context/GameContext";
-import { ReplayProvider, type ArtifactData } from "../src/context/ReplayProvider";
+} from "../src/contexts/GameContext";
+import {
+  REPLAY_ARTIFACT_VERSION,
+  ReplayProvider,
+  type ArtifactData,
+} from "../src/contexts/ReplayProvider";
 import { DebugDisplayProvider, useDebugDisplay } from "../src/contexts/DebugDisplayContext";
 import { useReplay } from "../src/hooks/useReplay";
 import {
+  ERR_DEBUG_UNAVAILABLE,
+  ERR_INVALID_PAYLOAD,
   LOBBY_STATUS_STARTED,
   RUST_EVENT_GAME_STARTED,
   SESSION_MODE_LOCAL,
   SESSION_MODE_ONLINE,
   SESSION_MODE_REPLAY,
   WS_CLOSE_POLICY_VIOLATION,
+  isWireLegalAction,
   type ClientMessage,
   type GameEvent,
   type LegalAction,
@@ -86,6 +92,7 @@ function mountDebugPanelWithGameProvider(options: {
   readonly gameConfig?: GameConfig;
   readonly onlineSession?: OnlineSessionParams;
   readonly seed?: number;
+  readonly devEnabled?: boolean;
   readonly onClientMessage?: (msg: ClientMessage, ctx: FakeSocketContext) => void;
 }) {
   let latestDisplaySettings: ReturnType<typeof useDebugDisplay>["settings"] | null = null;
@@ -106,7 +113,7 @@ function mountDebugPanelWithGameProvider(options: {
         >
           Send Test Action
         </button>
-        <DebugPanel />
+        <DebugPanel devEnabled={options.devEnabled} />
       </>
     );
   }
@@ -115,6 +122,7 @@ function mountDebugPanelWithGameProvider(options: {
     gameConfig: options.gameConfig,
     onlineSession: options.onlineSession,
     seed: options.seed,
+    devEnabled: options.devEnabled,
     onClientMessage: options.onClientMessage,
     children: (
       <DebugDisplayProvider>
@@ -142,7 +150,7 @@ async function clickAsyncButton(dom: MountedDom, label: string): Promise<void> {
 }
 
 describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
-  it("guards #1345 mk-cli debug strings cleanly with isWireLegalAction and describeDebugLegalAction", () => {
+  it("validates wire LegalAction shapes with isWireLegalAction and formats actions via describeDebugLegalAction", () => {
     expect(isWireLegalAction("EndTurn")).toBe(true);
     expect(isWireLegalAction({ PlayCardBasic: { hand_index: 0, card_id: "march" } })).toBe(true);
 
@@ -157,22 +165,13 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH },
     });
     expect(formattedWire).toEqual({
-      isWire: true,
       variant: "PlayCardBasic",
       label: "Play March (basic)",
       rawData: { hand_index: 0, card_id: CARD_MARCH },
     });
 
-    const formattedDebug = describeDebugLegalAction(debugString);
-    expect(formattedDebug).toEqual({
-      isWire: false,
-      variant: "PlayCardBasic",
-      label: debugString,
-    });
-
-    // Malformed wire-shaped replay payload (e.g. Move without target) falls back safely
-    expect(describeDebugLegalAction({ Move: {} })).toEqual({
-      isWire: false,
+    // Malformed wire-shaped payload (e.g. Move without target) falls back safely to JSON
+    expect(describeDebugLegalAction({ Move: {} } as unknown as LegalAction)).toEqual({
       variant: "Move",
       label: '{"Move":{}}',
     });
@@ -242,6 +241,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             attacks: null,
             isBlocked: false,
             isDefeated: false,
+            isVolkare: false,
           },
         ],
         woundsThisCombat: 1,
@@ -250,6 +250,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         declaredAttackTargets: null,
         declaredAttackType: null,
         declaredAttackArmorNeeded: null,
+        isCombatWon: false,
       },
     });
 
@@ -829,13 +830,14 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     }
   });
 
-  it("renders #1345 mk-cli debug-string legal_actions as Display-only (replay) and tracks frame-bounded replay events across scrubbing and 200-entry cap", async () => {
-    const debugActionStr = 'PlayCardBasic { hand_index: 0, card_id: CardId("march") }';
+  it("inspects v2 recorded legal actions from ReplayContext while keeping GameContext.legalActions empty and tracks frame-bounded replay events across scrubbing and 200-entry cap", async () => {
     const replayState = createMinimalState({
       turnOrder: ["player_0"],
       players: [createMinimalPlayer({ id: "player_0", hand: [CARD_MARCH] })],
     });
+    const frame0Action: LegalAction = { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } };
     const artifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: { seed: 9001, outcome: "ended", steps: 3 },
       messageLog: [
         {
@@ -845,10 +847,9 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             state: replayState,
             // Intentionally distinct from run.seed (9001) to prove run.seed takes precedence.
             events: [{ type: RUST_EVENT_GAME_STARTED, seed: 1234, hero: HERO_ARYTHEA }],
-            legal_actions: [
-              debugActionStr as unknown as LegalAction,
-              { Move: {} } as unknown as LegalAction,
-            ],
+            legal_actions: [frame0Action, "EndTurn"],
+            chosen_action_index: 0,
+            chosen_action: frame0Action,
           },
         },
         {
@@ -889,9 +890,11 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     };
 
     const ctxRef: { current: GameContextValue | null } = { current: null };
+    const replayRef: { current: ReturnType<typeof useReplay> } = { current: null };
     function ReplayNavHarness() {
       ctxRef.current = useContext(GameContext);
       const replay = useReplay();
+      replayRef.current = replay;
       return (
         <>
           <button
@@ -931,14 +934,18 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     try {
       dom.clickText("button", "Debug");
 
+      expect(ctxRef.current?.legalActions).toEqual([]);
+      expect(replayRef.current?.currentLegalActions).toEqual([frame0Action, "EndTurn"]);
+      expect(replayRef.current?.currentChosenAction).toEqual(frame0Action);
+      expect(replayRef.current?.currentChosenActionIndex).toBe(0);
+
       expect(dom.query('[data-testid="debug-seed"]')?.textContent).toBe("9001");
       const actionsText = dom.query('[data-testid="debug-legal-actions"]')?.textContent ?? "";
-      expect(actionsText).toContain(debugActionStr);
-      expect(actionsText).toContain('{"Move":{}}');
-      expect(actionsText).toContain("Display-only (replay)");
-      expect(actionsText).not.toContain("Play Card Basic");
+      expect(actionsText).toContain("Play March (basic)");
+      expect(actionsText).toContain("End Turn");
+      expect(actionsText).not.toContain("Display-only (replay)");
 
-      // Exported replay report includes replay metadata and mode="replay"
+      // Exported replay report includes replay metadata, mode="replay", and inspected candidates
       let copiedJson = "";
       setClipboardMock(dom.happyWindow, {
         writeText: async (text: string) => {
@@ -950,6 +957,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(report.mode).toBe(SESSION_MODE_REPLAY);
       expect(report.connectionStatus).toBeNull();
       expect(report.seed).toBe(9001);
+      expect(report.legalActions).toEqual([frame0Action, "EndTurn"]);
       expect(report.replay).toEqual({
         frameIndex: 0,
         totalFrames: 4,
@@ -1005,6 +1013,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     // Replay >200 frames cap & missing run.seed fallback to gameStarted event
     const totalManyFrames = ACTION_LOG_MAX_ENTRIES + 5;
     const largeArtifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
       run: {
         seed: undefined as unknown as number,
         outcome: "ended",
@@ -1231,23 +1240,323 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       );
       expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("tabindex")).toBe("0");
 
-      // Client State -> ArrowLeft wraps to Event Log
+      // Client State -> ArrowLeft wraps to the last visible tab (Playtest in DEV local, Event Log otherwise)
+      const lastTabId = import.meta.env.DEV ? "debug-tab-playtest" : "debug-tab-eventlog";
       sendKeyFromFocusedTab("ArrowLeft");
-      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-eventlog");
-      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("aria-selected")).toBe("true");
-      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("tabindex")).toBe("0");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe(lastTabId);
+      expect(harness.dom.query(`#${lastTabId}`)?.getAttribute("aria-selected")).toBe("true");
+      expect(harness.dom.query(`#${lastTabId}`)?.getAttribute("tabindex")).toBe("0");
 
-      // Event Log -> ArrowRight wraps to Client State
+      // Last tab -> ArrowRight wraps to Client State
       sendKeyFromFocusedTab("ArrowRight");
       expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-client-state");
       expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("aria-selected")).toBe(
         "true"
       );
 
-      // End -> Event Log
+      // End -> last visible tab
       sendKeyFromFocusedTab("End");
-      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-eventlog");
-      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("aria-selected")).toBe("true");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe(lastTabId);
+      expect(harness.dom.query(`#${lastTabId}`)?.getAttribute("aria-selected")).toBe("true");
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("gates Playtest tab to dev local sessions and handles launches, inline errors, and stale-state resets", () => {
+    // 0. Unconditionally verify prod-disabled branch (devEnabled=false) on both Bun 1.3 and Bun 1.5+.
+    const prodLocalHarness = mountDebugPanelWithGameProvider({
+      gameConfig: SOLO_CONFIG,
+      devEnabled: false,
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "state_update",
+            state: createWireState(),
+            legal_actions: ["EndTurn"],
+            epoch: 0,
+            events: [],
+          });
+        }
+      },
+    });
+    try {
+      prodLocalHarness.sockets[0]!.open();
+      prodLocalHarness.dom.clickText("button", "Debug");
+      expect(prodLocalHarness.dom.query("#debug-tab-playtest")).toBeNull();
+      expect(prodLocalHarness.getCtx()?.launchDevFixture).toBeUndefined();
+    } finally {
+      prodLocalHarness.dispose();
+    }
+
+    // 1. Hidden in online mode even when devEnabled=true.
+    const onlineHarness = mountDebugPanelWithGameProvider({
+      devEnabled: true,
+      onlineSession: {
+        gameId: "ROOM_PT",
+        playerId: "player_0",
+        sessionToken: "tok-pt",
+        initialLobby: {
+          gameId: "ROOM_PT",
+          scenarioId: SCENARIO_SOLO_CONQUEST,
+          playerCount: 1,
+          status: LOBBY_STATUS_STARTED,
+          slots: [{ playerId: "player_0", heroId: HERO_ARYTHEA, ready: true }],
+        },
+      },
+    });
+    try {
+      onlineHarness.sockets[0]!.open();
+      onlineHarness.sockets[0]!.deliver({
+        type: "state_update",
+        state: createWireState(),
+        legal_actions: ["EndTurn"],
+        epoch: 0,
+        events: [],
+      });
+      onlineHarness.dom.clickText("button", "Debug");
+      expect(onlineHarness.dom.query("#debug-tab-playtest")).toBeNull();
+      expect(onlineHarness.getCtx()?.launchDevFixture).toBeUndefined();
+    } finally {
+      onlineHarness.dispose();
+    }
+
+    // 2. Hidden in replay mode even when devEnabled=true.
+    const artifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION,
+      run: { seed: 42, outcome: "win", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: createMinimalState(), legal_actions: ["EndTurn"] },
+        },
+      ],
+    };
+    const replayDom = mountInDom(
+      <ReplayProvider artifact={artifact} playerId="player_0">
+        <DebugDisplayProvider>
+          <DebugPanel devEnabled />
+        </DebugDisplayProvider>
+      </ReplayProvider>
+    );
+    try {
+      replayDom.clickText("button", "Debug");
+      expect(replayDom.query("#debug-tab-playtest")).toBeNull();
+    } finally {
+      replayDom.unmount();
+    }
+
+    // 3. Hotseat local session with devEnabled=true: launches, inline error rollback
+    //    (no Session Lost overlay), and mid-turn / pending-hotseat stale-state reset on fixture switch.
+    let deferFixtureResponse = false;
+    let throwOnFixtureSend = false;
+    const sentFixtures: Array<Extract<ClientMessage, { type: "dev_launch_fixture" }>> = [];
+    const p0State = createWireState({
+      turnOrder: ["player_0", "player_1"],
+      currentPlayerId: "player_0",
+      viewerPlayerId: "player_0",
+      players: [
+        createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+        createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [] }),
+      ],
+    });
+    const p1State = createWireState({
+      turnOrder: ["player_0", "player_1"],
+      currentPlayerId: "player_1",
+      viewerPlayerId: "player_1",
+      players: [
+        createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [] }),
+        createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+      ],
+    });
+
+    const harness = mountDebugPanelWithGameProvider({
+      gameConfig: HOTSEAT_CONFIG,
+      seed: 100,
+      devEnabled: true,
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "local_session_created",
+            sessionId: "sess_initial",
+            sessionToken: "tok_initial",
+          });
+          ctx.deliver({
+            type: "state_update",
+            state: p0State,
+            legal_actions: [{ PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } }, "EndTurn"],
+            epoch: 2,
+            events: [{ type: RUST_EVENT_GAME_STARTED, seed: 100, hero: HERO_ARYTHEA }],
+          });
+        } else if (msg.type === "action") {
+          // Trigger pendingHotseatUpdate before fixture switch.
+          ctx.deliver({
+            type: "state_update",
+            state: p1State,
+            legal_actions: ["EndTurn"],
+            epoch: 3,
+            events: [{ type: "actionTaken", player_id: "player_1", action_type: "handoff" }],
+          });
+        } else if (msg.type === "dev_launch_fixture") {
+          if (throwOnFixtureSend) {
+            throw new Error("socket send boom");
+          }
+          sentFixtures.push(msg);
+          if (deferFixtureResponse) {
+            return;
+          }
+          if (msg.scenario?.includes("bogus_1")) {
+            ctx.deliver({
+              type: "error",
+              message: "Unknown enemy 'bogus'.",
+              errorCode: ERR_INVALID_PAYLOAD,
+            });
+          } else if (msg.seed === 999) {
+            ctx.deliver({
+              type: "error",
+              message: "Dev fixtures are unavailable.",
+              errorCode: ERR_DEBUG_UNAVAILABLE,
+            });
+          } else {
+            ctx.deliver({
+              type: "local_session_created",
+              sessionId: "sess_fixture",
+              sessionToken: "tok_fixture",
+            });
+            ctx.deliver({
+              type: "state_update",
+              state: createWireState({
+                currentPlayerId: "player_0",
+                viewerPlayerId: "player_0",
+                players: [createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA })],
+              }),
+              legal_actions: ["EndTurn"],
+              epoch: 0,
+              events: [
+                {
+                  type: RUST_EVENT_GAME_STARTED,
+                  seed: msg.seed ?? 555,
+                  hero: HERO_ARYTHEA,
+                },
+              ],
+            });
+          }
+        }
+      },
+    });
+
+    try {
+      harness.sockets[0]!.open();
+      harness.dom.clickText("button", "Debug");
+      expect(harness.dom.query("#debug-tab-playtest")).not.toBeNull();
+      harness.dom.clickText("button", "Playtest");
+
+      // Create actionLog entries and pending hotseat handoff.
+      act(() => {
+        harness.dom.query('[data-testid="send-test-action"]')?.click();
+      });
+      expect(harness.getCtx()?.actionLog.length).toBeGreaterThan(0);
+      expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
+
+      // In-game ERR_INVALID_PAYLOAD shows inline banner without Session Lost overlay.
+      harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "bogus_1");
+      harness.dom.clickButton("playtest-launch-combat-btn");
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Unknown enemy 'bogus'."
+      );
+      expect(harness.getCtx()?.state).not.toBeNull();
+      expect(harness.getCtx()?.epoch).toBe(2);
+
+      // New local validation error overrides stale server error, and repeated server error replaces it again.
+      harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "");
+      harness.dom.clickButton("playtest-restart-seed-btn");
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Enter a seed to restart with."
+      );
+      harness.dom.clickButton("playtest-launch-combat-btn");
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Unknown enemy 'bogus'."
+      );
+
+      // In-flight fixture launch blocks overlapping actions and fixture dispatches until rejected.
+      deferFixtureResponse = true;
+      harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "diggers_1");
+      harness.dom.clickButton("playtest-launch-combat-btn");
+      expect(harness.getCtx()?.sendAction("EndTurn")).toBe(false);
+      let secondDispatchAllowed = true;
+      act(() => {
+        secondDispatchAllowed = harness.getCtx()?.launchDevFixture?.({ seed: 111 }) ?? true;
+      });
+      expect(secondDispatchAllowed).toBe(false);
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Wait for the current action or fixture launch to finish."
+      );
+      deferFixtureResponse = false;
+      harness.sockets[0]!.deliver({
+        type: "error",
+        message: "Rejected in-flight fixture.",
+        errorCode: ERR_INVALID_PAYLOAD,
+      });
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Rejected in-flight fixture."
+      );
+
+      // In-game ERR_DEBUG_UNAVAILABLE also preserves the live session.
+      harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "999");
+      harness.dom.clickButton("playtest-restart-seed-btn");
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Dev fixtures are unavailable."
+      );
+      expect(harness.getCtx()?.epoch).toBe(2);
+
+      // Valid CombatDrill clears actionLog, pendingHotseatUpdate, and updates displayed seed/epoch.
+      harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "321");
+      harness.dom.setInputValue('[data-testid="playtest-combat-enemies"]', "diggers_1");
+      harness.dom.clickButton("playtest-launch-combat-btn");
+      expect(harness.dom.query(".hotseat-pass")).toBeNull();
+      expect(harness.dom.query('[data-testid="playtest-active-seed"]')?.textContent).toBe("321");
+      expect(harness.dom.query('[data-testid="playtest-active-epoch"]')?.textContent).toBe("0");
+      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog[0]?.data).toEqual([
+        { type: RUST_EVENT_GAME_STARTED, seed: 321, hero: HERO_ARYTHEA },
+      ]);
+      expect(sentFixtures[sentFixtures.length - 1]).toMatchObject({
+        type: "dev_launch_fixture",
+        hero: HERO_ARYTHEA,
+        seed: 321,
+      });
+
+      // Exploration preset launch & custom exploration launch.
+      harness.dom.clickButton("playtest-launch-preset-btn");
+      expect(sentFixtures[sentFixtures.length - 1]).toMatchObject({
+        type: "dev_launch_fixture",
+        scenario: "exploration",
+        seed: 321,
+      });
+      harness.dom.setInputValue('[data-testid="playtest-exploration-countryside"]', "3");
+      harness.dom.setInputValue('[data-testid="playtest-exploration-core"]', "1");
+      harness.dom.setInputValue('[data-testid="playtest-exploration-move"]', "12");
+      harness.dom.clickButton("playtest-launch-exploration-btn");
+      expect(JSON.parse(sentFixtures[sentFixtures.length - 1]?.scenario ?? "{}")).toEqual({
+        type: "ExplorationDrill",
+        countryside_count: 3,
+        core_tile_count: 1,
+        starting_move_points: 12,
+      });
+
+      // Throwing ws.send during launchDevFixture clears in-flight guard and keeps sendAction usable (F2).
+      throwOnFixtureSend = true;
+      harness.dom.setInputValue('[data-testid="playtest-seed-input"]', "456");
+      harness.dom.clickButton("playtest-restart-seed-btn");
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.dom.query('[data-testid="playtest-feedback"]')?.textContent).toBe(
+        "Not connected to an active local game session."
+      );
+      throwOnFixtureSend = false;
+      expect(harness.getCtx()?.sendAction("EndTurn")).toBe(true);
     } finally {
       harness.dispose();
     }
