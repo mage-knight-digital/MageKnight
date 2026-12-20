@@ -79,6 +79,9 @@ export async function game(page, name, result, dir, sample, atlas) {
 // Read the actual composited screenshot, cropping out borders and shadows.
 async function cards(page, selector, sheet, png) {
   const stats = await page.evaluate(async ({selector, sheet, data}) => {
+    const allowedFiles = Array.isArray(sheet.parts) && sheet.parts.length > 0
+      ? sheet.parts.map(p => p.file)
+      : [sheet.file];
     const image = new Image();
     image.src = "data:image/png;base64," + data;
     await image.decode();
@@ -87,9 +90,10 @@ async function cards(page, selector, sheet, png) {
     const ctx = canvas.getContext("2d", {willReadFrequently:true});
     return Array.from(document.querySelectorAll(selector), el => {
       const { x,y,width:w,height:h } = el.getBoundingClientRect();
+      const bg = getComputedStyle(el).backgroundImage;
       if (!el.checkVisibility({opacityProperty: true, visibilityProperty: true}) ||
           !el.contains(document.elementFromPoint(x+w/2, y+h/2)) ||
-          !getComputedStyle(el).backgroundImage.includes("/assets/" + sheet.file) ||
+          !allowedFiles.some(file => bg.includes("/assets/" + file)) ||
           x < 0 || y < 0 || x+w > image.width+1 || y+h > image.height+1)
         throw Error("Invalid sprite: " + el.outerHTML);
       ctx.drawImage(image,x+w*.1,y+h*.1,w*.8,h*.8,0,0,64,64);

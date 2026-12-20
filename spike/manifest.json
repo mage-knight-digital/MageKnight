@@ -1,17 +1,22 @@
 {
   "version": 1,
   "sourceBaseUrl": "https://assets.mageknightdigital.app/mageknight/v1/assets",
-  "manifestSha256": "4487a367b107d64796d50b6476635da3b977df206f433d175a79c0da2cebf089",
+  "manifestSha256": "42e8de8b4a4949fad011da0366f88058a2cac41a5835d8b3a1405b26442e1556",
   "files": [
     {
       "path": "atlas.json",
-      "sha256": "3f460b3f11e27a76b8766da2eda24980672a6a7d4ffbfa22d715231beb3e83b8",
-      "bytes": 19776
+      "sha256": "ba6116c5a109af97f0c513881db0a09ef082fb657373f10e72c157e23dbdb3b7",
+      "bytes": 20189
     },
     {
-      "path": "atlas/cards/advanced_actions.jpg",
-      "sha256": "ec97aab7effdb36fdacc35cccd31f1c1e1747b395c093f6a7a2a1247e1477cc3",
-      "bytes": 38430321
+      "path": "atlas/cards/advanced_actions_1.jpg",
+      "sha256": "b183b40b55af7681d616ef128c54472c7a626b3b31a9acf58cf2d26b0fffac7f",
+      "bytes": 22770365
+    },
+    {
+      "path": "atlas/cards/advanced_actions_2.jpg",
+      "sha256": "ebd81d8898747e60aa15377c0eb7a7fa8c3092a0ef209c500aa4472dd0f9db5a",
+      "bytes": 20198525
     },
     {
       "path": "atlas/cards/artifacts.jpg",

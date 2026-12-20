@@ -14,6 +14,13 @@ const { files, manifestSha256 } = JSON.parse(manifest);
 const allowed = new Set(files.map(f => f.path));
 const atlas = JSON.parse(readFileSync(process.env.ASSET_ROOT + "/atlas.json"));
 const { sheets } = atlas;
+const warmedSheets = Object.fromEntries(
+  Object.entries(sheets).flatMap(([key, sheet]) =>
+    Array.isArray(sheet.parts) && sheet.parts.length > 0
+      ? sheet.parts.map((part, index) => [`${key}_${index + 1}`, part])
+      : [[key, sheet]]
+  )
+);
 const args = ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"];
 if (process.platform === "darwin") args.push("--enable-unsafe-swiftshader", "--use-angle=swiftshader");
 const pw = "spike/node_modules/playwright-core/";
@@ -24,7 +31,7 @@ const report = {
   chromium: JSON.parse(readFileSync(pw + "browsers.json")).browsers.find(b => b.name === "chromium-headless-shell"),
   manifestSha256, fileSha256: createHash("sha256").update(manifest).digest("hex"),
   count: files.length, bytes: files.reduce((n,f) => n + f.bytes, 0),
-  rgbaEstimateBytes: Object.values(sheets).reduce((n,s) => n + s.width*s.height*4, 0),
+  rgbaEstimateBytes: Object.values(warmedSheets).reduce((n,s) => n + s.width*s.height*4, 0),
   games: {}, draws: {}, errors: [],
 };
 const save = () => writeFileSync(dir + "/report.json", JSON.stringify(report, null, 2));
@@ -121,10 +128,10 @@ async function measure() {
       await second.close();
       // The UI uses CSS. Isolate potentially invalid GPU uploads from both ordinary runs.
       meter.phase("probe");
-      const last = "advanced_actions";
-      const keys = Object.keys(sheets).filter(key => key !== last).concat(last);
+      const last = ["advanced_actions_1", "advanced_actions_2"];
+      const keys = Object.keys(warmedSheets).filter(key => !last.includes(key)).concat(last.filter(key => key in warmedSheets));
       for (const key of keys) {
-        const draw = report.draws[key] = await first.evaluate(drawSheet, {key, sheet:sheets[key]});
+        const draw = report.draws[key] = await first.evaluate(drawSheet, {key, sheet:warmedSheets[key]});
         meter.sample();
         console.log(key, draw);
         save();

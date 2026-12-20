@@ -33,9 +33,15 @@ function localPath(path) {
 }
 
 function required() {
-  const sheets = Object.values(json(localPath(atlas)).sheets);
-  if (sheets.length !== 10) throw new Error("Expected ten warmed sheets");
-  return [atlas, ...sheets.map(sheet => sheet.file), ...sounds];
+  const sheetFiles = [...new Set(
+    Object.values(json(localPath(atlas)).sheets).flatMap(sheet =>
+      Array.isArray(sheet.parts) && sheet.parts.length > 0
+        ? sheet.parts.map(part => part.file)
+        : [sheet.file]
+    )
+  )];
+  if (sheetFiles.length !== 11) throw new Error(`Expected eleven warmed sheets, got ${sheetFiles.length}`);
+  return [atlas, ...sheetFiles, ...sounds];
 }
 
 async function check(entry) {

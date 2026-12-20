@@ -15,8 +15,8 @@ jobs:
     env:
       ASSET_ROOT: ${{ github.workspace }}/.spike-assets
       OUT: test-results
-      VITE_ASSETS_BASE_URL: /assets
-      VITE_RUST_SERVER_URL: wss://invalid.invalid/ws
+      MK_ASSETS_BASE_URL: /assets
+      MK_RUST_SERVER_URL: wss://invalid.invalid/ws
       # 1.58.2 lacks an Ubuntu 26.04 entry. Select its Linux x64 download
       # and dependency list while measuring the actual ubuntu-latest host.
       PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: ubuntu24.04-x64
@@ -77,7 +77,8 @@ jobs:
           echo "observer exit=$status" | tee -a "$OUT/browser.log"
           # A proven No-Go is a valid experiment. Incomplete evidence fails CI.
           jq -e '(.exception == null) and (.checkpoints | length == 4) and
-            (.games | length == 3) and (.draws.advanced_actions != null)' "$OUT/report.json"
+            (.games | length == 3) and (.draws.advanced_actions_1 != null) and
+            (.draws.advanced_actions_2 != null)' "$OUT/report.json"
           if [[ $status != 0 ]]; then
             [[ $status == 1 ]] && grep -q '^NO-GO' "$OUT/browser.log" || exit 1
           fi

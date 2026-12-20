@@ -50,5 +50,7 @@ export async function observe(page, result, sheets, allowed) {
       }
       return send.call(this, message, ...rest);
     };
-  }, Object.values(sheets).map(s => s.file));
+  }, [...new Set(Object.values(sheets).flatMap(s =>
+    Array.isArray(s.parts) && s.parts.length > 0 ? s.parts.map(p => p.file) : [s.file]
+  ))]);
 }
