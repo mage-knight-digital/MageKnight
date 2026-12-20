@@ -82,6 +82,12 @@ jobs:
           if [[ $status != 0 ]]; then
             [[ $status == 1 ]] && grep -q '^NO-GO' "$OUT/browser.log" || exit 1
           fi
+          # Restart unmodified mk-server so profile-1450 gets a fresh per-caller session budget (8).
+          kill "$api"
+          wait "$api" 2>/dev/null || true
+          PORT=18400 packages/engine-rs/target/debug/mk-server >"$OUT/server-profile-1450.log" 2>&1 &
+          api=$!
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18400/health -o /dev/null
           profile_status=0
           node spike/profile-1450.mjs >"$OUT/profile-1450.log" 2>&1 || profile_status=$?
           cat "$OUT/profile-1450.log"
