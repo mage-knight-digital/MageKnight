@@ -182,6 +182,7 @@ export function App() {
         ...(dayNightSequence ? { dayNightSequence } : {}),
         ...(params.balancedDevelopment ? { balancedDevelopment: true } : {}),
         ...(params.randomCities ? { randomCities: true } : {}),
+        ...(params.randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(params.cityLevel !== undefined ? { cityLevel: params.cityLevel } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;

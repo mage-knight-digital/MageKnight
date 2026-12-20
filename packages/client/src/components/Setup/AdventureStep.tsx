@@ -29,6 +29,7 @@ import {
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -72,6 +73,8 @@ interface AdventureStepProps {
   readonly onToggleJustFameVariant?: () => void;
   readonly randomCities?: boolean;
   readonly onToggleRandomCities?: () => void;
+  readonly randomTileOrientation?: boolean;
+  readonly onToggleRandomTileOrientation?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -102,6 +105,8 @@ export function AdventureStep({
   onToggleJustFameVariant,
   randomCities,
   onToggleRandomCities,
+  randomTileOrientation,
+  onToggleRandomTileOrientation,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -323,17 +328,30 @@ export function AdventureStep({
           </div>
         )}
 
-        {randomCities !== undefined && onToggleRandomCities && (
+        {((randomCities !== undefined && onToggleRandomCities) ||
+          (randomTileOrientation !== undefined && onToggleRandomTileOrientation)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
-            <button
-              type="button"
-              className={`setup-toggle ${randomCities ? "is-on" : ""}`}
-              onClick={onToggleRandomCities}
-              aria-pressed={randomCities}
-            >
-              {VARIANT_LABEL_RANDOM_CITIES}
-            </button>
+            {randomCities !== undefined && onToggleRandomCities && (
+              <button
+                type="button"
+                className={`setup-toggle ${randomCities ? "is-on" : ""}`}
+                onClick={onToggleRandomCities}
+                aria-pressed={randomCities}
+              >
+                {VARIANT_LABEL_RANDOM_CITIES}
+              </button>
+            )}
+            {randomTileOrientation !== undefined && onToggleRandomTileOrientation && (
+              <button
+                type="button"
+                className={`setup-toggle ${randomTileOrientation ? "is-on" : ""}`}
+                onClick={onToggleRandomTileOrientation}
+                aria-pressed={randomTileOrientation}
+              >
+                {VARIANT_LABEL_RANDOM_TILE_ORIENTATION}
+              </button>
+            )}
           </div>
         )}
 
