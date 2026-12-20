@@ -2405,7 +2405,7 @@ test("sendNewGame forwards randomTileOrientation for solo and hotseat and typech
       gameId: "ROOM01",
       scenarioId: SCENARIO_FULL_CONQUEST_2P,
       playerCount: 2,
-      status: "lobby" as const,
+      status: LOBBY_STATUS_LOBBY,
       slots: [
         { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
         { playerId: null, heroId: null, ready: false },
@@ -2414,7 +2414,7 @@ test("sendNewGame forwards randomTileOrientation for solo and hotseat and typech
     const beforeValid = conn.options.onLobbyUpdate.mock.calls.length;
     conn.deliver(
       JSON.stringify({
-        type: "lobby_update",
+        type: SERVER_MSG_LOBBY_UPDATE,
         lobby: { ...baseLobby, randomTileOrientation: true },
       })
     );
@@ -2425,7 +2425,7 @@ test("sendNewGame forwards randomTileOrientation for solo and hotseat and typech
     const beforeInvalid = conn.options.onLobbyUpdate.mock.calls.length;
     conn.deliver(
       JSON.stringify({
-        type: "lobby_update",
+        type: SERVER_MSG_LOBBY_UPDATE,
         lobby: { ...baseLobby, randomTileOrientation: "yes" },
       })
     );

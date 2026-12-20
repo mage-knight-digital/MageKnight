@@ -174,6 +174,7 @@ pub fn create_training_game_with_options(
         scenario,
         enabled_expansions,
         just_fame_variant,
+        false,
     )
     .expect("invalid training scenario")
 }
@@ -186,11 +187,16 @@ pub fn try_create_training_game_with_options(
     scenario: &TrainingScenario,
     enabled_expansions: &[ExpansionId],
     just_fame_variant: bool,
+    random_tile_orientation: bool,
 ) -> Result<ScenarioSetupResult, String> {
     match scenario {
-        TrainingScenario::FullGame => {
-            Ok(setup_full_game(seed, hero, enabled_expansions, just_fame_variant))
-        }
+        TrainingScenario::FullGame => Ok(setup_full_game(
+            seed,
+            hero,
+            enabled_expansions,
+            just_fame_variant,
+            random_tile_orientation,
+        )),
         TrainingScenario::CombatDrill {
             enemy_tokens,
             is_fortified,
@@ -209,7 +215,14 @@ pub fn try_create_training_game_with_options(
                 skills: skills.as_deref(),
                 crystals: crystals.as_ref(),
             };
-            try_setup_combat_drill(seed, hero, &config, enabled_expansions, just_fame_variant)
+            try_setup_combat_drill(
+                seed,
+                hero,
+                &config,
+                enabled_expansions,
+                just_fame_variant,
+                random_tile_orientation,
+            )
         }
         TrainingScenario::ExplorationDrill {
             countryside_count,
@@ -231,6 +244,7 @@ pub fn try_create_training_game_with_options(
                 &config,
                 enabled_expansions,
                 just_fame_variant,
+                random_tile_orientation,
             )
         }
     }
@@ -252,10 +266,12 @@ fn create_solo_game_for_options(
     hero: Hero,
     enabled_expansions: &[ExpansionId],
     just_fame_variant: bool,
+    random_tile_orientation: bool,
 ) -> GameState {
     let mut config = mk_data::scenarios::first_reconnaissance();
     config.enabled_expansions = enabled_expansions.to_vec();
     config.just_fame_variant = just_fame_variant;
+    config.random_tile_orientation = random_tile_orientation;
     create_solo_game_with_scenario(
         seed,
         hero,
@@ -269,9 +285,15 @@ fn setup_full_game(
     hero: Hero,
     enabled_expansions: &[ExpansionId],
     just_fame_variant: bool,
+    random_tile_orientation: bool,
 ) -> ScenarioSetupResult {
-    let mut state =
-        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
+    let mut state = create_solo_game_for_options(
+        seed,
+        hero,
+        enabled_expansions,
+        just_fame_variant,
+        random_tile_orientation,
+    );
     place_initial_tiles(&mut state);
     let undo_stack = UndoStack::new();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
@@ -298,9 +320,15 @@ fn try_setup_combat_drill(
     config: &CombatDrillConfig<'_>,
     enabled_expansions: &[ExpansionId],
     just_fame_variant: bool,
+    random_tile_orientation: bool,
 ) -> Result<ScenarioSetupResult, String> {
-    let mut state =
-        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
+    let mut state = create_solo_game_for_options(
+        seed,
+        hero,
+        enabled_expansions,
+        just_fame_variant,
+        random_tile_orientation,
+    );
     // Don't place initial tiles — no exploration in combat drills.
 
     // Extra cards: return hand to deck, add extras, reshuffle, redraw 5.
@@ -440,6 +468,7 @@ fn try_setup_exploration_drill(
     config: &ExplorationDrillConfig<'_>,
     enabled_expansions: &[ExpansionId],
     just_fame_variant: bool,
+    random_tile_orientation: bool,
 ) -> Result<ScenarioSetupResult, String> {
     let max_countryside = mk_data::tiles::all_countryside_tiles().len() as u32;
     if config.countryside_count < 2 || config.countryside_count > max_countryside {
@@ -456,8 +485,13 @@ fn try_setup_exploration_drill(
         ));
     }
 
-    let mut state =
-        create_solo_game_for_options(seed, hero, enabled_expansions, just_fame_variant);
+    let mut state = create_solo_game_for_options(
+        seed,
+        hero,
+        enabled_expansions,
+        just_fame_variant,
+        random_tile_orientation,
+    );
 
     // Override scenario config for a smaller exploration-only map.
     state.scenario_config.countryside_tile_count = config.countryside_count;
@@ -1103,6 +1137,7 @@ mod tests {
             &scenario,
             &[],
             false,
+            false,
         ) {
             Ok(_) => panic!("empty enemy_tokens must return Err"),
             Err(err) => err,
@@ -1130,6 +1165,7 @@ mod tests {
             &scenario,
             &[],
             false,
+            false,
         ) {
             Ok(_) => panic!("unknown enemy token must return Err"),
             Err(err) => err,
@@ -1156,6 +1192,7 @@ mod tests {
                 &scenario,
                 &[],
                 false,
+                false,
             ) {
                 Ok(_) => panic!("countryside_count={bad_countryside} must return Err"),
                 Err(err) => err,
@@ -1178,6 +1215,7 @@ mod tests {
             Hero::Arythea,
             &bad_core_scenario,
             &[],
+            false,
             false,
         ) {
             Ok(_) => panic!("core_tile_count above max must return Err"),
@@ -1205,10 +1243,55 @@ mod tests {
                 &scenario,
                 &[],
                 false,
+                false,
             )
             .expect("boundary tile counts should succeed");
             assert_eq!(result.state.scenario_config.countryside_tile_count, countryside);
             assert_eq!(result.state.scenario_config.core_tile_count, core);
         }
+    }
+
+    #[test]
+    fn try_exploration_drill_applies_random_tile_orientation_before_initial_placement() {
+        let scenario = TrainingScenario::ExplorationDrill {
+            countryside_count: Some(4),
+            core_tile_count: Some(0),
+            hand_override: None,
+            extra_cards: None,
+            starting_move_points: None,
+        };
+        let mut saw_nonzero = false;
+        for seed in 1..20u32 {
+            let disabled = try_create_training_game_with_options(
+                seed,
+                Hero::Arythea,
+                &scenario,
+                &[],
+                false,
+                false,
+            )
+            .unwrap();
+            assert!(!disabled.state.scenario_config.random_tile_orientation);
+            assert!(disabled.state.map.tiles.iter().all(|t| t.rotation == 0));
+
+            let enabled = try_create_training_game_with_options(
+                seed,
+                Hero::Arythea,
+                &scenario,
+                &[],
+                false,
+                true,
+            )
+            .unwrap();
+            assert!(enabled.state.scenario_config.random_tile_orientation);
+            assert_eq!(enabled.state.map.tiles[0].rotation, 0);
+            if enabled.state.map.tiles[1..].iter().any(|t| t.rotation != 0) {
+                saw_nonzero = true;
+            }
+        }
+        assert!(
+            saw_nonzero,
+            "expected ExplorationDrill initial tiles to rotate when random_tile_orientation is true"
+        );
     }
 }

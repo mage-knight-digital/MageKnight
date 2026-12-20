@@ -8133,7 +8133,7 @@ mod tests {
                 "type": "create_room",
                 "playerCount": 2,
                 "scenarioId": SCENARIO_FULL_CONQUEST_2P,
-                "heroId": "arythea",
+                "heroId": Hero::Arythea,
                 "randomTileOrientation": true
             }),
         )
@@ -8144,6 +8144,83 @@ mod tests {
             joined["lobby"]["randomTileOrientation"],
             serde_json::json!(true)
         );
+
+        // 6. WS new_game forwards randomTileOrientation: true to initial tile placement,
+        //    while omitted and null keep rotation == 0.
+        let mut ws_saw_nonzero = false;
+        let mut prev_session: Option<(String, String)> = None;
+        for seed in 1..20u32 {
+            let (mut local_ws, _) = tokio_tungstenite::connect_async(format!(
+                "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+            ))
+            .await
+            .expect("connect /ws for new_game");
+            assert_eq!(ws_recv_json(&mut local_ws).await["type"], "hello");
+            let mut msg = serde_json::json!({
+                "type": "new_game",
+                "hero": Hero::Arythea,
+                "seed": seed,
+                "scenarioId": mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+                "randomTileOrientation": true
+            });
+            if let Some((ref id, ref token)) = prev_session {
+                msg["abandonSessionId"] = serde_json::json!(id);
+                msg["abandonSessionToken"] = serde_json::json!(token);
+            }
+            ws_send_json(&mut local_ws, msg).await;
+            let created = ws_recv_json(&mut local_ws).await;
+            assert_eq!(created["type"], "local_session_created");
+            prev_session = Some((
+                created["sessionId"].as_str().unwrap().to_string(),
+                created["sessionToken"].as_str().unwrap().to_string(),
+            ));
+            let update = ws_recv_json(&mut local_ws).await;
+            assert_eq!(update["type"], "state_update");
+            let tiles = update["state"]["map"]["tiles"]
+                .as_array()
+                .expect("state_update tiles array");
+            assert_eq!(tiles[0]["rotation"], serde_json::json!(0));
+            if tiles[1..].iter().any(|t| t["rotation"].as_u64().unwrap_or(0) != 0) {
+                ws_saw_nonzero = true;
+                break;
+            }
+        }
+        assert!(ws_saw_nonzero, "expected WS new_game to rotate initial tiles");
+
+        for default_field in [None, Some(serde_json::Value::Null)] {
+            let (mut local_ws, _) = tokio_tungstenite::connect_async(format!(
+                "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+            ))
+            .await
+            .expect("connect /ws for default new_game");
+            assert_eq!(ws_recv_json(&mut local_ws).await["type"], "hello");
+            let mut msg = serde_json::json!({
+                "type": "new_game",
+                "hero": Hero::Arythea,
+                "seed": 42,
+                "scenarioId": mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE
+            });
+            if let Some(val) = default_field {
+                msg["randomTileOrientation"] = val;
+            }
+            if let Some((ref id, ref token)) = prev_session {
+                msg["abandonSessionId"] = serde_json::json!(id);
+                msg["abandonSessionToken"] = serde_json::json!(token);
+            }
+            ws_send_json(&mut local_ws, msg).await;
+            let created = ws_recv_json(&mut local_ws).await;
+            assert_eq!(created["type"], "local_session_created");
+            prev_session = Some((
+                created["sessionId"].as_str().unwrap().to_string(),
+                created["sessionToken"].as_str().unwrap().to_string(),
+            ));
+            let update = ws_recv_json(&mut local_ws).await;
+            assert_eq!(update["type"], "state_update");
+            let tiles = update["state"]["map"]["tiles"]
+                .as_array()
+                .expect("state_update tiles array");
+            assert!(tiles.iter().all(|t| t["rotation"] == serde_json::json!(0)));
+        }
 
         server_task.abort();
     }

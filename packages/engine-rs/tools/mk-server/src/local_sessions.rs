@@ -100,6 +100,7 @@ impl GameSession {
             scenario,
             enabled_expansions,
             just_fame_variant,
+            random_tile_orientation,
         )
         .map_err(LobbyError::InvalidPayload)?;
         if let Some(level) = city_level {
@@ -113,7 +114,6 @@ impl GameSession {
                 &mut result.state.rng,
             );
         }
-        result.state.scenario_config.random_tile_orientation = random_tile_orientation;
         let events = initial_events(&result.state, seed, hero);
         Ok(Self {
             state: result.state,
