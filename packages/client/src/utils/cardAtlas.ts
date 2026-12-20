@@ -421,7 +421,8 @@ export async function loadAtlas(): Promise<void> {
 }
 
 /**
- * Clear loaded atlas metadata and precomputed sprite caches.
+ * Clear loaded atlas metadata and precomputed sprite caches (used by tests to
+ * isolate sequential atlas fixture loads within the same process, mirroring `disposeAllTextures`).
  */
 export function resetAtlasCache(): void {
   spriteStyleCache.clear();
