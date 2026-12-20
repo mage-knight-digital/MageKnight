@@ -92,6 +92,7 @@ impl GameSession {
             just_fame_variant,
             city_level,
             random_cities,
+            random_tile_orientation,
         } = options;
         let mut result = try_create_training_game_with_options(
             seed,
@@ -112,6 +113,7 @@ impl GameSession {
                 &mut result.state.rng,
             );
         }
+        result.state.scenario_config.random_tile_orientation = random_tile_orientation;
         let events = initial_events(&result.state, seed, hero);
         Ok(Self {
             state: result.state,
@@ -144,6 +146,7 @@ impl GameSession {
                 just_fame_variant,
                 city_level: None,
                 random_cities: false,
+                random_tile_orientation: false,
             },
         )
         .map_err(|e| e.message())
@@ -161,6 +164,7 @@ impl GameSession {
             just_fame_variant,
             city_level,
             random_cities,
+            random_tile_orientation,
         } = options;
         day_night_sequence
             .validate()
@@ -178,6 +182,7 @@ impl GameSession {
         scenario_config.day_night_sequence = day_night_sequence;
         scenario_config.just_fame_variant = just_fame_variant;
         scenario_config.random_cities = random_cities;
+        scenario_config.random_tile_orientation = random_tile_orientation;
         apply_city_level_override(&mut scenario_config, city_level)?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
@@ -216,6 +221,7 @@ impl GameSession {
                 just_fame_variant,
                 city_level: None,
                 random_cities: false,
+                random_tile_orientation: false,
             },
         )
     }
@@ -233,6 +239,7 @@ impl GameSession {
             just_fame_variant,
             city_level,
             random_cities,
+            random_tile_orientation,
         } = options;
         day_night_sequence
             .validate()
@@ -262,6 +269,7 @@ impl GameSession {
         scenario_config.day_night_sequence = day_night_sequence;
         scenario_config.just_fame_variant = just_fame_variant;
         scenario_config.random_cities = random_cities;
+        scenario_config.random_tile_orientation = random_tile_orientation;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
@@ -393,6 +401,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) just_fame_variant: bool,
     pub(crate) city_level: Option<u32>,
     pub(crate) random_cities: bool,
+    pub(crate) random_tile_orientation: bool,
 }
 
 #[derive(Debug, Default)]
@@ -409,6 +418,7 @@ pub(crate) struct NewGameParams {
     pub(crate) dev_debug_enabled: bool,
     pub(crate) just_fame_variant: Option<bool>,
     pub(crate) random_cities: Option<bool>,
+    pub(crate) random_tile_orientation: Option<bool>,
     pub(crate) city_level: Option<u32>,
 }
 
@@ -428,6 +438,7 @@ pub(crate) fn create_session_from_new_game(
         just_fame_variant: params.just_fame_variant.unwrap_or(false),
         city_level: params.city_level,
         random_cities: params.random_cities.unwrap_or(false),
+        random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
     };
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {

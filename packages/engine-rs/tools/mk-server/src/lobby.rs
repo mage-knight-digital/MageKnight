@@ -473,6 +473,7 @@ pub struct CreateRoomOptions {
     pub balanced_development: bool,
     pub city_level: Option<u32>,
     pub random_cities: bool,
+    pub random_tile_orientation: bool,
 }
 
 #[derive(Debug)]
@@ -490,6 +491,7 @@ struct GameRoom {
     day_night_sequence: DayNightSequence,
     balanced_development: bool,
     random_cities: bool,
+    random_tile_orientation: bool,
     city_level: Option<u32>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
@@ -507,6 +509,7 @@ impl GameRoom {
             day_night_sequence: self.day_night_sequence.as_non_standard(),
             balanced_development: self.balanced_development,
             random_cities: self.random_cities,
+            random_tile_orientation: self.random_tile_orientation,
             city_level: self.city_level,
         }
     }
@@ -569,6 +572,7 @@ impl GameRoom {
             .expect("validated scenario must exist");
         scenario_config.day_night_sequence = self.day_night_sequence.clone();
         scenario_config.random_cities = self.random_cities;
+        scenario_config.random_tile_orientation = self.random_tile_orientation;
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
         apply_city_level_override(&mut scenario_config, self.city_level)
@@ -743,6 +747,7 @@ impl RoomRegistry {
             balanced_development,
             city_level: None,
             random_cities: false,
+            random_tile_orientation: false,
         })
     }
 
@@ -759,6 +764,7 @@ impl RoomRegistry {
             balanced_development,
             city_level,
             random_cities,
+            random_tile_orientation,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
@@ -807,6 +813,7 @@ impl RoomRegistry {
             day_night_sequence,
             balanced_development,
             random_cities,
+            random_tile_orientation,
             city_level,
             slots,
             status: LobbyStatus::Lobby,
@@ -2779,4 +2786,45 @@ mod tests {
 
     // Silence unused-import warning when TacticId is only used in match arms or future tests.
     fn _tactic_id_type_check(_: TacticId) {}
+
+    #[test]
+    fn random_tile_orientation_propagates_to_started_room_game() {
+        use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
+
+        let mut reg = RoomRegistry::new();
+        let mut saw_nonzero = false;
+
+        for seed in 1..20u32 {
+            let p0 = reg
+                .create_room_with_options(CreateRoomOptions {
+                    player_count: 2,
+                    scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                    seed: Some(seed),
+                    hero_id: Some(Hero::Arythea),
+                    random_tile_orientation: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            assert!(p0.lobby.random_tile_orientation);
+
+            let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+            assert!(p1.lobby.random_tile_orientation);
+            let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+            let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+            reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+                .unwrap();
+
+            let entry = reg.rooms.get(&p0.game_id).unwrap();
+            assert_eq!(entry.room.status, LobbyStatus::Started);
+            assert!(entry.room.lobby_state().random_tile_orientation);
+            let started = entry.room.started_game.as_ref().unwrap();
+            assert!(started.state.scenario_config.random_tile_orientation);
+            assert_eq!(started.state.map.tiles[0].rotation, 0);
+            if started.state.map.tiles[1..].iter().any(|t| t.rotation != 0) {
+                saw_nonzero = true;
+            }
+        }
+
+        assert!(saw_nonzero, "expected non-zero initial tile rotation in online room");
+    }
 }
