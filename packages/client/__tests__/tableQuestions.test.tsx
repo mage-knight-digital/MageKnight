@@ -33,6 +33,7 @@ import { getPieceHeight, PIECE_CARD, PIECE_SKILL } from "../src/components/Piece
 import { getPieceAspect } from "../src/components/PiecePicker/pieceFace";
 import { getRowCount } from "../src/components/PiecePicker/pieceLayout";
 import { SiteActionList } from "../src/components/SiteActionList";
+import { WaitingOverlay } from "../src/components/WaitingOverlay";
 import { TableQuestion } from "../src/components/TableQuestion";
 import { HotkeyHelp } from "../src/components/RoundBoard/HotkeyHelp";
 import { FreeMoves, getFreeMoves } from "../src/components/TurnActions/FreeMoves";
@@ -40,7 +41,17 @@ import { TurnTally } from "../src/components/TurnActions/TurnTally";
 import { useIntroReveal } from "../src/hooks/useIntroReveal";
 import { extractSiteActions } from "../src/rust/legalActionUtils";
 import { OfferView } from "../src/components/OfferView";
-import { PENDING_KIND_SITE_REWARD_CHOICE, type ClientPendingInfo, type ClientPlayer, type LegalAction } from "../src/rust/types";
+import {
+  PENDING_KIND_CARD_END_TURN,
+  PENDING_KIND_DISCARD_FOR_BONUS,
+  PENDING_KIND_REST_WOUND_DISCARD,
+  PENDING_KIND_SITE_REWARD_CHOICE,
+  PENDING_KIND_SOURCE_OPENING_REROLL,
+  PENDING_KIND_UNIT_MAINTENANCE,
+  type ClientPendingInfo,
+  type ClientPlayer,
+  type LegalAction,
+} from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
@@ -961,6 +972,302 @@ describe("overlay, mat, and layout regressions", () => {
       const menu = dom.happyWindow.document.body.querySelector('.unit-ability-menu[data-unit-instance-id="u_peasants"]');
       expect(menu !== null).toBe(true);
       expect(menu?.getAttribute("data-placement")).toBe("viewport");
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("remaining legal-action workflows (#1230)", () => {
+  const twoUnitPlayer = createMinimalPlayer({
+    units: [
+      { instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 },
+      { instanceId: "unit_2", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 },
+    ],
+  });
+
+  it("maps duplicate cards by concrete hand index for Decompose and Maximal Effect", () => {
+    const decomposeSecond: LegalAction = { ResolveDecompose: { hand_index: 2 } };
+    const decomposeFirst: LegalAction = { ResolveDecompose: { hand_index: 0 } };
+    const decomposeTable = ask(
+      <HandCardQuestion />,
+      { hand: [CARD_MARCH, CARD_WOUND, CARD_MARCH] },
+      [decomposeFirst, decomposeSecond, UNDO],
+    );
+    try {
+      const cards = decomposeTable.cards();
+      expect(cards.map((c) => c.dataset["cardId"])).toEqual([CARD_MARCH, CARD_MARCH]);
+      decomposeTable.click(cards[1]);
+      expect(decomposeTable.sendAction).toHaveBeenCalledWith(decomposeSecond);
+      decomposeTable.press("Undo");
+      expect(decomposeTable.sendAction).toHaveBeenLastCalledWith(UNDO);
+    } finally {
+      decomposeTable.unmount();
+    }
+
+    const maximalSecond: LegalAction = { ResolveMaximalEffect: { hand_index: 2 } };
+    const maximalFirst: LegalAction = { ResolveMaximalEffect: { hand_index: 0 } };
+    const maximalTable = ask(
+      <HandCardQuestion />,
+      { hand: [CARD_MARCH, CARD_WOUND, CARD_MARCH] },
+      [maximalFirst, maximalSecond],
+    );
+    try {
+      const cards = maximalTable.cards();
+      expect(cards.map((c) => c.dataset["cardId"])).toEqual([CARD_MARCH, CARD_MARCH]);
+      maximalTable.click(cards[1]);
+      expect(maximalTable.sendAction).toHaveBeenCalledWith(maximalSecond);
+    } finally {
+      maximalTable.unmount();
+    }
+  });
+
+  it("prefers owner-visible pending.options for DiscardForBonus and falls back when absent", () => {
+    const a0: LegalAction = { ResolveDiscardForBonus: { choice_index: 0, discard_count: 0 } };
+    const a1: LegalAction = { ResolveDiscardForBonus: { choice_index: 1, discard_count: 2 } };
+    const withPending = {
+      ...twoUnitPlayer,
+      pending: pendingOf(PENDING_KIND_DISCARD_FOR_BONUS, {
+        options: ["Move 2 (+2 per wound)", "Influence 2 (+2 per wound)"],
+      }),
+    };
+    const asked = getSpokenQuestion([a0, a1], withPending);
+    expect(asked?.answers.map(({ text, detail }) => `${text} ${detail ?? ""}`.trim())).toEqual([
+      "Move 2 (+2 per wound)",
+      "Influence 2 (+2 per wound) Made stronger by discarding 2 cards",
+    ]);
+  });
+
+  it("shows SourceOpeningReroll die-color note from pending.options and dispatches both choices", () => {
+    const rerollYes: LegalAction = { ResolveSourceOpeningReroll: { reroll: true } };
+    const rerollNo: LegalAction = { ResolveSourceOpeningReroll: { reroll: false } };
+    const table = ask(
+      <SpokenQuestionOverlay />,
+      {
+        pending: pendingOf(PENDING_KIND_SOURCE_OPENING_REROLL, {
+          options: ["Reroll Red Source die"],
+        }),
+      },
+      [rerollYes, rerollNo],
+    );
+    try {
+      expect(table.query(".choice-plates__note")?.textContent ?? table.query("p")?.textContent).toContain(
+        "Reroll Red Source die",
+      );
+      table.press("Reroll it");
+      expect(table.sendAction).toHaveBeenCalledWith(rerollYes);
+      table.press("Leave it as it is");
+      expect(table.sendAction).toHaveBeenLastCalledWith(rerollNo);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("isolates multi-unit UnitMaintenance prompts to the first pending unit_instance_id", () => {
+    const u1Disband: LegalAction = {
+      ResolveUnitMaintenance: {
+        unit_instance_id: "unit_1",
+        keep_unit: false,
+        crystal_color: null,
+        new_mana_token_color: null,
+      },
+    };
+    const u1Keep: LegalAction = {
+      ResolveUnitMaintenance: {
+        unit_instance_id: "unit_1",
+        keep_unit: true,
+        crystal_color: "blue",
+        new_mana_token_color: "green",
+      },
+    };
+    const u2Disband: LegalAction = {
+      ResolveUnitMaintenance: {
+        unit_instance_id: "unit_2",
+        keep_unit: false,
+        crystal_color: null,
+        new_mana_token_color: null,
+      },
+    };
+    const asked = getSpokenQuestion([u1Disband, u1Keep, u2Disband], {
+      ...twoUnitPlayer,
+      pending: pendingOf(PENDING_KIND_UNIT_MAINTENANCE),
+    });
+    expect(asked?.answers.map(({ action }) => action)).toEqual([u1Disband, u1Keep]);
+  });
+
+  it("names the card and placement option for OfferDeckPlacement (card_end_turn_effect)", () => {
+    const accept: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "accept" } } };
+    const skip: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "skip" } } };
+    const asked = getSpokenQuestion([accept, skip], {
+      ...twoUnitPlayer,
+      pending: pendingOf(PENDING_KIND_CARD_END_TURN, {
+        cardIds: ["steady_tempo" as CardId],
+        options: ["Place on top of deck", "Discard normally"],
+      }),
+    });
+    expect(asked?.question).toBe("Put Steady Tempo back into your Deed deck?");
+    expect(asked?.answers.map(({ text }) => text)).toEqual(["Place on top of deck", "Discard normally"]);
+  });
+
+  it("maps mixed hand wound positions to exact RestWoundDiscard subset indices", () => {
+    const pickFirst: LegalAction = { SubsetSelect: { index: 0 } };
+    const pickSecond: LegalAction = { SubsetSelect: { index: 1 } };
+    const table = ask(
+      <RestCompletionOverlay />,
+      {
+        isResting: true,
+        hand: [CARD_MARCH, CARD_WOUND, CARD_RAGE, CARD_WOUND],
+        pending: pendingOf(PENDING_KIND_REST_WOUND_DISCARD, { selected: [] }),
+      },
+      [pickFirst, pickSecond, "SubsetConfirm", UNDO],
+    );
+    try {
+      const wounds = table.cards() as HTMLButtonElement[];
+      expect(wounds.map((card) => card.dataset["cardId"])).toEqual([CARD_WOUND, CARD_WOUND]);
+      table.click(wounds[1]);
+      expect(table.sendAction).toHaveBeenCalledWith(pickSecond);
+      table.click(wounds[0]);
+      expect(table.sendAction).toHaveBeenCalledWith(pickFirst);
+      table.press("Undo");
+      expect(table.sendAction).toHaveBeenLastCalledWith(UNDO);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("lets a non-active online owner click ReturnInteractiveSkill above WaitingOverlay while blocking turn skills", () => {
+    const useSkill: LegalAction = { UseSkill: { skill_id: "arythea_burning_power" } };
+    const returnSkill: LegalAction = { ReturnInteractiveSkill: { skill_id: "arythea_ritual_of_pain" } };
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const renderTree = (viewerPlayerId: string, pending: ClientPendingInfo | null = null) => (
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete>
+          <GameContext.Provider
+            value={createMockGameContext(
+              createMinimalState({
+                currentPlayerId: "player_other",
+                viewerPlayerId,
+                players: [
+                  createMinimalPlayer({
+                    id: "player_0",
+                    skills: ["arythea_burning_power"],
+                    pending,
+                  }),
+                  createMinimalPlayer({ id: "player_other", hero: "tovak" }),
+                ],
+              }),
+              [useSkill, returnSkill],
+              (action, epoch) => {
+                sent.push({ action, epoch });
+              },
+              { epoch: 21, myPlayerId: "player_0" },
+            )}
+          >
+            <WaitingOverlay />
+            <HeroMat tabs={null} />
+          </GameContext.Provider>
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    );
+
+    // Owner viewing out-of-turn: WaitingOverlay is visible, ReturnInteractiveSkill works, UseSkill is blocked
+    const dom = mountInDom(renderTree("player_0"));
+    try {
+      expect(dom.query(".waiting-overlay")).not.toBeNull();
+      const useBtn = dom.query('button.hero-mat__skill img[alt="Burning Power"]')?.closest("button");
+      const returnBtn = dom.query('button.hero-mat__skill img[alt="Return Ritual of Pain"]')?.closest("button");
+      expect(useBtn).not.toBeNull();
+      expect(returnBtn).not.toBeNull();
+      act(() => useBtn?.click());
+      expect(sent).toEqual([]);
+      act(() => returnBtn?.click());
+      expect(sent).toEqual([{ action: returnSkill, epoch: 21 }]);
+
+      // Follow-up pending on Player B immediately hides WaitingOverlay
+      dom.render(renderTree("player_0", pendingOf("choice", { options: ["Option A"] })));
+      expect(dom.query(".waiting-overlay")).toBeNull();
+
+      // Non-owner viewer cannot dispatch ReturnInteractiveSkill
+      sent.length = 0;
+      dom.render(renderTree("player_other"));
+      const nonOwnerReturnBtn = dom
+        .query('button.hero-mat__skill img[alt="Return Ritual of Pain"]')
+        ?.closest("button");
+      expect(nonOwnerReturnBtn?.getAttribute("aria-disabled")).toBe("true");
+      act(() => nonOwnerReturnBtn?.click());
+      expect(sent).toEqual([]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders AltarTribute, UseBannerCourage, BeginPeacefulMomentHealing, and AssignBanner in FreeMoves", () => {
+    const altar: LegalAction = { AltarTribute: { mana_sources: [{ type: "token", color: "red" }] } };
+    const courage: LegalAction = { UseBannerCourage: { unit_instance_id: "unit_1" } };
+    const peaceful: LegalAction = "BeginPeacefulMomentHealing";
+    const assign: LegalAction = {
+      AssignBanner: { hand_index: 0, card_id: "banner_of_glory" as CardId, unit_instance_id: "unit_1" },
+    };
+    const moves = getFreeMoves([altar, courage, peaceful, assign], twoUnitPlayer);
+    expect(moves.map(({ label }) => label)).toEqual([
+      "Pay red mana at the altar",
+      "Ready Peasants with Banner of Courage",
+      "Turn Influence into Healing",
+      "Give Banner of Glory to Peasants",
+    ]);
+  });
+
+  it("displays attached banners and their spent state on UnitRow cards", () => {
+    const dom = mountInDom(
+      <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+        <UnitRow
+          units={[
+            { instanceId: "unit_1", unitId: UNIT_PEASANTS, level: 1, state: UNIT_STATE_READY, wounded: false, woundCount: 0 },
+          ]}
+          attachedBanners={[
+            { bannerId: "banner_of_glory" as CardId, unitInstanceId: "unit_1", isUsedThisRound: false },
+            { bannerId: "banner_of_courage" as CardId, unitInstanceId: "unit_1", isUsedThisRound: true },
+          ]}
+          commandTokens={2}
+          viewMode="ready"
+          activations={new Map()}
+          openUnitId={null}
+          onOpenChange={() => {}}
+        />
+      </GameContext.Provider>,
+    );
+    try {
+      const banners = dom.query('[data-testid="unit-banners-unit_1"]');
+      expect(banners).not.toBeNull();
+      const children = banners?.querySelectorAll(".unit-row__banner") ?? [];
+      expect(children.length).toBe(2);
+      expect(children[0]?.textContent).toBe("Banner of Glory");
+      expect(children[0]?.classList.contains("unit-row__banner--spent")).toBe(false);
+      expect(children[1]?.textContent).toBe("Banner of Courage");
+      expect(children[1]?.classList.contains("unit-row__banner--spent")).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("dispatches BuyCityAdvancedActionFromDeck directly from SiteActionList", () => {
+    const blindDraw: LegalAction = "BuyCityAdvancedActionFromDeck";
+    const onAction = mock(() => {});
+    const dom = mountInDom(
+      <SiteActionList
+        siteInfo={extractSiteActions([blindDraw])}
+        position={{ x: 200, y: 200 }}
+        onAction={onAction}
+        onClose={() => {}}
+      />,
+    );
+    try {
+      const drawBtn = dom
+        .queryAll("button.site-action-list__item")
+        .find((b) => b.textContent?.includes("Learn the top card of the Advanced Action deck"));
+      expect(drawBtn).toBeDefined();
+      act(() => drawBtn?.click());
+      expect(onAction).toHaveBeenCalledWith({ kind: "legalAction", action: blindDraw });
     } finally {
       dom.unmount();
     }
