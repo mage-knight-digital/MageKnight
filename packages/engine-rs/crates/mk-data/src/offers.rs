@@ -89,23 +89,55 @@ pub fn take_from_offer(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>, card_id:
     }
 }
 
+/// End-of-round offer refresh with optional middle-card removal and replenish-to-size.
+///
+/// Convention: `offer[0]` is newest (top), `offer[len - 1]` is oldest (bottom).
+/// When `remove_bottom` is `true`, the bottom-most card is pushed to the bottom of `deck`.
+/// When `remove_middle` is `true`, the middle card is also pushed to the bottom of `deck`
+/// (only if the offer had a middle card — `offer.len() >= target_size` when removing bottom
+/// here, or `offer.len() >= 2` when the caller already popped bottom externally, e.g. via
+/// `process_dummy_offer_gains`). Then cards are drawn from the top of `deck` to `offer[0]`
+/// until `offer.len() >= target_size` or `deck` is empty.
+pub fn refresh_offer_slots(
+    offer: &mut Vec<CardId>,
+    deck: &mut Vec<CardId>,
+    target_size: usize,
+    remove_bottom: bool,
+    remove_middle: bool,
+) {
+    let can_remove_middle = remove_middle
+        && if remove_bottom {
+            offer.len() >= target_size
+        } else {
+            offer.len() >= 2
+        };
+
+    if remove_bottom {
+        if let Some(oldest) = offer.pop() {
+            deck.push(oldest);
+        }
+    }
+
+    if can_remove_middle {
+        if let Some(middle) = offer.pop() {
+            deck.push(middle);
+        }
+    }
+
+    while offer.len() < target_size && !deck.is_empty() {
+        let new_card = deck.remove(0);
+        offer.insert(0, new_card);
+    }
+}
+
 /// End-of-round offer refresh: remove the oldest card (last index),
 /// push it to the bottom of the deck, then draw a new card from the
 /// top of the deck to the top of the offer (index 0).
 ///
 /// If the offer is empty or deck is empty, this is a partial no-op.
 pub fn refresh_offer(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>) {
-    // Remove oldest (last element)
-    if let Some(oldest) = offer.pop() {
-        // Push to bottom of deck
-        deck.push(oldest);
-    }
-
-    // Draw new from deck top → offer top
-    if !deck.is_empty() {
-        let new_card = deck.remove(0);
-        offer.insert(0, new_card);
-    }
+    let target_size = offer.len().max(1);
+    refresh_offer_slots(offer, deck, target_size, true, false);
 }
 
 /// Draw the top card from the AA deck into the monastery offer.
@@ -413,5 +445,51 @@ mod tests {
 
         take_from_monastery_offer(&mut monastery_offer, "nonexistent");
         assert_eq!(monastery_offer.len(), 1);
+    }
+
+    #[test]
+    fn refresh_offer_slots_removes_bottom_and_middle_and_replenishes() {
+        let mut offer = vec![CardId::from("A"), CardId::from("B"), CardId::from("C")];
+        let mut deck = vec![CardId::from("D"), CardId::from("E"), CardId::from("F")];
+
+        refresh_offer_slots(&mut offer, &mut deck, AA_OFFER_SIZE, true, true);
+
+        assert_eq!(
+            offer,
+            vec![CardId::from("E"), CardId::from("D"), CardId::from("A")]
+        );
+        assert_eq!(
+            deck,
+            vec![CardId::from("F"), CardId::from("C"), CardId::from("B")]
+        );
+    }
+
+    #[test]
+    fn refresh_offer_slots_bottom_already_removed_removes_middle_and_replenishes() {
+        // Simulates offer [A, B, C] after process_dummy_offer_gains popped C.
+        let mut offer = vec![CardId::from("A"), CardId::from("B")];
+        let mut deck = vec![CardId::from("D"), CardId::from("E")];
+
+        refresh_offer_slots(&mut offer, &mut deck, AA_OFFER_SIZE, false, true);
+
+        assert_eq!(
+            offer,
+            vec![CardId::from("E"), CardId::from("D"), CardId::from("A")]
+        );
+        assert_eq!(deck, vec![CardId::from("B")]);
+    }
+
+    #[test]
+    fn refresh_offer_slots_partial_offer_skips_middle_removal() {
+        let mut offer = vec![CardId::from("A"), CardId::from("B")];
+        let mut deck = vec![CardId::from("D"), CardId::from("E")];
+
+        refresh_offer_slots(&mut offer, &mut deck, AA_OFFER_SIZE, true, true);
+
+        assert_eq!(
+            offer,
+            vec![CardId::from("E"), CardId::from("D"), CardId::from("A")]
+        );
+        assert_eq!(deck, vec![CardId::from("B")]);
     }
 }

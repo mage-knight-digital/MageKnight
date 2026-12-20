@@ -1416,6 +1416,9 @@ pub struct ScenarioConfig {
     /// whenever a city tile is revealed, regardless of the printed tile color.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_cities: bool,
+    /// Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_over_offers: bool,
     /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allows_concede: bool,
