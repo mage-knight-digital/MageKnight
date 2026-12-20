@@ -21,6 +21,7 @@ import { LongNightDecision } from "./Overlays/LongNightDecision";
 import { ManaSearchReroll } from "./Overlays/ManaSearchReroll";
 import { GladeWoundDecision } from "./Overlays/GladeWoundDecision";
 import { BannerProtectionDecision } from "./Overlays/BannerProtectionDecision";
+import { ControlOverOffersDecision } from "./Overlays/ControlOverOffersDecision";
 import { TrainingDecision } from "./Overlays/TrainingDecision";
 import { BookOfWisdomDecision } from "./Overlays/BookOfWisdomDecision";
 import { TomeOfAllSpellsDecision } from "./Overlays/TomeOfAllSpellsDecision";
@@ -144,6 +145,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <LongNightDecision />
       <ManaSearchReroll />
       <BannerProtectionDecision />
+      <ControlOverOffersDecision />
       <TrainingDecision />
       <BookOfWisdomDecision />
       <TomeOfAllSpellsDecision />

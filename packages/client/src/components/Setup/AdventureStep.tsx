@@ -28,6 +28,7 @@ import {
   MIN_CITY_LEVEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_RANDOM_CITIES,
   expandDayNightSequencePreview,
   formatScenarioRounds,
@@ -72,6 +73,9 @@ interface AdventureStepProps {
   readonly onToggleJustFameVariant?: () => void;
   readonly randomCities?: boolean;
   readonly onToggleRandomCities?: () => void;
+  /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
+  readonly controlOverOffers?: boolean;
+  readonly onToggleControlOverOffers?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -102,6 +106,8 @@ export function AdventureStep({
   onToggleJustFameVariant,
   randomCities,
   onToggleRandomCities,
+  controlOverOffers,
+  onToggleControlOverOffers,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -323,19 +329,32 @@ export function AdventureStep({
           </div>
         )}
 
-        {randomCities !== undefined && onToggleRandomCities && (
+        {(randomCities !== undefined && onToggleRandomCities) ||
+        (controlOverOffers !== undefined && onToggleControlOverOffers) ? (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
-            <button
-              type="button"
-              className={`setup-toggle ${randomCities ? "is-on" : ""}`}
-              onClick={onToggleRandomCities}
-              aria-pressed={randomCities}
-            >
-              {VARIANT_LABEL_RANDOM_CITIES}
-            </button>
+            {randomCities !== undefined && onToggleRandomCities && (
+              <button
+                type="button"
+                className={`setup-toggle ${randomCities ? "is-on" : ""}`}
+                onClick={onToggleRandomCities}
+                aria-pressed={randomCities}
+              >
+                {VARIANT_LABEL_RANDOM_CITIES}
+              </button>
+            )}
+            {controlOverOffers !== undefined && onToggleControlOverOffers && (
+              <button
+                type="button"
+                className={`setup-toggle ${controlOverOffers ? "is-on" : ""}`}
+                onClick={onToggleControlOverOffers}
+                aria-pressed={controlOverOffers}
+              >
+                {VARIANT_LABEL_CONTROL_OVER_OFFERS}
+              </button>
+            )}
           </div>
-        )}
+        ) : null}
 
         {cityLevelInfo && onCityLevelChange && (() => {
           const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;

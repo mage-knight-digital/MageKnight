@@ -406,7 +406,8 @@ export function createGameConfigForSetup(
   balancedDevelopment = false,
   justFameVariant = false,
   cityLevel?: number,
-  randomCities = false
+  randomCities = false,
+  controlOverOffers = false
 ): GameConfig | null {
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
@@ -435,6 +436,7 @@ export function createGameConfigForSetup(
     balancedDevelopment && supportsBalancedDevelopment(launchConfig.scenarioId);
   const effectiveJustFame =
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
+  const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -448,6 +450,7 @@ export function createGameConfigForSetup(
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
     ...(effectiveJustFame ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
+    ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
   };
 }
@@ -542,6 +545,7 @@ export function SetupScreen({
   const [revealedMap, setRevealedMap] = useState(false);
   const [justFameVariant, setJustFameVariant] = useState(false);
   const [randomCities, setRandomCities] = useState(false);
+  const [controlOverOffers, setControlOverOffers] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
@@ -579,6 +583,8 @@ export function SetupScreen({
     launchConfig && supportsBalancedDevelopment(launchConfig.scenarioId)
   );
   const effectiveBalanced = supportsBalanced && balancedDevelopment;
+  const supportsControlOverOffers = !isOnlineCreate && playerCount === 1;
+  const effectiveControlOverOffers = supportsControlOverOffers && controlOverOffers;
   const effectiveJustFame =
     !isOnlineCreate &&
     enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
@@ -634,6 +640,10 @@ export function SetupScreen({
 
   const handleToggleRandomCities = useCallback(() => {
     setRandomCities((prev) => !prev);
+  }, []);
+
+  const handleToggleControlOverOffers = useCallback(() => {
+    setControlOverOffers((prev) => !prev);
   }, []);
 
   const handlePlayerCountChange = useCallback(
@@ -765,7 +775,8 @@ export function SetupScreen({
       effectiveBalanced,
       effectiveJustFame,
       effectiveCityLevel,
-      randomCities
+      randomCities,
+      effectiveControlOverOffers
     );
     if (config) onComplete(config);
   }, [
@@ -773,6 +784,7 @@ export function SetupScreen({
     dayNightSequence,
     effectiveBalanced,
     effectiveCityLevel,
+    effectiveControlOverOffers,
     effectiveJustFame,
     enabledExpansions,
     launchConfig,
@@ -822,6 +834,10 @@ export function SetupScreen({
           onToggleJustFameVariant={!isOnlineCreate ? handleToggleJustFameVariant : undefined}
           randomCities={randomCities}
           onToggleRandomCities={handleToggleRandomCities}
+          controlOverOffers={supportsControlOverOffers ? controlOverOffers : undefined}
+          onToggleControlOverOffers={
+            supportsControlOverOffers ? handleToggleControlOverOffers : undefined
+          }
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -857,6 +873,7 @@ export function SetupScreen({
           balancedDevelopment={effectiveBalanced}
           justFameVariant={effectiveJustFame}
           randomCities={randomCities}
+          controlOverOffers={effectiveControlOverOffers}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

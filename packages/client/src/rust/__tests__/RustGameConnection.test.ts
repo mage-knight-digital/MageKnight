@@ -2363,3 +2363,62 @@ test("sendConcede sends out-of-band concede message and generated types accept o
     conn.connection.disconnect();
   }
 });
+
+test("sendNewGame forwards controlOverOffers only for solo launches", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("controlOverOffers");
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        controlOverOffers: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      controlOverOffers: true,
+    });
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        controlOverOffers: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).not.toHaveProperty("controlOverOffers");
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const msgTrue: ClientMessage = { type: "new_game", controlOverOffers: true };
+      export const msgNull: ClientMessage = { type: "new_game", controlOverOffers: null };
+    `);
+    expect(validDiagnostics).toEqual([]);
+  } finally {
+    conn.connection.disconnect();
+  }
+});

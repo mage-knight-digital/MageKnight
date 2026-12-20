@@ -25,6 +25,7 @@ import {
   extractChallengeTargets,
   extractCircletOfProficiencyOptions,
   extractConfirmRampagingChallenge,
+  extractControlOverOffersOptions,
   extractCooperativeAssaultActions,
   extractCrystalRollColorOptions,
   extractDamageToHeroOptions,
@@ -47,6 +48,7 @@ import {
 } from "../legalActionUtils";
 import {
   PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION,
+  PENDING_KIND_CONTROL_OVER_OFFERS,
   PENDING_KIND_PURSUIT_MOVE_CHOICE,
   type ClientCombatState,
   type ClientGameState,
@@ -784,5 +786,21 @@ describe("Pursuit legal action helpers", () => {
     expect(turnOptions.canEndMovement).toBe(true);
     expect(turnOptions.endMovementAction).toBe("EndMovement");
     expect(PENDING_KIND_PURSUIT_MOVE_CHOICE).toBe("pursuit_move_choice");
+  });
+});
+
+describe("Control Over the Offers legal action helpers", () => {
+  it("extracts ResolveControlOverOffers options and exports pending kind constant", () => {
+    const none: LegalAction = {
+      ResolveControlOverOffers: { remove_middle_aa: false, remove_middle_spell: false },
+    };
+    const aaOnly: LegalAction = {
+      ResolveControlOverOffers: { remove_middle_aa: true, remove_middle_spell: false },
+    };
+    expect(extractControlOverOffersOptions(["Undo", none, aaOnly])).toEqual([
+      { removeMiddleAa: false, removeMiddleSpell: false, action: none },
+      { removeMiddleAa: true, removeMiddleSpell: false, action: aaOnly },
+    ]);
+    expect(PENDING_KIND_CONTROL_OVER_OFFERS).toBe("control_over_offers");
   });
 });

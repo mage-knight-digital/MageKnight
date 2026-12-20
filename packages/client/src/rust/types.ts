@@ -96,6 +96,7 @@ export const PENDING_KIND_CRYSTAL_CHOICE = "crystal_choice" as const;
 export const PENDING_KIND_TERRAIN_COST_REDUCTION = "terrain_cost_reduction" as const;
 export const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION = "challenge_rampaging_selection" as const;
 export const PENDING_KIND_PURSUIT_MOVE_CHOICE = "pursuit_move_choice" as const;
+export const PENDING_KIND_CONTROL_OVER_OFFERS = "control_over_offers" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
 export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;

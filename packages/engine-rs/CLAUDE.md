@@ -64,7 +64,7 @@ All core game systems are implemented:
 | `hex.rs` | HexCoord {q,r}, HexDirection, HexEdge (canonicalized wall/edge pair), `rotate_hex_offset()`, tile placement offsets |
 | `legal_action.rs` | Executable `LegalAction` enum and payload types, including `ManaSourceInfo` and `LegalAction::ResolveVolkareAttack` |
 | `state.rs` | GameState, PlayerState, CombatState, MapState (`walls`), VolkareState (`VOLKARE_ACTOR_ID`, `VolkareMovementMode`, `VolkareArmyState`, `deed_deck`/`deed_discard`), PlayerFlags bitfield (24 bools → u32, including `IS_OUT_OF_TURN_LIMITED_COMBAT` and `TOOK_TURN_IN_ADVANCE`) |
-| `pending.rs` | ActivePending (27 variants including `ActivePending::VolkareAttack` and `ActivePending::ChallengeRampagingSelection` for multi-hex rampaging challenges) + DeferredPending (4 variants) + PendingQueue |
+| `pending.rs` | ActivePending (29 variants including `ActivePending::VolkareAttack`, `ActivePending::ChallengeRampagingSelection`, `ActivePending::PursuitMoveChoice`, and `ActivePending::ControlOverOffers`) + DeferredPending (4 variants) + PendingQueue |
 | `effect.rs` | EffectType enum (100+ discriminants), CardEffect enum, EffectCondition, ScalingFactor |
 | `modifier.rs` | ModifierEffect union (50+ variants), ActiveModifier, ModifierDuration/Scope/Source, RuleOverride (21 variants) |
 | `rng.rs` | RngState + Mulberry32 PRNG (parity-verified against TS), shuffle, random_int, random_index |
@@ -78,7 +78,7 @@ All core game systems are implemented:
 | `card_play.rs` | `play_card(basic/powered)`, `play_card_sideways()`, `consume_mana_payment()` (token > gold > crystal priority) |
 | `movement.rs` | `evaluate_move_entry()`, `evaluate_move_step()`, `has_wall_between()`, `execute_move()`, `execute_explore()`, `execute_explore_with_rotation()`, terrain costs, provocation, tile placement |
 | `mana.rs` | `reroll_die()`, `return_die_without_reroll()`, `return_player_dice()`, `gain_crystal()`, depletion rules |
-| `end_turn.rs` | `end_turn()`, `process_card_flow()`, `reset_player_turn()`, `advance_turn()`, `EndTurnResult::VolkareInteraction` for interrupted turns, `cleanup_limited_combat_turn()`, `end_round()`, level-up processing, end-turn artifact steps |
+| `end_turn.rs` | `end_turn()`, `process_card_flow()`, `reset_player_turn()`, `advance_turn()`, `EndTurnResult::VolkareInteraction` for interrupted turns, `cleanup_limited_combat_turn()`, `end_round()` / `end_round_with_offer_choices()` (solo Control Over the Offers + dummy AA double-pop fix), level-up processing, end-turn artifact steps |
 | `legal_actions/` | `get_legal_actions()` top-level dispatch, card playability, move targets, combat actions, site interactions, rewards |
 | `action_pipeline/` | `apply_legal_action()` dispatch (`mod.rs`), event synthesis & state-delta diffing (`event_synthesis.rs`), exhaustive error-safe undo classification (`undo_policy.rs`), and domain handlers (`choices`, `combat_actions`, `combat_end`, `conversions`, `sites`, `tactics`, `turn_flow`, `units`) |
 | `combat/` | Combat resolution, city bonuses, elemental calculations, enemy abilities |

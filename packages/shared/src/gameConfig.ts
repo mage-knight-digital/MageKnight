@@ -24,6 +24,7 @@ export const GAME_SEAT_CONTROLLER_LOCAL = "local" as const;
 export type GameSeatController = typeof GAME_SEAT_CONTROLLER_LOCAL;
 
 export const VARIANT_LABEL_RANDOM_CITIES = "Random Cities" as const;
+export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
 /** Minimum valid standard city level (Megapolis 2-24 is out of scope). */
 export const MIN_CITY_LEVEL = 1 as const;
 /** Maximum valid standard city level (Megapolis 2-24 is out of scope). */
@@ -201,4 +202,7 @@ export interface GameConfig {
 
   /** Optional Random Cities variant (draw city color randomly from a shuffled pool on reveal). */
   readonly randomCities?: boolean;
+
+  /** Optional Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end. */
+  readonly controlOverOffers?: boolean;
 }

@@ -8,6 +8,7 @@
 
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
+  GAME_LAUNCH_MODE_SOLO,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
   type GameConfig,
@@ -682,6 +683,8 @@ function extractSharedLaunchFields(
     config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
   const justFameVariant = config.justFameVariant === true;
   const randomCities = config.randomCities === true;
+  const controlOverOffers =
+    config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
   const cityLevel = config.cityLevel;
   const abandonFields = abandonCredentials
     ? {
@@ -695,6 +698,7 @@ function extractSharedLaunchFields(
     balancedDevelopment,
     justFameVariant,
     randomCities,
+    controlOverOffers,
     cityLevel,
     abandonFields,
   };
@@ -757,6 +761,7 @@ function buildNewGameMessage(
     balancedDevelopment,
     justFameVariant,
     randomCities,
+    controlOverOffers,
     cityLevel,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
@@ -791,6 +796,7 @@ function buildNewGameMessage(
     ...(dayNightSequence ? { dayNightSequence } : {}),
     ...(justFameVariant ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
+    ...(controlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...abandonFields,
   };
