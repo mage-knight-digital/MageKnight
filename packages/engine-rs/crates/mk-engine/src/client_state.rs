@@ -370,9 +370,21 @@ fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool)
             mk_types::pending::MeditationPhase::PlaceCards => Vec::new(),
         },
         ActivePending::CardEndTurnEffect(pending)
-            if matches!(pending.effect, mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }) =>
+            if matches!(
+                pending.effect,
+                mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }
+            ) =>
         {
             player.discard.clone()
+        }
+        ActivePending::CardEndTurnEffect(pending)
+            if is_self
+                && matches!(
+                    pending.effect,
+                    mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. }
+                ) =>
+        {
+            vec![pending.source_card_id.clone()]
         }
         ActivePending::TacticDecision(td) => {
             use mk_types::pending::PendingTacticDecision;
@@ -2905,5 +2917,112 @@ mod tests {
         assert_eq!(plain_hex.overlay_tile, None);
         let plain_json = serde_json::to_value(plain_hex).unwrap();
         assert!(plain_json.get("overlayTile").is_none());
+    }
+
+    #[test]
+    fn discard_bonus_reroll_and_deck_placement_expose_owner_metadata_and_redact_for_opponent() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let self_id = state.players[0].id.clone();
+        let other_id = PlayerId::from("other_player");
+
+        // 1. DiscardForBonus (WoundOnly and AnyMaxOneWound)
+        for (filter, expected_suffix) in [
+            (
+                mk_types::enums::DiscardForBonusFilter::WoundOnly,
+                "(+2 per wound)",
+            ),
+            (
+                mk_types::enums::DiscardForBonusFilter::AnyMaxOneWound,
+                "(+2 per card, max 1 wound)",
+            ),
+        ] {
+            state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
+                mk_types::pending::PendingDiscardForBonus {
+                    source_card_id: CardId::from(mk_data::cards::CARD_STOUT_RESOLVE),
+                    choice_options: vec![
+                        mk_types::effect::CardEffect::GainMove { amount: 2 },
+                        mk_types::effect::CardEffect::GainInfluence { amount: 2 },
+                    ],
+                    bonus_per_card: 2,
+                    max_discards: 2,
+                    discard_filter: filter,
+                },
+            ));
+            let self_view = to_client_state(&state, &self_id);
+            let self_pending = self_view.players[0].pending.as_ref().unwrap();
+            assert_eq!(self_pending.kind, "discard_for_bonus");
+            assert_eq!(
+                self_pending.options,
+                vec![
+                    format!("Move 2 {expected_suffix}"),
+                    format!("Influence 2 {expected_suffix}"),
+                ]
+            );
+            let other_view = to_client_state(&state, &other_id);
+            assert!(other_view.players[0].pending.as_ref().unwrap().options.is_empty());
+        }
+
+        // 2. SourceOpeningReroll (matching die color + missing-die fallback)
+        let first_die_id = state.source.dice[0].id.clone();
+        let first_die_color = state.source.dice[0].color;
+        state.players[0].pending.active = Some(ActivePending::SourceOpeningReroll {
+            die_id: first_die_id,
+        });
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.kind, "source_opening_reroll");
+        assert_eq!(
+            self_pending.options,
+            vec![format!("Reroll {first_die_color:?} Source die")]
+        );
+        let other_view = to_client_state(&state, &other_id);
+        assert!(other_view.players[0].pending.as_ref().unwrap().options.is_empty());
+
+        state.players[0].pending.active = Some(ActivePending::SourceOpeningReroll {
+            die_id: mk_types::ids::SourceDieId::from("missing_die"),
+        });
+        let fallback_view = to_client_state(&state, &self_id);
+        assert_eq!(
+            fallback_view.players[0].pending.as_ref().unwrap().options,
+            vec!["Reroll Source die".to_string()]
+        );
+
+        // 3. CardEndTurnEffect::OfferDeckPlacement (Top and Bottom, owner-only card_ids & options)
+        for (destination, expected_place) in [
+            (
+                mk_types::effect::CardDeckPosition::Top,
+                "Place on top of deck",
+            ),
+            (
+                mk_types::effect::CardDeckPosition::Bottom,
+                "Place on bottom of deck",
+            ),
+        ] {
+            state.players[0].pending.active = Some(ActivePending::CardEndTurnEffect(
+                mk_types::pending::PendingCardEndTurnEffect {
+                    source_card_id: CardId::from(mk_data::cards::CARD_STEADY_TEMPO),
+                    effect: mk_types::effect::CardEndTurnEffect::OfferDeckPlacement {
+                        destination,
+                        requires_non_empty_deck: false,
+                    },
+                },
+            ));
+            let self_view = to_client_state(&state, &self_id);
+            let self_pending = self_view.players[0].pending.as_ref().unwrap();
+            assert_eq!(self_pending.kind, "card_end_turn_effect");
+            assert_eq!(
+                self_pending.options,
+                vec![expected_place.to_string(), "Discard normally".to_string()]
+            );
+            assert_eq!(
+                self_pending.card_ids,
+                vec![CardId::from(mk_data::cards::CARD_STEADY_TEMPO)]
+            );
+
+            let other_view = to_client_state(&state, &other_id);
+            let other_pending = other_view.players[0].pending.as_ref().unwrap();
+            assert!(other_pending.options.is_empty());
+            assert!(other_pending.card_ids.is_empty());
+        }
     }
 }
