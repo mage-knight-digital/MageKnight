@@ -1,18 +1,28 @@
 import { describe, expect, it } from "bun:test";
 import {
+  ABILITY_AMBUSH,
   canRecruitAt,
+  ENEMY_PROWLERS,
   getUnit,
+  isStartingTile,
   RECRUIT_SITE_KEEP,
   RECRUIT_SITE_MAGE_TOWER,
   RECRUIT_SITE_MAGICAL_GLADE,
   SITE_HIDDEN_VALLEY,
   SITE_MAGICAL_GLADE,
+  TILE_ID_STARTING_A,
+  TILE_ID_STARTING_B,
   UNIT_HERBALIST,
   UNIT_ILLUSIONISTS,
   UNIT_MAGIC_FAMILIARS,
   UNIT_PEASANTS,
   UNIT_UTEM_GUARDSMEN,
 } from "@mage-knight/shared";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
+import { getEffectiveEnemyAbilities } from "../../../utils/enemyAttacks";
+import { HexTooltip } from "../../HexTooltip";
+import { collectUniqueTraits, EnemyDetails } from "../SiteEnemyDetails";
 import { getRecruitSiteFromType, getUnitsRecruitableAtSite } from "../SitePanel";
 
 describe("SitePanel getRecruitSiteFromType", () => {
@@ -61,5 +71,102 @@ describe("SitePanel getUnitsRecruitableAtSite", () => {
     expect(
       getUnitsRecruitableAtSite(offer, RECRUIT_SITE_MAGE_TOWER, true).map((u) => u.id)
     ).toEqual([UNIT_HERBALIST, UNIT_ILLUSIONISTS]);
+  });
+});
+
+describe("Ambush Variant tooltip and SitePanel display", () => {
+  const revealedOrc = {
+    tokenId: `${ENEMY_PROWLERS}_0`,
+    color: "green" as const,
+    isRevealed: true,
+    isDefeated: false,
+  };
+
+  it("identifies only starting_a and starting_b as starting tiles", () => {
+    expect(isStartingTile(TILE_ID_STARTING_A)).toBe(true);
+    expect(isStartingTile(TILE_ID_STARTING_B)).toBe(true);
+    expect(isStartingTile("countryside_1")).toBe(false);
+    expect(isStartingTile("core_1")).toBe(false);
+  });
+
+  it("appends ABILITY_AMBUSH without duplicates when hasVariantAmbush is true", () => {
+    expect(getEffectiveEnemyAbilities(["swift"], false)).toEqual(["swift"]);
+    expect(getEffectiveEnemyAbilities(["swift"], true)).toEqual(["swift", ABILITY_AMBUSH]);
+    expect(getEffectiveEnemyAbilities(["swift", ABILITY_AMBUSH], true)).toEqual([
+      "swift",
+      ABILITY_AMBUSH,
+    ]);
+  });
+
+  it("includes Ambush in collectUniqueTraits and EnemyDetails when hasVariantAmbush is true", () => {
+    expect(collectUniqueTraits([revealedOrc], false).abilities.has(ABILITY_AMBUSH)).toBe(false);
+    expect(collectUniqueTraits([revealedOrc], true).abilities.has(ABILITY_AMBUSH)).toBe(true);
+
+    const withoutVariant = renderToStaticMarkup(
+      createElement(EnemyDetails, { enemies: [revealedOrc], hasVariantAmbush: false })
+    );
+    const withVariant = renderToStaticMarkup(
+      createElement(EnemyDetails, { enemies: [revealedOrc], hasVariantAmbush: true })
+    );
+    expect(withoutVariant).not.toContain("Ambush");
+    expect(withVariant).toContain("Ambush");
+  });
+
+  it("shows Ambush in HexTooltip only for non-starting rampaging hexes when ambushVariant is true", () => {
+    const baseHex = {
+      coord: { q: 2, r: 0 },
+      tileId: "countryside_1" as const,
+      terrain: "plains" as const,
+      site: null,
+      rampagingEnemies: ["orc_marauder" as const],
+      enemies: [revealedOrc],
+      ruinsToken: null,
+      shieldTokens: [],
+      hasPortal: false,
+    };
+
+    const enabledOnCountryside = renderToStaticMarkup(
+      createElement(HexTooltip, {
+        hex: baseHex,
+        coord: baseHex.coord,
+        position: { x: 100, y: 100 },
+        isVisible: true,
+        ambushVariant: true,
+      })
+    );
+    expect(enabledOnCountryside).toContain("Ambush");
+
+    const disabledOnCountryside = renderToStaticMarkup(
+      createElement(HexTooltip, {
+        hex: baseHex,
+        coord: baseHex.coord,
+        position: { x: 100, y: 100 },
+        isVisible: true,
+        ambushVariant: false,
+      })
+    );
+    expect(disabledOnCountryside).not.toContain("Ambush");
+
+    const onStartingA = renderToStaticMarkup(
+      createElement(HexTooltip, {
+        hex: { ...baseHex, tileId: TILE_ID_STARTING_A },
+        coord: baseHex.coord,
+        position: { x: 100, y: 100 },
+        isVisible: true,
+        ambushVariant: true,
+      })
+    );
+    expect(onStartingA).not.toContain("Ambush");
+
+    const nonRampaging = renderToStaticMarkup(
+      createElement(HexTooltip, {
+        hex: { ...baseHex, rampagingEnemies: [] },
+        coord: baseHex.coord,
+        position: { x: 100, y: 100 },
+        isVisible: true,
+        ambushVariant: true,
+      })
+    );
+    expect(nonRampaging).not.toContain("Ambush");
   });
 });

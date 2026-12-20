@@ -9,6 +9,7 @@ export interface SiteScoutingSectionsProps {
   site?: Pick<ClientSite, "siteType" | "mazePaths"> | null;
   players?: readonly Pick<ClientPlayer, "id" | "hero">[];
   enemies?: readonly ClientHexEnemy[];
+  hasVariantAmbush?: boolean;
   shouldShowSpecial: boolean;
   recruitableUnits: Array<{ id: string; name: string }> | null;
   onNavigateToUnitOffer?: () => void;
@@ -22,6 +23,7 @@ export function SiteScoutingSections({
   site,
   players,
   enemies,
+  hasVariantAmbush = false,
   shouldShowSpecial,
   recruitableUnits,
   onNavigateToUnitOffer,
@@ -39,7 +41,9 @@ export function SiteScoutingSections({
           </h3>
           <div className="site-panel__section-content">
             <p className="site-panel__description">{info.fight}</p>
-            {enemies && enemies.length > 0 && <EnemyDetails enemies={enemies} />}
+            {enemies && enemies.length > 0 && (
+              <EnemyDetails enemies={enemies} hasVariantAmbush={hasVariantAmbush} />
+            )}
           </div>
         </section>
       )}

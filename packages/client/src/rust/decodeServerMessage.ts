@@ -113,6 +113,7 @@ function isLobby(value: unknown): boolean {
     (value["dayNightSequence"] === undefined || isDayNightSequence(value["dayNightSequence"])) &&
     (value["balancedDevelopment"] === undefined || typeof value["balancedDevelopment"] === "boolean") &&
     (value["randomCities"] === undefined || typeof value["randomCities"] === "boolean") &&
+    (value["ambushVariant"] === undefined || typeof value["ambushVariant"] === "boolean") &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     value["slots"].every((slot: unknown) =>

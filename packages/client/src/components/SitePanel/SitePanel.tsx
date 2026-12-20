@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
-import { getSitePanelInfo, isConquerAndHoldScenario } from "@mage-knight/shared";
+import { getSitePanelInfo, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
@@ -110,6 +110,12 @@ export function SitePanel({
   const isConquered = siteOptions?.isConquered ?? site?.isConquered ?? false;
   const siteIconType = getSiteIconType(siteType, site?.cityColor);
   const isConquerAndHold = isConquerAndHoldScenario(state?.scenarioId);
+  const hasVariantAmbush = Boolean(
+    state?.ambushVariant &&
+      hex &&
+      hex.rampagingEnemies.length > 0 &&
+      !isStartingTile(hex.tileId)
+  );
 
   const sharedPanelInfo = site
     ? getSitePanelInfo({
@@ -182,6 +188,7 @@ export function SitePanel({
             site={hex?.site}
             players={state?.players}
             enemies={hex?.enemies}
+            hasVariantAmbush={hasVariantAmbush}
             shouldShowSpecial={shouldShowSpecial}
             recruitableUnits={recruitableUnits}
             onNavigateToUnitOffer={onNavigateToUnitOffer}
@@ -195,6 +202,7 @@ export function SitePanel({
           <SiteArrivalSections
             siteOptions={siteOptions}
             enemies={hex?.enemies}
+            hasVariantAmbush={hasVariantAmbush}
             recruitableUnits={recruitableUnits}
             onNavigateToUnitOffer={onNavigateToUnitOffer}
             canHealNow={canHealNow}
