@@ -76,7 +76,7 @@ All core game systems are implemented:
 | `effect_queue/` | EffectQueue (VecDeque-based), all atomic resolvers, Compound/Choice/Conditional/Scaling handlers, `resolve_pending_choice()`, is_resolvable filter |
 | `setup.rs` | `create_solo_game()`, `create_mana_source()`, `create_player()`, `place_starting_tile()` |
 | `card_play.rs` | `play_card(basic/powered)`, `play_card_sideways()`, `consume_mana_payment()` (token > gold > crystal priority) |
-| `movement.rs` | `evaluate_move_entry()`, `evaluate_move_step()`, `has_wall_between()`, `execute_move()`, `execute_explore()`, `execute_explore_with_rotation()`, terrain costs, provocation, tile placement |
+| `movement.rs` | `evaluate_move_entry()`, `evaluate_move_step()`, `has_wall_between()`, `execute_move()`, `execute_explore()`, `execute_explore_with_params()`, `roll_tile_rotation()`, terrain costs, provocation, tile placement |
 | `mana.rs` | `reroll_die()`, `return_die_without_reroll()`, `return_player_dice()`, `gain_crystal()`, depletion rules |
 | `end_turn.rs` | `end_turn()`, `process_card_flow()`, `reset_player_turn()`, `advance_turn()`, `EndTurnResult::VolkareInteraction` for interrupted turns, `cleanup_limited_combat_turn()`, `end_round()`, level-up processing, end-turn artifact steps |
 | `legal_actions/` | `get_legal_actions()` top-level dispatch, card playability, move targets, combat actions, site interactions, rewards |

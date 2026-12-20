@@ -10,6 +10,7 @@ import {
   EXPANSION_DISPLAY_NAMES,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   formatDayNightSequenceSummary,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -29,6 +30,7 @@ interface MarchReviewProps {
   readonly balancedDevelopment?: boolean;
   readonly justFameVariant?: boolean;
   readonly randomCities?: boolean;
+  readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
@@ -45,6 +47,7 @@ export function MarchReview({
   balancedDevelopment = false,
   justFameVariant = false,
   randomCities = false,
+  randomTileOrientation = false,
   ambushVariant = false,
   cityLevel,
   isLaunchable,
@@ -95,6 +98,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_RANDOM_CITIES}</dd>
+            </div>
+          )}
+          {randomTileOrientation && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_RANDOM_TILE_ORIENTATION}</dd>
             </div>
           )}
           {ambushVariant && (

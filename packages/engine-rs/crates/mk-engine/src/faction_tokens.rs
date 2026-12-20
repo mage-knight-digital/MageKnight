@@ -638,7 +638,7 @@ pub(crate) fn apply_use_faction_token(
                     state,
                     player_idx,
                     slots[0],
-                    0,
+                    None,
                     MYSTICAL_MAP_DISTANCE,
                     0,
                 ) {

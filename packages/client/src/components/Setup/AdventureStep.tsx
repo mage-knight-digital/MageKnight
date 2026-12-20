@@ -30,6 +30,7 @@ import {
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -73,6 +74,8 @@ interface AdventureStepProps {
   readonly onToggleJustFameVariant?: () => void;
   readonly randomCities?: boolean;
   readonly onToggleRandomCities?: () => void;
+  readonly randomTileOrientation?: boolean;
+  readonly onToggleRandomTileOrientation?: () => void;
   readonly ambushVariant?: boolean;
   readonly onToggleAmbushVariant?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
@@ -105,6 +108,8 @@ export function AdventureStep({
   onToggleJustFameVariant,
   randomCities,
   onToggleRandomCities,
+  randomTileOrientation,
+  onToggleRandomTileOrientation,
   ambushVariant,
   onToggleAmbushVariant,
   cityLevelInfo,
@@ -329,6 +334,7 @@ export function AdventureStep({
         )}
 
         {((randomCities !== undefined && onToggleRandomCities) ||
+          (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
           (ambushVariant !== undefined && onToggleAmbushVariant)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
@@ -340,6 +346,16 @@ export function AdventureStep({
                 aria-pressed={randomCities}
               >
                 {VARIANT_LABEL_RANDOM_CITIES}
+              </button>
+            )}
+            {randomTileOrientation !== undefined && onToggleRandomTileOrientation && (
+              <button
+                type="button"
+                className={`setup-toggle ${randomTileOrientation ? "is-on" : ""}`}
+                onClick={onToggleRandomTileOrientation}
+                aria-pressed={randomTileOrientation}
+              >
+                {VARIANT_LABEL_RANDOM_TILE_ORIENTATION}
               </button>
             )}
             {ambushVariant !== undefined && onToggleAmbushVariant && (

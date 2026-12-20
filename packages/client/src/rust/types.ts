@@ -86,6 +86,11 @@ export const TACTIC_DECISION_DATA_LONG_NIGHT_ACTIVATE = "long_night_activate" as
 export const TACTIC_DECISION_DATA_LONG_NIGHT_SKIP = "long_night_skip" as const;
 
 export const PENDING_KIND_BANNER_PROTECTION = "banner_protection" as const;
+export const PENDING_KIND_DISCARD_FOR_BONUS = "discard_for_bonus" as const;
+export const PENDING_KIND_SOURCE_OPENING_REROLL = "source_opening_reroll" as const;
+export const PENDING_KIND_UNIT_MAINTENANCE = "unit_maintenance" as const;
+export const PENDING_KIND_CARD_END_TURN = "card_end_turn_effect" as const;
+export const PENDING_KIND_REST_WOUND_DISCARD = "rest_wound_discard" as const;
 export const PENDING_KIND_TRAINING = "training" as const;
 export const PENDING_KIND_BOOK_OF_WISDOM = "book_of_wisdom" as const;
 export const PENDING_KIND_TOME_OF_ALL_SPELLS = "tome_of_all_spells" as const;

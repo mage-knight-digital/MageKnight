@@ -128,6 +128,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -200,6 +201,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -264,6 +266,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -328,6 +331,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -412,6 +416,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: true,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -476,6 +481,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -540,6 +546,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -624,6 +631,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: true,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -688,6 +696,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -753,6 +762,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -849,6 +859,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -933,6 +944,7 @@ fn mine_liberation_base(
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -1050,6 +1062,7 @@ fn full_cooperation_base(
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
         starting_tile: None,
@@ -1168,6 +1181,7 @@ fn conquer_and_hold_base(
         just_fame_variant: false,
         random_cities: false,
         ambush_variant: false,
+        random_tile_orientation: false,
         allows_concede: player_count == 2,
         initial_overlays: Vec::new(),
         starting_tile: Some(TileId::StartingB),
@@ -1393,6 +1407,10 @@ mod tests {
             assert!(!config.just_fame_variant, "{id}: just_fame_variant should default false");
             assert!(!config.random_cities, "{id}: random_cities should default false");
             assert!(!config.ambush_variant, "{id}: ambush_variant should default false");
+            assert!(
+                !config.random_tile_orientation,
+                "{id}: random_tile_orientation should default false"
+            );
         }
     }
 
