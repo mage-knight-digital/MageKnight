@@ -20,6 +20,7 @@ const CARD_MAXIMAL_EFFECT = "maximal_effect" as CardId;
 const CARD_CHILLING_STARE = "chilling_stare" as CardId;
 const CARD_OUT_OF_RANGE_HIGH = "out_of_range_high" as CardId;
 const CARD_OUT_OF_RANGE_LOW = "out_of_range_low" as CardId;
+const CARD_OUT_OF_RANGE_COL = "out_of_range_col" as CardId;
 const CARD_ARTIFACT_SPLIT_OK = "artifact_split_ok" as CardId;
 const CARD_ARTIFACT_STRADDLE = "artifact_straddle" as CardId;
 
@@ -247,7 +248,10 @@ function stubAtlas(atlas: unknown) {
 function mockAssetsLoad(sheetDimensions: Map<string, { width: number; height: number }>) {
   return spyOn(Assets, "load").mockImplementation(async (url) => {
     const key = String(url);
-    const dims = sheetDimensions.get(key) ?? { width: PART_SHEET_WIDTH, height: PART_SHEET_HEIGHT };
+    const dims = sheetDimensions.get(key);
+    if (!dims) {
+      throw new Error(`Unexpected asset URL in mockAssetsLoad: ${key}`);
+    }
     const source = new TextureSource({ width: dims.width, height: dims.height });
     return new Texture({ source });
   });
@@ -427,6 +431,7 @@ describe("advanced actions split sprite sheet", () => {
     Object.assign(atlas.cards.advanced_actions, {
       [CARD_OUT_OF_RANGE_LOW]: { col: 0, row: -1, color: "red" },
       [CARD_OUT_OF_RANGE_HIGH]: { col: 0, row: 6, color: "red" },
+      [CARD_OUT_OF_RANGE_COL]: { col: 8, row: 0, color: "red" },
     });
     Object.assign(atlas.cards.artifacts, {
       [CARD_ARTIFACT_STRADDLE]: { col: 0, row: 2, color: "gold" },
@@ -441,6 +446,8 @@ describe("advanced actions split sprite sheet", () => {
       expect(getCardSpriteData(CARD_OUT_OF_RANGE_LOW)).toBeNull();
       expect(getCardSpriteStyle(CARD_OUT_OF_RANGE_HIGH)).toBeNull();
       expect(getCardSpriteData(CARD_OUT_OF_RANGE_HIGH)).toBeNull();
+      expect(getCardSpriteStyle(CARD_OUT_OF_RANGE_COL)).toBeNull();
+      expect(getCardSpriteData(CARD_OUT_OF_RANGE_COL)).toBeNull();
 
       // Logical row 2 spans physical rows [4, 6), which straddles the 5-row boundary.
       expect(getCardSpriteStyle(CARD_ARTIFACT_STRADDLE)).toBeNull();
@@ -478,6 +485,102 @@ describe("advanced actions split sprite sheet", () => {
       const sheetFiles = getAtlasSheetFiles();
       expect(sheetFiles.filter((file) => file === SHEET_AA_PART_1)).toHaveLength(1);
       expect(sheetFiles).toHaveLength(10);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("returns null for out-of-range rows and columns on unsplit sheets", async () => {
+    const atlas = createAtlasFixture();
+    Object.assign(atlas.cards.advanced_actions, {
+      [CARD_OUT_OF_RANGE_LOW]: { col: 0, row: -1, color: "red" },
+      [CARD_OUT_OF_RANGE_HIGH]: { col: 0, row: 6, color: "red" },
+      [CARD_OUT_OF_RANGE_COL]: { col: 8, row: 0, color: "red" },
+    });
+    const fetchSpy = stubAtlas(atlas);
+
+    try {
+      await loadAtlas();
+
+      expect(getCardSpriteStyle(CARD_OUT_OF_RANGE_LOW)).toBeNull();
+      expect(getCardSpriteData(CARD_OUT_OF_RANGE_LOW)).toBeNull();
+      expect(getCardSpriteStyle(CARD_OUT_OF_RANGE_HIGH)).toBeNull();
+      expect(getCardSpriteData(CARD_OUT_OF_RANGE_HIGH)).toBeNull();
+      expect(getCardSpriteStyle(CARD_OUT_OF_RANGE_COL)).toBeNull();
+      expect(getCardSpriteData(CARD_OUT_OF_RANGE_COL)).toBeNull();
+      expect(getCardSpriteStyle(CARD_FIRE_BOLT)).not.toBeNull();
+      expect(getCardSpriteData(CARD_FIRE_BOLT)).not.toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("rejects malformed parts entries instead of resolving or warming them", async () => {
+    const malformedCases: FixturePart[][] = [
+      [{ ...AA_SPLIT_PARTS[0]!, file: "   " }],
+      [{ ...AA_SPLIT_PARTS[0]!, rows: 0 }],
+      [{ ...AA_SPLIT_PARTS[0]!, rowStart: -1 }],
+      [{ ...AA_SPLIT_PARTS[0]!, cols: 0 }],
+      [
+        { ...AA_SPLIT_PARTS[0]!, rows: 4, rowStart: 0 },
+        { ...AA_SPLIT_PARTS[1]!, rows: 3, rowStart: 3 },
+      ],
+    ];
+
+    for (const parts of malformedCases) {
+      resetAtlasCache();
+      const atlas = createAtlasFixture(parts);
+      const fetchSpy = stubAtlas(atlas);
+
+      try {
+        await loadAtlas();
+        expect(getCardSpriteStyle(CARD_FIRE_BOLT)).toBeNull();
+        expect(getCardSpriteData(CARD_FIRE_BOLT)).toBeNull();
+        const sheetFiles = getAtlasSheetFiles();
+        expect(sheetFiles).toHaveLength(9);
+        expect(sheetFiles).not.toContain(SHEET_AA_FULL);
+        expect(sheetFiles).not.toContain(SHEET_AA_PART_1);
+        expect(sheetFiles).not.toContain(SHEET_AA_PART_2);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    }
+  });
+
+  it("ignores an in-flight loadAtlas response after resetAtlasCache is called", async () => {
+    let resolveStale!: (response: Response) => void;
+    const staleAtlas = createAtlasFixture();
+    const freshAtlas = createAtlasFixture(AA_SPLIT_PARTS);
+    let callCount = 0;
+
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return new Promise<Response>((resolve) => {
+              resolveStale = resolve;
+            });
+          }
+          return new Response(JSON.stringify(freshAtlas), { status: 200 });
+        },
+        { preconnect: () => {} }
+      ) as unknown as typeof fetch
+    );
+
+    try {
+      const firstLoad = loadAtlas();
+      resetAtlasCache();
+      resolveStale(new Response(JSON.stringify(staleAtlas), { status: 200 }));
+      await firstLoad;
+
+      expect(getAtlasSheetFiles()).toEqual([]);
+      expect(getCardSpriteStyle(CARD_FIRE_BOLT)).toBeNull();
+      expect(getCardSpriteData(CARD_FIRE_BOLT)).toBeNull();
+
+      await loadAtlas();
+      expect(getAtlasSheetFiles()).toHaveLength(11);
+      expect(getCardSpriteData(CARD_MAXIMAL_EFFECT)?.src).toBe(`/assets/${SHEET_AA_PART_2}`);
     } finally {
       fetchSpy.mockRestore();
     }

@@ -110,8 +110,9 @@ const crystalSpriteStyleCache = new Map<string, CardSpriteStyle>();
 // Default display height for crystals
 const CRYSTAL_DEFAULT_HEIGHT = 24;
 
-// Track if atlas has been loaded and processed
+// Track if atlas has been loaded and processed, and invalidate stale in-flight loads on reset
 let atlasLoaded = false;
+let atlasLoadGeneration = 0;
 
 // Store raw atlas data for sprite info lookups (used by SpriteImage component)
 let storedAtlasData: AtlasData | null = null;
@@ -172,14 +173,62 @@ function stripHeroPrefix(cardId: string): string {
 const SPRITE_INSET_FRACTION = 0.015;
 
 /**
- * Resolve a card's logical row to its backing sheet file, dimensions, and physical row.
+ * Validate split sheet part metadata: non-empty file, positive dimensions/grid bounds,
+ * non-negative rowStart, and non-overlapping row spans.
+ */
+function areSheetPartsValid(parts: SheetPartInfo[]): boolean {
+  for (const part of parts) {
+    if (
+      typeof part.file !== "string" ||
+      part.file.trim().length === 0 ||
+      !Number.isFinite(part.width) ||
+      part.width <= 0 ||
+      !Number.isFinite(part.height) ||
+      part.height <= 0 ||
+      !Number.isInteger(part.cols) ||
+      part.cols <= 0 ||
+      !Number.isInteger(part.rows) ||
+      part.rows <= 0 ||
+      !Number.isInteger(part.rowStart) ||
+      part.rowStart < 0
+    ) {
+      return false;
+    }
+  }
+
+  const ordered = [...parts].sort((a, b) => a.rowStart - b.rowStart);
+  for (let i = 1; i < ordered.length; i++) {
+    const previous = ordered[i - 1]!;
+    const current = ordered[i]!;
+    if (previous.rowStart + previous.rows > current.rowStart) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Resolve a card's logical row and column to its backing sheet file, dimensions, and physical row.
  * Falls back to the parent sheet when `parts` is absent or empty for legacy atlas compatibility.
  */
-function resolveCardSheetAndRow(sheet: SheetInfo, logicalRow: number): ResolvedCardSheet | null {
+function resolveCardSheetAndRow(
+  sheet: SheetInfo,
+  logicalRow: number,
+  col: number
+): ResolvedCardSheet | null {
   const rowSpan = sheet.hasEvenOddLayout ? 2 : 1;
   const physicalRow = sheet.hasEvenOddLayout ? logicalRow * 2 : logicalRow;
 
   if (!sheet.parts || sheet.parts.length === 0) {
+    if (
+      physicalRow < 0 ||
+      physicalRow + rowSpan > sheet.rows ||
+      col < 0 ||
+      col >= sheet.cols
+    ) {
+      return null;
+    }
     return {
       file: sheet.file,
       width: sheet.width,
@@ -188,12 +237,14 @@ function resolveCardSheetAndRow(sheet: SheetInfo, logicalRow: number): ResolvedC
     };
   }
 
+  if (!areSheetPartsValid(sheet.parts)) return null;
+
   const part = sheet.parts.find(
     (candidate) =>
       physicalRow >= candidate.rowStart &&
       physicalRow + rowSpan <= candidate.rowStart + candidate.rows
   );
-  if (!part) return null;
+  if (!part || col < 0 || col >= part.cols) return null;
 
   return {
     file: part.file,
@@ -212,7 +263,7 @@ function computeSpriteStyle(
   position: CardPosition,
   displayHeight: number
 ): CardSpriteStyle | null {
-  const resolved = resolveCardSheetAndRow(sheet, position.row);
+  const resolved = resolveCardSheetAndRow(sheet, position.row, position.col);
   if (!resolved) return null;
 
   // For sheets with even/odd layout, a full card spans 2 rows (artwork + text)
@@ -394,9 +445,12 @@ function precomputeCrystalStyles(atlasData: RawAtlasData, displayHeight: number)
  */
 export async function loadAtlas(): Promise<void> {
   if (atlasLoaded) return;
+  const generation = atlasLoadGeneration;
 
   const response = await fetch(assetUrl("atlas.json"));
   const rawData = (await response.json()) as RawAtlasData;
+
+  if (generation !== atlasLoadGeneration || atlasLoaded) return;
 
   // Cast to AtlasData for card/unit/tactic functions (they only access SheetInfo sheets)
   const atlasData = rawData as unknown as AtlasData;
@@ -425,6 +479,7 @@ export async function loadAtlas(): Promise<void> {
  * isolate sequential atlas fixture loads within the same process, mirroring `disposeAllTextures`).
  */
 export function resetAtlasCache(): void {
+  atlasLoadGeneration += 1;
   spriteStyleCache.clear();
   unitSpriteStyleCache.clear();
   tacticSpriteStyleCache.clear();
@@ -435,14 +490,17 @@ export function resetAtlasCache(): void {
 
 /**
  * Return every atlas sheet file after atlas metadata has been loaded.
- * Sheets with non-empty `parts` emit their part files instead of the parent sheet.
+ * Sheets with non-empty valid `parts` emit their part files instead of the parent sheet.
  */
 export function getAtlasSheetFiles(): string[] {
   if (!atlasLoaded || !storedAtlasData) return [];
 
-  const sheetFiles = Object.values(storedAtlasData.sheets).flatMap((sheet) =>
-    sheet.parts && sheet.parts.length > 0 ? sheet.parts.map((part) => part.file) : [sheet.file]
-  );
+  const sheetFiles = Object.values(storedAtlasData.sheets).flatMap((sheet) => {
+    if (sheet.parts && sheet.parts.length > 0) {
+      return areSheetPartsValid(sheet.parts) ? sheet.parts.map((part) => part.file) : [];
+    }
+    return [sheet.file];
+  });
   return [...new Set(sheetFiles)];
 }
 
@@ -611,7 +669,7 @@ export function getCardSpriteData(cardId: CardId): SpriteData | null {
       const sheet = storedAtlasData.sheets[category];
       if (!sheet) continue;
 
-      const resolved = resolveCardSheetAndRow(sheet, position.row);
+      const resolved = resolveCardSheetAndRow(sheet, position.row, position.col);
       if (!resolved) return null;
 
       // For sheets with even/odd layout, a full card spans 2 rows

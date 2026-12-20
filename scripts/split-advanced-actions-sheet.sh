@@ -68,19 +68,30 @@ for key, value in expected.items():
     if aa_sheet.get(key) != value:
         raise SystemExit(f"sheets.advanced_actions.{key} expected {value!r}, got {aa_sheet.get(key)!r}")
 
-aa_cards = atlas.get("cards", {}).get("advanced_actions", {})
+aa_cards = atlas.get("cards", {}).get("advanced_actions")
+if not isinstance(aa_cards, dict):
+    raise SystemExit("atlas.json is missing cards.advanced_actions object")
 for card_id, pos in aa_cards.items():
     if card_id.startswith("_"):
         continue
     if not isinstance(pos, dict):
         raise SystemExit(f"Invalid card entry for {card_id!r}")
     col, row = pos.get("col"), pos.get("row")
-    if not (isinstance(col, int) and 0 <= col < cols and isinstance(row, int) and 0 <= row < rows):
+    if not (type(col) is int and 0 <= col < cols and type(row) is int and 0 <= row < rows):
         raise SystemExit(f"Card {card_id!r} out of bounds: col={col!r}, row={row!r}")
 PY
 
 tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"' EXIT
+active_tmp=""
+cleanup() {
+  rm -rf "$tmp_dir"
+  if [ -n "$active_tmp" ]; then
+    rm -f "$active_tmp"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 tmp_part1="$tmp_dir/advanced_actions_1.jpg"
 tmp_part2="$tmp_dir/advanced_actions_2.jpg"
@@ -88,8 +99,8 @@ tmp_ref1="$tmp_dir/ref_1.ppm"
 tmp_ref2="$tmp_dir/ref_2.ppm"
 
 echo "Splitting $SRC_SHEET losslessly into ${SHEET_WIDTH}x${PART_HEIGHT} halves..."
-jpegtran -perfect -copy none -crop "${SHEET_WIDTH}x${PART_HEIGHT}+0+0" -outfile "$tmp_part1" "$SRC_SHEET"
-jpegtran -perfect -copy none -crop "${SHEET_WIDTH}x${PART_HEIGHT}+0+${PART_HEIGHT}" -outfile "$tmp_part2" "$SRC_SHEET"
+jpegtran -perfect -copy icc -crop "${SHEET_WIDTH}x${PART_HEIGHT}+0+0" -outfile "$tmp_part1" "$SRC_SHEET"
+jpegtran -perfect -copy icc -crop "${SHEET_WIDTH}x${PART_HEIGHT}+0+${PART_HEIGHT}" -outfile "$tmp_part2" "$SRC_SHEET"
 
 for part_file in "$tmp_part1" "$tmp_part2"; do
   dims="$(magick identify -format "%wx%h" "$part_file")"
@@ -129,14 +140,15 @@ compare_zero_diff "$PART2_REL" "$tmp_ref2" "$tmp_part2"
 install_if_changed() {
   local src="$1"
   local dst="$2"
-  chmod 644 "$src"
   if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
     echo "Unchanged: $dst"
     return
   fi
   local dst_tmp="${dst}.tmp.$$"
-  cp "$src" "$dst_tmp"
+  active_tmp="$dst_tmp"
+  install -m 644 "$src" "$dst_tmp"
   mv "$dst_tmp" "$dst"
+  active_tmp=""
   echo "Wrote: $dst"
 }
 
@@ -185,9 +197,10 @@ if cmp -s "$tmp_atlas" "$ATLAS_JSON"; then
   echo "Unchanged: $ATLAS_JSON"
 else
   atlas_tmp="${ATLAS_JSON}.tmp.$$"
-  chmod 644 "$tmp_atlas"
-  cp "$tmp_atlas" "$atlas_tmp"
+  active_tmp="$atlas_tmp"
+  install -m 644 "$tmp_atlas" "$atlas_tmp"
   mv "$atlas_tmp" "$ATLAS_JSON"
+  active_tmp=""
   echo "Updated: $ATLAS_JSON"
 fi
 
