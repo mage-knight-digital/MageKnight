@@ -925,6 +925,7 @@ fn verify_inbound_omission_and_null_deserialization() {
         "dayNightSequence": null,
         "justFameVariant": null,
         "randomCities": null,
+        "pursuitVariant": null,
         "abandonSessionId": null,
         "abandonSessionToken": null
     }))
@@ -1369,6 +1370,7 @@ async fn websocket_contract_fixture() {
         }),
         balanced_development: false,
         random_cities: false,
+        pursuit_variant: false,
         city_level: None,
     };
     let http_bootstrap = RoomBootstrapResponse {

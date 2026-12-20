@@ -118,6 +118,7 @@ async fn create_game_handler(
             balanced_development: req.balanced_development.unwrap_or(false),
             city_level: req.city_level,
             random_cities: req.random_cities.unwrap_or(false),
+            pursuit_variant: req.pursuit_variant.unwrap_or(false),
         })
         .map_err(lobby_http_error)?;
     Ok((StatusCode::CREATED, Json(resp)))
@@ -915,6 +916,7 @@ async fn handle_ws_text_frame(
             balanced_development,
             just_fame_variant,
             random_cities,
+            pursuit_variant,
             city_level,
             abandon_session_id,
             abandon_session_token,
@@ -956,6 +958,7 @@ async fn handle_ws_text_frame(
                     dev_debug_enabled: allow_raw_json,
                     just_fame_variant,
                     random_cities,
+                    pursuit_variant,
                     city_level,
                 },
                 abandon_session_id.as_deref(),
@@ -1012,6 +1015,7 @@ async fn handle_ws_text_frame(
                     dev_debug_enabled: true,
                     just_fame_variant: None,
                     random_cities: None,
+                    pursuit_variant: None,
                     city_level: None,
                 },
                 abandon_session_id.as_deref(),
@@ -1071,6 +1075,7 @@ async fn handle_ws_text_frame(
             day_night_sequence,
             balanced_development,
             random_cities,
+            pursuit_variant,
             city_level,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
@@ -1083,6 +1088,7 @@ async fn handle_ws_text_frame(
                     balanced_development: balanced_development.unwrap_or(false),
                     city_level,
                     random_cities: random_cities.unwrap_or(false),
+                    pursuit_variant: pursuit_variant.unwrap_or(false),
                 })
             })
             .await;
@@ -1897,6 +1903,7 @@ mod tests {
                 day_night_sequence,
                 balanced_development,
                 random_cities,
+                pursuit_variant,
                 city_level,
             } => {
                 assert_eq!(player_count, 3);
@@ -1906,6 +1913,7 @@ mod tests {
                 assert!(day_night_sequence.is_none());
                 assert!(balanced_development.is_none());
                 assert!(random_cities.is_none());
+                assert!(pursuit_variant.is_none());
                 assert!(city_level.is_none());
             }
             _ => panic!("expected create_room"),
@@ -1956,6 +1964,7 @@ mod tests {
             day_night_sequence: None,
             balanced_development: false,
             random_cities: false,
+            pursuit_variant: false,
             city_level: None,
         };
 
@@ -7989,6 +7998,175 @@ mod tests {
         let joined = ws_recv_json(&mut ws).await;
         assert_eq!(joined["type"], "session_joined");
         assert_eq!(joined["lobby"]["randomCities"], serde_json::json!(true));
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn pursuit_variant_propagates_over_http_ws_solo_and_hotseat() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        // 1. Solo new_game accepts omitted, null, and true pursuit_variant.
+        for (input, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
+            let solo = create_session_from_new_game(NewGameParams {
+                hero: Some(Hero::Arythea),
+                seed: Some(42),
+                launch_mode: Some(LaunchMode::Solo),
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+                pursuit_variant: input,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(solo.state.scenario_config.pursuit_variant, expected);
+            let client = mk_engine::client_state::to_client_state(
+                &solo.state,
+                &PlayerId::from(DEFAULT_PLAYER_ID),
+            );
+            assert_eq!(client.pursuit_variant, expected);
+        }
+
+        // 2. Hotseat new_game propagates pursuit_variant.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            pursuit_variant: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.pursuit_variant);
+
+        // 3. HTTP POST /games accepts omitted, null, and true pursuitVariant.
+        let http_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "pursuitVariant": true
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let http_resp = app.clone().oneshot(http_req).await.unwrap();
+        assert_eq!(http_resp.status(), StatusCode::CREATED);
+        let http_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(http_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(http_body["lobby"]["pursuitVariant"], serde_json::json!(true));
+
+        let null_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "pursuitVariant": null
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let null_resp = app.clone().oneshot(null_req).await.unwrap();
+        assert_eq!(null_resp.status(), StatusCode::CREATED);
+        let null_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(null_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(null_body["lobby"].get("pursuitVariant").is_none());
+
+        // 4. WS create_room propagates pursuitVariant: true into LobbyState and started GameState.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "heroId": "arythea",
+                "pursuitVariant": true
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(joined["lobby"]["pursuitVariant"], serde_json::json!(true));
+        let room_id = joined["gameId"].as_str().unwrap().to_string();
+
+        // Second player joins and selects hero -> game starts with pursuitVariant in ClientGameState.
+        let (mut ws2, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws 2");
+        assert_eq!(ws_recv_json(&mut ws2).await["type"], "hello");
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({
+                "type": "join_game",
+                "gameId": room_id
+            }),
+        )
+        .await;
+        let _ = ws_recv_json(&mut ws2).await;
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({
+                "type": "select_hero",
+                "heroId": "tovak"
+            }),
+        )
+        .await;
+        let mut saw_pursuit_variant = false;
+        for _ in 0..5 {
+            let msg = ws_recv_json(&mut ws2).await;
+            if msg["type"] == "state_update" {
+                assert_eq!(msg["state"]["pursuitVariant"], serde_json::json!(true));
+                saw_pursuit_variant = true;
+                break;
+            }
+        }
+        assert!(saw_pursuit_variant, "expected started state_update with pursuitVariant: true");
 
         server_task.abort();
     }
