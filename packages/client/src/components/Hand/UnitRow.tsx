@@ -8,6 +8,7 @@
 
 import { useState, type CSSProperties } from "react";
 import { formatEntityName, UNIT_STATE_READY, getUnit } from "@mage-knight/shared";
+import type { BannerAttachment } from "../../rust/generated/BannerAttachment";
 import type { ClientPlayerUnit } from "../../rust/types";
 import { useViewport } from "../../hooks/useViewport";
 import type { UnitActivation } from "../../rust/legalActionUtils";
@@ -54,6 +55,7 @@ export function getUnitAbilityMenuLayout(
 
 interface UnitRowProps {
   readonly units: readonly ClientPlayerUnit[];
+  readonly attachedBanners?: readonly BannerAttachment[];
   readonly commandTokens: number;
   readonly viewMode: CardFanViewMode;
   readonly activations: ReadonlyMap<string, readonly UnitActivation[]>;
@@ -74,10 +76,25 @@ function describeNextPlace(unitCount: number, commandTokens: number): string | n
   return level === undefined ? null : `Room for another Unit at level ${level}`;
 }
 
-export function UnitRow({ units, commandTokens, viewMode, activations, openUnitId, onOpenChange }: UnitRowProps) {
+export function UnitRow({
+  units,
+  attachedBanners = [],
+  commandTokens,
+  viewMode,
+  activations,
+  openUnitId,
+  onOpenChange,
+}: UnitRowProps) {
   const viewport = useViewport();
   const [raisedId, setRaisedId] = useState<string | null>(null);
   if (viewMode === "board") return null;
+
+  const bannersByUnit = new Map<string, BannerAttachment[]>();
+  for (const attachment of attachedBanners) {
+    const existing = bannersByUnit.get(attachment.unitInstanceId);
+    if (existing) existing.push(attachment);
+    else bannersByUnit.set(attachment.unitInstanceId, [attachment]);
+  }
 
   const nextPlace = describeNextPlace(units.length, commandTokens);
   const places = units.length + (nextPlace ? 1 : 0);
@@ -94,10 +111,19 @@ export function UnitRow({ units, commandTokens, viewMode, activations, openUnitI
     <ul className={`unit-row ${isFocus ? "unit-row--focus" : ""}`} aria-label="Your units" style={{ gap: UNIT_GAP }}>
       {units.map((unit) => {
         const unitActivations = activations.get(unit.instanceId) ?? [];
+        const unitBanners = bannersByUnit.get(unit.instanceId) ?? [];
         const canAct = unitActivations.length > 0;
         const isOpen = openUnitId === unit.instanceId;
         const condition = describeCondition(unit);
         const name = getUnit(unit.unitId)?.name ?? formatEntityName(unit.unitId);
+        const bannerSummary = unitBanners.length > 0
+          ? unitBanners
+              .map(({ bannerId, isUsedThisRound }) =>
+                `${formatEntityName(bannerId)}${isUsedThisRound ? " (spent)" : ""}`
+              )
+              .join(", ")
+          : null;
+        const ariaLabel = [name, condition, bannerSummary].filter(Boolean).join(", ");
         const className = [
           "unit-row__unit",
           canAct && "unit-row__unit--ready",
@@ -120,13 +146,25 @@ export function UnitRow({ units, commandTokens, viewMode, activations, openUnitI
               type="button"
               className={className}
               style={{ ...getPieceStyle(PIECE_UNIT, unit.unitId, height), "--raise-by": isFocus ? 1 : 1.75 } as CSSProperties}
-              aria-label={condition ? `${name}, ${condition}` : name}
+              aria-label={ariaLabel}
               aria-expanded={canAct ? isOpen : undefined}
               data-unit-instance-id={unit.instanceId}
               onPointerEnter={() => setRaisedId(unit.instanceId)}
               onPointerLeave={() => setRaisedId(null)}
               onClick={() => canAct && onOpenChange(isOpen ? null : unit.instanceId)}
             >
+              {unitBanners.length > 0 && (
+                <span className="unit-row__banners" data-testid={`unit-banners-${unit.instanceId}`}>
+                  {unitBanners.map(({ bannerId, isUsedThisRound }, index) => (
+                    <span
+                      key={`${bannerId}-${index}`}
+                      className={isUsedThisRound ? "unit-row__banner unit-row__banner--spent" : "unit-row__banner"}
+                    >
+                      {formatEntityName(bannerId)}
+                    </span>
+                  ))}
+                </span>
+              )}
               {condition && <span className="unit-row__condition">{condition}</span>}
             </button>
           </li>

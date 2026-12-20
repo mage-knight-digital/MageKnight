@@ -280,6 +280,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
       {carouselPane === "units" && !isOfferViewVisible && (
         <UnitRow
           units={player.units}
+          attachedBanners={player.attachedBanners}
           commandTokens={player.commandTokens}
           viewMode={handView}
           activations={unitActions}
