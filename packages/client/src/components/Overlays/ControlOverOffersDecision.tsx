@@ -102,9 +102,11 @@ function OfferColumn({
               ? "Kept"
               : role === "bottom"
                 ? `Removed (${dummyBottomNote})`
-                : removeMiddle
-                  ? "Will remove (to deck bottom)"
-                  : "Kept (click to remove)";
+                : !canRemoveMiddle
+                  ? "Kept"
+                  : removeMiddle
+                    ? "Will remove (to deck bottom)"
+                    : "Kept (click to remove)";
 
           const content = (
             <>
@@ -163,12 +165,28 @@ export function ControlOverOffersView({
   epoch,
   onDispatch,
 }: ControlOverOffersViewProps) {
-  const [removeMiddleAa, setRemoveMiddleAa] = useState(false);
-  const [removeMiddleSpell, setRemoveMiddleSpell] = useState(false);
-
   if (!model.isActive) {
     return null;
   }
+
+  // Key on epoch so local toggle state resets cleanly on every new prompt, resync, or reconnect.
+  return (
+    <ControlOverOffersDialog
+      key={epoch}
+      model={model}
+      epoch={epoch}
+      onDispatch={onDispatch}
+    />
+  );
+}
+
+function ControlOverOffersDialog({
+  model,
+  epoch,
+  onDispatch,
+}: ControlOverOffersViewProps) {
+  const [removeMiddleAa, setRemoveMiddleAa] = useState(false);
+  const [removeMiddleSpell, setRemoveMiddleSpell] = useState(false);
 
   const effectiveAa = model.canRemoveMiddleAa && removeMiddleAa;
   const effectiveSpell = model.canRemoveMiddleSpell && removeMiddleSpell;

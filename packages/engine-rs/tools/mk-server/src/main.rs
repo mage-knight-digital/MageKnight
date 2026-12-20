@@ -8009,6 +8009,18 @@ mod tests {
         .unwrap();
         assert!(solo.state.scenario_config.control_over_offers);
 
+        // Also cover the training preset path (`GameSession::new_solo_with_options`).
+        let training_solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            control_over_offers: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(training_solo.state.scenario_config.control_over_offers);
+
         let hotseat_err = create_session_from_new_game(NewGameParams {
             seed: Some(42),
             launch_mode: Some(LaunchMode::Hotseat),

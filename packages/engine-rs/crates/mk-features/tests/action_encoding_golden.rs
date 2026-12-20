@@ -1920,3 +1920,45 @@ fn golden_flight_destination_choice_encodes_relative_coords_and_cost() {
         ])
     );
 }
+
+#[test]
+fn golden_control_over_offers_encodes_all_four_boolean_combinations() {
+    let state = create_solo_game(42, Hero::Arythea);
+    let actions = [
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: false,
+            remove_middle_spell: false,
+        },
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: true,
+            remove_middle_spell: false,
+        },
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: false,
+            remove_middle_spell: true,
+        },
+        LegalAction::ResolveControlOverOffers {
+            remove_middle_aa: true,
+            remove_middle_spell: true,
+        },
+    ];
+    let encoded = encode_actions(&state, 0, &actions);
+
+    let expected: [(f32, f32, f32); 4] = [
+        (1.0, 0.0, 0.0),
+        (0.0, 0.5, 1.0 / 5.0),
+        (0.0, 0.5, 2.0 / 5.0),
+        (0.0, 1.0, 3.0 / 5.0),
+    ];
+    for (idx, (is_end, amount, choice_index)) in expected.into_iter().enumerate() {
+        assert_eq!(
+            encoded[idx].scalars,
+            golden_scalars(&[
+                (SLOT_IS_END, is_end),
+                (SLOT_AMOUNT, amount),
+                (SLOT_CHOICE_INDEX, choice_index),
+            ]),
+            "combination index {idx} mismatch"
+        );
+    }
+}
