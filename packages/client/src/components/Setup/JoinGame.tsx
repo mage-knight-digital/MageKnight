@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { HeroId } from "@mage-knight/shared";
 import {
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -354,6 +355,11 @@ export function JoinGame({
           {lobby.ambushVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_LABEL_AMBUSH_FULL}
+            </span>
+          )}
+          {lobby.pursuitVariant && (
+            <span className="setup-spine__context-value">
+              {VARIANT_PURSUIT_LABEL}
             </span>
           )}
           {dayNightSummary && (

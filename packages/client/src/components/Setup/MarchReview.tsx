@@ -11,6 +11,7 @@ import {
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -32,6 +33,7 @@ interface MarchReviewProps {
   readonly randomCities?: boolean;
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
+  readonly pursuitVariant?: boolean;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -49,6 +51,7 @@ export function MarchReview({
   randomCities = false,
   randomTileOrientation = false,
   ambushVariant = false,
+  pursuitVariant = false,
   cityLevel,
   isLaunchable,
   onBack,
@@ -110,6 +113,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_AMBUSH_FULL}</dd>
+            </div>
+          )}
+          {pursuitVariant && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_PURSUIT_LABEL}</dd>
             </div>
           )}
           {cityLevel !== undefined && (

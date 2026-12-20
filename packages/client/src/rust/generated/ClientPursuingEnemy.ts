@@ -4,8 +4,9 @@ import type { EnemyId } from "./EnemyId";
 import type { EnemyTokenId } from "./EnemyTokenId";
 import type { HexCoord } from "./HexCoord";
 import type { PlayerId } from "./PlayerId";
+import type { RampagingEnemyType } from "./RampagingEnemyType";
 
 /**
  * Client-visible pursuing enemy token marked with a Hero's shield.
  */
-export type ClientPursuingEnemy = { id: number, tokenId: EnemyTokenId, enemyId: EnemyId, color: EnemyColor, targetPlayerId: PlayerId, coord: HexCoord, isFlipped: boolean, };
+export type ClientPursuingEnemy = { id: number, tokenId: EnemyTokenId, enemyId: EnemyId, color: EnemyColor, targetPlayerId: PlayerId, coord: HexCoord, isFlipped: boolean, rampagingType?: RampagingEnemyType, };

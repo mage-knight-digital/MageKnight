@@ -48,4 +48,8 @@ pendingCooperativeAssault?: ClientCooperativeAssaultProposal,
 /**
  * Active pursuing enemies on the map (Shades of Tezla).
  */
-pursuingEnemies: Array<ClientPursuingEnemy>, };
+pursuingEnemies: Array<ClientPursuingEnemy>, 
+/**
+ * True when the Shades of Tezla Pursuit Variant is enabled for this game.
+ */
+pursuitVariant?: boolean, };

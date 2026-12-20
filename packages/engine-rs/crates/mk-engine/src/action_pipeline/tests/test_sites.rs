@@ -8627,7 +8627,7 @@ fn mine_liberation_friendly_red_city_and_core_mine_separation() {
     let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Core8RedCity).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Core8RedCity, center, tile_hexes, 0);
     crate::movement::register_revealed_cities(&mut state, TileId::Core8RedCity, center, tile_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, center, tile_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, center, tile_hexes, 0, None);
 
     // City hex (CENTER) is friendly to all players with no owner/leader.
     let city_hex = state.map.hexes.get(&center.key()).unwrap();
@@ -8746,7 +8746,7 @@ fn mine_liberation_guardian_spawning_and_brown_substitute_exhaustion() {
     let center = HexCoord::new(6, -3);
     let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside2).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside2, center, tile_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0, None);
 
     let mine_offset = tile_hexes
         .iter()
@@ -8804,7 +8804,7 @@ fn mine_liberation_enter_site_negative_gates_and_substitute_skipping() {
     let center = HexCoord::new(6, -3);
     let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside2).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside2, center, tile_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside2, center, tile_hexes, 0, None);
     let mine_offset = tile_hexes
         .iter()
         .find(|h| h.site_type == Some(SiteType::Mine))
@@ -8910,7 +8910,7 @@ fn mine_liberation_combat_partial_victory_and_cross_player_liberation() {
     let cs_center = HexCoord::new(6, -3);
     let cs_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside3).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside3, cs_center, cs_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside3, cs_center, cs_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Countryside3, cs_center, cs_hexes, 0, None);
     let cs_mine_local = cs_hexes
         .iter()
         .find(|h| h.site_type == Some(SiteType::Mine))
@@ -8993,7 +8993,7 @@ fn mine_liberation_combat_partial_victory_and_cross_player_liberation() {
     let core_center = HexCoord::new(9, 0);
     let core_hexes = mk_data::tiles::get_tile_hexes(TileId::Core8RedCity).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Core8RedCity, core_center, core_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, core_center, core_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core8RedCity, core_center, core_hexes, 0, None);
     let core_mine_local = core_hexes
         .iter()
         .find(|h| h.site_type == Some(SiteType::Mine))
@@ -9019,7 +9019,7 @@ fn mine_liberation_combat_partial_victory_and_cross_player_liberation() {
     let core2_center = HexCoord::new(12, 0);
     let core2_hexes = mk_data::tiles::get_tile_hexes(TileId::Core2).unwrap();
     crate::movement::place_tile_on_map(&mut state.map, TileId::Core2, core2_center, core2_hexes, 0);
-    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core2, core2_center, core2_hexes, 0);
+    crate::movement::draw_enemies_on_tile(&mut state, TileId::Core2, core2_center, core2_hexes, 0, None);
     let core2_mine_local = core2_hexes
         .iter()
         .find(|h| h.site_type == Some(SiteType::Mine))

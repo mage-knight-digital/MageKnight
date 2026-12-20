@@ -232,6 +232,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         center_coord: center,
         revealed: true,
         rotation: 0,
+        revealed_by: None,
     }];
 
     MapState {
@@ -801,6 +802,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 center_coord: spec.coord,
                 revealed: true,
                 rotation,
+                revealed_by: None,
             });
             if let Some(slot) = state.map.tile_slots.get_mut(&spec.coord.key()) {
                 slot.filled = true;
@@ -861,6 +863,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 center_coord: new_center,
                 revealed: true,
                 rotation,
+                revealed_by: None,
             });
 
             // Mark tile slot as filled
@@ -875,7 +878,14 @@ pub fn place_initial_tiles(state: &mut GameState) {
     // Draw enemies and ruins tokens onto initial tiles (requires full state for RNG + token piles)
     for (tile_id, center, rotation) in placements {
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-            crate::movement::draw_enemies_on_tile(state, tile_id, center, tile_hexes, rotation);
+            crate::movement::draw_enemies_on_tile(
+                state,
+                tile_id,
+                center,
+                tile_hexes,
+                rotation,
+                None,
+            );
             crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, rotation);
         }
     }

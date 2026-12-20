@@ -475,6 +475,7 @@ pub struct CreateRoomOptions {
     pub random_cities: bool,
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
+    pub pursuit_variant: bool,
 }
 
 #[derive(Debug)]
@@ -494,6 +495,7 @@ struct GameRoom {
     random_cities: bool,
     ambush_variant: bool,
     random_tile_orientation: bool,
+    pursuit_variant: bool,
     city_level: Option<u32>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
@@ -513,6 +515,7 @@ impl GameRoom {
             random_cities: self.random_cities,
             ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
+            pursuit_variant: self.pursuit_variant,
             city_level: self.city_level,
         }
     }
@@ -577,6 +580,7 @@ impl GameRoom {
         scenario_config.random_cities = self.random_cities;
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
+        scenario_config.pursuit_variant = self.pursuit_variant;
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
         apply_city_level_override(&mut scenario_config, self.city_level)
@@ -753,6 +757,7 @@ impl RoomRegistry {
             random_cities: false,
             ambush_variant: false,
             random_tile_orientation: false,
+            pursuit_variant: false,
         })
     }
 
@@ -771,6 +776,7 @@ impl RoomRegistry {
             random_cities,
             ambush_variant,
             random_tile_orientation,
+            pursuit_variant,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
@@ -821,6 +827,7 @@ impl RoomRegistry {
             random_cities,
             ambush_variant,
             random_tile_orientation,
+            pursuit_variant,
             city_level,
             slots,
             status: LobbyStatus::Lobby,

@@ -94,6 +94,7 @@ impl GameSession {
             random_cities,
             ambush_variant,
             random_tile_orientation,
+            pursuit_variant,
         } = options;
         let mut result = try_create_training_game_with_options(
             seed,
@@ -116,6 +117,7 @@ impl GameSession {
                 &mut result.state.rng,
             );
         }
+        result.state.scenario_config.pursuit_variant = pursuit_variant;
         let events = initial_events(&result.state, seed, hero);
         Ok(Self {
             state: result.state,
@@ -150,6 +152,7 @@ impl GameSession {
                 random_cities: false,
                 ambush_variant: false,
                 random_tile_orientation: false,
+                pursuit_variant: false,
             },
         )
         .map_err(|e| e.message())
@@ -169,6 +172,7 @@ impl GameSession {
             random_cities,
             ambush_variant,
             random_tile_orientation,
+            pursuit_variant,
         } = options;
         day_night_sequence
             .validate()
@@ -188,6 +192,7 @@ impl GameSession {
         scenario_config.random_cities = random_cities;
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
+        scenario_config.pursuit_variant = pursuit_variant;
         apply_city_level_override(&mut scenario_config, city_level)?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
@@ -228,6 +233,7 @@ impl GameSession {
                 random_cities: false,
                 ambush_variant: false,
                 random_tile_orientation: false,
+                pursuit_variant: false,
             },
         )
     }
@@ -247,6 +253,7 @@ impl GameSession {
             random_cities,
             ambush_variant,
             random_tile_orientation,
+            pursuit_variant,
         } = options;
         day_night_sequence
             .validate()
@@ -278,6 +285,7 @@ impl GameSession {
         scenario_config.random_cities = random_cities;
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
+        scenario_config.pursuit_variant = pursuit_variant;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
@@ -411,6 +419,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) random_cities: bool,
     pub(crate) ambush_variant: bool,
     pub(crate) random_tile_orientation: bool,
+    pub(crate) pursuit_variant: bool,
 }
 
 #[derive(Debug, Default)]
@@ -429,6 +438,7 @@ pub(crate) struct NewGameParams {
     pub(crate) random_cities: Option<bool>,
     pub(crate) ambush_variant: Option<bool>,
     pub(crate) random_tile_orientation: Option<bool>,
+    pub(crate) pursuit_variant: Option<bool>,
     pub(crate) city_level: Option<u32>,
 }
 
@@ -450,6 +460,7 @@ pub(crate) fn create_session_from_new_game(
         random_cities: params.random_cities.unwrap_or(false),
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
+        pursuit_variant: params.pursuit_variant.unwrap_or(false),
     };
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {

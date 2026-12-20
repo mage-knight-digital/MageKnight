@@ -905,7 +905,11 @@ fn extract_map_enemies(
         s.push(scale(dq, 10.0));
         s.push(scale(dr, 10.0));
         s.push(if pursuer.is_flipped { 0.0 } else { 1.0 });
-        s.push(0.0); // is_rampaging
+        s.push(if pursuer.rampaging_type.is_some() {
+            1.0
+        } else {
+            0.0
+        }); // is_rampaging
         enemy_scalars.push(s);
     }
 
@@ -1287,5 +1291,39 @@ mod tests {
         assert_eq!(volkare_scalars[2], 1.0, "White die element is Physical");
         assert_eq!(volkare_scalars[11], 1.0, "White die has Swift");
         assert_eq!(volkare_scalars[12], 1.0, "Volkare always has Brutal");
+    }
+
+    #[test]
+    fn encode_pursuing_enemy_is_rampaging_flag() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let pos = state.players[0].position.unwrap();
+        let p0_id = state.players[0].id.clone();
+
+        state.pursuing_enemies.push(mk_types::state::PursuingEnemy {
+            id: 100,
+            token_id: mk_types::ids::EnemyTokenId::from("prowlers_1"),
+            enemy_id: mk_types::ids::EnemyId::from("prowlers"),
+            color: EnemyColor::Green,
+            target_player_id: p0_id.clone(),
+            coord: pos,
+            is_flipped: false,
+            rampaging_type: None,
+        });
+        state.pursuing_enemies.push(mk_types::state::PursuingEnemy {
+            id: 101,
+            token_id: mk_types::ids::EnemyTokenId::from("diggers_1"),
+            enemy_id: mk_types::ids::EnemyId::from("diggers"),
+            color: EnemyColor::Green,
+            target_player_id: p0_id,
+            coord: pos,
+            is_flipped: false,
+            rampaging_type: Some(mk_types::enums::RampagingEnemyType::OrcMarauder),
+        });
+
+        let features = encode_state(&state, 0);
+        let n = features.map_enemy_scalars.len();
+        assert!(n >= 2);
+        assert_eq!(features.map_enemy_scalars[n - 2][10], 0.0);
+        assert_eq!(features.map_enemy_scalars[n - 1][10], 1.0);
     }
 }

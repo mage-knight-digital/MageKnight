@@ -116,6 +116,7 @@ function isLobby(value: unknown): boolean {
     (value["randomTileOrientation"] === undefined ||
       typeof value["randomTileOrientation"] === "boolean") &&
     (value["ambushVariant"] === undefined || typeof value["ambushVariant"] === "boolean") &&
+    (value["pursuitVariant"] === undefined || typeof value["pursuitVariant"] === "boolean") &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     value["slots"].every((slot: unknown) =>

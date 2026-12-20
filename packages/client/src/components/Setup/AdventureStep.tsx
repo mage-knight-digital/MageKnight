@@ -31,6 +31,8 @@ import {
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_PURSUIT_DESCRIPTION,
+  VARIANT_PURSUIT_LABEL,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -78,6 +80,8 @@ interface AdventureStepProps {
   readonly onToggleRandomTileOrientation?: () => void;
   readonly ambushVariant?: boolean;
   readonly onToggleAmbushVariant?: () => void;
+  readonly pursuitVariant?: boolean;
+  readonly onTogglePursuitVariant?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -112,6 +116,8 @@ export function AdventureStep({
   onToggleRandomTileOrientation,
   ambushVariant,
   onToggleAmbushVariant,
+  pursuitVariant,
+  onTogglePursuitVariant,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -335,7 +341,8 @@ export function AdventureStep({
 
         {((randomCities !== undefined && onToggleRandomCities) ||
           (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
-          (ambushVariant !== undefined && onToggleAmbushVariant)) && (
+          (ambushVariant !== undefined && onToggleAmbushVariant) ||
+          (pursuitVariant !== undefined && onTogglePursuitVariant)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
             {randomCities !== undefined && onToggleRandomCities && (
@@ -366,6 +373,17 @@ export function AdventureStep({
                 aria-pressed={ambushVariant}
               >
                 {VARIANT_LABEL_AMBUSH}
+              </button>
+            )}
+            {pursuitVariant !== undefined && onTogglePursuitVariant && (
+              <button
+                type="button"
+                className={`setup-toggle ${pursuitVariant ? "is-on" : ""}`}
+                onClick={onTogglePursuitVariant}
+                aria-pressed={pursuitVariant}
+                title={VARIANT_PURSUIT_DESCRIPTION}
+              >
+                {VARIANT_PURSUIT_LABEL}
               </button>
             )}
           </div>

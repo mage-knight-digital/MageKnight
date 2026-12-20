@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use mk_data::enemies::get_enemy;
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_data::sites::{get_site_properties, is_fortified};
-use mk_types::enums::{CombatContext, EnemyAbilityType, Terrain};
+use mk_types::enums::{CombatContext, EnemyAbilityType, RampagingEnemyType, Terrain};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{EnemyId, EnemyTokenId, PlayerId};
 use mk_types::legal_action::LegalAction;
@@ -51,6 +51,36 @@ pub fn assign_pursuer(
     coord: HexCoord,
     target_player_id: PlayerId,
 ) -> Result<u64, CombatError> {
+    assign_pursuer_with_rampaging(state, token_id, coord, target_player_id, None)
+}
+
+/// Assign a rampaging enemy token (spawned via the Pursuit Variant) to pursue `target_player_id`.
+///
+/// Preserves its [`RampagingEnemyType`] so it remains rampaging for all players and grants
+/// the matching reputation bonus when defeated.
+pub fn assign_rampaging_pursuer(
+    state: &mut GameState,
+    token_id: EnemyTokenId,
+    coord: HexCoord,
+    target_player_id: PlayerId,
+    rampaging_type: RampagingEnemyType,
+) -> Result<u64, CombatError> {
+    assign_pursuer_with_rampaging(
+        state,
+        token_id,
+        coord,
+        target_player_id,
+        Some(rampaging_type),
+    )
+}
+
+fn assign_pursuer_with_rampaging(
+    state: &mut GameState,
+    token_id: EnemyTokenId,
+    coord: HexCoord,
+    target_player_id: PlayerId,
+    rampaging_type: Option<RampagingEnemyType>,
+) -> Result<u64, CombatError> {
     let enemy_id_str = enemy_id_from_token(&token_id);
     let color = get_enemy(&enemy_id_str)
         .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?
@@ -65,6 +95,7 @@ pub fn assign_pursuer(
         target_player_id,
         coord,
         is_flipped: false,
+        rampaging_type,
     });
     Ok(id)
 }

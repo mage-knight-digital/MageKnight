@@ -210,4 +210,6 @@ export interface GameConfig {
 
   /** Optional Shades of Tezla Ambush Variant (all non-starting-tile rampaging enemies gain Ambush). */
   readonly ambushVariant?: boolean;
+  /** Optional Shades of Tezla Pursuit Variant (rampaging enemies on newly revealed tiles pursue the revealing player). */
+  readonly pursuitVariant?: boolean;
 }
