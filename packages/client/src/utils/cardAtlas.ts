@@ -2,6 +2,15 @@ import type { CardId, UnitId, TacticId } from "../rust/types";
 import { assetUrl } from "../assets/assetPaths";
 
 // Atlas data — layout matches bundled atlas.json (served from the static game asset root)
+interface SheetPartInfo {
+  file: string;
+  width: number;
+  height: number;
+  cols: number;
+  rows: number;
+  rowStart: number;
+}
+
 interface SheetInfo {
   file: string;
   width: number;
@@ -11,6 +20,14 @@ interface SheetInfo {
   cardWidth: number;
   cardHeight: number;
   hasEvenOddLayout?: boolean;
+  parts?: SheetPartInfo[];
+}
+
+interface ResolvedCardSheet {
+  file: string;
+  width: number;
+  height: number;
+  physicalRow: number;
 }
 
 interface IconSheetInfo {
@@ -155,6 +172,38 @@ function stripHeroPrefix(cardId: string): string {
 const SPRITE_INSET_FRACTION = 0.015;
 
 /**
+ * Resolve a card's logical row to its backing sheet file, dimensions, and physical row.
+ * Falls back to the parent sheet when `parts` is absent or empty for legacy atlas compatibility.
+ */
+function resolveCardSheetAndRow(sheet: SheetInfo, logicalRow: number): ResolvedCardSheet | null {
+  const rowSpan = sheet.hasEvenOddLayout ? 2 : 1;
+  const physicalRow = sheet.hasEvenOddLayout ? logicalRow * 2 : logicalRow;
+
+  if (!sheet.parts || sheet.parts.length === 0) {
+    return {
+      file: sheet.file,
+      width: sheet.width,
+      height: sheet.height,
+      physicalRow,
+    };
+  }
+
+  const part = sheet.parts.find(
+    (candidate) =>
+      physicalRow >= candidate.rowStart &&
+      physicalRow + rowSpan <= candidate.rowStart + candidate.rows
+  );
+  if (!part) return null;
+
+  return {
+    file: part.file,
+    width: part.width,
+    height: part.height,
+    physicalRow: physicalRow - part.rowStart,
+  };
+}
+
+/**
  * Compute sprite style for a single card (internal helper, called at load time)
  * Applies a small inset to clip past the dark corners in spritesheets.
  */
@@ -162,7 +211,10 @@ function computeSpriteStyle(
   sheet: SheetInfo,
   position: CardPosition,
   displayHeight: number
-): CardSpriteStyle {
+): CardSpriteStyle | null {
+  const resolved = resolveCardSheetAndRow(sheet, position.row);
+  if (!resolved) return null;
+
   // For sheets with even/odd layout, a full card spans 2 rows (artwork + text)
   const fullCardHeight = sheet.hasEvenOddLayout ? sheet.cardHeight * 2 : sheet.cardHeight;
   const fullCardWidth = sheet.cardWidth;
@@ -183,19 +235,17 @@ function computeSpriteStyle(
   const scale = displayHeight / visibleHeight;
 
   // Calculate background position (negative because CSS background-position)
-  // For sheets with even/odd layout, artwork is on even rows (row * 2)
-  const physicalRow = sheet.hasEvenOddLayout ? position.row * 2 : position.row;
   const cardStartX = position.col * fullCardWidth;
-  const cardStartY = physicalRow * sheet.cardHeight;
+  const cardStartY = resolved.physicalRow * sheet.cardHeight;
   const bgX = (cardStartX + insetX) * scale;
   const bgY = (cardStartY + insetY) * scale;
 
   // Calculate scaled background size
-  const bgWidth = sheet.width * scale;
-  const bgHeight = sheet.height * scale;
+  const bgWidth = resolved.width * scale;
+  const bgHeight = resolved.height * scale;
 
   return {
-    backgroundImage: `url(${assetUrl(sheet.file)})`,
+    backgroundImage: `url(${assetUrl(resolved.file)})`,
     backgroundPosition: `-${bgX}px -${bgY}px`,
     backgroundSize: `${bgWidth}px ${bgHeight}px`,
     width: `${displayWidth}px`,
@@ -223,7 +273,7 @@ function precomputeAllStyles(atlasData: AtlasData, displayHeight: number): void 
 
       // Compute and cache sprite style
       const style = computeSpriteStyle(sheet, position, displayHeight);
-      spriteStyleCache.set(cardId, style);
+      if (style) spriteStyleCache.set(cardId, style);
     }
   }
   // Hero-prefixed cards (e.g., "arythea_march") are handled at lookup time
@@ -263,7 +313,7 @@ function precomputeUnitStyles(atlasData: AtlasData, displayHeight: number): void
       };
 
       const style = computeSpriteStyle(sheet, cardPosition, displayHeight);
-      unitSpriteStyleCache.set(unitId, style);
+      if (style) unitSpriteStyleCache.set(unitId, style);
     }
   }
 }
@@ -283,7 +333,7 @@ function precomputeTacticStyles(atlasData: AtlasData, displayHeight: number): vo
     if (!position || typeof position !== "object" || !("col" in position)) continue;
 
     const style = computeSpriteStyle(sheet, position, displayHeight);
-    tacticSpriteStyleCache.set(tacticId, style);
+    if (style) tacticSpriteStyleCache.set(tacticId, style);
   }
 }
 
@@ -371,12 +421,27 @@ export async function loadAtlas(): Promise<void> {
 }
 
 /**
+ * Clear loaded atlas metadata and precomputed sprite caches.
+ */
+export function resetAtlasCache(): void {
+  spriteStyleCache.clear();
+  unitSpriteStyleCache.clear();
+  tacticSpriteStyleCache.clear();
+  crystalSpriteStyleCache.clear();
+  storedAtlasData = null;
+  atlasLoaded = false;
+}
+
+/**
  * Return every atlas sheet file after atlas metadata has been loaded.
+ * Sheets with non-empty `parts` emit their part files instead of the parent sheet.
  */
 export function getAtlasSheetFiles(): string[] {
   if (!atlasLoaded || !storedAtlasData) return [];
 
-  const sheetFiles = Object.values(storedAtlasData.sheets).map((sheet) => sheet.file);
+  const sheetFiles = Object.values(storedAtlasData.sheets).flatMap((sheet) =>
+    sheet.parts && sheet.parts.length > 0 ? sheet.parts.map((part) => part.file) : [sheet.file]
+  );
   return [...new Set(sheetFiles)];
 }
 
@@ -545,19 +610,21 @@ export function getCardSpriteData(cardId: CardId): SpriteData | null {
       const sheet = storedAtlasData.sheets[category];
       if (!sheet) continue;
 
+      const resolved = resolveCardSheetAndRow(sheet, position.row);
+      if (!resolved) return null;
+
       // For sheets with even/odd layout, a full card spans 2 rows
       const fullCardHeight = sheet.hasEvenOddLayout ? sheet.cardHeight * 2 : sheet.cardHeight;
-      const physicalRow = sheet.hasEvenOddLayout ? position.row * 2 : position.row;
 
       return {
-        src: assetUrl(sheet.file),
+        src: assetUrl(resolved.file),
         spriteWidth: sheet.cardWidth,
         spriteHeight: fullCardHeight,
         col: position.col,
-        row: physicalRow,
+        row: resolved.physicalRow,
         rowHeight: sheet.cardHeight, // Base row height for Y calculation
-        sheetWidth: sheet.width,
-        sheetHeight: sheet.height,
+        sheetWidth: resolved.width,
+        sheetHeight: resolved.height,
       };
     }
   }

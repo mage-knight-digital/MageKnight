@@ -1,0 +1,485 @@
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { Assets, Texture, TextureSource } from "pixi.js";
+import type { CardId } from "../src/rust/types";
+import {
+  getAtlasSheetFiles,
+  getCardSpriteData,
+  getCardSpriteStyle,
+  loadAtlas,
+  resetAtlasCache,
+} from "../src/utils/cardAtlas";
+import {
+  disposeAllTextures,
+  getCardTexture,
+  preloadAllSpriteSheets,
+} from "../src/utils/pixiTextureLoader";
+
+const CARD_FIRE_BOLT = "fire_bolt" as CardId;
+const CARD_AMBUSH = "ambush" as CardId;
+const CARD_MAXIMAL_EFFECT = "maximal_effect" as CardId;
+const CARD_CHILLING_STARE = "chilling_stare" as CardId;
+const CARD_OUT_OF_RANGE_HIGH = "out_of_range_high" as CardId;
+const CARD_OUT_OF_RANGE_LOW = "out_of_range_low" as CardId;
+const CARD_ARTIFACT_SPLIT_OK = "artifact_split_ok" as CardId;
+const CARD_ARTIFACT_STRADDLE = "artifact_straddle" as CardId;
+
+const SHEET_AA_FULL = "atlas/cards/advanced_actions.jpg";
+const SHEET_AA_PART_1 = "atlas/cards/advanced_actions_1.jpg";
+const SHEET_AA_PART_2 = "atlas/cards/advanced_actions_2.jpg";
+const SHEET_ARTIFACTS_FULL = "atlas/cards/artifacts.jpg";
+const SHEET_ARTIFACTS_PART_1 = "atlas/cards/artifacts_1.jpg";
+const SHEET_ARTIFACTS_PART_2 = "atlas/cards/artifacts_2.jpg";
+
+const CARD_WIDTH = 1000;
+const CARD_HEIGHT = 1400;
+const FULL_SHEET_WIDTH = 8000;
+const FULL_SHEET_HEIGHT = 8400;
+const PART_SHEET_WIDTH = 8000;
+const PART_SHEET_HEIGHT = 4200;
+const WEBGL_MAX_TEXTURE_SIZE = 8192;
+const DISPLAY_HEIGHT = 180;
+const SPRITE_INSET_FRACTION = 0.015;
+
+interface FixturePart {
+  file: string;
+  width: number;
+  height: number;
+  cols: number;
+  rows: number;
+  rowStart: number;
+}
+
+interface FixtureSheet {
+  file: string;
+  width: number;
+  height: number;
+  cols: number;
+  rows: number;
+  cardWidth?: number;
+  cardHeight?: number;
+  iconWidth?: number;
+  iconHeight?: number;
+  hasEvenOddLayout?: boolean;
+  parts?: FixturePart[];
+}
+
+const AA_SPLIT_PARTS: FixturePart[] = [
+  {
+    file: SHEET_AA_PART_1,
+    width: PART_SHEET_WIDTH,
+    height: PART_SHEET_HEIGHT,
+    cols: 8,
+    rows: 3,
+    rowStart: 0,
+  },
+  {
+    file: SHEET_AA_PART_2,
+    width: PART_SHEET_WIDTH,
+    height: PART_SHEET_HEIGHT,
+    cols: 8,
+    rows: 3,
+    rowStart: 3,
+  },
+];
+
+function createBaseSheets(): Record<string, FixtureSheet> {
+  return {
+    crystals: {
+      file: "icons/basic_crystals.png",
+      width: 1536,
+      height: 1024,
+      cols: 4,
+      rows: 1,
+      iconWidth: 384,
+      iconHeight: 1024,
+    },
+    basic_actions: {
+      file: "atlas/cards/basic_actions.jpg",
+      width: 7000,
+      height: 5600,
+      cols: 7,
+      rows: 4,
+      cardWidth: 1000,
+      cardHeight: 1400,
+    },
+    advanced_actions: {
+      file: SHEET_AA_FULL,
+      width: FULL_SHEET_WIDTH,
+      height: FULL_SHEET_HEIGHT,
+      cols: 8,
+      rows: 6,
+      cardWidth: CARD_WIDTH,
+      cardHeight: CARD_HEIGHT,
+    },
+    spells: {
+      file: "atlas/cards/spells.jpg",
+      width: 6000,
+      height: 5600,
+      cols: 6,
+      rows: 4,
+      cardWidth: 1000,
+      cardHeight: 1400,
+    },
+    artifacts: {
+      file: SHEET_ARTIFACTS_FULL,
+      width: 5000,
+      height: 7000,
+      cols: 5,
+      rows: 10,
+      cardWidth: 1000,
+      cardHeight: 700,
+      hasEvenOddLayout: true,
+    },
+    heroes: {
+      file: "atlas/cards/heroes.jpg",
+      width: 4000,
+      height: 2800,
+      cols: 4,
+      rows: 2,
+      cardWidth: 1000,
+      cardHeight: 1400,
+    },
+    units_elite: {
+      file: "atlas/units/units_elite.jpg",
+      width: 4000,
+      height: 5600,
+      cols: 4,
+      rows: 8,
+      cardWidth: 1000,
+      cardHeight: 700,
+      hasEvenOddLayout: true,
+    },
+    units_regular: {
+      file: "atlas/units/units_regular.jpg",
+      width: 4000,
+      height: 5600,
+      cols: 4,
+      rows: 8,
+      cardWidth: 1000,
+      cardHeight: 700,
+      hasEvenOddLayout: true,
+    },
+    wound: {
+      file: "atlas/cards/wound.jpg",
+      width: 1000,
+      height: 1400,
+      cols: 1,
+      rows: 1,
+      cardWidth: 1000,
+      cardHeight: 1400,
+    },
+    tactics: {
+      file: "atlas/tactics/tactics_spritesheet.png",
+      width: 6000,
+      height: 2800,
+      cols: 6,
+      rows: 2,
+      cardWidth: 1000,
+      cardHeight: 1400,
+    },
+  };
+}
+
+function createAtlasFixture(aaParts?: FixturePart[]) {
+  const sheets = createBaseSheets();
+  if (aaParts !== undefined) {
+    sheets["advanced_actions"]!.parts = aaParts;
+  }
+
+  return {
+    sheets,
+    cards: {
+      basic_actions: {},
+      advanced_actions: {
+        _description: "Advanced action cards (purple) - 8x6 grid, 1000x1400px per card",
+        [CARD_FIRE_BOLT]: { col: 0, row: 0, color: "red" },
+        [CARD_AMBUSH]: { col: 7, row: 2, color: "green" },
+        [CARD_MAXIMAL_EFFECT]: { col: 0, row: 3, color: "red" },
+        [CARD_CHILLING_STARE]: { col: 3, row: 5, color: "blue" },
+      },
+      spells: {},
+      artifacts: {},
+      wound: {},
+      tactics: {},
+    },
+    units: { elite: {}, regular: {} },
+    icons: { crystals: {} },
+  };
+}
+
+function expectedCssStyle(
+  sheetFile: string,
+  sheetWidth: number,
+  sheetHeight: number,
+  col: number,
+  physicalRow: number,
+  cardWidth = CARD_WIDTH,
+  rowHeight = CARD_HEIGHT,
+  hasEvenOddLayout = false
+) {
+  const fullCardHeight = hasEvenOddLayout ? rowHeight * 2 : rowHeight;
+  const insetX = cardWidth * SPRITE_INSET_FRACTION;
+  const insetY = fullCardHeight * SPRITE_INSET_FRACTION;
+  const visibleWidth = cardWidth - 2 * insetX;
+  const visibleHeight = fullCardHeight - 2 * insetY;
+  const scale = DISPLAY_HEIGHT / visibleHeight;
+  const displayWidth = DISPLAY_HEIGHT * (visibleWidth / visibleHeight);
+  const bgX = (col * cardWidth + insetX) * scale;
+  const bgY = (physicalRow * rowHeight + insetY) * scale;
+
+  return {
+    backgroundImage: `url(/assets/${sheetFile})`,
+    backgroundPosition: `-${bgX}px -${bgY}px`,
+    backgroundSize: `${sheetWidth * scale}px ${sheetHeight * scale}px`,
+    width: `${displayWidth}px`,
+    height: `${DISPLAY_HEIGHT}px`,
+  };
+}
+
+function stubAtlas(atlas: unknown) {
+  const impl = Object.assign(
+    async () => new Response(JSON.stringify(atlas), { status: 200 }),
+    { preconnect: () => {} }
+  ) as unknown as typeof fetch;
+  return spyOn(globalThis, "fetch").mockImplementation(impl);
+}
+
+function mockAssetsLoad(sheetDimensions: Map<string, { width: number; height: number }>) {
+  return spyOn(Assets, "load").mockImplementation(async (url) => {
+    const key = String(url);
+    const dims = sheetDimensions.get(key) ?? { width: PART_SHEET_WIDTH, height: PART_SHEET_HEIGHT };
+    const source = new TextureSource({ width: dims.width, height: dims.height });
+    return new Texture({ source });
+  });
+}
+
+function sheetDimensionMap(sheets: Record<string, FixtureSheet>) {
+  const dims = new Map<string, { width: number; height: number }>();
+  for (const sheet of Object.values(sheets)) {
+    dims.set(sheet.file, { width: sheet.width, height: sheet.height });
+    for (const part of sheet.parts ?? []) {
+      dims.set(part.file, { width: part.width, height: part.height });
+    }
+  }
+  return dims;
+}
+
+describe("advanced actions split sprite sheet", () => {
+  beforeEach(() => {
+    disposeAllTextures();
+    resetAtlasCache();
+  });
+
+  afterEach(() => {
+    disposeAllTextures();
+    resetAtlasCache();
+  });
+
+  it("resolves boundary cards in both CSS and Pixi paths when parts are configured", async () => {
+    const atlas = createAtlasFixture(AA_SPLIT_PARTS);
+    const fetchSpy = stubAtlas(atlas);
+    const dims = sheetDimensionMap(atlas.sheets);
+    const assetsSpy = mockAssetsLoad(
+      new Map([...dims.entries()].map(([file, size]) => [`/assets/${file}`, size]))
+    );
+
+    try {
+      await loadAtlas();
+
+      const cases = [
+        { cardId: CARD_FIRE_BOLT, sheetFile: SHEET_AA_PART_1, col: 0, localRow: 0 },
+        { cardId: CARD_AMBUSH, sheetFile: SHEET_AA_PART_1, col: 7, localRow: 2 },
+        { cardId: CARD_MAXIMAL_EFFECT, sheetFile: SHEET_AA_PART_2, col: 0, localRow: 0 },
+        { cardId: CARD_CHILLING_STARE, sheetFile: SHEET_AA_PART_2, col: 3, localRow: 2 },
+      ];
+
+      for (const testCase of cases) {
+        expect(getCardSpriteStyle(testCase.cardId, DISPLAY_HEIGHT)).toEqual(
+          expectedCssStyle(
+            testCase.sheetFile,
+            PART_SHEET_WIDTH,
+            PART_SHEET_HEIGHT,
+            testCase.col,
+            testCase.localRow
+          )
+        );
+
+        expect(getCardSpriteData(testCase.cardId)).toEqual({
+          src: `/assets/${testCase.sheetFile}`,
+          spriteWidth: CARD_WIDTH,
+          spriteHeight: CARD_HEIGHT,
+          col: testCase.col,
+          row: testCase.localRow,
+          rowHeight: CARD_HEIGHT,
+          sheetWidth: PART_SHEET_WIDTH,
+          sheetHeight: PART_SHEET_HEIGHT,
+        });
+
+        const texture = await getCardTexture(testCase.cardId);
+        expect(texture.frame.x).toBe(testCase.col * CARD_WIDTH);
+        expect(texture.frame.y).toBe(testCase.localRow * CARD_HEIGHT);
+        expect(texture.frame.width).toBe(CARD_WIDTH);
+        expect(texture.frame.height).toBe(CARD_HEIGHT);
+      }
+
+      const loadedUrls = assetsSpy.mock.calls.map((call) => String(call[0]));
+      expect(loadedUrls).toEqual([
+        `/assets/${SHEET_AA_PART_1}`,
+        `/assets/${SHEET_AA_PART_1}`,
+        `/assets/${SHEET_AA_PART_2}`,
+        `/assets/${SHEET_AA_PART_2}`,
+      ]);
+      expect(loadedUrls).not.toContain(`/assets/${SHEET_AA_FULL}`);
+    } finally {
+      assetsSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("warms 11 split sheets under 8192px and excludes the oversized parent sheet", async () => {
+    const atlas = createAtlasFixture(AA_SPLIT_PARTS);
+    const fetchSpy = stubAtlas(atlas);
+    const dims = sheetDimensionMap(atlas.sheets);
+    const assetsSpy = mockAssetsLoad(
+      new Map([...dims.entries()].map(([file, size]) => [`/assets/${file}`, size]))
+    );
+
+    try {
+      await preloadAllSpriteSheets();
+
+      const sheetFiles = getAtlasSheetFiles();
+      expect(sheetFiles).toHaveLength(11);
+      expect(sheetFiles).toContain(SHEET_AA_PART_1);
+      expect(sheetFiles).toContain(SHEET_AA_PART_2);
+      expect(sheetFiles).not.toContain(SHEET_AA_FULL);
+
+      for (const file of sheetFiles) {
+        const size = dims.get(file);
+        expect(size).toBeDefined();
+        expect(size!.width).toBeLessThanOrEqual(WEBGL_MAX_TEXTURE_SIZE);
+        expect(size!.height).toBeLessThanOrEqual(WEBGL_MAX_TEXTURE_SIZE);
+      }
+
+      const loadedUrls = assetsSpy.mock.calls.map((call) => String(call[0]));
+      expect(loadedUrls).toEqual(sheetFiles.map((file) => `/assets/${file}`));
+      expect(loadedUrls).not.toContain(`/assets/${SHEET_AA_FULL}`);
+    } finally {
+      assetsSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("falls back to the parent sheet when parts are absent or empty", async () => {
+    for (const parts of [undefined, []]) {
+      disposeAllTextures();
+      resetAtlasCache();
+
+      const atlas = createAtlasFixture(parts);
+      const fetchSpy = stubAtlas(atlas);
+      const dims = sheetDimensionMap(atlas.sheets);
+      const assetsSpy = mockAssetsLoad(
+        new Map([...dims.entries()].map(([file, size]) => [`/assets/${file}`, size]))
+      );
+
+      try {
+        await preloadAllSpriteSheets();
+
+        const sheetFiles = getAtlasSheetFiles();
+        expect(sheetFiles).toHaveLength(10);
+        expect(sheetFiles).toContain(SHEET_AA_FULL);
+        expect(sheetFiles).not.toContain(SHEET_AA_PART_1);
+        expect(sheetFiles).not.toContain(SHEET_AA_PART_2);
+
+        const loadedUrls = assetsSpy.mock.calls.map((call) => String(call[0]));
+        expect(loadedUrls).toContain(`/assets/${SHEET_AA_FULL}`);
+
+        expect(getCardSpriteStyle(CARD_MAXIMAL_EFFECT, DISPLAY_HEIGHT)).toEqual(
+          expectedCssStyle(SHEET_AA_FULL, FULL_SHEET_WIDTH, FULL_SHEET_HEIGHT, 0, 3)
+        );
+        expect(getCardSpriteData(CARD_CHILLING_STARE)).toEqual({
+          src: `/assets/${SHEET_AA_FULL}`,
+          spriteWidth: CARD_WIDTH,
+          spriteHeight: CARD_HEIGHT,
+          col: 3,
+          row: 5,
+          rowHeight: CARD_HEIGHT,
+          sheetWidth: FULL_SHEET_WIDTH,
+          sheetHeight: FULL_SHEET_HEIGHT,
+        });
+
+        const texture = await getCardTexture(CARD_CHILLING_STARE);
+        expect(texture.frame.x).toBe(3000);
+        expect(texture.frame.y).toBe(7000);
+      } finally {
+        assetsSpy.mockRestore();
+        fetchSpy.mockRestore();
+      }
+    }
+  });
+
+  it("returns null for out-of-range rows and handles even/odd split parts", async () => {
+    const atlas = createAtlasFixture(AA_SPLIT_PARTS);
+    const artifactsSheet = atlas.sheets["artifacts"]!;
+    artifactsSheet.parts = [
+      { file: SHEET_ARTIFACTS_PART_1, width: 5000, height: 3500, cols: 5, rows: 5, rowStart: 0 },
+      { file: SHEET_ARTIFACTS_PART_2, width: 5000, height: 3500, cols: 5, rows: 5, rowStart: 5 },
+    ];
+    Object.assign(atlas.cards.advanced_actions, {
+      [CARD_OUT_OF_RANGE_LOW]: { col: 0, row: -1, color: "red" },
+      [CARD_OUT_OF_RANGE_HIGH]: { col: 0, row: 6, color: "red" },
+    });
+    Object.assign(atlas.cards.artifacts, {
+      [CARD_ARTIFACT_STRADDLE]: { col: 0, row: 2, color: "gold" },
+      [CARD_ARTIFACT_SPLIT_OK]: { col: 2, row: 3, color: "gold" },
+    });
+
+    const fetchSpy = stubAtlas(atlas);
+    try {
+      await loadAtlas();
+
+      expect(getCardSpriteStyle(CARD_OUT_OF_RANGE_LOW)).toBeNull();
+      expect(getCardSpriteData(CARD_OUT_OF_RANGE_LOW)).toBeNull();
+      expect(getCardSpriteStyle(CARD_OUT_OF_RANGE_HIGH)).toBeNull();
+      expect(getCardSpriteData(CARD_OUT_OF_RANGE_HIGH)).toBeNull();
+
+      // Logical row 2 spans physical rows [4, 6), which straddles the 5-row boundary.
+      expect(getCardSpriteStyle(CARD_ARTIFACT_STRADDLE)).toBeNull();
+      expect(getCardSpriteData(CARD_ARTIFACT_STRADDLE)).toBeNull();
+
+      // Logical row 3 spans physical rows [6, 8), which lands at local row 1 of part 2.
+      expect(getCardSpriteStyle(CARD_ARTIFACT_SPLIT_OK, DISPLAY_HEIGHT)).toEqual(
+        expectedCssStyle(SHEET_ARTIFACTS_PART_2, 5000, 3500, 2, 1, 1000, 700, true)
+      );
+      expect(getCardSpriteData(CARD_ARTIFACT_SPLIT_OK)).toEqual({
+        src: `/assets/${SHEET_ARTIFACTS_PART_2}`,
+        spriteWidth: 1000,
+        spriteHeight: 1400,
+        col: 2,
+        row: 1,
+        rowHeight: 700,
+        sheetWidth: 5000,
+        sheetHeight: 3500,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("deduplicates repeated part file paths when listing warmup sheets", async () => {
+    const duplicateParts: FixturePart[] = [
+      { ...AA_SPLIT_PARTS[0]! },
+      { ...AA_SPLIT_PARTS[0]!, rowStart: 3 },
+    ];
+    const atlas = createAtlasFixture(duplicateParts);
+    const fetchSpy = stubAtlas(atlas);
+
+    try {
+      await loadAtlas();
+      const sheetFiles = getAtlasSheetFiles();
+      expect(sheetFiles.filter((file) => file === SHEET_AA_PART_1)).toHaveLength(1);
+      expect(sheetFiles).toHaveLength(10);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
