@@ -29,6 +29,8 @@ import {
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_PURSUIT_DESCRIPTION,
+  VARIANT_PURSUIT_LABEL,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -72,6 +74,8 @@ interface AdventureStepProps {
   readonly onToggleJustFameVariant?: () => void;
   readonly randomCities?: boolean;
   readonly onToggleRandomCities?: () => void;
+  readonly pursuitVariant?: boolean;
+  readonly onTogglePursuitVariant?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -102,6 +106,8 @@ export function AdventureStep({
   onToggleJustFameVariant,
   randomCities,
   onToggleRandomCities,
+  pursuitVariant,
+  onTogglePursuitVariant,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -323,17 +329,31 @@ export function AdventureStep({
           </div>
         )}
 
-        {randomCities !== undefined && onToggleRandomCities && (
+        {((randomCities !== undefined && onToggleRandomCities) ||
+          (pursuitVariant !== undefined && onTogglePursuitVariant)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
-            <button
-              type="button"
-              className={`setup-toggle ${randomCities ? "is-on" : ""}`}
-              onClick={onToggleRandomCities}
-              aria-pressed={randomCities}
-            >
-              {VARIANT_LABEL_RANDOM_CITIES}
-            </button>
+            {randomCities !== undefined && onToggleRandomCities && (
+              <button
+                type="button"
+                className={`setup-toggle ${randomCities ? "is-on" : ""}`}
+                onClick={onToggleRandomCities}
+                aria-pressed={randomCities}
+              >
+                {VARIANT_LABEL_RANDOM_CITIES}
+              </button>
+            )}
+            {pursuitVariant !== undefined && onTogglePursuitVariant && (
+              <button
+                type="button"
+                className={`setup-toggle ${pursuitVariant ? "is-on" : ""}`}
+                onClick={onTogglePursuitVariant}
+                aria-pressed={pursuitVariant}
+                title={VARIANT_PURSUIT_DESCRIPTION}
+              >
+                {VARIANT_PURSUIT_LABEL}
+              </button>
+            )}
           </div>
         )}
 

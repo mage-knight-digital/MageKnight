@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import {
   VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -119,6 +120,7 @@ export function LobbyScreen({
             {getScenarioDisplayTitle(lobby.scenarioId)}
             {lobby.balancedDevelopment ? " · Balanced Development" : ""}
             {lobby.randomCities ? ` · ${VARIANT_LABEL_RANDOM_CITIES}` : ""}
+            {lobby.pursuitVariant ? ` · ${VARIANT_PURSUIT_LABEL}` : ""}
             {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
           </span>
           <span

@@ -406,7 +406,8 @@ export function createGameConfigForSetup(
   balancedDevelopment = false,
   justFameVariant = false,
   cityLevel?: number,
-  randomCities = false
+  randomCities = false,
+  pursuitVariant = false
 ): GameConfig | null {
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
@@ -448,6 +449,7 @@ export function createGameConfigForSetup(
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
     ...(effectiveJustFame ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
+    ...(pursuitVariant ? { pursuitVariant: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
   };
 }
@@ -459,6 +461,7 @@ export interface CreateOnlineRoomParams {
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly balancedDevelopment?: boolean;
   readonly randomCities?: boolean;
+  readonly pursuitVariant?: boolean;
   readonly cityLevel?: number;
 }
 
@@ -542,6 +545,7 @@ export function SetupScreen({
   const [revealedMap, setRevealedMap] = useState(false);
   const [justFameVariant, setJustFameVariant] = useState(false);
   const [randomCities, setRandomCities] = useState(false);
+  const [pursuitVariant, setPursuitVariant] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
@@ -636,6 +640,10 @@ export function SetupScreen({
     setRandomCities((prev) => !prev);
   }, []);
 
+  const handleTogglePursuitVariant = useCallback(() => {
+    setPursuitVariant((prev) => !prev);
+  }, []);
+
   const handlePlayerCountChange = useCallback(
     (count: number) => {
       const nextCount = clampPlayerCount(count, scenario);
@@ -691,6 +699,7 @@ export function SetupScreen({
         ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
         ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
         ...(randomCities ? { randomCities: true } : {}),
+        ...(pursuitVariant ? { pursuitVariant: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
       });
       return;
@@ -707,6 +716,7 @@ export function SetupScreen({
     onCreateOnlineRoom,
     playerCount,
     randomCities,
+    pursuitVariant,
     selectedHeroes,
   ]);
 
@@ -765,7 +775,8 @@ export function SetupScreen({
       effectiveBalanced,
       effectiveJustFame,
       effectiveCityLevel,
-      randomCities
+      randomCities,
+      pursuitVariant
     );
     if (config) onComplete(config);
   }, [
@@ -778,6 +789,7 @@ export function SetupScreen({
     launchConfig,
     playerCount,
     randomCities,
+    pursuitVariant,
     selectedHeroes,
     onComplete,
   ]);
@@ -822,6 +834,8 @@ export function SetupScreen({
           onToggleJustFameVariant={!isOnlineCreate ? handleToggleJustFameVariant : undefined}
           randomCities={randomCities}
           onToggleRandomCities={handleToggleRandomCities}
+          pursuitVariant={pursuitVariant}
+          onTogglePursuitVariant={handleTogglePursuitVariant}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -857,6 +871,7 @@ export function SetupScreen({
           balancedDevelopment={effectiveBalanced}
           justFameVariant={effectiveJustFame}
           randomCities={randomCities}
+          pursuitVariant={pursuitVariant}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

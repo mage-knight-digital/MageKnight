@@ -19,6 +19,14 @@ This document describes all enemy abilities that appear on enemy tokens.
 | **Ambush** | Enemies that Ambush may attack your Hero from up to 2 spaces away. Provoked when moving directly between two spaces within 2 spaces of the enemy, provided the destination is adjacent or has a revealed intervening space without Mountains, Lakes, or Oceans (and without crossing a wall in Lost Legion). Challenging remains adjacent-only, and non-provoking movement prevents Ambush. |
 | **Pursuit** | Shades of Tezla chasing enemies tracked in `GameState::pursuing_enemies` with a Hero's shield. At the end of the pursued Hero's movement, each face-up non-adjacent pursuer steps one revealed non-Ocean space closer via BFS (mountains and lakes allowed; skips fortified sites and other Heroes), with ties chosen via `ActivePending::PursuitMoveChoice`. Already-adjacent pursuers attack instead of moving when the Hero is not at a safe location (fortified sites are safe unless assaulted this turn; inhabited sites are safe unless burned; burned monasteries and magical glades are attackable), joining fortified assaults and rampaging provocations with `is_required_for_conquest: false`. Undefeated pursuers remain in place flipped (`is_flipped = true`) and flip back on the next turn they would move or attack. |
 
+### Pursuit Variant
+
+When `ScenarioConfig::pursuit_variant` is enabled (Shades of Tezla optional variant), rampaging enemies on newly explored tiles (`TilePlacement::revealed_by = Some(player_id)`) are converted into `PursuingEnemy` entries with `rampaging_type: Some(...)` targeting the revealing player, and `hex.rampaging_enemies` is cleared on those hexes.
+
+- **Starting / initial tile exemption:** Starting tiles (`StartingA` / `StartingB`) and initial setup countryside tiles placed by `place_initial_tiles` have `revealed_by: None` and keep stationary `HexEnemy` tokens.
+- **Persistent rampaging status across all players:** While face-up (`!is_flipped`), pursuing rampaging enemies remain rampaging for every player — blocking hex entry (`MoveBlockReason::Rampaging`), making their hex unsafe (`is_safe_space`), provoking when skirted (deduplicated by `pursuer_id` when also attacking as a pursuer), appearing in `ChallengeRampaging`, and granting `+1` Reputation (Orc Marauder) or `+2` Reputation (Draconum) when defeated. Once flipped after surviving combat, they stop acting as rampaging obstacles until flipped back face-up.
+- **Scenario independence:** Usable across all scenarios and local/online setup flows without requiring `ExpansionId::ShadesOfTezla`.
+
 ## Defensive Abilities
 
 | Ability | Effect |

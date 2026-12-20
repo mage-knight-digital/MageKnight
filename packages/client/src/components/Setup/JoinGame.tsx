@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import {
+  VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -348,6 +349,11 @@ export function JoinGame({
           {lobby.cityLevel !== undefined && (
             <span className="setup-spine__context-value">
               City Level {lobby.cityLevel}
+            </span>
+          )}
+          {lobby.pursuitVariant && (
+            <span className="setup-spine__context-value">
+              {VARIANT_PURSUIT_LABEL}
             </span>
           )}
           {dayNightSummary && (

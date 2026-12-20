@@ -201,4 +201,7 @@ export interface GameConfig {
 
   /** Optional Random Cities variant (draw city color randomly from a shuffled pool on reveal). */
   readonly randomCities?: boolean;
+
+  /** Optional Shades of Tezla Pursuit Variant (rampaging enemies on newly revealed tiles pursue the revealing player). */
+  readonly pursuitVariant?: boolean;
 }

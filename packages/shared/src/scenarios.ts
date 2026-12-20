@@ -33,6 +33,10 @@ export const SCENARIO_CONQUER_AND_HOLD_2P_REVEALED = "conquer_and_hold_2p_reveal
 export const SCENARIO_CONQUER_AND_HOLD_3P_REVEALED = "conquer_and_hold_3p_revealed" as const;
 export const SCENARIO_CONQUER_AND_HOLD_4P_REVEALED = "conquer_and_hold_4p_revealed" as const;
 
+export const VARIANT_PURSUIT_LABEL = "Pursuit Variant" as const;
+export const VARIANT_PURSUIT_DESCRIPTION =
+  "Rampaging enemies on newly revealed tiles pursue the player who revealed them (while remaining rampaging for all players)." as const;
+
 export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE
   | typeof SCENARIO_FIRST_RECONNAISSANCE_2P
