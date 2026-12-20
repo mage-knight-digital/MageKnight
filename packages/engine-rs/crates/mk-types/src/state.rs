@@ -1416,6 +1416,9 @@ pub struct ScenarioConfig {
     /// whenever a city tile is revealed, regardless of the printed tile color.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random_cities: bool,
+    /// Shades of Tezla Ambush Variant: all non-starting-tile rampaging enemies gain Ambush.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_variant: bool,
     /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allows_concede: bool,
