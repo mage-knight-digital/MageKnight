@@ -683,6 +683,9 @@ function extractSharedLaunchFields(
     config.balancedDevelopment === true && supportsBalancedDevelopment(config.scenarioId);
   const justFameVariant = config.justFameVariant === true;
   const randomCities = config.randomCities === true;
+  const randomTileOrientation = config.randomTileOrientation === true;
+  const ambushVariant = config.ambushVariant === true;
+  const pursuitVariant = config.pursuitVariant === true;
   const controlOverOffers =
     config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
   const cityLevel = config.cityLevel;
@@ -698,6 +701,9 @@ function extractSharedLaunchFields(
     balancedDevelopment,
     justFameVariant,
     randomCities,
+    randomTileOrientation,
+    ambushVariant,
+    pursuitVariant,
     controlOverOffers,
     cityLevel,
     abandonFields,
@@ -761,6 +767,9 @@ function buildNewGameMessage(
     balancedDevelopment,
     justFameVariant,
     randomCities,
+    randomTileOrientation,
+    ambushVariant,
+    pursuitVariant,
     controlOverOffers,
     cityLevel,
     abandonFields,
@@ -781,6 +790,9 @@ function buildNewGameMessage(
       ...(balancedDevelopment ? { balancedDevelopment: true } : {}),
       ...(justFameVariant ? { justFameVariant: true } : {}),
       ...(randomCities ? { randomCities: true } : {}),
+      ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+      ...(ambushVariant ? { ambushVariant: true } : {}),
+      ...(pursuitVariant ? { pursuitVariant: true } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...abandonFields,
     };
@@ -796,6 +808,9 @@ function buildNewGameMessage(
     ...(dayNightSequence ? { dayNightSequence } : {}),
     ...(justFameVariant ? { justFameVariant: true } : {}),
     ...(randomCities ? { randomCities: true } : {}),
+    ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+    ...(ambushVariant ? { ambushVariant: true } : {}),
+    ...(pursuitVariant ? { pursuitVariant: true } : {}),
     ...(controlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...abandonFields,

@@ -126,7 +126,25 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         });
     let all_non_summoned_defeated = non_summoned_count > 0 && all_non_summoned_defeated;
     let all_volkare_troops_defeated = combat.all_volkare_troops_defeated();
-    let site_conquered = if combat.is_volkare_combat() || combat.combat_context == CombatContext::Pursuit {
+    let has_combat_hex_defender = combat.enemies.iter().any(|e| {
+        !e.is_summoned()
+            && !e.is_volkare()
+            && match &e.origin {
+                CombatEnemyOrigin::MapToken { hex_coord, .. } => {
+                    Some(*hex_coord) == combat.combat_hex_coord
+                }
+                CombatEnemyOrigin::EncounterOnly { .. } => true,
+                CombatEnemyOrigin::Pursuer { .. }
+                | CombatEnemyOrigin::Summoned { .. }
+                | CombatEnemyOrigin::SummonedReturned
+                | CombatEnemyOrigin::VolkareTroop { .. }
+                | CombatEnemyOrigin::VolkarePersonal { .. } => false,
+            }
+    });
+    let site_conquered = if combat.is_volkare_combat()
+        || combat.combat_context == CombatContext::Pursuit
+        || !has_combat_hex_defender
+    {
         false
     } else {
         (has_any_required && all_required_defeated)
@@ -345,19 +363,29 @@ fn reconcile_combat_tokens(
         state.enemy_tokens.discard_token(*color, token_id);
     }
 
-    // 4. Remove defeated pursuing enemies & discard their tokens (unless kept for Puppet Master);
+    // 4. Remove defeated pursuing enemies & discard their tokens (unless kept for Puppet Master),
+    //    awarding rampaging reputation bonuses for Pursuit Variant pursuers;
     //    flip surviving pursuing enemies face-down in place so they recover next turn.
     if !summary.defeated_pursuers.is_empty() {
         let mut to_discard = Vec::with_capacity(summary.defeated_pursuers.len());
+        let mut rampaging_rep_delta: i32 = 0;
         for (pursuer_id, token_id, color) in &summary.defeated_pursuers {
             if let Some(pos) = state
                 .pursuing_enemies
                 .iter()
                 .position(|p| p.id == *pursuer_id)
             {
+                if let Some(rampaging_type) = state.pursuing_enemies[pos].rampaging_type {
+                    rampaging_rep_delta += rampaging_reputation_bonus(rampaging_type);
+                }
                 state.pursuing_enemies.remove(pos);
                 to_discard.push((token_id.clone(), *color));
             }
+        }
+        if rampaging_rep_delta > 0 {
+            state.players[player_idx].reputation =
+                (state.players[player_idx].reputation as i32 + rampaging_rep_delta).clamp(-7, 7)
+                    as i8;
         }
         discard_unless_held(&mut state.enemy_tokens, &to_discard);
     }

@@ -534,11 +534,9 @@ pub fn evaluate_move_entry(
         None => return MoveEntryResult::blocked(MoveBlockReason::Impassable),
     };
 
-    // 3. Check rampaging enemies
-    // Both rampaging_enemies (type slots from tile) and enemies (drawn tokens) must be non-empty.
+    // 3. Check rampaging enemies (stationary or active pursuing rampagers).
     // IgnoreRampagingProvoke bypasses the rampaging block entirely.
-    if !hex.rampaging_enemies.is_empty()
-        && !hex.enemies.is_empty()
+    if hex_has_active_rampaging(state, coord)
         && !is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::IgnoreRampagingProvoke)
     {
         return MoveEntryResult::blocked(MoveBlockReason::Rampaging);
@@ -614,19 +612,37 @@ pub fn evaluate_move_step(
 // Provocation detection
 // =============================================================================
 
-/// Whether a rampaging enemy token has the Ambush ability (printed or granted,
-/// and not suppressed by an applicable `AbilityNullifier`).
-pub fn hex_enemy_has_ambush(state: &GameState, enemy: &HexEnemy) -> bool {
-    let enemy_id = enemy_id_from_token(&enemy.token_id);
+fn token_has_ambush(state: &GameState, token_id: &EnemyTokenId, variant_ambush: bool) -> bool {
+    let enemy_id = enemy_id_from_token(token_id);
     get_enemy(&enemy_id).is_some_and(|def| {
-        combat_resolution::effective_enemy_has_ability(
-            def,
-            enemy.token_id.as_str(),
-            None,
-            EnemyAbilityType::Ambush,
-            &state.active_modifiers,
-        )
+        if variant_ambush {
+            !combat_resolution::is_enemy_ability_nullified(
+                def,
+                token_id.as_str(),
+                None,
+                EnemyAbilityType::Ambush,
+                &state.active_modifiers,
+            )
+        } else {
+            combat_resolution::effective_enemy_has_ability(
+                def,
+                token_id.as_str(),
+                None,
+                EnemyAbilityType::Ambush,
+                &state.active_modifiers,
+            )
+        }
     })
+}
+
+/// Whether a rampaging enemy token has the Ambush ability (printed, granted by
+/// the Ambush Variant on non-starting tiles, or granted by a modifier, and not
+/// suppressed by an applicable `AbilityNullifier`).
+pub fn hex_enemy_has_ambush(state: &GameState, hex: &HexState, enemy: &HexEnemy) -> bool {
+    let variant_ambush = state.scenario_config.ambush_variant
+        && !hex.rampaging_enemies.is_empty()
+        && !mk_data::tiles::is_starting_tile(hex.tile_id);
+    token_has_ambush(state, &enemy.token_id, variant_ambush)
 }
 
 /// Validate that an Ambush enemy at `enemy_coord` has a clear revealed route
@@ -637,12 +653,15 @@ pub(crate) fn ambush_route_clear(
     to: HexCoord,
 ) -> bool {
     match to.distance(enemy_coord) {
-        1 => true,
+        1 => !has_wall_between(&state.map, to, enemy_coord),
         2 => {
             let enemy_neighbors = enemy_coord.neighbors();
             let to_neighbors = to.neighbors();
             enemy_neighbors.iter().any(|&mid| {
-                if !to_neighbors.contains(&mid) {
+                if !to_neighbors.contains(&mid)
+                    || has_wall_between(&state.map, enemy_coord, mid)
+                    || has_wall_between(&state.map, mid, to)
+                {
                     return false;
                 }
                 let Some(mid_hex) = state.map.hexes.get(&mid.key()) else {
@@ -682,12 +701,11 @@ pub fn find_provoked_rampaging_enemies(
     let mut provoked = Vec::new();
     // Pass 1: standard adjacent skirting (preserves deterministic common-neighbor order).
     for &hex_coord in &from_neighbors {
-        if to_neighbors.contains(&hex_coord) && !has_wall_between(&state.map, to, hex_coord) {
-            if let Some(hex) = state.map.hexes.get(&hex_coord.key()) {
-                if !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty() {
-                    provoked.push(hex_coord);
-                }
-            }
+        if to_neighbors.contains(&hex_coord)
+            && !has_wall_between(&state.map, to, hex_coord)
+            && hex_has_active_rampaging(state, hex_coord)
+        {
+            provoked.push(hex_coord);
         }
     }
 
@@ -704,10 +722,19 @@ pub fn find_provoked_rampaging_enemies(
         let Some(hex) = state.map.hexes.get(&hex_coord.key()) else {
             continue;
         };
-        if hex.rampaging_enemies.is_empty()
-            || hex.enemies.is_empty()
-            || !hex.enemies.iter().any(|e| hex_enemy_has_ambush(state, e))
-        {
+        let stationary_ambush = !hex.rampaging_enemies.is_empty()
+            && !hex.enemies.is_empty()
+            && hex
+                .enemies
+                .iter()
+                .any(|e| hex_enemy_has_ambush(state, hex, e));
+        let pursuing_ambush = state.pursuing_enemies.iter().any(|p| {
+            p.coord == hex_coord
+                && !p.is_flipped
+                && p.rampaging_type.is_some()
+                && token_has_ambush(state, &p.token_id, state.scenario_config.ambush_variant)
+        });
+        if !stationary_ambush && !pursuing_ambush {
             continue;
         }
         if ambush_route_clear(state, hex_coord, to) {
@@ -915,16 +942,100 @@ fn draw_city_defenders(
     }
 }
 
+/// Whether `coord` currently has at least one active rampaging enemy
+/// (stationary hex rampaging token or face-up pursuing rampaging enemy).
+pub(crate) fn hex_has_active_rampaging(state: &GameState, coord: HexCoord) -> bool {
+    let has_stationary = state
+        .map
+        .hexes
+        .get(&coord.key())
+        .is_some_and(|hex| !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty());
+    if has_stationary {
+        return true;
+    }
+    state
+        .pursuing_enemies
+        .iter()
+        .any(|p| p.coord == coord && !p.is_flipped && p.rampaging_type.is_some())
+}
+
+/// Collect combat enemy entries for all active rampaging enemies at `hex_coord`
+/// (stationary hex rampaging tokens followed by face-up pursuing rampaging enemies).
+pub(crate) fn collect_rampaging_entries_at_hex(
+    state: &GameState,
+    hex_coord: HexCoord,
+) -> Vec<CombatEnemyEntry> {
+    let mut entries = Vec::new();
+    if let Some(hex) = state.map.hexes.get(&hex_coord.key()) {
+        if !hex.rampaging_enemies.is_empty() {
+            for e in &hex.enemies {
+                entries.push(CombatEnemyEntry::map_token(
+                    hex_coord,
+                    e.token_id.clone(),
+                    false,
+                ));
+            }
+        }
+    }
+    for p in &state.pursuing_enemies {
+        if p.coord == hex_coord && !p.is_flipped && p.rampaging_type.is_some() {
+            entries.push(CombatEnemyEntry::pursuer(p.id, p.token_id.clone(), p.color));
+        }
+    }
+    entries
+}
+
+/// Append `extra` combat entries to `entries`, skipping any `CombatEnemyOrigin::Pursuer`
+/// whose `pursuer_id` is already present in `entries`.
+pub(crate) fn extend_entries_dedup_pursuers(
+    entries: &mut Vec<CombatEnemyEntry>,
+    extra: impl IntoIterator<Item = CombatEnemyEntry>,
+) {
+    for entry in extra {
+        let is_dup = match &entry.origin {
+            mk_types::state::CombatEnemyOrigin::Pursuer { pursuer_id, .. } => {
+                entries.iter().any(|existing| {
+                    matches!(
+                        &existing.origin,
+                        mk_types::state::CombatEnemyOrigin::Pursuer { pursuer_id: id, .. }
+                            if id == pursuer_id
+                    )
+                })
+            }
+            _ => false,
+        };
+        if !is_dup {
+            entries.push(entry);
+        }
+    }
+}
+
+/// Filter `mover_ids` to exclude any pursuer already participating in `entries`.
+pub(crate) fn filter_unengaged_pursuer_movers(
+    mover_ids: Vec<u64>,
+    entries: &[CombatEnemyEntry],
+) -> Vec<u64> {
+    mover_ids
+        .into_iter()
+        .filter(|mover_id| {
+            !entries.iter().any(|entry| {
+                matches!(
+                    entry.origin,
+                    mk_types::state::CombatEnemyOrigin::Pursuer { pursuer_id, .. }
+                        if pursuer_id == *mover_id
+                )
+            })
+        })
+        .collect()
+}
+
 /// Find all hexes adjacent to `center` containing active rampaging enemies, sorted by `(q, r)`.
 pub(crate) fn find_adjacent_rampaging_hexes(state: &GameState, center: HexCoord) -> Vec<HexCoord> {
     let mut hexes = Vec::new();
     for dir in &HexDirection::ALL {
         let neighbor = center.neighbor(*dir);
-        if let Some(hex) = state.map.hexes.get(&neighbor.key()) {
-            // Hex must have both rampaging_enemies (type slots) and drawn enemies.
-            if !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty() {
-                hexes.push(neighbor);
-            }
+        if hex_has_active_rampaging(state, neighbor) {
+            hexes.push(neighbor);
         }
     }
     hexes.sort_by(|a, b| a.q.cmp(&b.q).then(a.r.cmp(&b.r)));
@@ -1139,7 +1250,7 @@ pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoor
     }) {
         return false;
     }
-    if !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty() {
+    if hex_has_active_rampaging(state, coord) {
         return false;
     }
     if detect_assault(state, player_idx, coord).is_some() {
@@ -1374,7 +1485,10 @@ pub fn execute_move(
             .as_ref()
             .map(|p| p.provoked_hexes.clone())
             .unwrap_or_default();
-        let provoked_entries = collect_map_token_entries(state, &provoked_hexes, false);
+        let provoked_entries: Vec<CombatEnemyEntry> = provoked_hexes
+            .iter()
+            .flat_map(|&h| collect_rampaging_entries_at_hex(state, h))
+            .collect();
 
         if !site_entries.is_empty() || !provoked_entries.is_empty() {
             let optional_hexes = optional_adjacent_rampaging_hexes(state, target, &provoked_hexes);
@@ -1387,7 +1501,10 @@ pub fn execute_move(
                     .chain(provoked_entries)
                     .collect();
                 if let Some(ref snap) = pursuit_snapshot {
-                    all_entries.extend(snap.attacking_entries.iter().cloned());
+                    extend_entries_dedup_pursuers(
+                        &mut all_entries,
+                        snap.attacking_entries.iter().cloned(),
+                    );
                 }
 
                 enter_assault_combat(
@@ -1401,10 +1518,11 @@ pub fn execute_move(
                 )
                 .map_err(MoveError::CombatFailed)?;
                 if let Some(snap) = pursuit_snapshot {
+                    let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &all_entries);
                     crate::pursuit::advance_pursuit_movers(
                         state,
                         player_idx,
-                        snap.mover_ids,
+                        mover_ids,
                         false,
                         None,
                         true,
@@ -1432,7 +1550,11 @@ pub fn execute_move(
         }
     } else if let Some(ref prov) = provocation {
         // No assault — rampaging enemy provocation (collect enemies from ALL provoked hexes)
-        let mut entries = collect_map_token_entries(state, &prov.provoked_hexes, false);
+        let mut entries: Vec<CombatEnemyEntry> = prov
+            .provoked_hexes
+            .iter()
+            .flat_map(|&h| collect_rampaging_entries_at_hex(state, h))
+            .collect();
         if !entries.is_empty() {
             let optional_hexes =
                 optional_adjacent_rampaging_hexes(state, target, &prov.provoked_hexes);
@@ -1441,7 +1563,10 @@ pub fn execute_move(
                     crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
                         .map_err(MoveError::CombatFailed)?;
                 if let Some(ref snap) = pursuit_snapshot {
-                    entries.extend(snap.attacking_entries.iter().cloned());
+                    extend_entries_dedup_pursuers(
+                        &mut entries,
+                        snap.attacking_entries.iter().cloned(),
+                    );
                 }
                 combat::execute_enter_combat_entries(
                     state,
@@ -1453,10 +1578,11 @@ pub fn execute_move(
                 )
                 .map_err(MoveError::CombatFailed)?;
                 if let Some(snap) = pursuit_snapshot {
+                    let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
                     crate::pursuit::advance_pursuit_movers(
                         state,
                         player_idx,
-                        snap.mover_ids,
+                        mover_ids,
                         false,
                         None,
                         true,
@@ -1623,21 +1749,49 @@ pub(crate) fn draw_enemies_on_tile(
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
+    revealed_by: Option<&PlayerId>,
 ) {
+    let pursuit_target = if state.scenario_config.pursuit_variant {
+        revealed_by
+    } else {
+        None
+    };
+
     for tile_hex in tile_hexes {
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
 
         let mut drawn: ArrayVec<HexEnemy, MAX_HEX_ENEMIES> = ArrayVec::new();
 
         // 1. Draw for rampaging enemy types
-        for &ramp_type in tile_hex.rampaging {
-            let color = rampaging_enemy_color(ramp_type);
-            if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
-                drawn.push(HexEnemy {
-                    token_id,
-                    color,
-                    is_revealed: true, // rampaging always face-up
-                });
+        if let Some(target_player_id) = pursuit_target {
+            if !tile_hex.rampaging.is_empty() {
+                for &ramp_type in tile_hex.rampaging {
+                    let color = rampaging_enemy_color(ramp_type);
+                    if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
+                        crate::pursuit::assign_rampaging_pursuer(
+                            state,
+                            token_id,
+                            coord,
+                            target_player_id.clone(),
+                            ramp_type,
+                        )
+                        .expect("drawn rampaging enemy token must resolve");
+                    }
+                }
+                if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
+                    hex.rampaging_enemies.clear();
+                }
+            }
+        } else {
+            for &ramp_type in tile_hex.rampaging {
+                let color = rampaging_enemy_color(ramp_type);
+                if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
+                    drawn.push(HexEnemy {
+                        token_id,
+                        color,
+                        is_revealed: true, // rampaging always face-up
+                    });
+                }
             }
         }
 
@@ -1784,14 +1938,19 @@ pub(crate) fn draw_ruins_tokens_on_tile(
 // execute_explore
 // =============================================================================
 
+/// Roll a uniform clockwise 60° tile rotation (`0..=5`) for the Random Tile Orientation variant.
+pub(crate) fn roll_tile_rotation(rng: &mut mk_types::rng::RngState) -> u8 {
+    rng.next_int(0, 5) as u8
+}
+
 /// Execute an EXPLORE action — reveal a new tile adjacent to the player.
 ///
 /// Steps:
 /// 1. Validate player has enough move points (base cost 2)
 /// 2. Find which tile the player is currently on
-/// 3. Draw next tile from countryside deck (then core if empty)
-/// 4. Calculate placement from player's tile center + direction
-/// 5. Verify no overlap with existing hexes
+/// 3. Verify no overlap with existing hexes
+/// 4. Draw next tile from countryside deck (then core if empty)
+/// 5. Roll rotation if `random_tile_orientation` is enabled (otherwise 0)
 /// 6. Place all 7 hexes on the map with terrain, sites, rampaging types
 /// 7. Deduct move points
 pub fn execute_explore(
@@ -1799,10 +1958,26 @@ pub fn execute_explore(
     player_idx: usize,
     target_center: HexCoord,
 ) -> Result<TileId, ExploreError> {
-    execute_explore_with_rotation(state, player_idx, target_center, 0)
+    let explore_cost =
+        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
+    let explore_distance =
+        if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) {
+            2
+        } else {
+            1
+        };
+    execute_explore_with_params(
+        state,
+        player_idx,
+        target_center,
+        None,
+        explore_distance,
+        explore_cost,
+    )
 }
 
 /// Execute an EXPLORE action with an explicit clockwise 60° tile rotation (`rotation % 6`).
+#[cfg(test)]
 pub(crate) fn execute_explore_with_rotation(
     state: &mut GameState,
     player_idx: usize,
@@ -1821,7 +1996,7 @@ pub(crate) fn execute_explore_with_rotation(
         state,
         player_idx,
         target_center,
-        rotation,
+        Some(rotation),
         explore_distance,
         explore_cost,
     )
@@ -1829,16 +2004,19 @@ pub(crate) fn execute_explore_with_rotation(
 
 /// Execute a tile reveal at `target_center` with explicit `(explore_distance, explore_cost)`.
 ///
+/// When `rotation_override` is `Some(rot)`, uses `rot % 6` deterministically without rolling RNG.
+/// When `rotation_override` is `None`, rolls `0..=5` after validation iff
+/// `state.scenario_config.random_tile_orientation` is enabled (otherwise `0`).
+///
 /// Reused by normal exploration and *Mystical Map* (`distance = 3, cost = 0`).
 pub(crate) fn execute_explore_with_params(
     state: &mut GameState,
     player_idx: usize,
     target_center: HexCoord,
-    rotation: u8,
+    rotation_override: Option<u8>,
     explore_distance: u32,
     explore_cost: u32,
 ) -> Result<TileId, ExploreError> {
-    let rotation = rotation % 6;
     let pos = state.players[player_idx]
         .position
         .ok_or(ExploreError::NoPosition)?;
@@ -1896,6 +2074,16 @@ pub(crate) fn execute_explore_with_params(
     // Get tile definition
     let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;
 
+    // Roll rotation only after all validation passes and tile_id is resolved so failed
+    // explores never mutate state.rng.
+    let rotation = match rotation_override {
+        Some(explicit) => explicit % 6,
+        None if state.scenario_config.random_tile_orientation => {
+            roll_tile_rotation(&mut state.rng)
+        }
+        None => 0,
+    };
+
     // Resolve revealed city color once so Site.city_color and CityState.color never diverge.
     let city_color = resolve_revealed_city_color(state, tile_id, tile_hexes);
 
@@ -1918,11 +2106,13 @@ pub(crate) fn execute_explore_with_params(
     );
 
     // Track tile placement
+    let exploring_player_id = state.players[player_idx].id.clone();
     state.map.tiles.push(TilePlacement {
         tile_id,
         center_coord: new_center,
         revealed: true,
         rotation,
+        revealed_by: Some(exploring_player_id.clone()),
     });
 
     // Mark tile slot as filled and extend Open-map forward frontier if needed
@@ -1935,7 +2125,14 @@ pub(crate) fn execute_explore_with_params(
     state.players[player_idx].move_points -= explore_cost;
 
     // Draw enemies from piles for rampaging hexes and site defenders
-    draw_enemies_on_tile(state, tile_id, new_center, tile_hexes, rotation);
+    draw_enemies_on_tile(
+        state,
+        tile_id,
+        new_center,
+        tile_hexes,
+        rotation,
+        Some(&exploring_player_id),
+    );
 
     // Draw ruins tokens for ancient ruins hexes on the new tile
     draw_ruins_tokens_on_tile(state, new_center, tile_hexes, rotation);
@@ -4215,13 +4412,16 @@ pub(crate) mod tests {
         assert_eq!(from.distance(other_d2_hex), 2);
         assert_eq!(to.distance(other_d2_hex), 2);
 
-        let skirt_enemy = state.map.hexes.get(&skirt_hex.key()).unwrap().enemies[0].clone();
-        let ambush_enemy = state.map.hexes.get(&ambush_hex.key()).unwrap().enemies[0].clone();
-        let other_enemy = state.map.hexes.get(&other_d2_hex.key()).unwrap().enemies[0].clone();
+        let skirt_hex_state = state.map.hexes.get(&skirt_hex.key()).unwrap();
+        let ambush_hex_state = state.map.hexes.get(&ambush_hex.key()).unwrap();
+        let other_hex_state = state.map.hexes.get(&other_d2_hex.key()).unwrap();
+        let skirt_enemy = skirt_hex_state.enemies[0].clone();
+        let ambush_enemy = ambush_hex_state.enemies[0].clone();
+        let other_enemy = other_hex_state.enemies[0].clone();
 
         // Without any modifier, hex_enemy_has_ambush returns false and only Pass 1 triggers.
-        assert!(!hex_enemy_has_ambush(&state, &skirt_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &ambush_enemy));
+        assert!(!hex_enemy_has_ambush(&state, skirt_hex_state, &skirt_enemy));
+        assert!(!hex_enemy_has_ambush(&state, ambush_hex_state, &ambush_enemy));
         assert_eq!(
             find_provoked_rampaging_enemies(&state, 0, from, to),
             vec![skirt_hex]
@@ -4234,9 +4434,12 @@ pub(crate) mod tests {
                 enemy_id: ambush_enemy.token_id.as_str().to_string(),
             },
         );
-        assert!(hex_enemy_has_ambush(&state, &ambush_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &other_enemy));
-        assert!(!hex_enemy_has_ambush(&state, &skirt_enemy));
+        let skirt_hex_state = state.map.hexes.get(&skirt_hex.key()).unwrap();
+        let ambush_hex_state = state.map.hexes.get(&ambush_hex.key()).unwrap();
+        let other_hex_state = state.map.hexes.get(&other_d2_hex.key()).unwrap();
+        assert!(hex_enemy_has_ambush(&state, ambush_hex_state, &ambush_enemy));
+        assert!(!hex_enemy_has_ambush(&state, other_hex_state, &other_enemy));
+        assert!(!hex_enemy_has_ambush(&state, skirt_hex_state, &skirt_enemy));
 
         // Pass 1 (skirt_hex) must appear before Pass 2 (ambush_hex), and non-Ambush
         // other_d2_hex (d=2 from both from and to, with clear Plains mid) must NOT provoke.
@@ -4250,6 +4453,224 @@ pub(crate) mod tests {
         assert_eq!(
             find_provoked_rampaging_enemies(&state, 0, from, to),
             vec![skirt_hex, ambush_hex, other_d2_hex]
+        );
+    }
+
+    #[test]
+    fn ambush_variant_grants_ambush_except_starting_tiles_and_non_rampaging() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+
+        let from = HexCoord::new(0, 1);
+        let to = HexCoord::new(0, 0);
+        let mid = HexCoord::new(1, 0);
+        let enemy_coord = HexCoord::new(2, 0);
+        for coord in [from, to, mid] {
+            insert_test_hex(&mut state, coord, Terrain::Plains);
+        }
+
+        // Countryside rampaging enemy gains Ambush and provokes at distance 2.
+        place_test_rampaging(&mut state, enemy_coord, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_coord]
+        );
+
+        // Starting tiles (StartingA and StartingB) are excluded from Ambush Variant.
+        for starting_tile in [TileId::StartingA, TileId::StartingB] {
+            state
+                .map
+                .hexes
+                .get_mut(&enemy_coord.key())
+                .unwrap()
+                .tile_id = starting_tile;
+            let hex = state.map.hexes.get(&enemy_coord.key()).unwrap();
+            assert!(
+                !hex_enemy_has_ambush(&state, hex, &hex.enemies[0]),
+                "{starting_tile:?} rampaging enemy must not gain variant Ambush"
+            );
+            assert!(
+                find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+                "{starting_tile:?} rampaging enemy must not provoke at distance 2"
+            );
+        }
+
+        // Restore Countryside tile, confirm AbilityNullifier suppresses variant Ambush.
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        let token_id = state.map.hexes.get(&enemy_coord.key()).unwrap().enemies[0]
+            .token_id
+            .as_str()
+            .to_string();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: ModifierId::from("test_nullify_variant_ambush"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from("test_card"),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::OneEnemy { enemy_id: token_id },
+            effect: mk_types::modifier::ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Ambush),
+                ignore_arcane_immunity: false,
+            },
+            created_at_round: 0,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+        state.active_modifiers.clear();
+
+        // Non-rampaging site defenders (Keep, Dungeon, City) never gain Ambush.
+        let defender_hex = state.map.hexes.get_mut(&enemy_coord.key()).unwrap();
+        defender_hex.rampaging_enemies.clear();
+        defender_hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        let defender_hex = state.map.hexes.get(&enemy_coord.key()).unwrap();
+        assert!(!hex_enemy_has_ambush(&state, defender_hex, &defender_hex.enemies[0]));
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+
+        // Restore rampaging flag and verify IgnoreRampagingProvoke suppresses variant Ambush.
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_coord.key())
+            .unwrap()
+            .rampaging_enemies
+            .push(RampagingEnemyType::OrcMarauder);
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::IgnoreRampagingProvoke,
+        );
+        assert!(find_provoked_rampaging_enemies(&state, 0, from, to).is_empty());
+        state.active_modifiers.clear();
+
+        // ChallengeRampaging remains strictly distance-1 even with ambush_variant = true.
+        state.players[0].position = Some(to);
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, mk_types::legal_action::LegalAction::ChallengeRampaging { .. })),
+            "ChallengeRampaging must remain distance-1 only under Ambush Variant"
+        );
+    }
+
+    #[test]
+    fn ambush_variant_applies_to_newly_explored_tiles() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+        move_to_east_edge(&mut state);
+        state.map.tile_deck.countryside = vec![TileId::Countryside2];
+
+        let target_center = HexCoord::new(3, -2);
+        execute_explore(&mut state, 0, target_center).unwrap();
+
+        let mut checked = 0usize;
+        for hex in state.map.hexes.values() {
+            if hex.tile_id == TileId::Countryside2
+                && !hex.rampaging_enemies.is_empty()
+                && !hex.enemies.is_empty()
+            {
+                checked += 1;
+                assert!(
+                    hex_enemy_has_ambush(&state, hex, &hex.enemies[0]),
+                    "newly explored tile rampaging enemy must immediately gain Ambush"
+                );
+            }
+        }
+        assert!(
+            checked > 0,
+            "Countryside2 should spawn at least one rampaging enemy to verify"
+        );
+    }
+
+    #[test]
+    fn ambush_variant_respects_walls_for_distance_1_and_distance_2() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.ambush_variant = true;
+
+        // Distance-1 Ambush (d=2 -> d=1): blocked by a wall between `to` and `enemy`.
+        let from = HexCoord::new(0, 1);
+        let to = HexCoord::new(0, 0);
+        let enemy_d1 = HexCoord::new(1, -1);
+        assert_eq!(from.distance(enemy_d1), 2);
+        assert_eq!(to.distance(enemy_d1), 1);
+
+        for coord in [from, to] {
+            insert_test_hex(&mut state, coord, Terrain::Plains);
+        }
+        place_test_rampaging(&mut state, enemy_d1, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_d1.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_d1]
+        );
+
+        let wall_d1 = HexEdge::new(to, enemy_d1);
+        state.map.walls.insert(wall_d1);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between destination and distance-1 Ambush enemy must block provocation"
+        );
+        state.map.walls.remove(&wall_d1);
+        state.map.hexes.remove(&enemy_d1.key());
+
+        // Distance-2 Ambush (d=2 -> d=2 via single common neighbor `mid`): blocked by
+        // a wall on either `(enemy, mid)` or `(mid, to)`.
+        let mid = HexCoord::new(1, 0);
+        let enemy_d2 = HexCoord::new(2, 0);
+        assert_eq!(from.distance(enemy_d2), 2);
+        assert_eq!(to.distance(enemy_d2), 2);
+
+        insert_test_hex(&mut state, mid, Terrain::Plains);
+        place_test_rampaging(&mut state, enemy_d2, ENEMY_PROWLERS, 1);
+        state
+            .map
+            .hexes
+            .get_mut(&enemy_d2.key())
+            .unwrap()
+            .tile_id = TileId::Countryside1;
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![enemy_d2]
+        );
+
+        let wall_enemy_mid = HexEdge::new(enemy_d2, mid);
+        state.map.walls.insert(wall_enemy_mid);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between distance-2 Ambush enemy and mid hex must block provocation"
+        );
+        state.map.walls.remove(&wall_enemy_mid);
+
+        let wall_mid_to = HexEdge::new(mid, to);
+        state.map.walls.insert(wall_mid_to);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Wall between mid hex and destination must block distance-2 Ambush provocation"
         );
     }
 
@@ -5047,5 +5468,248 @@ pub(crate) mod tests {
             let hex_color = ch_state.map.hexes[key].site.as_ref().unwrap().city_color;
             assert_eq!(hex_color, Some(city.color));
         }
+    }
+
+    // ---- Random Tile Orientation (#477) ----
+
+    #[test]
+    fn random_tile_orientation_serde_defaults_false_and_skips_when_false() {
+        let cfg = mk_data::scenarios::first_reconnaissance();
+        let json = serde_json::to_value(&cfg).expect("serialize ScenarioConfig");
+        assert!(
+            json.get("random_tile_orientation").is_none(),
+            "false random_tile_orientation should be omitted from JSON"
+        );
+        let roundtrip: mk_types::state::ScenarioConfig =
+            serde_json::from_value(json).expect("deserialize ScenarioConfig without field");
+        assert!(!roundtrip.random_tile_orientation);
+    }
+
+    #[test]
+    fn roll_tile_rotation_covers_all_six_orientations() {
+        let mut rng = mk_types::rng::RngState::new(42);
+        let mut seen = [false; 6];
+        for _ in 0..200 {
+            let rot = roll_tile_rotation(&mut rng);
+            assert!(rot < 6, "rotation must be in 0..=5, got {rot}");
+            seen[rot as usize] = true;
+        }
+        assert!(seen.iter().all(|&s| s), "expected all 6 rotations, got {seen:?}");
+    }
+
+    #[test]
+    fn random_tile_orientation_standard_keeps_zero_rotation_and_rng_parity() {
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        cfg.random_tile_orientation = false;
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            77,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        assert!(state.map.tiles.iter().all(|t| t.rotation == 0));
+
+        // Find an actual empty slot adjacent to a revealed hex on the E initial tile.
+        let (target, adjacent_pos) = state
+            .map
+            .tile_slots
+            .values()
+            .filter(|slot| !slot.filled)
+            .find_map(|slot| {
+                let adj = TILE_HEX_OFFSETS.iter().find_map(|off| {
+                    let h = HexCoord::new(slot.coord.q + off.q, slot.coord.r + off.r);
+                    h.neighbors().into_iter().find(|n| state.map.hexes.contains_key(&n.key()))
+                })?;
+                Some((slot.coord, adj))
+            })
+            .expect("expected an empty explorable slot after initial placement");
+
+        state.players[0].position = Some(adjacent_pos);
+        state.players[0].move_points = 5;
+        let tile_id = state.map.tile_deck.countryside[0];
+        let mut probe = state.clone();
+        execute_explore_with_rotation(&mut probe, 0, target, 0).unwrap();
+
+        let explored = execute_explore(&mut state, 0, target).unwrap();
+        assert_eq!(explored, tile_id);
+        assert_eq!(state.map.tiles.last().unwrap().rotation, 0);
+        assert_eq!(state.rng, probe.rng);
+    }
+
+    #[test]
+    fn random_tile_orientation_rotates_initial_tiles_and_keeps_starting_tile_zero() {
+        let mut seen_rotations = [false; 6];
+        let mut checked_rampaging = false;
+
+        for seed in 1..40u32 {
+            let mut cfg = mk_data::scenarios::first_reconnaissance();
+            cfg.random_tile_orientation = true;
+            let mut state = crate::setup::create_solo_game_with_scenario(
+                seed,
+                Hero::Arythea,
+                cfg,
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            );
+            crate::setup::place_initial_tiles(&mut state);
+
+            // Starting tile stays at rotation 0.
+            let start = &state.map.tiles[0];
+            assert_eq!(start.center_coord, HexCoord::new(0, 0));
+            assert_eq!(start.rotation, 0);
+
+            // Initial revealed tiles rotate in 0..=5 and match rotated hex contents.
+            for placement in &state.map.tiles[1..] {
+                assert!(placement.rotation < 6);
+                seen_rotations[placement.rotation as usize] = true;
+                let tile_hexes = mk_data::tiles::get_tile_hexes(placement.tile_id).unwrap();
+                for th in tile_hexes {
+                    let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                    let world = HexCoord::new(
+                        placement.center_coord.q + rotated.q,
+                        placement.center_coord.r + rotated.r,
+                    );
+                    let hex = state.map.hexes.get(&world.key()).expect("rotated hex exists");
+                    assert_eq!(hex.terrain, th.terrain);
+                    assert_eq!(hex.rampaging_enemies.as_slice(), th.rampaging);
+                    if placement.rotation != 0 && !th.rampaging.is_empty() {
+                        assert_eq!(hex.enemies.len(), th.rampaging.len());
+                        checked_rampaging = true;
+                    }
+                }
+            }
+        }
+
+        assert!(
+            seen_rotations[1..].iter().any(|&s| s),
+            "expected at least one non-zero initial tile rotation across seeds"
+        );
+        assert!(
+            seen_rotations.iter().all(|&s| s),
+            "expected all 6 rotations across initial tiles, got {seen_rotations:?}"
+        );
+        assert!(checked_rampaging, "expected to verify rampaging enemies on a rotated initial tile");
+
+        // Predefined revealed map (Conquer and Hold Revealed) also rotates revealed tiles.
+        let mut ch_saw_nonzero = false;
+        for seed in 1..20u32 {
+            let mut ch_cfg = mk_data::scenarios::conquer_and_hold_2p_revealed();
+            ch_cfg.random_tile_orientation = true;
+            let mut ch_state = crate::setup::create_multiplayer_game(
+                seed,
+                &[Hero::Arythea, Hero::Tovak],
+                ch_cfg,
+                mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
+            );
+            crate::setup::place_initial_tiles(&mut ch_state);
+            assert_eq!(ch_state.map.tiles[0].rotation, 0);
+            if ch_state.map.tiles[1..].iter().any(|t| t.rotation != 0) {
+                ch_saw_nonzero = true;
+            }
+            for placement in &ch_state.map.tiles[1..] {
+                assert!(placement.rotation < 6);
+                let tile_hexes = mk_data::tiles::get_tile_hexes(placement.tile_id).unwrap();
+                for th in tile_hexes {
+                    let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                    let world = HexCoord::new(
+                        placement.center_coord.q + rotated.q,
+                        placement.center_coord.r + rotated.r,
+                    );
+                    assert_eq!(ch_state.map.hexes[&world.key()].terrain, th.terrain);
+                    if th.site_type == Some(SiteType::City) {
+                        assert!(ch_state.cities.contains_key(&world.key()));
+                    }
+                }
+            }
+        }
+        assert!(ch_saw_nonzero, "expected non-zero rotation in predefined revealed map");
+    }
+
+    #[test]
+    fn random_tile_orientation_explore_rotates_and_failed_explore_preserves_rng() {
+        let mut seen_rotations = [false; 6];
+        let mut checked_city = false;
+
+        for seed in 1..40u32 {
+            let mut state = setup_game_with_move_points(5);
+            state.scenario_config.random_tile_orientation = true;
+            state.rng = mk_types::rng::RngState::new(seed);
+            move_to_east_edge(&mut state);
+            state.map.tile_deck.countryside.clear();
+            state.map.tile_deck.core = vec![TileId::Core6BlueCity];
+
+            let mut expected_rng = state.rng;
+            let expected_rot = roll_tile_rotation(&mut expected_rng);
+
+            let target = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::E);
+            let tile_id = execute_explore(&mut state, 0, target).unwrap();
+            assert_eq!(tile_id, TileId::Core6BlueCity);
+            let placement = state.map.tiles.last().unwrap();
+            assert_eq!(placement.rotation, expected_rot);
+            seen_rotations[placement.rotation as usize] = true;
+
+            let tile_hexes = mk_data::tiles::get_tile_hexes(tile_id).unwrap();
+            for th in tile_hexes {
+                let rotated = mk_types::hex::rotate_hex_offset(th.local, placement.rotation);
+                let world = HexCoord::new(target.q + rotated.q, target.r + rotated.r);
+                let hex = state.map.hexes.get(&world.key()).unwrap();
+                assert_eq!(hex.terrain, th.terrain);
+                if th.site_type == Some(SiteType::City) {
+                    assert!(state.cities.contains_key(&world.key()));
+                    checked_city = true;
+                }
+            }
+        }
+
+        assert!(seen_rotations.iter().all(|&s| s), "got {seen_rotations:?}");
+        assert!(checked_city);
+
+        // Explicit execute_explore_with_rotation ignores random_tile_orientation and does not roll RNG.
+        let mut explicit = setup_game_with_move_points(5);
+        explicit.scenario_config.random_tile_orientation = true;
+        explicit.rng = mk_types::rng::RngState::new(99);
+        move_to_east_edge(&mut explicit);
+        explicit.map.tile_deck.countryside = vec![TileId::Countryside2]; // no enemies/ruins RNG
+        let before_explicit = explicit.rng;
+        let target = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::E);
+        execute_explore_with_rotation(&mut explicit, 0, target, 3).unwrap();
+        assert_eq!(explicit.map.tiles.last().unwrap().rotation, 3);
+        assert_eq!(explicit.rng, before_explicit);
+
+        // Failed explores never mutate state.rng even when random_tile_orientation is true.
+        let mut failed = setup_game_with_move_points(1);
+        failed.scenario_config.random_tile_orientation = true;
+        failed.rng = mk_types::rng::RngState::new(123);
+        let initial_rng = failed.rng;
+        move_to_east_edge(&mut failed);
+        failed.map.tile_deck.countryside = vec![TileId::Countryside1];
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::InsufficientMovePoints)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.players[0].move_points = 5;
+        failed.players[0].position = Some(HexCoord::new(0, 0));
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::NotOnTileEdge)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.players[0].position = Some(HexCoord::new(1, -1));
+        assert_eq!(
+            execute_explore(&mut failed, 0, HexCoord::new(0, 0)),
+            Err(ExploreError::AreaAlreadyOccupied)
+        );
+        assert_eq!(failed.rng, initial_rng);
+
+        failed.map.tile_deck.countryside.clear();
+        failed.map.tile_deck.core.clear();
+        assert_eq!(
+            execute_explore(&mut failed, 0, target),
+            Err(ExploreError::NoTilesAvailable)
+        );
+        assert_eq!(failed.rng, initial_rng);
     }
 }

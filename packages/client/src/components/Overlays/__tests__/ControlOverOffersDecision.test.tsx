@@ -115,6 +115,9 @@ describe("ControlOverOffersDecision", () => {
       false,
       undefined,
       false,
+      false,
+      false,
+      false,
       true
     );
     expect(soloConfig?.controlOverOffers).toBe(true);
@@ -128,6 +131,9 @@ describe("ControlOverOffersDecision", () => {
       false,
       false,
       undefined,
+      false,
+      false,
+      false,
       false,
       true
     );

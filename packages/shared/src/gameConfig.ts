@@ -24,6 +24,9 @@ export const GAME_SEAT_CONTROLLER_LOCAL = "local" as const;
 export type GameSeatController = typeof GAME_SEAT_CONTROLLER_LOCAL;
 
 export const VARIANT_LABEL_RANDOM_CITIES = "Random Cities" as const;
+export const VARIANT_LABEL_RANDOM_TILE_ORIENTATION = "Random Tile Orientation" as const;
+export const VARIANT_LABEL_AMBUSH = "Ambush" as const;
+export const VARIANT_LABEL_AMBUSH_FULL = "Ambush Variant" as const;
 export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
 /** Minimum valid standard city level (Megapolis 2-24 is out of scope). */
 export const MIN_CITY_LEVEL = 1 as const;
@@ -203,6 +206,13 @@ export interface GameConfig {
   /** Optional Random Cities variant (draw city color randomly from a shuffled pool on reveal). */
   readonly randomCities?: boolean;
 
+  /** Optional Random Tile Orientation variant (roll uniform 0..=5 rotation on reveal). */
+  readonly randomTileOrientation?: boolean;
+
+  /** Optional Shades of Tezla Ambush Variant (all non-starting-tile rampaging enemies gain Ambush). */
+  readonly ambushVariant?: boolean;
+  /** Optional Shades of Tezla Pursuit Variant (rampaging enemies on newly revealed tiles pursue the revealing player). */
+  readonly pursuitVariant?: boolean;
   /** Optional Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end. */
   readonly controlOverOffers?: boolean;
 }

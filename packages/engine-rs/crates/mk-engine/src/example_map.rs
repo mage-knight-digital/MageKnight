@@ -46,6 +46,7 @@ pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
             center_coord: free_slots.remove(index).coord,
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
     }
     placed

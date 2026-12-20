@@ -44,6 +44,35 @@
 .unit-row__unit--out:hover,
 .unit-row__unit--out:focus-visible { filter: none; }
 
+.unit-row__banners {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.25rem;
+  left: 0.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  pointer-events: none;
+}
+
+.unit-row__banner {
+  overflow: hidden;
+  padding: 0.1rem 0.25rem;
+  font-size: 0.72rem;
+  line-height: 1.15;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: var(--radius-xs);
+}
+
+.unit-row__banner--spent {
+  color: var(--text-secondary);
+  background: var(--table-deep);
+}
+
 .unit-row__condition {
   position: absolute;
   top: 46%;

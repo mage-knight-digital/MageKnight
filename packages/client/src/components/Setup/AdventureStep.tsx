@@ -28,8 +28,12 @@ import {
   MIN_CITY_LEVEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_PURSUIT_DESCRIPTION,
+  VARIANT_PURSUIT_LABEL,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -73,6 +77,12 @@ interface AdventureStepProps {
   readonly onToggleJustFameVariant?: () => void;
   readonly randomCities?: boolean;
   readonly onToggleRandomCities?: () => void;
+  readonly randomTileOrientation?: boolean;
+  readonly onToggleRandomTileOrientation?: () => void;
+  readonly ambushVariant?: boolean;
+  readonly onToggleAmbushVariant?: () => void;
+  readonly pursuitVariant?: boolean;
+  readonly onTogglePursuitVariant?: () => void;
   /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
   readonly controlOverOffers?: boolean;
   readonly onToggleControlOverOffers?: () => void;
@@ -106,6 +116,12 @@ export function AdventureStep({
   onToggleJustFameVariant,
   randomCities,
   onToggleRandomCities,
+  randomTileOrientation,
+  onToggleRandomTileOrientation,
+  ambushVariant,
+  onToggleAmbushVariant,
+  pursuitVariant,
+  onTogglePursuitVariant,
   controlOverOffers,
   onToggleControlOverOffers,
   cityLevelInfo,
@@ -329,8 +345,11 @@ export function AdventureStep({
           </div>
         )}
 
-        {(randomCities !== undefined && onToggleRandomCities) ||
-        (controlOverOffers !== undefined && onToggleControlOverOffers) ? (
+        {((randomCities !== undefined && onToggleRandomCities) ||
+          (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
+          (ambushVariant !== undefined && onToggleAmbushVariant) ||
+          (pursuitVariant !== undefined && onTogglePursuitVariant) ||
+          (controlOverOffers !== undefined && onToggleControlOverOffers)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
             {randomCities !== undefined && onToggleRandomCities && (
@@ -341,6 +360,37 @@ export function AdventureStep({
                 aria-pressed={randomCities}
               >
                 {VARIANT_LABEL_RANDOM_CITIES}
+              </button>
+            )}
+            {randomTileOrientation !== undefined && onToggleRandomTileOrientation && (
+              <button
+                type="button"
+                className={`setup-toggle ${randomTileOrientation ? "is-on" : ""}`}
+                onClick={onToggleRandomTileOrientation}
+                aria-pressed={randomTileOrientation}
+              >
+                {VARIANT_LABEL_RANDOM_TILE_ORIENTATION}
+              </button>
+            )}
+            {ambushVariant !== undefined && onToggleAmbushVariant && (
+              <button
+                type="button"
+                className={`setup-toggle ${ambushVariant ? "is-on" : ""}`}
+                onClick={onToggleAmbushVariant}
+                aria-pressed={ambushVariant}
+              >
+                {VARIANT_LABEL_AMBUSH}
+              </button>
+            )}
+            {pursuitVariant !== undefined && onTogglePursuitVariant && (
+              <button
+                type="button"
+                className={`setup-toggle ${pursuitVariant ? "is-on" : ""}`}
+                onClick={onTogglePursuitVariant}
+                aria-pressed={pursuitVariant}
+                title={VARIANT_PURSUIT_DESCRIPTION}
+              >
+                {VARIANT_PURSUIT_LABEL}
               </button>
             )}
             {controlOverOffers !== undefined && onToggleControlOverOffers && (
@@ -354,7 +404,7 @@ export function AdventureStep({
               </button>
             )}
           </div>
-        ) : null}
+        )}
 
         {cityLevelInfo && onCityLevelChange && (() => {
           const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;

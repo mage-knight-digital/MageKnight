@@ -788,6 +788,9 @@ mod tests {
                 && create_req.contains("dayNightSequence?: DayNightSequence | null")
                 && create_req.contains("balancedDevelopment?: boolean | null")
                 && create_req.contains("randomCities?: boolean | null")
+                && create_req.contains("ambushVariant?: boolean | null")
+                && create_req.contains("randomTileOrientation?: boolean | null")
+                && create_req.contains("pursuitVariant?: boolean | null")
                 && create_req.contains("cityLevel?: number | null"),
             "CreateGameRequest optional fields must accept omission or null:\n{create_req}"
         );
@@ -801,8 +804,22 @@ mod tests {
             lobby_state.contains("balancedDevelopment?: boolean,")
                 && !lobby_state.contains("balancedDevelopment?: boolean | null")
                 && lobby_state.contains("randomCities?: boolean,")
-                && !lobby_state.contains("randomCities?: boolean | null"),
-            "LobbyState.balancedDevelopment / randomCities must be optional without null:\n{lobby_state}"
+                && !lobby_state.contains("randomCities?: boolean | null")
+                && lobby_state.contains("ambushVariant?: boolean,")
+                && !lobby_state.contains("ambushVariant?: boolean | null")
+                && lobby_state.contains("randomTileOrientation?: boolean,")
+                && !lobby_state.contains("randomTileOrientation?: boolean | null")
+                && lobby_state.contains("pursuitVariant?: boolean,")
+                && !lobby_state.contains("pursuitVariant?: boolean | null"),
+            "LobbyState.balancedDevelopment / randomCities / ambushVariant / randomTileOrientation / pursuitVariant must be optional without null:\n{lobby_state}"
+        );
+        let client_game_state = &files["ClientGameState.ts"];
+        assert!(
+            client_game_state.contains("ambushVariant?: boolean,")
+                && !client_game_state.contains("ambushVariant?: boolean | null")
+                && client_game_state.contains("pursuitVariant?: boolean,")
+                && !client_game_state.contains("pursuitVariant?: boolean | null"),
+            "ClientGameState.ambushVariant / pursuitVariant must be optional without null:\n{client_game_state}"
         );
         let join_req = &files["JoinGameRequest.ts"];
         assert!(
@@ -812,8 +829,11 @@ mod tests {
         let client_msg = &files["ClientMessage.ts"];
         assert!(
             client_msg.contains("justFameVariant?: boolean | null")
-                && client_msg.contains("randomCities?: boolean | null"),
-            "ClientMessage must export justFameVariant and randomCities as boolean | null:\n{client_msg}"
+                && client_msg.contains("randomCities?: boolean | null")
+                && client_msg.contains("ambushVariant?: boolean | null")
+                && client_msg.contains("randomTileOrientation?: boolean | null")
+                && client_msg.contains("pursuitVariant?: boolean | null"),
+            "ClientMessage must export justFameVariant, randomCities, ambushVariant, randomTileOrientation, and pursuitVariant as boolean | null:\n{client_msg}"
         );
 
         // 6. Transparent ID newtypes export as string aliases and match JSON serialization

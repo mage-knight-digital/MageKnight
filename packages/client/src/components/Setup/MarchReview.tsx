@@ -8,8 +8,11 @@
 import type { DayNightSequenceConfig, ExpansionId, HeroId } from "@mage-knight/shared";
 import {
   EXPANSION_DISPLAY_NAMES,
+  VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -29,6 +32,9 @@ interface MarchReviewProps {
   readonly balancedDevelopment?: boolean;
   readonly justFameVariant?: boolean;
   readonly randomCities?: boolean;
+  readonly randomTileOrientation?: boolean;
+  readonly ambushVariant?: boolean;
+  readonly pursuitVariant?: boolean;
   readonly controlOverOffers?: boolean;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
@@ -45,6 +51,9 @@ export function MarchReview({
   balancedDevelopment = false,
   justFameVariant = false,
   randomCities = false,
+  randomTileOrientation = false,
+  ambushVariant = false,
+  pursuitVariant = false,
   controlOverOffers = false,
   cityLevel,
   isLaunchable,
@@ -95,6 +104,24 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_RANDOM_CITIES}</dd>
+            </div>
+          )}
+          {randomTileOrientation && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_RANDOM_TILE_ORIENTATION}</dd>
+            </div>
+          )}
+          {ambushVariant && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_AMBUSH_FULL}</dd>
+            </div>
+          )}
+          {pursuitVariant && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_PURSUIT_LABEL}</dd>
             </div>
           )}
           {controlOverOffers && (

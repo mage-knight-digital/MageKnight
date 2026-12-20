@@ -59,6 +59,9 @@ pub struct ClientGameState {
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,
     pub total_rounds: u32,
+    /// Shades of Tezla Ambush Variant: all non-starting-tile rampaging enemies gain Ambush.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_variant: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub day_night_sequence: Option<DayNightSequence>,
@@ -80,6 +83,9 @@ pub struct ClientGameState {
     /// Active pursuing enemies on the map (Shades of Tezla).
     #[serde(default)]
     pub pursuing_enemies: Vec<ClientPursuingEnemy>,
+    /// True when the Shades of Tezla Pursuit Variant is enabled for this game.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pursuit_variant: bool,
 }
 
 /// Client-visible pursuing enemy token marked with a Hero's shield.
@@ -95,6 +101,9 @@ pub struct ClientPursuingEnemy {
     pub target_player_id: PlayerId,
     pub coord: HexCoord,
     pub is_flipped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub rampaging_type: Option<RampagingEnemyType>,
 }
 
 /// Filtered cooperative city assault proposal visible to all players.

@@ -33,13 +33,17 @@ import {
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_FULL_COOPERATION_3P,
   SCENARIO_MINE_LIBERATION_2P,
+  VARIANT_PURSUIT_LABEL,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
   SCENARIO_SOLO_CONQUEST,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_AMBUSH,
+  VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_RANDOM_CITIES,
+  VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   getAvailableHeroes,
   isHeroAvailable,
   type GameConfig,
@@ -930,6 +934,255 @@ describe("day / night sequence setup", () => {
       onlineControls.click("Create room");
       expect(created).toHaveLength(1);
       expect(created[0]?.randomCities).toBe(true);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+
+  it("propagates randomTileOrientation through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false
+    );
+    expect(offConfig?.randomTileOrientation).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      true
+    );
+    expect(onConfig?.randomTileOrientation).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with randomTileOrientation: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(
+        localControls.button(VARIANT_LABEL_RANDOM_TILE_ORIENTATION).getAttribute("aria-pressed")
+      ).toBe("false");
+      localControls.click(VARIANT_LABEL_RANDOM_TILE_ORIENTATION);
+      expect(
+        localControls.button(VARIANT_LABEL_RANDOM_TILE_ORIENTATION).getAttribute("aria-pressed")
+      ).toBe("true");
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.randomTileOrientation).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives randomTileOrientation: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_LABEL_RANDOM_TILE_ORIENTATION);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.randomTileOrientation).toBe(true);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+
+  it("propagates ambushVariant through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false
+    );
+    expect(offConfig?.ambushVariant).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      true
+    );
+    expect(onConfig?.ambushVariant).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with ambushVariant: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(localControls.button(VARIANT_LABEL_AMBUSH).getAttribute("aria-pressed")).toBe("false");
+      localControls.click(VARIANT_LABEL_AMBUSH);
+      expect(localControls.button(VARIANT_LABEL_AMBUSH).getAttribute("aria-pressed")).toBe("true");
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_AMBUSH_FULL}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.ambushVariant).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives ambushVariant: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_LABEL_AMBUSH);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.ambushVariant).toBe(true);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+
+  it("propagates pursuitVariant through createGameConfigForSetup, local setup/MarchReview, and online room creation", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const offConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false
+    );
+    expect(offConfig?.pursuitVariant).toBeUndefined();
+
+    const onConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      true
+    );
+    expect(onConfig?.pursuitVariant).toBe(true);
+
+    // Local flow: toggle on, verify MarchReview displays label, launch with pursuitVariant: true.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(localControls.button(VARIANT_PURSUIT_LABEL).getAttribute("aria-pressed")).toBe(
+        "false"
+      );
+      localControls.click(VARIANT_PURSUIT_LABEL);
+      expect(localControls.button(VARIANT_PURSUIT_LABEL).getAttribute("aria-pressed")).toBe("true");
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_PURSUIT_LABEL}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.pursuitVariant).toBe(true);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives pursuitVariant: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(VARIANT_PURSUIT_LABEL);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.pursuitVariant).toBe(true);
     } finally {
       onlineDom.unmount();
     }

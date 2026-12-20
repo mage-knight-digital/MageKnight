@@ -5486,6 +5486,7 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
 
         // Set up deterministic decks
@@ -5552,6 +5553,7 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
 
         state.decks.unit_deck = vec![
@@ -5850,6 +5852,7 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: true,
             rotation: 0,
+            revealed_by: None,
         });
         assert!(has_core_tile_revealed(&state));
     }
@@ -5862,6 +5865,7 @@ mod tests {
             center_coord: mk_types::hex::HexCoord::new(5, 0),
             revealed: false,
             rotation: 0,
+            revealed_by: None,
         });
         assert!(!has_core_tile_revealed(&state));
     }
