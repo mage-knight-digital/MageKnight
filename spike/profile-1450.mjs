@@ -101,10 +101,12 @@ const settled = (page, selector) =>
 async function measureOfferStep(page, { markPrefix, key, tabName }) {
   const beforeResourceCount = await page.evaluate(() => performance.getEntriesByType("resource").length);
 
-  // Install in-page probe BEFORE pressing the hotkey so input -> DOM -> rAF -> animation settle are captured cleanly.
-  const probePromise = page.evaluate(
-    async ({ markPrefix, key, tabName, beforeResourceCount }) => {
+  // Step 1: Synchronously install the capture-phase keydown listener BEFORE pressing the hotkey.
+  await page.evaluate(
+    ({ markPrefix, key, tabName, beforeResourceCount }) => {
       const targetKey = key.toLowerCase();
+      const targetCode = key === "4" ? "Digit4" : key.toLowerCase() === "e" ? "KeyE" : null;
+      const seenKeys = [];
       const longTasks = [];
       let longTaskObserver = null;
       try {
@@ -125,189 +127,199 @@ async function measureOfferStep(page, { markPrefix, key, tabName }) {
 
       const nextRaf = () => new Promise((resolve) => requestAnimationFrame(() => resolve(performance.now())));
 
-      const inputTs = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          window.removeEventListener("keydown", onKey, true);
-          reject(new Error(`Timed out waiting for keydown: ${key}`));
-        }, 15000);
-        function onKey(event) {
-          if (event.key.toLowerCase() !== targetKey) return;
-          clearTimeout(timer);
-          window.removeEventListener("keydown", onKey, true);
-          const now = performance.now();
-          performance.mark(`${markPrefix}-start`);
-          resolve(now);
-        }
-        window.addEventListener("keydown", onKey, true);
-      });
-
-      const rafGaps = [];
-      let lastRaf = inputTs;
-      let trackingRaf = true;
-      (function tick() {
-        if (!trackingRaf) return;
-        const now = performance.now();
-        rafGaps.push(now - lastRaf);
-        lastRaf = now;
-        requestAnimationFrame(tick);
-      })();
-
-      const waitForTab = () =>
-        new Promise((resolve, reject) => {
-          const check = () => {
-            const dialog = document.querySelector('[role="dialog"][aria-label="Offers"]');
-            if (!dialog) return false;
-            const tab = Array.from(dialog.querySelectorAll(".offer-view__tab")).find(
-              (el) => el.textContent?.trim() === tabName && el.getAttribute("aria-pressed") === "true"
-            );
-            if (!tab) return false;
-            const faces = Array.from(dialog.querySelectorAll(".offer-view__row .piece__face"));
-            if (!faces.length) return false;
-            const allStyled = faces.every((el) => getComputedStyle(el).backgroundImage.includes("/assets/"));
-            if (!allStyled) return false;
-            return { dialog, faces };
-          };
-
-          const existing = check();
-          if (existing) {
-            resolve({ ...existing, ts: performance.now(), hadDialogBeforeCheck: true });
-            return;
-          }
-
-          let dialogSeenTs = null;
+      const promise = (async () => {
+        const inputTs = await new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
-            observer.disconnect();
-            reject(new Error(`Timed out waiting for Offers tab "${tabName}"`));
+            window.removeEventListener("keydown", onKey, true);
+            reject(new Error(`Timed out waiting for keydown: ${key} (seen: ${JSON.stringify(seenKeys)})`));
           }, 15000);
-
-          const observer = new MutationObserver(() => {
+          function onKey(event) {
+            seenKeys.push({ key: event.key, code: event.code });
+            if (event.key.toLowerCase() !== targetKey && (!targetCode || event.code !== targetCode)) return;
+            clearTimeout(timer);
+            window.removeEventListener("keydown", onKey, true);
             const now = performance.now();
-            if (dialogSeenTs === null && document.querySelector('[role="dialog"][aria-label="Offers"]')) {
-              dialogSeenTs = now;
-            }
-            const found = check();
-            if (found) {
-              clearTimeout(timer);
-              observer.disconnect();
-              resolve({ ...found, ts: now, dialogSeenTs, hadDialogBeforeCheck: false });
-            }
-          });
-          observer.observe(document.body, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ["aria-pressed", "style", "class"],
-          });
+            performance.mark(`${markPrefix}-start`);
+            resolve(now);
+          }
+          window.addEventListener("keydown", onKey, true);
         });
 
-      const found = await waitForTab();
-      performance.mark(`${markPrefix}-dom`);
+        const rafGaps = [];
+        let lastRaf = inputTs;
+        let trackingRaf = true;
+        (function tick() {
+          if (!trackingRaf) return;
+          const now = performance.now();
+          rafGaps.push(now - lastRaf);
+          lastRaf = now;
+          requestAnimationFrame(tick);
+        })();
 
-      const firstRafTs = await nextRaf();
-      performance.mark(`${markPrefix}-raf1`);
-      const secondRafTs = await nextRaf();
-      performance.mark(`${markPrefix}-raf2`);
+        const waitForTab = () =>
+          new Promise((resolve, reject) => {
+            const check = () => {
+              const dialog = document.querySelector('[role="dialog"][aria-label="Offers"]');
+              if (!dialog) return false;
+              const tab = Array.from(dialog.querySelectorAll(".offer-view__tab")).find(
+                (el) => el.textContent?.trim() === tabName && el.getAttribute("aria-pressed") === "true"
+              );
+              if (!tab) return false;
+              const faces = Array.from(dialog.querySelectorAll(".offer-view__row .piece__face"));
+              if (!faces.length) return false;
+              const allStyled = faces.every((el) => getComputedStyle(el).backgroundImage.includes("/assets/"));
+              if (!allStyled) return false;
+              return { dialog, faces };
+            };
 
-      const row = found.dialog.querySelector(".offer-view__row");
-      const rawAnimations = row
-        ? row.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations !== Infinity)
-        : [];
-      const animationDetails = rawAnimations.map((a) => {
-        const timing = a.effect.getTiming();
-        const delay = Number(timing.delay ?? 0);
-        const duration = Number(timing.duration ?? 0);
+            const existing = check();
+            if (existing) {
+              resolve({ ...existing, ts: performance.now(), dialogSeenTs: null, hadDialogBeforeCheck: true });
+              return;
+            }
+
+            let dialogSeenTs = null;
+            const timer = setTimeout(() => {
+              observer.disconnect();
+              reject(new Error(`Timed out waiting for Offers tab "${tabName}"`));
+            }, 15000);
+
+            const observer = new MutationObserver(() => {
+              const now = performance.now();
+              if (dialogSeenTs === null && document.querySelector('[role="dialog"][aria-label="Offers"]')) {
+                dialogSeenTs = now;
+              }
+              const found = check();
+              if (found) {
+                clearTimeout(timer);
+                observer.disconnect();
+                resolve({ ...found, ts: now, dialogSeenTs, hadDialogBeforeCheck: false });
+              }
+            });
+            observer.observe(document.body, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+              attributeFilter: ["aria-pressed", "style", "class"],
+            });
+          });
+
+        const found = await waitForTab();
+        performance.mark(`${markPrefix}-dom`);
+
+        const firstRafTs = await nextRaf();
+        performance.mark(`${markPrefix}-raf1`);
+        const secondRafTs = await nextRaf();
+        performance.mark(`${markPrefix}-raf2`);
+
+        const row = found.dialog.querySelector(".offer-view__row");
+        const rawAnimations = row
+          ? row.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations !== Infinity)
+          : [];
+        const animationDetails = rawAnimations.map((a) => {
+          const timing = a.effect.getTiming();
+          const delay = Number(timing.delay ?? 0);
+          const duration = Number(timing.duration ?? 0);
+          return {
+            name: a.animationName ?? a.id ?? "animation",
+            delayMs: delay,
+            durationMs: duration,
+            endMs: delay + duration,
+          };
+        });
+        const expectedDealEndMs = animationDetails.reduce((max, a) => Math.max(max, a.endMs), 0);
+
+        await Promise.allSettled(rawAnimations.map((a) => a.finished));
+        const animationsSettledTs = performance.now();
+        performance.mark(`${markPrefix}-anim-settled`);
+
+        const postSettleRafTs = await nextRaf();
+        performance.mark(`${markPrefix}-end`);
+
+        // Give a tiny idle window for any trailing longtask observer entries or resource entries.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        trackingRaf = false;
+        if (longTaskObserver) longTaskObserver.disconnect();
+
+        const cards = found.faces.map((el) => {
+          const bg = getComputedStyle(el).backgroundImage;
+          const match = bg.match(/\/assets\/([^"')]+)/);
+          const rect = el.getBoundingClientRect();
+          return {
+            label: el.getAttribute("aria-label") ?? "",
+            sheetFile: match ? decodeURIComponent(match[1]) : null,
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          };
+        });
+
+        const allResources = performance.getEntriesByType("resource");
+        const newResources = allResources.slice(beforeResourceCount).map((entry) => ({
+          name: entry.name,
+          initiatorType: entry.initiatorType,
+          startOffsetMs: Math.round((entry.startTime - inputTs) * 100) / 100,
+          durationMs: Math.round(entry.duration * 100) / 100,
+          transferSize: entry.transferSize,
+          encodedBodySize: entry.encodedBodySize,
+          decodedBodySize: entry.decodedBodySize,
+          nextHopProtocol: entry.nextHopProtocol,
+          deliveryType: entry.deliveryType ?? "",
+        }));
+
+        const normalizedLongTasks = longTasks.map((t) => ({
+          name: t.name,
+          startOffsetMs: Math.round((t.startTime - inputTs) * 100) / 100,
+          durationMs: Math.round(t.durationMs * 100) / 100,
+        }));
+
+        const maxRafGapMs = rafGaps.length ? Math.max(...rafGaps) : 0;
+        const dialogSeenMs = found.dialogSeenTs !== null ? found.dialogSeenTs - inputTs : null;
+        const inputToDomMs = found.ts - inputTs;
+        const inputToFirstRafMs = firstRafTs - inputTs;
+        const inputToSecondRafMs = secondRafTs - inputTs;
+        const inputToAnimationsSettledMs = animationsSettledTs - inputTs;
+        const inputToPostSettleRafMs = postSettleRafTs - inputTs;
+        const nonAnimationOverheadMs = inputToPostSettleRafMs - expectedDealEndMs;
+
         return {
-          name: a.animationName ?? a.id ?? "animation",
-          delayMs: delay,
-          durationMs: duration,
-          endMs: delay + duration,
+          markPrefix,
+          key,
+          tabName,
+          cardCount: cards.length,
+          uniqueSheets: [...new Set(cards.map((c) => c.sheetFile).filter(Boolean))].sort(),
+          cards,
+          inputToDialogMs: dialogSeenMs !== null ? Math.round(dialogSeenMs * 100) / 100 : null,
+          inputToDomMs: Math.round(inputToDomMs * 100) / 100,
+          inputToFirstRafMs: Math.round(inputToFirstRafMs * 100) / 100,
+          inputToSecondRafMs: Math.round(inputToSecondRafMs * 100) / 100,
+          inputToAnimationsSettledMs: Math.round(inputToAnimationsSettledMs * 100) / 100,
+          inputToPostSettleRafMs: Math.round(inputToPostSettleRafMs * 100) / 100,
+          expectedDealAnimationMs: Math.round(expectedDealEndMs * 100) / 100,
+          nonAnimationOverheadMs: Math.round(nonAnimationOverheadMs * 100) / 100,
+          animationCount: animationDetails.length,
+          animations: animationDetails,
+          rafCount: rafGaps.length,
+          maxRafGapMs: Math.round(maxRafGapMs * 100) / 100,
+          rafGapsOver50ms: rafGaps.filter((g) => g >= 50).length,
+          longTasks: normalizedLongTasks,
+          newResources,
         };
-      });
-      const expectedDealEndMs = animationDetails.reduce((max, a) => Math.max(max, a.endMs), 0);
+      })();
 
-      await Promise.allSettled(rawAnimations.map((a) => a.finished));
-      const animationsSettledTs = performance.now();
-      performance.mark(`${markPrefix}-anim-settled`);
-
-      const postSettleRafTs = await nextRaf();
-      performance.mark(`${markPrefix}-end`);
-
-      // Give a tiny idle window for any trailing longtask observer entries or resource entries.
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      trackingRaf = false;
-      if (longTaskObserver) longTaskObserver.disconnect();
-
-      const cards = found.faces.map((el) => {
-        const bg = getComputedStyle(el).backgroundImage;
-        const match = bg.match(/\/assets\/([^"')]+)/);
-        const rect = el.getBoundingClientRect();
-        return {
-          label: el.getAttribute("aria-label") ?? "",
-          sheetFile: match ? decodeURIComponent(match[1]) : null,
-          width: Math.round(rect.width),
-          height: Math.round(rect.height),
-        };
-      });
-
-      const allResources = performance.getEntriesByType("resource");
-      const newResources = allResources.slice(beforeResourceCount).map((entry) => ({
-        name: entry.name,
-        initiatorType: entry.initiatorType,
-        startOffsetMs: Math.round((entry.startTime - inputTs) * 100) / 100,
-        durationMs: Math.round(entry.duration * 100) / 100,
-        transferSize: entry.transferSize,
-        encodedBodySize: entry.encodedBodySize,
-        decodedBodySize: entry.decodedBodySize,
-        nextHopProtocol: entry.nextHopProtocol,
-        deliveryType: entry.deliveryType ?? "",
-      }));
-
-      const normalizedLongTasks = longTasks.map((t) => ({
-        name: t.name,
-        startOffsetMs: Math.round((t.startTime - inputTs) * 100) / 100,
-        durationMs: Math.round(t.durationMs * 100) / 100,
-      }));
-
-      const maxRafGapMs = rafGaps.length ? Math.max(...rafGaps) : 0;
-      const dialogSeenMs = found.dialogSeenTs !== null ? found.dialogSeenTs - inputTs : null;
-      const inputToDomMs = found.ts - inputTs;
-      const inputToFirstRafMs = firstRafTs - inputTs;
-      const inputToSecondRafMs = secondRafTs - inputTs;
-      const inputToAnimationsSettledMs = animationsSettledTs - inputTs;
-      const inputToPostSettleRafMs = postSettleRafTs - inputTs;
-      const nonAnimationOverheadMs = inputToPostSettleRafMs - expectedDealEndMs;
-
-      return {
-        markPrefix,
-        key,
-        tabName,
-        cardCount: cards.length,
-        uniqueSheets: [...new Set(cards.map((c) => c.sheetFile).filter(Boolean))].sort(),
-        cards,
-        inputToDialogMs: dialogSeenMs !== null ? Math.round(dialogSeenMs * 100) / 100 : null,
-        inputToDomMs: Math.round(inputToDomMs * 100) / 100,
-        inputToFirstRafMs: Math.round(inputToFirstRafMs * 100) / 100,
-        inputToSecondRafMs: Math.round(inputToSecondRafMs * 100) / 100,
-        inputToAnimationsSettledMs: Math.round(inputToAnimationsSettledMs * 100) / 100,
-        inputToPostSettleRafMs: Math.round(inputToPostSettleRafMs * 100) / 100,
-        expectedDealAnimationMs: Math.round(expectedDealEndMs * 100) / 100,
-        nonAnimationOverheadMs: Math.round(nonAnimationOverheadMs * 100) / 100,
-        animationCount: animationDetails.length,
-        animations: animationDetails,
-        rafCount: rafGaps.length,
-        maxRafGapMs: Math.round(maxRafGapMs * 100) / 100,
-        rafGapsOver50ms: rafGaps.filter((g) => g >= 50).length,
-        longTasks: normalizedLongTasks,
-        newResources,
-      };
+      window.__offerProbe1450 = promise;
     },
     { markPrefix, key, tabName, beforeResourceCount }
   );
 
-  // Brief yield so the keydown listener is registered before Playwright dispatches the keypress.
-  await page.waitForTimeout(30);
+  // Step 2: Now that listener registration is confirmed, dispatch the keypress.
   await page.keyboard.press(key);
-  return probePromise;
+
+  // Step 3: Await the completed probe result.
+  return page.evaluate(async () => {
+    const result = await window.__offerProbe1450;
+    delete window.__offerProbe1450;
+    return result;
+  });
 }
 
 async function enterFirstRecon(page, meter) {
