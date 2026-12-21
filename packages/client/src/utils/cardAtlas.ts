@@ -374,14 +374,14 @@ const UNIT_DEFAULT_HEIGHT = 140;
 // Default display height for tactics (same as deed cards)
 const TACTIC_DEFAULT_HEIGHT = 180;
 
+const UNIT_SHEET_TYPES = ["elite", "regular"] as const;
+
 /**
  * Precompute all unit sprite styles.
  * Units have a different structure in atlas.json (nested by type with sheet reference).
  */
 function precomputeUnitStyles(atlasData: AtlasData, displayHeight: number): void {
-  const unitTypes = ["elite", "regular"] as const;
-
-  for (const unitType of unitTypes) {
+  for (const unitType of UNIT_SHEET_TYPES) {
     const units = atlasData.units[unitType];
     if (!units) continue;
 
@@ -718,17 +718,18 @@ export function getCardSpriteData(cardId: CardId): SpriteData | null {
 
 function findUnitPosition(unitId: string): UnitPosition | null {
   if (!storedAtlasData || unitId.startsWith("_")) return null;
-  const unitTypes = ["elite", "regular"] as const;
+  // Match precomputeUnitStyles' iteration order so the last entry wins on duplicate IDs.
+  let match: UnitPosition | null = null;
 
-  for (const unitType of unitTypes) {
+  for (const unitType of UNIT_SHEET_TYPES) {
     const units = storedAtlasData.units[unitType];
     const position = units?.[unitId];
     if (position && typeof position === "object" && "sheet" in position) {
-      return position;
+      match = position;
     }
   }
 
-  return null;
+  return match;
 }
 
 /**

@@ -23,7 +23,7 @@ if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
 fi
 
 ATLAS_MANIFEST_REL="atlas.json"
-STATIC_CACHE_CONTROL="public, max-age=31536000, immutable"
+STATIC_CACHE_CONTROL="public, max-age=604800"
 MANIFEST_CACHE_CONTROL="no-cache"
 
 find_non_manifest_assets() {

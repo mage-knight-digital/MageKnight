@@ -93,18 +93,13 @@ const CLIENT_DEV_PORT_TRIES = 64;
 
 const ASSET_PATH_PREFIX = "/assets/";
 const ATLAS_MANIFEST_PATH = "/assets/atlas.json";
-const STATIC_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
-const MANIFEST_CACHE_CONTROL = "no-cache";
+const ASSET_CACHE_CONTROL = "no-cache";
 
 function assetResponse(file: ReturnType<typeof Bun.file>, pathname: string): Response {
-  if (pathname === ATLAS_MANIFEST_PATH) {
+  const normalizedPath = pathname.replace(/\/{2,}/g, "/");
+  if (normalizedPath === ATLAS_MANIFEST_PATH || normalizedPath.startsWith(ASSET_PATH_PREFIX)) {
     return new Response(file, {
-      headers: { "Cache-Control": MANIFEST_CACHE_CONTROL },
-    });
-  }
-  if (pathname.startsWith(ASSET_PATH_PREFIX)) {
-    return new Response(file, {
-      headers: { "Cache-Control": STATIC_ASSET_CACHE_CONTROL },
+      headers: { "Cache-Control": ASSET_CACHE_CONTROL },
     });
   }
   return new Response(file);

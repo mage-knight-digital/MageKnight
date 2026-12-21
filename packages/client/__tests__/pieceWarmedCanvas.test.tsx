@@ -400,6 +400,18 @@ describe("Piece warmed Pixi canvas rendering", () => {
   it("guards getWarmedSheetSource against uncached, destroyed, zero-size, and non-drawable resources", async () => {
     const harness = createPixiDomHarness();
     const url = `/assets/${SHEET_AA_PART_1}`;
+    const prevHtmlImageElement = Reflect.get(globalThis, "HTMLImageElement");
+    const prevOffscreenCanvas = Reflect.get(globalThis, "OffscreenCanvas");
+    Reflect.set(globalThis, "HTMLImageElement", harness.dom.HTMLImageElement);
+
+    class MockOffscreenCanvas {
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+    }
 
     try {
       expect(getWarmedSheetSource(url)).toBeNull();
@@ -421,11 +433,219 @@ describe("Piece warmed Pixi canvas rendering", () => {
       Assets.cache.remove(url);
 
       // Destroyed TextureSource
-      const destroyed = createWarmedTexture(harness.dom.document, 200, 200);
-      destroyed.texture.source.destroy();
-      Assets.cache.set(url, destroyed.texture);
+      const destroyedSource = createWarmedTexture(harness.dom.document, 200, 200);
+      destroyedSource.texture.source.destroy();
+      Assets.cache.set(url, destroyedSource.texture);
       expect(getWarmedSheetSource(url)).toBeNull();
+      Assets.cache.remove(url);
+
+      // Destroyed Texture (with intact source)
+      const destroyedTexture = createWarmedTexture(harness.dom.document, 200, 200);
+      destroyedTexture.texture.destroy(false);
+      Assets.cache.set(url, destroyedTexture.texture);
+      expect(getWarmedSheetSource(url)).toBeNull();
+      Assets.cache.remove(url);
+
+      // HTMLImageElement states: incomplete, complete with naturalWidth === 0, valid
+      const img = harness.dom.document.createElement("img");
+      Object.defineProperty(img, "complete", { value: false, configurable: true });
+      Object.defineProperty(img, "naturalWidth", { value: 400, configurable: true });
+      Object.defineProperty(img, "naturalHeight", { value: 600, configurable: true });
+      const imgSource = new TextureSource({ width: 400, height: 600 });
+      Object.defineProperty(imgSource, "resource", { value: img, configurable: true });
+      Assets.cache.set(url, new Texture({ source: imgSource }));
+      expect(getWarmedSheetSource(url)).toBeNull();
+
+      Object.defineProperty(img, "complete", { value: true, configurable: true });
+      Object.defineProperty(img, "naturalWidth", { value: 0, configurable: true });
+      expect(getWarmedSheetSource(url)).toBeNull();
+
+      Object.defineProperty(img, "naturalWidth", { value: 400, configurable: true });
+      expect(getWarmedSheetSource(url)).toBe(img as unknown as CanvasImageSource);
+      Assets.cache.remove(url);
+
+      // OffscreenCanvas states: zero-size rejected, positive-size accepted
+      Reflect.set(globalThis, "OffscreenCanvas", MockOffscreenCanvas);
+      const offscreenZero = new MockOffscreenCanvas(0, 100);
+      const offscreenSource = new TextureSource({ width: 100, height: 100 });
+      Object.defineProperty(offscreenSource, "resource", { value: offscreenZero, configurable: true });
+      Assets.cache.set(url, new Texture({ source: offscreenSource }));
+      expect(getWarmedSheetSource(url)).toBeNull();
+
+      const offscreenValid = new MockOffscreenCanvas(800, 1200);
+      Object.defineProperty(offscreenSource, "resource", { value: offscreenValid, configurable: true });
+      expect(getWarmedSheetSource(url)).toBe(offscreenValid as unknown as CanvasImageSource);
+      Assets.cache.remove(url);
     } finally {
+      if (prevHtmlImageElement === undefined) {
+        Reflect.deleteProperty(globalThis, "HTMLImageElement");
+      } else {
+        Reflect.set(globalThis, "HTMLImageElement", prevHtmlImageElement);
+      }
+      if (prevOffscreenCanvas === undefined) {
+        Reflect.deleteProperty(globalThis, "OffscreenCanvas");
+      } else {
+        Reflect.set(globalThis, "OffscreenCanvas", prevOffscreenCanvas);
+      }
+      await harness.cleanup();
+    }
+  });
+
+  it("clamps canvas DPR at 2, caps backing pixels at source rect dimensions, redraws on height change, and recovers when warmedSource changes", async () => {
+    const harness = createPixiDomHarness();
+    const fetchSpy = stubAtlasFetch();
+    const prevDpr = Reflect.get(harness.dom, "devicePixelRatio");
+    const drawCalls: DrawImageCall[] = [];
+    const canvasProto = harness.dom.HTMLCanvasElement.prototype as unknown as {
+      getContext: (type: string) => unknown;
+    };
+
+    try {
+      await loadAtlas();
+      const spriteData = getCardSpriteData(CARD_MAXIMAL_EFFECT)!;
+      const rect = getInsetSpriteSourceRect(spriteData);
+      const warmedA = createWarmedTexture(harness.dom.document, 8000, 4200);
+      Assets.cache.set(spriteData.src, warmedA.texture);
+
+      canvasProto.getContext = () => ({
+        imageSmoothingEnabled: false,
+        imageSmoothingQuality: "low",
+        clearRect: () => {},
+        drawImage: (
+          source: unknown,
+          sx: number,
+          sy: number,
+          sw: number,
+          sh: number,
+          dx: number,
+          dy: number,
+          dw: number,
+          dh: number,
+        ) => {
+          drawCalls.push({ source, sx, sy, sw, sh, dx, dy, dw, dh });
+        },
+      });
+
+      // 1. DPR > 2 clamps to 2
+      Object.defineProperty(harness.dom, "devicePixelRatio", { value: 3, configurable: true });
+      await act(async () => {
+        harness.root.render(
+          <Piece
+            kind={PIECE_CARD}
+            artId={CARD_MAXIMAL_EFFECT}
+            name="Maximal Effect"
+            height={180}
+          />,
+        );
+      });
+
+      const firstCanvas = harness.host.querySelector("canvas.piece__canvas") as HTMLCanvasElement;
+      expect(firstCanvas.width).toBe(Math.round(180 * rect.aspectRatio * 2));
+      expect(firstCanvas.height).toBe(360);
+      expect(drawCalls).toHaveLength(1);
+
+      // 2. Height change redraws the same <canvas> element
+      await act(async () => {
+        harness.root.render(
+          <Piece
+            kind={PIECE_CARD}
+            artId={CARD_MAXIMAL_EFFECT}
+            name="Maximal Effect"
+            height={240}
+          />,
+        );
+      });
+
+      const resizedCanvas = harness.host.querySelector("canvas.piece__canvas") as HTMLCanvasElement;
+      expect(resizedCanvas).toBe(firstCanvas);
+      expect(resizedCanvas.width).toBe(Math.round(240 * rect.aspectRatio * 2));
+      expect(resizedCanvas.height).toBe(480);
+      expect(drawCalls).toHaveLength(2);
+
+      // 3. Large height caps backing dimensions at source rect sw/sh
+      await act(async () => {
+        harness.root.render(
+          <Piece
+            kind={PIECE_CARD}
+            artId={CARD_MAXIMAL_EFFECT}
+            name="Maximal Effect"
+            height={2000}
+          />,
+        );
+      });
+
+      const cappedCanvas = harness.host.querySelector("canvas.piece__canvas") as HTMLCanvasElement;
+      expect(cappedCanvas.width).toBe(Math.round(rect.sw));
+      expect(cappedCanvas.height).toBe(Math.round(rect.sh));
+      expect(drawCalls).toHaveLength(3);
+
+      // 4. failedDraw recovers cleanly when warmedSource changes for the same drawKey
+      drawCalls.length = 0;
+      canvasProto.getContext = () => ({
+        imageSmoothingEnabled: false,
+        imageSmoothingQuality: "low",
+        clearRect: () => {},
+        drawImage: (
+          source: unknown,
+          sx: number,
+          sy: number,
+          sw: number,
+          sh: number,
+          dx: number,
+          dy: number,
+          dw: number,
+          dh: number,
+        ) => {
+          if (source === warmedA.resource) {
+            throw new Error("closed bitmap");
+          }
+          drawCalls.push({ source, sx, sy, sw, sh, dx, dy, dw, dh });
+        },
+      });
+
+      // Unmount and remount so the failing draw runs against warmedA
+      await act(async () => {
+        harness.root.render(null);
+      });
+      await act(async () => {
+        harness.root.render(
+          <Piece
+            kind={PIECE_CARD}
+            artId={CARD_MAXIMAL_EFFECT}
+            name="Maximal Effect"
+            height={180}
+          />,
+        );
+      });
+
+      let face = harness.host.querySelector(".piece__face") as HTMLElement;
+      expect(face.querySelector("canvas")).toBeNull();
+      expect(face.getAttribute("data-sprite-src")).toBeNull();
+
+      // Swap warmed source under the same URL key; Piece retries and recovers
+      const warmedB = createWarmedTexture(harness.dom.document, 8000, 4200);
+      Assets.cache.remove(spriteData.src);
+      Assets.cache.set(spriteData.src, warmedB.texture);
+
+      await act(async () => {
+        harness.root.render(
+          <Piece
+            kind={PIECE_CARD}
+            artId={CARD_MAXIMAL_EFFECT}
+            name="Maximal Effect"
+            height={180}
+          />,
+        );
+      });
+
+      face = harness.host.querySelector(".piece__face") as HTMLElement;
+      expect(face.querySelector("canvas.piece__canvas")).not.toBeNull();
+      expect(face.getAttribute("data-sprite-src")).toBe(spriteData.src);
+      expect(drawCalls).toHaveLength(1);
+      expect(drawCalls[0]!.source).toBe(warmedB.resource);
+    } finally {
+      Object.defineProperty(harness.dom, "devicePixelRatio", { value: prevDpr, configurable: true });
+      fetchSpy.mockRestore();
       await harness.cleanup();
     }
   });
