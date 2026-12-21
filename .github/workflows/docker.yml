@@ -86,7 +86,7 @@ jobs:
       - uses: docker/setup-buildx-action@v4
 
       # Promote mk-client:latest first and mk-server:latest last so mk-server:latest
-      # acts as the single commit-pointer read by mage-knight-deploy.
+      # updates only after the matching client image is already available.
       - name: Promote matched image pair to latest
         run: |
           docker buildx imagetools create -t "ghcr.io/${{ github.repository_owner }}/mk-client:latest" "ghcr.io/${{ github.repository_owner }}/mk-client:${{ github.sha }}"

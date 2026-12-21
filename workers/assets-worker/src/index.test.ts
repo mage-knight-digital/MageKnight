@@ -203,6 +203,26 @@ describe("mageknight-assets worker", () => {
       status: 400,
       message: "Invalid asset path",
     });
+    expect(resolveAssetKey("/mageknight/v1/assets/foo%01bar.png")).toEqual({
+      ok: false,
+      status: 400,
+      message: "Invalid asset path",
+    });
+    expect(resolveAssetKey("/mageknight/v1/assets/foo%0abar.png")).toEqual({
+      ok: false,
+      status: 400,
+      message: "Invalid asset path",
+    });
+    expect(resolveAssetKey("/mageknight/v1/assets/foo%1fbar.png")).toEqual({
+      ok: false,
+      status: 400,
+      message: "Invalid asset path",
+    });
+    expect(resolveAssetKey("/mageknight/v1/assets/foo%7fbar.png")).toEqual({
+      ok: false,
+      status: 400,
+      message: "Invalid asset path",
+    });
     expect(
       resolveAssetKey("/mageknight/v1/assets/tiles/starting_a.png"),
     ).toEqual({
@@ -320,9 +340,97 @@ describe("mageknight-assets worker", () => {
     );
     expect(notModifiedDateRes.status).toBe(304);
     expect(calledGet).toBe(false);
+
+    // Weak comparison, quoted comma, and literal backslash (RFC 9110 §8.8.3) tested on HEAD
+    // so GET's `?? 304` fallback cannot mask a broken precondition evaluator.
+    const weakHeadRes = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v1/assets/tiles/starting_a.png`, {
+        method: "HEAD",
+        headers: { "If-None-Match": 'W/"etag-123"' },
+      }),
+      env,
+    );
+    expect(weakHeadRes.status).toBe(304);
+
+    const commaEtagRes = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v1/assets/tiles/starting_a.png`, {
+        method: "HEAD",
+        headers: { "If-None-Match": '"x", "a,b"' },
+      }),
+      makeEnv({
+        head: async () => makeR2Object({ size: 10, etag: '"a,b"' }),
+      }),
+    );
+    expect(commaEtagRes.status).toBe(304);
+
+    const backslashEtagRes = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v1/assets/tiles/starting_a.png`, {
+        method: "HEAD",
+        headers: { "If-None-Match": '"foo\\", "other"' },
+      }),
+      makeEnv({
+        head: async () => makeR2Object({ size: 10, etag: '"foo\\"' }),
+      }),
+    );
+    expect(backslashEtagRes.status).toBe(304);
+
+    // Non-HTTP-date values and impossible calendar dates must be ignored (RFC 9110 §5.6.7).
+    for (const [headerName, headerValue] of [
+      ["If-Unmodified-Since", "1"],
+      ["If-Modified-Since", "9999"],
+      ["If-Unmodified-Since", "2026-12-20T00:00:00Z"],
+      ["If-Modified-Since", "Sun, 31 Feb 2026 00:00:00 GMT"],
+    ] as const) {
+      const ignoredDateRes = await worker.fetch(
+        new Request(`${BASE_URL}/mageknight/v1/assets/tiles/starting_a.png`, {
+          method: "HEAD",
+          headers: { [headerName]: headerValue },
+        }),
+        env,
+      );
+      expect(ignoredDateRes.status).toBe(200);
+    }
+
+    // Valid rfc850-date and asctime-date formats are accepted.
+    const rfc850Res = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v1/assets/tiles/starting_a.png`, {
+        method: "HEAD",
+        headers: { "If-Modified-Since": "Sunday, 20-Dec-26 00:00:00 GMT" },
+      }),
+      env,
+    );
+    expect(rfc850Res.status).toBe(304);
+
+    // Full-timestamp 50-year cutoff (RFC 9110 §5.6.7): +50 years + 10 days resolves to 1976, not 2076.
+    const futureCutoffDate = new Date();
+    futureCutoffDate.setUTCFullYear(futureCutoffDate.getUTCFullYear() + 50);
+    futureCutoffDate.setUTCDate(futureCutoffDate.getUTCDate() + 10);
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const dd = String(futureCutoffDate.getUTCDate()).padStart(2, "0");
+    const mmm = months[futureCutoffDate.getUTCMonth()];
+    const yy = String(futureCutoffDate.getUTCFullYear() % 100).padStart(2, "0");
+    const rfc850CutoffRes = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v1/assets/tiles/starting_a.png`, {
+        method: "HEAD",
+        headers: {
+          "If-Unmodified-Since": `Sunday, ${dd}-${mmm}-${yy} 00:00:00 GMT`,
+        },
+      }),
+      env,
+    );
+    expect(rfc850CutoffRes.status).toBe(412);
+
+    const asctimeRes = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v1/assets/tiles/starting_a.png`, {
+        method: "HEAD",
+        headers: { "If-Modified-Since": "Sun Dec 20 00:00:00 2026" },
+      }),
+      env,
+    );
+    expect(asctimeRes.status).toBe(304);
   });
 
-  it("forwards onlyIf to R2 and evaluates precondition precedence for 304 vs 412", async () => {
+  it("sanitizes conditional headers before R2 get() and evaluates 304 vs 412 precedence", async () => {
     let seenOptions: R2GetOptions | undefined;
     const req1 = new Request(`${BASE_URL}/mageknight/v1/assets/atlas.json`, {
       headers: { "If-None-Match": '"etag-123"' },
@@ -336,13 +444,64 @@ describe("mageknight-assets worker", () => {
         },
       }),
     );
-    expect(seenOptions?.onlyIf).toBe(req1.headers);
+    expect(seenOptions?.onlyIf).toBeInstanceOf(Headers);
+    expect((seenOptions?.onlyIf as Headers).get("If-None-Match")).toBe(
+      '"etag-123"',
+    );
     expect(seenOptions?.range).toBeUndefined();
     expect(res1.status).toBe(304);
     expect(res1.headers.get("ETag")).toBe('"etag-123"');
     expect(res1.headers.get("Last-Modified")).toBe(
       DEFAULT_UPLOADED.toUTCString(),
     );
+
+    // Malformed ETag/date headers must be omitted before R2 get() so workerd never throws 502.
+    for (const [headerName, headerValue] of [
+      ["If-None-Match", "W/abc"],
+      ["If-None-Match", '"unclosed'],
+      ["If-Match", '"a" "b"'],
+      ["If-None-Match", '""W/"abc""'],
+      ["If-None-Match", '"W/\\"abc\\""'],
+      ["If-Unmodified-Since", "1"],
+    ] as const) {
+      let seenMalformedOptions: R2GetOptions | undefined;
+      const malformedRes = await worker.fetch(
+        new Request(`${BASE_URL}/mageknight/v1/assets/atlas.json`, {
+          headers: { [headerName]: headerValue },
+        }),
+        makeEnv({
+          get: async (_key, options) => {
+            seenMalformedOptions = options;
+            return makeR2Object({ body: '{"ok":true}' });
+          },
+        }),
+      );
+      expect(seenMalformedOptions?.onlyIf).toBeUndefined();
+      expect(malformedRes.status).toBe(200);
+    }
+
+    // Invalid If-Match is stripped while valid If-None-Match is still forwarded.
+    let seenMixedOptions: R2GetOptions | undefined;
+    const mixedRes = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v1/assets/atlas.json`, {
+        headers: {
+          "If-Match": "W/abc",
+          "If-None-Match": '"etag-123"',
+        },
+      }),
+      makeEnv({
+        get: async (_key, options) => {
+          seenMixedOptions = options;
+          return makeR2Object({ preconditionFailed: true });
+        },
+      }),
+    );
+    expect(seenMixedOptions?.onlyIf).toBeInstanceOf(Headers);
+    expect((seenMixedOptions?.onlyIf as Headers).get("If-Match")).toBeNull();
+    expect((seenMixedOptions?.onlyIf as Headers).get("If-None-Match")).toBe(
+      '"etag-123"',
+    );
+    expect(mixedRes.status).toBe(304);
 
     const req2 = new Request(`${BASE_URL}/mageknight/v1/assets/atlas.json`, {
       headers: { "If-Match": '"other-etag"' },
@@ -356,7 +515,9 @@ describe("mageknight-assets worker", () => {
         },
       }),
     );
-    expect(seenOptions?.onlyIf).toBe(req2.headers);
+    expect((seenOptions?.onlyIf as Headers).get("If-Match")).toBe(
+      '"other-etag"',
+    );
     expect(res2.status).toBe(412);
 
     // Matching If-Match + matching If-None-Match must yield 304, not 412.
@@ -444,7 +605,7 @@ describe("mageknight-assets worker", () => {
         },
       }),
     );
-    expect(seenOptions?.onlyIf).toBe(rangeReq.headers);
+    expect(seenOptions?.onlyIf).toBeUndefined();
     expect(seenOptions?.range).toBe(rangeReq.headers);
     expect(partialRes.status).toBe(206);
     expect(partialRes.headers.get("Content-Range")).toBe("bytes 0-3/100");
@@ -468,7 +629,7 @@ describe("mageknight-assets worker", () => {
         },
       }),
     );
-    expect(seenOptions?.onlyIf).toBe(ifRangeReq.headers);
+    expect(seenOptions?.onlyIf).toBeUndefined();
     expect(seenOptions?.range).toBeUndefined();
     expect(ifRangeRes.status).toBe(200);
     expect(ifRangeRes.headers.get("Content-Range")).toBeNull();

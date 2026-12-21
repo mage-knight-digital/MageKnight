@@ -61,6 +61,12 @@ jobs:
       - name: bun test (client)
         run: bun run --filter @mage-knight/client test
 
+      - name: workers/assets-worker (tsc + bun test)
+        run: |
+          cd workers/assets-worker
+          bunx tsc --noEmit
+          bun test
+
       - name: oxlint (packages/*/src)
         run: bun run lint
 

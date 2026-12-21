@@ -61,6 +61,16 @@ function inferContentType(key: string): string | null {
   return CONTENT_TYPES_BY_EXT.get(ext) ?? null;
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function resolveAssetKey(
   pathname: string,
 ): { ok: true; key: string } | { ok: false; status: 400 | 404; message: string } {
@@ -88,7 +98,7 @@ export function resolveAssetKey(
       decoded === ".." ||
       decoded.includes("/") ||
       decoded.includes("\\") ||
-      decoded.includes("\0")
+      hasControlChar(decoded)
     ) {
       return { ok: false, status: 400, message: "Invalid asset path" };
     }
@@ -178,7 +188,43 @@ function logStorageError(method: string, key: string, error: unknown): void {
   );
 }
 
-function parseEntityTagList(headerValue: string): string[] {
+const HTTP_MONTHS = new Map<string, number>([
+  ["Jan", 0],
+  ["Feb", 1],
+  ["Mar", 2],
+  ["Apr", 3],
+  ["May", 4],
+  ["Jun", 5],
+  ["Jul", 6],
+  ["Aug", 7],
+  ["Sep", 8],
+  ["Oct", 9],
+  ["Nov", 10],
+  ["Dec", 11],
+]);
+
+// RFC 9110 §5.6.7 HTTP-date formats.
+const IMF_FIXDATE_RE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const RFC850_DATE_RE =
+  /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const ASCTIME_DATE_RE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+
+function isEtagChar(code: number): boolean {
+  // RFC 9110 §8.8.3: etagc = %x21 / %x23-7E / obs-text (backslash is literal, not an escape).
+  return (
+    code === 0x21 ||
+    (code >= 0x23 && code <= 0x7e) ||
+    (code >= 0x80 && code <= 0xff)
+  );
+}
+
+function parseEntityTagList(headerValue: string): string[] | null {
+  if (headerValue.trim() === "*") {
+    return ["*"];
+  }
+
   const tags: string[] = [];
   let i = 0;
   while (i < headerValue.length) {
@@ -198,34 +244,48 @@ function parseEntityTagList(headerValue: string): string[] {
     } else if (headerValue[i] === '"') {
       i += 1;
     } else {
-      while (i < headerValue.length && headerValue[i] !== ",") {
-        i += 1;
-      }
-      const token = headerValue.slice(start, i).trim();
-      if (token.length > 0) tags.push(token);
-      continue;
+      return null;
     }
 
+    let closed = false;
     while (i < headerValue.length) {
-      const ch = headerValue[i];
-      if (ch === "\\" && i + 1 < headerValue.length) {
-        i += 2;
-        continue;
+      const code = headerValue.charCodeAt(i);
+      if (code === 0x22) {
+        i += 1;
+        closed = true;
+        break;
+      }
+      if (!isEtagChar(code)) {
+        return null;
       }
       i += 1;
-      if (ch === '"') break;
+    }
+    if (!closed) {
+      return null;
     }
     tags.push(headerValue.slice(start, i));
+
+    while (
+      i < headerValue.length &&
+      (headerValue[i] === " " || headerValue[i] === "\t")
+    ) {
+      i += 1;
+    }
+    if (i < headerValue.length) {
+      if (headerValue[i] !== ",") {
+        return null;
+      }
+      i += 1;
+    }
   }
-  return tags;
+  return tags.length > 0 ? tags : null;
 }
 
 function matchesEntityTag(
-  headerValue: string,
+  tags: string[],
   objectEtag: string,
   weakComparison: boolean,
 ): boolean {
-  const tags = parseEntityTagList(headerValue);
   if (tags.includes("*")) return true;
 
   const objectIsWeak = objectEtag.startsWith("W/");
@@ -241,10 +301,137 @@ function matchesEntityTag(
   });
 }
 
+function buildValidatedUtcTimestamp(
+  year: number,
+  monthName: string,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+): number | null {
+  const month = HTTP_MONTHS.get(monthName);
+  if (month === undefined) return null;
+  if (
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    return null;
+  }
+  const ms = Date.UTC(year, month, day, hour, minute, second);
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month ||
+    check.getUTCDate() !== day ||
+    check.getUTCHours() !== hour ||
+    check.getUTCMinutes() !== minute ||
+    check.getUTCSeconds() !== second
+  ) {
+    return null;
+  }
+  return ms;
+}
+
 function parseHttpDate(value: string | null): number | null {
   if (value === null) return null;
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? null : parsed;
+  const trimmed = value.trim();
+
+  let match = IMF_FIXDATE_RE.exec(trimmed);
+  if (match !== null) {
+    return buildValidatedUtcTimestamp(
+      Number(match[3]),
+      match[2] ?? "",
+      Number(match[1]),
+      Number(match[4]),
+      Number(match[5]),
+      Number(match[6]),
+    );
+  }
+
+  match = RFC850_DATE_RE.exec(trimmed);
+  if (match !== null) {
+    const twoDigitYear = Number(match[3]);
+    const monthName = match[2] ?? "";
+    const day = Number(match[1]);
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = Number(match[6]);
+    const now = new Date();
+    const currentYear = now.getUTCFullYear();
+    const centuryBase = Math.floor(currentYear / 100) * 100;
+    const fiftyYearsAheadMs = Date.UTC(
+      currentYear + 50,
+      now.getUTCMonth(),
+      now.getUTCDate(),
+      now.getUTCHours(),
+      now.getUTCMinutes(),
+      now.getUTCSeconds(),
+    );
+    let year = centuryBase + twoDigitYear;
+    const candidateMs = buildValidatedUtcTimestamp(
+      year,
+      monthName,
+      day,
+      hour,
+      minute,
+      second,
+    );
+    if (candidateMs !== null && candidateMs > fiftyYearsAheadMs) {
+      year -= 100;
+    } else if (candidateMs === null && year - currentYear > 50) {
+      year -= 100;
+    } else if (currentYear - year > 50) {
+      year += 100;
+    }
+    return buildValidatedUtcTimestamp(
+      year,
+      monthName,
+      day,
+      hour,
+      minute,
+      second,
+    );
+  }
+
+  match = ASCTIME_DATE_RE.exec(trimmed);
+  if (match !== null) {
+    return buildValidatedUtcTimestamp(
+      Number(match[6]),
+      match[1] ?? "",
+      Number((match[2] ?? "").trim()),
+      Number(match[3]),
+      Number(match[4]),
+      Number(match[5]),
+    );
+  }
+
+  return null;
+}
+
+function sanitizeConditionalHeaders(headers: Headers): Headers | undefined {
+  const sanitized = new Headers();
+  let hasAny = false;
+
+  for (const name of ["If-Match", "If-None-Match"]) {
+    const value = headers.get(name);
+    if (value !== null && parseEntityTagList(value) !== null) {
+      sanitized.set(name, value);
+      hasAny = true;
+    }
+  }
+
+  for (const name of ["If-Unmodified-Since", "If-Modified-Since"]) {
+    const value = headers.get(name);
+    if (value !== null && parseHttpDate(value) !== null) {
+      sanitized.set(name, value);
+      hasAny = true;
+    }
+  }
+
+  return hasAny ? sanitized : undefined;
 }
 
 function evaluatePreconditions(
@@ -254,8 +441,9 @@ function evaluatePreconditions(
   const lastModifiedMs = Math.floor(object.uploaded.getTime() / 1000) * 1000;
 
   const ifMatch = headers.get("If-Match");
-  if (ifMatch !== null) {
-    if (!matchesEntityTag(ifMatch, object.httpEtag, false)) {
+  const ifMatchTags = ifMatch !== null ? parseEntityTagList(ifMatch) : null;
+  if (ifMatchTags !== null) {
+    if (!matchesEntityTag(ifMatchTags, object.httpEtag, false)) {
       return 412;
     }
   } else {
@@ -268,8 +456,10 @@ function evaluatePreconditions(
   }
 
   const ifNoneMatch = headers.get("If-None-Match");
-  if (ifNoneMatch !== null) {
-    if (matchesEntityTag(ifNoneMatch, object.httpEtag, true)) {
+  const ifNoneMatchTags =
+    ifNoneMatch !== null ? parseEntityTagList(ifNoneMatch) : null;
+  if (ifNoneMatchTags !== null) {
+    if (matchesEntityTag(ifNoneMatchTags, object.httpEtag, true)) {
       return 304;
     }
   } else {
@@ -305,13 +495,14 @@ async function handleGet(
   request: Request,
   env: Env,
 ): Promise<Response> {
+  const sanitizedOnlyIf = sanitizeConditionalHeaders(request.headers);
   const useRange =
     request.headers.has("Range") && !request.headers.has("If-Range");
 
   let object: R2Object | null;
   try {
     object = await env.ASSETS_BUCKET.get(key, {
-      onlyIf: request.headers,
+      ...(sanitizedOnlyIf !== undefined ? { onlyIf: sanitizedOnlyIf } : {}),
       ...(useRange ? { range: request.headers } : {}),
     });
   } catch (error) {
@@ -334,7 +525,8 @@ async function handleGet(
   const headers = buildObjectHeaders(object, key, request);
 
   if (!hasBody(object)) {
-    const failedStatus = evaluatePreconditions(request.headers, object) ?? 304;
+    const failedStatus =
+      evaluatePreconditions(sanitizedOnlyIf ?? new Headers(), object) ?? 304;
     return new Response(null, { status: failedStatus, headers });
   }
 
