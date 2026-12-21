@@ -28,7 +28,12 @@ async function serveFile(req: Request, root: string, prefix: string) {
   if (!target) return missing();
   if (!target.startsWith(root + sep)) return forbidden();
   const file = Bun.file(target);
-  return await file.exists() ? new Response(file) : missing();
+  if (!(await file.exists())) return missing();
+  if (root === assets) {
+    const cacheControl = name === "atlas.json" ? "no-cache" : "public, max-age=604800";
+    return new Response(file, { headers: { "Cache-Control": cacheControl } });
+  }
+  return new Response(file);
 }
 
 const server = Bun.serve({

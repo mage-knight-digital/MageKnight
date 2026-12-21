@@ -90,15 +90,19 @@ async function cards(page, selector, sheet, png) {
     const ctx = canvas.getContext("2d", {willReadFrequently:true});
     return Array.from(document.querySelectorAll(selector), el => {
       const { x,y,width:w,height:h } = el.getBoundingClientRect();
+      const spriteSrc = el.getAttribute("data-sprite-src") ?? "";
+      const canvas = el.querySelector("canvas.piece__canvas");
       const bg = getComputedStyle(el).backgroundImage;
+      const usesWarmedCanvas = Boolean(canvas && canvas.width > 0 && canvas.height > 0 && allowedFiles.some(file => spriteSrc.includes("/assets/" + file)));
+      const usesCssBg = allowedFiles.some(file => bg.includes("/assets/" + file));
       if (!el.checkVisibility({opacityProperty: true, visibilityProperty: true}) ||
           !el.contains(document.elementFromPoint(x+w/2, y+h/2)) ||
-          !allowedFiles.some(file => bg.includes("/assets/" + file)) ||
+          (!usesWarmedCanvas && !usesCssBg) ||
           x < 0 || y < 0 || x+w > image.width+1 || y+h > image.height+1)
         throw Error("Invalid sprite: " + el.outerHTML);
       ctx.drawImage(image,x+w*.1,y+h*.1,w*.8,h*.8,0,0,64,64);
       const pixels = ctx.getImageData(0,0,64,64).data;
-      return { name: el.ariaLabel, colors: new Set(new Uint32Array(pixels.buffer)).size };
+      return { name: el.ariaLabel, mode: usesWarmedCanvas ? "canvas" : "css", colors: new Set(new Uint32Array(pixels.buffer)).size };
     });
   }, { selector, sheet, data: png.toString("base64") });
   assert.ok(stats.length && stats.every(c => c.colors > 100), JSON.stringify(stats));

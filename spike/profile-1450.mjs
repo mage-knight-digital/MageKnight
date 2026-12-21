@@ -167,7 +167,13 @@ async function measureOfferStep(page, { markPrefix, key, tabName }) {
               if (!tab) return false;
               const faces = Array.from(dialog.querySelectorAll(".offer-view__row .piece__face"));
               if (!faces.length) return false;
-              const allStyled = faces.every((el) => getComputedStyle(el).backgroundImage.includes("/assets/"));
+              const allStyled = faces.every((el) => {
+                const spriteSrc = el.getAttribute("data-sprite-src") ?? "";
+                const canvas = el.querySelector("canvas.piece__canvas");
+                const hasCanvas = Boolean(canvas && canvas.width > 0 && canvas.height > 0 && spriteSrc.includes("/assets/"));
+                const hasCss = getComputedStyle(el).backgroundImage.includes("/assets/");
+                return hasCanvas || hasCss;
+              });
               if (!allStyled) return false;
               return { dialog, faces };
             };
@@ -242,11 +248,15 @@ async function measureOfferStep(page, { markPrefix, key, tabName }) {
         if (longTaskObserver) longTaskObserver.disconnect();
 
         const cards = found.faces.map((el) => {
-          const bg = getComputedStyle(el).backgroundImage;
-          const match = bg.match(/\/assets\/([^"')]+)/);
+          const spriteSrc = el.getAttribute("data-sprite-src") ?? "";
+          const canvas = el.querySelector("canvas.piece__canvas");
+          const hasCanvas = Boolean(canvas && canvas.width > 0 && canvas.height > 0 && spriteSrc.includes("/assets/"));
+          const sourceUrl = hasCanvas ? spriteSrc : getComputedStyle(el).backgroundImage;
+          const match = sourceUrl.match(/\/assets\/([^"')]+)/);
           const rect = el.getBoundingClientRect();
           return {
             label: el.getAttribute("aria-label") ?? "",
+            renderMode: hasCanvas ? "canvas" : "css",
             sheetFile: match ? decodeURIComponent(match[1]) : null,
             width: Math.round(rect.width),
             height: Math.round(rect.height),
