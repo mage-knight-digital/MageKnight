@@ -89,7 +89,6 @@ export class NetworkObserver {
   private readonly errors: string[] = [];
   private readonly warnings: string[] = [];
   private readonly frames: ObservedWsFrame[] = [];
-  private readonly allowPatterns: RegExp[] = [];
   private readonly waiters: PendingWaiter[] = [];
   private readonly requestedAssets = new Set<string>();
   private readonly options: NetworkObserverOptions;
@@ -99,14 +98,7 @@ export class NetworkObserver {
     this.options = options;
   }
 
-  allowError(pattern: RegExp): void {
-    this.allowPatterns.push(pattern);
-  }
-
   private recordError(message: string): void {
-    if (this.allowPatterns.some((pattern) => pattern.test(message))) {
-      return;
-    }
     this.errors.push(message);
   }
 

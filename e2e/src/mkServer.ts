@@ -122,27 +122,40 @@ async function stopChild(child: ChildProcess): Promise<void> {
     return;
   }
 
-  await new Promise<void>((resolveStop) => {
+  await new Promise<void>((resolveStop, rejectStop) => {
     let settled = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     let safetyTimer: ReturnType<typeof setTimeout> | undefined;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
+    const clearTimers = () => {
       if (killTimer) clearTimeout(killTimer);
       if (safetyTimer) clearTimeout(safetyTimer);
-      activeChildren.delete(child);
-      resolveStop();
     };
-    child.once("exit", finish);
+    const onExit = () => {
+      clearTimers();
+      activeChildren.delete(child);
+      if (!settled) {
+        settled = true;
+        resolveStop();
+      }
+    };
+    child.once("exit", onExit);
     child.kill("SIGTERM");
     killTimer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");
-        // Wait for the exit event after SIGKILL, with a safety cap for uninterruptible/SIGSTOP edge cases.
-        safetyTimer = setTimeout(finish, STOP_GRACE_MS);
+        // Wait for exit after SIGKILL; reject and keep tracking in activeChildren if it never exits.
+        safetyTimer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            rejectStop(
+              new Error(
+                `mk-server PID ${child.pid ?? "unknown"} did not exit within ${STOP_GRACE_MS}ms after SIGKILL`,
+              ),
+            );
+          }
+        }, STOP_GRACE_MS);
       } else {
-        finish();
+        onExit();
       }
     }, STOP_GRACE_MS);
   });

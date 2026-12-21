@@ -177,6 +177,7 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
   const cleared = asStateUpdate(clearedFrame);
   const clearedPlayer = cleared.state.players[0]!;
   expect(clearedPlayer.hand.length).toBe(handBeforeSwap.length);
+  expect(clearedPlayer.hand.slice(0, -1)).toEqual(handBeforeSwap.slice(1));
   expect(clearedPlayer.hand).not.toEqual(handBeforeSwap);
   await expect(rethinkOverlay).toBeHidden();
 

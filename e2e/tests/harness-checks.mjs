@@ -103,10 +103,11 @@ async function main() {
       );
     } finally {
       await serverA.stop();
+      if (isPidAlive(pidB)) process.kill(pidB, "SIGSTOP");
       await serverB.stop();
     }
     assert.equal(isPidAlive(pidA), false, `serverA PID ${pidA} should be gone after stop()`);
-    assert.equal(isPidAlive(pidB), false, `serverB PID ${pidB} should be gone after stop()`);
+    assert.equal(isPidAlive(pidB), false, `serverB PID ${pidB} should be gone after SIGSTOP + stop()`);
 
     // 3. Origin/WS endpoint enforcement checks.
     assert.equal(
