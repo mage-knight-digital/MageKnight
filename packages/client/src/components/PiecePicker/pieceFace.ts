@@ -4,7 +4,13 @@
 
 import type { CSSProperties } from "react";
 import type { CardId, UnitId } from "../../rust/types";
-import { getCardSpriteStyle, getUnitSpriteStyle } from "../../utils/cardAtlas";
+import {
+  getCardSpriteData,
+  getCardSpriteStyle,
+  getUnitSpriteData,
+  getUnitSpriteStyle,
+  type SpriteData,
+} from "../../utils/cardAtlas";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 
@@ -24,6 +30,13 @@ export function getPieceAspect(kind: PieceKind): number {
 /** Skill art is a picture of its own; cards and units are cut from a sheet. */
 export function getSkillArt(kind: PieceKind, id: string): string | null {
   return kind === PIECE_SKILL ? skillImagePath(id) : null;
+}
+
+export function getPieceSpriteData(kind: PieceKind, id: string): SpriteData | null {
+  if (kind === PIECE_SKILL) return null;
+  return kind === PIECE_UNIT
+    ? getUnitSpriteData(id as UnitId)
+    : getCardSpriteData(id as CardId);
 }
 
 export function getPieceStyle(kind: PieceKind, id: string, height: number): CSSProperties {
