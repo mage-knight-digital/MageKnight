@@ -18,9 +18,10 @@ Read-only Cloudflare Worker serving the `mageknight-assets-prod` R2 bucket over
 - Honors stored R2 `Content-Type` metadata first (e.g., `.png` keys stored as
   `image/webp`) and falls back to file-extension MIME types when metadata is
   absent (e.g., `atlas.json`).
-- Supports `ETag`, conditional requests (`If-None-Match` → `304`,
-  `If-Match` / `If-Unmodified-Since` → `412`), and byte-range requests
-  (`206` / `416`) for audio streaming.
+- Supports `ETag`, `Last-Modified`, conditional requests on `GET` and `HEAD`
+  (`If-None-Match` / `If-Modified-Since` → `304`, `If-Match` /
+  `If-Unmodified-Since` → `412`), and byte-range requests (`206` / `416`) for
+  audio streaming.
 - Restricts CORS to `https://play.mageknightdigital.app` and localhost dev ports
   (`http://localhost:3000`–`3005`, `http://localhost:5173`), always emitting
   `Vary: Origin`.

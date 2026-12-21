@@ -61,7 +61,7 @@ function inferContentType(key: string): string | null {
   return CONTENT_TYPES_BY_EXT.get(ext) ?? null;
 }
 
-function resolveAssetKey(
+export function resolveAssetKey(
   pathname: string,
 ): { ok: true; key: string } | { ok: false; status: 400 | 404; message: string } {
   const rawPath = pathname.startsWith("/") ? pathname.slice(1) : pathname;
@@ -112,6 +112,7 @@ function buildObjectHeaders(
     }
   }
   headers.set("ETag", object.httpEtag);
+  headers.set("Last-Modified", object.uploaded.toUTCString());
   headers.set("Accept-Ranges", "bytes");
   headers.set("Cache-Control", CACHE_CONTROL);
   applyCorsHeaders(headers, request);
@@ -177,6 +178,110 @@ function logStorageError(method: string, key: string, error: unknown): void {
   );
 }
 
+function parseEntityTagList(headerValue: string): string[] {
+  const tags: string[] = [];
+  let i = 0;
+  while (i < headerValue.length) {
+    while (
+      i < headerValue.length &&
+      (headerValue[i] === " " ||
+        headerValue[i] === "\t" ||
+        headerValue[i] === ",")
+    ) {
+      i += 1;
+    }
+    if (i >= headerValue.length) break;
+
+    const start = i;
+    if (headerValue.startsWith('W/"', i)) {
+      i += 3;
+    } else if (headerValue[i] === '"') {
+      i += 1;
+    } else {
+      while (i < headerValue.length && headerValue[i] !== ",") {
+        i += 1;
+      }
+      const token = headerValue.slice(start, i).trim();
+      if (token.length > 0) tags.push(token);
+      continue;
+    }
+
+    while (i < headerValue.length) {
+      const ch = headerValue[i];
+      if (ch === "\\" && i + 1 < headerValue.length) {
+        i += 2;
+        continue;
+      }
+      i += 1;
+      if (ch === '"') break;
+    }
+    tags.push(headerValue.slice(start, i));
+  }
+  return tags;
+}
+
+function matchesEntityTag(
+  headerValue: string,
+  objectEtag: string,
+  weakComparison: boolean,
+): boolean {
+  const tags = parseEntityTagList(headerValue);
+  if (tags.includes("*")) return true;
+
+  const objectIsWeak = objectEtag.startsWith("W/");
+  const objectOpaque = objectIsWeak ? objectEtag.slice(2) : objectEtag;
+
+  return tags.some((tag) => {
+    const tagIsWeak = tag.startsWith("W/");
+    const tagOpaque = tagIsWeak ? tag.slice(2) : tag;
+    if (weakComparison) {
+      return tagOpaque === objectOpaque;
+    }
+    return !tagIsWeak && !objectIsWeak && tagOpaque === objectOpaque;
+  });
+}
+
+function parseHttpDate(value: string | null): number | null {
+  if (value === null) return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function evaluatePreconditions(
+  headers: Headers,
+  object: R2Object,
+): 304 | 412 | null {
+  const lastModifiedMs = Math.floor(object.uploaded.getTime() / 1000) * 1000;
+
+  const ifMatch = headers.get("If-Match");
+  if (ifMatch !== null) {
+    if (!matchesEntityTag(ifMatch, object.httpEtag, false)) {
+      return 412;
+    }
+  } else {
+    const ifUnmodifiedSince = parseHttpDate(
+      headers.get("If-Unmodified-Since"),
+    );
+    if (ifUnmodifiedSince !== null && lastModifiedMs > ifUnmodifiedSince) {
+      return 412;
+    }
+  }
+
+  const ifNoneMatch = headers.get("If-None-Match");
+  if (ifNoneMatch !== null) {
+    if (matchesEntityTag(ifNoneMatch, object.httpEtag, true)) {
+      return 304;
+    }
+  } else {
+    const ifModifiedSince = parseHttpDate(headers.get("If-Modified-Since"));
+    if (ifModifiedSince !== null && lastModifiedMs <= ifModifiedSince) {
+      return 304;
+    }
+  }
+
+  return null;
+}
+
 async function handleHead(
   key: string,
   request: Request,
@@ -187,6 +292,10 @@ async function handleHead(
     return textResponse("Object Not Found", 404, request);
   }
   const headers = buildObjectHeaders(object, key, request);
+  const failedStatus = evaluatePreconditions(request.headers, object);
+  if (failedStatus !== null) {
+    return new Response(null, { status: failedStatus, headers });
+  }
   headers.set("Content-Length", String(object.size));
   return new Response(null, { status: 200, headers });
 }
@@ -225,11 +334,7 @@ async function handleGet(
   const headers = buildObjectHeaders(object, key, request);
 
   if (!hasBody(object)) {
-    const failedStatus =
-      request.headers.has("If-Match") ||
-      request.headers.has("If-Unmodified-Since")
-        ? 412
-        : 304;
+    const failedStatus = evaluatePreconditions(request.headers, object) ?? 304;
     return new Response(null, { status: failedStatus, headers });
   }
 
