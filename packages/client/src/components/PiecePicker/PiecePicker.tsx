@@ -27,6 +27,8 @@ export interface PieceOption {
   /** Left out when the piece can't be picked now. */
   readonly onPick?: () => void;
   readonly testId?: string;
+  readonly ariaLabel?: string;
+  readonly handIndex?: number;
 }
 
 export interface PieceGroup {
@@ -84,7 +86,7 @@ export function PiecePicker({ question, note, groups, confirm, decline, extraAct
 
   return (
     <TableQuestion testId={testId} phase={phase} isSpread>
-      <div className="piece-picker" role="dialog" aria-label={question}>
+      <div className="piece-picker" role="dialog" aria-modal="true" aria-label={question}>
         <h2 className="piece-picker__question">{question}</h2>
         {note && <p className="piece-picker__note">{note}</p>}
         {groups.map((group) => (

@@ -30,6 +30,7 @@ import { CARD_ASPECT, getCardStageRect } from "../CardInteraction/cardStageGeome
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { Easing } from "../GameBoard/pixi/animations";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
+import { viewportPointToCanvasPoint } from "../../utils/pixiCoordinates";
 import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
 import {
@@ -422,9 +423,17 @@ export function PixiFloatingHand({
     });
   }, [viewport, placement, card.height, cardInteractionState.type, animationManagerRef]);
 
+  const toCanvasPoint = useCallback((clientX: number, clientY: number) => {
+    if (!app?.canvas || !app.screen) {
+      return { x: clientX, y: clientY };
+    }
+    return viewportPointToCanvasPoint(app.canvas.getBoundingClientRect(), app.screen, clientX, clientY);
+  }, [app]);
+
   /** The card under a screen position, or null. The raised card keeps the pointer while it is over it. */
   const findCardAt = useCallback((clientX: number, clientY: number): number | null => {
-    const point = { x: (clientX - placement.x) / placement.scale, y: (clientY - placement.y) / placement.scale };
+    const canvasPoint = toCanvasPoint(clientX, clientY);
+    const point = { x: (canvasPoint.x - placement.x) / placement.scale, y: (canvasPoint.y - placement.y) / placement.scale };
     const fanTop = Math.min(...restPoses.map((pose) => pose.y)) - card.height;
 
     const current = hoveredIndexRef.current;
@@ -435,14 +444,15 @@ export function PixiFloatingHand({
       .map((pose, index) => ({ pose, index, zIndex: calculateZIndex(index, restPoses.length, topIndexRef.current) }))
       .sort((a, b) => b.zIndex - a.zIndex);
     return byDepth.find(({ pose }) => isPointOnCard(point, pose, card))?.index ?? null;
-  }, [placement, restPoses, raisedPoses, card]);
+  }, [toCanvasPoint, placement, restPoses, raisedPoses, card]);
 
   /** The card visibly under a click, testing each card's rendered pose in depth order. */
   const findClickedCardAt = useCallback((clientX: number, clientY: number): number | null => {
-    const point = { x: (clientX - placement.x) / placement.scale, y: (clientY - placement.y) / placement.scale };
+    const canvasPoint = toCanvasPoint(clientX, clientY);
+    const point = { x: (canvasPoint.x - placement.x) / placement.scale, y: (canvasPoint.y - placement.y) / placement.scale };
     const zOrder = restPoses.map((_, index) => calculateZIndex(index, restPoses.length, topIndexRef.current));
     return findClickedCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, zOrder, card);
-  }, [placement, restPoses, raisedPoses, card]);
+  }, [toCanvasPoint, placement, restPoses, raisedPoses, card]);
 
   const ignoresPointer = shouldIgnoreHandClick({
     viewMode,
