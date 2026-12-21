@@ -141,7 +141,8 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
   );
   const postCardEpoch = (postCardFrame as unknown as StateUpdateFrame).epoch;
 
-  // Wait for UnifiedCardMenu's completion effect to release the overlay before clicking the map.
+  // Wait for UnifiedCardMenu's completion effect to release the overlay and for
+  // PixiHexGrid's passive effect to re-bind hex click handlers with isInteractionBlocked=false.
   await expect(page.locator(".app--overlay-active")).toHaveCount(0);
   await expect
     .poll(async () =>
@@ -153,7 +154,6 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
       }, postCardEpoch),
     )
     .toBe(true);
-
   const adjacentTarget = await page.evaluate(() =>
     window.__mkE2E__?.getBoardStatus().hexTargets.find((hex) => hex.isAdjacent) ?? null,
   );
@@ -165,6 +165,7 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
     20_000,
     moveCursor,
   );
+  await page.mouse.move(adjacentTarget.viewportPoint.x, adjacentTarget.viewportPoint.y);
   await page.mouse.click(adjacentTarget.viewportPoint.x, adjacentTarget.viewportPoint.y);
   await moveOutboundPromise;
 
@@ -233,6 +234,7 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
   const postTurnEpoch = (postTurnFrame as unknown as StateUpdateFrame).epoch;
   expect(readPlayer(postTurnFrame).hand.length).toBeGreaterThan(0);
 
+  await expect(page.locator(".app--overlay-active")).toHaveCount(0);
   await expect
     .poll(async () =>
       page.evaluate((epoch) => {
@@ -244,10 +246,30 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
             board.renderedEpoch !== null &&
             board.renderedEpoch >= epoch &&
             hand &&
+            hand.isActive &&
             !hand.isSettling &&
+            hand.renderedEpoch !== null &&
+            hand.renderedEpoch >= epoch &&
             hand.cards.length > 0,
         );
       }, postTurnEpoch),
     )
     .toBe(true);
+
+  const postTurnHand = await page.evaluate(() => window.__mkE2E__?.getHandTargets() ?? null);
+  const postTurnCard = postTurnHand?.cards[0];
+  if (!postTurnCard) {
+    throw new Error("Expected at least one rendered hand card after EndTurn");
+  }
+  await page.mouse.move(postTurnCard.viewportPoint.x, postTurnCard.viewportPoint.y);
+  await expect
+    .poll(async () => page.evaluate(() => window.__mkE2E__?.getHandTargets().isSettling))
+    .toBe(false);
+  const refreshedPostTurnCard = await page.evaluate(
+    (idx) => window.__mkE2E__?.getHandTargets().cards.find((card) => card.originalIndex === idx) ?? null,
+    postTurnCard.originalIndex,
+  );
+  const postTurnClickPt = refreshedPostTurnCard?.viewportPoint ?? postTurnCard.viewportPoint;
+  await page.mouse.click(postTurnClickPt.x, postTurnClickPt.y);
+  await expect(page.getByRole("button", { name: "Play the basic effect" })).toBeVisible();
 });

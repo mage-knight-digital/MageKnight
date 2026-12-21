@@ -81,10 +81,12 @@ bun run cli              # CLI game runner (release mode)
 
 ```bash
 bun e2e/src/assets.ts verify packages/client/public/assets
+bun run --filter @mage-knight/shared build
 MK_CLIENT_OUT_DIR=dist-e2e MK_E2E_BRIDGE=1 MK_ASSETS_BASE_URL=/assets MK_RUST_SERVER_URL=ws://invalid.invalid/ws bun run --filter @mage-knight/client build
 cargo build --release --locked -p mk-server --bin mk-server --manifest-path packages/engine-rs/Cargo.toml
 bun run typecheck:e2e
 node e2e/tests/harness-checks.mjs
+node ./node_modules/.bin/playwright install chromium
 bun run test:e2e
 # Headed / debug / 20-repeat Linux soak:
 node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --headed

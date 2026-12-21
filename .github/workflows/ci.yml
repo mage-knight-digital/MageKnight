@@ -337,20 +337,22 @@ jobs:
         if: steps.asset-gate.outputs.ready == 'true'
         run: bun install --frozen-lockfile
 
+      - name: Build shared package
+        if: steps.asset-gate.outputs.ready == 'true'
+        run: bun run --filter @mage-knight/shared build
+
       - name: Typecheck E2E harness
         if: steps.asset-gate.outputs.ready == 'true'
         run: bun run typecheck:e2e
 
-      - name: Build shared and E2E client bundle
+      - name: Build E2E client bundle
         if: steps.asset-gate.outputs.ready == 'true'
         env:
           MK_CLIENT_OUT_DIR: dist-e2e
           MK_E2E_BRIDGE: "1"
           MK_ASSETS_BASE_URL: /assets
           MK_RUST_SERVER_URL: ws://invalid.invalid/ws
-        run: |
-          bun run --filter @mage-knight/shared build
-          bun run --filter @mage-knight/client build
+        run: bun run --filter @mage-knight/client build
 
       - name: Setup Rust stable
         if: steps.asset-gate.outputs.ready == 'true'

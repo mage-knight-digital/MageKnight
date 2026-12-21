@@ -68,6 +68,10 @@ async function main() {
       assert.equal(rawTraversal, 403);
       const encodedSlashTraversal = await rawGetStatus(staticServer.port, "/assets/%2e%2e%2findex.html");
       assert.equal(encodedSlashTraversal, 403);
+      const leftMixedTraversal = await rawGetStatus(staticServer.port, "/assets/.%2e/index.html");
+      assert.equal(leftMixedTraversal, 403);
+      const rightMixedTraversal = await rawGetStatus(staticServer.port, "/assets/%2e./index.html");
+      assert.equal(rightMixedTraversal, 403);
 
       const unknownRoute = await fetch(`${staticServer.origin}/does-not-exist`);
       assert.equal(unknownRoute.status, 404);

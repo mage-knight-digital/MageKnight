@@ -9,6 +9,9 @@ interface PendingState {
 interface PlayerSnapshot {
   hero: string;
   hand: string[];
+  playArea: unknown[];
+  movePoints: number;
+  influencePoints: number;
   selectedTactic: string | null;
   pending: PendingState | null;
 }
@@ -38,11 +41,14 @@ function isPlayCardAction(action: unknown): boolean {
   return "PlayCardBasic" in action || "PlayCardPowered" in action || "PlayCardSideways" in action;
 }
 
-function findFirstBasicPlayableHandIndex(legalActions: unknown[]): number | null {
+function findFirstBasicPlayableCard(
+  legalActions: unknown[],
+): { handIndex: number; cardId: string } | null {
   for (const action of legalActions) {
     if (typeof action === "object" && action !== null && "PlayCardBasic" in action) {
-      const payload = (action as { PlayCardBasic: { hand_index: number } }).PlayCardBasic;
-      return payload.hand_index;
+      const payload = (action as { PlayCardBasic: { hand_index: number; card_id: string } })
+        .PlayCardBasic;
+      return { handIndex: payload.hand_index, cardId: payload.card_id };
     }
   }
   return null;
@@ -106,9 +112,29 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
   await expect(endTurnBtn).toBeVisible();
   await expect(endTurnBtn).toBeDisabled();
 
-  // Attempt ordinary hand input while Rethink is open (no sleeps; bounded by subsequent SubsetSelect ack).
+  // Attempt ordinary hand input against a real rendered card behind Rethink (no sleeps; bounded by SubsetSelect ack).
+  await expect
+    .poll(async () => page.evaluate(() => window.__mkE2E__?.getHandTargets().cards.length ?? 0))
+    .toBeGreaterThan(0);
+  const blockedCardTarget = await page.evaluate(
+    () => window.__mkE2E__?.getHandTargets().cards[2] ?? window.__mkE2E__?.getHandTargets().cards[0] ?? null,
+  );
+  if (!blockedCardTarget) {
+    throw new Error("Expected a rendered hand card behind the Rethink overlay as positive control");
+  }
+  expect(blockedCardTarget.bounds.width).toBeGreaterThan(0);
+  expect(blockedCardTarget.bounds.height).toBeGreaterThan(0);
+  expect(blockedCardTarget.viewportPoint.x).toBeGreaterThanOrEqual(blockedCardTarget.bounds.left);
+  expect(blockedCardTarget.viewportPoint.x).toBeLessThanOrEqual(
+    blockedCardTarget.bounds.left + blockedCardTarget.bounds.width,
+  );
+  expect(blockedCardTarget.viewportPoint.y).toBeGreaterThanOrEqual(blockedCardTarget.bounds.top);
+  expect(blockedCardTarget.viewportPoint.y).toBeLessThanOrEqual(
+    blockedCardTarget.bounds.top + blockedCardTarget.bounds.height,
+  );
+
   const frameCursorBeforeBlockedClicks = observer.getFrameCursor();
-  await page.mouse.click(640, 760);
+  await page.mouse.click(blockedCardTarget.viewportPoint.x, blockedCardTarget.viewportPoint.y);
   await expect(page.getByRole("button", { name: "Play the basic effect" })).toHaveCount(0);
 
   const card0 = page.getByTestId("rethink-card-0");
@@ -140,6 +166,7 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
   expect(leakedPlayCards).toEqual([]);
 
   await expect(card0).toHaveAttribute("aria-pressed", "true");
+  const handBeforeSwap = [...asStateUpdate(selectedFrame).state.players[0]!.hand];
   await page.getByRole("button", { name: "Swap 1 card" }).click();
 
   const afterConfirmEpoch = asStateUpdate(selectedFrame).epoch;
@@ -148,11 +175,14 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
     return typed.epoch > afterConfirmEpoch && typed.state.players[0]?.pending === null;
   });
   const cleared = asStateUpdate(clearedFrame);
+  const clearedPlayer = cleared.state.players[0]!;
+  expect(clearedPlayer.hand.length).toBe(handBeforeSwap.length);
+  expect(clearedPlayer.hand).not.toEqual(handBeforeSwap);
   await expect(rethinkOverlay).toBeHidden();
 
   // Complete an ordinary hand card play after Rethink clears.
-  const playableIndex = findFirstBasicPlayableHandIndex(cleared.legal_actions);
-  if (playableIndex === null) {
+  const playable = findFirstBasicPlayableCard(cleared.legal_actions);
+  if (playable === null) {
     throw new Error("Expected at least one PlayCardBasic action after Rethink confirmed");
   }
 
@@ -169,9 +199,9 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
     .toBe(true);
 
   const handTargets = await page.evaluate(() => window.__mkE2E__?.getHandTargets());
-  const cardTarget = handTargets?.cards.find((card) => card.originalIndex === playableIndex);
+  const cardTarget = handTargets?.cards.find((card) => card.originalIndex === playable.handIndex);
   if (!cardTarget) {
-    throw new Error(`Rendered hand missing playable card index ${playableIndex}`);
+    throw new Error(`Rendered hand missing playable card index ${playable.handIndex}`);
   }
 
   await page.mouse.move(cardTarget.viewportPoint.x, cardTarget.viewportPoint.y);
@@ -180,7 +210,7 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
     .toBe(false);
   const refreshedTarget = await page.evaluate(
     (idx) => window.__mkE2E__?.getHandTargets().cards.find((card) => card.originalIndex === idx) ?? null,
-    playableIndex,
+    playable.handIndex,
   );
   const clickPt = refreshedTarget?.viewportPoint ?? cardTarget.viewportPoint;
   await page.mouse.click(clickPt.x, clickPt.y);
@@ -198,7 +228,21 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
     outboundCursor,
   );
   await playBasicBtn.click();
-  await outboundPromise;
+  const outbound = await outboundPromise;
+  const playPayload = (outbound["action"] as { PlayCardBasic: { hand_index: number; card_id: string } })
+    .PlayCardBasic;
+  expect(playPayload.hand_index).toBe(playable.handIndex);
+  expect(playPayload.card_id).toBe(playable.cardId);
 
-  await observer.waitForStateUpdate((frame) => asStateUpdate(frame).epoch > cleared.epoch);
+  const afterPlayFrame = await observer.waitForStateUpdate(
+    (frame) => asStateUpdate(frame).epoch > cleared.epoch,
+  );
+  const afterPlayPlayer = asStateUpdate(afterPlayFrame).state.players[0]!;
+  expect(afterPlayPlayer.hand.length).toBe(clearedPlayer.hand.length - 1);
+  expect(afterPlayPlayer.playArea.length).toBe(clearedPlayer.playArea.length + 1);
+  const effectApplied =
+    afterPlayPlayer.movePoints > clearedPlayer.movePoints ||
+    afterPlayPlayer.influencePoints > clearedPlayer.influencePoints ||
+    afterPlayPlayer.pending !== null;
+  expect(effectApplied).toBe(true);
 });

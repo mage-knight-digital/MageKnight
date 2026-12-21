@@ -133,13 +133,26 @@ export async function startStaticServer(
     const rawUrl = req.url ?? "/";
     const rawTargetPath = rawUrl.split("?", 1)[0] ?? "/";
     const lowerRawTargetPath = rawTargetPath.toLowerCase();
-    // Reject traversal segments before WHATWG URL parsing flattens `/assets/../`.
-    if (
-      (lowerRawTargetPath.startsWith("/assets/") || lowerRawTargetPath === "/assets") &&
-      (rawTargetPath.includes("..") || lowerRawTargetPath.includes("%2e%2e") || lowerRawTargetPath.includes("%2f"))
-    ) {
-      sendStatus(res, 403, "Forbidden");
-      return;
+    let decodedRawTargetPath = rawTargetPath;
+    if (lowerRawTargetPath.startsWith("/assets/") || lowerRawTargetPath === "/assets") {
+      try {
+        decodedRawTargetPath = decodeURIComponent(rawTargetPath);
+      } catch {
+        sendStatus(res, 400, "Bad Request");
+        return;
+      }
+      // Reject raw and mixed-encoded traversal segments (e.g. `..`, `.%2e`, `%2e.`, `%2f`)
+      // before WHATWG URL parsing flattens `/assets/../`.
+      if (
+        rawTargetPath.includes("..") ||
+        decodedRawTargetPath.includes("..") ||
+        lowerRawTargetPath.includes("%2e") ||
+        lowerRawTargetPath.includes("%2f") ||
+        decodedRawTargetPath.includes("\\")
+      ) {
+        sendStatus(res, 403, "Forbidden");
+        return;
+      }
     }
 
     let rawPathname: string;

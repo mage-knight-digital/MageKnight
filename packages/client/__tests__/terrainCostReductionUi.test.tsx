@@ -1342,4 +1342,57 @@ describe("renderHexOverlays cost_reduction styling", () => {
     expect(boundary.hitTest(probeInsideOrigin.x, probeInsideOrigin.y)).toBe(originGraphic);
     expect(boundary.hitTest(probeInsideForest.x, probeInsideForest.y)).toBe(forestGraphic);
   });
+
+  it("reuses hex overlay Graphics across hover updates and preserves transformed hit-testing", () => {
+    if (typeof Container.prototype.isInteractive !== "function") {
+      extensions.mixin(Container, FederatedContainer);
+    }
+
+    const { world, layers } = createWorldLayers();
+    // Simulate a rendered frame: root stage is a renderGroup whose worldTransform is identity,
+    // and world/hexOverlays carry the camera transform in relativeGroupTransform.
+    const stage = new Container();
+    stage.enableRenderGroup();
+    stage.addChild(world);
+    layers.hexOverlays.relativeGroupTransform.set(0.8, 0, 0, 0.8, 420, 310);
+
+    const initialHexes: Record<string, ClientHexState> = {
+      [hexKey(HEX_ORIGIN)]: makeHexState(HEX_ORIGIN, TERRAIN_PLAINS),
+      [hexKey(HEX_HILLS)]: makeHexState(HEX_HILLS, TERRAIN_HILLS),
+    };
+    const getHighlight = (coord: HexCoord): MoveHighlight =>
+      coord.q === HEX_HILLS.q && coord.r === HEX_HILLS.r
+        ? { type: "adjacent", cost: 2 }
+        : { type: "none" };
+
+    renderHexOverlays(layers, initialHexes, getHighlight, null, () => {}, () => {});
+
+    const hillsBeforeHover = layers.hexOverlays.getChildByLabel(
+      `hex-${hexKey(HEX_HILLS)}`
+    ) as Graphics;
+    const boundary = new EventBoundary(stage);
+    const hillsLocal = hexToPixel(HEX_HILLS);
+    const hillsScreen = layers.hexOverlays.relativeGroupTransform.apply(hillsLocal);
+    expect(boundary.hitTest(hillsScreen.x, hillsScreen.y)).toBe(hillsBeforeHover);
+
+    // Trigger hover redraw and add a newly revealed hex before any renderer transform update.
+    const expandedHexes: Record<string, ClientHexState> = {
+      ...initialHexes,
+      [hexKey(HEX_FOREST)]: makeHexState(HEX_FOREST, TERRAIN_FOREST),
+    };
+    renderHexOverlays(layers, expandedHexes, getHighlight, HEX_HILLS, () => {}, () => {});
+
+    const hillsAfterHover = layers.hexOverlays.getChildByLabel(
+      `hex-${hexKey(HEX_HILLS)}`
+    ) as Graphics;
+    const forestAdded = layers.hexOverlays.getChildByLabel(
+      `hex-${hexKey(HEX_FOREST)}`
+    ) as Graphics;
+    const forestScreen = layers.hexOverlays.relativeGroupTransform.apply(hexToPixel(HEX_FOREST));
+
+    expect(hillsAfterHover).toBe(hillsBeforeHover);
+    expect(boundary.hitTest(hillsScreen.x, hillsScreen.y)).toBe(hillsBeforeHover);
+    expect(boundary.hitTest(forestScreen.x, forestScreen.y)).toBe(forestAdded);
+    expect(readGraphicsStyles(hillsAfterHover).fill?.alpha).toBeCloseTo(0.15, 5);
+  });
 });

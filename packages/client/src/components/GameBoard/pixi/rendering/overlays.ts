@@ -106,7 +106,25 @@ export function renderHexOverlays(
   onHexRightClick?: (coord: HexCoord) => void,
   showTileNames?: boolean
 ): void {
-  layers.hexOverlays.removeChildren();
+  // Reuse existing hex overlay Graphics in place so hover/state re-renders keep
+  // valid Pixi v8 relativeGroupTransform/worldTransform values for EventBoundary hit-testing.
+  const activeHexLabels = new Set<string>();
+  for (const hex of Object.values(hexes)) {
+    if (!excludeHexKeys || !excludeHexKeys.has(hexKey(hex.coord))) {
+      activeHexLabels.add(`hex-${hexKey(hex.coord)}`);
+    }
+  }
+
+  const existingHexGraphics = new Map<string, Graphics>();
+  for (const child of [...layers.hexOverlays.children]) {
+    if (child instanceof Graphics && activeHexLabels.has(child.label)) {
+      existingHexGraphics.set(child.label, child);
+    } else {
+      layers.hexOverlays.removeChild(child);
+    }
+  }
+
+  const decorations: Array<Graphics | Text> = [];
 
   for (const hex of Object.values(hexes)) {
     // Skip hexes that are being revealed (animation in progress)
@@ -117,8 +135,18 @@ export function renderHexOverlays(
     const highlight = getHighlight(hex.coord);
     const isHovered = hoveredHex && hoveredHex.q === hex.coord.q && hoveredHex.r === hex.coord.r;
 
-    const graphics = new Graphics();
-    graphics.label = `hex-${hexKey(hex.coord)}`;
+    const label = `hex-${hexKey(hex.coord)}`;
+    const existing = existingHexGraphics.get(label);
+    const graphics = existing ?? new Graphics();
+    if (existing) {
+      graphics.clear();
+      graphics.removeAllListeners("pointerdown");
+      graphics.removeAllListeners("rightclick");
+      graphics.removeAllListeners("pointerenter");
+      graphics.removeAllListeners("pointerleave");
+    } else {
+      graphics.label = label;
+    }
 
     // Determine fill based on highlight type
     let fillColor = 0x000000;
@@ -197,7 +225,14 @@ export function renderHexOverlays(
       }
     });
 
-    layers.hexOverlays.addChild(graphics);
+    if (!existing) {
+      layers.hexOverlays.addChild(graphics);
+      // Sync transform immediately so brand-new hex overlays are hit-testable
+      // before the next Pixi render pass computes relativeGroupTransform.
+      if (!layers.hexOverlays.renderGroup) {
+        graphics.relativeGroupTransform.copyFrom(layers.hexOverlays.relativeGroupTransform);
+      }
+    }
 
     // Add cost badge only for hovered hex
     if (isHovered && highlight.cost !== undefined && highlight.cost > 0) {
@@ -209,7 +244,7 @@ export function renderHexOverlays(
       badge.circle(badgeX, badgeY, 12);
       badge.fill({ color: HIGHLIGHT_COLORS[highlight.type], alpha: 0.9 });
       badge.stroke({ color: 0x000000, width: 1, alpha: 0.5 });
-      layers.hexOverlays.addChild(badge);
+      decorations.push(badge);
 
       // Cost text
       const style = new TextStyle({
@@ -220,7 +255,7 @@ export function renderHexOverlays(
       const costText = new Text({ text: String(highlight.cost), style });
       costText.anchor.set(0.5, 0.5);
       costText.position.set(badgeX, badgeY);
-      layers.hexOverlays.addChild(costText);
+      decorations.push(costText);
     }
 
     // Add coordinate label if debug option is enabled
@@ -239,7 +274,7 @@ export function renderHexOverlays(
       // Offset up if tile names are also shown
       const coordY = showTileNames ? y - 12 : y;
       coordText.position.set(x, coordY);
-      layers.hexOverlays.addChild(coordText);
+      decorations.push(coordText);
     }
 
     // Add tile name label if debug option is enabled
@@ -258,7 +293,11 @@ export function renderHexOverlays(
       // Offset down if coordinates are also shown
       const tileY = showCoordinates ? y + 12 : y;
       tileText.position.set(x, tileY);
-      layers.hexOverlays.addChild(tileText);
+      decorations.push(tileText);
     }
+  }
+
+  for (const decoration of decorations) {
+    layers.hexOverlays.addChild(decoration);
   }
 }

@@ -403,4 +403,21 @@ describe("production bundle check", () => {
     expect(distEntries.some((name) => name.endsWith(".map"))).toBe(false);
     expect(runBundleCheck(clientDistDir).exitCode).toBe(0);
   });
+
+  it("rejects MK_CLIENT_OUT_DIR values that do not resolve to a subdirectory", () => {
+    for (const invalidOutDir of [".", "../x"] as const) {
+      const result = Bun.spawnSync(["bun", "run", "./build.ts"], {
+        cwd: clientRoot,
+        env: {
+          ...process.env,
+          MK_CLIENT_OUT_DIR: invalidOutDir,
+          MK_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
+        },
+        stderr: "pipe",
+        stdout: "pipe",
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain("must resolve to a subdirectory");
+    }
+  });
 });

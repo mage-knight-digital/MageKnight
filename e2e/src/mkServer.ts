@@ -117,24 +117,33 @@ async function waitForHealth(httpUrl: string, deadlineMs: number, child: ChildPr
 }
 
 async function stopChild(child: ChildProcess): Promise<void> {
-  activeChildren.delete(child);
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) {
+    activeChildren.delete(child);
+    return;
+  }
 
   await new Promise<void>((resolveStop) => {
     let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let safetyTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      if (safetyTimer) clearTimeout(safetyTimer);
+      activeChildren.delete(child);
       resolveStop();
     };
     child.once("exit", finish);
     child.kill("SIGTERM");
-    const timer = setTimeout(() => {
+    killTimer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");
+        // Wait for the exit event after SIGKILL, with a safety cap for uninterruptible/SIGSTOP edge cases.
+        safetyTimer = setTimeout(finish, STOP_GRACE_MS);
+      } else {
+        finish();
       }
-      finish();
     }, STOP_GRACE_MS);
   });
 }
