@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { verifyAssetCache } from "../src/assets.ts";
 import { resolveMkServerBinPath, startMkServer } from "../src/mkServer.ts";
-import { finalizeTwoPlayerSession } from "../src/twoPlayerLifecycle.ts";
+import {
+  finalizeTwoPlayerSession,
+  isAutoTraceActive,
+  isVideoActiveForRun,
+  isVideoRetainedOnlyOnFailure,
+} from "../src/twoPlayerLifecycle.ts";
 import {
   isAllowedHttpOrigin,
   isAllowedWsUrl,
@@ -204,6 +209,22 @@ async function main() {
       redactSensitiveText(`nested "{\\"sessionToken\\":\\"${rawSecret}\\",\\"session_id\\":\\"sid_123\\"}"`),
       'nested "{\\"sessionToken\\":\\"<redacted>\\",\\"session_id\\":\\"<redacted>\\"}"',
     );
+    assert.equal(
+      redactSensitiveText(`ctx:{sessionToken=${rawSecret},session-token=${rawSecret}}`),
+      "ctx:{sessionToken=<redacted>,session-token=<redacted>}",
+    );
+    assert.equal(
+      redactSensitiveText(`\`sessionToken=${rawSecret}\` url%253FsessionToken%253D${rawSecret}%2526ok%253D1`),
+      "`sessionToken=<redacted>` url%253FsessionToken%253D<redacted>%2526ok%253D1",
+    );
+    assert.equal(
+      redactSensitiveText(`{"sessionToken":"part1\\"part2_${rawSecret}"}`),
+      '{"sessionToken":"<redacted>"}',
+    );
+    assert.equal(
+      redactSensitiveText(`x:sessionToken=${rawSecret}`),
+      "x:sessionToken=<redacted>",
+    );
 
     const redactHandlers = {
       requestfailed: null,
@@ -262,6 +283,7 @@ async function main() {
         type: "resume",
         sessionToken: rawSecret,
         session_token: rawSecret,
+        "session-token": rawSecret,
         nestedUrl: `ws://127.0.0.1:5123/ws?sessionToken=${rawSecret}`,
         nestedJson: JSON.stringify({ sessionToken: rawSecret }),
       }),
@@ -281,7 +303,7 @@ async function main() {
     assert.ok(redactObs.getWarnings().every((entry) => entry.includes("<redacted>")));
     redactObs.dispose();
 
-    // 7. Two-context teardown closes contextB then contextA before server stop even on failure.
+    // 7. Two-context teardown closes contextB then contextA before server stop and preserves primaryError.
     const events = [];
     const runWithMockServers = async (failBody, failCloseB) => {
       const ctxA = { close: async () => { events.push("contextA.close"); } };
@@ -295,23 +317,39 @@ async function main() {
       const obsB = { dispose: () => events.push("observerB.dispose") };
       const mockMkServer = { stop: async () => { events.push("mkServer.stop"); } };
       const mockStatic = { close: async () => { events.push("staticServer.close"); } };
+      let primaryError = null;
       try {
         try {
           if (failBody) throw new Error("test body failed");
+        } catch (err) {
+          primaryError = err;
+          throw err;
         } finally {
-          await finalizeTwoPlayerSession({
-            contextA: ctxA,
-            contextB: ctxB,
-            observerA: obsA,
-            observerB: obsB,
-          });
+          await finalizeTwoPlayerSession(
+            {
+              contextA: ctxA,
+              contextB: ctxB,
+              observerA: obsA,
+              observerB: obsB,
+            },
+            primaryError,
+          );
         }
       } finally {
         await mockMkServer.stop();
         await mockStatic.close();
       }
     };
-    await assert.rejects(() => runWithMockServers(true, true), /close B failed/);
+    await assert.rejects(
+      () => runWithMockServers(true, true),
+      (err) => {
+        assert.ok(err instanceof AggregateError);
+        assert.match(err.message, /test body failed/);
+        assert.equal(err.errors[0].message, "test body failed");
+        assert.equal(err.errors[1].message, "close B failed");
+        return true;
+      },
+    );
     assert.deepEqual(events, [
       "contextB.close",
       "contextA.close",
@@ -320,6 +358,36 @@ async function main() {
       "mkServer.stop",
       "staticServer.close",
     ]);
+
+    events.length = 0;
+    await assert.rejects(() => runWithMockServers(false, true), /^Error: close B failed$/);
+    assert.deepEqual(events, [
+      "contextB.close",
+      "contextA.close",
+      "observerB.dispose",
+      "observerA.dispose",
+      "mkServer.stop",
+      "staticServer.close",
+    ]);
+
+    // Trace/video mode normalization matches Playwright retry semantics.
+    assert.equal(isAutoTraceActive({ mode: "off" }, 0), false);
+    assert.equal(isAutoTraceActive("off", 0), false);
+    assert.equal(isAutoTraceActive("retain-on-failure", 0), true);
+    assert.equal(isAutoTraceActive("retry-with-trace", 0), false);
+    assert.equal(isAutoTraceActive("retry-with-trace", 1), true);
+    assert.equal(isAutoTraceActive({ mode: "on-first-retry" }, 0), false);
+    assert.equal(isAutoTraceActive({ mode: "on-first-retry" }, 1), true);
+    assert.equal(isAutoTraceActive("on-all-retries", 0), false);
+    assert.equal(isAutoTraceActive("on-all-retries", 2), true);
+    assert.equal(isAutoTraceActive("retain-on-first-failure", 0), true);
+    assert.equal(isAutoTraceActive("retain-on-first-failure", 1), false);
+    assert.equal(isVideoActiveForRun({ mode: "off" }, 0), false);
+    assert.equal(isVideoActiveForRun("retain-on-failure", 0), true);
+    assert.equal(isVideoActiveForRun("on-first-retry", 0), false);
+    assert.equal(isVideoActiveForRun("on-first-retry", 1), true);
+    assert.equal(isVideoRetainedOnlyOnFailure("retain-on-failure"), true);
+    assert.equal(isVideoRetainedOnlyOnFailure("on"), false);
 
     // 8. Non-executable spawn fails cleanly without uncaught error event.
     const nonExec = join(tempRoot, "not-exec");

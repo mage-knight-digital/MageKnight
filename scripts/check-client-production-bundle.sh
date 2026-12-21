@@ -102,10 +102,19 @@ for file in "${css_and_html_files[@]}"; do
   fi
 done
 
-if [ -f "$bundle_dir/index.html" ] && grep -E '(src|href)=["'\'']\./' "$bundle_dir/index.html" >/dev/null; then
-  echo "Production client index.html contains relative asset URLs that break /game/<id> deep links." >&2
-  grep -n -E '(src|href)=["'\'']\./' "$bundle_dir/index.html" >&2
-  exit 1
+if [ -f "$bundle_dir/index.html" ]; then
+  bad_relative_refs=$(
+    tr '\r\n' '  ' < "$bundle_dir/index.html" \
+      | grep -oiE '<(script|link)\b[^>]*>' \
+      | grep -iE '[[:space:]](src|href)[[:space:]]*=[[:space:]]*("[^"]*"|'\''[^'\'']*'\''|[^[:space:]>]+)' \
+      | grep -ivE '[[:space:]](src|href)[[:space:]]*=[[:space:]]*["'\'']?(/|https?://|data:|blob:|#)' \
+      || true
+  )
+  if [ -n "$bad_relative_refs" ]; then
+    echo "Production client index.html contains relative asset URLs that break /game/<id> deep links:" >&2
+    printf '%s\n' "$bad_relative_refs" >&2
+    exit 1
+  fi
 fi
 
 if ! grep 'wss://api.mageknightdigital.app/ws' "${bundle_files[@]}" >/dev/null; then

@@ -409,6 +409,10 @@ describe("production bundle check", () => {
     for (const snippet of [
       '<script type="module" src="./chunk-abc.js"></script>',
       "<script type='module' src='./chunk-abc.js'></script>",
+      '<SCRIPT SRC="./chunk-abc.js"></SCRIPT>',
+      '<script src = "./chunk-abc.js"></script>',
+      '<script src="../chunk-abc.js"></script>',
+      '<script src="chunk-abc.js"></script>',
       '<link rel="stylesheet" href="./chunk-abc.css">',
     ]) {
       await writeFile(join(bundleDir, "index.html"), `<!doctype html><html><head>${snippet}</head><body></body></html>`);
@@ -418,7 +422,7 @@ describe("production bundle check", () => {
     }
     await writeFile(
       join(bundleDir, "index.html"),
-      '<!doctype html><html><head><script type="module" src="/chunk-abc.js"></script></head><body></body></html>',
+      '<!doctype html><html><head><script type="module" src="/chunk-abc.js"></script></head><body><a href="./about">About</a></body></html>',
     );
     expect(runBundleCheck(bundleDir).exitCode).toBe(0);
   });

@@ -28,9 +28,9 @@ const REDACTED_KEYS_LOWER = new Set([
 ]);
 
 const QUERY_SECRET_RE =
-  /((?:[?&#;\s"'(\[]|^|%3[fF]|%26)(?:abandon_?)?session_?(?:token|id)(?:=|%3[dD]))(?:(?!%26|%23)[^&#;\s"'<>)\]])+/gi;
+  /((?:[?&#;\s"'(\[,:`{]|^|%3[fF]|%26|%253[fF]|%2526)(?:abandon[_-]?)?session[_-]?(?:token|id)(?:=|%3[dD]|%253[dD]))(?:(?!%26|%23|%2526|%2523)[^&#;\s"'<>)\],}`])+/gi;
 const JSON_SECRET_RE =
-  /(\\"(?:abandon_?)?session_?(?:token|id)\\"\s*:\s*\\")([^"]*)(\\")|("(?:abandon_?)?session_?(?:token|id)"\s*:\s*")([^"]*)(")/gi;
+  /(\\"(?:abandon[_-]?)?session[_-]?(?:token|id)\\"\s*:\s*\\")((?:\\(?!["])|[^"\\])*)(\\")|("(?:abandon[_-]?)?session[_-]?(?:token|id)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi;
 
 export function redactSensitiveText(text: string): string {
   return text
@@ -56,7 +56,7 @@ function redactSensitive(value: unknown): unknown {
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = REDACTED_KEYS_LOWER.has(k.toLowerCase().replaceAll("_", ""))
+      out[k] = REDACTED_KEYS_LOWER.has(k.toLowerCase().replaceAll(/[_-]/g, ""))
         ? "<redacted>"
         : redactSensitive(v);
     }

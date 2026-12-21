@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test as base, expect, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import type { MkE2EBridge } from "../../packages/client/src/e2e/types";
@@ -10,10 +10,19 @@ import {
   type NetworkObserver,
 } from "./networkObserver";
 import { startStaticServer, type StaticServerHandle } from "./staticServer";
-import { finalizeTwoPlayerSession } from "./twoPlayerLifecycle";
+import {
+  finalizeTwoPlayerSession,
+  isAutoTraceActive,
+  isVideoActiveForRun,
+  isVideoRetainedOnlyOnFailure,
+} from "./twoPlayerLifecycle";
 
 export {
   finalizeTwoPlayerSession,
+  isAutoTraceActive,
+  isVideoActiveForRun,
+  isVideoRetainedOnlyOnFailure,
+  normalizePlaywrightMode,
   type ClosableContext,
   type DisposableObserver,
   type TwoPlayerTeardownTargets,
@@ -149,8 +158,8 @@ async function writeDiagnosticsArtifact(params: {
     observerWarnings: observer.getWarnings(),
     requestedAssetsCount: observer.getRequestedAssets().length,
     wsFrameTail: observer.getFrames().slice(-40),
-    mkServerStdoutTail: redactSensitiveText(mkServer.logs.stdout().slice(-8_192)),
-    mkServerStderrTail: redactSensitiveText(mkServer.logs.stderr().slice(-8_192)),
+    mkServerStdoutTail: redactSensitiveText(mkServer.logs.stdout()).slice(-8_192),
+    mkServerStderrTail: redactSensitiveText(mkServer.logs.stderr()).slice(-8_192),
   };
   writeFileSync(diagnosticsPath, JSON.stringify(diagnostics, null, 2));
   await testInfo.attach(fileName, {
@@ -158,8 +167,6 @@ async function writeDiagnosticsArtifact(params: {
     contentType: "application/json",
   });
 }
-
-
 
 export const test = base.extend<MkE2ETestFixtures, MkE2EWorkerFixtures>({
   assetsDir: [
@@ -255,10 +262,11 @@ export const test = base.extend<MkE2ETestFixtures, MkE2EWorkerFixtures>({
     testInfo,
   ) => {
     const videosDir = testInfo.outputPath("videos");
+    const recordVideoEnabled = isVideoActiveForRun(testInfo.project.use.video, testInfo.retry);
     const contextOptions = {
       viewport: { width: 1280, height: 800 },
       deviceScaleFactor: 1,
-      recordVideo: { dir: videosDir },
+      ...(recordVideoEnabled ? { recordVideo: { dir: videosDir } } : {}),
     };
 
     let contextA: BrowserContext | null = null;
@@ -276,9 +284,7 @@ export const test = base.extend<MkE2ETestFixtures, MkE2EWorkerFixtures>({
       allowedAssets: assetSummary.allowedPaths,
     };
 
-    const autoTrace = Boolean(
-      testInfo.project.use.trace && testInfo.project.use.trace !== "off",
-    );
+    const autoTrace = isAutoTraceActive(testInfo.project.use.trace, testInfo.retry);
     const startContextTracing = async (ctx: BrowserContext) => {
       if (!autoTrace) {
         await ctx.tracing.start({ screenshots: true, snapshots: true });
@@ -368,20 +374,32 @@ export const test = base.extend<MkE2ETestFixtures, MkE2EWorkerFixtures>({
         if (!client.context) continue;
         if (failed) {
           const tracePath = testInfo.outputPath(`trace-${client.label}.zip`);
-          const stopTrace = autoTrace
-            ? client.context.tracing
-                .stopChunk({ path: tracePath })
-                // Re-open an empty chunk so Playwright's auto-tracer teardown closes cleanly.
-                .then(() => client.context?.tracing.startChunk())
-            : client.context.tracing.stop({ path: tracePath });
-          await stopTrace
-            .then(() =>
-              testInfo.attach(`trace-${client.label}.zip`, {
-                path: tracePath,
-                contentType: "application/zip",
-              }),
-            )
-            .catch(() => undefined);
+          if (autoTrace) {
+            const stopped = await client.context.tracing
+              .stopChunk({ path: tracePath })
+              .then(() => true)
+              .catch(() => false);
+            if (stopped) {
+              await testInfo
+                .attach(`trace-${client.label}.zip`, {
+                  path: tracePath,
+                  contentType: "application/zip",
+                })
+                .catch(() => undefined);
+              // Re-open an empty chunk so Playwright's auto-tracer teardown closes cleanly.
+              await client.context.tracing.startChunk().catch(() => undefined);
+            }
+          } else {
+            await client.context.tracing
+              .stop({ path: tracePath })
+              .then(() =>
+                testInfo.attach(`trace-${client.label}.zip`, {
+                  path: tracePath,
+                  contentType: "application/zip",
+                }),
+              )
+              .catch(() => undefined);
+          }
         } else if (!autoTrace) {
           await client.context.tracing.stop().catch(() => undefined);
         }
@@ -389,7 +407,7 @@ export const test = base.extend<MkE2ETestFixtures, MkE2EWorkerFixtures>({
 
       // Close contextB then contextA before Playwright tears down mkServer and staticServer.
       try {
-        await finalizeTwoPlayerSession({ contextA, contextB, observerA, observerB });
+        await finalizeTwoPlayerSession({ contextA, contextB, observerA, observerB }, testError);
       } finally {
         if (failed) {
           for (const { label, video } of videoHandles) {
@@ -404,6 +422,8 @@ export const test = base.extend<MkE2ETestFixtures, MkE2EWorkerFixtures>({
                 .catch(() => undefined);
             }
           }
+        } else if (recordVideoEnabled && isVideoRetainedOnlyOnFailure(testInfo.project.use.video)) {
+          rmSync(videosDir, { recursive: true, force: true });
         }
       }
     }

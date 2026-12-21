@@ -246,15 +246,23 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
   const isInitialTactics = (frame: Record<string, unknown>) =>
     asStateUpdate(frame).state.roundPhase === "tactics_selection";
 
+  const awaitStartupState = async (
+    observer: typeof observerA,
+    label: string,
+  ) => {
+    const lobby = await observer.waitForFrame(isStartedLobby, 20_000, `${label} started lobby_update`);
+    const started = await observer.waitForFrame(
+      isGameStarted,
+      20_000,
+      `${label} game_started`,
+      lobby.seq + 1,
+    );
+    return observer.waitForStateUpdate(isInitialTactics, 20_000, started.seq + 1);
+  };
+
   const [initialFrameA, initialFrameB] = await Promise.all([
-    observerA
-      .waitForFrame(isStartedLobby, 20_000, "client A started lobby_update")
-      .then(() => observerA.waitForFrame(isGameStarted, 20_000, "client A game_started"))
-      .then(() => observerA.waitForStateUpdate(isInitialTactics)),
-    observerB
-      .waitForFrame(isStartedLobby, 20_000, "client B started lobby_update")
-      .then(() => observerB.waitForFrame(isGameStarted, 20_000, "client B game_started"))
-      .then(() => observerB.waitForStateUpdate(isInitialTactics)),
+    awaitStartupState(observerA, "client A"),
+    awaitStartupState(observerB, "client B"),
   ]);
 
   const initialA = asStateUpdate(initialFrameA);
