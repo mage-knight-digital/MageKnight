@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { isAllowedWsUrl, type NetworkObserver } from "./networkObserver.ts";
 
-export type WsRoutePage = Pick<Page, "routeWebSocket" | "unrouteAll">;
+export type WsRoutePage = Pick<Page, "routeWebSocket">;
 
 export interface DisconnectBothSidesOptions {
   readonly holdNextConnect?: boolean;
@@ -36,7 +36,8 @@ export interface ObservedResumeSummary {
 export interface WsDisconnectController {
   disconnectBothSides(options?: DisconnectBothSidesOptions): Promise<void>;
   allowReconnect(): void;
-  waitForResumeRequest(timeoutMs?: number): Promise<ObservedResumeSummary>;
+  getResumeCursor(): number;
+  waitForResumeRequest(timeoutMs?: number, afterSeq?: number): Promise<ObservedResumeSummary>;
   waitForHeldStateUpdate(timeoutMs?: number): Promise<{ readonly heldCount: number }>;
   releaseHeldServerFrames(): number;
   verifyResumeRequest(expectedEpoch: number): ResumeVerificationResult;
@@ -47,6 +48,11 @@ interface Deferred<T> {
   readonly promise: Promise<T>;
   resolve(value: T): void;
   reject(err: Error): void;
+}
+
+interface ReconnectGate {
+  readonly deferred: Deferred<void>;
+  superseded: boolean;
 }
 
 function createDeferred<T>(): Deferred<T> {
@@ -85,13 +91,15 @@ function buildWsRoutePattern(mkServerWsUrl: string): RegExp {
   return new RegExp(`^${escapeRegExp(base)}(?:\\?.*)?$`);
 }
 
-function sanitizeCloseOptions(
+export function sanitizeCloseOptions(
   code?: number,
   reason?: string,
 ): { code?: number; reason?: string } | undefined {
-  // RFC 6455 forbids sending reserved status codes (1005, 1006, 1015).
+  // Browser WebSocket.close() only permits status code 1000 or 3000-4999.
   const validCode =
-    code !== undefined && code !== 1005 && code !== 1006 && code !== 1015 ? code : undefined;
+    code === 1000 || (code !== undefined && Number.isInteger(code) && code >= 3000 && code <= 4999)
+      ? code
+      : undefined;
   if (validCode === undefined && reason === undefined) return undefined;
   return {
     ...(validCode !== undefined ? { code: validCode } : {}),
@@ -119,6 +127,17 @@ async function safeCloseRouteSide(
   }
 }
 
+function closePeerInBackground(
+  side: Pick<WebSocketRoute, "close">,
+  code?: number,
+  reason?: string,
+): void {
+  void safeCloseRouteSide(side, sanitizeCloseOptions(code, reason)).catch((err) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`[wsDisconnectController] peer close failed: ${message}`);
+  });
+}
+
 interface TrackedConnection {
   readonly index: number;
   readonly route: WebSocketRoute;
@@ -126,6 +145,13 @@ interface TrackedConnection {
   closedByController: boolean;
   holdingSnapshots: boolean;
   readonly heldFrames: Array<string | Buffer>;
+}
+
+interface ResumeWaiter {
+  readonly afterSeq: number;
+  readonly resolve: (value: ObservedResumeSummary) => void;
+  readonly reject: (err: Error) => void;
+  readonly timer: ReturnType<typeof setTimeout>;
 }
 
 interface Waiter<T> {
@@ -139,22 +165,27 @@ interface Waiter<T> {
  * forwards frames explicitly into `observer`, and lets tests deterministically
  * drop both sides, hold reconnection and server `state_update` snapshots, and
  * verify `resume_local_game` credentials strictly in memory without raw secret exposure.
+ *
+ * Note on Playwright tracing: `e2e/playwright.config.ts` keeps `trace: "retain-on-failure"`
+ * for parity with the suite's failure diagnostics. Playwright 1.58.2 writes internal
+ * `WebSocketRoute.sendToPage`/`sendToServer` channel params verbatim into failure trace zips
+ * (ephemeral per-test loopback `127.0.0.1:0` tokens only). `diagnostics.json`, assertion diffs,
+ * and `NetworkObserver` frame history remain fully redacted.
  */
 export async function installWsDisconnectController(
   page: WsRoutePage,
   mkServerWsUrl: string,
   observer: NetworkObserver,
 ): Promise<WsDisconnectController> {
-  const parsedUrl = new URL(mkServerWsUrl);
   const routePattern = buildWsRoutePattern(mkServerWsUrl);
-  observer.markRoutedOrigin(parsedUrl.origin);
+  observer.markRoutedOrigin(mkServerWsUrl);
 
   let disposed = false;
   let nextConnectionIndex = 1;
   let activeConnection: TrackedConnection | null = null;
   let holdNextConnection = false;
   let holdNextConnectionSnapshots = false;
-  let reconnectGate: Deferred<void> | null = null;
+  let reconnectGate: ReconnectGate | null = null;
 
   // Credentials captured from connection #1 stay strictly inside this closure.
   let expectedSessionId: string | null = null;
@@ -165,7 +196,7 @@ export async function installWsDisconnectController(
   let lastResumeSummary: ObservedResumeSummary | null = null;
   let resumeSeq = 0;
 
-  const resumeWaiters: Array<Waiter<ObservedResumeSummary>> = [];
+  const resumeWaiters: ResumeWaiter[] = [];
   const heldSnapshotWaiters: Array<Waiter<{ readonly heldCount: number }>> = [];
 
   const rejectAllWaiters = (reason: Error) => {
@@ -180,8 +211,11 @@ export async function installWsDisconnectController(
   };
 
   const resolveResumeWaiters = (summary: ObservedResumeSummary) => {
-    for (const waiter of resumeWaiters.splice(0)) {
+    for (let i = resumeWaiters.length - 1; i >= 0; i -= 1) {
+      const waiter = resumeWaiters[i];
+      if (!waiter || summary.seq <= waiter.afterSeq) continue;
       clearTimeout(waiter.timer);
+      resumeWaiters.splice(i, 1);
       waiter.resolve(summary);
     }
   };
@@ -193,9 +227,21 @@ export async function installWsDisconnectController(
     }
   };
 
+  const releaseReconnectGate = (superseded: boolean) => {
+    const gate = reconnectGate;
+    reconnectGate = null;
+    if (!gate) return;
+    if (superseded) {
+      gate.superseded = true;
+    }
+    gate.deferred.resolve();
+  };
+
   await page.routeWebSocket(routePattern, async (route) => {
     if (disposed) {
-      await safeCloseRouteSide(route);
+      // Playwright 1.58.2 has no unrouteWebSocket() and unrouteAll() only clears HTTP routes;
+      // pass through matching connections cleanly after dispose() without interfering with HTTP routes.
+      route.connectToServer();
       return;
     }
 
@@ -207,8 +253,15 @@ export async function installWsDisconnectController(
     if (holdNextConnection && reconnectGate) {
       holdNextConnection = false;
       const gate = reconnectGate;
-      await gate.promise;
-      if (disposed) {
+      let routeClosedWhileGated = false;
+      route.onClose(() => {
+        routeClosedWhileGated = true;
+      });
+      await gate.deferred.promise;
+      if (routeClosedWhileGated) {
+        return;
+      }
+      if (disposed || gate.superseded) {
         await safeCloseRouteSide(route);
         return;
       }
@@ -284,7 +337,7 @@ export async function installWsDisconnectController(
       }
       if (disposed || conn.closedByController) return;
       conn.closedByController = true;
-      void safeCloseRouteSide(server, sanitizeCloseOptions(code, reason));
+      closePeerInBackground(server, code, reason);
     });
 
     server.onClose((code, reason) => {
@@ -293,7 +346,7 @@ export async function installWsDisconnectController(
       }
       if (disposed || conn.closedByController) return;
       conn.closedByController = true;
-      void safeCloseRouteSide(route, sanitizeCloseOptions(code, reason));
+      closePeerInBackground(route, code, reason);
     });
   });
 
@@ -306,10 +359,15 @@ export async function installWsDisconnectController(
 
       const holdNextConnect = options.holdNextConnect ?? true;
       const holdNextServerSnapshots = options.holdNextServerSnapshots ?? true;
+      releaseReconnectGate(true);
+      lastResumeSummary = null;
       holdNextConnection = holdNextConnect;
       holdNextConnectionSnapshots = holdNextServerSnapshots;
       if (holdNextConnect) {
-        reconnectGate = createDeferred<void>();
+        reconnectGate = {
+          deferred: createDeferred<void>(),
+          superseded: false,
+        };
       }
 
       conn.closedByController = true;
@@ -323,13 +381,15 @@ export async function installWsDisconnectController(
     },
 
     allowReconnect(): void {
-      const gate = reconnectGate;
-      reconnectGate = null;
-      gate?.resolve();
+      releaseReconnectGate(false);
     },
 
-    waitForResumeRequest(timeoutMs = 20_000): Promise<ObservedResumeSummary> {
-      if (lastResumeSummary) {
+    getResumeCursor(): number {
+      return resumeSeq;
+    },
+
+    waitForResumeRequest(timeoutMs = 20_000, afterSeq = 0): Promise<ObservedResumeSummary> {
+      if (lastResumeSummary && lastResumeSummary.seq > afterSeq) {
         return Promise.resolve(lastResumeSummary);
       }
       if (disposed) {
@@ -341,7 +401,8 @@ export async function installWsDisconnectController(
           if (idx >= 0) resumeWaiters.splice(idx, 1);
           rejectWait(new Error(`Timed out after ${timeoutMs}ms waiting for resume_local_game`));
         }, timeoutMs);
-        const waiter: Waiter<ObservedResumeSummary> = {
+        const waiter: ResumeWaiter = {
+          afterSeq,
           resolve: resolveWait,
           reject: rejectWait,
           timer,
@@ -413,33 +474,30 @@ export async function installWsDisconnectController(
       holdNextConnection = false;
       holdNextConnectionSnapshots = false;
 
-      const gate = reconnectGate;
-      reconnectGate = null;
-      gate?.resolve();
+      // Clear credentials and reject waiters before awaiting any close calls.
+      expectedSessionId = null;
+      expectedSessionToken = null;
+      expectedSessionIdFp = null;
+      expectedSessionTokenFp = null;
+      lastResumeSummary = null;
 
+      releaseReconnectGate(true);
       rejectAllWaiters(new Error("wsDisconnectController disposed"));
 
       const conn = activeConnection;
       activeConnection = null;
-      if (conn) {
-        conn.closedByController = true;
-        conn.holdingSnapshots = false;
-        conn.heldFrames.length = 0;
-        await Promise.all([
-          safeCloseRouteSide(conn.route),
-          safeCloseRouteSide(conn.server),
-        ]);
-      }
-
-      expectedSessionId = null;
-      expectedSessionToken = null;
-
       try {
-        await page.unrouteAll({ behavior: "ignoreErrors" });
-      } catch (err) {
-        if (!isNarrowCloseError(err)) {
-          throw err;
+        if (conn) {
+          conn.closedByController = true;
+          conn.holdingSnapshots = false;
+          conn.heldFrames.length = 0;
+          await Promise.all([
+            safeCloseRouteSide(conn.route),
+            safeCloseRouteSide(conn.server),
+          ]);
         }
+      } finally {
+        observer.unmarkRoutedOrigin(mkServerWsUrl);
       }
     },
   };
