@@ -1,25 +1,39 @@
 import { expect, type Page } from "@playwright/test";
 import type { NetworkObserver } from "./networkObserver";
 
+export interface PendingState {
+  kind: string;
+  selected?: number[];
+}
+
 export interface PlayerSnapshot {
+  hero: string;
   hand: string[];
+  playArea: unknown[];
   movePoints: number;
+  influencePoints: number;
   position: { q: number; r: number };
   selectedTactic: string | null;
+  pending: PendingState | null;
 }
 
 export interface StateUpdateFrame {
   epoch: number;
   events?: unknown[];
   state: {
+    round: number;
+    timeOfDay: string;
     players: PlayerSnapshot[];
   };
   legal_actions: unknown[];
 }
 
+export function asStateUpdate(frame: Record<string, unknown>): StateUpdateFrame {
+  return frame as unknown as StateUpdateFrame;
+}
+
 export function readPlayer(frame: Record<string, unknown>): PlayerSnapshot {
-  const typed = frame as unknown as StateUpdateFrame;
-  const player = typed.state.players[0];
+  const player = asStateUpdate(frame).state.players[0];
   if (!player) throw new Error("Expected player[0] in state_update");
   return player;
 }

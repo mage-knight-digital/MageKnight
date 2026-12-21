@@ -1,40 +1,6 @@
 import { expect, test } from "../src/fixtures";
 import { startSoloGame } from "../src/setupFlow";
-
-interface PendingState {
-  kind: string;
-  selected?: number[];
-}
-
-interface PlayerSnapshot {
-  hero: string;
-  hand: string[];
-  playArea: unknown[];
-  movePoints: number;
-  influencePoints: number;
-  selectedTactic: string | null;
-  pending: PendingState | null;
-}
-
-interface StateUpdateFrame {
-  epoch: number;
-  state: {
-    round: number;
-    timeOfDay: string;
-    players: PlayerSnapshot[];
-  };
-  legal_actions: unknown[];
-}
-
-function asStateUpdate(frame: Record<string, unknown>): StateUpdateFrame {
-  return frame as unknown as StateUpdateFrame;
-}
-
-function readPlayer(frame: Record<string, unknown>): PlayerSnapshot {
-  const player = asStateUpdate(frame).state.players[0];
-  if (!player) throw new Error("Expected player[0] in state_update");
-  return player;
-}
+import { asStateUpdate, playHandCardBasic, readPlayer } from "../src/soloHelpers";
 
 function isPlayCardAction(action: unknown): boolean {
   if (typeof action !== "object" || action === null) return false;
@@ -187,53 +153,14 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
     throw new Error("Expected at least one PlayCardBasic action after Rethink confirmed");
   }
 
-  await expect
-    .poll(async () =>
-      page.evaluate(
-        (epoch) => {
-          const hand = window.__mkE2E__?.getHandTargets();
-          return Boolean(hand && hand.isActive && !hand.isSettling && hand.renderedEpoch === epoch);
-        },
-        cleared.epoch,
-      ),
-    )
-    .toBe(true);
-
-  const handTargets = await page.evaluate(() => window.__mkE2E__?.getHandTargets());
-  const cardTarget = handTargets?.cards.find((card) => card.originalIndex === playable.handIndex);
-  if (!cardTarget) {
-    throw new Error(`Rendered hand missing playable card index ${playable.handIndex}`);
-  }
-
-  await page.mouse.move(cardTarget.viewportPoint.x, cardTarget.viewportPoint.y);
-  await expect
-    .poll(async () => page.evaluate(() => window.__mkE2E__?.getHandTargets().isSettling))
-    .toBe(false);
-  const refreshedTarget = await page.evaluate(
-    (idx) => window.__mkE2E__?.getHandTargets().cards.find((card) => card.originalIndex === idx) ?? null,
+  await playHandCardBasic(
+    page,
+    observer,
+    cleared.epoch,
+    clearedPlayer.hand.length,
     playable.handIndex,
+    playable.cardId,
   );
-  const clickPt = refreshedTarget?.viewportPoint ?? cardTarget.viewportPoint;
-  await page.mouse.click(clickPt.x, clickPt.y);
-
-  const playBasicBtn = page.getByRole("button", { name: "Play the basic effect" });
-  await expect(playBasicBtn).toBeVisible();
-  const outboundCursor = observer.getFrameCursor();
-  const outboundPromise = observer.waitForOutboundMessage(
-    (msg) =>
-      msg["type"] === "action" &&
-      typeof msg["action"] === "object" &&
-      msg["action"] !== null &&
-      "PlayCardBasic" in msg["action"],
-    20_000,
-    outboundCursor,
-  );
-  await playBasicBtn.click();
-  const outbound = await outboundPromise;
-  const playPayload = (outbound["action"] as { PlayCardBasic: { hand_index: number; card_id: string } })
-    .PlayCardBasic;
-  expect(playPayload.hand_index).toBe(playable.handIndex);
-  expect(playPayload.card_id).toBe(playable.cardId);
 
   const afterPlayFrame = await observer.waitForStateUpdate(
     (frame) => asStateUpdate(frame).epoch > cleared.epoch,

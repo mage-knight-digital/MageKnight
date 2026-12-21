@@ -127,12 +127,22 @@ async function safeCloseRouteSide(
   }
 }
 
-function closePeerInBackground(
-  side: Pick<WebSocketRoute, "close">,
+function buildRawCloseOptions(
   code?: number,
   reason?: string,
+): { code?: number; reason?: string } | undefined {
+  if (code === undefined && reason === undefined) return undefined;
+  return {
+    ...(code !== undefined ? { code } : {}),
+    ...(reason !== undefined ? { reason } : {}),
+  };
+}
+
+function closePeerInBackground(
+  side: Pick<WebSocketRoute, "close">,
+  options: { code?: number; reason?: string } | undefined,
 ): void {
-  void safeCloseRouteSide(side, sanitizeCloseOptions(code, reason)).catch((err) => {
+  void safeCloseRouteSide(side, options).catch((err) => {
     const message = err instanceof Error ? err.message : String(err);
     console.warn(`[wsDisconnectController] peer close failed: ${message}`);
   });
@@ -337,7 +347,7 @@ export async function installWsDisconnectController(
       }
       if (disposed || conn.closedByController) return;
       conn.closedByController = true;
-      closePeerInBackground(server, code, reason);
+      closePeerInBackground(server, sanitizeCloseOptions(code, reason));
     });
 
     server.onClose((code, reason) => {
@@ -346,7 +356,9 @@ export async function installWsDisconnectController(
       }
       if (disposed || conn.closedByController) return;
       conn.closedByController = true;
-      closePeerInBackground(route, code, reason);
+      // Playwright 1.58.2's webSocketMockSource.js dispatches a synthetic CloseEvent on
+      // closePage, so server-to-page close codes like 1008 are preserved verbatim.
+      closePeerInBackground(route, buildRawCloseOptions(code, reason));
     });
   });
 

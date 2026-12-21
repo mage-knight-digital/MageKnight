@@ -201,12 +201,17 @@ async function main() {
       let connectCount = 0;
       let closedPageCount = 0;
       let closedServerCount = 0;
+      const closePageCalls = [];
+      const closeServerCalls = [];
       const serverSide = {
         url: () => url,
         send: (msg) => sentToServer.push(msg),
         onMessage: (fn) => { serverMsg = fn; },
         onClose: (fn) => { serverClose = fn; },
-        close: async () => { closedServerCount += 1; },
+        close: async (opts) => {
+          closedServerCount += 1;
+          closeServerCalls.push(opts);
+        },
       };
       const pageSide = {
         url: () => url,
@@ -217,12 +222,17 @@ async function main() {
           connectCount += 1;
           return serverSide;
         },
-        close: async () => { closedPageCount += 1; },
+        close: async (opts) => {
+          closedPageCount += 1;
+          closePageCalls.push(opts);
+        },
       };
       return {
         pageSide,
         sentToPage,
         sentToServer,
+        closePageCalls,
+        closeServerCalls,
         getConnectCount: () => connectCount,
         getClosedCounts: () => ({ page: closedPageCount, server: closedServerCount }),
         emitFromPage: (msg) => pageMsg?.(msg),
@@ -372,6 +382,20 @@ async function main() {
     controller.allowReconnect();
     await gatedClosedPromise;
     assert.equal(connGatedClosed.getConnectCount(), 0);
+
+    // Server-to-page close preserves non-browser close codes (e.g. 1008 policy violation)
+    // via synthetic CloseEvent, while page-to-server close sanitizes them.
+    const serverCloseConn = makeFakeRoute("ws://127.0.0.1:5123/ws?protocolVersion=1");
+    await routeHandler(serverCloseConn.pageSide);
+    serverCloseConn.emitServerClose(1008, "policy violation");
+    await Promise.resolve();
+    assert.deepEqual(serverCloseConn.closePageCalls, [{ code: 1008, reason: "policy violation" }]);
+
+    const pageCloseConn = makeFakeRoute("ws://127.0.0.1:5123/ws?protocolVersion=1");
+    await routeHandler(pageCloseConn.pageSide);
+    pageCloseConn.emitPageClose(1008, "policy violation");
+    await Promise.resolve();
+    assert.deepEqual(pageCloseConn.closeServerCalls, [{ reason: "policy violation" }]);
 
     // Disposing while a gated reconnect is pending clears state, never calls unrouteAll(),
     // never connects the pending route, and passes through subsequent connections cleanly.
