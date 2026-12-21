@@ -7,6 +7,7 @@ import { verifyAssetCache } from "../src/assets.ts";
 import { resolveMkServerBinPath, startMkServer } from "../src/mkServer.ts";
 import { isAllowedHttpOrigin, isAllowedWsUrl, NetworkObserver } from "../src/networkObserver.ts";
 import { startStaticServer } from "../src/staticServer.ts";
+import { installWsDisconnectController } from "../src/wsDisconnectController.ts";
 
 function rawGetStatus(port, path) {
   return new Promise((resolveStatus, rejectStatus) => {
@@ -179,6 +180,177 @@ async function main() {
     const nonExec = join(tempRoot, "not-exec");
     writeFileSync(nonExec, "#!/bin/sh\necho hi\n");
     await assert.rejects(() => startMkServer({ binPath: nonExec, port: 0 }), /spawn error/);
+
+    // 7. wsDisconnectController: reconnectGate, FIFO frame release, secret redaction, and clean dispose().
+    const wsObs = new NetworkObserver({
+      staticOrigin: "http://127.0.0.1:4123",
+      mkServerOrigin: "http://127.0.0.1:5123",
+      mkServerWsUrl: "ws://127.0.0.1:5123/ws",
+      allowedAssets: new Set(),
+    });
+    let registeredPattern = null;
+    let routeHandler = null;
+    let unrouteAllCalled = 0;
+    const makeFakeRoute = (url) => {
+      let pageMsg = null;
+      let serverMsg = null;
+      let pageClose = null;
+      let serverClose = null;
+      const sentToPage = [];
+      const sentToServer = [];
+      let connectCount = 0;
+      let closedPageCount = 0;
+      let closedServerCount = 0;
+      const serverSide = {
+        url: () => url,
+        send: (msg) => sentToServer.push(msg),
+        onMessage: (fn) => { serverMsg = fn; },
+        onClose: (fn) => { serverClose = fn; },
+        close: async () => { closedServerCount += 1; },
+      };
+      const pageSide = {
+        url: () => url,
+        send: (msg) => sentToPage.push(msg),
+        onMessage: (fn) => { pageMsg = fn; },
+        onClose: (fn) => { pageClose = fn; },
+        connectToServer: () => {
+          connectCount += 1;
+          return serverSide;
+        },
+        close: async () => { closedPageCount += 1; },
+      };
+      return {
+        pageSide,
+        sentToPage,
+        sentToServer,
+        getConnectCount: () => connectCount,
+        getClosedCounts: () => ({ page: closedPageCount, server: closedServerCount }),
+        emitFromPage: (msg) => pageMsg?.(msg),
+        emitFromServer: (msg) => serverMsg?.(msg),
+        emitPageClose: (code, reason) => pageClose?.(code, reason),
+        emitServerClose: (code, reason) => serverClose?.(code, reason),
+      };
+    };
+    const fakePage = {
+      routeWebSocket: async (pattern, handler) => {
+        registeredPattern = pattern;
+        routeHandler = handler;
+      },
+      unrouteAll: async (opts) => {
+        assert.deepEqual(opts, { behavior: "ignoreErrors" });
+        unrouteAllCalled += 1;
+      },
+    };
+    const controller = await installWsDisconnectController(
+      fakePage,
+      "ws://127.0.0.1:5123/ws",
+      wsObs,
+    );
+    assert.ok(registeredPattern instanceof RegExp);
+    assert.equal(registeredPattern.test("ws://127.0.0.1:5123/ws?protocolVersion=1"), true);
+    assert.equal(registeredPattern.test("ws://127.0.0.1:9999/ws"), false);
+
+    const secretSessionId = "super-secret-session-id-12345";
+    const secretSessionToken = "super-secret-session-token-98765";
+
+    const conn1 = makeFakeRoute("ws://127.0.0.1:5123/ws?protocolVersion=1");
+    await routeHandler(conn1.pageSide);
+    assert.equal(conn1.getConnectCount(), 1);
+    conn1.emitFromServer(
+      JSON.stringify({
+        type: "local_session_created",
+        sessionId: secretSessionId,
+        sessionToken: secretSessionToken,
+      }),
+    );
+
+    // Ensure observer redacted raw credentials from routed frame history.
+    const serializedObsFrames = JSON.stringify(wsObs.getFrames());
+    assert.equal(serializedObsFrames.includes(secretSessionId), false);
+    assert.equal(serializedObsFrames.includes(secretSessionToken), false);
+    assert.equal(serializedObsFrames.includes("<redacted>"), true);
+
+    await controller.disconnectBothSides({ holdNextConnect: true, holdNextServerSnapshots: true });
+    assert.deepEqual(conn1.getClosedCounts(), { page: 1, server: 1 });
+
+    // Start connection #2 while reconnectGate is held: connectToServer() must not run yet.
+    const conn2 = makeFakeRoute("ws://127.0.0.1:5123/ws?protocolVersion=1");
+    const conn2Promise = routeHandler(conn2.pageSide);
+    await Promise.resolve();
+    assert.equal(conn2.getConnectCount(), 0);
+    assert.deepEqual(wsObs.getErrors(), []);
+
+    controller.allowReconnect();
+    await conn2Promise;
+    assert.equal(conn2.getConnectCount(), 1);
+
+    // Non-snapshot hello forwards immediately; state_update + trailing frames buffer in FIFO order.
+    const helloFrame = JSON.stringify({ type: "hello", protocolVersion: 1 });
+    conn2.emitFromServer(helloFrame);
+    assert.deepEqual(conn2.sentToPage, [helloFrame]);
+
+    conn2.emitFromPage(
+      JSON.stringify({
+        type: "resume_local_game",
+        sessionId: secretSessionId,
+        sessionToken: secretSessionToken,
+        lastEpoch: 2,
+      }),
+    );
+    await controller.waitForResumeRequest(1_000);
+    const okCheck = controller.verifyResumeRequest(2);
+    assert.equal(okCheck.ok, true);
+    assert.equal(okCheck.sessionIdMatches, true);
+    assert.equal(okCheck.sessionTokenMatches, true);
+    assert.equal(okCheck.lastEpochMatches, true);
+    const serializedOkCheck = JSON.stringify(okCheck);
+    assert.equal(serializedOkCheck.includes(secretSessionId), false);
+    assert.equal(serializedOkCheck.includes(secretSessionToken), false);
+    assert.match(okCheck.expectedSessionIdFingerprint ?? "", /^[0-9a-f]{8}$/);
+    assert.match(okCheck.expectedSessionTokenFingerprint ?? "", /^[0-9a-f]{8}$/);
+
+    const mismatchCheck = controller.verifyResumeRequest(99);
+    assert.equal(mismatchCheck.ok, false);
+    assert.equal(mismatchCheck.lastEpochMatches, false);
+
+    const snapFrame = JSON.stringify({ type: "state_update", epoch: 2, events: [], state: {} });
+    const pongFrame = JSON.stringify({ type: "pong" });
+    conn2.emitFromServer(snapFrame);
+    conn2.emitFromServer(pongFrame);
+    const held = await controller.waitForHeldStateUpdate(1_000);
+    assert.equal(held.heldCount, 2);
+    assert.deepEqual(conn2.sentToPage, [helloFrame]);
+
+    const releasedCount = controller.releaseHeldServerFrames();
+    assert.equal(releasedCount, 2);
+    assert.deepEqual(conn2.sentToPage, [helloFrame, snapFrame, pongFrame]);
+    assert.deepEqual(wsObs.getErrors(), []);
+
+    // Disposing while a gated reconnect is pending unroutes cleanly and never connects.
+    await controller.disconnectBothSides({ holdNextConnect: true, holdNextServerSnapshots: true });
+    const conn3 = makeFakeRoute("ws://127.0.0.1:5123/ws?protocolVersion=1");
+    const conn3Promise = routeHandler(conn3.pageSide);
+    await Promise.resolve();
+    assert.equal(conn3.getConnectCount(), 0);
+    await controller.dispose();
+    await conn3Promise;
+    assert.equal(conn3.getConnectCount(), 0);
+    assert.equal(unrouteAllCalled, 1);
+    // dispose() is idempotent.
+    await controller.dispose();
+    assert.equal(unrouteAllCalled, 1);
+    wsObs.dispose();
+
+    // Disallowed routed origin is flagged immediately.
+    const badOriginObs = new NetworkObserver({
+      staticOrigin: "http://127.0.0.1:4123",
+      mkServerOrigin: "http://127.0.0.1:5123",
+      mkServerWsUrl: "ws://127.0.0.1:5123/ws",
+      allowedAssets: new Set(),
+    });
+    badOriginObs.markRoutedOrigin("ws://127.0.0.1:9999/ws");
+    assert.ok(badOriginObs.getErrors().some((e) => e.includes("disallowed routed WebSocket origin")));
+    badOriginObs.dispose();
 
     console.log("✓ harness negative checks passed");
   } finally {

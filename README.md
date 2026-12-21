@@ -89,7 +89,9 @@ cargo clippy --workspace -- -D warnings
 # Client & shared TypeScript build + oxlint
 bun run build && bun run lint
 
-# Playwright E2E smoke tests (requires Node 22.x LTS and verified local assets; see CLAUDE.md)
+# Playwright E2E smoke tests (S1/S2/S3 — requires Node 22.x LTS and verified local assets; see CLAUDE.md)
+# Covers solo actions/undo (solo-actions-undo.spec.ts), Rethink blocking choice (solo-startup-rethink.spec.ts),
+# and local socket disconnect/resume (solo-socket-resume.spec.ts).
 bun run typecheck:e2e && bun run test:e2e
 ```
 

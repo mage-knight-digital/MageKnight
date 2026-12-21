@@ -85,12 +85,27 @@ interface PendingWaiter {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
+function normalizeOrigin(originOrUrl: string): string | null {
+  try {
+    const parsed = new URL(originOrUrl);
+    if (parsed.protocol === "ws:") {
+      parsed.protocol = "http:";
+    } else if (parsed.protocol === "wss:") {
+      parsed.protocol = "https:";
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
 export class NetworkObserver {
   private readonly errors: string[] = [];
   private readonly warnings: string[] = [];
   private readonly frames: ObservedWsFrame[] = [];
   private readonly waiters: PendingWaiter[] = [];
   private readonly requestedAssets = new Set<string>();
+  private readonly routedOrigins = new Set<string>();
   private readonly options: NetworkObserverOptions;
   private nextSeq = 0;
 
@@ -100,6 +115,25 @@ export class NetworkObserver {
 
   private recordError(message: string): void {
     this.errors.push(message);
+  }
+
+  markRoutedOrigin(origin: string): void {
+    const normalized = normalizeOrigin(origin);
+    const expected = normalizeOrigin(this.options.mkServerOrigin);
+    if (!normalized || !expected || normalized !== expected) {
+      this.recordError(`disallowed routed WebSocket origin: ${origin}`);
+      return;
+    }
+    this.routedOrigins.add(normalized);
+  }
+
+  recordRoutedFrame(direction: WsDirection, rawPayload: string | Buffer): void {
+    const expected = normalizeOrigin(this.options.mkServerOrigin);
+    if (!expected || !this.routedOrigins.has(expected)) {
+      this.recordError(`routed WS frame recorded before markRoutedOrigin for ${this.options.mkServerOrigin}`);
+      return;
+    }
+    this.recordFrame(direction, rawPayload);
   }
 
   private recordFrame(direction: WsDirection, rawPayload: string | Buffer): void {
@@ -184,6 +218,10 @@ export class NetworkObserver {
       const wsUrl = ws.url();
       if (!isAllowedWsUrl(wsUrl, this.options.mkServerWsUrl)) {
         this.recordError(`disallowed WebSocket endpoint: ${wsUrl}`);
+      }
+      const wsOrigin = normalizeOrigin(wsUrl);
+      if (wsOrigin && this.routedOrigins.has(wsOrigin)) {
+        return;
       }
       ws.on("framesent", (event) => {
         this.recordFrame("sent", event.payload);

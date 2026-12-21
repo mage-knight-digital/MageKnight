@@ -95,6 +95,7 @@ node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --repeat-ea
 ```
 
 - **Compile-time `__MK_E2E__` gate:** `packages/client/build.ts` accepts `MK_CLIENT_OUT_DIR` (default `dist`) and `MK_E2E_BRIDGE` (default `false`, defining `__MK_E2E__`). Ordinary `dist` must contain zero `__MK_E2E__`/`__mkE2E__`/`mk-e2e-bridge` references (enforced by `scripts/check-client-production-bundle.sh`). On Ubuntu 26.04 runners, Playwright `1.58.2` requires `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64`.
+- **Playwright suites (`e2e/tests/`):** S1 (`solo-actions-undo.spec.ts`), S2 (`solo-startup-rethink.spec.ts`), and S3 (`solo-socket-resume.spec.ts`, using `e2e/src/wsDisconnectController.ts` to drop both sides of the routed `mk-server` WebSocket, hold reconnect/snapshots, verify credentialed `resume_local_game` via SHA-256 prefixes only, and assert clean recovery against the same `mk-server` PID). Shared solo helpers live in `e2e/src/soloHelpers.ts`.
 
 ### RL Training
 
