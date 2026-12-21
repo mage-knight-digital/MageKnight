@@ -1,0 +1,239 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
+export interface MkServerOptions {
+  readonly binPath: string;
+  readonly host?: string;
+  readonly port?: number;
+  readonly readyTimeoutMs?: number;
+}
+
+export interface MkServerHandle {
+  readonly wsUrl: string;
+  readonly httpUrl: string;
+  readonly origin: string;
+  readonly port: number;
+  readonly pid: number;
+  readonly logs: {
+    readonly stdout: () => string;
+    readonly stderr: () => string;
+  };
+  stop(): Promise<void>;
+}
+
+const MAX_LOG_CHARS = 32_768;
+const STOP_GRACE_MS = 3_000;
+const HEALTH_POLL_INTERVAL_MS = 50;
+const LISTEN_RE = /mk-server listening on (127\.0\.0\.1:(\d+))/;
+
+const activeChildren = new Set<ChildProcess>();
+let signalHandlersInstalled = false;
+
+function installSignalCleanup(): void {
+  if (signalHandlersInstalled) return;
+  signalHandlersInstalled = true;
+  const terminateAll = () => {
+    for (const child of activeChildren) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
+    }
+  };
+  process.on("SIGINT", () => {
+    terminateAll();
+    process.exit(130);
+  });
+  process.on("SIGTERM", () => {
+    terminateAll();
+    process.exit(143);
+  });
+  process.on("exit", terminateAll);
+}
+
+function appendTail(buffer: string, chunk: string): string {
+  const next = buffer + chunk;
+  return next.length > MAX_LOG_CHARS ? next.slice(next.length - MAX_LOG_CHARS) : next;
+}
+
+export function resolveMkServerBinPath(repoRoot: string): string {
+  const explicit = process.env["MK_SERVER_BIN"]?.trim();
+  if (explicit) {
+    if (!existsSync(explicit)) {
+      throw new Error(`MK_SERVER_BIN does not exist: ${explicit}`);
+    }
+    return explicit;
+  }
+
+  const cargoTargetDir = process.env["CARGO_TARGET_DIR"]?.trim();
+  const candidates = [
+    ...(cargoTargetDir
+      ? [resolve(cargoTargetDir, "release/mk-server"), resolve(cargoTargetDir, "debug/mk-server")]
+      : []),
+    resolve(repoRoot, "packages/engine-rs/target/release/mk-server"),
+    resolve(repoRoot, "packages/engine-rs/target/debug/mk-server"),
+  ];
+
+  const match = candidates.find((candidate) => existsSync(candidate));
+  if (!match) {
+    throw new Error(
+      `Could not locate mk-server binary. Checked: ${candidates.join(", ")}. Set MK_SERVER_BIN or build mk-server first.`,
+    );
+  }
+  return match;
+}
+
+async function waitForHealth(httpUrl: string, deadlineMs: number, child: ChildProcess): Promise<void> {
+  while (Date.now() < deadlineMs) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`mk-server exited before /health passed (code=${child.exitCode}, signal=${child.signalCode})`);
+    }
+    try {
+      const response = await fetch(`${httpUrl}/health`, {
+        signal: AbortSignal.timeout(Math.max(100, Math.min(1_000, deadlineMs - Date.now()))),
+      });
+      if (response.ok) {
+        const body = (await response.text()).trim();
+        if (body === "mk-server ok") return;
+      }
+    } catch {
+      // Server may still be entering axum::serve immediately after printing listen line.
+    }
+    await new Promise((resolveSleep) => setTimeout(resolveSleep, HEALTH_POLL_INTERVAL_MS));
+  }
+  throw new Error(`Timed out waiting for ${httpUrl}/health`);
+}
+
+async function stopChild(child: ChildProcess): Promise<void> {
+  activeChildren.delete(child);
+  if (child.exitCode !== null || child.signalCode !== null) return;
+
+  await new Promise<void>((resolveStop) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveStop();
+    };
+    child.once("exit", finish);
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
+      finish();
+    }, STOP_GRACE_MS);
+  });
+}
+
+export async function startMkServer(options: MkServerOptions): Promise<MkServerHandle> {
+  installSignalCleanup();
+  const host = options.host ?? "127.0.0.1";
+  const port = options.port ?? 0;
+  const readyTimeoutMs = options.readyTimeoutMs ?? 10_000;
+  const deadlineMs = Date.now() + readyTimeoutMs;
+
+  const child = spawn(options.binPath, [], {
+    env: {
+      ...process.env,
+      HOST: host,
+      PORT: String(port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  if (!child.pid) {
+    throw new Error(`Failed to spawn mk-server: ${options.binPath}`);
+  }
+  activeChildren.add(child);
+
+  let stdoutLog = "";
+  let stderrLog = "";
+  let lineBuffer = "";
+
+  const boundPort = await new Promise<number>((resolvePort, rejectPort) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      rejectPort(
+        new Error(
+          `Timed out waiting for mk-server listen line after ${readyTimeoutMs}ms.\nstdout:\n${stdoutLog}\nstderr:\n${stderrLog}`,
+        ),
+      );
+    }, readyTimeoutMs);
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      rejectPort(err);
+    };
+
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdoutLog = appendTail(stdoutLog, chunk);
+      lineBuffer += chunk;
+      const lines = lineBuffer.split(/\r?\n/);
+      lineBuffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const match = LISTEN_RE.exec(line);
+        if (match && !settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolvePort(Number.parseInt(match[2] ?? "", 10));
+          return;
+        }
+      }
+    });
+
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderrLog = appendTail(stderrLog, chunk);
+    });
+
+    child.once("error", (err) => {
+      fail(new Error(`mk-server spawn error: ${err.message}`));
+    });
+    child.once("exit", (code, signal) => {
+      fail(
+        new Error(
+          `mk-server exited before listening (code=${code}, signal=${signal}).\nstdout:\n${stdoutLog}\nstderr:\n${stderrLog}`,
+        ),
+      );
+    });
+  }).catch(async (err) => {
+    await stopChild(child);
+    throw err;
+  });
+
+  const origin = `http://${host}:${boundPort}`;
+  const wsUrl = `ws://${host}:${boundPort}/ws`;
+  try {
+    await waitForHealth(origin, deadlineMs, child);
+  } catch (err) {
+    await stopChild(child);
+    throw new Error(
+      `${err instanceof Error ? err.message : String(err)}\nstdout:\n${stdoutLog}\nstderr:\n${stderrLog}`,
+    );
+  }
+
+  let stopped = false;
+  return {
+    wsUrl,
+    httpUrl: origin,
+    origin,
+    port: boundPort,
+    pid: child.pid,
+    logs: {
+      stdout: () => stdoutLog,
+      stderr: () => stderrLog,
+    },
+    stop: async () => {
+      if (stopped) return;
+      stopped = true;
+      await stopChild(child);
+    },
+  };
+}

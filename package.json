@@ -36,6 +36,8 @@
     "train-rl": "packages/python-sdk/scripts/run-train-rl",
     "build": "bun run --filter '*' build",
     "typecheck": "bun run --filter @mage-knight/shared build && bun run --filter @mage-knight/shared typecheck && bun run --filter @mage-knight/client typecheck",
+    "typecheck:e2e": "tsc -p e2e/tsconfig.json --noEmit",
+    "test:e2e": "node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts",
     "test": "cd packages/engine-rs && cargo test --workspace --exclude mk-python",
     "test:fast": "cd packages/engine-rs && cargo test --profile dev-opt --workspace --exclude mk-python",
     "lint": "oxlint -c .oxlintrc.json --deny-warnings packages/*/src",
@@ -48,6 +50,8 @@
     "mage-dev": "bun packages/mage-dev/dist/cli.js"
   },
   "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "@types/node": "22.15.3",
     "bun-plugin-isolated-decl": "^0.2.9",
     "bunup": "^0.16.32",
     "oxlint": "^1.97.0",
