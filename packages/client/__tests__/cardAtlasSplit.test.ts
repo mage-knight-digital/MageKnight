@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Assets, Texture, TextureSource } from "pixi.js";
-import type { CardId } from "../src/rust/types";
+import type { CardId, UnitId } from "../src/rust/types";
 import {
   getAtlasSheetFiles,
   getCardSpriteData,
   getCardSpriteStyle,
+  getInsetSpriteSourceRect,
+  getUnitSpriteData,
+  getUnitSpriteStyle,
   loadAtlas,
   resetAtlasCache,
 } from "../src/utils/cardAtlas";
@@ -23,6 +26,10 @@ const CARD_OUT_OF_RANGE_LOW = "out_of_range_low" as CardId;
 const CARD_OUT_OF_RANGE_COL = "out_of_range_col" as CardId;
 const CARD_ARTIFACT_SPLIT_OK = "artifact_split_ok" as CardId;
 const CARD_ARTIFACT_STRADDLE = "artifact_straddle" as CardId;
+const UNIT_PEASANTS_ID = "peasants" as UnitId;
+const UNIT_HEROES_ID = "heroes" as UnitId;
+const UNIT_HEROES_1_ID = "heroes_1" as UnitId;
+const UNIT_MISSING_ID = "missing_unit" as UnitId;
 
 const SHEET_AA_FULL = "atlas/cards/advanced_actions.jpg";
 const SHEET_AA_PART_1 = "atlas/cards/advanced_actions_1.jpg";
@@ -581,6 +588,94 @@ describe("advanced actions split sprite sheet", () => {
       await loadAtlas();
       expect(getAtlasSheetFiles()).toHaveLength(11);
       expect(getCardSpriteData(CARD_MAXIMAL_EFFECT)?.src).toBe(`/assets/${SHEET_AA_PART_2}`);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("resolves unit sprite data with even/odd layout and heroes -> heroes_1 fallback", async () => {
+    const atlas = createAtlasFixture(AA_SPLIT_PARTS);
+    Object.assign(atlas.units.regular, {
+      _description: "Regular units",
+      [UNIT_PEASANTS_ID]: { sheet: "units_regular", col: 2, row: 3 },
+    });
+    Object.assign(atlas.units.elite, {
+      _description: "Elite units",
+      [UNIT_HEROES_1_ID]: { sheet: "units_elite", col: 1, row: 2 },
+    });
+    const fetchSpy = stubAtlas(atlas);
+
+    try {
+      await loadAtlas();
+
+      expect(getUnitSpriteData(UNIT_PEASANTS_ID)).toEqual({
+        src: "/assets/atlas/units/units_regular.jpg",
+        spriteWidth: 1000,
+        spriteHeight: 1400,
+        col: 2,
+        row: 6,
+        rowHeight: 700,
+        sheetWidth: 4000,
+        sheetHeight: 5600,
+      });
+
+      const heroes1Data = getUnitSpriteData(UNIT_HEROES_1_ID);
+      const heroesFallbackData = getUnitSpriteData(UNIT_HEROES_ID);
+      expect(heroesFallbackData).toEqual(heroes1Data);
+      expect(heroes1Data).toEqual({
+        src: "/assets/atlas/units/units_elite.jpg",
+        spriteWidth: 1000,
+        spriteHeight: 1400,
+        col: 1,
+        row: 4,
+        rowHeight: 700,
+        sheetWidth: 4000,
+        sheetHeight: 5600,
+      });
+
+      expect(getUnitSpriteData(UNIT_MISSING_ID)).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("keeps getInsetSpriteSourceRect in parity with getCardSpriteStyle and getUnitSpriteStyle", async () => {
+    const atlas = createAtlasFixture(AA_SPLIT_PARTS);
+    Object.assign(atlas.units.regular, {
+      [UNIT_PEASANTS_ID]: { sheet: "units_regular", col: 2, row: 3 },
+    });
+    const fetchSpy = stubAtlas(atlas);
+
+    try {
+      await loadAtlas();
+
+      const cases = [
+        {
+          data: getCardSpriteData(CARD_MAXIMAL_EFFECT),
+          style: getCardSpriteStyle(CARD_MAXIMAL_EFFECT, DISPLAY_HEIGHT),
+          displayHeight: DISPLAY_HEIGHT,
+        },
+        {
+          data: getUnitSpriteData(UNIT_PEASANTS_ID),
+          style: getUnitSpriteStyle(UNIT_PEASANTS_ID, 140),
+          displayHeight: 140,
+        },
+      ];
+
+      for (const entry of cases) {
+        expect(entry.data).not.toBeNull();
+        expect(entry.style).not.toBeNull();
+        const rect = getInsetSpriteSourceRect(entry.data!);
+        const scale = entry.displayHeight / rect.sh;
+
+        expect(entry.style!.backgroundImage).toBe(`url(${entry.data!.src})`);
+        expect(entry.style!.backgroundPosition).toBe(`-${rect.sx * scale}px -${rect.sy * scale}px`);
+        expect(entry.style!.backgroundSize).toBe(
+          `${entry.data!.sheetWidth * scale}px ${entry.data!.sheetHeight * scale}px`
+        );
+        expect(entry.style!.width).toBe(`${entry.displayHeight * rect.aspectRatio}px`);
+        expect(entry.style!.height).toBe(`${entry.displayHeight}px`);
+      }
     } finally {
       fetchSpy.mockRestore();
     }

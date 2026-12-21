@@ -23,6 +23,8 @@ if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
 fi
 
 ATLAS_MANIFEST_REL="atlas.json"
+STATIC_CACHE_CONTROL="public, max-age=31536000, immutable"
+MANIFEST_CACHE_CONTROL="no-cache"
 
 find_non_manifest_assets() {
   if [ "$INCLUDE_MUSIC" = "1" ] || [ "$INCLUDE_MUSIC" = "true" ]; then
@@ -61,12 +63,12 @@ while IFS= read -r -d '' file; do
   key="$R2_PREFIX/$rel"
   count=$((count + 1))
   printf '[%s/%s] %s\n' "$count" "$total" "$key"
-  bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --remote >/dev/null
+  bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --cache-control "$STATIC_CACHE_CONTROL" --remote >/dev/null
 done < <(find_non_manifest_assets)
 
 if [ "$has_manifest" -eq 1 ]; then
   key="$R2_PREFIX/$ATLAS_MANIFEST_REL"
   count=$((count + 1))
   printf '[%s/%s] %s\n' "$count" "$total" "$key"
-  bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$ASSETS_DIR/$ATLAS_MANIFEST_REL" --remote >/dev/null
+  bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$ASSETS_DIR/$ATLAS_MANIFEST_REL" --cache-control "$MANIFEST_CACHE_CONTROL" --remote >/dev/null
 fi

@@ -2,8 +2,18 @@
  * Piece - a card, unit or skill token on the table, with its terms under it.
  */
 
-import { getPieceStyle, getSkillArt, type PieceKind } from "./pieceFace";
+import { useCallback, useState, type CSSProperties } from "react";
+import { getInsetSpriteSourceRect } from "../../utils/cardAtlas";
+import { getWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import { getPieceSpriteData, getPieceStyle, getSkillArt, type PieceKind } from "./pieceFace";
 import "./Piece.css";
+
+const MAX_CANVAS_DPR = 2;
+
+interface FailedCanvasDraw {
+  readonly key: string;
+  readonly source: CanvasImageSource;
+}
 
 export interface PieceProps {
   readonly kind: PieceKind;
@@ -22,16 +32,94 @@ export interface PieceProps {
   readonly testId?: string;
 }
 
+function drawWarmedSprite(
+  canvas: HTMLCanvasElement,
+  source: CanvasImageSource,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  displayWidth: number,
+  displayHeight: number,
+): boolean {
+  const dpr = Math.min(window.devicePixelRatio || 1, MAX_CANVAS_DPR);
+  const maxWidth = Math.max(1, Math.round(sw));
+  const maxHeight = Math.max(1, Math.round(sh));
+  const targetWidth = Math.max(1, Math.min(maxWidth, Math.round(displayWidth * dpr)));
+  const targetHeight = Math.max(1, Math.min(maxHeight, Math.round(displayHeight * dpr)));
+
+  if (canvas.width !== targetWidth) canvas.width = targetWidth;
+  if (canvas.height !== targetHeight) canvas.height = targetHeight;
+
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.clearRect(0, 0, targetWidth, targetHeight);
+    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, targetWidth, targetHeight);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId }: PieceProps) {
   const art = getSkillArt(kind, artId);
+  const spriteData = getPieceSpriteData(kind, artId);
+  const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
+  const insetRect = spriteData ? getInsetSpriteSourceRect(spriteData) : null;
+  const drawKey = spriteData ? `${kind}:${artId}:${spriteData.src}` : null;
+  const [failedDraw, setFailedDraw] = useState<FailedCanvasDraw | null>(null);
+
+  const hasDrawFailure =
+    drawKey !== null &&
+    warmedSource !== null &&
+    failedDraw?.key === drawKey &&
+    failedDraw.source === warmedSource;
+  const useWarmedCanvas =
+    spriteData !== null && warmedSource !== null && insetRect !== null && !hasDrawFailure;
+
+  const sx = insetRect?.sx ?? 0;
+  const sy = insetRect?.sy ?? 0;
+  const sw = insetRect?.sw ?? 0;
+  const sh = insetRect?.sh ?? 0;
+  const aspectRatio = insetRect?.aspectRatio ?? 0;
+
+  const canvasRef = useCallback(
+    (canvas: HTMLCanvasElement | null) => {
+      if (!canvas || !useWarmedCanvas || !warmedSource || !drawKey) return;
+      const drawn = drawWarmedSprite(
+        canvas,
+        warmedSource,
+        sx,
+        sy,
+        sw,
+        sh,
+        height * aspectRatio,
+        height,
+      );
+      if (!drawn) {
+        setFailedDraw({ key: drawKey, source: warmedSource });
+      }
+    },
+    [useWarmedCanvas, warmedSource, drawKey, height, aspectRatio, sx, sy, sw, sh],
+  );
+
+  const faceStyle: CSSProperties = useWarmedCanvas
+    ? { width: `${height * aspectRatio}px`, height: `${height}px` }
+    : getPieceStyle(kind, artId, height);
+
   const face = (
     <span
       className={`piece__face piece__face--${kind}`}
-      style={getPieceStyle(kind, artId, height)}
+      style={faceStyle}
       role="img"
       aria-label={name}
+      data-sprite-src={useWarmedCanvas && spriteData ? spriteData.src : undefined}
     >
-      {art && <img src={art} alt="" />}
+      {useWarmedCanvas && <canvas ref={canvasRef} className="piece__canvas" />}
+      {!useWarmedCanvas && art && <img src={art} alt="" />}
     </span>
   );
   const terms = caption && (

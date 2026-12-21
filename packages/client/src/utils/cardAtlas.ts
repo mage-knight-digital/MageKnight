@@ -255,6 +255,58 @@ function resolveCardSheetAndRow(
 }
 
 /**
+ * Source-pixel crop rectangle for a sprite after applying corner-clipping inset.
+ */
+export interface InsetSpriteSourceRect {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  aspectRatio: number;
+}
+
+/**
+ * Compute the inset source rectangle shared by CSS background-position and Canvas drawImage.
+ */
+export function getInsetSpriteSourceRect(spriteData: SpriteData): InsetSpriteSourceRect {
+  const insetX = spriteData.spriteWidth * SPRITE_INSET_FRACTION;
+  const insetY = spriteData.spriteHeight * SPRITE_INSET_FRACTION;
+  const sw = spriteData.spriteWidth - 2 * insetX;
+  const sh = spriteData.spriteHeight - 2 * insetY;
+
+  return {
+    sx: spriteData.col * spriteData.spriteWidth + insetX,
+    sy: spriteData.row * spriteData.rowHeight + insetY,
+    sw,
+    sh,
+    aspectRatio: sw / sh,
+  };
+}
+
+/**
+ * Build raw sprite metadata for a resolved card or unit sheet entry.
+ */
+function buildSpriteData(
+  sheet: SheetInfo,
+  resolved: ResolvedCardSheet,
+  col: number
+): SpriteData {
+  // For sheets with even/odd layout, a full card spans 2 rows (artwork + text)
+  const fullCardHeight = sheet.hasEvenOddLayout ? sheet.cardHeight * 2 : sheet.cardHeight;
+
+  return {
+    src: assetUrl(resolved.file),
+    spriteWidth: sheet.cardWidth,
+    spriteHeight: fullCardHeight,
+    col,
+    row: resolved.physicalRow,
+    rowHeight: sheet.cardHeight, // Base row height for Y calculation
+    sheetWidth: resolved.width,
+    sheetHeight: resolved.height,
+  };
+}
+
+/**
  * Compute sprite style for a single card (internal helper, called at load time)
  * Applies a small inset to clip past the dark corners in spritesheets.
  */
@@ -266,30 +318,15 @@ function computeSpriteStyle(
   const resolved = resolveCardSheetAndRow(sheet, position.row, position.col);
   if (!resolved) return null;
 
-  // For sheets with even/odd layout, a full card spans 2 rows (artwork + text)
-  const fullCardHeight = sheet.hasEvenOddLayout ? sheet.cardHeight * 2 : sheet.cardHeight;
-  const fullCardWidth = sheet.cardWidth;
-
-  // Calculate the inset in source pixels to clip dark corners
-  const insetX = fullCardWidth * SPRITE_INSET_FRACTION;
-  const insetY = fullCardHeight * SPRITE_INSET_FRACTION;
-
-  // The visible area is smaller due to inset
-  const visibleWidth = fullCardWidth - 2 * insetX;
-  const visibleHeight = fullCardHeight - 2 * insetY;
-
-  // Calculate aspect ratio and display width from visible area
-  const aspectRatio = visibleWidth / visibleHeight;
-  const displayWidth = displayHeight * aspectRatio;
+  const rect = getInsetSpriteSourceRect(buildSpriteData(sheet, resolved, position.col));
+  const displayWidth = displayHeight * rect.aspectRatio;
 
   // Scale factor based on visible area
-  const scale = displayHeight / visibleHeight;
+  const scale = displayHeight / rect.sh;
 
   // Calculate background position (negative because CSS background-position)
-  const cardStartX = position.col * fullCardWidth;
-  const cardStartY = resolved.physicalRow * sheet.cardHeight;
-  const bgX = (cardStartX + insetX) * scale;
-  const bgY = (cardStartY + insetY) * scale;
+  const bgX = rect.sx * scale;
+  const bgY = rect.sy * scale;
 
   // Calculate scaled background size
   const bgWidth = resolved.width * scale;
@@ -672,21 +709,47 @@ export function getCardSpriteData(cardId: CardId): SpriteData | null {
       const resolved = resolveCardSheetAndRow(sheet, position.row, position.col);
       if (!resolved) return null;
 
-      // For sheets with even/odd layout, a full card spans 2 rows
-      const fullCardHeight = sheet.hasEvenOddLayout ? sheet.cardHeight * 2 : sheet.cardHeight;
-
-      return {
-        src: assetUrl(resolved.file),
-        spriteWidth: sheet.cardWidth,
-        spriteHeight: fullCardHeight,
-        col: position.col,
-        row: resolved.physicalRow,
-        rowHeight: sheet.cardHeight, // Base row height for Y calculation
-        sheetWidth: resolved.width,
-        sheetHeight: resolved.height,
-      };
+      return buildSpriteData(sheet, resolved, position.col);
     }
   }
 
   return null;
+}
+
+function findUnitPosition(unitId: string): UnitPosition | null {
+  if (!storedAtlasData || unitId.startsWith("_")) return null;
+  const unitTypes = ["elite", "regular"] as const;
+
+  for (const unitType of unitTypes) {
+    const units = storedAtlasData.units[unitType];
+    const position = units?.[unitId];
+    if (position && typeof position === "object" && "sheet" in position) {
+      return position;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Get raw sprite data for a unit for canvas or image rendering.
+ * Falls back from `"heroes"` to `"heroes_1"` to match `getUnitSpriteStyle`.
+ */
+export function getUnitSpriteData(unitId: UnitId): SpriteData | null {
+  if (!atlasLoaded || !storedAtlasData) return null;
+
+  const id = unitId as string;
+  let position = findUnitPosition(id);
+  if (!position && id === "heroes") {
+    position = findUnitPosition("heroes_1");
+  }
+  if (!position) return null;
+
+  const sheet = storedAtlasData.sheets[position.sheet];
+  if (!sheet) return null;
+
+  const resolved = resolveCardSheetAndRow(sheet, position.row, position.col);
+  if (!resolved) return null;
+
+  return buildSpriteData(sheet, resolved, position.col);
 }

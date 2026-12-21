@@ -21,6 +21,12 @@
   object-fit: cover;
   border-radius: inherit;
 }
+.piece__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
 
 /* As wide as the piece above it, however long the words are. */
 .piece__caption {

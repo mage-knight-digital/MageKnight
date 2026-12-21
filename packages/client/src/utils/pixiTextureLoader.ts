@@ -216,6 +216,34 @@ export function getTextureCacheSize(): number {
 }
 
 /**
+ * Return a warmed PixiJS sprite sheet's decoded drawable resource (ImageBitmap,
+ * HTMLImageElement, HTMLCanvasElement, or OffscreenCanvas) without triggering a fetch or decode.
+ */
+export function getWarmedSheetSource(sheetUrl: string): CanvasImageSource | null {
+  if (!Assets.cache.has(sheetUrl)) return null;
+  const texture = Assets.cache.get<Texture>(sheetUrl);
+  if (texture?.destroyed || texture?.source?.destroyed) return null;
+  const resource = texture?.source?.resource as unknown;
+  if (!resource || typeof resource !== "object") return null;
+
+  if (typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap) {
+    return resource.width > 0 && resource.height > 0 ? resource : null;
+  }
+  if (typeof HTMLImageElement !== "undefined" && resource instanceof HTMLImageElement) {
+    return resource.complete && resource.naturalWidth > 0 && resource.naturalHeight > 0
+      ? resource
+      : null;
+  }
+  if (typeof HTMLCanvasElement !== "undefined" && resource instanceof HTMLCanvasElement) {
+    return resource.width > 0 && resource.height > 0 ? resource : null;
+  }
+  if (typeof OffscreenCanvas !== "undefined" && resource instanceof OffscreenCanvas) {
+    return resource.width > 0 && resource.height > 0 ? resource : null;
+  }
+  return null;
+}
+
+/**
  * Check if a texture is cached.
  */
 export function isTextureCached(cacheKey: string): boolean {
