@@ -1332,7 +1332,11 @@ async fn main() {
         dev_debug_enabled,
     );
 
-    let addr = format!("{host}:{port}");
+    let addr = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
 
     let listener = tokio::net::TcpListener::bind(&addr)
         .await

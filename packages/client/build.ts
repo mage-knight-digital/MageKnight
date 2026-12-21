@@ -52,7 +52,7 @@ async function build() {
     target: "browser",
     format: "esm",
     minify: true,
-    sourcemap: "external",
+    sourcemap: E2E_BRIDGE ? "external" : "none",
     splitting: true,
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),

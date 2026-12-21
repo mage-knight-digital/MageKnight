@@ -77,17 +77,34 @@ function serveFile(
   extraHeaders: Record<string, string> = {},
 ): void {
   const mime = MIME_TYPES[extname(filePath).toLowerCase()] ?? "application/octet-stream";
-  const stat = statSync(filePath);
+  let size: number;
+  try {
+    size = statSync(filePath).size;
+  } catch {
+    sendStatus(res, 404, "Not Found");
+    return;
+  }
   res.writeHead(200, {
     "Content-Type": mime,
-    "Content-Length": String(stat.size),
+    "Content-Length": String(size),
     ...extraHeaders,
   });
   if (req.method === "HEAD") {
     res.end();
     return;
   }
-  createReadStream(filePath).pipe(res);
+  const stream = createReadStream(filePath);
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      sendStatus(res, 500, "Read Error");
+    } else {
+      res.destroy();
+    }
+  });
+  res.on("close", () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+  stream.pipe(res);
 }
 
 function isSpaRoute(pathname: string): boolean {
@@ -186,9 +203,17 @@ export async function startStaticServer(
     throw new Error("Static server failed to acquire a bound address");
   }
 
+  const urlHost =
+    host === "0.0.0.0"
+      ? "127.0.0.1"
+      : host === "::" || host === "[::]"
+        ? "[::1]"
+        : host.includes(":") && !host.startsWith("[")
+          ? `[${host}]`
+          : host;
   let closed = false;
   return {
-    origin: `http://${host}:${addr.port}`,
+    origin: `http://${urlHost}:${addr.port}`,
     port: addr.port,
     close: async () => {
       if (closed) return;

@@ -107,7 +107,7 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
   await expect(endTurnBtn).toBeDisabled();
 
   // Attempt ordinary hand input while Rethink is open (no sleeps; bounded by subsequent SubsetSelect ack).
-  const frameIndexBeforeBlockedClicks = observer.getFrames().length;
+  const frameCursorBeforeBlockedClicks = observer.getFrameCursor();
   await page.mouse.click(640, 760);
   await expect(page.getByRole("button", { name: "Play the basic effect" })).toHaveCount(0);
 
@@ -127,7 +127,9 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
     );
   });
 
-  const framesDuringRethink = observer.getFrames().slice(frameIndexBeforeBlockedClicks);
+  const framesDuringRethink = observer
+    .getFrames()
+    .filter((frame) => frame.seq >= frameCursorBeforeBlockedClicks);
   const leakedPlayCards = framesDuringRethink.filter(
     (frame) =>
       frame.direction === "sent" &&
@@ -185,12 +187,15 @@ test("S2: First Reconnaissance pre-intro Rethink blocks hand input, selects inde
 
   const playBasicBtn = page.getByRole("button", { name: "Play the basic effect" });
   await expect(playBasicBtn).toBeVisible();
+  const outboundCursor = observer.getFrameCursor();
   const outboundPromise = observer.waitForOutboundMessage(
     (msg) =>
       msg["type"] === "action" &&
       typeof msg["action"] === "object" &&
       msg["action"] !== null &&
       "PlayCardBasic" in msg["action"],
+    20_000,
+    outboundCursor,
   );
   await playBasicBtn.click();
   await outboundPromise;

@@ -90,8 +90,11 @@ async function playMarchBasicFromSlot(
 
   const basicButton = page.getByRole("button", { name: "Play the basic effect" });
   await expect(basicButton).toBeVisible();
+  const outboundCursor = observer.getFrameCursor();
   const outboundPromise = observer.waitForOutboundMessage(
     (msg) => msg["type"] === "action" && isActionNamed(msg["action"], "PlayCardBasic"),
+    20_000,
+    outboundCursor,
   );
   await basicButton.click();
   const outbound = await outboundPromise;
@@ -138,7 +141,8 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
   );
   const postCardEpoch = (postCardFrame as unknown as StateUpdateFrame).epoch;
 
-  // Move to an adjacent hex (1002 -> 1000).
+  // Wait for UnifiedCardMenu's completion effect to release the overlay before clicking the map.
+  await expect(page.locator(".app--overlay-active")).toHaveCount(0);
   await expect
     .poll(async () =>
       page.evaluate((epoch) => {
@@ -155,8 +159,11 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
   );
   if (!adjacentTarget) throw new Error("Expected at least one adjacent hex target");
 
+  const moveCursor = observer.getFrameCursor();
   const moveOutboundPromise = observer.waitForOutboundMessage(
     (msg) => msg["type"] === "action" && isActionNamed(msg["action"], "Move"),
+    20_000,
+    moveCursor,
   );
   await page.mouse.click(adjacentTarget.viewportPoint.x, adjacentTarget.viewportPoint.y);
   await moveOutboundPromise;
@@ -211,8 +218,11 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
 
   const endTurnBtn = page.getByTestId("end-turn-btn");
   await expect(endTurnBtn).toBeEnabled();
+  const endTurnCursor = observer.getFrameCursor();
   const endTurnOutboundPromise = observer.waitForOutboundMessage(
     (msg) => msg["type"] === "action" && isActionNamed(msg["action"], "EndTurn"),
+    20_000,
+    endTurnCursor,
   );
   await endTurnBtn.click();
   await endTurnOutboundPromise;

@@ -554,7 +554,9 @@ export function PixiHexGrid({
         : [];
       return {
         renderedEpoch: renderedEpochRef.current,
-        isSettling: (animationManagerRef.current?.activeCount ?? 0) > 0,
+        isSettling:
+          (animationManagerRef.current?.activeCount ?? 0) > 0 ||
+          revealingHexKeysRef.current.size > 0,
         heroCoord: snapshot.playerPosition
           ? { q: snapshot.playerPosition.q, r: snapshot.playerPosition.r }
           : null,
@@ -562,16 +564,23 @@ export function PixiHexGrid({
         hexTargets,
       };
     });
+    let latchedGlError: number | null = null;
     const unsubRenderer = registerE2ERendererProvider(() => {
       const app = appRef.current;
       const renderer = app?.renderer as
         | { type?: number; gl?: WebGLRenderingContext }
         | undefined;
       const gl = renderer?.gl ?? null;
+      if (gl && (latchedGlError === null || latchedGlError === 0)) {
+        const currentError = gl.getError();
+        if (currentError !== 0 || latchedGlError === null) {
+          latchedGlError = currentError;
+        }
+      }
       return {
         rendererType: typeof renderer?.type === "number" ? renderer.type : null,
         maxTextureSize: gl ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) : null,
-        glError: gl ? gl.getError() : null,
+        glError: latchedGlError,
         placeholderTexturesDetected: getPlaceholderFallbackCount(),
       };
     });
@@ -580,7 +589,7 @@ export function PixiHexGrid({
       unsubBoard();
       unsubRenderer();
     };
-  }, []);
+  }, [revealingHexKeysRef]);
 
   // Get hex data for tooltip
   const tooltipHex = tooltipHoveredHex && state

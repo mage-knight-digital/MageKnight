@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const clientRoot = join(repoRoot, "packages/client");
@@ -251,6 +251,8 @@ describe("production bundle check", () => {
       MK_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
     };
     delete buildEnv["MK_BUNDLE_ASSETS"];
+    delete buildEnv["MK_E2E_BRIDGE"];
+    delete buildEnv["MK_CLIENT_OUT_DIR"];
 
     const buildResult = Bun.spawnSync(["bun", "run", "./build.ts"], {
       cwd: clientRoot,
@@ -345,15 +347,26 @@ describe("production bundle check", () => {
     }
   });
 
+  it("rejects sourcemaps containing E2E bridge references", async () => {
+    const bundleDir = await createValidBundleDir();
+    await writeFile(
+      join(bundleDir, "chunk.js.map"),
+      JSON.stringify({ version: 3, sources: ["../src/e2e/bridge.ts"], sourcesContent: ["__MK_E2E__"] })
+    );
+    const result = runBundleCheck(bundleDir);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("E2E bridge references");
+  });
+
   it("keeps dist-e2e bridge build separate from ordinary dist and strips bridge symbols from dist", async () => {
-    const e2eOutDir = join(clientRoot, "dist-e2e");
+    const e2eOutDir = await mkdtemp(join(clientRoot, ".tmp-dist-e2e-"));
     tempDirs.push(e2eOutDir);
 
     const e2eBuild = Bun.spawnSync(["bun", "run", "./build.ts"], {
       cwd: clientRoot,
       env: {
         ...process.env,
-        MK_CLIENT_OUT_DIR: "dist-e2e",
+        MK_CLIENT_OUT_DIR: basename(e2eOutDir),
         MK_E2E_BRIDGE: "1",
         MK_ASSETS_BASE_URL: "/assets",
         MK_RUST_SERVER_URL: "ws://invalid.invalid/ws",
@@ -371,16 +384,23 @@ describe("production bundle check", () => {
     ).join("\n");
     expect(e2eJs).toContain("__mkE2E__");
 
+    const prodEnv: Record<string, string | undefined> = {
+      ...process.env,
+      MK_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
+    };
+    delete prodEnv["MK_E2E_BRIDGE"];
+    delete prodEnv["MK_CLIENT_OUT_DIR"];
+    delete prodEnv["MK_BUNDLE_ASSETS"];
+
     const prodBuild = Bun.spawnSync(["bun", "run", "./build.ts"], {
       cwd: clientRoot,
-      env: {
-        ...process.env,
-        MK_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
-      },
+      env: prodEnv,
       stderr: "pipe",
       stdout: "pipe",
     });
     expect(prodBuild.exitCode).toBe(0);
+    const distEntries = await readdir(clientDistDir);
+    expect(distEntries.some((name) => name.endsWith(".map"))).toBe(false);
     expect(runBundleCheck(clientDistDir).exitCode).toBe(0);
   });
 });

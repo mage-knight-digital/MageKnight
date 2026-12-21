@@ -125,7 +125,7 @@ export function PixiFloatingHand({
   const renderedEpochRef = useRef<number | null>(null);
   const viewModeRef = useRef<HandViewMode>(viewMode);
   const isActiveRef = useRef(isActive);
-  const cardSizeRef = useRef({ width: 0, height: 0 });
+  const drawnCardSizeRef = useRef({ width: 0, height: 0 });
 
   const handleTeardown = useCallback(() => {
     cardContainersRef.current.clear();
@@ -165,8 +165,7 @@ export function PixiFloatingHand({
     epochRef.current = epoch ?? null;
     viewModeRef.current = viewMode;
     isActiveRef.current = isActive;
-    cardSizeRef.current = card;
-  }, [epoch, viewMode, isActive, card]);
+  }, [epoch, viewMode, isActive]);
 
   const restPoses = useMemo(
     () => getRestPoses(cardCount, card.width, viewMode),
@@ -256,6 +255,7 @@ export function PixiFloatingHand({
       needsRebuildAfterReturnRef.current = false;
       isReturningRef.current = false;
       drawnCardHeightRef.current = card.height;
+      drawnCardSizeRef.current = card;
       drawnHandRef.current = hand;
       renderedEpochRef.current = epochRef.current;
 
@@ -476,7 +476,7 @@ export function PixiFloatingHand({
     return registerE2EHandProvider(() => {
       const rect = app?.canvas?.getBoundingClientRect();
       const screen = app?.screen;
-      const currentCard = cardSizeRef.current;
+      const currentCard = drawnCardSizeRef.current;
       const rawCards = Array.from(cardContainersRef.current.entries())
         .filter(([, container]) => !container.destroyed)
         .map(([originalIndex, container]) => {

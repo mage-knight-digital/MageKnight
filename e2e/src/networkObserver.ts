@@ -3,6 +3,7 @@ import type { BrowserContext, Page, WebSocket } from "@playwright/test";
 export type WsDirection = "sent" | "received";
 
 export interface ObservedWsFrame {
+  readonly seq: number;
   readonly direction: WsDirection;
   readonly timestampMs: number;
   readonly payload: unknown;
@@ -92,6 +93,7 @@ export class NetworkObserver {
   private readonly waiters: PendingWaiter[] = [];
   private readonly requestedAssets = new Set<string>();
   private readonly options: NetworkObserverOptions;
+  private nextSeq = 0;
 
   constructor(options: NetworkObserverOptions) {
     this.options = options;
@@ -110,6 +112,7 @@ export class NetworkObserver {
 
   private recordFrame(direction: WsDirection, rawPayload: string | Buffer): void {
     const frame: ObservedWsFrame = {
+      seq: this.nextSeq++,
       direction,
       timestampMs: Date.now(),
       payload: parseFrameJson(rawPayload),
@@ -163,7 +166,13 @@ export class NetworkObserver {
         return;
       }
       if (this.options.allowedAssets && url.startsWith(`${this.options.staticOrigin}/assets/`)) {
-        const assetPath = decodeURIComponent(new URL(url).pathname.slice("/assets/".length));
+        let assetPath: string;
+        try {
+          assetPath = decodeURIComponent(new URL(url).pathname.slice("/assets/".length));
+        } catch {
+          this.recordError(`malformed asset request URL: ${url}`);
+          return;
+        }
         this.requestedAssets.add(assetPath);
         if (!this.options.allowedAssets.has(assetPath)) {
           this.recordError(`unmanifested asset request: ${assetPath}`);
@@ -209,12 +218,18 @@ export class NetworkObserver {
     return [...this.requestedAssets].sort();
   }
 
+  getFrameCursor(): number {
+    return this.nextSeq;
+  }
+
   waitForFrame(
     predicate: (frame: ObservedWsFrame) => boolean,
     timeoutMs = 20_000,
     label = "matching WS frame",
+    afterSeq = 0,
   ): Promise<ObservedWsFrame> {
-    const existing = this.frames.find(predicate);
+    const matchesAfter = (frame: ObservedWsFrame) => frame.seq >= afterSeq && predicate(frame);
+    const existing = this.frames.find(matchesAfter);
     if (existing) return Promise.resolve(existing);
 
     return new Promise<ObservedWsFrame>((resolveFrame, rejectFrame) => {
@@ -224,7 +239,7 @@ export class NetworkObserver {
         rejectFrame(new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`));
       }, timeoutMs);
       const waiter: PendingWaiter = {
-        predicate,
+        predicate: matchesAfter,
         resolve: resolveFrame,
         reject: rejectFrame,
         timer,
@@ -236,6 +251,7 @@ export class NetworkObserver {
   waitForOutboundMessage(
     predicate: (payload: Record<string, unknown>) => boolean,
     timeoutMs = 20_000,
+    afterSeq = 0,
   ): Promise<Record<string, unknown>> {
     return this.waitForFrame(
       (frame) =>
@@ -245,12 +261,14 @@ export class NetworkObserver {
         predicate(frame.payload as Record<string, unknown>),
       timeoutMs,
       "outbound WS message",
+      afterSeq,
     ).then((frame) => frame.payload as Record<string, unknown>);
   }
 
   waitForStateUpdate(
     predicate: (payload: Record<string, unknown>) => boolean,
     timeoutMs = 20_000,
+    afterSeq = 0,
   ): Promise<Record<string, unknown>> {
     return this.waitForFrame(
       (frame) =>
@@ -261,6 +279,7 @@ export class NetworkObserver {
         predicate(frame.payload as Record<string, unknown>),
       timeoutMs,
       "state_update WS message",
+      afterSeq,
     ).then((frame) => frame.payload as Record<string, unknown>);
   }
 

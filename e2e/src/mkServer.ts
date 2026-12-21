@@ -25,7 +25,14 @@ export interface MkServerHandle {
 const MAX_LOG_CHARS = 32_768;
 const STOP_GRACE_MS = 3_000;
 const HEALTH_POLL_INTERVAL_MS = 50;
-const LISTEN_RE = /mk-server listening on (127\.0\.0\.1:(\d+))/;
+const LISTEN_RE = /mk-server listening on (?:\[[^\]]+\]|[^\s:]+):(\d+)/;
+
+function formatUrlHost(host: string): string {
+  const trimmed = host.trim();
+  if (trimmed === "0.0.0.0") return "127.0.0.1";
+  if (trimmed === "::" || trimmed === "[::]") return "[::1]";
+  return trimmed.includes(":") && !trimmed.startsWith("[") ? `[${trimmed}]` : trimmed;
+}
 
 const activeChildren = new Set<ChildProcess>();
 let signalHandlersInstalled = false;
@@ -40,14 +47,19 @@ function installSignalCleanup(): void {
       }
     }
   };
-  process.on("SIGINT", () => {
-    terminateAll();
-    process.exit(130);
-  });
-  process.on("SIGTERM", () => {
-    terminateAll();
-    process.exit(143);
-  });
+  // Only claim SIGINT/SIGTERM in standalone scripts; leave Playwright worker IPC teardown intact.
+  if (process.listenerCount("SIGINT") === 0) {
+    process.on("SIGINT", () => {
+      terminateAll();
+      process.exit(130);
+    });
+  }
+  if (process.listenerCount("SIGTERM") === 0) {
+    process.on("SIGTERM", () => {
+      terminateAll();
+      process.exit(143);
+    });
+  }
   process.on("exit", terminateAll);
 }
 
@@ -143,10 +155,18 @@ export async function startMkServer(options: MkServerOptions): Promise<MkServerH
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  if (!child.pid) {
-    throw new Error(`Failed to spawn mk-server: ${options.binPath}`);
+  // Attach error handling before waiting on stdout so ENOENT/EACCES spawns report the real OS error.
+  let spawnError: Error | null = null;
+  let onSpawnError: ((err: Error) => void) | null = null;
+  child.once("error", (err) => {
+    const wrapped = new Error(`mk-server spawn error: ${err.message}`);
+    spawnError = wrapped;
+    onSpawnError?.(wrapped);
+  });
+
+  if (child.pid !== undefined) {
+    activeChildren.add(child);
   }
-  activeChildren.add(child);
 
   let stdoutLog = "";
   let stderrLog = "";
@@ -170,6 +190,11 @@ export async function startMkServer(options: MkServerOptions): Promise<MkServerH
       clearTimeout(timer);
       rejectPort(err);
     };
+    onSpawnError = fail;
+    if (spawnError) {
+      fail(spawnError);
+      return;
+    }
 
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
@@ -182,7 +207,7 @@ export async function startMkServer(options: MkServerOptions): Promise<MkServerH
         if (match && !settled) {
           settled = true;
           clearTimeout(timer);
-          resolvePort(Number.parseInt(match[2] ?? "", 10));
+          resolvePort(Number.parseInt(match[1] ?? "", 10));
           return;
         }
       }
@@ -193,9 +218,6 @@ export async function startMkServer(options: MkServerOptions): Promise<MkServerH
       stderrLog = appendTail(stderrLog, chunk);
     });
 
-    child.once("error", (err) => {
-      fail(new Error(`mk-server spawn error: ${err.message}`));
-    });
     child.once("exit", (code, signal) => {
       fail(
         new Error(
@@ -208,8 +230,9 @@ export async function startMkServer(options: MkServerOptions): Promise<MkServerH
     throw err;
   });
 
-  const origin = `http://${host}:${boundPort}`;
-  const wsUrl = `ws://${host}:${boundPort}/ws`;
+  const urlHost = formatUrlHost(host);
+  const origin = `http://${urlHost}:${boundPort}`;
+  const wsUrl = `ws://${urlHost}:${boundPort}/ws`;
   try {
     await waitForHealth(origin, deadlineMs, child);
   } catch (err) {
@@ -219,13 +242,17 @@ export async function startMkServer(options: MkServerOptions): Promise<MkServerH
     );
   }
 
+  if (child.pid === undefined) {
+    throw new Error(`mk-server started without a PID: ${options.binPath}`);
+  }
+  const pid = child.pid;
   let stopped = false;
   return {
     wsUrl,
     httpUrl: origin,
     origin,
     port: boundPort,
-    pid: child.pid,
+    pid,
     logs: {
       stdout: () => stdoutLog,
       stderr: () => stderrLog,

@@ -62,6 +62,17 @@ if grep -E '__MK_E2E__|__mkE2E__|mk-e2e-bridge' "${bundle_files[@]}" >/dev/null;
   exit 1
 fi
 
+map_files=()
+while IFS= read -r -d '' file; do
+  map_files+=("$file")
+done < <(find "$bundle_dir" -type f -name '*.map' -print0)
+
+if [ "${#map_files[@]}" -gt 0 ] && grep -E '__MK_E2E__|__mkE2E__|mk-e2e-bridge|src/e2e/bridge' "${map_files[@]}" >/dev/null; then
+  echo "Production client sourcemap contains E2E bridge references." >&2
+  grep -n -E '__MK_E2E__|__mkE2E__|mk-e2e-bridge|src/e2e/bridge' "${map_files[@]}" >&2
+  exit 1
+fi
+
 external_font_cdn_pattern='fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|fonts\.bunny\.net|fast\.fonts\.net|cdn\.jsdelivr\.net/npm/@fontsource|unpkg\.com/@fontsource'
 external_font_url_pattern='(https?:)?//[^"'\''()[:space:]]+\.(woff2?|ttf|otf|eot)([?#"'\'')[:space:]]|$)'
 external_css_import_pattern='@import[[:space:]]*(url\([[:space:]]*["'\'']?|["'\''])(https?:)?//'

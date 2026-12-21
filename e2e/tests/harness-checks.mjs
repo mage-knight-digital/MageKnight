@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { verifyAssetCache } from "../src/assets.ts";
 import { resolveMkServerBinPath, startMkServer } from "../src/mkServer.ts";
-import { isAllowedHttpOrigin, isAllowedWsUrl } from "../src/networkObserver.ts";
+import { isAllowedHttpOrigin, isAllowedWsUrl, NetworkObserver } from "../src/networkObserver.ts";
 import { startStaticServer } from "../src/staticServer.ts";
 
 function rawGetStatus(port, path) {
@@ -130,6 +130,50 @@ async function main() {
     const badManifest = join(tempRoot, "bad-manifest.json");
     writeFileSync(badManifest, JSON.stringify({ version: 1, sourceBaseUrl: "https://example.invalid", manifestSha256: "bad", files: [] }));
     assert.throws(() => verifyAssetCache(badManifest, assetsDir), /mismatch/);
+
+    // 5. NetworkObserver cursor ignores stale frames and handles malformed /assets URLs without throwing.
+    let requestHandler = null;
+    let wsHandler = null;
+    let frameSentHandler = null;
+    const obs = new NetworkObserver({
+      staticOrigin: "http://127.0.0.1:4123",
+      mkServerOrigin: "http://127.0.0.1:5123",
+      mkServerWsUrl: "ws://127.0.0.1:5123/ws",
+      allowedAssets: new Set(["atlas.json"]),
+    });
+    await obs.attach(
+      {
+        on: (event, fn) => {
+          if (event === "request") requestHandler = fn;
+        },
+      },
+      {
+        addInitScript: async () => {},
+        on: (event, fn) => {
+          if (event === "websocket") wsHandler = fn;
+        },
+      },
+    );
+    wsHandler({
+      url: () => "ws://127.0.0.1:5123/ws",
+      on: (event, fn) => {
+        if (event === "framesent") frameSentHandler = fn;
+      },
+    });
+    frameSentHandler({ payload: JSON.stringify({ type: "action", action: { PlayCardBasic: { hand_index: 0 } } }) });
+    const cursor = obs.getFrameCursor();
+    const waitPromise = obs.waitForOutboundMessage((msg) => msg.type === "action", 2_000, cursor);
+    frameSentHandler({ payload: JSON.stringify({ type: "action", action: { PlayCardBasic: { hand_index: 3 } } }) });
+    const nextMsg = await waitPromise;
+    assert.equal(nextMsg.action.PlayCardBasic.hand_index, 3);
+    requestHandler({ url: () => "http://127.0.0.1:4123/assets/%ZZ.png" });
+    assert.ok(obs.getErrors().some((e) => e.includes("malformed asset request URL")));
+    obs.dispose();
+
+    // 6. Non-executable spawn fails cleanly without uncaught error event.
+    const nonExec = join(tempRoot, "not-exec");
+    writeFileSync(nonExec, "#!/bin/sh\necho hi\n");
+    await assert.rejects(() => startMkServer({ binPath: nonExec, port: 0 }), /spawn error/);
 
     console.log("✓ harness negative checks passed");
   } finally {
