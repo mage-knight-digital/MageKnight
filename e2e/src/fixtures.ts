@@ -157,7 +157,12 @@ export const test = base.extend<MkE2ETestFixtures, MkE2EWorkerFixtures>({
         const diagnostics = {
           title: testInfo.title,
           status: testInfo.status,
-          error: testError instanceof Error ? testError.message : testError ? String(testError) : null,
+          error:
+            testError instanceof Error
+              ? testError.message
+              : testError
+                ? String(testError)
+                : testInfo.error?.message ?? null,
           staticOrigin: staticServer.origin,
           mkServerWsUrl: mkServer.wsUrl,
           manifestSha256: assetSummary.manifestSha256,

@@ -88,6 +88,9 @@ cargo clippy --workspace -- -D warnings
 
 # Client & shared TypeScript build + oxlint
 bun run build && bun run lint
+
+# Playwright E2E smoke tests (requires Node 22.x LTS and verified local assets; see CLAUDE.md)
+bun run typecheck:e2e && bun run test:e2e
 ```
 
 ---

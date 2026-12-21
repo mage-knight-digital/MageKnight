@@ -97,6 +97,12 @@ https://assets.mageknightdigital.app/mageknight/v1/assets
 
 Override `R2_BUCKET`, `R2_PREFIX`, or `ASSETS_DIR` to publish another environment or version.
 
+### CI E2E Asset Policy (`#1300` / `#1302`)
+
+- The `Browser E2E` job in `.github/workflows/ci.yml` caches assets in `e2e/.assets` keyed by `e2e/assets-manifest.json`.
+- Because `v1` R2 keys are not assumed immutable, every run verifies exact file byte lengths and SHA-256 digests via `bun e2e/src/assets.ts verify "$ASSET_ROOT"` before launching Chromium.
+- On `push` to `main` and same-repo `pull_request` runs, a cache miss fetches missing objects from the public R2 custom domain with zero secrets and verifies each checksum before writing. Fork PRs use cache hits only and skip cleanly on a miss.
+
 ## Day-to-day applies
 
 ```bash
