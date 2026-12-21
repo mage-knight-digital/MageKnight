@@ -391,10 +391,17 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
   await expect(pageA.getByTestId("end-turn-btn")).toBeDisabled();
   await expect(pageA.locator(".player-list-panel__turn")).toHaveText("Tovak is playing");
 
-  // Attempt clicking hand card 0 on waiting client A (must NOT open UnifiedCardMenu or send action).
+  // Attempt clicking hand card 0 on waiting client A (must NOT open UnifiedCardMenu).
+  // Wait two animation frames after dispatch so a deferred render cannot slip past toHaveCount(0).
   const cursorBeforeBlockedClickA = observerA.getFrameCursor();
   const card0PointA = await waitForCardReady(pageA, turnStateA.epoch, 0);
   await pageA.mouse.click(card0PointA.x, card0PointA.y);
+  await pageA.evaluate(
+    () =>
+      new Promise<void>((resolveRaf) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolveRaf())),
+      ),
+  );
   await expect(pageA.getByRole("dialog")).toHaveCount(0);
 
   // Play hand card 0 sideways as Move on active client B.
@@ -458,7 +465,8 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
   await expect(pageB.getByTestId("end-turn-btn")).toBeEnabled();
   await expect(pageA.getByTestId("end-turn-btn")).toBeDisabled();
 
-  // Sleep-free negative proof: waiting client A sent zero outbound action frames.
+  // Sleep-free check: waiting client A sent zero outbound action frames through client B's play ack.
+  await expect(pageA.getByRole("dialog")).toHaveCount(0);
   const leakedActionsA = observerA.getFrames().filter(
     (frame) =>
       frame.seq >= cursorBeforeBlockedClickA &&

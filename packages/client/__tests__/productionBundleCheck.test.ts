@@ -406,13 +406,21 @@ describe("production bundle check", () => {
 
   it("rejects relative asset URLs in index.html that break /game/<id> deep links", async () => {
     const bundleDir = await createValidBundleDir();
+    for (const snippet of [
+      '<script type="module" src="./chunk-abc.js"></script>',
+      "<script type='module' src='./chunk-abc.js'></script>",
+      '<link rel="stylesheet" href="./chunk-abc.css">',
+    ]) {
+      await writeFile(join(bundleDir, "index.html"), `<!doctype html><html><head>${snippet}</head><body></body></html>`);
+      const result = runBundleCheck(bundleDir);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain("relative asset URLs");
+    }
     await writeFile(
       join(bundleDir, "index.html"),
-      '<!doctype html><html><head><script type="module" src="./chunk-abc.js"></script></head><body></body></html>',
+      '<!doctype html><html><head><script type="module" src="/chunk-abc.js"></script></head><body></body></html>',
     );
-    const result = runBundleCheck(bundleDir);
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain("relative asset URLs");
+    expect(runBundleCheck(bundleDir).exitCode).toBe(0);
   });
 
   it("rejects MK_CLIENT_OUT_DIR values that do not resolve to a subdirectory", () => {

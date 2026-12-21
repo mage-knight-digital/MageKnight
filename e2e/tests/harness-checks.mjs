@@ -200,6 +200,10 @@ async function main() {
       redactSensitiveText(`payload {"sessionToken":"${rawSecret}","sessionId":"sid_123"}`),
       'payload {"sessionToken":"<redacted>","sessionId":"<redacted>"}',
     );
+    assert.equal(
+      redactSensitiveText(`nested "{\\"sessionToken\\":\\"${rawSecret}\\",\\"session_id\\":\\"sid_123\\"}"`),
+      'nested "{\\"sessionToken\\":\\"<redacted>\\",\\"session_id\\":\\"<redacted>\\"}"',
+    );
 
     const redactHandlers = {
       requestfailed: null,
@@ -257,7 +261,9 @@ async function main() {
       payload: JSON.stringify({
         type: "resume",
         sessionToken: rawSecret,
+        session_token: rawSecret,
         nestedUrl: `ws://127.0.0.1:5123/ws?sessionToken=${rawSecret}`,
+        nestedJson: JSON.stringify({ sessionToken: rawSecret }),
       }),
     });
     redactHandlers.framereceived({
