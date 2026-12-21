@@ -1,7 +1,7 @@
 {
   "version": 1,
   "sourceBaseUrl": "https://assets.mageknightdigital.app/mageknight/v1/assets",
-  "manifestSha256": "42e8de8b4a4949fad011da0366f88058a2cac41a5835d8b3a1405b26442e1556",
+  "manifestSha256": "ad3db17254ca818bc9b28db55200742c3041bc01383536588281ef8572b91440",
   "files": [
     {
       "path": "atlas.json",
@@ -104,9 +104,19 @@
       "bytes": 377417
     },
     {
+      "path": "enemies/gibbering_ghouls.jpg",
+      "sha256": "3dac8c9080bc361448f1a85d847df7bc93be03e64165c8311bc52d154f76528e",
+      "bytes": 502579
+    },
+    {
       "path": "enemies/ironclads.jpg",
       "sha256": "c8afa68462f416937ba5cd05379720417dc8c5021afb7bf97167d1e1586e03c7",
       "bytes": 471627
+    },
+    {
+      "path": "enemies/orc_stonethrowers.jpg",
+      "sha256": "5820a6c3ad50e5ca9e8d06672ca7389d7a654e30f56594950c4d2aaf7f031f91",
+      "bytes": 395641
     },
     {
       "path": "heroes/arythea_card.png",
@@ -159,9 +169,24 @@
       "bytes": 1435502
     },
     {
+      "path": "mana_icons/flat/gold.png",
+      "sha256": "6868dea0c5fe3d41ae6dd5a02d230609f5e9840937860480a55c22025b016148",
+      "bytes": 138935
+    },
+    {
+      "path": "mana_icons/flat/green.png",
+      "sha256": "da21f47e086f70c9267ea099649530a863ca672e85ce96681072e501437c8151",
+      "bytes": 807300
+    },
+    {
       "path": "mana_icons/flat/red.png",
       "sha256": "307841ab79dd7b24cfce7f7481af2272bd7521a1af664ad92a7d06c4e99d3537",
       "bytes": 264057
+    },
+    {
+      "path": "mana_icons/glossy/blue.png",
+      "sha256": "36b6745c270d819e7522dcadd8c609efb605dbaec62501c30a515bfcf89f77ba",
+      "bytes": 325101
     },
     {
       "path": "mana_icons/glossy/red.png",
@@ -182,6 +207,11 @@
       "path": "tiles/core_3.png",
       "sha256": "28eb4e411ce2e37685c377462e286f8f1f24fb1e8c18d312173817cc0a66e157",
       "bytes": 109976
+    },
+    {
+      "path": "tiles/core_5_green_city.png",
+      "sha256": "3ca257091ccb5547b4b0d59d5b3ad1d3410c15140a8ce4a531b3518241dea72e",
+      "bytes": 116444
     },
     {
       "path": "tiles/core_8_red_city.png",

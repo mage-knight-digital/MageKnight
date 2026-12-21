@@ -102,6 +102,12 @@ for file in "${css_and_html_files[@]}"; do
   fi
 done
 
+if [ -f "$bundle_dir/index.html" ] && grep -E '(src|href)="\./' "$bundle_dir/index.html" >/dev/null; then
+  echo "Production client index.html contains relative asset URLs that break /game/<id> deep links." >&2
+  grep -n -E '(src|href)="\./' "$bundle_dir/index.html" >&2
+  exit 1
+fi
+
 if ! grep 'wss://api.mageknightdigital.app/ws' "${bundle_files[@]}" >/dev/null; then
   echo "Production client bundle does not contain the expected API WebSocket URL." >&2
   exit 1

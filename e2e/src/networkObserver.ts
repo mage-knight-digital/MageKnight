@@ -20,21 +20,39 @@ const FATAL_CONSOLE_RE =
   /Failed to warm sprite sheets:|\[pixiTextureLoader\] (Failed|No sprite data|Card not found|Sheet not found)|\[useGameBoardRenderer\] (Intro|Map) render failed|Failed to load (tile texture|enemy texture|hero token|ruins token texture)|WebGL: (INVALID_|OUT_OF_MEMORY|CONTEXT_LOST)|GL_(INVALID_|OUT_OF_MEMORY|CONTEXT_LOST)|webglcontextlost|unhandledrejection/i;
 
 const MAX_RETAINED_FRAMES = 250;
-const REDACTED_KEYS = new Set([
-  "sessionId",
-  "sessionToken",
-  "abandonSessionId",
-  "abandonSessionToken",
+const REDACTED_KEYS_LOWER = new Set([
+  "sessionid",
+  "sessiontoken",
+  "abandonsessionid",
+  "abandonsessiontoken",
 ]);
 
+const QUERY_SECRET_RE =
+  /((?:[?&#;\s"'(\[]|^|%3[fF]|%26)(?:abandon_?)?session_?(?:token|id)(?:=|%3[dD]))(?:(?!%26|%23)[^&#;\s"'<>)\]])+/gi;
+const JSON_SECRET_RE =
+  /("(?:abandon_?)?session_?(?:token|id)"\s*:\s*")([^"]*)"/gi;
+
+export function redactSensitiveText(text: string): string {
+  return text
+    .replace(QUERY_SECRET_RE, "$1<redacted>")
+    .replace(JSON_SECRET_RE, '$1<redacted>"');
+}
+
+export function redactUrl(urlString: string): string {
+  return redactSensitiveText(urlString);
+}
+
 function redactSensitive(value: unknown): unknown {
+  if (typeof value === "string") {
+    return redactSensitiveText(value);
+  }
   if (Array.isArray(value)) {
     return value.map(redactSensitive);
   }
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = REDACTED_KEYS.has(k) ? "<redacted>" : redactSensitive(v);
+      out[k] = REDACTED_KEYS_LOWER.has(k.toLowerCase()) ? "<redacted>" : redactSensitive(v);
     }
     return out;
   }
@@ -46,7 +64,7 @@ function parseFrameJson(payload: string | Buffer): unknown {
   try {
     return redactSensitive(JSON.parse(text));
   } catch {
-    return text.slice(0, 500);
+    return redactSensitiveText(text).slice(0, 500);
   }
 }
 
@@ -99,7 +117,7 @@ export class NetworkObserver {
   }
 
   private recordError(message: string): void {
-    this.errors.push(message);
+    this.errors.push(redactSensitiveText(message));
   }
 
   private recordFrame(direction: WsDirection, rawPayload: string | Buffer): void {
@@ -145,7 +163,7 @@ export class NetworkObserver {
       } else if (msg.type() === "error") {
         this.recordError(`console.error: ${text}`);
       } else if (msg.type() === "warning") {
-        this.warnings.push(text);
+        this.warnings.push(redactSensitiveText(text));
       }
     });
 
@@ -154,7 +172,7 @@ export class NetworkObserver {
       if (
         !isAllowedHttpOrigin(url, this.options.staticOrigin, this.options.mkServerOrigin)
       ) {
-        this.recordError(`disallowed HTTP origin: ${url}`);
+        this.recordError(`disallowed HTTP origin: ${redactUrl(url)}`);
         return;
       }
       if (this.options.allowedAssets && url.startsWith(`${this.options.staticOrigin}/assets/`)) {
@@ -162,7 +180,7 @@ export class NetworkObserver {
         try {
           assetPath = decodeURIComponent(new URL(url).pathname.slice("/assets/".length));
         } catch {
-          this.recordError(`malformed asset request URL: ${url}`);
+          this.recordError(`malformed asset request URL: ${redactUrl(url)}`);
           return;
         }
         this.requestedAssets.add(assetPath);
@@ -172,18 +190,18 @@ export class NetworkObserver {
       }
     });
     context.on("requestfailed", (req) => {
-      this.recordError(`requestfailed: ${req.url()} (${req.failure()?.errorText ?? "unknown"})`);
+      this.recordError(`requestfailed: ${redactUrl(req.url())} (${req.failure()?.errorText ?? "unknown"})`);
     });
     context.on("response", (res) => {
       if (res.status() >= 400) {
-        this.recordError(`HTTP ${res.status()}: ${res.url()}`);
+        this.recordError(`HTTP ${res.status()}: ${redactUrl(res.url())}`);
       }
     });
 
     page.on("websocket", (ws: WebSocket) => {
       const wsUrl = ws.url();
       if (!isAllowedWsUrl(wsUrl, this.options.mkServerWsUrl)) {
-        this.recordError(`disallowed WebSocket endpoint: ${wsUrl}`);
+        this.recordError(`disallowed WebSocket endpoint: ${redactUrl(wsUrl)}`);
       }
       ws.on("framesent", (event) => {
         this.recordFrame("sent", event.payload);
@@ -287,4 +305,14 @@ export class NetworkObserver {
       waiter.reject(new Error("NetworkObserver disposed before matching frame arrived"));
     }
   }
+}
+
+export async function attachNetworkObserver(
+  context: BrowserContext,
+  page: Page,
+  options: NetworkObserverOptions,
+): Promise<NetworkObserver> {
+  const observer = new NetworkObserver(options);
+  await observer.attach(context, page);
+  return observer;
 }

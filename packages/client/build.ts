@@ -51,6 +51,7 @@ async function build() {
     outdir: DIST,
     target: "browser",
     format: "esm",
+    publicPath: "/",
     minify: true,
     sourcemap: E2E_BRIDGE ? "external" : "none",
     splitting: true,
