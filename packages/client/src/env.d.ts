@@ -1,4 +1,5 @@
 declare module "*.css";
+declare const __MK_E2E__: boolean;
 
 interface ImportMetaEnv {
   readonly DEV?: boolean;

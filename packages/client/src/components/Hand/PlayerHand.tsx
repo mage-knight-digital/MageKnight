@@ -275,6 +275,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         viewMode={handView}
         isActive={carouselPane === "cards" && !isOfferViewVisible}
         inCombat={state.combat != null}
+        epoch={epoch}
       />
 
       {carouselPane === "units" && !isOfferViewVisible && (

@@ -45,6 +45,7 @@ const loadingTextures = new Map<string, Promise<Texture>>();
 // Placeholder texture (created lazily, shared across all components)
 let placeholderTexture: Texture | null = null;
 let placeholderCanvas: HTMLCanvasElement | null = null;
+let placeholderFallbackCount = 0;
 
 /** sRGB aligned with `index.css` `--surface-ground` for shared placeholder tiles. */
 const SURFACE_GROUND_PLACEHOLDER_HEX = "#1b1a17";
@@ -120,6 +121,7 @@ async function createTextureFromSpriteData(
     } catch (error) {
       console.warn(`[pixiTextureLoader] Failed to load texture for ${cacheKey}:`, error);
       loadingTextures.delete(cacheKey);
+      placeholderFallbackCount += 1;
       return getPlaceholderTexture();
     }
   })();
@@ -143,6 +145,7 @@ export async function getCardTexture(cardId: CardId): Promise<Texture> {
 
   if (!spriteData) {
     console.warn(`[pixiTextureLoader] No sprite data for card: ${cardId}`);
+    placeholderFallbackCount += 1;
     return getPlaceholderTexture();
   }
 
@@ -194,6 +197,14 @@ export function disposeAllTextures(): void {
     placeholderCanvas.height = 0;
     placeholderCanvas = null;
   }
+  placeholderFallbackCount = 0;
+}
+
+/**
+ * Count how many card/sprite loads fell back to the placeholder texture.
+ */
+export function getPlaceholderFallbackCount(): number {
+  return placeholderFallbackCount;
 }
 
 /**

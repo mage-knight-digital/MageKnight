@@ -56,6 +56,12 @@ if grep -E 'Download the React DevTools for a better development experience|reac
   exit 1
 fi
 
+if grep -E '__MK_E2E__|__mkE2E__|mk-e2e-bridge' "${bundle_files[@]}" >/dev/null; then
+  echo "Production client bundle contains E2E bridge references." >&2
+  grep -n -E '__MK_E2E__|__mkE2E__|mk-e2e-bridge' "${bundle_files[@]}" >&2
+  exit 1
+fi
+
 external_font_cdn_pattern='fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|fonts\.bunny\.net|fast\.fonts\.net|cdn\.jsdelivr\.net/npm/@fontsource|unpkg\.com/@fontsource'
 external_font_url_pattern='(https?:)?//[^"'\''()[:space:]]+\.(woff2?|ttf|otf|eot)([?#"'\'')[:space:]]|$)'
 external_css_import_pattern='@import[[:space:]]*(url\([[:space:]]*["'\'']?|["'\''])(https?:)?//'
