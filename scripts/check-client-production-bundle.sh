@@ -102,6 +102,21 @@ for file in "${css_and_html_files[@]}"; do
   fi
 done
 
+if [ -f "$bundle_dir/index.html" ]; then
+  bad_relative_refs=$(
+    tr '\r\n' '  ' < "$bundle_dir/index.html" \
+      | grep -oiE '<(script|link)\b[^>]*>' \
+      | grep -iE '[[:space:]](src|href)[[:space:]]*=[[:space:]]*("[^"]*"|'\''[^'\'']*'\''|[^[:space:]>]+)' \
+      | grep -ivE '[[:space:]](src|href)[[:space:]]*=[[:space:]]*["'\'']?(/|https?://|data:|blob:|#)' \
+      || true
+  )
+  if [ -n "$bad_relative_refs" ]; then
+    echo "Production client index.html contains relative asset URLs that break /game/<id> deep links:" >&2
+    printf '%s\n' "$bad_relative_refs" >&2
+    exit 1
+  fi
+fi
+
 if ! grep 'wss://api.mageknightdigital.app/ws' "${bundle_files[@]}" >/dev/null; then
   echo "Production client bundle does not contain the expected API WebSocket URL." >&2
   exit 1

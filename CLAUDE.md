@@ -92,8 +92,11 @@ bun run test:e2e
 node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --headed
 node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --debug
 node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --repeat-each=20 --retries=0 --fail-on-flaky-tests
+# Two-player lobby & startup spec (S4):
+node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts e2e/tests/multiplayer-lobby-startup.spec.ts
 ```
 
+- **Two-player E2E fixture & token redaction:** `e2e/src/fixtures.ts` provides `twoPlayerSession` (two isolated Chromium contexts sharing one `mk-server` and `staticServer`, per-context tracing/video/screenshots, and dual `diagnostics-client-{a,b}.json` on failure; closes `contextB` then `contextA` before server teardown via `finalizeTwoPlayerSession`). `e2e/src/networkObserver.ts` exports `attachNetworkObserver`, `redactUrl`, and `redactSensitiveText` to scrub `sessionToken`/`sessionId`/`abandonSessionToken`/`abandonSessionId` case-insensitively from WS/HTTP URLs, error/warning strings, and JSON or raw WS frame payloads — never print raw tokens or return them across Playwright IPC.
 - **Compile-time `__MK_E2E__` gate:** `packages/client/build.ts` accepts `MK_CLIENT_OUT_DIR` (default `dist`) and `MK_E2E_BRIDGE` (default `false`, defining `__MK_E2E__`). Ordinary `dist` must contain zero `__MK_E2E__`/`__mkE2E__`/`mk-e2e-bridge` references (enforced by `scripts/check-client-production-bundle.sh`). On Ubuntu 26.04 runners, Playwright `1.58.2` requires `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64`.
 
 ### RL Training

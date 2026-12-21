@@ -90,6 +90,8 @@ cargo clippy --workspace -- -D warnings
 bun run build && bun run lint
 
 # Playwright E2E smoke tests (requires Node 22.x LTS and verified local assets; see CLAUDE.md)
+# Includes solo startup (S2) and two-player lobby/startup (S4: e2e/tests/multiplayer-lobby-startup.spec.ts)
+# via the `twoPlayerSession` fixture with URL/frame session-token redaction.
 bun run typecheck:e2e && bun run test:e2e
 ```
 
