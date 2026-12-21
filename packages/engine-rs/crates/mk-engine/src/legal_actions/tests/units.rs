@@ -5918,6 +5918,11 @@ fn shocktroops_taunt_rejects_unsupported_manual_assignments_and_coop_cross_playe
             .insert("enemy_1".to_string(), INST_SHOCKTROOPS.to_string());
         combat.enemies[0].attacks_damage_assigned[0] = true;
         combat.phase = CombatPhase::AssignDamage;
+        combat.cooperative_participants = vec![
+            coop_state.players[0].id.clone(),
+            coop_state.players[1].id.clone(),
+        ];
+        combat.active_cooperative_participant_idx = Some(1);
     }
     let p1_legal = enumerate_legal_actions_with_undo(&coop_state, 1, &coop_undo);
     assert!(p1_legal
@@ -7104,6 +7109,11 @@ fn issue_1262_thugs_cooperative_multiplayer_player_isolation() {
         assignments.insert(state.players[0].id.as_str().to_string(), vec!["enemy_0".to_string()]);
         assignments.insert(state.players[1].id.as_str().to_string(), vec!["enemy_1".to_string()]);
         combat.enemy_assignments = Some(assignments);
+        combat.cooperative_participants = vec![
+            state.players[0].id.clone(),
+            state.players[1].id.clone(),
+        ];
+        combat.active_cooperative_participant_idx = Some(0);
         combat.combat_context = CombatContext::CooperativeAssault;
         combat.phase = CombatPhase::AssignDamage;
     }
@@ -7172,8 +7182,13 @@ fn issue_1262_thugs_cooperative_multiplayer_player_isolation() {
     )
     .unwrap();
 
-    // Now Player 1 becomes the cooperative damage assignee.
+    // Advance sequential cooperative combat cursor to Player 1.
     // Even though Player 0 paid for "unit_thug", Player 1's "unit_thug" MUST still be unpaid & blocked!
+    state
+        .combat
+        .as_mut()
+        .unwrap()
+        .active_cooperative_participant_idx = Some(1);
     let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
     assert!(!p1_legal.actions.iter().any(|a| matches!(
         a,

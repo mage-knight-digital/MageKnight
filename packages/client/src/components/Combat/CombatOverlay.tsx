@@ -48,8 +48,16 @@ function describeEnemy(enemy: ClientCombatEnemy, isTargeted: boolean): string {
 
 export function CombatOverlay({ combat }: CombatOverlayProps) {
   const { enemies, phase } = combat;
-  const { sendAction, legalActions } = useGame();
-  const player = useMyPlayer();
+  const { state, sendAction, legalActions } = useGame();
+  const myPlayer = useMyPlayer();
+  const activeFighterId = combat.activeCooperativeParticipantId;
+  const activeFighter = activeFighterId
+    ? state?.players.find((p) => p.id === activeFighterId)
+    : undefined;
+  const player = activeFighter ?? myPlayer;
+  const activeFighterLabel = activeFighter
+    ? `Cooperative assault: ${activeFighter.hero}`
+    : undefined;
   const combatActions = useCombatActions();
   const viewport = useViewport();
   const { effect, count } = useCombatEffects(combat);
@@ -129,7 +137,7 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   return (
     <div data-testid="combat-overlay">
       <PixiScreenEffects activeEffect={effect} effectKey={count} />
-      <CombatPhaseTrack phase={phase} isWon={combat.isCombatWon} />
+      <CombatPhaseTrack phase={phase} isWon={combat.isCombatWon} activeFighterLabel={activeFighterLabel} />
       <PixiEnemyTokens enemies={tokens} onEnemyClick={setDetailEnemyId} />
       <PixiEnemyCard enemies={cards} onEnemyClick={setDetailEnemyId} onMove={handleMove} />
 

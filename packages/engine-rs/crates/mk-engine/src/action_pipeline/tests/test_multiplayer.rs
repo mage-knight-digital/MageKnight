@@ -1463,18 +1463,28 @@ fn faq_s16_three_player_step8_and_multi_skip_clears_flags_skills_and_modifiers()
     crate::cooperative_assault::apply_respond(&mut state, 0, true).unwrap();
     crate::cooperative_assault::apply_respond(&mut state, 2, true).unwrap();
 
-    // Win combat cleanly via pipeline.
-    {
-        let combat = state.combat.as_mut().unwrap();
-        combat.phase = CombatPhase::Attack;
-        for enemy in &mut combat.enemies {
-            enemy.is_defeated = true;
-        }
-    }
+    // Sequential combat in cyclic Round Order: p1 -> p2 -> p0.
     let mut undo = UndoStack::new();
-    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
-        matches!(a, LegalAction::EndCombatPhase)
-    });
+    for participant_idx in [1usize, 2, 0] {
+        assert_eq!(
+            crate::cooperative_assault::active_cooperative_participant_idx(&state),
+            Some(participant_idx)
+        );
+        state.players[participant_idx].move_points = 2;
+        apply_enumerated_for(&mut state, &mut undo, participant_idx, |a| {
+            matches!(a, LegalAction::Move { target, cost: 2 } if *target == city_pos)
+        });
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            for enemy in &mut combat.enemies {
+                enemy.is_defeated = true;
+            }
+        }
+        apply_enumerated_for(&mut state, &mut undo, participant_idx, |a| {
+            matches!(a, LegalAction::EndCombatPhase)
+        });
+    }
 
     // Step 8 runs in cyclic Round Order: p1 -> p2 -> p0.
     for participant_idx in [1usize, 2, 0] {
@@ -1579,17 +1589,23 @@ fn faq_s17_cooperative_city_conquest_skips_flipped_final_turns() {
         .unwrap();
     crate::cooperative_assault::apply_respond(&mut state, 1, true).unwrap();
 
-    {
-        let combat = state.combat.as_mut().unwrap();
-        combat.phase = CombatPhase::Attack;
-        for enemy in &mut combat.enemies {
-            enemy.is_defeated = true;
-        }
-    }
     let mut undo = UndoStack::new();
-    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
-        matches!(a, LegalAction::EndCombatPhase)
-    });
+    for participant_idx in [0usize, 1] {
+        state.players[participant_idx].move_points = 2;
+        apply_enumerated_for(&mut state, &mut undo, participant_idx, |a| {
+            matches!(a, LegalAction::Move { target, cost: 2 } if *target == city_pos)
+        });
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            for enemy in &mut combat.enemies {
+                enemy.is_defeated = true;
+            }
+        }
+        apply_enumerated_for(&mut state, &mut undo, participant_idx, |a| {
+            matches!(a, LegalAction::EndCombatPhase)
+        });
+    }
 
     assert!(state.scenario_end_triggered);
     // Conquering turn + 1 final turn per player = 3 + 1 = 4.

@@ -18,6 +18,7 @@ export type { ClientCombatAccumulator } from "./ClientCombatAccumulator";
 export type { ClientCombatEnemy } from "./ClientCombatEnemy";
 export type { ClientCombatState } from "./ClientCombatState";
 export type { ClientCooperativeAssaultProposal } from "./ClientCooperativeAssaultProposal";
+export type { ClientCooperativeAssaultState } from "./ClientCooperativeAssaultState";
 export type { ClientCooperativeDistributionEntry } from "./ClientCooperativeDistributionEntry";
 export type { ClientDeckCounts } from "./ClientDeckCounts";
 export type { ClientDummyPlayer } from "./ClientDummyPlayer";

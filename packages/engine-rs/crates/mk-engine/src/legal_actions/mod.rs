@@ -135,18 +135,6 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
-    if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
-        if player_idx == assignee {
-            enumerate_damage_assignments(state, player_idx, &mut actions);
-            enumerate_thugs_damage_payment(state, player_idx, &mut actions);
-            faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
-            if is_active_player(state, player_idx) && undo.can_undo() {
-                actions.push(LegalAction::Undo);
-            }
-        }
-        return LegalActionSet { epoch, player_idx, actions };
-    }
-
     // Out-of-turn interactive skill returns: non-active players can return skills (outside AssignDamage).
     if !is_active_player(state, player_idx) {
         if state.round_phase == RoundPhase::PlayerTurns
@@ -248,6 +236,16 @@ pub fn enumerate_legal_actions_with_undo(
                 actions.push(LegalAction::Undo);
             }
         }
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+
+    // Cooperative assault Pre-Move window (sequential combat, before moving into city).
+    if crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx) {
+        cooperative::enumerate_cooperative_pre_move(state, player_idx, undo, &mut actions);
         return LegalActionSet {
             epoch,
             player_idx,
@@ -395,6 +393,11 @@ pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::
             if let Some(idx) = crate::volkare::volkare_attack_active_player(state) {
                 return state.players.get(idx).map(|p| &p.id);
             }
+            if let Some(coop_id) =
+                crate::cooperative_assault::active_cooperative_participant_id(state)
+            {
+                return Some(coop_id);
+            }
             if let Some(step8_idx) =
                 crate::cooperative_assault::cooperative_end_turn_participant(state)
             {
@@ -405,15 +408,8 @@ pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::
     }
 }
 
-/// Return the currently acting player ID for client/event turn attribution:
-/// during `PlayerTurns`, prioritizes cooperative damage assignment before
-/// delegating to [`turn_owner_player_id`] (Volkare defender or Step 8 participant before the turn slot).
+/// Return the currently acting player ID for client/event turn attribution.
 pub fn active_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
-    if state.round_phase == RoundPhase::PlayerTurns {
-        if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
-            return state.players.get(assignee).map(|p| &p.id);
-        }
-    }
     turn_owner_player_id(state)
 }
 
@@ -440,7 +436,6 @@ pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx
         || player_idx >= state.players.len()
         || immediate_blocking_pending_player_idx(state).is_some()
         || state.pending_cooperative_assault.is_some()
-        || crate::cooperative_assault::cooperative_damage_assignee(state).is_some()
         || state
             .combat
             .as_ref()
@@ -454,6 +449,7 @@ pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx
     let player = &state.players[player_idx];
     player.pending.active.is_none()
         && (state.combat.is_some()
+            || crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx)
             || (!utils::must_forfeit_or_announce(state, player)
                 && !utils::all_wounds_blocks_turn(state, player)))
 }

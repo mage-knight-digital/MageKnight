@@ -37,7 +37,9 @@ export function WaitingOverlay() {
       <div className="waiting-overlay__message">
         {state.pendingCooperativeAssault
           ? "Waiting for cooperative assault responses..."
-          : `Waiting for ${playerName}'s turn...`}
+          : state.cooperativeAssault
+            ? `Waiting for ${playerName}'s cooperative city assault...`
+            : `Waiting for ${playerName}'s turn...`}
       </div>
     </div>
   );

@@ -41,6 +41,8 @@ pub struct EnterCombatOptions {
     pub discard_enemies_on_failure: bool,
     pub combat_context: CombatContext,
     pub enemy_assignments: Option<BTreeMap<String, Vec<String>>>,
+    pub cooperative_participants: Vec<PlayerId>,
+    pub active_cooperative_participant_idx: Option<usize>,
     pub city_color: Option<BasicManaColor>,
 }
 
@@ -55,6 +57,8 @@ impl Default for EnterCombatOptions {
             discard_enemies_on_failure: false,
             combat_context: CombatContext::Standard,
             enemy_assignments: None,
+            cooperative_participants: Vec::new(),
+            active_cooperative_participant_idx: None,
             city_color: None,
         }
     }
@@ -344,6 +348,8 @@ pub fn execute_enter_combat_entries(
         discard_enemies_on_failure: options.discard_enemies_on_failure,
         combat_context: options.combat_context,
         enemy_assignments: options.enemy_assignments,
+        cooperative_participants: options.cooperative_participants,
+        active_cooperative_participant_idx: options.active_cooperative_participant_idx,
         city_color: options.city_color,
         ..CombatState::default()
     };

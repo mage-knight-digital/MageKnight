@@ -3066,6 +3066,13 @@ mod tests {
         .unwrap();
         let combat = session.state.combat.as_mut().unwrap();
         combat.phase = CombatPhase::AssignDamage;
+        combat.cooperative_participants = session
+            .state
+            .players
+            .iter()
+            .map(|player| player.id.clone())
+            .collect();
+        combat.active_cooperative_participant_idx = Some(0);
         combat.enemy_assignments = Some(
             session
                 .state
@@ -3086,8 +3093,12 @@ mod tests {
                 epoch,
             )
             .unwrap();
-        assert_eq!(session.view_player_idx(), 1);
         assert!(session.undo_stack.can_undo());
+        // Simulate sequential handoff to player 1: hotseat focus shifts and
+        // player 1 cannot undo player 0's prior action.
+        session.state.combat.as_mut().unwrap().active_cooperative_participant_idx = Some(1);
+        session.undo_stack.set_checkpoint();
+        assert_eq!(session.view_player_idx(), 1);
         let _ = session.make_update();
         let blocked_epoch = session.state.action_epoch;
         let pre_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
@@ -3099,7 +3110,7 @@ mod tests {
         );
         assert_eq!(session.view_player_idx(), 1);
         assert_eq!(session.state.action_epoch, blocked_epoch);
-        assert!(session.undo_stack.can_undo());
+        assert!(!session.undo_stack.can_undo());
         assert_eq!(
             serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
             pre_snapshot
@@ -3183,17 +3194,30 @@ mod tests {
         .unwrap();
         mk_engine::cooperative_assault::apply_respond(&mut session.state, 1, true).unwrap();
 
-        {
-            let combat = session.state.combat.as_mut().unwrap();
-            combat.phase = CombatPhase::Attack;
-            for enemy in &mut combat.enemies {
-                enemy.is_defeated = true;
+        for p_idx in [0usize, 1] {
+            session.state.players[p_idx].move_points = 2;
+            let move_epoch = session.state.action_epoch;
+            session
+                .apply_action(
+                    &LegalAction::Move {
+                        target: city_pos,
+                        cost: 2,
+                    },
+                    move_epoch,
+                )
+                .unwrap();
+            {
+                let combat = session.state.combat.as_mut().unwrap();
+                combat.phase = CombatPhase::Attack;
+                for enemy in &mut combat.enemies {
+                    enemy.is_defeated = true;
+                }
             }
+            let end_combat_epoch = session.state.action_epoch;
+            session
+                .apply_action(&LegalAction::EndCombatPhase, end_combat_epoch)
+                .unwrap();
         }
-        let end_combat_epoch = session.state.action_epoch;
-        session
-            .apply_action(&LegalAction::EndCombatPhase, end_combat_epoch)
-            .unwrap();
         assert_eq!(session.view_player_idx(), 0);
         assert_eq!(session.hotseat_active_player_id().as_str(), PLAYER_0);
 

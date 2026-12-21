@@ -694,6 +694,12 @@ pub struct CombatState {
 
     // Cooperative assault
     pub enemy_assignments: Option<BTreeMap<String, Vec<String>>>,
+    /// Cooperative assault participants in cyclic Round Order starting with the proposer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cooperative_participants: Vec<PlayerId>,
+    /// Index into `cooperative_participants` for the currently active fighter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_cooperative_participant_idx: Option<usize>,
     /// Single unconsumed 2-Influence Heroes assault activation credit for the active player,
     /// consumed when a Heroes unit is activated during an assault.
     pub paid_heroes_assault_influence: bool,
@@ -751,6 +757,8 @@ impl Default for CombatState {
             paid_thugs_damage_influence_by_player: BTreeMap::new(),
             damage_redirects: BTreeMap::new(),
             enemy_assignments: None,
+            cooperative_participants: Vec::new(),
+            active_cooperative_participant_idx: None,
             paid_heroes_assault_influence: false,
             declared_attack_targets: None,
             declared_attack_type: None,
@@ -1156,6 +1164,33 @@ pub struct CooperativeAssaultProposal {
     pub accepted_player_idxs: Vec<usize>,
 }
 
+/// Active participant state during sequential cooperative city assault.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CooperativeAssaultParticipant {
+    pub player_id: PlayerId,
+    pub player_idx: usize,
+    pub assault_origin: HexCoord,
+    pub assigned_garrison_tokens: Vec<EnemyTokenId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub challenged_rampaging_hexes: Vec<HexCoord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defeated_garrison_tokens: Vec<EnemyTokenId>,
+    #[serde(default)]
+    pub entered_city: bool,
+    #[serde(default)]
+    pub completed: bool,
+}
+
+/// Active sequential cooperative city assault state across all participants.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CooperativeAssaultState {
+    pub proposer_idx: usize,
+    pub city_coord: HexCoord,
+    pub city_color: Option<BasicManaColor>,
+    pub participants: Vec<CooperativeAssaultParticipant>,
+    pub active_participant_idx: usize,
+}
+
 /// Post-assault Step 8 end-of-turn sequence across cooperative assault participants.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CooperativeAssaultEndTurn {
@@ -1524,6 +1559,8 @@ pub struct GameState {
 
     // Cooperative
     pub pending_cooperative_assault: Option<CooperativeAssaultProposal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooperative_assault: Option<CooperativeAssaultState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_cooperative_assault_end_turn: Option<CooperativeAssaultEndTurn>,
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,

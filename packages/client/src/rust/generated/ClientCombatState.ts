@@ -3,6 +3,7 @@ import type { ClientCombatEnemy } from "./ClientCombatEnemy";
 import type { CombatInstanceId } from "./CombatInstanceId";
 import type { CombatPhase } from "./CombatPhase";
 import type { CombatType } from "./CombatType";
+import type { PlayerId } from "./PlayerId";
 
 /**
  * Filtered combat state — enemy definitions hydrated, internals stripped.
@@ -32,4 +33,16 @@ eligibleAttackTargets?: Array<CombatInstanceId>,
  * True once all non-Volkare enemies are defeated and (in Volkare combat)
  * Volkare's personal attack has no remaining work in the current phase.
  */
-isCombatWon: boolean, };
+isCombatWon: boolean, 
+/**
+ * Participants in cyclic Round Order during sequential cooperative city assault.
+ */
+cooperativeParticipants?: Array<PlayerId>, 
+/**
+ * Currently fighting participant during sequential cooperative city assault.
+ */
+activeCooperativeParticipantId?: PlayerId, 
+/**
+ * Per-player enemy instance ID assignments during cooperative combat.
+ */
+enemyAssignments?: { [key in string]: Array<string> }, };

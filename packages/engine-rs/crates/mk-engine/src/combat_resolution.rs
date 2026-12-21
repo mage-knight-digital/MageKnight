@@ -1746,11 +1746,7 @@ pub(crate) fn validate_pay_thugs_damage_influence(
         return Err("PayThugsDamageInfluence: only allowed in AssignDamage phase");
     }
 
-    if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
-        if player_idx != assignee {
-            return Err("PayThugsDamageInfluence: not current cooperative damage assignee");
-        }
-    } else if !crate::legal_actions::is_active_player(state, player_idx) {
+    if !crate::legal_actions::is_active_player(state, player_idx) {
         return Err("PayThugsDamageInfluence: not active player");
     }
 

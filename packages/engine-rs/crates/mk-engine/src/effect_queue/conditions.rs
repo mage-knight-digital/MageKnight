@@ -251,11 +251,15 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             let has_command_slot = player.units.len() < crate::commerce::player_command_slots(player);
             !free_recruit_unit_indices(&state.offers.units, has_command_slot).is_empty()
         }
-        CardEffect::WingsOfNight => !super::spells::wings_of_night_eligible_enemies(state).is_empty(),
-        CardEffect::PossessEnemy => state
-            .combat
-            .as_ref()
-            .is_some_and(|combat| combat.enemies.iter().any(is_spell_targetable_enemy)),
+        CardEffect::WingsOfNight => {
+            !super::spells::wings_of_night_eligible_enemies(state, player_idx).is_empty()
+        }
+        CardEffect::PossessEnemy => state.combat.as_ref().is_some_and(|combat| {
+            combat.enemies.iter().any(|e| {
+                is_spell_targetable_enemy(e)
+                    && crate::combat_resolution::player_faces_enemy(combat, player.id.as_str(), e)
+            })
+        }),
         CardEffect::Meditation { .. } => true,
         CardEffect::ReadyUnitsBudget { .. } => {
             // Need at least one spent (and allowed) unit
@@ -471,7 +475,7 @@ pub(crate) fn payment_preserves_effect_resources(
 // =============================================================================
 
 /// Evaluate a condition against the current game state for a player.
-pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition: &EffectCondition) -> bool {
+pub(crate) fn evaluate_condition(state: &GameState, player_idx: usize, condition: &EffectCondition) -> bool {
     let player = &state.players[player_idx];
 
     match condition {
@@ -497,10 +501,12 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
             .as_ref()
             .is_some_and(|c| c.all_damage_blocked_this_phase),
 
-        EffectCondition::EnemyDefeatedThisCombat => state
-            .combat
-            .as_ref()
-            .is_some_and(|c| c.enemies.iter().any(|e| e.is_defeated)),
+        EffectCondition::EnemyDefeatedThisCombat => state.combat.as_ref().is_some_and(|c| {
+            c.enemies.iter().any(|e| {
+                e.is_defeated
+                    && crate::combat_resolution::player_faces_enemy(c, player.id.as_str(), e)
+            })
+        }),
 
         EffectCondition::ManaUsedThisTurn { color } => match color {
             Some(c) => player.mana_used_this_turn.contains(c),
@@ -544,7 +550,7 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
 // =============================================================================
 
 /// Evaluate a scaling factor and return the multiplier count.
-pub(super) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &ScalingFactor) -> u32 {
+pub(crate) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &ScalingFactor) -> u32 {
     let player = &state.players[player_idx];
 
     match factor {
@@ -554,7 +560,16 @@ pub(super) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
             .map(|c| {
                 c.enemies
                     .iter()
-                    .filter(|e| !e.is_defeated && !e.is_volkare() && e.summoned_by_instance_id.is_none())
+                    .filter(|e| {
+                        !e.is_defeated
+                            && !e.is_volkare()
+                            && e.summoned_by_instance_id.is_none()
+                            && crate::combat_resolution::player_faces_enemy(
+                                c,
+                                player.id.as_str(),
+                                e,
+                            )
+                    })
                     .count() as u32
             })
             .unwrap_or(0),
@@ -616,7 +631,15 @@ pub(super) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
             .map(|c| {
                 c.enemies
                     .iter()
-                    .filter(|e| e.is_blocked && e.summoned_by_instance_id.is_none())
+                    .filter(|e| {
+                        e.is_blocked
+                            && e.summoned_by_instance_id.is_none()
+                            && crate::combat_resolution::player_faces_enemy(
+                                c,
+                                player.id.as_str(),
+                                e,
+                            )
+                    })
                     .count() as u32
             })
             .unwrap_or(0),

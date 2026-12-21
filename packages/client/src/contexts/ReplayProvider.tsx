@@ -26,6 +26,7 @@ import {
   isActionToken,
   isClientMap,
   isClientOffers,
+  isCooperativeAssaultState,
   isCooperativeProposal,
 } from "../rust/decodeServerMessage";
 import { formatAction } from "../utils/formatAction";
@@ -488,12 +489,14 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
         message: UNSUPPORTED_VERSION_MESSAGE,
       };
     }
-    const { players, map, offers, pendingCooperativeAssault } = entry.payload.state as {
-      players?: unknown;
-      map?: unknown;
-      offers?: unknown;
-      pendingCooperativeAssault?: unknown;
-    };
+    const { players, map, offers, pendingCooperativeAssault, cooperativeAssault } =
+      entry.payload.state as {
+        players?: unknown;
+        map?: unknown;
+        offers?: unknown;
+        pendingCooperativeAssault?: unknown;
+        cooperativeAssault?: unknown;
+      };
     if (!Array.isArray(players) || !players.every(isValidReplayPlayer)) {
       return {
         ok: false,
@@ -527,6 +530,17 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
         code: REPLAY_ERROR_INVALID_STRUCTURE,
         message:
           "Invalid artifact format: state_update entry contains a malformed 'pendingCooperativeAssault'.",
+      };
+    }
+    if (
+      cooperativeAssault !== undefined &&
+      !isCooperativeAssaultState(cooperativeAssault)
+    ) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update entry contains a malformed 'cooperativeAssault'.",
       };
     }
     const legalActions: unknown = entry.payload.legal_actions;

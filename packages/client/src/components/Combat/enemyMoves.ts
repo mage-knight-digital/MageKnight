@@ -45,12 +45,19 @@ export function findEnemyDealingDamage(
 
 /**
  * The enemies an attack can be aimed at, in the exact order the engine numbers
- * them. None while the player is picking something else, such as dice.
+ * them. Scoped to `activeCooperativeParticipantId`'s assigned enemies during
+ * cooperative combat. None while the player is picking something else, such as dice.
  */
 export function getAttackTargets(combat: ClientCombatState): readonly (ClientCombatEnemy | undefined)[] {
-  return (combat.eligibleAttackTargets ?? []).map((instanceId) =>
-    combat.enemies.find((enemy) => enemy.instanceId === instanceId),
-  );
+  const activeId = combat.activeCooperativeParticipantId;
+  const assignedIds = activeId && combat.enemyAssignments
+    ? new Set(combat.enemyAssignments[activeId] ?? [])
+    : null;
+  return (combat.eligibleAttackTargets ?? [])
+    .filter((instanceId) => assignedIds === null || assignedIds.has(instanceId))
+    .map((instanceId) =>
+      combat.enemies.find((enemy) => enemy.instanceId === instanceId),
+    );
 }
 
 function nameAttack(verb: string, attackIndex: number, attackCount: number): string {

@@ -2104,10 +2104,26 @@ fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
             ),
         ],
         enemy_assignments: Some(assignments),
+        cooperative_participants: vec![state.players[0].id.clone(), state.players[1].id.clone()],
+        active_cooperative_participant_idx: Some(0),
         ..CombatState::default()
     }));
 
     let mut undo = UndoStack::new();
+    // Active player attempting EndCombatPhase while their own enemy_0 still has unassigned damage fails
+    // without mutating undo_stack.
+    let before_rejected_end = state.clone();
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).is_err());
+    assert_eq!(undo.depth(), 0);
+    assert!(!undo.is_checkpoint_active());
+    assert_state_restored_except_epoch(
+        &state,
+        &before_rejected_end,
+        epoch,
+        "Rejected EndCombatPhase during unresolved damage",
+    );
+
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -2123,21 +2139,7 @@ fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
     assert_eq!(undo.depth(), 1);
     assert!(!undo.is_checkpoint_active());
 
-    // Active player attempting EndCombatPhase while invitee still has unassigned damage fails
-    // without mutating undo_stack.
-    let before_rejected_end = state.clone();
-    let epoch = state.action_epoch;
-    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).is_err());
-    assert_eq!(undo.depth(), 1);
-    assert!(!undo.is_checkpoint_active());
-    assert_state_restored_except_epoch(
-        &state,
-        &before_rejected_end,
-        epoch,
-        "Rejected EndCombatPhase during unresolved cooperative damage",
-    );
-
-    // Invitee (player 1) assigns damage -> cross-player checkpoint blocks undoing past it.
+    // Invitee (player 1) acting cross-player -> checkpoint blocks undoing past it.
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,

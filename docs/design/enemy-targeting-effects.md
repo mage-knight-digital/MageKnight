@@ -532,3 +532,7 @@ This system supports:
 - **Conditional targeting**: "If enemy has Brutal..." (add `filter` to template)
 - **Ranged targeting**: "Target enemy at any range" (add `ignoreRange` flag)
 - **Other stat mods**: "Enemy Attack -2" (already supported via `EFFECT_ENEMY_STAT`)
+
+## Cooperative Assault Scoping
+
+Any new enemy-targeting effect, spell, skill, AoE modifier, condition, or scaling factor **must** filter `combat.enemies` through `crate::combat_resolution::player_faces_enemy(combat, player_id, enemy)` (backed by `cooperative_assault::is_enemy_assigned_to_player`) so effects in cooperative city assaults only target, modify, or count enemies assigned to the acting participant.

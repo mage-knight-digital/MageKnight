@@ -121,7 +121,7 @@ fn is_custom_skill_precondition_met(
                 .is_some()
         }),
         SKILL_BRAEVALAR_FORKED_LIGHTNING => state.combat.as_ref().is_some_and(|combat| {
-            skills_complex::forked_lightning_eligible_enemies(combat, &[])
+            skills_complex::forked_lightning_eligible_enemies(combat, player.id.as_str(), &[])
                 .next()
                 .is_some()
         }),
@@ -142,7 +142,7 @@ fn is_custom_skill_precondition_met(
             )
         }
         SKILL_BRAEVALAR_NATURES_VENGEANCE => state.combat.as_ref().is_some_and(|combat| {
-            super::skills_interactive::natures_vengeance_eligible_enemies(combat)
+            super::skills_interactive::natures_vengeance_eligible_enemies(combat, player.id.as_str())
                 .next()
                 .is_some()
         }),

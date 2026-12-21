@@ -111,6 +111,10 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .pending_cooperative_assault
             .as_ref()
             .and_then(|proposal| to_client_cooperative_assault(proposal, state)),
+        cooperative_assault: state
+            .cooperative_assault
+            .as_ref()
+            .map(to_client_cooperative_assault_state),
         pursuing_enemies: state
             .pursuing_enemies
             .iter()
@@ -126,6 +130,22 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             })
             .collect(),
         pursuit_variant: state.scenario_config.pursuit_variant,
+    }
+}
+
+fn to_client_cooperative_assault_state(
+    coop: &CooperativeAssaultState,
+) -> ClientCooperativeAssaultState {
+    let active_participant = coop.participants.get(coop.active_participant_idx);
+    ClientCooperativeAssaultState {
+        city_coord: coop.city_coord,
+        participants: coop.participants.iter().map(|p| p.player_id.clone()).collect(),
+        active_participant_id: active_participant
+            .filter(|p| !p.completed)
+            .map(|p| p.player_id.clone()),
+        challenged_rampaging_hexes: active_participant
+            .map(|p| p.challenged_rampaging_hexes.clone())
+            .filter(|v| !v.is_empty()),
     }
 }
 
@@ -722,6 +742,13 @@ fn to_client_combat(
         pending_damage_enemy_id,
         eligible_attack_targets,
         is_combat_won: combat.is_won(),
+        cooperative_participants: (!combat.cooperative_participants.is_empty())
+            .then(|| combat.cooperative_participants.clone()),
+        active_cooperative_participant_id: combat
+            .active_cooperative_participant_idx
+            .and_then(|idx| combat.cooperative_participants.get(idx))
+            .cloned(),
+        enemy_assignments: combat.enemy_assignments.clone(),
     }
 }
 
@@ -1968,11 +1995,13 @@ mod tests {
             1,
         ));
 
-        // Advance to AssignDamage with enemy_0 already blocked so cooperative_damage_assignee rotates to Player 1.
+        // Advance to AssignDamage with Player 1 as active sequential cooperative fighter.
         {
             let combat = state.combat.as_mut().unwrap();
             combat.phase = CombatPhase::AssignDamage;
             combat.enemies[0].is_blocked = true;
+            combat.cooperative_participants = vec![p0.clone(), p1.clone()];
+            combat.active_cooperative_participant_idx = Some(1);
         }
 
         // Verify current_player_id really rotated to Player 1 (proves the guard isn't masked).
