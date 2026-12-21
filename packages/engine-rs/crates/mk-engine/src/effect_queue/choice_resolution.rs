@@ -27,14 +27,9 @@ pub enum ResolveChoiceError {
 }
 
 fn restore_choice_interrupted_turn_start_pending(state: &mut GameState, player_idx: usize) {
-    // Encounter-wide stashes (Volkare attack and coop Step 8) keep their own stash across
-    // multiple actions and restore only when the encounter hands control back.
-    if state
-        .pending_volkare_attack
-        .as_ref()
-        .is_none_or(|a| a.target_player_idx != player_idx)
-        && crate::cooperative_assault::cooperative_end_turn_participant(state) != Some(player_idx)
-    {
+    // Encounter-wide stashes (Volkare attack, sequential coop assault, and coop Step 8)
+    // keep their own stash across multiple actions and restore only when control returns.
+    if !crate::cooperative_assault::is_turn_start_pending_deferred(state, player_idx) {
         state.players[player_idx]
             .pending
             .restore_stashed_turn_start_pending();

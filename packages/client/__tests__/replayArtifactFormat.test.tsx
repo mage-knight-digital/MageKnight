@@ -1029,4 +1029,61 @@ describe("replay artifact boundary validation and format fixtures", () => {
       }
     }
   });
+
+  it("validates cooperative fields on replay state_update combat snapshots", () => {
+    const baseState = createMinimalState({
+      turnOrder: ["player_0", "player_1"],
+      players: [
+        createMinimalPlayer({ id: "player_0" }),
+        createMinimalPlayer({ id: "player_1" }),
+      ],
+    });
+    const wrapCombat = (combat: unknown) =>
+      validateReplayArtifact({
+        artifact_version: REPLAY_ARTIFACT_VERSION,
+        run: { seed: 1, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              events: [],
+              state: { ...baseState, combat },
+            },
+          },
+        ],
+      });
+
+    expect(
+      wrapCombat({
+        phase: "attack",
+        enemies: [],
+        woundsThisCombat: 0,
+        fameGained: 0,
+        isAtFortifiedSite: true,
+        declaredAttackTargets: null,
+        declaredAttackType: null,
+        declaredAttackArmorNeeded: null,
+        isCombatWon: false,
+        cooperativeParticipants: ["player_0", "player_1"],
+        activeCooperativeParticipantId: "player_0",
+        enemyAssignments: { player_0: ["enemy_0"] },
+      }).ok
+    ).toBe(true);
+
+    const badCombats: unknown[] = [
+      { cooperativeParticipants: ["player_0", ""] },
+      { activeCooperativeParticipantId: 42 },
+      { enemyAssignments: { player_0: "enemy_0" } },
+      "not-an-object",
+    ];
+    for (const badCombat of badCombats) {
+      const result = wrapCombat(badCombat);
+      expect(result.ok, JSON.stringify(badCombat)).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+        expect(result.message).toContain("combat");
+      }
+    }
+  });
 });

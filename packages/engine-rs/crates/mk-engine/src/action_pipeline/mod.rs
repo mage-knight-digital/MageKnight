@@ -151,6 +151,7 @@ pub fn apply_legal_action(
     }
 
     if !pre_in_combat
+        && state.cooperative_assault.is_none()
         && state.pending_cooperative_assault_end_turn.is_none()
         && action_leaves_turn_start(action)
     {

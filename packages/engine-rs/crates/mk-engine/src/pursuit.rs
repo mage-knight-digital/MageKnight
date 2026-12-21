@@ -500,9 +500,11 @@ pub fn apply_resolve_pursuit_move(
             Ok(PursuitMoveApplyOutcome::AwaitingNextChoice)
         }
         PursuitResolutionOutcome::NotApplicable | PursuitResolutionOutcome::Completed { .. } => {
-            state.players[player_idx]
-                .pending
-                .restore_stashed_turn_start_pending();
+            if !crate::cooperative_assault::is_turn_start_pending_deferred(state, player_idx) {
+                state.players[player_idx]
+                    .pending
+                    .restore_stashed_turn_start_pending();
+            }
             if resume_end_turn {
                 Ok(PursuitMoveApplyOutcome::ResumeEndTurn)
             } else if let Some(action) = deferred_action {

@@ -80,6 +80,11 @@ pub(super) fn enumerate_cooperative_pre_move(
     super::turn_options::enumerate_banner_assignments(state, player_idx, actions);
     super::turn_options::enumerate_banner_courage(state, player_idx, actions);
 
+    // Deadlock safeguard: emit EndTurn before optional voluntary challenges when unable
+    // to afford entry and zero other non-Undo actions exist.
+    let move_points = state.players[player_idx].move_points;
+    let can_skip_unaffordable = move_points < 2 && actions.is_empty();
+
     // Voluntary rampaging challenges around the target city (FAQ S14).
     for hex in crate::movement::find_adjacent_rampaging_hexes(state, coop.city_coord) {
         if !participant.challenged_rampaging_hexes.contains(&hex) {
@@ -88,7 +93,6 @@ pub(super) fn enumerate_cooperative_pre_move(
     }
 
     // Fixed-cost city entry (2 Move, ignores Wasteland terrain cost per FAQ S10).
-    let move_points = state.players[player_idx].move_points;
     if move_points >= 2 && !participant.entered_city {
         actions.push(LegalAction::Move {
             target: coop.city_coord,
@@ -96,8 +100,7 @@ pub(super) fn enumerate_cooperative_pre_move(
         });
     }
 
-    // Deadlock safeguard: only when unable to afford entry AND no other non-Undo action exists.
-    if move_points < 2 && actions.is_empty() {
+    if can_skip_unaffordable {
         actions.push(LegalAction::EndTurn);
     }
 

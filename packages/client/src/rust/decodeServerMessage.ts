@@ -167,7 +167,7 @@ export function isCooperativeAssaultState(value: unknown): boolean {
       (Array.isArray(challengedRampagingHexes) && challengedRampagingHexes.every(isHexCoord)));
 }
 
-function isCombatCooperativeFields(value: Record<string, unknown>): boolean {
+export function isCombatCooperativeFields(value: Record<string, unknown>): boolean {
   const { cooperativeParticipants, activeCooperativeParticipantId, enemyAssignments } = value;
   if (
     cooperativeParticipants !== undefined &&
