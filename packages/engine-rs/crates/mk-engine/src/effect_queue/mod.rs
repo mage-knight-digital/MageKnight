@@ -57,6 +57,8 @@ mod peaceful_moment;
 mod resolve;
 mod spells;
 pub(crate) use spells::apply_pending_possess_attacks;
+#[cfg(test)]
+pub(crate) use spells::wings_of_night_eligible_enemies as wings_of_night_eligible_enemies_pub;
 mod spell_forge;
 mod training;
 mod tome_of_all_spells;

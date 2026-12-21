@@ -1023,7 +1023,10 @@ fn end_combat_phase_rejects_unresolved_cooperative_damage_preserving_state_and_u
 
     let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
         .unwrap_err();
-    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(
+        err,
+        ApplyError::InternalError("EndCombatPhase: unassigned enemy damage remains".into())
+    );
     assert_eq!(state.action_epoch, epoch);
     assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
     assert_eq!(undo.depth(), 1, "rejected EndCombatPhase must roll back speculative save");

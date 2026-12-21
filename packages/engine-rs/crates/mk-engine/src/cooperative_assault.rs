@@ -777,12 +777,12 @@ pub fn apply_city_entry(
         crate::movement::extend_entries_dedup_pursuers(&mut entries, ramp_entries);
     }
 
-    let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
+    let prepared_pursuit = crate::pursuit::prepare_pursuit_turn(state, player_idx, true)
         .map_err(|e| ApplyError::InternalError(format!("CoopAssault: pursuit snapshot failed: {:?}", e)))?;
-    if let Some(ref snap) = pursuit_snapshot {
+    if let Some(ref prep) = prepared_pursuit {
         crate::movement::extend_entries_dedup_pursuers(
             &mut entries,
-            snap.attacking_entries.iter().cloned(),
+            prep.snapshot.attacking_entries.iter().cloned(),
         );
     }
 
@@ -800,15 +800,17 @@ pub fn apply_city_entry(
         }
     }
 
+    let pursuit_snapshot = prepared_pursuit
+        .map(|prepared| crate::pursuit::commit_pursuit_snapshot(state, player_idx, prepared));
+
     // Apply city entry cost, movement, and -1 Reputation (FAQ S10/S18).
     {
         let player = &mut state.players[player_idx];
-        player.move_points = player.move_points.saturating_sub(2);
         player.move_points = 0;
         player.position = Some(city_coord);
         player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
         player.units_recruited_this_interaction.clear();
-        player.reputation = (player.reputation as i32 - 1).clamp(-7, 7) as i8;
+        crate::effect_queue::change_reputation(player, -1);
     }
 
     if let Some(coop) = state.cooperative_assault.as_mut() {
@@ -824,9 +826,6 @@ pub fn apply_city_entry(
                 .enemies
                 .iter_mut()
                 .find(|e| e.token_id == *token_id && !e.is_revealed)
-            {
-                enemy.is_revealed = true;
-            } else if let Some(enemy) = city_hex.enemies.iter_mut().find(|e| e.token_id == *token_id)
             {
                 enemy.is_revealed = true;
             }
@@ -913,7 +912,7 @@ pub fn skip_unaffordable_entry(
     if let Some(next_idx) = next_player_idx {
         state.players[next_idx].pending.stash_turn_start_pending();
     } else {
-        finalize_cooperative_assault(state);
+        finalize_cooperative_assault(state, player_idx);
     }
     Ok(())
 }
@@ -927,6 +926,7 @@ pub fn skip_unaffordable_entry(
 /// all participants who entered), clears `state.cooperative_assault`, and starts Step 8.
 pub(crate) fn advance_or_finalize_after_combat(
     state: &mut GameState,
+    acting_player_idx: usize,
     defeated_city_tokens: &[EnemyTokenId],
 ) -> bool {
     let Some(next_player_idx_opt) = state.cooperative_assault.as_mut().map(|coop| {
@@ -950,7 +950,7 @@ pub(crate) fn advance_or_finalize_after_combat(
     if let Some(next_idx) = next_player_idx_opt {
         state.players[next_idx].pending.stash_turn_start_pending();
     } else {
-        finalize_cooperative_assault(state);
+        finalize_cooperative_assault(state, acting_player_idx);
     }
     true
 }
@@ -959,7 +959,7 @@ pub(crate) fn advance_or_finalize_after_combat(
 /// (or skips unaffordable entry): evaluate conquest using `city_hex.enemies.is_empty()`,
 /// resolve City Leadership or withdraw all entered participants, clear
 /// `state.cooperative_assault`, and begin Step 8 in Round Order starting at proposer.
-fn finalize_cooperative_assault(state: &mut GameState) {
+fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize) {
     let Some(coop) = state.cooperative_assault.take() else {
         return;
     };
@@ -990,10 +990,24 @@ fn finalize_cooperative_assault(state: &mut GameState) {
         crate::action_pipeline::check_city_conquered_scenario_end(state);
     } else {
         // Withdraw every participant who entered the city back to their individual assault origin.
+        // Emit PlayerMoved for earlier participants here; the acting player's move event is
+        // synthesized automatically by event_synthesis.rs from pre_position -> post_position.
         for participant in &coop.participants {
             if participant.entered_city {
                 if let Some(player) = state.players.get_mut(participant.player_idx) {
+                    let from = player.position;
                     player.position = Some(participant.assault_origin);
+                    if participant.player_idx != acting_player_idx {
+                        if let Some(from) = from.filter(|&pos| pos != participant.assault_origin) {
+                            state.event_buffer.push(
+                                mk_types::events::GameEvent::PlayerMoved {
+                                    player_id: participant.player_id.clone(),
+                                    from,
+                                    to: participant.assault_origin,
+                                },
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -1980,11 +1994,13 @@ mod tests {
             .get("player_0")
             .unwrap();
 
+        let mut block_count = 0usize;
         for action in &actions.actions {
             if let LegalAction::DeclareBlock {
                 enemy_instance_id, ..
             } = action
             {
+                block_count += 1;
                 assert!(
                     p0_assigned.iter().any(|id| id == enemy_instance_id.as_str()),
                     "Block target {} should be assigned to player_0",
@@ -1992,6 +2008,10 @@ mod tests {
                 );
             }
         }
+        assert!(
+            block_count > 0,
+            "Expected at least one DeclareBlock action for player_0's assigned enemy"
+        );
     }
 
     #[test]
@@ -2020,12 +2040,14 @@ mod tests {
             .get("player_0")
             .unwrap();
 
+        let mut damage_count = 0usize;
         for action in &actions.actions {
             let enemy_idx = match action {
                 LegalAction::AssignDamageToHero { enemy_index, .. } => *enemy_index,
                 LegalAction::AssignDamageToUnit { enemy_index, .. } => *enemy_index,
                 _ => continue,
             };
+            damage_count += 1;
             let enemy = &state.combat.as_ref().unwrap().enemies[enemy_idx];
             assert!(
                 p0_assigned.iter().any(|id| id == enemy.instance_id.as_str()),
@@ -2033,6 +2055,10 @@ mod tests {
                 enemy.instance_id
             );
         }
+        assert!(
+            damage_count > 0,
+            "Expected at least one AssignDamage action for player_0's assigned enemy"
+        );
     }
 
     // ---- FAQ S9: Same-space proposal restriction ----
@@ -6129,7 +6155,7 @@ mod tests {
         // P1 has < 2 Move and no other non-Undo actions -> EndTurn skip safeguard.
         let p1_pre = crate::legal_actions::enumerate_legal_actions(&state, 1);
         assert!(p1_pre.actions.contains(&LegalAction::EndTurn));
-        crate::action_pipeline::apply_legal_action(
+        let p1_end_result = crate::action_pipeline::apply_legal_action(
             &mut state,
             &mut undo,
             1,
@@ -6145,6 +6171,39 @@ mod tests {
         assert!(!city_hex.enemies.iter().any(|e| e.token_id == p0_tok));
         assert!(city_hex.enemies.iter().any(|e| e.token_id == p1_tok));
         assert_eq!(city_hex.shield_tokens, vec![state.players[0].id.clone()]);
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p0_move_events = p1_end_result
+            .events
+            .iter()
+            .filter(|ev| {
+                matches!(
+                    ev,
+                    mk_types::events::GameEvent::PlayerMoved { player_id, from, to }
+                        if *player_id == p0_id && *from == city_pos && *to == p0_origin
+                )
+            })
+            .count();
+        let p1_move_events = p1_end_result
+            .events
+            .iter()
+            .filter(|ev| {
+                matches!(
+                    ev,
+                    mk_types::events::GameEvent::PlayerMoved { player_id, .. }
+                        if *player_id == p1_id
+                )
+            })
+            .count();
+        assert_eq!(
+            p0_move_events, 1,
+            "Failed final assault must emit PlayerMoved for withdrawn earlier participant P0"
+        );
+        assert_eq!(
+            p1_move_events, 0,
+            "Must not emit duplicate withdrawal PlayerMoved for P1 who never entered the city"
+        );
     }
 
     #[test]
@@ -6174,14 +6233,10 @@ mod tests {
             combat.phase = CombatPhase::Block;
             for e in &mut combat.enemies {
                 e.enemy_id = EnemyId::from(ENEMY_PROWLERS);
-                if e.instance_id.as_str() != p0_enemy_id {
-                    // Mark P1's enemy blocked & defeated to verify P0 doesn't count it.
-                    e.is_blocked = true;
-                    e.is_defeated = true;
-                }
             }
         }
 
+        // Verify live eligibility and PerEnemy scaling while P1's foreign enemy is still alive.
         let combat = state.combat.as_ref().unwrap();
         let curse_ids: Vec<_> = crate::skills::skills_complex::curse_eligible_enemies(&state, 0, combat)
             .map(|e| e.instance_id.as_str().to_string())
@@ -6198,15 +6253,27 @@ mod tests {
             .collect();
         assert_eq!(nv_ids, vec![p0_enemy_id.clone()]);
 
+        assert_eq!(
+            crate::effect_queue::evaluate_scaling_pub(&state, 0, &ScalingFactor::PerEnemy),
+            1
+        );
+
+        // Now mark P1's enemy blocked & defeated to verify P0 doesn't count it.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            for e in &mut combat.enemies {
+                if e.instance_id.as_str() != p0_enemy_id {
+                    e.is_blocked = true;
+                    e.is_defeated = true;
+                }
+            }
+        }
+
         assert!(!crate::effect_queue::evaluate_condition_pub(
             &state,
             0,
             &EffectCondition::EnemyDefeatedThisCombat,
         ));
-        assert_eq!(
-            crate::effect_queue::evaluate_scaling_pub(&state, 0, &ScalingFactor::PerEnemy),
-            1
-        );
         assert_eq!(
             crate::effect_queue::evaluate_scaling_pub(&state, 0, &ScalingFactor::PerEnemyBlocked),
             0
@@ -6465,6 +6532,35 @@ mod tests {
         state.players[0].reputation = 2;
         let p0_origin = state.players[0].position;
 
+        // Add a distant flipped pursuer targeting P0 so commit_pursuit_snapshot would mutate it.
+        let pursuer_from = HexCoord::new(5, 0);
+        let pursuer_mid = HexCoord::new(4, 0);
+        for coord in [pursuer_from, pursuer_mid] {
+            state.map.hexes.insert(
+                coord.key(),
+                HexState {
+                    coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::StartingA,
+                    site: None,
+                    rampaging_enemies: arrayvec::ArrayVec::new(),
+                    enemies: arrayvec::ArrayVec::new(),
+                    ruins_token: None,
+                    shield_tokens: Vec::new(),
+                },
+            );
+        }
+        state.pursuing_enemies.push(PursuingEnemy {
+            id: 77,
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            color: EnemyColor::Green,
+            target_player_id: state.players[0].id.clone(),
+            coord: pursuer_from,
+            is_flipped: true,
+            rampaging_type: None,
+        });
+
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
 
@@ -6481,6 +6577,16 @@ mod tests {
         assert_eq!(state.players[0].position, p0_origin);
         assert_eq!(state.players[0].reputation, 2);
         assert!(!state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+        assert!(
+            !state.players[0]
+                .flags
+                .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
+            "Failed city entry must not commit PURSUIT_RESOLVED_THIS_TURN"
+        );
+        assert!(
+            state.pursuing_enemies[0].is_flipped,
+            "Failed city entry must not unflip distant pursuers"
+        );
         assert!(!state.cooperative_assault.as_ref().unwrap().participants[0].entered_city);
         assert!(state
             .map
@@ -6491,5 +6597,259 @@ mod tests {
             .iter()
             .all(|e| !e.is_revealed));
         assert!(undo.can_undo(), "Failed city entry must not commit an undo checkpoint");
+    }
+
+    #[test]
+    fn issue_471_pre_move_emits_peaceful_moment_healing_only_when_flagged() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let without_flag = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(!without_flag
+            .actions
+            .contains(&LegalAction::BeginPeacefulMomentHealing));
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+        let with_flag = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(with_flag
+            .actions
+            .contains(&LegalAction::BeginPeacefulMomentHealing));
+    }
+
+    #[test]
+    fn issue_471_banner_fear_summons_defeat_if_blocked_and_spells_scoped() {
+        use mk_data::cards::CARD_BANNER_OF_FEAR;
+        use mk_data::enemies::ENEMY_ORC_SUMMONERS;
+        use mk_types::effect::CardEffect;
+        use mk_types::modifier::{
+            ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+        use mk_types::state::BannerAttachment;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
+
+        let p0_id = state.players[0].id.clone();
+        let (p0_enemy_id, p1_enemy_id) = {
+            let assignments = state
+                .combat
+                .as_ref()
+                .unwrap()
+                .enemy_assignments
+                .as_ref()
+                .unwrap();
+            (
+                assignments.get(p0_id.as_str()).unwrap()[0].clone(),
+                assignments
+                    .get(state.players[1].id.as_str())
+                    .unwrap()[0]
+                    .clone(),
+            )
+        };
+
+        // 1. UseBannerFear rejects P1's unassigned enemy.
+        let unit_id = mk_types::ids::UnitInstanceId::from("unit_0");
+        state.players[0].units.push(PlayerUnit {
+            instance_id: unit_id.clone(),
+            unit_id: UnitId::from("peasants"),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+            unit_instance_id: unit_id.clone(),
+            is_used_this_round: false,
+        });
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let fear_err = crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseBannerFear {
+                unit_instance_id: unit_id,
+                enemy_instance_id: CombatInstanceId::from(p1_enemy_id.as_str()),
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{fear_err:?}").contains("not assigned to player"),
+            "Expected UseBannerFear rejection for unassigned enemy, got: {fear_err:?}"
+        );
+
+        // 2. resolve_summons assigns newly summoned enemy to P0 and ignores P1's summoner.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::RangedSiege;
+            for e in &mut combat.enemies {
+                e.enemy_id = EnemyId::from(ENEMY_ORC_SUMMONERS);
+                e.is_blocked = false;
+                e.is_defeated = false;
+            }
+        }
+        state
+            .enemy_tokens
+            .brown_draw
+            .push(EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)));
+        let r_end = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            r_end.epoch,
+        )
+        .unwrap();
+        {
+            let combat = state.combat.as_ref().unwrap();
+            assert_eq!(combat.phase, CombatPhase::Block);
+            let summoned: Vec<_> = combat
+                .enemies
+                .iter()
+                .filter(|e| e.summoned_by_instance_id.is_some())
+                .collect();
+            assert_eq!(summoned.len(), 1, "Only P0's summoner should summon");
+            assert_eq!(
+                summoned[0]
+                    .summoned_by_instance_id
+                    .as_ref()
+                    .map(|id| id.as_str()),
+                Some(p0_enemy_id.as_str())
+            );
+            let p0_assigned = combat
+                .enemy_assignments
+                .as_ref()
+                .unwrap()
+                .get(p0_id.as_str())
+                .unwrap();
+            assert!(
+                p0_assigned.contains(&summoned[0].instance_id.as_str().to_string()),
+                "Newly summoned enemy must be assigned to P0"
+            );
+        }
+
+        // 3. DefeatIfBlocked does not defeat P1's unassigned enemy on Block -> AssignDamage.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            for e in &mut combat.enemies {
+                if e.instance_id.as_str() == p1_enemy_id {
+                    e.enemy_id = EnemyId::from(ENEMY_PROWLERS);
+                    e.is_blocked = true;
+                    e.attacks_blocked = vec![true];
+                    e.is_defeated = false;
+                }
+            }
+        }
+        crate::modifiers::push_modifier(
+            &mut state,
+            0,
+            "test_defeat_if_blocked",
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: p0_id.clone(),
+            },
+            ModifierDuration::Combat,
+            ModifierScope::OneEnemy {
+                enemy_id: p1_enemy_id.clone(),
+            },
+            ModifierEffect::DefeatIfBlocked,
+        );
+        let b_end = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            b_end.epoch,
+        )
+        .unwrap();
+        let p1_after_block = state
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemies
+            .iter()
+            .find(|e| e.instance_id.as_str() == p1_enemy_id)
+            .unwrap();
+        assert!(
+            !p1_after_block.is_defeated,
+            "DefeatIfBlocked must not defeat P1's unassigned enemy during P0's phase"
+        );
+
+        // 4. Disease, WingsOfNight, and PossessEnemy scope strictly to P0's enemy.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Block;
+            combat.enemies.retain(|e| {
+                e.instance_id.as_str() == p0_enemy_id || e.instance_id.as_str() == p1_enemy_id
+            });
+            for e in &mut combat.enemies {
+                e.enemy_id = EnemyId::from(ENEMY_PROWLERS);
+                e.is_summoner_hidden = false;
+                e.is_defeated = false;
+                e.is_blocked = true;
+                e.attacks_blocked = vec![true];
+            }
+        }
+        let mut q_disease = crate::effect_queue::EffectQueue::new();
+        q_disease.push(CardEffect::Disease, None);
+        q_disease.drain(&mut state, 0);
+        let disease_targets: Vec<_> = state
+            .active_modifiers
+            .iter()
+            .filter_map(|m| match &m.scope {
+                ModifierScope::OneEnemy { enemy_id }
+                    if matches!(m.effect, ModifierEffect::EnemyStat { .. }) =>
+                {
+                    Some(enemy_id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            disease_targets,
+            vec![p0_enemy_id.clone()],
+            "Disease must only apply to P0's blocked enemy"
+        );
+
+        let won_ids = crate::effect_queue::wings_of_night_eligible_enemies_pub(&state, 0);
+        assert_eq!(won_ids, vec![p0_enemy_id.clone()]);
+
+        let mut q_possess = crate::effect_queue::EffectQueue::new();
+        q_possess.push(CardEffect::PossessEnemy, None);
+        q_possess.drain(&mut state, 0);
+        let possess_targets: Vec<_> = state
+            .active_modifiers
+            .iter()
+            .filter_map(|m| match &m.scope {
+                ModifierScope::OneEnemy { enemy_id }
+                    if matches!(m.effect, ModifierEffect::EnemySkipAttack) =>
+                {
+                    Some(enemy_id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            possess_targets,
+            vec![p0_enemy_id],
+            "PossessEnemy must auto-resolve strictly on P0's assigned enemy"
+        );
     }
 }

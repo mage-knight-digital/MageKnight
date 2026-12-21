@@ -2139,7 +2139,16 @@ fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
     assert_eq!(undo.depth(), 1);
     assert!(!undo.is_checkpoint_active());
 
-    // Invitee (player 1) acting cross-player -> checkpoint blocks undoing past it.
+    // While player 0 owns AssignDamage, player 1 has no enumerated legal actions.
+    assert!(
+        mk_engine::legal_actions::enumerate_legal_actions_with_undo(&state, 1, &undo)
+            .actions
+            .is_empty(),
+        "Non-active player 1 must have no legal actions during player 0's AssignDamage"
+    );
+
+    // Unit-level UndoPolicy check: invoking apply_legal_action directly for non-active
+    // player 1 promotes to Checkpoint and blocks undoing past the cross-player mutation.
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,

@@ -625,7 +625,7 @@ pub(super) fn execute_free_recruit(
 
 /// Find active, visible, non-arcane-immune enemies assigned to `player_idx`
 /// not yet targeted by Wings of Night.
-pub(super) fn wings_of_night_eligible_enemies(state: &GameState, player_idx: usize) -> Vec<String> {
+pub(crate) fn wings_of_night_eligible_enemies(state: &GameState, player_idx: usize) -> Vec<String> {
     let Some(combat) = state.combat.as_ref() else {
         return Vec::new();
     };

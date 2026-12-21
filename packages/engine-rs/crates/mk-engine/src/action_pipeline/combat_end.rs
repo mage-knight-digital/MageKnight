@@ -809,6 +809,7 @@ pub(super) fn end_combat(
                 .unwrap_or_default();
             crate::cooperative_assault::advance_or_finalize_after_combat(
                 state,
+                player_idx,
                 &defeated_city_tokens,
             );
         } else {

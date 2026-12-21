@@ -15,6 +15,10 @@ import {
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
+  isCombatCooperativeFields,
+  isCooperativeAssaultState,
+} from "../src/rust/decodeServerMessage";
+import {
   REPLAY_ARTIFACT_VERSION,
   REPLAY_ERROR_INVALID_STRUCTURE,
   REPLAY_ERROR_LEGACY_EVENTS,
@@ -1084,6 +1088,51 @@ describe("replay artifact boundary validation and format fixtures", () => {
         expect(result.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
         expect(result.message).toContain("combat");
       }
+    }
+  });
+
+  it("validates top-level cooperativeAssault in both decodeServerMessage and ReplayProvider", () => {
+    const valid = {
+      cityCoord: { q: 2, r: 0 },
+      participants: ["player_0", "player_1"],
+      activeParticipantId: "player_0",
+      challengedRampagingHexes: [{ q: 1, r: 0 }],
+    };
+    expect(isCooperativeAssaultState(valid)).toBe(true);
+    expect(isCooperativeAssaultState({ ...valid, activeParticipantId: "" })).toBe(false);
+    expect(isCooperativeAssaultState({ ...valid, participants: [123] })).toBe(false);
+    expect(isCooperativeAssaultState({ ...valid, challengedRampagingHexes: ["bad"] })).toBe(false);
+    expect(isCombatCooperativeFields({ cooperativeParticipants: ["player_0"] })).toBe(true);
+    expect(isCombatCooperativeFields({ enemyAssignments: { player_0: [42] } })).toBe(false);
+
+    const baseState = createMinimalState({
+      turnOrder: ["player_0", "player_1"],
+      players: [
+        createMinimalPlayer({ id: "player_0" }),
+        createMinimalPlayer({ id: "player_1" }),
+      ],
+    });
+    const wrapCoop = (cooperativeAssault: unknown) =>
+      validateReplayArtifact({
+        artifact_version: REPLAY_ARTIFACT_VERSION,
+        run: { seed: 1, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              events: [],
+              state: { ...baseState, cooperativeAssault },
+            },
+          },
+        ],
+      });
+    expect(wrapCoop(valid).ok).toBe(true);
+    const bad = wrapCoop({ ...valid, cityCoord: { q: 1.5, r: 0 } });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+      expect(bad.message).toContain("cooperativeAssault");
     }
   });
 });

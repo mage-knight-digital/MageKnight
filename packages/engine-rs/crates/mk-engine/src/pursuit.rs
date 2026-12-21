@@ -244,19 +244,21 @@ pub fn compute_pursuit_best_moves(
     best_hexes
 }
 
-/// Snapshot and classify all pursuers targeting `player_idx`, setting
-/// `PURSUIT_RESOLVED_THIS_TURN` and zeroing `move_points`.
-///
-/// Validates every attacking pursuer's enemy definition before mutating state so errors never
-/// leave `PURSUIT_RESOLVED_THIS_TURN`, `move_points`, or `is_flipped` half-updated.
-/// Flipped (stunned) pursuers that would move or attack flip back face-up immediately and skip
-/// acting this turn. Returns `Ok(None)` if already resolved this turn or if the player has no
-/// pursuers or position.
-pub fn snapshot_pursuit_turn(
-    state: &mut GameState,
+/// Read-only preparation result for [`snapshot_pursuit_turn`], allowing callers
+/// like cooperative city entry to validate everything else before committing
+/// `PURSUIT_RESOLVED_THIS_TURN`, `move_points = 0`, and pursuer unflips.
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedPursuitSnapshot {
+    pub(crate) snapshot: PursuitSnapshot,
+    to_unflip: Vec<usize>,
+}
+
+/// Pure read-only counterpart to [`snapshot_pursuit_turn`].
+pub(crate) fn prepare_pursuit_turn(
+    state: &GameState,
     player_idx: usize,
     is_assaulting_site: bool,
-) -> Result<Option<PursuitSnapshot>, CombatError> {
+) -> Result<Option<PreparedPursuitSnapshot>, CombatError> {
     let Some(player) = state.players.get(player_idx) else {
         return Ok(None);
     };
@@ -312,18 +314,50 @@ pub fn snapshot_pursuit_turn(
         }
     }
 
+    Ok(Some(PreparedPursuitSnapshot {
+        snapshot,
+        to_unflip,
+    }))
+}
+
+/// Commit a previously prepared Pursuit snapshot (sets `PURSUIT_RESOLVED_THIS_TURN`,
+/// clears `move_points`, and unflips stunned pursuers that would act).
+pub(crate) fn commit_pursuit_snapshot(
+    state: &mut GameState,
+    player_idx: usize,
+    mut prepared: PreparedPursuitSnapshot,
+) -> PursuitSnapshot {
     let player_mut = &mut state.players[player_idx];
     player_mut
         .flags
         .insert(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
     player_mut.move_points = 0;
 
-    for idx in to_unflip {
+    for idx in prepared.to_unflip {
         state.pursuing_enemies[idx].is_flipped = false;
-        snapshot.unflipped_count += 1;
+        prepared.snapshot.unflipped_count += 1;
     }
 
-    Ok(Some(snapshot))
+    prepared.snapshot
+}
+
+/// Snapshot and classify all pursuers targeting `player_idx`, setting
+/// `PURSUIT_RESOLVED_THIS_TURN` and zeroing `move_points`.
+///
+/// Validates every attacking pursuer's enemy definition before mutating state so errors never
+/// leave `PURSUIT_RESOLVED_THIS_TURN`, `move_points`, or `is_flipped` half-updated.
+/// Flipped (stunned) pursuers that would move or attack flip back face-up immediately and skip
+/// acting this turn. Returns `Ok(None)` if already resolved this turn or if the player has no
+/// pursuers or position.
+pub fn snapshot_pursuit_turn(
+    state: &mut GameState,
+    player_idx: usize,
+    is_assaulting_site: bool,
+) -> Result<Option<PursuitSnapshot>, CombatError> {
+    let Some(prepared) = prepare_pursuit_turn(state, player_idx, is_assaulting_site)? else {
+        return Ok(None);
+    };
+    Ok(Some(commit_pursuit_snapshot(state, player_idx, prepared)))
 }
 
 /// Process a list of non-attacking pursuers sequentially, pausing with

@@ -79,6 +79,13 @@ pub(super) fn enumerate_cooperative_pre_move(
     super::faction_tokens::enumerate_faction_token_actions(state, player_idx, actions);
     super::turn_options::enumerate_banner_assignments(state, player_idx, actions);
     super::turn_options::enumerate_banner_courage(state, player_idx, actions);
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING)
+        && !state.players[player_idx].pending.has_active()
+    {
+        actions.push(LegalAction::BeginPeacefulMomentHealing);
+    }
 
     // Deadlock safeguard: emit EndTurn before optional voluntary challenges when unable
     // to afford entry and zero other non-Undo actions exist.

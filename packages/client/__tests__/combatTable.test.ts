@@ -353,21 +353,20 @@ describe("blows landing", () => {
 });
 
 describe("cooperative assault target scoping", () => {
-  it("scopes getAttackTargets to activeCooperativeParticipantId's assigned enemies", () => {
+  it("relies directly on engine-provided eligibleAttackTargets without client re-filtering", () => {
     const enemy0 = createCombatEnemy({ instanceId: "enemy_0", name: "Guardsmen" });
-    const enemy1 = createCombatEnemy({ instanceId: "enemy_1", name: "Swordsmen" });
+    const summoned = createCombatEnemy({ instanceId: "summoned_1_prowlers", name: "Prowlers" });
     const combat = createCombatState({
       phase: COMBAT_PHASE_ATTACK,
-      enemies: [enemy0, enemy1],
-      eligibleAttackTargets: ["enemy_0", "enemy_1"],
+      enemies: [enemy0, summoned],
+      eligibleAttackTargets: ["enemy_0", "summoned_1_prowlers"],
       cooperativeParticipants: ["p0", "p1"],
-      activeCooperativeParticipantId: "p1",
+      activeCooperativeParticipantId: "p0",
       enemyAssignments: {
         p0: ["enemy_0"],
-        p1: ["enemy_1"],
       },
     });
-    expect(getAttackTargets(combat)).toEqual([enemy1]);
+    expect(getAttackTargets(combat)).toEqual([enemy0, summoned]);
   });
 
   it("returns all eligible attack targets outside cooperative combat", () => {

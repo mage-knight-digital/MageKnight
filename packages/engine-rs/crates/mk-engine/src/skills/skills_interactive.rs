@@ -352,15 +352,6 @@ fn wolfs_howl_armor_eligible_enemies<'a>(
     })
 }
 
-/// Howl of the Pack Attack -1 eligible enemies for `player_id`: undefeated,
-/// non-hidden, player-targetable enemies faced by `player_id` excluding summoners.
-fn wolfs_howl_attack_eligible_enemies<'a>(
-    combat: &'a CombatState,
-    player_id: &'a str,
-) -> impl Iterator<Item = &'a CombatEnemy> {
-    natures_vengeance_eligible_enemies(combat, player_id)
-}
-
 /// Shared target and attack-index resolution for both initial Nature's Vengeance
 /// activation (`is_return = false`) and returning it from the center (`is_return = true`).
 fn resolve_natures_vengeance_combat(
@@ -1036,7 +1027,7 @@ fn resolve_wolfs_howl_attack_step(
     let Some(combat) = state.combat.as_ref() else {
         return;
     };
-    let attack_eligible: Vec<String> = wolfs_howl_attack_eligible_enemies(combat, player_id)
+    let attack_eligible: Vec<String> = natures_vengeance_eligible_enemies(combat, player_id)
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
