@@ -91,6 +91,20 @@ const DEFAULT_CLIENT_DEV_PORT = 3000;
 /** How many ports to try (base, base+1, …) when the preferred port is taken. */
 const CLIENT_DEV_PORT_TRIES = 64;
 
+const ASSET_PATH_PREFIX = "/assets/";
+const ATLAS_MANIFEST_PATH = "/assets/atlas.json";
+const ASSET_CACHE_CONTROL = "no-cache";
+
+function assetResponse(file: ReturnType<typeof Bun.file>, pathname: string): Response {
+  const normalizedPath = pathname.replace(/\/{2,}/g, "/");
+  if (normalizedPath === ATLAS_MANIFEST_PATH || normalizedPath.startsWith(ASSET_PATH_PREFIX)) {
+    return new Response(file, {
+      headers: { "Cache-Control": ASSET_CACHE_CONTROL },
+    });
+  }
+  return new Response(file);
+}
+
 function parseTcpPort(raw: string | undefined): number | undefined {
   if (raw === undefined || raw === "") return undefined;
   const n = Number.parseInt(raw, 10);
@@ -140,17 +154,18 @@ for (let offset = 0; offset < CLIENT_DEV_PORT_TRIES; offset++) {
 
         // Serve static files from public folder
         if (url.pathname.startsWith("/public/")) {
-          const filePath = `./public${url.pathname.slice(7)}`;
+          const publicPath = url.pathname.slice(7);
+          const filePath = `./public${publicPath}`;
           const file = Bun.file(filePath);
           if (await file.exists()) {
-            return new Response(file);
+            return assetResponse(file, publicPath);
           }
         }
 
         // Serve files directly from public without /public prefix
         const publicFile = Bun.file(`./public${url.pathname}`);
         if (await publicFile.exists()) {
-          return new Response(publicFile);
+          return assetResponse(publicFile, url.pathname);
         }
 
         // 404 for unhandled routes
