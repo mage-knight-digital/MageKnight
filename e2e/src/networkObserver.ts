@@ -109,12 +109,25 @@ interface PendingWaiter {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
+function normalizeWsEndpointKey(urlString: string): string | null {
+  try {
+    const parsed = new URL(urlString);
+    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+      return null;
+    }
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
 export class NetworkObserver {
   private readonly errors: string[] = [];
   private readonly warnings: string[] = [];
   private readonly frames: ObservedWsFrame[] = [];
   private readonly waiters: PendingWaiter[] = [];
   private readonly requestedAssets = new Set<string>();
+  private readonly routedEndpoints = new Set<string>();
   private readonly options: NetworkObserverOptions;
   private nextSeq = 0;
 
@@ -124,6 +137,34 @@ export class NetworkObserver {
 
   private recordError(message: string): void {
     this.errors.push(redactSensitiveText(message));
+  }
+
+  markRoutedOrigin(wsUrl: string): void {
+    const key = normalizeWsEndpointKey(wsUrl);
+    const expectedKey = normalizeWsEndpointKey(this.options.mkServerWsUrl);
+    if (!key || !expectedKey || key !== expectedKey) {
+      this.recordError(`disallowed routed WebSocket endpoint: ${wsUrl}`);
+      return;
+    }
+    this.routedEndpoints.add(key);
+  }
+
+  unmarkRoutedOrigin(wsUrl: string): void {
+    const key = normalizeWsEndpointKey(wsUrl);
+    if (key) {
+      this.routedEndpoints.delete(key);
+    }
+  }
+
+  recordRoutedFrame(direction: WsDirection, rawPayload: string | Buffer): void {
+    const expectedKey = normalizeWsEndpointKey(this.options.mkServerWsUrl);
+    if (!expectedKey || !this.routedEndpoints.has(expectedKey)) {
+      this.recordError(
+        `routed WS frame recorded before markRoutedOrigin for ${this.options.mkServerWsUrl}`,
+      );
+      return;
+    }
+    this.recordFrame(direction, rawPayload);
   }
 
   private recordFrame(direction: WsDirection, rawPayload: string | Buffer): void {
@@ -208,6 +249,10 @@ export class NetworkObserver {
       const wsUrl = ws.url();
       if (!isAllowedWsUrl(wsUrl, this.options.mkServerWsUrl)) {
         this.recordError(`disallowed WebSocket endpoint: ${redactUrl(wsUrl)}`);
+      }
+      const wsKey = normalizeWsEndpointKey(wsUrl);
+      if (wsKey && this.routedEndpoints.has(wsKey)) {
+        return;
       }
       ws.on("framesent", (event) => {
         this.recordFrame("sent", event.payload);

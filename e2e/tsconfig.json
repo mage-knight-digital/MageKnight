@@ -8,6 +8,7 @@
     "types": ["node"],
     "jsx": "react-jsx",
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "exactOptionalPropertyTypes": false
   },
   "include": ["playwright.config.ts", "src/**/*.ts", "tests/**/*.ts"]

@@ -1,108 +1,13 @@
 import { expect, test } from "../src/fixtures";
 import { startSoloGame } from "../src/setupFlow";
-
-interface PlayerSnapshot {
-  hand: string[];
-  movePoints: number;
-  position: { q: number; r: number };
-  selectedTactic: string | null;
-}
-
-interface StateUpdateFrame {
-  epoch: number;
-  state: {
-    players: PlayerSnapshot[];
-  };
-  legal_actions: unknown[];
-}
-
-function readPlayer(frame: Record<string, unknown>): PlayerSnapshot {
-  const typed = frame as unknown as StateUpdateFrame;
-  const player = typed.state.players[0];
-  if (!player) throw new Error("Expected player[0] in state_update");
-  return player;
-}
-
-function isActionNamed(action: unknown, key: string): boolean {
-  if (action === key) return true;
-  return typeof action === "object" && action !== null && key in action;
-}
-
-async function waitForHandReady(
-  page: import("@playwright/test").Page,
-  expectedEpoch: number,
-  expectedCount: number,
-) {
-  await expect
-    .poll(
-      async () =>
-        page.evaluate(
-          ({ epoch, count }) => {
-            const hand = window.__mkE2E__?.getHandTargets();
-            if (!hand) return null;
-            return {
-              ok:
-                hand.isActive &&
-                !hand.isSettling &&
-                hand.renderedEpoch === epoch &&
-                hand.cards.length === count,
-              hand,
-            };
-          },
-          { epoch: expectedEpoch, count: expectedCount },
-        ),
-      { message: `Expected hand settled at epoch ${expectedEpoch} with ${expectedCount} cards` },
-    )
-    .toMatchObject({ ok: true });
-
-  const snapshot = await page.evaluate(() => window.__mkE2E__?.getHandTargets());
-  if (!snapshot) throw new Error("Missing __mkE2E__ hand targets");
-  return snapshot;
-}
-
-async function playMarchBasicFromSlot(
-  page: import("@playwright/test").Page,
-  observer: import("../src/networkObserver").NetworkObserver,
-  expectedEpoch: number,
-  expectedCount: number,
-  originalIndex: number,
-) {
-  const hand = await waitForHandReady(page, expectedEpoch, expectedCount);
-  const target = hand.cards.find((card) => card.originalIndex === originalIndex);
-  if (!target) {
-    throw new Error(`Card slot ${originalIndex} not found in rendered hand`);
-  }
-  expect(target.cardId).toBe("march");
-
-  await page.mouse.move(target.viewportPoint.x, target.viewportPoint.y);
-  await expect
-    .poll(async () =>
-      page.evaluate(() => {
-        const current = window.__mkE2E__?.getHandTargets();
-        return current ? { hovered: current.hoveredIndex, settling: current.isSettling } : null;
-      }),
-    )
-    .toEqual({ hovered: originalIndex, settling: false });
-
-  const updatedHand = await page.evaluate(() => window.__mkE2E__?.getHandTargets());
-  const clickCard = updatedHand?.cards.find((card) => card.originalIndex === originalIndex) ?? target;
-  await page.mouse.click(clickCard.viewportPoint.x, clickCard.viewportPoint.y);
-
-  const basicButton = page.getByRole("button", { name: "Play the basic effect" });
-  await expect(basicButton).toBeVisible();
-  const outboundCursor = observer.getFrameCursor();
-  const outboundPromise = observer.waitForOutboundMessage(
-    (msg) => msg["type"] === "action" && isActionNamed(msg["action"], "PlayCardBasic"),
-    20_000,
-    outboundCursor,
-  );
-  await basicButton.click();
-  const outbound = await outboundPromise;
-  const playPayload = (outbound["action"] as { PlayCardBasic: { hand_index: number; card_id: string } })
-    .PlayCardBasic;
-  expect(playPayload.hand_index).toBe(originalIndex);
-  expect(playPayload.card_id).toBe("march");
-}
+import {
+  isActionNamed,
+  movePointsLocator,
+  moveToAdjacentHex,
+  playHandCardBasic,
+  readPlayer,
+  type StateUpdateFrame,
+} from "../src/soloHelpers";
 
 test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, replay, and end turn", async ({
   page,
@@ -129,9 +34,10 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
   await expect
     .poll(async () => page.evaluate(() => window.__mkE2E__?.getIntroStatus()))
     .toMatchObject({ phase: "complete", isIntroComplete: true, isBoardLoading: false });
+  await expect(movePointsLocator(page)).toHaveText("1000");
 
   // Play non-first original slot 3 (March Basic: +2 Move -> 1002).
-  await playMarchBasicFromSlot(page, observer, startEpoch, 5, 3);
+  await playHandCardBasic(page, observer, startEpoch, 5, 3, "march");
 
   const postCardFrame = await observer.waitForStateUpdate(
     (frame) =>
@@ -140,34 +46,9 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
       readPlayer(frame).hand.length === 4,
   );
   const postCardEpoch = (postCardFrame as unknown as StateUpdateFrame).epoch;
+  await expect(movePointsLocator(page)).toHaveText("1002");
 
-  // Wait for UnifiedCardMenu's completion effect to release the overlay and for
-  // PixiHexGrid's passive effect to re-bind hex click handlers with isInteractionBlocked=false.
-  await expect(page.locator(".app--overlay-active")).toHaveCount(0);
-  await expect
-    .poll(async () =>
-      page.evaluate((epoch) => {
-        const board = window.__mkE2E__?.getBoardStatus();
-        return board && !board.isSettling && board.renderedEpoch === epoch
-          ? board.hexTargets.some((hex) => hex.isAdjacent)
-          : false;
-      }, postCardEpoch),
-    )
-    .toBe(true);
-  const adjacentTarget = await page.evaluate(() =>
-    window.__mkE2E__?.getBoardStatus().hexTargets.find((hex) => hex.isAdjacent) ?? null,
-  );
-  if (!adjacentTarget) throw new Error("Expected at least one adjacent hex target");
-
-  const moveCursor = observer.getFrameCursor();
-  const moveOutboundPromise = observer.waitForOutboundMessage(
-    (msg) => msg["type"] === "action" && isActionNamed(msg["action"], "Move"),
-    20_000,
-    moveCursor,
-  );
-  await page.mouse.move(adjacentTarget.viewportPoint.x, adjacentTarget.viewportPoint.y);
-  await page.mouse.click(adjacentTarget.viewportPoint.x, adjacentTarget.viewportPoint.y);
-  await moveOutboundPromise;
+  await moveToAdjacentHex(page, observer, postCardEpoch);
 
   const postMoveFrame = await observer.waitForStateUpdate(
     (frame) =>
@@ -208,7 +89,7 @@ test("S1: Wedge of Exploration card play, move, double undo epoch monotonicity, 
   expect(undoCardEpoch).toBeGreaterThan(undoMoveEpoch);
 
   // Replay card play and end turn.
-  await playMarchBasicFromSlot(page, observer, undoCardEpoch, 5, 3);
+  await playHandCardBasic(page, observer, undoCardEpoch, 5, 3, "march");
   const replayCardFrame = await observer.waitForStateUpdate(
     (frame) =>
       (frame as unknown as StateUpdateFrame).epoch > undoCardEpoch &&
