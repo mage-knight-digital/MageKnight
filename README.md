@@ -157,8 +157,7 @@ MageKnight/
 │   ├── python-sdk/             # PPO/REINFORCE training, evaluation suites, TensorBoard tools
 │   └── mage-dev/               # Trace generation and developer debugging CLI
 ├── docs/                       # Consolidated rules reference, effect specs, and design notes
-├── monitoring/                 # Prometheus + Grafana observability stack
-└── terraform/                  # Optional self-hosted Cloudflare + Hetzner deployment modules
+└── monitoring/                 # Prometheus + Grafana observability stack
 ```
 
 ### Crate & Client Dataflow

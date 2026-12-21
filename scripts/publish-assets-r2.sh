@@ -12,14 +12,8 @@ if [ ! -d "$ASSETS_DIR" ]; then
 fi
 
 if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-  if [ -f "terraform/bootstrap/cloudflare-token/terraform.tfstate" ]; then
-    export CLOUDFLARE_API_TOKEN="$(
-      terraform -chdir=terraform/bootstrap/cloudflare-token output -raw cloudflare_api_token
-    )"
-  else
-    echo "CLOUDFLARE_API_TOKEN or bootstrap Terraform state is required" >&2
-    exit 1
-  fi
+  echo "CLOUDFLARE_API_TOKEN is required" >&2
+  exit 1
 fi
 
 ATLAS_MANIFEST_REL="atlas.json"
