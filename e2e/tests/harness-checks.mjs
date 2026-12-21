@@ -5,7 +5,19 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { verifyAssetCache } from "../src/assets.ts";
 import { resolveMkServerBinPath, startMkServer } from "../src/mkServer.ts";
-import { isAllowedHttpOrigin, isAllowedWsUrl, NetworkObserver } from "../src/networkObserver.ts";
+import {
+  finalizeTwoPlayerSession,
+  isAutoTraceActive,
+  isVideoActiveForRun,
+  isVideoRetainedOnlyOnFailure,
+} from "../src/twoPlayerLifecycle.ts";
+import {
+  isAllowedHttpOrigin,
+  isAllowedWsUrl,
+  NetworkObserver,
+  redactSensitiveText,
+  redactUrl,
+} from "../src/networkObserver.ts";
 import { startStaticServer } from "../src/staticServer.ts";
 import { installWsDisconnectController, sanitizeCloseOptions } from "../src/wsDisconnectController.ts";
 
@@ -176,12 +188,214 @@ async function main() {
     assert.ok(obs.getErrors().some((e) => e.includes("malformed asset request URL")));
     obs.dispose();
 
-    // 6. Non-executable spawn fails cleanly without uncaught error event.
+    // 6. Token redaction in URLs, error messages, warnings, and JSON/raw WS frame payloads.
+    const rawSecret = "tok_SUPER_SECRET_987654";
+    assert.equal(
+      redactUrl(`ws://127.0.0.1:5123/ws?gameId=ABC123&sessionToken=${rawSecret}&protocolVersion=1`),
+      "ws://127.0.0.1:5123/ws?gameId=ABC123&sessionToken=<redacted>&protocolVersion=1",
+    );
+    assert.equal(
+      redactUrl(`ws://127.0.0.1:5123/ws?SESSIONTOKEN=${rawSecret}`),
+      "ws://127.0.0.1:5123/ws?SESSIONTOKEN=<redacted>",
+    );
+    assert.equal(
+      redactUrl(`http://127.0.0.1:4123/?next=ws%3A%2F%2F127.0.0.1%3A5123%2Fws%3FsessionToken%3D${rawSecret}%26v%3D1`),
+      "http://127.0.0.1:4123/?next=ws%3A%2F%2F127.0.0.1%3A5123%2Fws%3FsessionToken%3D<redacted>%26v%3D1",
+    );
+    assert.equal(
+      redactSensitiveText(`payload {"sessionToken":"${rawSecret}","sessionId":"sid_123"}`),
+      'payload {"sessionToken":"<redacted>","sessionId":"<redacted>"}',
+    );
+    assert.equal(
+      redactSensitiveText(`nested "{\\"sessionToken\\":\\"${rawSecret}\\",\\"session_id\\":\\"sid_123\\"}"`),
+      'nested "{\\"sessionToken\\":\\"<redacted>\\",\\"session_id\\":\\"<redacted>\\"}"',
+    );
+    assert.equal(
+      redactSensitiveText(`ctx:{sessionToken=${rawSecret},session-token=${rawSecret}}`),
+      "ctx:{sessionToken=<redacted>,session-token=<redacted>}",
+    );
+    assert.equal(
+      redactSensitiveText(`\`sessionToken=${rawSecret}\` url%253FsessionToken%253D${rawSecret}%2526ok%253D1`),
+      "`sessionToken=<redacted>` url%253FsessionToken%253D<redacted>%2526ok%253D1",
+    );
+    assert.equal(
+      redactSensitiveText(`{"sessionToken":"part1\\"part2_${rawSecret}"}`),
+      '{"sessionToken":"<redacted>"}',
+    );
+    assert.equal(
+      redactSensitiveText(`x:sessionToken=${rawSecret}`),
+      "x:sessionToken=<redacted>",
+    );
+
+    const redactHandlers = {
+      requestfailed: null,
+      response: null,
+      console: null,
+      websocket: null,
+      framesent: null,
+      framereceived: null,
+    };
+    const redactObs = new NetworkObserver({
+      staticOrigin: "http://127.0.0.1:4123",
+      mkServerOrigin: "http://127.0.0.1:5123",
+      mkServerWsUrl: "ws://127.0.0.1:5123/ws",
+      allowedAssets: new Set(["atlas.json"]),
+    });
+    await redactObs.attach(
+      {
+        on: (event, fn) => {
+          if (event === "requestfailed") redactHandlers.requestfailed = fn;
+          if (event === "response") redactHandlers.response = fn;
+        },
+      },
+      {
+        addInitScript: async () => {},
+        on: (event, fn) => {
+          if (event === "console") redactHandlers.console = fn;
+          if (event === "websocket") redactHandlers.websocket = fn;
+        },
+      },
+    );
+    redactHandlers.requestfailed({
+      url: () => `http://127.0.0.1:5123/games?gameId=ABC123&sessionToken=${rawSecret}`,
+      failure: () => ({ errorText: `ERR_FAILED?sessionToken=${rawSecret}` }),
+    });
+    redactHandlers.response({
+      status: () => 403,
+      url: () => `http://127.0.0.1:5123/games?SESSIONTOKEN=${rawSecret}`,
+    });
+    redactHandlers.console({
+      type: () => "error",
+      text: () => `WebSocket connection to 'ws://127.0.0.1:5123/ws?gameId=ABC123&sessionToken=${rawSecret}' failed`,
+    });
+    redactHandlers.console({
+      type: () => "warning",
+      text: () => `Retry URL ws://127.0.0.1:5123/ws?sessionToken=${rawSecret}`,
+    });
+    redactHandlers.websocket({
+      url: () => `ws://evil.invalid/ws?gameId=ABC123&sessionToken=${rawSecret}`,
+      on: (event, fn) => {
+        if (event === "framesent") redactHandlers.framesent = fn;
+        if (event === "framereceived") redactHandlers.framereceived = fn;
+      },
+    });
+    redactHandlers.framesent({
+      payload: JSON.stringify({
+        type: "resume",
+        sessionToken: rawSecret,
+        session_token: rawSecret,
+        "session-token": rawSecret,
+        nestedUrl: `ws://127.0.0.1:5123/ws?sessionToken=${rawSecret}`,
+        nestedJson: JSON.stringify({ sessionToken: rawSecret }),
+      }),
+    });
+    redactHandlers.framereceived({
+      payload: `not-json ws://127.0.0.1:5123/ws?sessionToken=${rawSecret}`,
+    });
+
+    const combinedDiagnostics = JSON.stringify({
+      errors: redactObs.getErrors(),
+      warnings: redactObs.getWarnings(),
+      frames: redactObs.getFrames(),
+    });
+    assert.equal(combinedDiagnostics.includes(rawSecret), false, "Raw sessionToken must be redacted");
+    assert.equal(combinedDiagnostics.includes("sid_123"), false, "Raw sessionId must be redacted");
+    assert.ok(redactObs.getErrors().every((entry) => entry.includes("<redacted>")));
+    assert.ok(redactObs.getWarnings().every((entry) => entry.includes("<redacted>")));
+    redactObs.dispose();
+
+    // 7. Two-context teardown closes contextB then contextA before server stop and preserves primaryError.
+    const events = [];
+    const runWithMockServers = async (failBody, failCloseB) => {
+      const ctxA = { close: async () => { events.push("contextA.close"); } };
+      const ctxB = {
+        close: async () => {
+          events.push("contextB.close");
+          if (failCloseB) throw new Error("close B failed");
+        },
+      };
+      const obsA = { dispose: () => events.push("observerA.dispose") };
+      const obsB = { dispose: () => events.push("observerB.dispose") };
+      const mockMkServer = { stop: async () => { events.push("mkServer.stop"); } };
+      const mockStatic = { close: async () => { events.push("staticServer.close"); } };
+      let primaryError = null;
+      try {
+        try {
+          if (failBody) throw new Error("test body failed");
+        } catch (err) {
+          primaryError = err;
+          throw err;
+        } finally {
+          await finalizeTwoPlayerSession(
+            {
+              contextA: ctxA,
+              contextB: ctxB,
+              observerA: obsA,
+              observerB: obsB,
+            },
+            primaryError,
+          );
+        }
+      } finally {
+        await mockMkServer.stop();
+        await mockStatic.close();
+      }
+    };
+    await assert.rejects(
+      () => runWithMockServers(true, true),
+      (err) => {
+        assert.ok(err instanceof AggregateError);
+        assert.match(err.message, /test body failed/);
+        assert.equal(err.errors[0].message, "test body failed");
+        assert.equal(err.errors[1].message, "close B failed");
+        return true;
+      },
+    );
+    assert.deepEqual(events, [
+      "contextB.close",
+      "contextA.close",
+      "observerB.dispose",
+      "observerA.dispose",
+      "mkServer.stop",
+      "staticServer.close",
+    ]);
+
+    events.length = 0;
+    await assert.rejects(() => runWithMockServers(false, true), /^Error: close B failed$/);
+    assert.deepEqual(events, [
+      "contextB.close",
+      "contextA.close",
+      "observerB.dispose",
+      "observerA.dispose",
+      "mkServer.stop",
+      "staticServer.close",
+    ]);
+
+    // Trace/video mode normalization matches Playwright retry semantics.
+    assert.equal(isAutoTraceActive({ mode: "off" }, 0), false);
+    assert.equal(isAutoTraceActive("off", 0), false);
+    assert.equal(isAutoTraceActive("retain-on-failure", 0), true);
+    assert.equal(isAutoTraceActive("retry-with-trace", 0), false);
+    assert.equal(isAutoTraceActive("retry-with-trace", 1), true);
+    assert.equal(isAutoTraceActive({ mode: "on-first-retry" }, 0), false);
+    assert.equal(isAutoTraceActive({ mode: "on-first-retry" }, 1), true);
+    assert.equal(isAutoTraceActive("on-all-retries", 0), false);
+    assert.equal(isAutoTraceActive("on-all-retries", 2), true);
+    assert.equal(isAutoTraceActive("retain-on-first-failure", 0), true);
+    assert.equal(isAutoTraceActive("retain-on-first-failure", 1), false);
+    assert.equal(isVideoActiveForRun({ mode: "off" }, 0), false);
+    assert.equal(isVideoActiveForRun("retain-on-failure", 0), true);
+    assert.equal(isVideoActiveForRun("on-first-retry", 0), false);
+    assert.equal(isVideoActiveForRun("on-first-retry", 1), true);
+    assert.equal(isVideoRetainedOnlyOnFailure("retain-on-failure"), true);
+    assert.equal(isVideoRetainedOnlyOnFailure("on"), false);
+
+    // 8. Non-executable spawn fails cleanly without uncaught error event.
     const nonExec = join(tempRoot, "not-exec");
     writeFileSync(nonExec, "#!/bin/sh\necho hi\n");
     await assert.rejects(() => startMkServer({ binPath: nonExec, port: 0 }), /spawn error/);
 
-    // 7. wsDisconnectController: reconnectGate, FIFO frame release, secret redaction, and clean dispose().
+    // 9. wsDisconnectController: reconnectGate, FIFO frame release, secret redaction, and clean dispose().
     const wsObs = new NetworkObserver({
       staticOrigin: "http://127.0.0.1:4123",
       mkServerOrigin: "http://127.0.0.1:5123",
