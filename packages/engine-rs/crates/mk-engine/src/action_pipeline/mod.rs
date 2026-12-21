@@ -38,7 +38,7 @@ pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 pub(crate) use choices::on_skill_acquired;
 
 // Crate-internal re-exports (used by other modules within this crate)
-pub(crate) use combat_end::check_mines_liberation_scenario_end;
+pub(crate) use combat_end::{check_city_conquered_scenario_end, check_mines_liberation_scenario_end};
 pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
 pub(crate) use tactics::{
@@ -151,6 +151,7 @@ pub fn apply_legal_action(
     }
 
     if !pre_in_combat
+        && state.cooperative_assault.is_none()
         && state.pending_cooperative_assault_end_turn.is_none()
         && action_leaves_turn_start(action)
     {

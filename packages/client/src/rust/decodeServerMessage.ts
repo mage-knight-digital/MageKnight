@@ -157,6 +157,38 @@ export function isCooperativeProposal(value: unknown): boolean {
     Array.isArray(acceptedPlayerIdxs) && acceptedPlayerIdxs.every(isCounter);
 }
 
+export function isCooperativeAssaultState(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { cityCoord, participants, activeParticipantId, challengedRampagingHexes } = value;
+  return isHexCoord(cityCoord) &&
+    Array.isArray(participants) && participants.every(isId) &&
+    (activeParticipantId === undefined || isId(activeParticipantId)) &&
+    (challengedRampagingHexes === undefined ||
+      (Array.isArray(challengedRampagingHexes) && challengedRampagingHexes.every(isHexCoord)));
+}
+
+export function isCombatCooperativeFields(value: Record<string, unknown>): boolean {
+  const { cooperativeParticipants, activeCooperativeParticipantId, enemyAssignments } = value;
+  if (
+    cooperativeParticipants !== undefined &&
+    !(Array.isArray(cooperativeParticipants) && cooperativeParticipants.every(isId))
+  ) {
+    return false;
+  }
+  if (activeCooperativeParticipantId !== undefined && !isId(activeCooperativeParticipantId)) {
+    return false;
+  }
+  if (enemyAssignments !== undefined) {
+    if (
+      !isRecord(enemyAssignments) ||
+      !Object.values(enemyAssignments).every((ids) => Array.isArray(ids) && ids.every(isId))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Validate the snapshot containers the client needs to consume an update.
 // The contents of the Rust game snapshot may grow independently of the envelope.
 function isSnapshot(value: unknown): boolean {
@@ -164,7 +196,8 @@ function isSnapshot(value: unknown): boolean {
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
-    dayNightSequence, roundSchedule, darknessFallen, concedeAllowed, ambushVariant, pendingCooperativeAssault,
+    dayNightSequence, roundSchedule, darknessFallen, concedeAllowed, ambushVariant,
+    pendingCooperativeAssault, cooperativeAssault,
   } = value;
   return isId(phase) &&
     isId(roundPhase) &&
@@ -179,13 +212,14 @@ function isSnapshot(value: unknown): boolean {
     isRecord(source) && Array.isArray(source["dice"]) &&
     isClientOffers(offers) &&
     isRecord(deckCounts) &&
-    (combat === null || isRecord(combat)) &&
+    (combat === null || (isRecord(combat) && isCombatCooperativeFields(combat))) &&
     (dayNightSequence === undefined || isDayNightSequence(dayNightSequence)) &&
     (roundSchedule === undefined || (Array.isArray(roundSchedule) && roundSchedule.every(isTimeOfDay))) &&
     (darknessFallen === undefined || typeof darknessFallen === "boolean") &&
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
-    (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault));
+    (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
+    (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault));
 }
 
 function isCooperativeProposePayload(payload: Record<string, unknown>): boolean {

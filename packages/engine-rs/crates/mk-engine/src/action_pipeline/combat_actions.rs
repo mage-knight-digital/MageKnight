@@ -547,7 +547,8 @@ pub(super) fn apply_spend_move_on_cumbersome(
 /// triggers a separate draw.
 /// Returns `Ok(true)` iff at least one call to `TokenPileStore::draw_token` drew a token
 /// (revealing hidden information / potentially reshuffling the discard pile via RNG).
-pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError> {
+pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Result<bool, ApplyError> {
+    let player_id = state.players[player_idx].id.as_str();
     let combat = state
         .combat
         .as_ref()
@@ -565,7 +566,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
     let mut requests: Vec<SummonRequest> = Vec::new();
 
     for (idx, enemy) in combat.enemies.iter().enumerate() {
-        if enemy.is_defeated {
+        if enemy.is_defeated || !combat_resolution::player_faces_enemy(combat, player_id, enemy) {
             continue;
         }
 
@@ -712,9 +713,11 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
     }
 
     // Apply mutations to combat state
+    let acting_player_id = state.players[player_idx].id.as_str().to_string();
     let combat = combat_mut(state, "ResolveSummons")?;
 
     for summoned in summoned_enemies {
+        let summoned_id = summoned.instance_id.clone();
         combat.enemies.push(crate::combat::build_combat_enemy(
             CombatInstanceId::from(summoned.instance_id),
             EnemyId::from(summoned.enemy_id),
@@ -726,6 +729,12 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError>
                 color: summoned.color,
             },
         ));
+        if let Some(assignments) = combat.enemy_assignments.as_mut() {
+            assignments
+                .entry(acting_player_id.clone())
+                .or_default()
+                .push(summoned_id);
+        }
     }
 
     for &idx in &summoner_indices_to_hide {
@@ -741,12 +750,6 @@ pub(super) fn apply_end_combat_phase(
     player_idx: usize,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    if crate::cooperative_assault::cooperative_damage_assignee(state).is_some() {
-        return Err(ApplyError::InternalError(
-            "EndCombatPhase: cooperative damage still unresolved".into(),
-        ));
-    }
-
     let player_id = state.players[player_idx].id.clone();
     let mut phase_events: Vec<GameEvent> = Vec::new();
 
@@ -843,7 +846,7 @@ pub(super) fn apply_end_combat_phase(
             combat_mut(state, "EndCombatPhase")?.phase = CombatPhase::Block;
 
             // Resolve summons at the start of Block phase; checkpoint only if a hidden token was drawn.
-            if resolve_summons(state)? {
+            if resolve_summons(state, player_idx)? {
                 undo_stack.set_checkpoint();
             }
 
@@ -902,7 +905,14 @@ pub(super) fn apply_end_combat_phase(
                 let combat = combat_ref(state, "EndCombatPhase")?;
                 let mut indices = Vec::new();
                 for (idx, enemy) in combat.enemies.iter().enumerate() {
-                    if enemy.is_defeated || enemy.is_volkare() {
+                    if enemy.is_defeated
+                        || enemy.is_volkare()
+                        || !combat_resolution::player_faces_enemy(
+                            combat,
+                            player_id.as_str(),
+                            enemy,
+                        )
+                    {
                         continue;
                     }
                     if !combat_resolution::has_defeat_if_blocked_for_player(
@@ -1075,7 +1085,12 @@ pub(super) fn apply_end_combat_phase(
 
                 // Unhide summoners
                 for enemy in &mut combat.enemies {
-                    enemy.is_summoner_hidden = false;
+                    if combat.enemy_assignments.as_ref().is_none_or(|map| {
+                        map.get(player_id.as_str())
+                            .is_some_and(|ids| ids.iter().any(|id| id == enemy.instance_id.as_str()))
+                    }) {
+                        enemy.is_summoner_hidden = false;
+                    }
                 }
 
                 combat.phase = CombatPhase::Attack;

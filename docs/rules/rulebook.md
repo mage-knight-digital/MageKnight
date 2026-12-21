@@ -1127,6 +1127,14 @@ This book has two parts, the Rulebook and the Scenario Book. The Rulebook provid
 
    a. Players can play any healing and special effects before the end of their turns, just as after a regular assault.
 
+**Digital Engine Implementation Notes (`#471`, `#472`, `#473`, `#474`):**
+- **S15 (Round Order):** On agreement, participants are ordered in cyclic `turn_order` starting at the proposer (not sorted by `player_idx`).
+- **S17 (Round Order Token):** Only invited participants flip `ROUND_ORDER_TOKEN_FLIPPED`; the proposer keeps their token unflipped because they are taking their turn now.
+- **S10 / S18 (Pre-Move & City Entry):** Each participant receives a Pre-Move window (`state.cooperative_assault` active, `state.combat == None`) to play cards (including Move/Healing), spend healing points, activate non-combat units/skills, return interactive skills, or use faction tokens/banners before entering the city. Moving into the city costs a fixed `2` Move (ignoring terrain cost such as Red City Wasteland), clears remaining `move_points`, sets `HAS_MOVED_THIS_TURN`, and applies `-1` Reputation. If a participant has `< 2` Move and zero other non-Undo actions left, `EndTurn` triggers the unaffordable-entry skip safeguard.
+- **S14 (Face-Down Reveal & Voluntary Rampaging):** Explored cities without drawn defenders draw face-down tokens on agreement. Voluntary `ChallengeRampaging` during Pre-Move records adjacent rampaging hexes around the target city without starting combat or revealing city tokens; only the active participant's assigned garrison tokens are revealed when they move into the city.
+- **S12 (Provoked/Challenged Rampaging):** Provoked and voluntarily challenged rampaging enemies (plus adjacent face-up pursuers) join only that participant's assault as unfortified and `is_required_for_conquest = false`. Surviving rampagers remain on their hexes and do not pass to subsequent participants.
+- **Enemy Isolation, Shields & Conquest:** All enemy-targeting actions, spells, conditions, scaling factors, summons, and skills filter via `player_faces_enemy()`. City shield tokens stack chronologically across participants as defenders are defeated; conquest (`city_hex.enemies.is_empty()`) and City Leadership resolve only after the final participant finishes (or skips entry), otherwise all entered participants withdraw to their individual `assault_origin` hexes. Step 8 post-assault end-of-turn sequencing then runs in cyclic Round Order starting with the proposer.
+
 ---
 
 # SCENARIO BOOK

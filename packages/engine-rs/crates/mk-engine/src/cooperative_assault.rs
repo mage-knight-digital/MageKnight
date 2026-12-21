@@ -16,6 +16,7 @@ use mk_types::state::*;
 
 use crate::action_result::ApplyError;
 use crate::combat;
+use crate::undo::UndoStack;
 
 // =============================================================================
 // Proposal
@@ -182,10 +183,11 @@ pub fn apply_respond(
 
 /// Execute the cooperative assault agreement.
 ///
-/// 1. Flip Round Order tokens for all participants
-/// 2. Shuffle garrison enemy tokens via RNG
-/// 3. Distribute shuffled enemies by counts
-/// 4. Enter fortified combat with enemy_assignments on CombatState
+/// 1. Flip Round Order tokens for invitees only (FAQ S17)
+/// 2. Draw face-down city defenders if the city hex is still unpopulated
+/// 3. Shuffle garrison enemy tokens via RNG
+/// 4. Order participants in cyclic Round Order starting with the proposer (FAQ S15)
+/// 5. Slice shuffled tokens into per-participant assignments and enter Pre-Move window
 fn execute_agreement(
     state: &mut GameState,
     proposal: &CooperativeAssaultProposal,
@@ -201,89 +203,85 @@ fn execute_agreement(
             .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     }
 
-    // 2. Get garrison enemy tokens and shuffle
-    let hex_state = state
+    // 2. Ensure city defenders exist (drawn face-down when an explored city has none yet)
+    let (city_color, needs_city_draw) = {
+        let hex_state = state
+            .map
+            .hexes
+            .get(&hex_key)
+            .ok_or_else(|| ApplyError::InternalError("CoopAssault: city hex not found".into()))?;
+        (
+            hex_state.site.as_ref().and_then(|s| s.city_color),
+            hex_state.enemies.is_empty(),
+        )
+    };
+    if needs_city_draw {
+        let city_level = crate::movement::city_level_at(state, proposal.hex_coord);
+        crate::movement::draw_city_defenders(state, proposal.hex_coord, city_color, city_level);
+    }
+
+    // 3. Collect garrison enemy tokens and shuffle via RNG
+    let mut enemy_tokens: Vec<EnemyTokenId> = state
         .map
         .hexes
         .get(&hex_key)
-        .ok_or_else(|| ApplyError::InternalError("CoopAssault: city hex not found".into()))?;
-
-    let city_color = hex_state.site.as_ref().and_then(|s| s.city_color);
-    let mut enemy_tokens: Vec<EnemyTokenId> =
-        hex_state.enemies.iter().map(|e| e.token_id.clone()).collect();
-
+        .ok_or_else(|| ApplyError::InternalError("CoopAssault: city hex not found".into()))?
+        .enemies
+        .iter()
+        .map(|e| e.token_id.clone())
+        .collect();
     state.rng.shuffle(&mut enemy_tokens);
 
-    // 3. Distribute shuffled enemies by counts
-    // Sort distribution by player index for deterministic assignment
-    let mut sorted_dist = proposal.distribution.clone();
-    sorted_dist.sort_by_key(|&(idx, _)| idx);
-
-    let mut assignments: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut token_cursor = 0usize;
-
-    for &(p_idx, count) in &sorted_dist {
-        let player_id = state.players[p_idx].id.as_str().to_string();
-        let mut player_enemies = Vec::new();
-        for _ in 0..count {
-            if token_cursor < enemy_tokens.len() {
-                // Map to instance_id format "enemy_N"
-                let instance_id = format!("enemy_{}", token_cursor);
-                player_enemies.push(instance_id);
-                token_cursor += 1;
-            }
-        }
-        assignments.insert(player_id, player_enemies);
-    }
-
-    // 4. Enter fortified combat for the proposer (initiator), including any adjacent
-    //    face-up pursuers targeting the proposer.
-    //    Note: is_assaulting_site is false for the proposer's *standing* hex (they are adjacent
-    //    to the target city, not standing on the assaulted site).
-    let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, proposal.proposer_idx, false)
-        .map_err(|e| ApplyError::InternalError(format!("CoopAssault: pursuit snapshot failed: {:?}", e)))?;
-    let mut entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
+    // 4. Order participants in cyclic Round Order starting with proposer (FAQ S15)
+    let dist_by_idx: BTreeMap<usize, u32> = proposal.distribution.iter().copied().collect();
+    let proposer_id = state.players[proposal.proposer_idx].id.clone();
+    let start_turn_idx = state
+        .turn_order
         .iter()
-        .map(|token| combat::CombatEnemyEntry::map_token(proposal.hex_coord, token.clone(), true))
-        .collect();
-    if let Some(ref snap) = pursuit_snapshot {
-        let proposer_id = state.players[proposal.proposer_idx].id.as_str().to_string();
-        let proposer_list = assignments.entry(proposer_id).or_default();
-        let base_idx = entries.len();
-        for (offset, pursuer_entry) in snap.attacking_entries.iter().enumerate() {
-            proposer_list.push(format!("enemy_{}", base_idx + offset));
-            entries.push(pursuer_entry.clone());
-        }
+        .position(|id| *id == proposer_id)
+        .unwrap_or(state.current_player_index as usize);
+
+    let ordered_participant_idxs: Vec<usize> = round_order_participants(state, start_turn_idx, |id| {
+        state
+            .players
+            .iter()
+            .position(|p| p.id == *id)
+            .is_some_and(|idx| dist_by_idx.contains_key(&idx))
+    })
+    .collect();
+
+    // 5. Slice shuffled tokens into each participant's assigned garrison subset
+    let mut token_cursor = 0usize;
+    let mut participants = Vec::with_capacity(ordered_participant_idxs.len());
+    for p_idx in ordered_participant_idxs {
+        let count = dist_by_idx.get(&p_idx).copied().unwrap_or(0) as usize;
+        let end = (token_cursor + count).min(enemy_tokens.len());
+        let assigned_garrison_tokens = enemy_tokens[token_cursor..end].to_vec();
+        token_cursor = end;
+        let player = &state.players[p_idx];
+        let assault_origin = player.position.ok_or_else(|| {
+            ApplyError::InternalError("CoopAssault: participant has no position".into())
+        })?;
+        participants.push(CooperativeAssaultParticipant {
+            player_id: player.id.clone(),
+            player_idx: p_idx,
+            assault_origin,
+            assigned_garrison_tokens,
+            challenged_rampaging_hexes: Vec::new(),
+            defeated_garrison_tokens: Vec::new(),
+            entered_city: false,
+            completed: false,
+        });
     }
 
-    combat::execute_enter_combat_entries(
-        state,
-        proposal.proposer_idx,
-        &entries,
-        true, // fortified
-        Some(proposal.hex_coord),
-        combat::EnterCombatOptions {
-            combat_context: CombatContext::CooperativeAssault,
-            enemy_assignments: Some(assignments),
-            city_color,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| {
-        ApplyError::InternalError(format!("CoopAssault: enter_combat failed: {:?}", e))
-    })?;
-
-    if let Some(snap) = pursuit_snapshot {
-        crate::pursuit::advance_pursuit_movers(
-            state,
-            proposal.proposer_idx,
-            snap.mover_ids,
-            false,
-            None,
-            true,
-            snap.unflipped_count,
-        );
-    }
+    // Install sequential cooperative assault state; leave state.combat = None for Pre-Move window.
+    state.cooperative_assault = Some(CooperativeAssaultState {
+        proposer_idx: proposal.proposer_idx,
+        city_coord: proposal.hex_coord,
+        city_color,
+        participants,
+        active_participant_idx: 0,
+    });
 
     // Mark proposer as having taken action
     state.players[proposal.proposer_idx]
@@ -326,6 +324,19 @@ pub(crate) fn is_adjacent(player_pos: HexCoord, target: HexCoord) -> bool {
     player_pos.neighbors().contains(&target)
 }
 
+/// Effective garrison size for a city hex, falling back to the city garrison table
+/// when an explored city has not yet had its defenders drawn.
+pub(crate) fn city_garrison_size(state: &GameState, hex_coord: HexCoord, hex_state: &HexState) -> u32 {
+    if !hex_state.enemies.is_empty() {
+        return hex_state.enemies.len() as u32;
+    }
+    let Some(city_color) = hex_state.site.as_ref().and_then(|s| s.city_color) else {
+        return 0;
+    };
+    let city_level = crate::movement::city_level_at(state, hex_coord);
+    mk_data::city_garrison::get_city_garrison(city_color, city_level).len() as u32
+}
+
 /// Get the garrison size (number of enemies) for a city hex.
 fn get_garrison_size(state: &GameState, hex_coord: HexCoord) -> Result<u32, ApplyError> {
     let hex_key = hex_coord.key();
@@ -358,7 +369,7 @@ fn get_garrison_size(state: &GameState, hex_coord: HexCoord) -> Result<u32, Appl
         ));
     }
 
-    let enemy_count = hex_state.enemies.len() as u32;
+    let enemy_count = city_garrison_size(state, hex_coord, hex_state);
     if enemy_count == 0 {
         return Err(ApplyError::InternalError(
             "CoopAssault: city has no garrison enemies".into(),
@@ -588,26 +599,426 @@ pub fn next_cooperative_responder_idx(state: &GameState) -> Option<usize> {
         .find(|&idx| idx < state.players.len() && is_pending_cooperative_responder(proposal, idx))
 }
 
-/// During cooperative damage assignment, resolve each owner in round order,
-/// starting with the proposer. The turn index continues to identify the proposer.
-pub fn cooperative_damage_assignee(state: &GameState) -> Option<usize> {
-    let combat = state.combat.as_ref()?;
-    if combat.phase != CombatPhase::AssignDamage {
-        return None;
+/// Return the currently active participant's `PlayerId` during sequential
+/// cooperative assault (Pre-Move or Combat), or fall back to combat metadata
+/// when a test constructs a cooperative `CombatState` directly.
+pub fn active_cooperative_participant_id(state: &GameState) -> Option<&PlayerId> {
+    if let Some(coop) = state.cooperative_assault.as_ref() {
+        let participant = coop.participants.get(coop.active_participant_idx)?;
+        if !participant.completed {
+            return Some(&participant.player_id);
+        }
     }
-    let assignments = combat.enemy_assignments.as_ref()?;
-    round_order_participants(state, state.current_player_index as usize, |id| {
-        assignments.contains_key(id.as_str())
-    })
-    .find(|&index| {
-        crate::combat_resolution::unassigned_attacks(
-            combat,
-            &state.players[index].id,
-            &state.active_modifiers,
+    let combat = state.combat.as_ref()?;
+    let idx = combat.active_cooperative_participant_idx?;
+    combat.cooperative_participants.get(idx)
+}
+
+/// Return the currently active participant's `player_idx` during sequential
+/// cooperative assault (Pre-Move or Combat).
+pub fn active_cooperative_participant_idx(state: &GameState) -> Option<usize> {
+    let active_id = active_cooperative_participant_id(state)?;
+    state.players.iter().position(|player| player.id == *active_id)
+}
+
+/// True when `player_idx` is inside an encounter-wide window (Volkare attack,
+/// sequential cooperative assault Pre-Move/Combat, or cooperative Step 8) that
+/// keeps their deferred turn-start tactic pending stashed until control returns.
+pub(crate) fn is_turn_start_pending_deferred(state: &GameState, player_idx: usize) -> bool {
+    state
+        .pending_volkare_attack
+        .as_ref()
+        .is_some_and(|a| a.target_player_idx == player_idx)
+        || cooperative_end_turn_participant(state) == Some(player_idx)
+        || active_cooperative_participant_idx(state) == Some(player_idx)
+}
+
+/// True when `player_idx` is the active cooperative assault participant inside
+/// their Pre-Move window (`state.cooperative_assault.is_some()` and `state.combat.is_none()`).
+pub fn is_in_cooperative_pre_move(state: &GameState, player_idx: usize) -> bool {
+    state.combat.is_none()
+        && state.cooperative_assault.is_some()
+        && active_cooperative_participant_idx(state) == Some(player_idx)
+}
+
+/// Record a voluntary rampaging hex challenge during a cooperative participant's
+/// Pre-Move window (FAQ S14) without starting combat or revealing city defenders.
+pub fn apply_pre_move_challenge_rampaging(
+    state: &mut GameState,
+    player_idx: usize,
+    hex: HexCoord,
+) -> Result<(), ApplyError> {
+    if !is_in_cooperative_pre_move(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: not in cooperative Pre-Move window".into(),
+        ));
+    }
+    let city_coord = state
+        .cooperative_assault
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("CoopAssault: no active assault".into()))?
+        .city_coord;
+    if city_coord.distance(hex) != 1 {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: challenged rampaging hex is not adjacent to city".into(),
+        ));
+    }
+    if !state.map.hexes.contains_key(&hex.key())
+        || !crate::movement::hex_has_active_rampaging(state, hex)
+    {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: hex has no active rampaging enemies".into(),
+        ));
+    }
+    let coop = state
+        .cooperative_assault
+        .as_mut()
+        .ok_or_else(|| ApplyError::InternalError("CoopAssault: no active assault".into()))?;
+    let participant = coop
+        .participants
+        .get_mut(coop.active_participant_idx)
+        .ok_or_else(|| ApplyError::InternalError("CoopAssault: active participant missing".into()))?;
+    if participant.challenged_rampaging_hexes.contains(&hex) {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: rampaging hex already challenged".into(),
+        ));
+    }
+    participant.challenged_rampaging_hexes.push(hex);
+    Ok(())
+}
+
+/// Fixed-cost (2 Move) city entry for the active cooperative assault participant (FAQ S10/S12/S14/S18).
+///
+/// Moves the participant onto the city, deducts/clears Move, applies `-1` Reputation,
+/// reveals ONLY that participant's assigned garrison tokens, collects provoked and
+/// challenged rampaging enemies plus adjacent face-up pursuers, and starts their
+/// sequential combat phase against only their assigned enemies.
+pub fn apply_city_entry(
+    state: &mut GameState,
+    player_idx: usize,
+    target: HexCoord,
+    undo_stack: &mut UndoStack,
+) -> Result<(), ApplyError> {
+    if !is_in_cooperative_pre_move(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: not in cooperative Pre-Move window".into(),
+        ));
+    }
+    let (
+        city_coord,
+        city_color,
+        active_idx,
+        assault_origin,
+        assigned_garrison_tokens,
+        challenged_rampaging_hexes,
+        cooperative_participants,
+        player_id,
+    ) = {
+        let coop = state
+            .cooperative_assault
+            .as_ref()
+            .ok_or_else(|| ApplyError::InternalError("CoopAssault: no active assault".into()))?;
+        if target != coop.city_coord {
+            return Err(ApplyError::InternalError(
+                "CoopAssault: must move into target city".into(),
+            ));
+        }
+        let participant = coop
+            .participants
+            .get(coop.active_participant_idx)
+            .ok_or_else(|| {
+                ApplyError::InternalError("CoopAssault: active participant missing".into())
+            })?;
+        if participant.entered_city {
+            return Err(ApplyError::InternalError(
+                "CoopAssault: participant already entered city".into(),
+            ));
+        }
+        (
+            coop.city_coord,
+            coop.city_color,
+            coop.active_participant_idx,
+            participant.assault_origin,
+            participant.assigned_garrison_tokens.clone(),
+            participant.challenged_rampaging_hexes.clone(),
+            coop.participants
+                .iter()
+                .map(|p| p.player_id.clone())
+                .collect::<Vec<_>>(),
+            participant.player_id.clone(),
         )
-        .next()
-        .is_some()
-    })
+    };
+
+    if state.players[player_idx].move_points < 2 {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: need at least 2 Move to enter city".into(),
+        ));
+    }
+
+    // Collect provoked rampaging hexes from the participant's origin before moving position.
+    let mut rampaging_hexes =
+        crate::movement::find_provoked_rampaging_enemies(state, player_idx, assault_origin, city_coord);
+    for hex in challenged_rampaging_hexes {
+        if !rampaging_hexes.contains(&hex) {
+            rampaging_hexes.push(hex);
+        }
+    }
+    rampaging_hexes.retain(|&h| crate::movement::hex_has_active_rampaging(state, h));
+
+    // Build and validate ALL fallible combat inputs BEFORE mutating state or checkpointing.
+    // Combat entries: assigned garrison tokens (required) + provoked/challenged rampagers
+    // (optional) + adjacent face-up pursuers targeting this participant (optional).
+    let mut entries: Vec<combat::CombatEnemyEntry> = assigned_garrison_tokens
+        .iter()
+        .map(|token| combat::CombatEnemyEntry::map_token(city_coord, token.clone(), true))
+        .collect();
+    for ramp_hex in &rampaging_hexes {
+        let ramp_entries = crate::movement::collect_rampaging_entries_at_hex(state, *ramp_hex);
+        crate::movement::extend_entries_dedup_pursuers(&mut entries, ramp_entries);
+    }
+
+    let prepared_pursuit = crate::pursuit::prepare_pursuit_turn(state, player_idx, true)
+        .map_err(|e| ApplyError::InternalError(format!("CoopAssault: pursuit snapshot failed: {:?}", e)))?;
+    if let Some(ref prep) = prepared_pursuit {
+        crate::movement::extend_entries_dedup_pursuers(
+            &mut entries,
+            prep.snapshot.attacking_entries.iter().cloned(),
+        );
+    }
+
+    if entries.is_empty() {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: no enemies for participant city entry".into(),
+        ));
+    }
+    for entry in &entries {
+        let enemy_id = mk_data::enemy_piles::enemy_id_from_token(&entry.token_id);
+        if mk_data::enemies::get_enemy(&enemy_id).is_none() {
+            return Err(ApplyError::InternalError(format!(
+                "CoopAssault: enter_combat failed: unknown enemy '{enemy_id}'"
+            )));
+        }
+    }
+
+    let pursuit_snapshot = prepared_pursuit
+        .map(|prepared| crate::pursuit::commit_pursuit_snapshot(state, player_idx, prepared));
+
+    // Apply city entry cost, movement, and -1 Reputation (FAQ S10/S18).
+    {
+        let player = &mut state.players[player_idx];
+        player.move_points = 0;
+        player.position = Some(city_coord);
+        player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+        player.units_recruited_this_interaction.clear();
+        crate::effect_queue::change_reputation(player, -1);
+    }
+
+    if let Some(coop) = state.cooperative_assault.as_mut() {
+        if let Some(participant) = coop.participants.get_mut(active_idx) {
+            participant.entered_city = true;
+        }
+    }
+
+    // Reveal ONLY this participant's assigned garrison tokens on the city hex (FAQ S14).
+    if let Some(city_hex) = state.map.hexes.get_mut(&city_coord.key()) {
+        for token_id in &assigned_garrison_tokens {
+            if let Some(enemy) = city_hex
+                .enemies
+                .iter_mut()
+                .find(|e| e.token_id == *token_id && !e.is_revealed)
+            {
+                enemy.is_revealed = true;
+            }
+        }
+    }
+
+    // Revealing defenders is irreversible.
+    undo_stack.set_checkpoint();
+
+    let mut assignments: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let instance_ids: Vec<String> = (0..entries.len()).map(|i| format!("enemy_{i}")).collect();
+    assignments.insert(player_id.as_str().to_string(), instance_ids);
+
+    combat::execute_enter_combat_entries(
+        state,
+        player_idx,
+        &entries,
+        true,
+        Some(city_coord),
+        combat::EnterCombatOptions {
+            assault_origin: Some(assault_origin),
+            city_color,
+            combat_context: CombatContext::CooperativeAssault,
+            enemy_assignments: Some(assignments),
+            cooperative_participants,
+            active_cooperative_participant_idx: Some(active_idx),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| ApplyError::InternalError(format!("CoopAssault: enter_combat failed: {:?}", e)))?;
+
+    if let Some(snap) = pursuit_snapshot {
+        let mover_ids = crate::movement::filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
+        crate::pursuit::advance_pursuit_movers(
+            state,
+            player_idx,
+            mover_ids,
+            false,
+            None,
+            true,
+            snap.unflipped_count,
+        );
+    }
+
+    Ok(())
+}
+
+/// Skip city entry when the active cooperative participant has `< 2` Move and
+/// zero other non-Undo actions left (deadlock safeguard).
+pub fn skip_unaffordable_entry(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<(), ApplyError> {
+    if !is_in_cooperative_pre_move(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: not in cooperative Pre-Move window".into(),
+        ));
+    }
+    if state.players[player_idx].move_points >= 2 {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: participant can still afford city entry".into(),
+        ));
+    }
+    let next_player_idx = {
+        let coop = state
+            .cooperative_assault
+            .as_mut()
+            .ok_or_else(|| ApplyError::InternalError("CoopAssault: no active assault".into()))?;
+        let active_idx = coop.active_participant_idx;
+        if let Some(participant) = coop.participants.get_mut(active_idx) {
+            participant.completed = true;
+        }
+        if active_idx + 1 < coop.participants.len() {
+            coop.active_participant_idx = active_idx + 1;
+            Some(coop.participants[active_idx + 1].player_idx)
+        } else {
+            None
+        }
+    };
+    state.players[player_idx]
+        .flags
+        .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+
+    if let Some(next_idx) = next_player_idx {
+        state.players[next_idx].pending.stash_turn_start_pending();
+    } else {
+        finalize_cooperative_assault(state, player_idx);
+    }
+    Ok(())
+}
+
+/// Advance or finalize the active sequential cooperative assault after the active
+/// participant completes their combat.
+///
+/// For intermediate participants, records defeated city tokens, marks `completed = true`,
+/// advances `active_participant_idx`, and leaves conquest/withdrawal/Step 8 deferred.
+/// For the final participant, evaluates conquest, resolves City Leadership (or withdraws
+/// all participants who entered), clears `state.cooperative_assault`, and starts Step 8.
+pub(crate) fn advance_or_finalize_after_combat(
+    state: &mut GameState,
+    acting_player_idx: usize,
+    defeated_city_tokens: &[EnemyTokenId],
+) -> bool {
+    let Some(next_player_idx_opt) = state.cooperative_assault.as_mut().map(|coop| {
+        let active_idx = coop.active_participant_idx;
+        if let Some(participant) = coop.participants.get_mut(active_idx) {
+            participant
+                .defeated_garrison_tokens
+                .extend_from_slice(defeated_city_tokens);
+            participant.completed = true;
+        }
+        if active_idx + 1 < coop.participants.len() {
+            coop.active_participant_idx = active_idx + 1;
+            Some(coop.participants[active_idx + 1].player_idx)
+        } else {
+            None
+        }
+    }) else {
+        return false;
+    };
+
+    if let Some(next_idx) = next_player_idx_opt {
+        state.players[next_idx].pending.stash_turn_start_pending();
+    } else {
+        finalize_cooperative_assault(state, acting_player_idx);
+    }
+    true
+}
+
+/// Finalize a sequential cooperative assault after the last participant finishes
+/// (or skips unaffordable entry): evaluate conquest using `city_hex.enemies.is_empty()`,
+/// resolve City Leadership or withdraw all entered participants, clear
+/// `state.cooperative_assault`, and begin Step 8 in Round Order starting at proposer.
+fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize) {
+    let Some(coop) = state.cooperative_assault.take() else {
+        return;
+    };
+
+    let mut conquered_city = false;
+    if let Some(hex) = state.map.hexes.get_mut(&coop.city_coord.key()) {
+        let is_city = hex
+            .site
+            .as_ref()
+            .is_some_and(|s| s.site_type == SiteType::City);
+        if is_city {
+            let was_already_conquered = hex
+                .site
+                .as_ref()
+                .is_some_and(|s| s.is_conquered);
+            if !was_already_conquered && hex.enemies.is_empty() {
+                let leader = crate::end_turn::resolve_city_leader(&hex.shield_tokens).cloned();
+                if let Some(ref mut site) = hex.site {
+                    site.is_conquered = true;
+                    site.owner = leader;
+                }
+                conquered_city = true;
+            }
+        }
+    }
+
+    if conquered_city {
+        crate::action_pipeline::check_city_conquered_scenario_end(state);
+    } else {
+        // Withdraw every participant who entered the city back to their individual assault origin.
+        // Emit PlayerMoved for earlier participants here; the acting player's move event is
+        // synthesized automatically by event_synthesis.rs from pre_position -> post_position.
+        for participant in &coop.participants {
+            if participant.entered_city {
+                if let Some(player) = state.players.get_mut(participant.player_idx) {
+                    let from = player.position;
+                    player.position = Some(participant.assault_origin);
+                    if participant.player_idx != acting_player_idx {
+                        if let Some(from) = from.filter(|&pos| pos != participant.assault_origin) {
+                            state.event_buffer.push(
+                                mk_types::events::GameEvent::PlayerMoved {
+                                    player_id: participant.player_id.clone(),
+                                    from,
+                                    to: participant.assault_origin,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let all_participant_ids: Vec<PlayerId> = coop
+        .participants
+        .iter()
+        .map(|p| p.player_id.clone())
+        .collect();
+    begin_post_assault_end_turn(state, coop.proposer_idx, &all_participant_ids);
 }
 
 /// Start cooperative assault Rulebook Step 8 (post-assault Healing / Special Effects
@@ -936,6 +1347,19 @@ mod tests {
 
     // ---- Response flow ----
 
+    /// Helper: enter the target city for the active cooperative assault participant.
+    fn enter_coop_city_for_active(state: &mut GameState) {
+        let idx = active_cooperative_participant_idx(state).expect("active coop participant");
+        let city_coord = state
+            .cooperative_assault
+            .as_ref()
+            .expect("active coop state")
+            .city_coord;
+        state.players[idx].move_points = state.players[idx].move_points.max(2);
+        let mut undo = UndoStack::new();
+        apply_city_entry(state, idx, city_coord, &mut undo).unwrap();
+    }
+
     #[test]
     fn accept_single_invitee_triggers_combat() {
         let city_pos = HexCoord::new(2, 0);
@@ -945,9 +1369,13 @@ mod tests {
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
 
         let result = apply_respond(&mut state, 1, true).unwrap();
-        assert!(result, "Should trigger combat on full agreement");
+        assert!(result, "Should start sequential cooperative assault on full agreement");
         assert!(state.pending_cooperative_assault.is_none());
-        assert!(state.combat.is_some());
+        assert!(state.cooperative_assault.is_some());
+        assert!(state.combat.is_none(), "Pre-Move window starts before city entry");
+
+        enter_coop_city_for_active(&mut state);
+        assert!(state.combat.is_some(), "Entering city starts combat for active participant");
     }
 
     #[test]
@@ -992,16 +1420,20 @@ mod tests {
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
 
+        let coop = state.cooperative_assault.as_ref().unwrap();
+        assert_eq!(coop.participants.len(), 2);
+        assert_eq!(coop.participants[0].assigned_garrison_tokens.len(), 1);
+        assert_eq!(coop.participants[1].assigned_garrison_tokens.len(), 1);
+        assert_ne!(
+            coop.participants[0].assigned_garrison_tokens[0],
+            coop.participants[1].assigned_garrison_tokens[0]
+        );
+
+        enter_coop_city_for_active(&mut state);
         let combat = state.combat.as_ref().unwrap();
-        assert!(combat.enemy_assignments.is_some());
         let assignments = combat.enemy_assignments.as_ref().unwrap();
-        // Each player should have 1 enemy assigned
-        let p0_enemies = assignments.get("player_0").unwrap();
-        let p1_enemies = assignments.get("player_1").unwrap();
-        assert_eq!(p0_enemies.len(), 1);
-        assert_eq!(p1_enemies.len(), 1);
-        // No overlap
-        assert_ne!(p0_enemies[0], p1_enemies[0]);
+        assert_eq!(assignments.get("player_0").unwrap().len(), 1);
+        assert_eq!(assignments.get("player_1"), None);
     }
 
     #[test]
@@ -1017,42 +1449,22 @@ mod tests {
         apply_respond(&mut state, 1, true).unwrap();
 
         let mut undo = UndoStack::new();
-        for _ in 0..2 {
+        // Proposer enters city and plays through RangedSiege -> Block -> AssignDamage -> Attack.
+        enter_coop_city_for_active(&mut state);
+        while state.combat.as_ref().unwrap().phase != CombatPhase::Attack {
             let legal = enumerate_legal_actions(&state, 0);
-            assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
-            apply_legal_action(
-                &mut state,
-                &mut undo,
-                0,
-                &LegalAction::EndCombatPhase,
-                legal.epoch,
-            )
-            .unwrap();
+            let action = legal
+                .actions
+                .iter()
+                .find(|a| matches!(a, LegalAction::AssignDamageToHero { .. }))
+                .cloned()
+                .unwrap_or(LegalAction::EndCombatPhase);
+            apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
         }
-        let legal = enumerate_legal_actions(&state, 0);
-        assert!(!legal.actions.contains(&LegalAction::EndCombatPhase));
+        assert!(state.players[0].wounds_received_this_turn.hand > 0);
         let proposer_wounds = state.players[0].wounds_received_this_turn.hand;
-        assert!(proposer_wounds > 0);
-        let view = crate::client_state::to_client_state(&state, &state.players[0].id);
-        assert_eq!(view.current_player_id, state.players[1].id);
-
-        let legal = enumerate_legal_actions(&state, 1);
-        let damage = legal
-            .actions
-            .iter()
-            .find(|action| matches!(action, LegalAction::AssignDamageToHero { .. }))
-            .expect("invitee can take damage for their assigned enemy");
-        apply_legal_action(&mut state, &mut undo, 1, damage, legal.epoch).unwrap();
-        assert!(state.players[1].wounds_received_this_turn.hand > 0);
-        assert_eq!(
-            state.players[0].wounds_received_this_turn.hand,
-            proposer_wounds
-        );
-
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
         let legal = enumerate_legal_actions(&state, 0);
-        assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
-        let view = crate::client_state::to_client_state(&state, &state.players[0].id);
-        assert_eq!(view.current_player_id, state.players[0].id);
         apply_legal_action(
             &mut state,
             &mut undo,
@@ -1061,6 +1473,27 @@ mod tests {
             legal.epoch,
         )
         .unwrap();
+
+        // After proposer finishes Attack, control hands off to invitee (player 1) in Pre-Move.
+        assert!(state.combat.is_none());
+        let view = crate::client_state::to_client_state(&state, &state.players[0].id);
+        assert_eq!(view.current_player_id, state.players[1].id);
+        enter_coop_city_for_active(&mut state);
+        while state.combat.as_ref().unwrap().phase != CombatPhase::Attack {
+            let legal = enumerate_legal_actions(&state, 1);
+            let action = legal
+                .actions
+                .iter()
+                .find(|a| matches!(a, LegalAction::AssignDamageToHero { .. }))
+                .cloned()
+                .unwrap_or(LegalAction::EndCombatPhase);
+            apply_legal_action(&mut state, &mut undo, 1, &action, legal.epoch).unwrap();
+        }
+        assert!(state.players[1].wounds_received_this_turn.hand > 0);
+        assert_eq!(
+            state.players[0].wounds_received_this_turn.hand,
+            proposer_wounds
+        );
         assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
     }
 
@@ -1074,6 +1507,7 @@ mod tests {
         place_players_adjacent(&mut state, city_pos);
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        enter_coop_city_for_active(&mut state);
         state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
         let mut undo = UndoStack::new();
@@ -1200,9 +1634,9 @@ mod tests {
         apply_propose(&mut state2, 0, city_pos, &[1], &[(0, 2), (1, 2)]).unwrap();
         apply_respond(&mut state2, 1, true).unwrap();
 
-        let a1 = state1.combat.as_ref().unwrap().enemy_assignments.as_ref().unwrap();
-        let a2 = state2.combat.as_ref().unwrap().enemy_assignments.as_ref().unwrap();
-        assert_eq!(a1, a2, "Same seed should produce same distribution");
+        let p1_tokens = &state1.cooperative_assault.as_ref().unwrap().participants;
+        let p2_tokens = &state2.cooperative_assault.as_ref().unwrap().participants;
+        assert_eq!(p1_tokens, p2_tokens, "Same seed should produce same distribution");
     }
 
     #[test]
@@ -1214,14 +1648,14 @@ mod tests {
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 3)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
 
-        let assignments = state
-            .combat
+        let total: usize = state
+            .cooperative_assault
             .as_ref()
             .unwrap()
-            .enemy_assignments
-            .as_ref()
-            .unwrap();
-        let total: usize = assignments.values().map(|v| v.len()).sum();
+            .participants
+            .iter()
+            .map(|p| p.assigned_garrison_tokens.len())
+            .sum();
         assert_eq!(total, 4, "Total assigned should equal garrison size");
     }
 
@@ -1234,18 +1668,12 @@ mod tests {
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 3)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
 
-        let assignments = state
-            .combat
-            .as_ref()
-            .unwrap()
-            .enemy_assignments
-            .as_ref()
-            .unwrap();
-        for (player_id, enemies) in assignments {
+        let participants = &state.cooperative_assault.as_ref().unwrap().participants;
+        for participant in participants {
             assert!(
-                !enemies.is_empty(),
+                !participant.assigned_garrison_tokens.is_empty(),
                 "Player {} should have at least 1 enemy",
-                player_id
+                participant.player_id
             );
         }
     }
@@ -1272,10 +1700,14 @@ mod tests {
             apply_propose(&mut state2, 0, city_pos, &[1], &[(0, 2), (1, 2)]).unwrap();
             apply_respond(&mut state2, 1, true).unwrap();
 
-            let ids1: Vec<&str> = state1.combat.as_ref().unwrap().enemies
-                .iter().map(|e| e.enemy_id.as_str()).collect();
-            let ids2: Vec<&str> = state2.combat.as_ref().unwrap().enemies
-                .iter().map(|e| e.enemy_id.as_str()).collect();
+            let ids1: Vec<&str> = state1.cooperative_assault.as_ref().unwrap().participants
+                .iter()
+                .flat_map(|p| p.assigned_garrison_tokens.iter().map(|t| t.as_str()))
+                .collect();
+            let ids2: Vec<&str> = state2.cooperative_assault.as_ref().unwrap().participants
+                .iter()
+                .flat_map(|p| p.assigned_garrison_tokens.iter().map(|t| t.as_str()))
+                .collect();
             if ids1 != ids2 {
                 found_difference = true;
                 break;
@@ -1367,6 +1799,7 @@ mod tests {
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        enter_coop_city_for_active(&mut state);
 
         let combat = state.combat.as_ref().unwrap();
         assert!(
@@ -1495,6 +1928,40 @@ mod tests {
 
     // ---- Combat filtering via legal actions ----
 
+    /// Test-only helper: install a synthetic multi-player `enemy_assignments` combat
+    /// directly so cross-player modifier/targeting isolation unit tests can inspect
+    /// both players' assigned enemies side by side.
+    fn install_shared_assignments_combat(state: &mut GameState, city_pos: HexCoord) {
+        let coop = state.cooperative_assault.as_ref().expect("active coop state");
+        let city_color = coop.city_color;
+        let participants: Vec<PlayerId> = coop.participants.iter().map(|p| p.player_id.clone()).collect();
+        let mut entries = Vec::new();
+        let mut assignments: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for p in &coop.participants {
+            let ids = assignments.entry(p.player_id.as_str().to_string()).or_default();
+            for token in &p.assigned_garrison_tokens {
+                ids.push(format!("enemy_{}", entries.len()));
+                entries.push(combat::CombatEnemyEntry::map_token(city_pos, token.clone(), true));
+            }
+        }
+        combat::execute_enter_combat_entries(
+            state,
+            0,
+            &entries,
+            true,
+            Some(city_pos),
+            combat::EnterCombatOptions {
+                combat_context: CombatContext::CooperativeAssault,
+                enemy_assignments: Some(assignments),
+                city_color,
+                cooperative_participants: participants,
+                active_cooperative_participant_idx: Some(0),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
     #[test]
     fn block_only_assigned_enemies() {
         let city_pos = HexCoord::new(2, 0);
@@ -1503,6 +1970,7 @@ mod tests {
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
 
         // Set combat phase to Block and give player 0 enough block
         state.combat.as_mut().unwrap().phase = CombatPhase::Block;
@@ -1526,11 +1994,13 @@ mod tests {
             .get("player_0")
             .unwrap();
 
+        let mut block_count = 0usize;
         for action in &actions.actions {
             if let LegalAction::DeclareBlock {
                 enemy_instance_id, ..
             } = action
             {
+                block_count += 1;
                 assert!(
                     p0_assigned.iter().any(|id| id == enemy_instance_id.as_str()),
                     "Block target {} should be assigned to player_0",
@@ -1538,6 +2008,10 @@ mod tests {
                 );
             }
         }
+        assert!(
+            block_count > 0,
+            "Expected at least one DeclareBlock action for player_0's assigned enemy"
+        );
     }
 
     #[test]
@@ -1548,6 +2022,7 @@ mod tests {
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
 
         // Set combat phase to AssignDamage
         state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
@@ -1565,12 +2040,14 @@ mod tests {
             .get("player_0")
             .unwrap();
 
+        let mut damage_count = 0usize;
         for action in &actions.actions {
             let enemy_idx = match action {
                 LegalAction::AssignDamageToHero { enemy_index, .. } => *enemy_index,
                 LegalAction::AssignDamageToUnit { enemy_index, .. } => *enemy_index,
                 _ => continue,
             };
+            damage_count += 1;
             let enemy = &state.combat.as_ref().unwrap().enemies[enemy_idx];
             assert!(
                 p0_assigned.iter().any(|id| id == enemy.instance_id.as_str()),
@@ -1578,6 +2055,10 @@ mod tests {
                 enemy.instance_id
             );
         }
+        assert!(
+            damage_count > 0,
+            "Expected at least one AssignDamage action for player_0's assigned enemy"
+        );
     }
 
     // ---- FAQ S9: Same-space proposal restriction ----
@@ -1706,6 +2187,7 @@ mod tests {
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        enter_coop_city_for_active(&mut state);
 
         let combat = state.combat.as_ref().unwrap();
         assert_eq!(combat.combat_context, CombatContext::CooperativeAssault);
@@ -1725,6 +2207,7 @@ mod tests {
         place_players_adjacent(&mut state, city_pos);
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
 
         let p0_id = state.players[0].id.clone();
         let p1_id = state.players[1].id.clone();
@@ -1827,6 +2310,9 @@ mod tests {
         place_players_adjacent(&mut state, city_pos);
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
+        // Clear sequential state so single end_combat call tests legacy shared-participant reset.
+        state.cooperative_assault = None;
 
         for (idx, inst_id) in [(0usize, INST_P0), (1usize, INST_P1)] {
             state.players[idx].combat_accumulator.attack.normal = 3;
@@ -1891,6 +2377,7 @@ mod tests {
         place_players_adjacent(&mut state, city_pos);
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
 
         state.players[0].skills.push(SkillId::from(SKILL_WOLFHAWK_DUELING));
         state.combat.as_mut().unwrap().phase = CombatPhase::Block;
@@ -1978,6 +2465,7 @@ mod tests {
         place_players_adjacent(&mut state, city_pos);
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
 
         let p0_id = state.players[0].id.clone();
         let p1_id = state.players[1].id.clone();
@@ -2079,6 +2567,8 @@ mod tests {
         // 1) select_enemy / Amotep Freezers Freeze must not be offered to Player 1.
         state.turn_order = vec![p0_id, p1_id.clone()];
         state.current_player_index = 1;
+        state.cooperative_assault = None;
+        state.combat.as_mut().unwrap().active_cooperative_participant_idx = Some(1);
         let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
         assert!(
             !p1_legal.actions.iter().any(|a| matches!(
@@ -2397,6 +2887,8 @@ mod tests {
             .expect("Invitee should be able to accept proposal")
             .clone();
         apply_legal_action(&mut state, &mut undo, 1, &accept, legal_resp.epoch).unwrap();
+        assert!(state.cooperative_assault.is_some());
+        enter_coop_city_for_active(&mut state);
 
         assert_eq!(
             state.combat.as_ref().unwrap().combat_context,
@@ -2513,6 +3005,7 @@ mod tests {
 
             apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
             apply_respond(&mut state, 1, true).unwrap();
+            enter_coop_city_for_active(&mut state);
 
             assert_eq!(mana::source_dice_remaining(&state, 0), 1);
             assert_eq!(mana::source_dice_remaining(&state, 1), 1);
@@ -2558,24 +3051,29 @@ mod tests {
             assert_eq!(mana::source_dice_remaining(&state, 1), 0);
             assert!(!mana::spend_source_die(&mut state, 1, DIE_2));
 
-            // Finish combat (either conquered or withdrawn) via pipeline EndCombatPhase.
-            {
-                let combat = state.combat.as_mut().unwrap();
-                combat.phase = CombatPhase::Attack;
-                for enemy in &mut combat.enemies {
-                    enemy.is_defeated = conquer_city;
-                }
-            }
+            // Finish combat sequentially (either conquered or withdrawn) via pipeline EndCombatPhase.
             let mut undo = UndoStack::new();
-            let legal_end = enumerate_legal_actions(&state, 0);
-            apply_legal_action(
-                &mut state,
-                &mut undo,
-                0,
-                &LegalAction::EndCombatPhase,
-                legal_end.epoch,
-            )
-            .unwrap();
+            for p_idx in [0usize, 1] {
+                if state.combat.is_none() {
+                    enter_coop_city_for_active(&mut state);
+                }
+                {
+                    let combat = state.combat.as_mut().unwrap();
+                    combat.phase = CombatPhase::Attack;
+                    for enemy in &mut combat.enemies {
+                        enemy.is_defeated = conquer_city;
+                    }
+                }
+                let legal_end = enumerate_legal_actions(&state, p_idx);
+                apply_legal_action(
+                    &mut state,
+                    &mut undo,
+                    p_idx,
+                    &LegalAction::EndCombatPhase,
+                    legal_end.epoch,
+                )
+                .unwrap();
+            }
 
             assert!(state.combat.is_none());
             let city_conquered = state
@@ -2990,6 +3488,7 @@ mod tests {
         // Enter 2-participant cooperative assault between Goldyx (p0) and Tovak (p1).
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        enter_coop_city_for_active(&mut state);
 
         // Tovak returns Goldyx's Source Opening during the assault and spends 2 dice (DIE_2 + extra DIE_1).
         let legal_return = enumerate_legal_actions(&state, 1);
@@ -3013,23 +3512,28 @@ mod tests {
         assert!(mana::spend_source_die(&mut state, 1, DIE_2));
         assert!(mana::spend_source_die(&mut state, 1, DIE_1));
 
-        // End combat cleanly via pipeline.
-        {
-            let combat = state.combat.as_mut().unwrap();
-            combat.phase = CombatPhase::Attack;
-            for enemy in &mut combat.enemies {
-                enemy.is_defeated = true;
+        // End combat sequentially via pipeline (p0 then p1).
+        for p_idx in [0usize, 1] {
+            if state.combat.is_none() {
+                enter_coop_city_for_active(&mut state);
             }
+            {
+                let combat = state.combat.as_mut().unwrap();
+                combat.phase = CombatPhase::Attack;
+                for enemy in &mut combat.enemies {
+                    enemy.is_defeated = true;
+                }
+            }
+            let legal_end_combat = enumerate_legal_actions(&state, p_idx);
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                p_idx,
+                &LegalAction::EndCombatPhase,
+                legal_end_combat.epoch,
+            )
+            .unwrap();
         }
-        let legal_end_combat = enumerate_legal_actions(&state, 0);
-        apply_legal_action(
-            &mut state,
-            &mut undo,
-            0,
-            &LegalAction::EndCombatPhase,
-            legal_end_combat.epoch,
-        )
-        .unwrap();
 
         // Owner (Goldyx) ends turn FIRST in Step 8 -> Step 8 hands off to Tovak (p1)
         // while keeping current_player_index on Goldyx (0), and must NOT wipe Tovak's
@@ -3098,33 +3602,52 @@ mod tests {
         assert!(find_die(&state, DIE_2).taken_by_player_id.is_none());
     }
 
-    /// Fast-forward an active cooperative assault combat to Attack with all enemies defeated
-    /// and end combat via `EndCombatPhase`.
+    /// Fast-forward sequential cooperative assault participants through Pre-Move
+    /// city entry and Attack-phase victory via `EndCombatPhase`.
     fn finish_coop_combat_via_pipeline(
         state: &mut GameState,
         undo: &mut crate::undo::UndoStack,
-        proposer_idx: usize,
+        _proposer_idx: usize,
     ) {
         use crate::action_pipeline::apply_legal_action;
         use crate::legal_actions::enumerate_legal_actions;
-        {
-            let combat = state.combat.as_mut().unwrap();
-            combat.phase = CombatPhase::Attack;
-            for enemy in &mut combat.enemies {
-                enemy.is_defeated = true;
+        while let Some(active_idx) = active_cooperative_participant_idx(state) {
+            if state.combat.is_none() {
+                let city_coord = state.cooperative_assault.as_ref().unwrap().city_coord;
+                state.players[active_idx].move_points =
+                    state.players[active_idx].move_points.max(2);
+                let epoch = state.action_epoch;
+                apply_legal_action(
+                    state,
+                    undo,
+                    active_idx,
+                    &LegalAction::Move {
+                        target: city_coord,
+                        cost: 2,
+                    },
+                    epoch,
+                )
+                .unwrap();
             }
+            {
+                let combat = state.combat.as_mut().unwrap();
+                combat.phase = CombatPhase::Attack;
+                for enemy in &mut combat.enemies {
+                    enemy.is_defeated = true;
+                }
+            }
+            let legal = enumerate_legal_actions(state, active_idx);
+            assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
+            apply_legal_action(
+                state,
+                undo,
+                active_idx,
+                &LegalAction::EndCombatPhase,
+                legal.epoch,
+            )
+            .unwrap();
+            assert!(state.combat.is_none());
         }
-        let legal = enumerate_legal_actions(state, proposer_idx);
-        assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
-        apply_legal_action(
-            state,
-            undo,
-            proposer_idx,
-            &LegalAction::EndCombatPhase,
-            legal.epoch,
-        )
-        .unwrap();
-        assert!(state.combat.is_none());
     }
 
     #[test]
@@ -3176,13 +3699,14 @@ mod tests {
             step8.participant_order,
             vec![p1_id.clone(), p2_id.clone(), p0_id.clone()]
         );
-        // Invitees must NOT have either post-combat turn flag until they receive Step 8 control.
-        assert!(!state.players[2]
+        // In sequential cooperative combat, all participants have fought their own combat
+        // before Step 8 begins; Step 8 still orders them [p1, p2, p0].
+        assert!(state.players[2]
             .flags
-            .intersects(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
-        assert!(!state.players[0]
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+        assert!(state.players[0]
             .flags
-            .intersects(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
 
         // Client current_player_id is p1; proposer CAN activate The Right Moment (not flipped),
         // and cannot AnnounceEndOfRound during Step 8.
@@ -4768,6 +5292,9 @@ mod tests {
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
+        state.cooperative_assault = None;
+        state.combat.as_mut().unwrap().active_cooperative_participant_idx = Some(1);
 
         // Non-participant p2 cannot return Wolf's Howl during the coop assault.
         let p2_legal = enumerate_legal_actions(&state, 2);
@@ -4882,6 +5409,9 @@ mod tests {
 
         apply_propose(&mut state_b, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state_b, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state_b, city_pos);
+        state_b.cooperative_assault = None;
+        state_b.combat.as_mut().unwrap().active_cooperative_participant_idx = Some(1);
 
         let (prowlers_idx, shadow_idx) = {
             let combat = state_b.combat.as_ref().unwrap();
@@ -5017,6 +5547,10 @@ mod tests {
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 2)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
+        state.cooperative_assault = None;
+        state.combat.as_mut().unwrap().active_cooperative_participant_idx = Some(1);
+        state.players[1].pending.stash_turn_start_pending();
 
         // p1 faces 2 enemies, so returning Wolf's Howl opens Armor target -> Attack target choices.
         let p1_legal = enumerate_legal_actions(&state, 1);
@@ -5055,11 +5589,15 @@ mod tests {
         .unwrap();
 
         assert!(
+            state.players[1].pending.active.is_none(),
+            "Deferred Mana Steal turn-start tactic pending must stay stashed during sequential cooperative combat"
+        );
+        assert!(
             matches!(
-                state.players[1].pending.active,
+                state.players[1].pending.stashed_turn_start_pending.as_deref(),
                 Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
             ),
-            "Deferred Mana Steal turn-start tactic pending must be restored after out-of-turn Wolf's Howl choices resolve"
+            "Deferred Mana Steal must remain in stashed_turn_start_pending until Step 8 finishes"
         );
     }
 
@@ -5153,6 +5691,1165 @@ mod tests {
                 Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
             ),
             "Finishing Step 8 must restore stashed ManaSteal pending"
+        );
+    }
+
+    // ---- Issue #471: Sequential Cooperative Combat Behavioral Proofs ----
+
+    #[test]
+    fn issue_471_explored_city_deferred_garrison_enumerates_and_draws_face_down() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 0);
+        // Explored city has empty hex.enemies; garrison size comes from mk_data::city_garrison.
+        state.cities.insert(
+            city_pos.key(),
+            CityState {
+                color: BasicManaColor::Blue,
+                garrison: Vec::new(),
+                level: 2,
+            },
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let expected_len =
+            mk_data::city_garrison::get_city_garrison(BasicManaColor::Blue, 2).len();
+        assert!(expected_len >= 2);
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        let propose = legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::ProposeCooperativeAssault { hex_coord, .. } if *hex_coord == city_pos
+                )
+            })
+            .expect("ProposeCooperativeAssault must enumerate on explored city with empty hex.enemies")
+            .clone();
+
+        let mut undo = UndoStack::new();
+        crate::action_pipeline::apply_legal_action(&mut state, &mut undo, 0, &propose, legal.epoch)
+            .unwrap();
+        let resp_legal = crate::legal_actions::enumerate_legal_actions(&state, 1);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::RespondToCooperativeProposal { accept: true },
+            resp_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(state.combat.is_none(), "Agreement opens Pre-Move window");
+        assert!(state.cooperative_assault.is_some());
+        let city_hex = state.map.hexes.get(&city_pos.key()).unwrap();
+        assert_eq!(city_hex.enemies.len(), expected_len);
+        assert!(
+            city_hex.enemies.iter().all(|e| !e.is_revealed),
+            "Drawn city defenders must start face-down until each participant enters"
+        );
+    }
+
+    #[test]
+    fn issue_471_round_order_sequencing_s15() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            3,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        let p2 = state.players[2].id.clone();
+        // turn_order = [P2, P0, P1], proposer = P0 -> cyclic Round Order [P0, P1, P2].
+        state.turn_order = vec![p2.clone(), p0.clone(), p1.clone()];
+        state.current_player_index = 1;
+
+        apply_propose(&mut state, 0, city_pos, &[2, 1], &[(0, 1), (2, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 2, true).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let order: Vec<PlayerId> = state
+            .cooperative_assault
+            .as_ref()
+            .unwrap()
+            .participants
+            .iter()
+            .map(|p| p.player_id.clone())
+            .collect();
+        assert_eq!(order, vec![p0.clone(), p1.clone(), p2.clone()]);
+
+        let mut undo = UndoStack::new();
+        for expected_idx in [0usize, 1, 2] {
+            assert_eq!(active_cooperative_participant_idx(&state), Some(expected_idx));
+            assert!(state.combat.is_none());
+            state.players[expected_idx].move_points = 2;
+            let enter_legal = crate::legal_actions::enumerate_legal_actions(&state, expected_idx);
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                expected_idx,
+                &LegalAction::Move {
+                    target: city_pos,
+                    cost: 2,
+                },
+                enter_legal.epoch,
+            )
+            .unwrap();
+            assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::RangedSiege);
+            {
+                let combat = state.combat.as_mut().unwrap();
+                combat.phase = CombatPhase::Attack;
+                for e in &mut combat.enemies {
+                    e.is_defeated = true;
+                }
+            }
+            let end_legal = crate::legal_actions::enumerate_legal_actions(&state, expected_idx);
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                expected_idx,
+                &LegalAction::EndCombatPhase,
+                end_legal.epoch,
+            )
+            .unwrap();
+            assert!(state.combat.is_none());
+        }
+
+        // After final participant completes, city is conquered and Step 8 runs [P0, P1, P2].
+        assert!(state.cooperative_assault.is_none());
+        assert!(state.map.hexes.get(&city_pos.key()).unwrap().site.as_ref().unwrap().is_conquered);
+        let step8 = state.pending_cooperative_assault_end_turn.as_ref().unwrap();
+        assert_eq!(step8.proposer_idx, 0);
+        assert_eq!(step8.participant_order, vec![p0, p1, p2]);
+    }
+
+    #[test]
+    fn issue_471_red_city_entry_cost_pre_move_healing_reveal_timing_and_rep() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        {
+            let city_hex = state.map.hexes.get_mut(&city_pos.key()).unwrap();
+            city_hex.terrain = Terrain::Wasteland;
+            city_hex.tile_id = TileId::Core8RedCity;
+            city_hex.site.as_mut().unwrap().city_color = Some(BasicManaColor::Red);
+            for e in &mut city_hex.enemies {
+                e.is_revealed = false;
+            }
+        }
+        place_players_adjacent(&mut state, city_pos);
+        state.players[0].reputation = 2;
+        state.players[1].reputation = 3;
+        state.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
+        state.players[1].healing_points = 1;
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let p0_tok = state.cooperative_assault.as_ref().unwrap().participants[0]
+            .assigned_garrison_tokens[0]
+            .clone();
+        let p1_tok = state.cooperative_assault.as_ref().unwrap().participants[1]
+            .assigned_garrison_tokens[0]
+            .clone();
+
+        // P0 enters Red City (Wasteland) for fixed 2 Move, clearing leftover Move and applying -1 Rep.
+        state.players[0].move_points = 5;
+        let mut undo = UndoStack::new();
+        let p0_legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            p0_legal.actions.contains(&LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            }),
+            "Red City cooperative entry must cost fixed 2 Move"
+        );
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            },
+            p0_legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 0);
+        assert_eq!(state.players[0].reputation, 1);
+
+        // Reveal timing (FAQ S14): only P0's token is revealed; P1's remains face-down.
+        let city_hex = state.map.hexes.get(&city_pos.key()).unwrap();
+        assert!(city_hex.enemies.iter().find(|e| e.token_id == p0_tok).unwrap().is_revealed);
+        assert!(!city_hex.enemies.iter().find(|e| e.token_id == p1_tok).unwrap().is_revealed);
+
+        // Finish P0 combat.
+        {
+            let c = state.combat.as_mut().unwrap();
+            c.phase = CombatPhase::Attack;
+            for e in &mut c.enemies {
+                e.is_defeated = true;
+            }
+        }
+        let end_p0 = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            end_p0.epoch,
+        )
+        .unwrap();
+
+        // P1 Pre-Move: P1's token is still unrevealed and P1 can play cards before entering.
+        assert!(!state
+            .map
+            .hexes
+            .get(&city_pos.key())
+            .unwrap()
+            .enemies
+            .iter()
+            .find(|e| e.token_id == p1_tok)
+            .unwrap()
+            .is_revealed);
+        let p1_pre = crate::legal_actions::enumerate_legal_actions(&state, 1);
+        assert!(p1_pre
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PlayCardBasic { .. })));
+
+        // P1 moves in for 2 Move -> -1 Rep and P1's token now reveals.
+        state.players[1].move_points = 2;
+        let p1_move = crate::legal_actions::enumerate_legal_actions(&state, 1);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            },
+            p1_move.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[1].reputation, 2);
+        assert!(state
+            .map
+            .hexes
+            .get(&city_pos.key())
+            .unwrap()
+            .enemies
+            .iter()
+            .find(|e| e.token_id == p1_tok)
+            .unwrap()
+            .is_revealed);
+    }
+
+    #[test]
+    fn issue_471_voluntary_rampaging_s12_s14_does_not_pass_to_next_participant() {
+        let city_pos = HexCoord::new(2, 0);
+        let ramp_pos = city_pos.neighbors()[4];
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        {
+            let city_hex = state.map.hexes.get_mut(&city_pos.key()).unwrap();
+            for e in &mut city_hex.enemies {
+                e.is_revealed = false;
+            }
+        }
+        let mut ramp_hex = HexState {
+            coord: ramp_pos,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        };
+        ramp_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        ramp_hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        state.map.hexes.insert(ramp_pos.key(), ramp_hex);
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // P0 voluntarily challenges adjacent rampaging hex in Pre-Move.
+        let mut undo = UndoStack::new();
+        let pre = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(pre
+            .actions
+            .contains(&LegalAction::ChallengeRampaging { hex: ramp_pos }));
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChallengeRampaging { hex: ramp_pos },
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(state.combat.is_none(), "Pre-Move challenge must not start combat");
+        assert!(state
+            .map
+            .hexes
+            .get(&city_pos.key())
+            .unwrap()
+            .enemies
+            .iter()
+            .all(|e| !e.is_revealed));
+
+        // P0 enters city: rampaging enemy joins unfortified & not required for conquest.
+        state.players[0].move_points = 2;
+        let move_legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            },
+            move_legal.epoch,
+        )
+        .unwrap();
+        {
+            let combat = state.combat.as_mut().unwrap();
+            assert_eq!(combat.enemies.len(), 2);
+            let ramp_enemy = combat.enemies.iter().find(|e| !e.is_required_for_conquest).unwrap();
+            let ramp_def = crate::combat_resolution::enemy_definition(ramp_enemy).unwrap();
+            assert_eq!(
+                crate::combat_resolution::enemy_fortification(
+                    combat,
+                    ramp_enemy,
+                    ramp_def,
+                    &state.active_modifiers,
+                    Some(&state.players[0].id),
+                ),
+                crate::combat_resolution::Fortification::None
+            );
+            // Defeat ONLY the city defender, leave the rampaging enemy alive.
+            combat.phase = CombatPhase::Attack;
+            for e in &mut combat.enemies {
+                if e.is_required_for_conquest {
+                    e.is_defeated = true;
+                }
+            }
+        }
+        let end_p0 = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            end_p0.epoch,
+        )
+        .unwrap();
+
+        // Surviving rampaging enemy stays on ramp_pos and does NOT join P1's assault.
+        assert_eq!(state.map.hexes.get(&ramp_pos.key()).unwrap().enemies.len(), 1);
+        state.players[1].move_points = 2;
+        let p1_move = crate::legal_actions::enumerate_legal_actions(&state, 1);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            },
+            p1_move.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 1);
+        {
+            let p1_id = state.players[1].id.clone();
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            let e_id = combat.enemies[0].instance_id.clone();
+            combat.enemies[0].is_defeated = true;
+            combat.defeat_order.push((e_id, p1_id));
+        }
+        let end_p1 = crate::legal_actions::enumerate_legal_actions(&state, 1);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::EndCombatPhase,
+            end_p1.epoch,
+        )
+        .unwrap();
+        assert!(
+            state
+                .map
+                .hexes
+                .get(&city_pos.key())
+                .unwrap()
+                .site
+                .as_ref()
+                .unwrap()
+                .is_conquered,
+            "City must still conquer even when surviving rampager remained"
+        );
+    }
+
+    #[test]
+    fn issue_471_conquest_failure_withdraws_all_and_skip_unaffordable_entry() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        let p0_origin = state.players[0].position.unwrap();
+        let p1_origin = state.players[1].position.unwrap();
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        // Exhaust P1 after agreement so P1 hits the < 2 Move unaffordable-entry safeguard.
+        state.players[1].hand.clear();
+        state.players[1].move_points = 0;
+        state.players[1].units.clear();
+        state.players[1].skills.clear();
+        let p0_tok = state.cooperative_assault.as_ref().unwrap().participants[0]
+            .assigned_garrison_tokens[0]
+            .clone();
+        let p1_tok = state.cooperative_assault.as_ref().unwrap().participants[1]
+            .assigned_garrison_tokens[0]
+            .clone();
+
+        // P0 enters and defeats their defender.
+        state.players[0].move_points = 2;
+        let mut undo = UndoStack::new();
+        let p0_move = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            },
+            p0_move.epoch,
+        )
+        .unwrap();
+        {
+            let p0_id = state.players[0].id.clone();
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            let e_id = combat.enemies[0].instance_id.clone();
+            combat.enemies[0].is_defeated = true;
+            combat.defeat_order.push((e_id, p0_id));
+        }
+        let end_p0 = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            end_p0.epoch,
+        )
+        .unwrap();
+
+        // P1 has < 2 Move and no other non-Undo actions -> EndTurn skip safeguard.
+        let p1_pre = crate::legal_actions::enumerate_legal_actions(&state, 1);
+        assert!(p1_pre.actions.contains(&LegalAction::EndTurn));
+        let p1_end_result = crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::EndTurn,
+            p1_pre.epoch,
+        )
+        .unwrap();
+
+        let city_hex = state.map.hexes.get(&city_pos.key()).unwrap();
+        assert!(!city_hex.site.as_ref().unwrap().is_conquered);
+        assert_eq!(state.players[0].position, Some(p0_origin));
+        assert_eq!(state.players[1].position, Some(p1_origin));
+        assert!(!city_hex.enemies.iter().any(|e| e.token_id == p0_tok));
+        assert!(city_hex.enemies.iter().any(|e| e.token_id == p1_tok));
+        assert_eq!(city_hex.shield_tokens, vec![state.players[0].id.clone()]);
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p0_move_events = p1_end_result
+            .events
+            .iter()
+            .filter(|ev| {
+                matches!(
+                    ev,
+                    mk_types::events::GameEvent::PlayerMoved { player_id, from, to }
+                        if *player_id == p0_id && *from == city_pos && *to == p0_origin
+                )
+            })
+            .count();
+        let p1_move_events = p1_end_result
+            .events
+            .iter()
+            .filter(|ev| {
+                matches!(
+                    ev,
+                    mk_types::events::GameEvent::PlayerMoved { player_id, .. }
+                        if *player_id == p1_id
+                )
+            })
+            .count();
+        assert_eq!(
+            p0_move_events, 1,
+            "Failed final assault must emit PlayerMoved for withdrawn earlier participant P0"
+        );
+        assert_eq!(
+            p1_move_events, 0,
+            "Must not emit duplicate withdrawal PlayerMoved for P1 who never entered the city"
+        );
+    }
+
+    #[test]
+    fn issue_471_aoe_effects_and_skills_scoped_to_player_faces_enemy() {
+        use mk_types::effect::{EffectCondition, ScalingFactor};
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
+
+        let p0_id = state.players[0].id.clone();
+        let p0_enemy_id = state
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemy_assignments
+            .as_ref()
+            .unwrap()
+            .get(p0_id.as_str())
+            .unwrap()[0]
+            .clone();
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Block;
+            for e in &mut combat.enemies {
+                e.enemy_id = EnemyId::from(ENEMY_PROWLERS);
+            }
+        }
+
+        // Verify live eligibility and PerEnemy scaling while P1's foreign enemy is still alive.
+        let combat = state.combat.as_ref().unwrap();
+        let curse_ids: Vec<_> = crate::skills::skills_complex::curse_eligible_enemies(&state, 0, combat)
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect();
+        assert_eq!(curse_ids, vec![p0_enemy_id.clone()]);
+
+        let fl_ids: Vec<_> = crate::skills::skills_complex::forked_lightning_eligible_enemies(combat, p0_id.as_str(), &[])
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect();
+        assert_eq!(fl_ids, vec![p0_enemy_id.clone()]);
+
+        let nv_ids: Vec<_> = crate::skills::skills_interactive::natures_vengeance_eligible_enemies(combat, p0_id.as_str())
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect();
+        assert_eq!(nv_ids, vec![p0_enemy_id.clone()]);
+
+        assert_eq!(
+            crate::effect_queue::evaluate_scaling_pub(&state, 0, &ScalingFactor::PerEnemy),
+            1
+        );
+
+        // Now mark P1's enemy blocked & defeated to verify P0 doesn't count it.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            for e in &mut combat.enemies {
+                if e.instance_id.as_str() != p0_enemy_id {
+                    e.is_blocked = true;
+                    e.is_defeated = true;
+                }
+            }
+        }
+
+        assert!(!crate::effect_queue::evaluate_condition_pub(
+            &state,
+            0,
+            &EffectCondition::EnemyDefeatedThisCombat,
+        ));
+        assert_eq!(
+            crate::effect_queue::evaluate_scaling_pub(&state, 0, &ScalingFactor::PerEnemyBlocked),
+            0
+        );
+    }
+
+    #[test]
+    fn issue_471_client_state_projects_sequential_coop_fields() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let pre_view = crate::client_state::to_client_state(&state, &p0);
+        let coop_view = pre_view.cooperative_assault.expect("pre-move coop state projected");
+        assert_eq!(coop_view.city_coord, city_pos);
+        assert_eq!(coop_view.participants, vec![p0.clone(), p1.clone()]);
+        assert_eq!(coop_view.active_participant_id, Some(p0.clone()));
+        assert_eq!(pre_view.current_player_id, p0);
+
+        enter_coop_city_for_active(&mut state);
+        let combat_view = crate::client_state::to_client_state(&state, &p1)
+            .combat
+            .expect("combat state projected");
+        assert_eq!(
+            combat_view.cooperative_participants,
+            Some(vec![p0.clone(), p1])
+        );
+        assert_eq!(combat_view.active_cooperative_participant_id, Some(p0.clone()));
+        assert!(combat_view
+            .enemy_assignments
+            .as_ref()
+            .is_some_and(|m| m.contains_key(p0.as_str())));
+    }
+
+    #[test]
+    fn issue_471_f2_pursuit_move_choice_keeps_invitee_turn_start_pending_stashed() {
+        use mk_types::pending::{ActivePending, PendingPursuitMoveChoice, PendingTacticDecision};
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        let pursuer_from = HexCoord::new(5, 0);
+        let pursuer_to = HexCoord::new(4, 0);
+        state.map.hexes.insert(
+            pursuer_from.key(),
+            HexState {
+                coord: pursuer_from,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies: arrayvec::ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        state.map.hexes.insert(
+            pursuer_to.key(),
+            HexState {
+                coord: pursuer_to,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies: arrayvec::ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        state.pursuing_enemies.push(PursuingEnemy {
+            id: 99,
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            color: EnemyColor::Green,
+            target_player_id: state.players[1].id.clone(),
+            coord: pursuer_from,
+            is_flipped: false,
+            rampaging_type: None,
+        });
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Advance to P1's sequential combat window with a stashed ManaSteal and PursuitMoveChoice.
+        let mut undo = UndoStack::new();
+        enter_coop_city_for_active(&mut state);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            combat.enemies[0].is_defeated = true;
+        }
+        let end_p0 = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            end_p0.epoch,
+        )
+        .unwrap();
+        enter_coop_city_for_active(&mut state);
+
+        state.players[1].pending.stashed_turn_start_pending =
+            Some(Box::new(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal)));
+        state.players[1].pending.active = Some(ActivePending::PursuitMoveChoice(
+            PendingPursuitMoveChoice {
+                pursuer_id: 99,
+                enemy_id: EnemyId::from(ENEMY_PROWLERS),
+                from: pursuer_from,
+                candidate_hexes: vec![pursuer_to],
+                remaining_pursuer_ids: Vec::new(),
+                resume_end_turn: false,
+                deferred_action: None,
+            },
+        ));
+
+        let choice_legal = crate::legal_actions::enumerate_legal_actions(&state, 1);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolvePursuitMove { target: pursuer_to },
+            choice_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(
+            state.players[1].pending.active.is_none(),
+            "PursuitMoveChoice must not prematurely restore invitee's ManaSteal during coop combat"
+        );
+        assert!(matches!(
+            state.players[1].pending.stashed_turn_start_pending.as_deref(),
+            Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+        ));
+    }
+
+    #[test]
+    fn issue_471_f3_adjacent_rampaging_does_not_suppress_skip_unaffordable_entry() {
+        let city_pos = HexCoord::new(2, 0);
+        let ramp_pos = city_pos.neighbors()[4];
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        let mut ramp_hex = HexState {
+            coord: ramp_pos,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        };
+        ramp_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        ramp_hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        state.map.hexes.insert(ramp_pos.key(), ramp_hex);
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Exhaust P0 with < 2 Move while adjacent to an unchallenged rampaging hex.
+        state.players[0].hand.clear();
+        state.players[0].move_points = 0;
+        state.players[0].units.clear();
+        state.players[0].skills.clear();
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            legal.actions.contains(&LegalAction::ChallengeRampaging { hex: ramp_pos }),
+            "Optional voluntary rampaging challenge remains available"
+        );
+        assert!(
+            legal.actions.contains(&LegalAction::EndTurn),
+            "Exhausted participant with < 2 Move must still get EndTurn skip safeguard despite adjacent rampagers"
+        );
+    }
+
+    #[test]
+    fn issue_471_f4_pre_move_action_preserves_master_of_chaos_free_rotate() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[1].master_of_chaos_state = Some(MasterOfChaosState {
+            position: ManaColor::Green,
+            free_rotate_available: true,
+        });
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        enter_coop_city_for_active(&mut state);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            combat.enemies[0].is_defeated = true;
+        }
+        let end_p0 = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            end_p0.epoch,
+        )
+        .unwrap();
+
+        // P1 plays March basic in Pre-Move -> free_rotate_available must stay true.
+        let p1_legal = crate::legal_actions::enumerate_legal_actions(&state, 1);
+        let play_march = p1_legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::PlayCardBasic { .. }))
+            .expect("P1 can play March in Pre-Move")
+            .clone();
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &play_march,
+            p1_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(
+            state.players[1]
+                .master_of_chaos_state
+                .as_ref()
+                .unwrap()
+                .free_rotate_available,
+            "Coop Pre-Move action must not clear Master of Chaos free_rotate_available"
+        );
+    }
+
+    #[test]
+    fn issue_471_f6_failed_city_entry_leaves_state_and_undo_clean() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        {
+            let city_hex = state.map.hexes.get_mut(&city_pos.key()).unwrap();
+            for e in &mut city_hex.enemies {
+                e.is_revealed = false;
+            }
+        }
+        state.players[0].move_points = 3;
+        state.players[0].reputation = 2;
+        let p0_origin = state.players[0].position;
+
+        // Add a distant flipped pursuer targeting P0 so commit_pursuit_snapshot would mutate it.
+        let pursuer_from = HexCoord::new(5, 0);
+        let pursuer_mid = HexCoord::new(4, 0);
+        for coord in [pursuer_from, pursuer_mid] {
+            state.map.hexes.insert(
+                coord.key(),
+                HexState {
+                    coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::StartingA,
+                    site: None,
+                    rampaging_enemies: arrayvec::ArrayVec::new(),
+                    enemies: arrayvec::ArrayVec::new(),
+                    ruins_token: None,
+                    shield_tokens: Vec::new(),
+                },
+            );
+        }
+        state.pursuing_enemies.push(PursuingEnemy {
+            id: 77,
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            color: EnemyColor::Green,
+            target_player_id: state.players[0].id.clone(),
+            coord: pursuer_from,
+            is_flipped: true,
+            rampaging_type: None,
+        });
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Corrupt assigned garrison tokens to simulate a fallible combat-entry error (empty list).
+        state.cooperative_assault.as_mut().unwrap().participants[0]
+            .assigned_garrison_tokens
+            .clear();
+
+        let mut undo = UndoStack::new();
+        undo.save(&state);
+        let err = apply_city_entry(&mut state, 0, city_pos, &mut undo);
+        assert!(err.is_err(), "Empty assigned garrison must fail city entry");
+        assert_eq!(state.players[0].move_points, 3);
+        assert_eq!(state.players[0].position, p0_origin);
+        assert_eq!(state.players[0].reputation, 2);
+        assert!(!state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+        assert!(
+            !state.players[0]
+                .flags
+                .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
+            "Failed city entry must not commit PURSUIT_RESOLVED_THIS_TURN"
+        );
+        assert!(
+            state.pursuing_enemies[0].is_flipped,
+            "Failed city entry must not unflip distant pursuers"
+        );
+        assert!(!state.cooperative_assault.as_ref().unwrap().participants[0].entered_city);
+        assert!(state
+            .map
+            .hexes
+            .get(&city_pos.key())
+            .unwrap()
+            .enemies
+            .iter()
+            .all(|e| !e.is_revealed));
+        assert!(undo.can_undo(), "Failed city entry must not commit an undo checkpoint");
+    }
+
+    #[test]
+    fn issue_471_pre_move_emits_peaceful_moment_healing_only_when_flagged() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let without_flag = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(!without_flag
+            .actions
+            .contains(&LegalAction::BeginPeacefulMomentHealing));
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+        let with_flag = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(with_flag
+            .actions
+            .contains(&LegalAction::BeginPeacefulMomentHealing));
+    }
+
+    #[test]
+    fn issue_471_banner_fear_summons_defeat_if_blocked_and_spells_scoped() {
+        use mk_data::cards::CARD_BANNER_OF_FEAR;
+        use mk_data::enemies::ENEMY_ORC_SUMMONERS;
+        use mk_types::effect::CardEffect;
+        use mk_types::modifier::{
+            ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+        use mk_types::state::BannerAttachment;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        install_shared_assignments_combat(&mut state, city_pos);
+
+        let p0_id = state.players[0].id.clone();
+        let (p0_enemy_id, p1_enemy_id) = {
+            let assignments = state
+                .combat
+                .as_ref()
+                .unwrap()
+                .enemy_assignments
+                .as_ref()
+                .unwrap();
+            (
+                assignments.get(p0_id.as_str()).unwrap()[0].clone(),
+                assignments
+                    .get(state.players[1].id.as_str())
+                    .unwrap()[0]
+                    .clone(),
+            )
+        };
+
+        // 1. UseBannerFear rejects P1's unassigned enemy.
+        let unit_id = mk_types::ids::UnitInstanceId::from("unit_0");
+        state.players[0].units.push(PlayerUnit {
+            instance_id: unit_id.clone(),
+            unit_id: UnitId::from("peasants"),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+            unit_instance_id: unit_id.clone(),
+            is_used_this_round: false,
+        });
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let fear_err = crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseBannerFear {
+                unit_instance_id: unit_id,
+                enemy_instance_id: CombatInstanceId::from(p1_enemy_id.as_str()),
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{fear_err:?}").contains("not assigned to player"),
+            "Expected UseBannerFear rejection for unassigned enemy, got: {fear_err:?}"
+        );
+
+        // 2. resolve_summons assigns newly summoned enemy to P0 and ignores P1's summoner.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::RangedSiege;
+            for e in &mut combat.enemies {
+                e.enemy_id = EnemyId::from(ENEMY_ORC_SUMMONERS);
+                e.is_blocked = false;
+                e.is_defeated = false;
+            }
+        }
+        state
+            .enemy_tokens
+            .brown_draw
+            .push(EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)));
+        let r_end = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            r_end.epoch,
+        )
+        .unwrap();
+        {
+            let combat = state.combat.as_ref().unwrap();
+            assert_eq!(combat.phase, CombatPhase::Block);
+            let summoned: Vec<_> = combat
+                .enemies
+                .iter()
+                .filter(|e| e.summoned_by_instance_id.is_some())
+                .collect();
+            assert_eq!(summoned.len(), 1, "Only P0's summoner should summon");
+            assert_eq!(
+                summoned[0]
+                    .summoned_by_instance_id
+                    .as_ref()
+                    .map(|id| id.as_str()),
+                Some(p0_enemy_id.as_str())
+            );
+            let p0_assigned = combat
+                .enemy_assignments
+                .as_ref()
+                .unwrap()
+                .get(p0_id.as_str())
+                .unwrap();
+            assert!(
+                p0_assigned.contains(&summoned[0].instance_id.as_str().to_string()),
+                "Newly summoned enemy must be assigned to P0"
+            );
+        }
+
+        // 3. DefeatIfBlocked does not defeat P1's unassigned enemy on Block -> AssignDamage.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            for e in &mut combat.enemies {
+                if e.instance_id.as_str() == p1_enemy_id {
+                    e.enemy_id = EnemyId::from(ENEMY_PROWLERS);
+                    e.is_blocked = true;
+                    e.attacks_blocked = vec![true];
+                    e.is_defeated = false;
+                }
+            }
+        }
+        crate::modifiers::push_modifier(
+            &mut state,
+            0,
+            "test_defeat_if_blocked",
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: p0_id.clone(),
+            },
+            ModifierDuration::Combat,
+            ModifierScope::OneEnemy {
+                enemy_id: p1_enemy_id.clone(),
+            },
+            ModifierEffect::DefeatIfBlocked,
+        );
+        let b_end = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            b_end.epoch,
+        )
+        .unwrap();
+        let p1_after_block = state
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemies
+            .iter()
+            .find(|e| e.instance_id.as_str() == p1_enemy_id)
+            .unwrap();
+        assert!(
+            !p1_after_block.is_defeated,
+            "DefeatIfBlocked must not defeat P1's unassigned enemy during P0's phase"
+        );
+
+        // 4. Disease, WingsOfNight, and PossessEnemy scope strictly to P0's enemy.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Block;
+            combat.enemies.retain(|e| {
+                e.instance_id.as_str() == p0_enemy_id || e.instance_id.as_str() == p1_enemy_id
+            });
+            for e in &mut combat.enemies {
+                e.enemy_id = EnemyId::from(ENEMY_PROWLERS);
+                e.is_summoner_hidden = false;
+                e.is_defeated = false;
+                e.is_blocked = true;
+                e.attacks_blocked = vec![true];
+            }
+        }
+        let mut q_disease = crate::effect_queue::EffectQueue::new();
+        q_disease.push(CardEffect::Disease, None);
+        q_disease.drain(&mut state, 0);
+        let disease_targets: Vec<_> = state
+            .active_modifiers
+            .iter()
+            .filter_map(|m| match &m.scope {
+                ModifierScope::OneEnemy { enemy_id }
+                    if matches!(m.effect, ModifierEffect::EnemyStat { .. }) =>
+                {
+                    Some(enemy_id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            disease_targets,
+            vec![p0_enemy_id.clone()],
+            "Disease must only apply to P0's blocked enemy"
+        );
+
+        let won_ids = crate::effect_queue::wings_of_night_eligible_enemies_pub(&state, 0);
+        assert_eq!(won_ids, vec![p0_enemy_id.clone()]);
+
+        let mut q_possess = crate::effect_queue::EffectQueue::new();
+        q_possess.push(CardEffect::PossessEnemy, None);
+        q_possess.drain(&mut state, 0);
+        let possess_targets: Vec<_> = state
+            .active_modifiers
+            .iter()
+            .filter_map(|m| match &m.scope {
+                ModifierScope::OneEnemy { enemy_id }
+                    if matches!(m.effect, ModifierEffect::EnemySkipAttack) =>
+                {
+                    Some(enemy_id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            possess_targets,
+            vec![p0_enemy_id],
+            "PossessEnemy must auto-resolve strictly on P0's assigned enemy"
         );
     }
 }

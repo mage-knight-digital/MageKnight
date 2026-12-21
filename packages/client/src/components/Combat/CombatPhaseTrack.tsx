@@ -51,10 +51,12 @@ interface CombatPhaseTrackProps {
   readonly phase: CombatPhase;
   /** Every enemy is defeated, so all that's left is to leave the field. */
   readonly isWon?: boolean;
+  /** Active participant label shown during sequential cooperative city assault. */
+  readonly activeFighterLabel?: string;
 }
 
 /** The four steps of a fight, along the top edge of the table, and what to do in this one. */
-export function CombatPhaseTrack({ phase, isWon = false }: CombatPhaseTrackProps) {
+export function CombatPhaseTrack({ phase, isWon = false, activeFighterLabel }: CombatPhaseTrackProps) {
   const currentIndex = PHASE_STEPS.findIndex((step) => step.phase === phase);
 
   return (
@@ -76,6 +78,7 @@ export function CombatPhaseTrack({ phase, isWon = false }: CombatPhaseTrackProps
         })}
       </ol>
       <p className="phase-track__instruction" aria-live="polite">
+        {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
         {isWon ? FIGHT_WON : PHASE_STEPS[currentIndex]?.instruction}
       </p>
     </section>

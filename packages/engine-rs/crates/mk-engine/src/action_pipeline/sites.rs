@@ -1185,6 +1185,16 @@ pub(super) fn apply_use_banner_fear(
                     enemy_instance_id.as_str()
                 ))
             })?;
+        if !crate::combat_resolution::player_faces_enemy(
+            combat,
+            state.players[player_idx].id.as_str(),
+            enemy,
+        ) {
+            return Err(ApplyError::InternalError(format!(
+                "UseBannerFear: enemy '{}' is not assigned to player",
+                enemy_instance_id.as_str()
+            )));
+        }
         if enemy.is_volkare()
             || crate::combat_resolution::enemy_definition(enemy)
                 .is_some_and(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))

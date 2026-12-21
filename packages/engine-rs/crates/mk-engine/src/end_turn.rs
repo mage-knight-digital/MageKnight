@@ -1621,6 +1621,7 @@ pub fn concede_game(
 
     undo_stack.clear();
     state.pending_cooperative_assault = None;
+    state.cooperative_assault = None;
     state.pending_cooperative_assault_end_turn = None;
     for player in &mut state.players {
         player.pending = PendingQueue::new();
@@ -1888,6 +1889,7 @@ pub(crate) fn end_round_with_offer_choices(
     state.end_of_round_announced_by = None;
     state.players_with_final_turn.clear();
     state.pending_cooperative_assault = None;
+    state.cooperative_assault = None;
     state.pending_volkare_attack = None;
     state.pending_cooperative_assault_end_turn = None;
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);

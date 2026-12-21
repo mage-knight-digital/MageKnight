@@ -3055,27 +3055,65 @@ mod tests {
             .collect();
         session.state.current_player_index = 0;
         let tokens = [1, 2].map(|n| EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, n)));
-        mk_engine::combat::execute_enter_combat(
+        let city_pos = mk_types::hex::HexCoord::new(2, 0);
+        session.state.map.hexes.insert(
+            city_pos.key(),
+            mk_types::state::HexState {
+                coord: city_pos,
+                terrain: mk_types::enums::Terrain::Plains,
+                tile_id: mk_types::enums::TileId::Core5GreenCity,
+                site: Some(mk_types::state::Site {
+                    site_type: mk_types::enums::SiteType::City,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    city_color: Some(mk_types::enums::BasicManaColor::Green),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: Default::default(),
+                enemies: tokens
+                    .iter()
+                    .map(|token_id| mk_types::state::HexEnemy {
+                        token_id: token_id.clone(),
+                        color: mk_types::enums::EnemyColor::Green,
+                        is_revealed: false,
+                    })
+                    .collect(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        session.state.players[0].position = Some(mk_types::hex::HexCoord::new(1, 0));
+        session.state.players[1].position = Some(mk_types::hex::HexCoord::new(2, -1));
+        session.state.players[0].hand = vec![mk_types::ids::CardId::from(mk_data::cards::CARD_MARCH)];
+        session.state.players[1].hand = vec![mk_types::ids::CardId::from(mk_data::cards::CARD_MARCH)];
+        session.state.players[0].move_points = 2;
+
+        mk_engine::cooperative_assault::apply_propose(
             &mut session.state,
             0,
-            &tokens,
-            false,
-            None,
-            Default::default(),
+            city_pos,
+            &[1],
+            &[(0, 1), (1, 1)],
         )
         .unwrap();
-        let combat = session.state.combat.as_mut().unwrap();
-        combat.phase = CombatPhase::AssignDamage;
-        combat.enemy_assignments = Some(
-            session
-                .state
-                .players
-                .iter()
-                .zip(&combat.enemies)
-                .map(|(player, enemy)| (player.id.to_string(), vec![enemy.instance_id.to_string()]))
-                .collect(),
-        );
+        mk_engine::cooperative_assault::apply_respond(&mut session.state, 1, true).unwrap();
 
+        let move_epoch = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::Move {
+                    target: city_pos,
+                    cost: 2,
+                },
+                move_epoch,
+            )
+            .unwrap();
+        {
+            let combat = session.state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+        }
         let epoch = session.state.action_epoch;
         session
             .apply_action(
@@ -3086,8 +3124,20 @@ mod tests {
                 epoch,
             )
             .unwrap();
-        assert_eq!(session.view_player_idx(), 1);
         assert!(session.undo_stack.can_undo());
+        assert!(session.state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+
+        // Advance P0 through EndCombatPhase (Attack) -> real sequential handoff to P1 Pre-Move.
+        let assign_end_epoch = session.state.action_epoch;
+        session
+            .apply_action(&LegalAction::EndCombatPhase, assign_end_epoch)
+            .unwrap();
+        let attack_end_epoch = session.state.action_epoch;
+        session
+            .apply_action(&LegalAction::EndCombatPhase, attack_end_epoch)
+            .unwrap();
+        assert!(session.state.combat.is_none());
+        assert_eq!(session.view_player_idx(), 1);
         let _ = session.make_update();
         let blocked_epoch = session.state.action_epoch;
         let pre_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
@@ -3099,12 +3149,11 @@ mod tests {
         );
         assert_eq!(session.view_player_idx(), 1);
         assert_eq!(session.state.action_epoch, blocked_epoch);
-        assert!(session.undo_stack.can_undo());
+        assert!(!session.undo_stack.can_undo());
         assert_eq!(
             serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
             pre_snapshot
         );
-        assert!(session.state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
     }
 
     #[test]
@@ -3183,17 +3232,30 @@ mod tests {
         .unwrap();
         mk_engine::cooperative_assault::apply_respond(&mut session.state, 1, true).unwrap();
 
-        {
-            let combat = session.state.combat.as_mut().unwrap();
-            combat.phase = CombatPhase::Attack;
-            for enemy in &mut combat.enemies {
-                enemy.is_defeated = true;
+        for p_idx in [0usize, 1] {
+            session.state.players[p_idx].move_points = 2;
+            let move_epoch = session.state.action_epoch;
+            session
+                .apply_action(
+                    &LegalAction::Move {
+                        target: city_pos,
+                        cost: 2,
+                    },
+                    move_epoch,
+                )
+                .unwrap();
+            {
+                let combat = session.state.combat.as_mut().unwrap();
+                combat.phase = CombatPhase::Attack;
+                for enemy in &mut combat.enemies {
+                    enemy.is_defeated = true;
+                }
             }
+            let end_combat_epoch = session.state.action_epoch;
+            session
+                .apply_action(&LegalAction::EndCombatPhase, end_combat_epoch)
+                .unwrap();
         }
-        let end_combat_epoch = session.state.action_epoch;
-        session
-            .apply_action(&LegalAction::EndCombatPhase, end_combat_epoch)
-            .unwrap();
         assert_eq!(session.view_player_idx(), 0);
         assert_eq!(session.hotseat_active_player_id().as_str(), PLAYER_0);
 

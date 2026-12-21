@@ -415,7 +415,7 @@ fn reconcile_combat_tokens(
     }
 }
 
-fn check_city_conquered_scenario_end(state: &mut GameState) {
+pub(crate) fn check_city_conquered_scenario_end(state: &mut GameState) {
     if state.scenario_end_triggered
         || state.scenario_config.end_trigger != ScenarioEndTrigger::CityConquered
     {
@@ -455,6 +455,7 @@ fn resolve_site_conquest(
     state: &mut GameState,
     player_idx: usize,
     summary: &CombatEndSummary,
+    defer_coop_city_resolution: bool,
 ) -> CombatEndOutcomes {
     let mut outcomes = CombatEndOutcomes::default();
     let player_id = state.players[player_idx].id.clone();
@@ -560,7 +561,7 @@ fn resolve_site_conquest(
                             for shield_owner in &summary.city_shield_owners {
                                 hex.shield_tokens.push(shield_owner.clone());
                             }
-                            if summary.site_conquered {
+                            if !defer_coop_city_resolution && summary.site_conquered {
                                 let leader =
                                     crate::end_turn::resolve_city_leader(&hex.shield_tokens)
                                         .cloned();
@@ -602,7 +603,10 @@ fn resolve_site_conquest(
             if outcomes.conquered_site_type == Some(SiteType::City) {
                 check_city_conquered_scenario_end(state);
             }
-            if !summary.site_conquered && summary.is_at_fortified_site {
+            if !defer_coop_city_resolution
+                && !summary.site_conquered
+                && summary.is_at_fortified_site
+            {
                 outcomes.withdraw_to = summary.assault_origin;
             }
         }
@@ -677,10 +681,15 @@ pub(super) fn end_combat(
         .as_deref()
         .map(|combat| summarize_combat_end(combat, &state.scenario_config));
 
+    let defer_coop_city_resolution = summary.as_ref().is_some_and(|s| {
+        s.combat_context == CombatContext::CooperativeAssault
+    }) && state.cooperative_assault.is_some();
+
     let (outcomes, combat_context, participant_player_ids, eliminated_volkare_tokens) =
         if let Some(ref summary) = summary {
             let eliminated_volkare_tokens = reconcile_combat_tokens(state, player_idx, summary);
-            let outcomes = resolve_site_conquest(state, player_idx, summary);
+            let outcomes =
+                resolve_site_conquest(state, player_idx, summary, defer_coop_city_resolution);
             check_mines_liberation_scenario_end(state);
             (
                 outcomes,
@@ -786,11 +795,30 @@ pub(super) fn end_combat(
     }
 
     if combat_context == Some(CombatContext::CooperativeAssault) {
-        crate::cooperative_assault::begin_post_assault_end_turn(
-            state,
-            player_idx,
-            &participant_player_ids,
-        );
+        if state.cooperative_assault.is_some() {
+            let city_coord = state.cooperative_assault.as_ref().map(|c| c.city_coord);
+            let defeated_city_tokens: Vec<EnemyTokenId> = summary
+                .as_ref()
+                .zip(city_coord)
+                .and_then(|(s, coord)| {
+                    s.defeated_map_tokens_by_hex
+                        .iter()
+                        .find(|(h, _)| *h == coord)
+                        .map(|(_, tokens)| tokens.clone())
+                })
+                .unwrap_or_default();
+            crate::cooperative_assault::advance_or_finalize_after_combat(
+                state,
+                player_idx,
+                &defeated_city_tokens,
+            );
+        } else {
+            crate::cooperative_assault::begin_post_assault_end_turn(
+                state,
+                player_idx,
+                &participant_player_ids,
+            );
+        }
     }
 
     if combat_context == Some(CombatContext::Volkare) {

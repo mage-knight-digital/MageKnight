@@ -1095,6 +1095,7 @@ pub fn describe_choice_resolution_semantics(
             let eligible: Vec<_> =
                 crate::skills::skills_complex::forked_lightning_eligible_enemies(
                     combat,
+                    player.id.as_str(),
                     already_targeted,
                 )
                 .collect();

@@ -354,11 +354,17 @@ pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> Resol
 
     let player_id = state.players[player_idx].id.clone();
 
-    // Find all non-Volkare enemies where ALL attacks are blocked (is_blocked = true)
+    // Find all non-Volkare enemies assigned to player where ALL attacks are blocked
     let blocked_enemy_ids: Vec<String> = combat
         .enemies
         .iter()
-        .filter(|e| !e.is_defeated && !e.is_summoner_hidden && !e.is_volkare() && e.is_blocked)
+        .filter(|e| {
+            !e.is_defeated
+                && !e.is_summoner_hidden
+                && !e.is_volkare()
+                && e.is_blocked
+                && crate::combat_resolution::player_faces_enemy(combat, player_id.as_str(), e)
+        })
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -617,11 +623,13 @@ pub(super) fn execute_free_recruit(
     }
 }
 
-/// Find active, visible, non-arcane-immune enemies not yet targeted by Wings of Night.
-pub(super) fn wings_of_night_eligible_enemies(state: &GameState) -> Vec<String> {
+/// Find active, visible, non-arcane-immune enemies assigned to `player_idx`
+/// not yet targeted by Wings of Night.
+pub(crate) fn wings_of_night_eligible_enemies(state: &GameState, player_idx: usize) -> Vec<String> {
     let Some(combat) = state.combat.as_ref() else {
         return Vec::new();
     };
+    let player_id = state.players[player_idx].id.as_str();
 
     let already_targeted: Vec<&str> = state
         .active_modifiers
@@ -646,7 +654,9 @@ pub(super) fn wings_of_night_eligible_enemies(state: &GameState) -> Vec<String> 
         .enemies
         .iter()
         .filter(|e| {
-            is_spell_targetable_enemy(e) && !already_targeted.contains(&e.instance_id.as_str())
+            is_spell_targetable_enemy(e)
+                && crate::combat_resolution::player_faces_enemy(combat, player_id, e)
+                && !already_targeted.contains(&e.instance_id.as_str())
         })
         .map(|e| e.instance_id.to_string())
         .collect()
@@ -674,7 +684,7 @@ fn resolve_wings_of_night_step(
         return ResolveResult::Applied; // Can't afford more targets
     }
 
-    let eligible_enemy_ids = wings_of_night_eligible_enemies(state);
+    let eligible_enemy_ids = wings_of_night_eligible_enemies(state, player_idx);
 
     if eligible_enemy_ids.is_empty() {
         return ResolveResult::Applied; // No more valid targets
@@ -786,10 +796,14 @@ pub(super) fn apply_possess_enemy(state: &mut GameState, player_idx: usize) -> R
         None => return ResolveResult::Skipped,
     };
 
+    let player_id = state.players[player_idx].id.as_str();
     let eligible_enemy_ids: Vec<String> = combat
         .enemies
         .iter()
-        .filter(|e| is_spell_targetable_enemy(e))
+        .filter(|e| {
+            is_spell_targetable_enemy(e)
+                && crate::combat_resolution::player_faces_enemy(combat, player_id, e)
+        })
         .map(|e| e.instance_id.to_string())
         .collect();
 

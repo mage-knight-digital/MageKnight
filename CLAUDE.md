@@ -188,7 +188,7 @@ When resolution pauses, remaining queue entries become a source-attributed conti
 
 4-phase combat: **Ranged/Siege → Block → Assign Damage → Attack**
 
-- `CombatState` (boxed — large, uncommon) tracks enemies, phase, damage, `attack_damage_absorbed` (per-attack unit damage carryover), fortification, city_color, enemy_assignments (cooperative)
+- `CombatState` (boxed — large, uncommon) tracks enemies, phase, damage, `attack_damage_absorbed` (per-attack unit damage carryover), fortification, city_color, `enemy_assignments`, `cooperative_participants`, `active_cooperative_participant_idx` (sequential cooperative assault)
 - Unit damage assignment: non-resistant units take a Wound on any assigned damage > 0 and carry over excess above effective Armor; resistant units (`UnitDefinition.resistances` ∪ `GrantResistances`) subtract Armor without wounding first, then wound and subtract Armor again (`2×Armor` total); any non-wounding absorption (resistance or Banner of Fortitude) sets `PlayerUnit.used_resistance_this_combat` to lock the unit out for the rest of combat
 - City defender bonuses by color: White (+1 Armor), Blue (+2 Attack Ice/Fire), Red (Brutal on Physical), Green (Poison on Physical)
 - Dungeons/Tombs: units cannot participate, night mana rules apply
@@ -235,6 +235,7 @@ Consolidated from 20+ TS fields into:
 - `ActivePending` — single blocking resolution (one at a time)
 - `DeferredPending` — entries that accumulate (rewards, level-ups, fame trackers)
 - `PendingQueue` — owns both, with `has_active()`, `is_empty()` helpers
+- Cooperative Assault Sequential Execution (`GameState::cooperative_assault: Option<CooperativeAssaultState>`, `#471`) — orders participants in cyclic Round Order starting with the proposer (S15), flips Round Order tokens on invitees only (S17), draws face-down city defenders when an explored city has none, gives each participant a Pre-Move window (`state.combat == None`) for cards/healing/skills/voluntary adjacent rampaging challenges (S14), enters the city for fixed `2` Move and `-1` Rep (S10/S18) revealing only their assigned tokens plus provoked/challenged rampagers and pursuers (S12), scopes all enemy-targeting effects/summons/skills via `combat_resolution::player_faces_enemy()`, stacks city shields chronologically (`#474`), and defers conquest/all-participant withdrawal/Step 8 until the final participant finishes (or skips unaffordable `< 2` Move entry). Active-player routing flows through `legal_actions::{turn_owner_player_id, active_player_id, interactive_player_id}` backed by `cooperative_assault::active_cooperative_participant_id()`.
 - Cooperative Assault Step 8 (`GameState::pending_cooperative_assault_end_turn`) — sequences post-assault Healing/Special Effects and `EndTurn` across participants in cyclic Round Order while keeping `current_player_index` on the proposer; turn/client/hotseat active-player routing flows through `legal_actions::{turn_owner_player_id, active_player_id, interactive_player_id}` (backed by `cooperative_assault::cooperative_end_turn_participant()`) and defers `check_round_end`/`advance_turn` until the final participant finishes.
 
 ### Reward System

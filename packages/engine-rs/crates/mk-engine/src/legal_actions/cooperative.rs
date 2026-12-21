@@ -48,6 +48,74 @@ pub(super) fn enumerate_pending_cooperative_assault(
     Some(Vec::new())
 }
 
+/// Enumerate legal actions during the active participant's cooperative assault
+/// Pre-Move window (`state.cooperative_assault.is_some()` and `state.combat.is_none()`).
+///
+/// Allows cards (including Move/Healing), non-combat unit abilities, healing pool,
+/// skills, interactive skill returns, skill flip backs, faction tokens, banners,
+/// voluntary `ChallengeRampaging` for hexes adjacent to the target city (FAQ S14),
+/// fixed-cost `Move { target: city_coord, cost: 2 }` when `move_points >= 2` (FAQ S10),
+/// and `Undo`. Deadlock safeguard: emits `EndTurn` (invoking `skip_unaffordable_entry`)
+/// ONLY when `move_points < 2` and zero other non-Undo actions exist.
+pub(super) fn enumerate_cooperative_pre_move(
+    state: &GameState,
+    player_idx: usize,
+    undo: &UndoStack,
+    actions: &mut Vec<LegalAction>,
+) {
+    let Some(coop) = state.cooperative_assault.as_ref() else {
+        return;
+    };
+    let Some(participant) = coop.participants.get(coop.active_participant_idx) else {
+        return;
+    };
+
+    super::cards::enumerate_normal_cards(state, player_idx, actions);
+    super::units::enumerate_unit_activations(state, player_idx, actions);
+    super::units::enumerate_healing_pool_actions(state, player_idx, actions);
+    super::skills::enumerate_skill_activations(state, player_idx, actions);
+    super::returnable_skills::enumerate_returnable_skills(state, player_idx, actions);
+    super::skills::enumerate_skill_flip_backs(state, player_idx, actions);
+    super::faction_tokens::enumerate_faction_token_actions(state, player_idx, actions);
+    super::turn_options::enumerate_banner_assignments(state, player_idx, actions);
+    super::turn_options::enumerate_banner_courage(state, player_idx, actions);
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING)
+        && !state.players[player_idx].pending.has_active()
+    {
+        actions.push(LegalAction::BeginPeacefulMomentHealing);
+    }
+
+    // Deadlock safeguard: emit EndTurn before optional voluntary challenges when unable
+    // to afford entry and zero other non-Undo actions exist.
+    let move_points = state.players[player_idx].move_points;
+    let can_skip_unaffordable = move_points < 2 && actions.is_empty();
+
+    // Voluntary rampaging challenges around the target city (FAQ S14).
+    for hex in crate::movement::find_adjacent_rampaging_hexes(state, coop.city_coord) {
+        if !participant.challenged_rampaging_hexes.contains(&hex) {
+            actions.push(LegalAction::ChallengeRampaging { hex });
+        }
+    }
+
+    // Fixed-cost city entry (2 Move, ignores Wasteland terrain cost per FAQ S10).
+    if move_points >= 2 && !participant.entered_city {
+        actions.push(LegalAction::Move {
+            target: coop.city_coord,
+            cost: 2,
+        });
+    }
+
+    if can_skip_unaffordable {
+        actions.push(LegalAction::EndTurn);
+    }
+
+    if undo.can_undo() {
+        actions.push(LegalAction::Undo);
+    }
+}
+
 /// Enumerate cooperative assault proposals during a normal turn.
 ///
 /// Emits a Propose variant per valid split of each adjacent unconquered city.
@@ -112,7 +180,7 @@ pub(super) fn enumerate_cooperative_actions(
             continue;
         }
 
-        let garrison_size = hex_state.enemies.len() as u32;
+        let garrison_size = cooperative_assault::city_garrison_size(state, neighbor, hex_state);
         if garrison_size == 0 {
             continue;
         }

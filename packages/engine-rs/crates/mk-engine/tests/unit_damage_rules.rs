@@ -19,7 +19,7 @@ use mk_data::units::{
 use mk_engine::{
     action_pipeline::apply_legal_action,
     combat::execute_enter_combat,
-    cooperative_assault::cooperative_damage_assignee,
+    cooperative_assault::active_cooperative_participant_idx,
     legal_actions::enumerate_legal_actions_with_undo,
     setup::{create_solo_game, create_two_player_game},
     undo::UndoStack,
@@ -1148,15 +1148,17 @@ fn cooperative_assault_split_damage_keeps_assignee_and_blocks_proposer() {
         assignments.insert(state.players[0].id.as_str().to_string(), vec![ENEMY_0.to_string()]);
         assignments.insert(state.players[1].id.as_str().to_string(), vec![ENEMY_1.to_string()]);
         combat.enemy_assignments = Some(assignments);
+        combat.cooperative_participants = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        combat.active_cooperative_participant_idx = Some(1);
         combat.combat_context = CombatContext::CooperativeAssault;
         combat.phase = CombatPhase::AssignDamage;
-        // Proposer's enemy_0 is already blocked so invitee (player 1) is the damage assignee.
+        // Proposer's enemy_0 is already blocked and invitee (player 1) is the active fighter.
         combat.enemies[0].attacks_blocked[0] = true;
         combat.enemies[0].is_blocked = true;
     }
 
     let mut undo = UndoStack::new();
-    assert_eq!(cooperative_damage_assignee(&state), Some(1));
+    assert_eq!(active_cooperative_participant_idx(&state), Some(1));
 
     // Invitee assigns partial damage (3 of 5) to their Peasants -> 2 carryover remains.
     let epoch = state.action_epoch;
@@ -1174,19 +1176,17 @@ fn cooperative_assault_split_damage_keeps_assignee_and_blocks_proposer() {
     .unwrap();
     assert!(state.players[1].units[0].wounded);
     assert_eq!(
-        cooperative_damage_assignee(&state),
+        active_cooperative_participant_idx(&state),
         Some(1),
-        "cooperative_damage_assignee must stay on invitee while 2 carryover damage remains"
+        "active cooperative participant must stay on invitee while 2 carryover damage remains"
     );
 
-    // Proposer has no legal actions and direct EndCombatPhase is rejected.
+    // Proposer has no legal actions while invitee is the active cooperative fighter.
     let p0_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(p0_legal.actions.is_empty());
-    let epoch = state.action_epoch;
-    assert!(
-        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).is_err(),
-        "Proposer's EndCombatPhase must stay blocked until invitee finishes assigning carryover"
-    );
+    // Invitee cannot end AssignDamage while 2 carryover damage remains.
+    let p1_legal_mid = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(!p1_legal_mid.actions.contains(&LegalAction::EndCombatPhase));
 
     // Invitee finishes assigning the remaining 2 damage to their Hero -> 1 wound.
     let p1_wounds_before = state.players[1]
@@ -1212,13 +1212,12 @@ fn cooperative_assault_split_damage_keeps_assignee_and_blocks_proposer() {
         .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(p1_wounds_after - p1_wounds_before, 1);
-    assert_eq!(cooperative_damage_assignee(&state), None);
 
-    // Now proposer's EndCombatPhase is legal and advances to Attack.
-    let p0_legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    assert!(p0_legal_after.actions.contains(&LegalAction::EndCombatPhase));
+    // Now invitee's EndCombatPhase is legal and advances to Attack.
+    let p1_legal_after = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(p1_legal_after.actions.contains(&LegalAction::EndCombatPhase));
     let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
     assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
 }
 

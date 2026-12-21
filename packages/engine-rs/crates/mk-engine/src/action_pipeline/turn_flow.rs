@@ -74,6 +74,14 @@ pub(super) fn apply_move(
     target: mk_types::hex::HexCoord,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    if crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx) {
+        crate::cooperative_assault::apply_city_entry(state, player_idx, target, undo_stack)?;
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
     movement::execute_move(state, player_idx, target)
         .map(|move_result| {
             if move_result.revealed_information {
@@ -210,6 +218,14 @@ pub(super) fn apply_challenge_rampaging(
     player_idx: usize,
     hex: mk_types::hex::HexCoord,
 ) -> Result<ApplyResult, ApplyError> {
+    if crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx) {
+        crate::cooperative_assault::apply_pre_move_challenge_rampaging(state, player_idx, hex)?;
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
     let pos = state.players[player_idx]
         .position
         .ok_or_else(|| ApplyError::InternalError("ChallengeRampaging: player has no position".into()))?;
@@ -453,6 +469,14 @@ pub(super) fn apply_announce_end_of_round(
 }
 
 pub(super) fn apply_end_turn(state: &mut GameState, player_idx: usize) -> Result<ApplyResult, ApplyError> {
+    if crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx) {
+        crate::cooperative_assault::skip_unaffordable_entry(state, player_idx)?;
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
     end_turn_result_to_apply(end_turn::end_turn(state, player_idx), state)
 }
 

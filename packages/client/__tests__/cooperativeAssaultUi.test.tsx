@@ -22,11 +22,14 @@ import { evaluateActionDispatch } from "../src/contexts/GameProvider";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { PixiAppProvider } from "../src/contexts/PixiAppContext";
+import { CombatOverlay } from "../src/components/Combat/CombatOverlay";
 import {
   CooperativeAssaultOverlay,
   buildCooperativeAssaultModel,
 } from "../src/components/Overlays/CooperativeAssaultOverlay";
 import { WaitingOverlay } from "../src/components/WaitingOverlay";
+import { CombatPhaseTrack } from "../src/components/Combat/CombatPhaseTrack";
 import {
   LOBBY_STATUS_STARTED,
   SESSION_MODE_REPLAY,
@@ -42,6 +45,8 @@ import {
   type ClientGameState as WireClientGameState,
 } from "../src/rust/types";
 import {
+  createCombatEnemy,
+  createCombatState,
   createMinimalPlayer,
   createMinimalState,
   createMockGameContext,
@@ -1728,6 +1733,85 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       });
       expect(tab.defaultPrevented).toBe(false);
       expect(Object.is(document.activeElement, stepButton)).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders activeFighterLabel prefix in CombatPhaseTrack during cooperative combat", () => {
+    const dom = mountInDom(
+      <CombatPhaseTrack
+        phase={COMBAT_PHASE_RANGED_SIEGE}
+        activeFighterLabel="Cooperative assault: tovak"
+      />
+    );
+    try {
+      expect(dom.container.textContent).toContain("Cooperative assault: tovak —");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders cooperative city assault waiting copy in WaitingOverlay for non-active players", () => {
+    const state = createMinimalState({
+      turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+      currentPlayerId: TEST_PLAYER_1,
+      players: [
+        createMinimalPlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+        createMinimalPlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
+      ],
+      cooperativeAssault: {
+        cityCoord: CITY_COORD,
+        participants: [TEST_PLAYER_0, TEST_PLAYER_1],
+        activeParticipantId: TEST_PLAYER_1,
+      },
+    });
+    const dom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(state, [], () => {}, { myPlayerId: TEST_PLAYER_0 })}
+      >
+        <WaitingOverlay />
+      </GameContext.Provider>
+    );
+    try {
+      expect(dom.container.textContent).toContain(
+        `Waiting for ${HERO_TOVAK}'s cooperative city assault...`
+      );
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("uses activeCooperativeParticipantId in CombatOverlay when viewer differs from active fighter", () => {
+    const combat = createCombatState({
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      enemies: [createCombatEnemy({ instanceId: "enemy_0", name: "Prowlers" })],
+      cooperativeParticipants: [TEST_PLAYER_0, TEST_PLAYER_1],
+      activeCooperativeParticipantId: TEST_PLAYER_1,
+    });
+    const state = createMinimalState({
+      turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+      currentPlayerId: TEST_PLAYER_0,
+      players: [
+        createMinimalPlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+        createMinimalPlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
+      ],
+      combat,
+    });
+    const dom = mountInDom(
+      <OverlayProvider>
+        <PixiAppProvider>
+          <GameContext.Provider
+            value={createMockGameContext(state, [], () => {}, { myPlayerId: TEST_PLAYER_0 })}
+          >
+            <CombatOverlay combat={combat} />
+          </GameContext.Provider>
+        </PixiAppProvider>
+      </OverlayProvider>
+    );
+    try {
+      expect(dom.container.textContent).toContain(`Cooperative assault: ${HERO_TOVAK} —`);
+      expect(dom.container.textContent).not.toContain(`Cooperative assault: ${HERO_ARYTHEA}`);
     } finally {
       dom.unmount();
     }

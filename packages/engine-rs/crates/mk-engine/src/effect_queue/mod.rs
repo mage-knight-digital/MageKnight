@@ -37,6 +37,10 @@ mod choice_resolution;
 pub(crate) mod call_to_arms;
 mod card_queries;
 mod conditions;
+#[cfg(test)]
+pub(crate) use conditions::{
+    evaluate_condition as evaluate_condition_pub, evaluate_scaling as evaluate_scaling_pub,
+};
 pub(crate) use atomic::{
     add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, change_reputation,
     consume_golden_grail_fame, remove_wounds_from_hand,
@@ -53,6 +57,8 @@ mod peaceful_moment;
 mod resolve;
 mod spells;
 pub(crate) use spells::apply_pending_possess_attacks;
+#[cfg(test)]
+pub(crate) use spells::wings_of_night_eligible_enemies as wings_of_night_eligible_enemies_pub;
 mod spell_forge;
 mod training;
 mod tome_of_all_spells;

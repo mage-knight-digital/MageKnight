@@ -908,7 +908,7 @@ pub(crate) fn register_revealed_cities_with_color(
 ///
 /// Uses the city garrison table to determine which enemy colors to draw,
 /// then draws tokens from the appropriate piles. Enemies are placed face-down.
-fn draw_city_defenders(
+pub(crate) fn draw_city_defenders(
     state: &mut GameState,
     target: HexCoord,
     city_color: Option<BasicManaColor>,

@@ -7,6 +7,8 @@
 //! - Unrevealed tile identities
 //! - Internal engine state (rng, modifiers, etc.)
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::enums::*;
@@ -80,6 +82,10 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub pending_cooperative_assault: Option<ClientCooperativeAssaultProposal>,
+    /// Active sequential cooperative city assault state (Pre-Move and Combat).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub cooperative_assault: Option<ClientCooperativeAssaultState>,
     /// Active pursuing enemies on the map (Shades of Tezla).
     #[serde(default)]
     pub pursuing_enemies: Vec<ClientPursuingEnemy>,
@@ -122,6 +128,21 @@ pub struct ClientCooperativeAssaultProposal {
     pub distribution: Vec<ClientCooperativeDistributionEntry>,
     pub accepted_player_ids: Vec<PlayerId>,
     pub accepted_player_idxs: Vec<usize>,
+}
+
+/// Filtered active sequential cooperative city assault state visible to all players.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientCooperativeAssaultState {
+    pub city_coord: HexCoord,
+    pub participants: Vec<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub active_participant_id: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub challenged_rampaging_hexes: Option<Vec<HexCoord>>,
 }
 
 /// Single participant's enemy count in a cooperative assault proposal.
@@ -467,6 +488,18 @@ pub struct ClientCombatState {
     /// Volkare's personal attack has no remaining work in the current phase.
     #[serde(default)]
     pub is_combat_won: bool,
+    /// Participants in cyclic Round Order during sequential cooperative city assault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub cooperative_participants: Option<Vec<PlayerId>>,
+    /// Currently fighting participant during sequential cooperative city assault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub active_cooperative_participant_id: Option<PlayerId>,
+    /// Per-player enemy instance ID assignments during cooperative combat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub enemy_assignments: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// Combat enemy with hydrated definition fields.

@@ -1009,19 +1009,24 @@ fn end_combat_phase_rejects_unresolved_cooperative_damage_preserving_state_and_u
         combat.phase = CombatPhase::AssignDamage;
         let e0 = combat.enemies[0].instance_id.clone();
         let e1 = combat.enemies[1].instance_id.clone();
-        combat.enemies[0].attacks_damage_assigned[0] = true;
-        combat.enemies[0].damage_assigned = true;
+        combat.enemies[0].attacks_damage_assigned[0] = false;
+        combat.enemies[0].damage_assigned = false;
         let mut assignments = std::collections::BTreeMap::new();
         assignments.insert(p0_id.as_str().to_string(), vec![e0.as_str().to_string()]);
         assignments.insert(p1_id.as_str().to_string(), vec![e1.as_str().to_string()]);
         combat.enemy_assignments = Some(assignments);
+        combat.cooperative_participants = vec![p0_id, p1_id];
+        combat.active_cooperative_participant_idx = Some(0);
     }
     undo.save(&state);
     let epoch = state.action_epoch;
 
     let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
         .unwrap_err();
-    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(
+        err,
+        ApplyError::InternalError("EndCombatPhase: unassigned enemy damage remains".into())
+    );
     assert_eq!(state.action_epoch, epoch);
     assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
     assert_eq!(undo.depth(), 1, "rejected EndCombatPhase must roll back speculative save");

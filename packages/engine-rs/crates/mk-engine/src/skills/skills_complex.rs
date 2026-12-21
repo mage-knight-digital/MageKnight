@@ -1874,7 +1874,10 @@ pub(crate) fn curse_eligible_enemies<'a>(
     let player_id = &state.players[player_idx].id;
     let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
     combat.enemies.iter().filter(move |e| {
-        if e.is_defeated || e.is_volkare() {
+        if e.is_defeated
+            || e.is_volkare()
+            || !combat_resolution::player_faces_enemy(combat, player_id.as_str(), e)
+        {
             return false;
         }
         if !is_ranged_siege {
@@ -2063,16 +2066,18 @@ pub(crate) fn execute_curse_attack_index(
 // Forked Lightning skill handler (iterative loop)
 // =============================================================================
 
-/// Eligible undefeated, non-Volkare enemies for Braevalar's Forked Lightning
-/// not yet included in `already_targeted`. Shared across skill activation,
-/// execution, and `choice_description` so labels and indices never drift.
+/// Eligible undefeated, non-Volkare enemies assigned to `player_id` for
+/// Braevalar's Forked Lightning not yet included in `already_targeted`.
+/// Shared across skill activation, execution, and `choice_description` so labels and indices never drift.
 pub(crate) fn forked_lightning_eligible_enemies<'a>(
     combat: &'a CombatState,
+    player_id: &'a str,
     already_targeted: &'a [String],
 ) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
     combat.enemies.iter().filter(move |e| {
         !e.is_defeated
             && !e.is_volkare()
+            && combat_resolution::player_faces_enemy(combat, player_id, e)
             && !already_targeted
                 .iter()
                 .any(|targeted| targeted.as_str() == e.instance_id.as_str())
@@ -2086,12 +2091,13 @@ pub(crate) fn apply_forked_lightning(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
+    let player_id = state.players[player_idx].id.as_str();
     let combat = state
         .combat
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Forked Lightning: not in combat".into()))?;
 
-    let eligible: Vec<String> = forked_lightning_eligible_enemies(combat, &[])
+    let eligible: Vec<String> = forked_lightning_eligible_enemies(combat, player_id, &[])
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
 
@@ -2156,12 +2162,13 @@ pub(crate) fn execute_forked_lightning_target(
 ) {
     use mk_types::pending::ChoiceResolution;
 
-    // Build eligible list (alive, non-Volkare, not already targeted)
+    // Build eligible list (alive, non-Volkare, assigned to player, not already targeted)
+    let player_id = state.players[player_idx].id.as_str();
     let eligible: Vec<String> = {
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
-        forked_lightning_eligible_enemies(combat, already_targeted)
+        forked_lightning_eligible_enemies(combat, player_id, already_targeted)
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };
@@ -2189,11 +2196,12 @@ pub(crate) fn execute_forked_lightning_target(
     let new_remaining = remaining - 1;
 
     // Check if we can pick more
+    let player_id = state.players[player_idx].id.as_str();
     let next_eligible: Vec<String> = {
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
-        forked_lightning_eligible_enemies(combat, &new_targeted)
+        forked_lightning_eligible_enemies(combat, player_id, &new_targeted)
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
     };

@@ -45,7 +45,9 @@ export function findEnemyDealingDamage(
 
 /**
  * The enemies an attack can be aimed at, in the exact order the engine numbers
- * them. None while the player is picking something else, such as dice.
+ * them. The engine already scopes `eligibleAttackTargets` via `player_faces_enemy`
+ * (including summoned enemies) during cooperative combat. None while the player
+ * is picking something else, such as dice.
  */
 export function getAttackTargets(combat: ClientCombatState): readonly (ClientCombatEnemy | undefined)[] {
   return (combat.eligibleAttackTargets ?? []).map((instanceId) =>
