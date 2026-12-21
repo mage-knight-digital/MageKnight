@@ -34,6 +34,7 @@ export function HandSubsetPicker({ pendingKind, question, note }: HandSubsetPick
 
   return (
     <PiecePicker
+      testId={`${pendingKind}-overlay`}
       question={question}
       note={hand.length > 0 ? note : "Your hand is empty."}
       groups={[{
@@ -47,6 +48,9 @@ export function HandSubsetPicker({ pendingKind, question, note }: HandSubsetPick
             artId: cardId,
             name,
             caption: name,
+            ariaLabel: `${name} (Card ${index + 1})`,
+            handIndex: index,
+            testId: `${pendingKind}-card-${index}`,
             isPicked: picked.has(index),
             onPick: action ? () => sendAction(action) : undefined,
           };

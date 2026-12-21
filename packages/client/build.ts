@@ -4,13 +4,19 @@
  */
 
 import { rm, mkdir, cp, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 const ROOT = import.meta.dir;
-const DIST = join(ROOT, "dist");
+const OUT_DIR_NAME = process.env["MK_CLIENT_OUT_DIR"]?.trim() || "dist";
+const DIST = resolve(ROOT, OUT_DIR_NAME);
+if (DIST === ROOT || !DIST.startsWith(`${ROOT}${sep}`)) {
+  throw new Error(`MK_CLIENT_OUT_DIR must resolve to a subdirectory of ${ROOT}: ${OUT_DIR_NAME}`);
+}
 const PUBLIC = join(ROOT, "public");
 const mkBundleAssets = process.env["MK_BUNDLE_ASSETS"];
 const BUNDLE_ASSETS = mkBundleAssets === "1" || mkBundleAssets === "true";
+const mkE2eBridge = process.env["MK_E2E_BRIDGE"];
+const E2E_BRIDGE = mkE2eBridge === "1" || mkE2eBridge === "true";
 const ASSETS_BASE_URL = process.env["MK_ASSETS_BASE_URL"];
 const RUST_SERVER_URL = process.env["MK_RUST_SERVER_URL"];
 
@@ -46,10 +52,11 @@ async function build() {
     target: "browser",
     format: "esm",
     minify: true,
-    sourcemap: "external",
+    sourcemap: E2E_BRIDGE ? "external" : "none",
     splitting: true,
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
+      "__MK_E2E__": JSON.stringify(E2E_BRIDGE),
       "import.meta.env": JSON.stringify({
         DEV: false,
         PROD: true,

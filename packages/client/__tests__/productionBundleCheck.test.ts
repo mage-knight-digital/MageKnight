@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const clientRoot = join(repoRoot, "packages/client");
@@ -251,6 +251,8 @@ describe("production bundle check", () => {
       MK_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
     };
     delete buildEnv["MK_BUNDLE_ASSETS"];
+    delete buildEnv["MK_E2E_BRIDGE"];
+    delete buildEnv["MK_CLIENT_OUT_DIR"];
 
     const buildResult = Bun.spawnSync(["bun", "run", "./build.ts"], {
       cwd: clientRoot,
@@ -329,6 +331,93 @@ describe("production bundle check", () => {
       const stderr = result.stderr.toString();
       expect(stderr).toContain(legacy);
       expect(stderr).toContain(replacement);
+    }
+  });
+
+  it("rejects bundles containing E2E bridge symbols", async () => {
+    for (const marker of ["__MK_E2E__", "__mkE2E__", "mk-e2e-bridge"] as const) {
+      const bundleDir = await createValidBundleDir();
+      await writeFile(
+        join(bundleDir, "chunk.js"),
+        `const api = 'wss://api.mageknightdigital.app/ws';\nwindow.${marker.replaceAll("-", "_")} = "${marker}";\n`
+      );
+      const result = runBundleCheck(bundleDir);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain("E2E bridge references");
+    }
+  });
+
+  it("rejects sourcemaps containing E2E bridge references", async () => {
+    const bundleDir = await createValidBundleDir();
+    await writeFile(
+      join(bundleDir, "chunk.js.map"),
+      JSON.stringify({ version: 3, sources: ["../src/e2e/bridge.ts"], sourcesContent: ["__MK_E2E__"] })
+    );
+    const result = runBundleCheck(bundleDir);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("E2E bridge references");
+  });
+
+  it("keeps dist-e2e bridge build separate from ordinary dist and strips bridge symbols from dist", async () => {
+    const e2eOutDir = await mkdtemp(join(clientRoot, ".tmp-dist-e2e-"));
+    tempDirs.push(e2eOutDir);
+
+    const e2eBuild = Bun.spawnSync(["bun", "run", "./build.ts"], {
+      cwd: clientRoot,
+      env: {
+        ...process.env,
+        MK_CLIENT_OUT_DIR: basename(e2eOutDir),
+        MK_E2E_BRIDGE: "1",
+        MK_ASSETS_BASE_URL: "/assets",
+        MK_RUST_SERVER_URL: "ws://invalid.invalid/ws",
+      },
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(e2eBuild.exitCode).toBe(0);
+
+    const e2eEntries = await readdir(e2eOutDir);
+    const e2eJs = (
+      await Promise.all(
+        e2eEntries.filter((n) => n.endsWith(".js")).map((n) => readFile(join(e2eOutDir, n), "utf8"))
+      )
+    ).join("\n");
+    expect(e2eJs).toContain("__mkE2E__");
+
+    const prodEnv: Record<string, string | undefined> = {
+      ...process.env,
+      MK_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
+    };
+    delete prodEnv["MK_E2E_BRIDGE"];
+    delete prodEnv["MK_CLIENT_OUT_DIR"];
+    delete prodEnv["MK_BUNDLE_ASSETS"];
+
+    const prodBuild = Bun.spawnSync(["bun", "run", "./build.ts"], {
+      cwd: clientRoot,
+      env: prodEnv,
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(prodBuild.exitCode).toBe(0);
+    const distEntries = await readdir(clientDistDir);
+    expect(distEntries.some((name) => name.endsWith(".map"))).toBe(false);
+    expect(runBundleCheck(clientDistDir).exitCode).toBe(0);
+  });
+
+  it("rejects MK_CLIENT_OUT_DIR values that do not resolve to a subdirectory", () => {
+    for (const invalidOutDir of [".", "../x"] as const) {
+      const result = Bun.spawnSync(["bun", "run", "./build.ts"], {
+        cwd: clientRoot,
+        env: {
+          ...process.env,
+          MK_CLIENT_OUT_DIR: invalidOutDir,
+          MK_RUST_SERVER_URL: "wss://api.mageknightdigital.app/ws",
+        },
+        stderr: "pipe",
+        stdout: "pipe",
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain("must resolve to a subdirectory");
     }
   });
 });

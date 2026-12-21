@@ -30,6 +30,8 @@ export interface PieceProps {
   /** Gold is for the pieces that cost something or stand out from the rest of the row. */
   readonly hasGoldCaption?: boolean;
   readonly testId?: string;
+  readonly ariaLabel?: string;
+  readonly handIndex?: number;
 }
 
 function drawWarmedSprite(
@@ -64,7 +66,7 @@ function drawWarmedSprite(
   }
 }
 
-export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId }: PieceProps) {
+export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId, ariaLabel, handIndex }: PieceProps) {
   const art = getSkillArt(kind, artId);
   const spriteData = getPieceSpriteData(kind, artId);
   const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
@@ -135,8 +137,10 @@ export function Piece({ kind, artId, name, height, caption, detail, isPicked, on
       className="piece piece--pickable"
       onClick={onPick}
       disabled={!onPick}
+      aria-label={ariaLabel}
       aria-pressed={isPicked}
       data-testid={testId}
+      data-hand-index={handIndex}
       data-card-id={art ? undefined : artId}
       data-skill-id={art ? artId : undefined}
     >

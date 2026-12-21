@@ -266,3 +266,138 @@ jobs:
           python -m unittest discover -s packages/python-sdk/tests -p test_reporting.py
           python -m unittest discover -s packages/python-sdk/tests -p test_viewer_ndjson_index.py
           python -m unittest discover -s packages/python-sdk/tests -p test_viewer_replay_conversion.py
+
+  browser-e2e:
+    name: Browser E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      ASSET_ROOT: ${{ github.workspace }}/e2e/.assets
+      # Playwright 1.58.2 lacks an Ubuntu 26.04 host entry.
+      PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: ubuntu24.04-x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.22.0
+
+      - name: Setup Bun 1.3.9
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.9
+
+      - name: Cache verified E2E assets
+        id: assets
+        uses: actions/cache@v6
+        with:
+          path: e2e/.assets
+          key: e2e-assets-${{ hashFiles('e2e/assets-manifest.json') }}
+
+      - name: Resolve asset availability (same-repo fetch or fork cache-only)
+        id: asset-gate
+        shell: bash
+        env:
+          IS_SAME_REPO: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          CACHE_HIT: ${{ steps.assets.outputs.cache-hit }}
+        run: |
+          if [[ "$CACHE_HIT" == "true" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$IS_SAME_REPO" == "true" ]]; then
+            bun e2e/src/assets.ts fetch "$ASSET_ROOT"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Fork PR asset cache miss; skipping Browser E2E without external R2 downloads."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify E2E asset manifest and bytes
+        if: steps.asset-gate.outputs.ready == 'true'
+        run: bun e2e/src/assets.ts verify "$ASSET_ROOT"
+
+      - name: Cache Bun dependencies
+        if: steps.asset-gate.outputs.ready == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.bun/install/cache
+            node_modules
+            packages/*/node_modules
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install workspace dependencies
+        if: steps.asset-gate.outputs.ready == 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Build shared package
+        if: steps.asset-gate.outputs.ready == 'true'
+        run: bun run --filter @mage-knight/shared build
+
+      - name: Typecheck E2E harness
+        if: steps.asset-gate.outputs.ready == 'true'
+        run: bun run typecheck:e2e
+
+      - name: Build E2E client bundle
+        if: steps.asset-gate.outputs.ready == 'true'
+        env:
+          MK_CLIENT_OUT_DIR: dist-e2e
+          MK_E2E_BRIDGE: "1"
+          MK_ASSETS_BASE_URL: /assets
+          MK_RUST_SERVER_URL: ws://invalid.invalid/ws
+        run: bun run --filter @mage-knight/client build
+
+      - name: Setup Rust stable
+        if: steps.asset-gate.outputs.ready == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo (packages/engine-rs)
+        if: steps.asset-gate.outputs.ready == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/engine-rs
+
+      - name: Build mk-server release binary
+        if: steps.asset-gate.outputs.ready == 'true'
+        run: cargo build --release --locked -p mk-server --bin mk-server --manifest-path packages/engine-rs/Cargo.toml
+
+      - name: Run harness negative checks
+        if: steps.asset-gate.outputs.ready == 'true'
+        run: node e2e/tests/harness-checks.mjs
+
+      - name: Cache Playwright Chromium browser
+        if: steps.asset-gate.outputs.ready == 'true'
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+      - name: Install Playwright Chromium dependencies
+        if: steps.asset-gate.outputs.ready == 'true'
+        run: node ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run Playwright browser smoke tests
+        if: steps.asset-gate.outputs.ready == 'true'
+        env:
+          MK_E2E_ASSETS_DIR: ${{ env.ASSET_ROOT }}
+          MK_SERVER_BIN: ${{ github.workspace }}/packages/engine-rs/target/release/mk-server
+        run: node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --retries=0 --fail-on-flaky-tests
+
+      - name: Upload Playwright failure artifacts
+        if: failure() && steps.asset-gate.outputs.ready == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-e2e-artifacts-${{ github.sha }}
+          path: |
+            test-results
+            playwright-report
+          if-no-files-found: ignore
+          retention-days: 14

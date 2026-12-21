@@ -25,9 +25,11 @@ build/
 test-results/
 playwright-report/
 coverage/
+e2e/.assets/
 
 # Game assets (potentially copyrighted, symlinked in worktrees)
 packages/client/public
+packages/client/dist-e2e/
 packages/client/e2e/screenshots/
 packages/client/build.d.ts
 packages/client/build.js

@@ -54,6 +54,14 @@ import type { WorldLayers } from "./pixi/types";
 import { AnimationManager } from "./pixi/animations";
 import { ParticleManager } from "./pixi/particles";
 import { BackgroundAtmosphere } from "./pixi/background";
+import { canvasPointToViewportPoint } from "../../utils/pixiCoordinates";
+import { getPlaceholderFallbackCount } from "../../utils/pixiTextureLoader";
+import {
+  IS_E2E_BRIDGE_ENABLED,
+  registerE2EBoardProvider,
+  registerE2EIntroProvider,
+  registerE2ERendererProvider,
+} from "../../e2e/bridge";
 
 // Rendering modules
 import {
@@ -114,7 +122,7 @@ export function PixiHexGrid({
   const { state, sendAction, myPlayerId, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
-  const { startIntro, isIntroComplete } = useGameIntro();
+  const { startIntro, isIntroComplete, phase: introPhase } = useGameIntro();
   const { emit: emitAnimationEvent } = useAnimationDispatcher();
   const { playCinematic, isInCinematic } = useCinematic();
   const { isOverlayActive } = useOverlay();
@@ -437,6 +445,22 @@ export function PixiHexGrid({
 
   // Interactive layer updates
   const mapHexes = state?.map.hexes ?? null;
+  const renderedEpochRef = useRef<number | null>(null);
+  const introStatusRef = useRef({ phase: introPhase, isIntroComplete, isBoardLoading: isLoading });
+  const boardSnapshotRef = useRef<{
+    mapHexes: typeof mapHexes;
+    playerPosition: HexCoord | null;
+    getMoveHighlight: typeof getMoveHighlight;
+  }>({ mapHexes, playerPosition: playerPosition ?? null, getMoveHighlight });
+
+  useEffect(() => {
+    introStatusRef.current = { phase: introPhase, isIntroComplete, isBoardLoading: isLoading };
+  }, [introPhase, isIntroComplete, isLoading]);
+
+  useEffect(() => {
+    boardSnapshotRef.current = { mapHexes, playerPosition: playerPosition ?? null, getMoveHighlight };
+  }, [mapHexes, playerPosition, getMoveHighlight]);
+
   useEffect(() => {
     if (!isInitialized || !mapHexes || !layersRef.current) return;
 
@@ -469,10 +493,12 @@ export function PixiHexGrid({
     renderGhostHexes(layers, exploreTargets, handleExploreClick);
     renderReachabilityBoundary(layers, reachableHexes, validMoveTargets, player?.position ?? null, debugDisplaySettings.showBoundaryEdges);
     renderPathPreview(layers, pathPreview, isPathTerminal);
+    renderedEpochRef.current = epoch;
   }, [
     isInitialized,
     isIntroComplete,
     mapHexes,
+    epoch,
     hoveredHex,
     pathPreview,
     isPathTerminal,
@@ -491,6 +517,79 @@ export function PixiHexGrid({
     revealingUpdateCounter, // Force re-run when revealing state changes
     handleOpenSitePanel,
   ]);
+
+  useEffect(() => {
+    if (!IS_E2E_BRIDGE_ENABLED) return;
+    const unsubIntro = registerE2EIntroProvider(() => ({ ...introStatusRef.current }));
+    const unsubBoard = registerE2EBoardProvider(() => {
+      const app = appRef.current;
+      const world = worldRef.current;
+      const rect = app?.canvas?.getBoundingClientRect();
+      const screen = app?.screen;
+      const snapshot = boardSnapshotRef.current;
+      const toViewport = (coord: HexCoord) => {
+        if (!world || !rect || !screen) return null;
+        const globalPos = world.toGlobal(hexToPixel(coord));
+        return canvasPointToViewportPoint(rect, screen, globalPos.x, globalPos.y);
+      };
+      const heroViewportPoint = snapshot.playerPosition ? toViewport(snapshot.playerPosition) : null;
+      const hexTargets = snapshot.mapHexes
+        ? Object.keys(snapshot.mapHexes)
+            .sort()
+            .flatMap((key) => {
+              const hex = snapshot.mapHexes?.[key];
+              if (!hex) return [];
+              const viewportPoint = toViewport(hex.coord);
+              if (!viewportPoint) return [];
+              const highlight = snapshot.getMoveHighlight(hex.coord);
+              return [{
+                key,
+                q: hex.coord.q,
+                r: hex.coord.r,
+                isReachable: highlight.type !== "none",
+                isAdjacent: highlight.type === "adjacent",
+                viewportPoint,
+              }];
+            })
+        : [];
+      return {
+        renderedEpoch: renderedEpochRef.current,
+        isSettling:
+          (animationManagerRef.current?.activeCount ?? 0) > 0 ||
+          revealingHexKeysRef.current.size > 0,
+        heroCoord: snapshot.playerPosition
+          ? { q: snapshot.playerPosition.q, r: snapshot.playerPosition.r }
+          : null,
+        heroViewportPoint,
+        hexTargets,
+      };
+    });
+    let latchedGlError: number | null = null;
+    const unsubRenderer = registerE2ERendererProvider(() => {
+      const app = appRef.current;
+      const renderer = app?.renderer as
+        | { type?: number; gl?: WebGLRenderingContext }
+        | undefined;
+      const gl = renderer?.gl ?? null;
+      if (gl && (latchedGlError === null || latchedGlError === 0)) {
+        const currentError = gl.getError();
+        if (currentError !== 0 || latchedGlError === null) {
+          latchedGlError = currentError;
+        }
+      }
+      return {
+        rendererType: typeof renderer?.type === "number" ? renderer.type : null,
+        maxTextureSize: gl ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) : null,
+        glError: latchedGlError,
+        placeholderTexturesDetected: getPlaceholderFallbackCount(),
+      };
+    });
+    return () => {
+      unsubIntro();
+      unsubBoard();
+      unsubRenderer();
+    };
+  }, [revealingHexKeysRef]);
 
   // Get hex data for tooltip
   const tooltipHex = tooltipHoveredHex && state

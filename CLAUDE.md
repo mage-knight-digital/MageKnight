@@ -77,6 +77,25 @@ bun run dev              # Rust WebSocket server + React client
 bun run cli              # CLI game runner (release mode)
 ```
 
+### Playwright E2E (Root `e2e/`, Node 22.x LTS)
+
+```bash
+bun e2e/src/assets.ts verify packages/client/public/assets
+bun run --filter @mage-knight/shared build
+MK_CLIENT_OUT_DIR=dist-e2e MK_E2E_BRIDGE=1 MK_ASSETS_BASE_URL=/assets MK_RUST_SERVER_URL=ws://invalid.invalid/ws bun run --filter @mage-knight/client build
+cargo build --release --locked -p mk-server --bin mk-server --manifest-path packages/engine-rs/Cargo.toml
+bun run typecheck:e2e
+node e2e/tests/harness-checks.mjs
+node ./node_modules/.bin/playwright install chromium
+bun run test:e2e
+# Headed / debug / 20-repeat Linux soak:
+node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --headed
+node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --debug
+node ./node_modules/.bin/playwright test -c e2e/playwright.config.ts --repeat-each=20 --retries=0 --fail-on-flaky-tests
+```
+
+- **Compile-time `__MK_E2E__` gate:** `packages/client/build.ts` accepts `MK_CLIENT_OUT_DIR` (default `dist`) and `MK_E2E_BRIDGE` (default `false`, defining `__MK_E2E__`). Ordinary `dist` must contain zero `__MK_E2E__`/`__mkE2E__`/`mk-e2e-bridge` references (enforced by `scripts/check-client-production-bundle.sh`). On Ubuntu 26.04 runners, Playwright `1.58.2` requires `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64`.
+
 ### RL Training
 
 ```bash

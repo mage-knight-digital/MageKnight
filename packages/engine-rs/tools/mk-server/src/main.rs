@@ -24,6 +24,7 @@ use axum::{
 };
 use metrics_exporter_prometheus::PrometheusHandle;
 use serde::Deserialize;
+use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Instant;
@@ -1289,6 +1290,11 @@ fn build_router(
 
 #[tokio::main]
 async fn main() {
+    let host = std::env::var("HOST")
+        .ok()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "0.0.0.0".to_string());
     let port = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse::<u16>().ok())
@@ -1326,16 +1332,26 @@ async fn main() {
         dev_debug_enabled,
     );
 
-    let addr = format!("0.0.0.0:{port}");
+    let addr = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
 
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .unwrap_or_else(|e| {
             eprintln!("Failed to bind to {addr}: {e}");
-            eprintln!("Hint: kill the old process with `lsof -ti:{port} | xargs kill`");
+            if port != 0 {
+                eprintln!("Hint: kill the old process with `lsof -ti:{port} | xargs kill`");
+            }
             std::process::exit(1);
         });
-    println!("mk-server listening on {addr}");
+    let local_addr = listener.local_addr().expect("failed to get local address");
+    println!("mk-server listening on {local_addr}");
+    if let Err(e) = std::io::stdout().flush() {
+        eprintln!("Failed to flush stdout: {e}");
+    }
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
