@@ -201,22 +201,24 @@ pub fn draw_enemy_token_for_faction(
         return Some(draw.remove(0));
     }
 
+    draw_from_mixed_pile(piles, color, Some(faction), rng)
+}
+
+fn draw_from_mixed_pile(
+    piles: &mut EnemyTokenPiles,
+    color: EnemyColor,
+    faction: Option<Faction>,
+    rng: &mut RngState,
+) -> Option<EnemyTokenId> {
+    let matches = |token: &EnemyTokenId| {
+        get_enemy(&enemy_id_from_token(token)).is_some_and(|def| def.faction == faction)
+    };
     let (draw, discard) = piles.piles_mut(color);
-    if let Some(pos) = draw.iter().position(|t| token_faction(t) == Some(faction)) {
+    if let Some(pos) = draw.iter().position(matches) {
         return Some(draw.remove(pos));
     }
 
-    let mut matching_discard = Vec::new();
-    let mut remaining_discard = Vec::with_capacity(discard.len());
-    for token in discard.drain(..) {
-        if token_faction(&token) == Some(faction) {
-            matching_discard.push(token);
-        } else {
-            remaining_discard.push(token);
-        }
-    }
-    *discard = remaining_discard;
-
+    let mut matching_discard: Vec<_> = discard.extract_if(.., |token| matches(token)).collect();
     if matching_discard.is_empty() {
         return None;
     }
@@ -225,6 +227,46 @@ pub fn draw_enemy_token_for_faction(
     let drawn = matching_discard.remove(0);
     draw.extend(matching_discard);
     Some(drawn)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactionEnemyDraw {
+    pub token_id: EnemyTokenId,
+    /// Scenario allegiance, including for substitute enemies.
+    pub faction: Faction,
+    /// A regular substitute has no printed faction and earns no faction token.
+    pub printed_faction: Option<Faction>,
+}
+
+/// Draw one accompanying enemy, exhausting matching discards before substituting
+/// a regular enemy of the same color. The opposing faction is never eligible.
+pub fn draw_faction_enemy_or_substitute(
+    piles: &mut EnemyTokenPiles,
+    color: EnemyColor,
+    faction: Faction,
+    rng: &mut RngState,
+) -> Option<FactionEnemyDraw> {
+    if !matches!(color, EnemyColor::Green | EnemyColor::Brown | EnemyColor::Red) {
+        return None;
+    }
+    if let Some(token_id) = draw_enemy_token_for_faction(piles, color, faction, rng) {
+        return Some(FactionEnemyDraw {
+            token_id,
+            faction,
+            printed_faction: Some(faction),
+        });
+    }
+
+    let token_id = if piles.is_faction_sorted() {
+        piles.draw_token(color, rng)
+    } else {
+        draw_from_mixed_pile(piles, color, None, rng)
+    }?;
+    Some(FactionEnemyDraw {
+        token_id,
+        faction,
+        printed_faction: None,
+    })
 }
 
 /// Roll a mana die to select a Shades of Tezla faction and draw an enemy token of `color`.
@@ -571,7 +613,72 @@ mod tests {
             for faction in ALL_FACTIONS {
                 assert!(draw_enemy_token_for_faction(&mut sorted, color, faction, &mut rng).is_none());
                 assert!(draw_enemy_token_for_faction(&mut mixed, color, faction, &mut rng).is_none());
+                for piles in [&mut sorted, &mut mixed] {
+                    assert!(
+                        draw_faction_enemy_or_substitute(piles, color, faction, &mut rng).is_none()
+                    );
+                }
             }
+        }
+    }
+
+    #[test]
+    fn accompanying_enemies_use_matching_draw_then_discard_then_regular_supply() {
+        use std::collections::BTreeSet;
+
+        let color = EnemyColor::Red;
+        let faction = Faction::DarkCrusaders;
+        for sorted in [false, true] {
+            let mut rng = RngState::new(27);
+            let mut piles = create_enemy_token_piles_with_options(&mut rng, sorted);
+            let initial_rng = rng;
+            let mut printed = BTreeSet::new();
+            for _ in 0..4 {
+                let draw = draw_faction_enemy_or_substitute(&mut piles, color, faction, &mut rng)
+                    .expect("four Dark Crusader red enemies");
+                assert_eq!(draw.faction, faction);
+                assert_eq!(draw.printed_faction, Some(faction));
+                assert_eq!(token_faction(&draw.token_id), Some(faction));
+                assert!(printed.insert(draw.token_id));
+            }
+            assert_eq!(rng, initial_rng);
+
+            for token in &printed {
+                piles.discard_token(color, token);
+            }
+            for _ in 0..4 {
+                let draw = draw_faction_enemy_or_substitute(&mut piles, color, faction, &mut rng)
+                    .expect("matching discard precedes regular supply");
+                assert_eq!(draw.printed_faction, Some(faction));
+                assert!(printed.remove(&draw.token_id));
+            }
+            assert_eq!(rng.counter, initial_rng.counter + 3);
+
+            let mut regular = BTreeSet::new();
+            for _ in 0..12 {
+                let draw = draw_faction_enemy_or_substitute(&mut piles, color, faction, &mut rng)
+                    .expect("twelve regular red enemies");
+                assert_eq!(draw.faction, faction);
+                assert_eq!(draw.printed_faction, None);
+                let def = get_enemy(&enemy_id_from_token(&draw.token_id)).unwrap();
+                assert_eq!((def.color, def.faction), (color, None));
+                assert!(regular.insert(draw.token_id));
+            }
+
+            let before = piles.clone();
+            assert_eq!(
+                draw_faction_enemy_or_substitute(&mut piles, color, faction, &mut rng),
+                None
+            );
+            assert_eq!(piles, before);
+            assert_eq!(rng.counter, initial_rng.counter + 3);
+            let substitute = regular.first().unwrap();
+            piles.discard_token(color, substitute);
+            assert_eq!(piles.red_discard, std::slice::from_ref(substitute));
+            let recycled = draw_faction_enemy_or_substitute(&mut piles, color, faction, &mut rng)
+                .expect("regular discard remains eligible");
+            assert_eq!(&recycled.token_id, substitute);
+            assert_eq!(recycled.printed_faction, None);
         }
     }
 
