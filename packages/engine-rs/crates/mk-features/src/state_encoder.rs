@@ -3,7 +3,6 @@
 //! Directly accesses Rust structs instead of crawling JSON dicts.
 
 use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
-use mk_data::enemies::EnemyDefinition;
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_engine::legal_actions::active_player_id;
 use mk_engine::movement::evaluate_move_step;
@@ -463,16 +462,14 @@ fn extract_combat(
     for enemy in &combat.enemies {
         let def = mk_engine::combat_resolution::enemy_definition(enemy);
 
-        // Primary attack: use first multi-attack entry if present, else single attack fields
-        let (armor, attack_damage, attack_elem) = if let Some(d) = def {
-            let (atk_dmg, atk_elem) = if let Some(attacks) = d.attacks {
-                (attacks[0].damage, attacks[0].element)
-            } else {
-                (d.attack, d.attack_element)
-            };
-            (d.armor as f32, atk_dmg as f32, atk_elem)
-        } else {
-            (0.0, 0.0, Element::Physical)
+        // Summon-only levels have an empty attack list and no element to encode.
+        let (armor, attack_damage, attack_elem) = match def {
+            Some(d) if matches!(d.attacks, Some([])) => (d.armor as f32, 0.0, None),
+            Some(d) => {
+                let (damage, element, _) = mk_engine::combat_resolution::get_enemy_attack_info(d, 0);
+                (d.armor as f32, damage as f32, Some(element))
+            }
+            None => (0.0, 0.0, Some(Element::Physical)),
         };
 
         total_armor += armor;
@@ -482,10 +479,11 @@ fn extract_combat(
 
         // Attack element one-hot (4)
         let elem_oh = match attack_elem {
-            Element::Physical => [1.0, 0.0, 0.0, 0.0],
-            Element::Fire => [0.0, 1.0, 0.0, 0.0],
-            Element::Ice => [0.0, 0.0, 1.0, 0.0],
-            Element::ColdFire => [0.0, 0.0, 0.0, 1.0],
+            Some(Element::Physical) => [1.0, 0.0, 0.0, 0.0],
+            Some(Element::Fire) => [0.0, 1.0, 0.0, 0.0],
+            Some(Element::Ice) => [0.0, 0.0, 1.0, 0.0],
+            Some(Element::ColdFire) => [0.0, 0.0, 0.0, 1.0],
+            None => [0.0; 4],
         };
 
         // Resistances (slice of ResistanceElement)
@@ -521,7 +519,8 @@ fn extract_combat(
         };
 
         // Block progress: compare hoisted accumulated block vs enemy attack
-        let (req_block, can_block) = compute_block_progress(eff_block, def);
+        let req_block = attack_damage;
+        let can_block = if eff_block >= req_block && req_block > 0.0 { 1.0 } else { 0.0 };
         let block_progress = if req_block > 0.0 {
             (eff_block / req_block).min(1.0)
         } else {
@@ -587,29 +586,6 @@ fn compute_effective_block(acc: &mk_types::state::CombatAccumulator) -> f32 {
         + acc.assigned_block
         + acc.block_elements.total()
         + acc.assigned_block_elements.total()) as f32
-}
-
-/// Compute block progress for an enemy using precomputed effective block.
-fn compute_block_progress(
-    eff_block: f32,
-    def: Option<&EnemyDefinition>,
-) -> (f32, f32) {
-    let req_block = if let Some(d) = def {
-        // Use primary attack damage as required block
-        if let Some(attacks) = d.attacks {
-            attacks[0].damage as f32
-        } else {
-            d.attack as f32
-        }
-    } else {
-        0.0
-    };
-    let can_block = if eff_block >= req_block && req_block > 0.0 {
-        1.0
-    } else {
-        0.0
-    };
-    (req_block, can_block)
 }
 
 // =============================================================================

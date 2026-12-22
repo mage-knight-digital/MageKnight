@@ -21,6 +21,8 @@ from mage_knight_sdk.sim.rl.features import (
     StateFeatures,
 )
 from mage_knight_sdk.sim.rl.policy_gradient import (
+    CHECKPOINT_ENCODING_VERSION,
+    CHECKPOINT_VOCABULARY_VERSION,
     PolicyGradientConfig,
     ReinforcePolicy,
     Transition,
@@ -648,11 +650,6 @@ class OptimizeEpisodeTest(unittest.TestCase):
 
 class CheckpointCompatibilityTest(unittest.TestCase):
     def test_current_policy_and_optimizer_checkpoint_round_trip(self) -> None:
-        from mage_knight_sdk.sim.rl.policy_gradient import (
-            CHECKPOINT_ENCODING_VERSION,
-            CHECKPOINT_VOCABULARY_VERSION,
-        )
-
         config = PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32)
         policy = ReinforcePolicy(config)
         for _ in range(3):
@@ -676,7 +673,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             payload = torch.load(path, map_location="cpu", weights_only=True)
             self.assertEqual(payload["vocabulary_version"], CHECKPOINT_VOCABULARY_VERSION)
             self.assertEqual(payload["encoding_version"], CHECKPOINT_ENCODING_VERSION)
-            self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 13)
+            self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 14)
 
             ReinforcePolicy.validate_checkpoint(path)
             loaded, meta = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
@@ -720,7 +717,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
             # Earlier vocabulary versions fail with a clear message
             # even when encoding_version is current.
-            for stale_vocab in (None, 1, 2, 3, 4, 5, 6, 7):
+            for stale_vocab in (None, *range(1, CHECKPOINT_VOCABULARY_VERSION)):
                 stale_path = Path(tmpdir) / f"vocab_{stale_vocab}.pt"
                 stale_payload = dict(payload)
                 if stale_vocab is None:
@@ -774,7 +771,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         import mk_python
 
         self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 4)
-        self.assertEqual(getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None), 13)
+        self.assertEqual(getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None), CHECKPOINT_VOCABULARY_VERSION)
 
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -783,9 +780,9 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
             # Test encoding version guard independently (vocabulary version is current).
             for stale_ext in (
-                SimpleNamespace(FEATURE_VOCABULARY_VERSION=13),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=2, FEATURE_VOCABULARY_VERSION=13),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=3, FEATURE_VOCABULARY_VERSION=13),
+                SimpleNamespace(FEATURE_VOCABULARY_VERSION=CHECKPOINT_VOCABULARY_VERSION),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=2, FEATURE_VOCABULARY_VERSION=CHECKPOINT_VOCABULARY_VERSION),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=3, FEATURE_VOCABULARY_VERSION=CHECKPOINT_VOCABULARY_VERSION),
             ):
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
                     with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
@@ -796,19 +793,10 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                         ReinforcePolicy.load_checkpoint(path, device_override="cpu")
 
             # Test vocabulary version guard independently (encoding version is current).
-            for stale_ext in (
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=3),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=4),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=5),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=6),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=7),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=8),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=9),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=10),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=11),
-                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=12),
-            ):
+            for version in (None, *range(1, CHECKPOINT_VOCABULARY_VERSION)):
+                stale_ext = SimpleNamespace(FEATURE_ENCODING_VERSION=4)
+                if version is not None:
+                    stale_ext.FEATURE_VOCABULARY_VERSION = version
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
                     with self.assertRaisesRegex(ValueError, "FEATURE_VOCABULARY_VERSION"):
                         policy.save_checkpoint(Path(tmpdir) / "stale_vocab_save.pt")
