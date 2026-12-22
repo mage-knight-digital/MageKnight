@@ -792,12 +792,9 @@ pub fn apply_city_entry(
         ));
     }
     for entry in &entries {
-        let enemy_id = mk_data::enemy_piles::enemy_id_from_token(&entry.token_id);
-        if mk_data::enemies::get_enemy(&enemy_id).is_none() {
-            return Err(ApplyError::InternalError(format!(
-                "CoopAssault: enter_combat failed: unknown enemy '{enemy_id}'"
-            )));
-        }
+        entry.definition().map_err(|err| {
+            ApplyError::InternalError(format!("CoopAssault: enter_combat failed: {err:?}"))
+        })?;
     }
 
     let pursuit_snapshot = prepared_pursuit

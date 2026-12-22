@@ -77,6 +77,10 @@ export const FACTION_DARK_CRUSADERS = "dark_crusaders" as const;
  */
 export type Faction = typeof FACTION_ELEMENTALIST | typeof FACTION_DARK_CRUSADERS;
 
+// Leader stats come from the current dial level in the engine snapshot.
+export const ENEMY_ELEMENTALIST_LEADER = "elementalist_leader" as const;
+export const ENEMY_DARK_CRUSADER_LEADER = "dark_crusader_leader" as const;
+
 // =============================================================================
 // ENEMY RESISTANCES
 // =============================================================================

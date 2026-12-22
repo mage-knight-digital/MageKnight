@@ -19,12 +19,14 @@ use mk_types::state::{
 
 /// Resolve the static [`EnemyDefinition`] for any combat participant.
 ///
-/// Maps `CombatEnemyOrigin::VolkarePersonal { die_color }` to General Volkare's
-/// compile-time attack definition for `die_color`, and all other origins to
-/// `mk_data::enemies::get_enemy`.
+/// Leaders use their combat-start level and Volkare uses his rolled die face.
 pub fn enemy_definition(enemy: &CombatEnemy) -> Option<&'static EnemyDefinition> {
     match &enemy.origin {
         CombatEnemyOrigin::VolkarePersonal { die_color } => Some(get_volkare_attack_def(*die_color)),
+        CombatEnemyOrigin::FactionLeader { faction, level, .. } => {
+            mk_data::faction_leaders::get_faction_leader_enemy_def(enemy.enemy_id.as_str(), *level)
+                .filter(|def| def.faction == Some(*faction))
+        }
         _ => get_enemy(enemy.enemy_id.as_str()),
     }
 }
@@ -207,13 +209,13 @@ pub fn is_summoner(def: &EnemyDefinition) -> bool {
     has_ability(def, EnemyAbilityType::Summon)
         || has_ability(def, EnemyAbilityType::SummonGreen)
         || def.attacks.is_some_and(|attacks| {
-            !attacks.is_empty()
-                && attacks.iter().all(|a| {
-                    matches!(
-                        a.ability,
-                        Some(EnemyAbilityType::Summon | EnemyAbilityType::SummonGreen)
-                    )
-                })
+            // An empty list denotes a leader whose summons replace all personal attacks.
+            attacks.iter().all(|a| {
+                matches!(
+                    a.ability,
+                    Some(EnemyAbilityType::Summon | EnemyAbilityType::SummonGreen)
+                )
+            })
         })
 }
 

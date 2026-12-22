@@ -252,6 +252,9 @@ pub fn try_create_training_game_with_options(
 
 fn format_combat_error(err: CombatError) -> String {
     match err {
+        CombatError::InvalidLeaderLevel { faction, level } =>
+            format!("Invalid {faction:?} leader level {level}."),
+        CombatError::MissingEnemyToken => "Combat entry has no enemy token.".to_string(),
         CombatError::UnknownEnemy(enemy_id) => format!("Unknown enemy '{enemy_id}'."),
         CombatError::NoEnemies => "CombatDrill requires at least one enemy token.".to_string(),
         CombatError::VolkareNotActive => "Volkare is not active.".to_string(),

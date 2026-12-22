@@ -52,6 +52,7 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
   const attackSource = definition ?? enemy;
   const attacks = getEnemyAttacks(attackSource);
   const attackGroups = groupEnemyAttacks(attacks);
+  const summons = enemy.summons ?? [];
   const attackElements = getEnemyAttackElements(attackSource);
   const nonPhysicalElements = attackElements.filter((element) => element !== "physical");
   const hasResistances = enemy.resistances.length > 0;
@@ -82,13 +83,16 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
         {/* Header with enemy image */}
         <div className="enemy-detail-header">
           <div className="enemy-detail-header-content">
-            <img
-              src={getEnemyImageUrl(enemy.enemyId)}
-              alt={enemy.name}
-              className="enemy-detail-portrait"
-            />
+            {!enemy.isFactionLeader && (
+              <img
+                src={getEnemyImageUrl(enemy.enemyId)}
+                alt={enemy.name}
+                className="enemy-detail-portrait"
+              />
+            )}
             <div className="enemy-detail-header-text">
               <h2 className="enemy-detail-name">{enemy.name}</h2>
+              {enemy.leaderLevel !== undefined && <span>Level {enemy.leaderLevel}</span>}
             </div>
           </div>
           <button className="enemy-detail-close" onClick={onClose} type="button" aria-label="Close" title="Close (Esc)">
@@ -101,6 +105,13 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
           <div className="enemy-detail-stat enemy-detail-stat--attacks">
             <div className="enemy-detail-stat-content enemy-detail-stat-content--attacks">
               <div className="enemy-detail-attack-groups">
+                {summons.length > 0 && (
+                  <span className="enemy-detail-stat-value">
+                    {summons.every((color) => color === summons[0])
+                      ? `${summons.length} ${summons[0]}`
+                      : summons.join(" + ")}
+                  </span>
+                )}
                 {attackGroups.map((group, groupIndex) => {
                   const elementInfo = getElementInfo(group.element);
                   return (
@@ -124,11 +135,13 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
                 })}
               </div>
               <span className="enemy-detail-stat-label">
-                {hasMultipleAttacks
-                  ? "Attacks"
-                  : primaryElement !== "physical"
-                    ? primaryElementInfo.name
-                    : "Attack"}
+                {summons.length > 0
+                  ? "Summons"
+                  : hasMultipleAttacks
+                    ? "Attacks"
+                    : primaryElement !== "physical"
+                      ? primaryElementInfo.name
+                      : "Attack"}
               </span>
             </div>
           </div>
@@ -160,7 +173,9 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
                 <GameIcon type="fame" className="enemy-detail-stat-icon" />
                 <div className="enemy-detail-stat-content">
                   <span className="enemy-detail-stat-value">{enemy.fame}</span>
-                  <span className="enemy-detail-stat-label">Fame</span>
+                  <span className="enemy-detail-stat-label">
+                    {enemy.isFactionLeader ? "Fame per level" : "Fame"}
+                  </span>
                 </div>
               </div>
             </>

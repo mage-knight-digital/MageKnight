@@ -83,7 +83,7 @@ Some enemies have multiple attacks (shown as multiple attack values on their tok
 
 ## Currently Implemented Abilities
 
-The following abilities are currently in the game code (`shared/src/enemies.ts`):
+The Rust engine implements the following enemy abilities.
 
 - Swift
 - Brutal
@@ -95,11 +95,16 @@ The following abilities are currently in the game code (`shared/src/enemies.ts`)
 - Unfortified
 - Ambush
 - Pursuit (from Shades of Tezla)
-
-### Not Yet Implemented
-
 - Assassination
 - Vampiric
 - Elusive
 - Arcane Immunity
 - Defend (from Lost Legion)
+
+### Faction Leaders (Shades of Tezla)
+
+The [dial tables in #529](https://github.com/mage-knight-digital/MageKnight/issues/529) cover levels 1–12 for the Elementalist (`elementalist_leader`) and Dark Crusader (`dark_crusader_leader`). The scenario starts each dial at a specified level. Its outer rim gives the accompanying green, brown and red token counts. A draw uses matching faction tokens first, including discards, then regular enemies of the same color. A substitute keeps its scenario allegiance but awards no faction token.
+
+Combat uses the level at entry. A leader counts as one enemy for `PerEnemy` and, once blocked, for `PerEnemyBlocked` for the player facing it. Normal Arcane Immunity protects its Armor and resistances while allowing attack reductions. The Elementalist has Armor 3 with Elusive Armor 6 at levels 1, 5 and 9. The Dark Crusader has two summons instead of personal attacks at levels 4 (green), 7 (brown) and 10 (red).
+
+Leaders never enter enemy discard piles or award faction tokens. The engine records the printed 3 Fame per level and summon colors. Resolving summons, reducing the dial and paying that Fame are tracked in [#530](https://github.com/mage-knight-digital/MageKnight/issues/530).

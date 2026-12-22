@@ -1830,6 +1830,12 @@ impl KeyEncoder {
                 self.write_u8(5);
                 self.write_mana_color(*die_color);
             }
+            CombatEnemyOrigin::FactionLeader { faction, level, hex_coord } => {
+                self.write_u8(7);
+                self.write_str(mk_data::faction_leaders::leader_id_for_faction(*faction));
+                self.write_u8(*level);
+                self.write_option(hex_coord, |e, coord| e.write_hex_coord(*coord));
+            }
             CombatEnemyOrigin::Pursuer {
                 pursuer_id,
                 token_id,
@@ -2126,6 +2132,7 @@ fn build_combat_transposition_key(
         pending_cooperative_assault: _,
         cooperative_assault: _,
         pending_cooperative_assault_end_turn: _,
+        faction_leaders: _, // Combat uses the level frozen in each enemy's origin.
         pursuing_enemies: _,
         pending_volkare_attack: _,
         last_volkare_attack_outcome: _,

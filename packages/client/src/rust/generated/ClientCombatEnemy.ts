@@ -37,4 +37,4 @@ attacksDamageRemaining?: Array<ClientEnemyAttackDamage>, isBlocked: boolean, isD
 /**
  * True when this combat participant is General Volkare's personal attack.
  */
-isVolkare: boolean, };
+isVolkare: boolean, isFactionLeader: boolean, leaderLevel?: number, summons?: Array<EnemyColor>, };

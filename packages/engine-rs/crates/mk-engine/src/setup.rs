@@ -307,6 +307,46 @@ fn apply_scenario_skill_removals(player: &mut PlayerState, config: &ScenarioConf
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetupError {
+    Hero(HeroSelectionError),
+    InvalidFactionLeaderLevel { faction: Faction, level: u8 },
+}
+
+impl std::fmt::Display for SetupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Hero(err) => err.fmt(f),
+            Self::InvalidFactionLeaderLevel { faction, level } =>
+                write!(f, "Invalid {faction:?} leader level {level}"),
+        }
+    }
+}
+
+impl std::error::Error for SetupError {}
+
+fn create_faction_leaders_for_scenario(
+    config: &ScenarioConfig,
+) -> Result<BTreeMap<Faction, FactionLeaderState>, SetupError> {
+    use mk_data::faction_leaders::{get_faction_leader_level_stats, leader_id_for_faction};
+
+    let mut leaders = BTreeMap::new();
+    for (&faction, &level) in &config.initial_faction_leader_levels {
+        if get_faction_leader_level_stats(leader_id_for_faction(faction), level).is_none() {
+            return Err(SetupError::InvalidFactionLeaderLevel { faction, level });
+        }
+        leaders.insert(faction, FactionLeaderState {
+            faction,
+            initial_level: level,
+            current_level: level,
+            marked_levels: BTreeMap::new(),
+            position: None,
+            defeated: false,
+        });
+    }
+    Ok(leaders)
+}
+
 /// Create a solo game (1 player + Dummy player) for an arbitrary solo scenario,
 /// validating that the chosen hero is unlocked by `scenario_config.enabled_expansions`.
 pub fn try_create_solo_game_with_scenario(
@@ -314,14 +354,9 @@ pub fn try_create_solo_game_with_scenario(
     hero: Hero,
     scenario_config: ScenarioConfig,
     scenario_id: &str,
-) -> Result<GameState, HeroSelectionError> {
-    validate_hero_available(hero, &scenario_config.enabled_expansions)?;
-    Ok(create_solo_game_with_scenario(
-        seed,
-        hero,
-        scenario_config,
-        scenario_id,
-    ))
+) -> Result<GameState, SetupError> {
+    validate_hero_available(hero, &scenario_config.enabled_expansions).map_err(SetupError::Hero)?;
+    build_solo_game(seed, hero, scenario_config, scenario_id)
 }
 
 /// Create a solo game (1 player + Dummy player) for an arbitrary solo scenario.
@@ -334,6 +369,16 @@ pub fn create_solo_game_with_scenario(
     scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> GameState {
+    build_solo_game(seed, hero, scenario_config, scenario_id).expect("valid solo scenario")
+}
+
+fn build_solo_game(
+    seed: u32,
+    hero: Hero,
+    scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> Result<GameState, SetupError> {
+    let faction_leaders = create_faction_leaders_for_scenario(&scenario_config)?;
     let mut rng = RngState::new(seed);
 
     // Place starting tile (explicit override, else StartingA for Wedge, StartingB for Open*/Predefined)
@@ -422,7 +467,8 @@ pub fn create_solo_game_with_scenario(
     let ruins_tokens = create_ruins_token_piles(&mut rng);
     let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
 
-    GameState {
+    Ok(GameState {
+        faction_leaders,
         phase: GamePhase::Round,
         time_of_day: initial_time,
         darkness_fallen: false,
@@ -497,7 +543,7 @@ pub fn create_solo_game_with_scenario(
         event_buffer: Vec::new(),
 
         completed_combat: None,
-    }
+    })
 }
 
 /// Create a multiplayer game (2-4 players), validating that all chosen heroes
@@ -507,14 +553,9 @@ pub fn try_create_multiplayer_game(
     heroes: &[Hero],
     scenario_config: ScenarioConfig,
     scenario_id: &str,
-) -> Result<GameState, HeroSelectionError> {
-    validate_heroes_available(heroes, &scenario_config.enabled_expansions)?;
-    Ok(create_multiplayer_game(
-        seed,
-        heroes,
-        scenario_config,
-        scenario_id,
-    ))
+) -> Result<GameState, SetupError> {
+    validate_heroes_available(heroes, &scenario_config.enabled_expansions).map_err(SetupError::Hero)?;
+    build_multiplayer_game(seed, heroes, scenario_config, scenario_id)
 }
 
 /// Create a multiplayer game (2-4 players) with the given seed, heroes, and scenario.
@@ -529,9 +570,20 @@ pub fn try_create_multiplayer_game(
 pub fn create_multiplayer_game(
     seed: u32,
     heroes: &[Hero],
-    mut scenario_config: ScenarioConfig,
+    scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> GameState {
+    build_multiplayer_game(seed, heroes, scenario_config, scenario_id)
+        .expect("valid multiplayer scenario")
+}
+
+fn build_multiplayer_game(
+    seed: u32,
+    heroes: &[Hero],
+    mut scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> Result<GameState, SetupError> {
+    let faction_leaders = create_faction_leaders_for_scenario(&scenario_config)?;
     let player_count = heroes.len();
     assert!(
         (2..=4).contains(&player_count),
@@ -660,7 +712,8 @@ pub fn create_multiplayer_game(
     let ruins_tokens = create_ruins_token_piles(&mut rng);
     let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
 
-    GameState {
+    Ok(GameState {
+        faction_leaders,
         phase: GamePhase::Round,
         time_of_day: initial_time,
         darkness_fallen: false,
@@ -735,7 +788,7 @@ pub fn create_multiplayer_game(
         event_buffer: Vec::new(),
 
         completed_combat: None,
-    }
+    })
 }
 
 /// Create a two-player game using the 2-player First Reconnaissance scenario.
@@ -1751,10 +1804,10 @@ mod tests {
             .unwrap_err();
             assert_eq!(
                 err,
-                HeroSelectionError::ExpansionNotEnabled {
+                SetupError::Hero(HeroSelectionError::ExpansionNotEnabled {
                     hero,
                     required_expansion: expected_exp,
-                }
+                })
             );
 
             let mut enabled_config = base_config.clone();
@@ -1782,10 +1835,10 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             err,
-            HeroSelectionError::ExpansionNotEnabled {
+            SetupError::Hero(HeroSelectionError::ExpansionNotEnabled {
                 hero: Hero::Krang,
                 required_expansion: ExpansionId::Krang,
-            }
+            })
         );
 
         let mut enabled_config = base_config;

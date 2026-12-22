@@ -134,7 +134,8 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                     Some(*hex_coord) == combat.combat_hex_coord
                 }
                 CombatEnemyOrigin::EncounterOnly { .. } => true,
-                CombatEnemyOrigin::Pursuer { .. }
+                CombatEnemyOrigin::FactionLeader { .. }
+                | CombatEnemyOrigin::Pursuer { .. }
                 | CombatEnemyOrigin::Summoned { .. }
                 | CombatEnemyOrigin::SummonedReturned
                 | CombatEnemyOrigin::VolkareTroop { .. }
@@ -202,6 +203,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                 }
             }
             CombatEnemyOrigin::VolkarePersonal { .. }
+            | CombatEnemyOrigin::FactionLeader { .. }
             | CombatEnemyOrigin::EncounterOnly { .. }
             | CombatEnemyOrigin::SummonedReturned => {}
         }
@@ -211,8 +213,10 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         .enemies
         .iter()
         .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned() && !e.is_volkare())
-        .filter_map(crate::combat_resolution::enemy_definition)
-        .map(|def| crate::combat::enemy_defeat_fame(def, scenario_config))
+        .filter_map(|enemy| {
+            let def = crate::combat_resolution::enemy_definition(enemy)?;
+            Some(crate::combat::combat_enemy_defeat_fame(enemy, def, scenario_config))
+        })
         .sum();
 
     let participant_player_ids = combat

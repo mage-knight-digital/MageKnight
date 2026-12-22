@@ -22,6 +22,8 @@ use mk_types::state::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CombatError {
     UnknownEnemy(String),
+    InvalidLeaderLevel { faction: Faction, level: u8 },
+    MissingEnemyToken,
     NoEnemies,
     VolkareNotActive,
     InvalidVolkareTroop(EnemyTokenId),
@@ -230,12 +232,34 @@ pub fn build_combat_enemy(
 /// A single enemy participant entering combat with explicit provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CombatEnemyEntry {
-    pub token_id: EnemyTokenId,
     pub origin: CombatEnemyOrigin,
     pub is_required_for_conquest: bool,
 }
 
 impl CombatEnemyEntry {
+    pub fn faction_leader(
+        faction: Faction,
+        level: u8,
+        hex_coord: Option<HexCoord>,
+        is_required_for_conquest: bool,
+    ) -> Self {
+        Self {
+            origin: CombatEnemyOrigin::FactionLeader { faction, level, hex_coord },
+            is_required_for_conquest,
+        }
+    }
+
+    pub(crate) fn definition(&self) -> Result<&'static mk_data::enemies::EnemyDefinition, CombatError> {
+        if let CombatEnemyOrigin::FactionLeader { faction, level, .. } = self.origin {
+            use mk_data::faction_leaders::{get_faction_leader_enemy_def, leader_id_for_faction};
+            return get_faction_leader_enemy_def(leader_id_for_faction(faction), level)
+                .ok_or(CombatError::InvalidLeaderLevel { faction, level });
+        }
+        let token = self.origin.token_id().ok_or(CombatError::MissingEnemyToken)?;
+        let id = enemy_id_from_token(token);
+        get_enemy(&id).ok_or(CombatError::UnknownEnemy(id))
+    }
+
     /// Construct an entry linked to a specific map hex and token ID.
     pub fn map_token(
         hex_coord: HexCoord,
@@ -245,9 +269,8 @@ impl CombatEnemyEntry {
         Self {
             origin: CombatEnemyOrigin::MapToken {
                 hex_coord,
-                token_id: token_id.clone(),
+                token_id,
             },
-            token_id,
             is_required_for_conquest,
         }
     }
@@ -256,9 +279,8 @@ impl CombatEnemyEntry {
     pub fn encounter_only(token_id: EnemyTokenId, is_required_for_conquest: bool) -> Self {
         Self {
             origin: CombatEnemyOrigin::EncounterOnly {
-                token_id: Some(token_id.clone()),
+                token_id: Some(token_id),
             },
-            token_id,
             is_required_for_conquest,
         }
     }
@@ -268,10 +290,9 @@ impl CombatEnemyEntry {
         Self {
             origin: CombatEnemyOrigin::Pursuer {
                 pursuer_id,
-                token_id: token_id.clone(),
+                token_id,
                 color,
             },
-            token_id,
             is_required_for_conquest: false,
         }
     }
@@ -290,12 +311,10 @@ fn build_entry_enemies(
 ) -> Result<Vec<CombatEnemy>, CombatError> {
     let mut enemies = Vec::with_capacity(entries.len());
     for (i, entry) in entries.iter().enumerate() {
-        let enemy_id_str = enemy_id_from_token(&entry.token_id);
-        let def = get_enemy(&enemy_id_str)
-            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
+        let def = entry.definition()?;
         enemies.push(build_combat_enemy(
             CombatInstanceId::from(format!("enemy_{}", index_offset + i)),
-            EnemyId::from(enemy_id_str),
+            EnemyId::from(def.id),
             attack_count(def),
             force_required_for_conquest.unwrap_or(entry.is_required_for_conquest),
             None,
@@ -316,7 +335,7 @@ fn install_combat_state(state: &mut GameState, player_idx: usize, combat: Combat
 /// Enter combat with explicit per-enemy provenance entries.
 ///
 /// Steps:
-/// 1. Look up each entry's enemy definition via `enemy_id_from_token()` + `get_enemy()`
+/// 1. Resolve each token or leader dial before mutating state
 /// 2. Create `CombatEnemy` instances with instance IDs `"enemy_0"`, `"enemy_1"`, etc.
 /// 3. Initialize multi-attack tracking vectors and encounter origin
 /// 4. Clear player healing points (rulebook: unspent healing disappears)
@@ -492,16 +511,16 @@ pub fn execute_enter_volkare_combat(
         .troop_token_ids
         .into_iter()
         .map(|token_id| CombatEnemyEntry {
-            origin: CombatEnemyOrigin::VolkareTroop {
-                token_id: token_id.clone(),
-            },
-            token_id,
+            origin: CombatEnemyOrigin::VolkareTroop { token_id },
             is_required_for_conquest: true,
         })
         .collect();
     let mut enemies = Vec::with_capacity(troop_entries.len() + options.provoked_entries.len() + 1);
     enemies.extend(build_entry_enemies(&troop_entries, 0, None)?);
-    validate_volkare_troops(army, troop_entries.iter().map(|entry| &entry.token_id))?;
+    validate_volkare_troops(
+        army,
+        troop_entries.iter().filter_map(|entry| entry.origin.token_id()),
+    )?;
     enemies.extend(build_entry_enemies(
         &options.provoked_entries,
         enemies.len(),
@@ -616,14 +635,13 @@ pub(crate) fn enemy_defeat_fame(
 
 /// Fame awarded for defeating a specific combat enemy instance under `config`.
 ///
-/// Returns `0` for summoned enemies and delegates non-summoned enemies to
-/// [`enemy_defeat_fame`].
+/// Summons have no reward. Leader Fame is settled per level separately (#530).
 pub(crate) fn combat_enemy_defeat_fame(
     enemy: &CombatEnemy,
     def: &mk_data::enemies::EnemyDefinition,
     config: &ScenarioConfig,
 ) -> u32 {
-    if enemy.is_summoned() {
+    if enemy.is_summoned() || enemy.is_faction_leader() {
         0
     } else {
         enemy_defeat_fame(def, config)
@@ -691,13 +709,13 @@ pub(crate) fn settle_defeated_enemies(
                 defeated_token_ids.push(token_id.clone());
             }
             if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                base_fame += enemy_defeat_fame(def, scenario_config);
+                base_fame += combat_enemy_defeat_fame(enemy, def, scenario_config);
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
-                if let Some(faction) = def.faction {
+                if let Some(faction) = def.faction.filter(|_| !enemy.is_faction_leader()) {
                     defeated_factions.push(faction);
                 }
-                if record_keepable {
+                if record_keepable && !enemy.is_faction_leader() {
                     let pile_token_id = match &enemy.origin {
                         CombatEnemyOrigin::MapToken { token_id, .. }
                         | CombatEnemyOrigin::VolkareTroop { token_id }
@@ -705,6 +723,7 @@ pub(crate) fn settle_defeated_enemies(
                         CombatEnemyOrigin::EncounterOnly { .. }
                         | CombatEnemyOrigin::Summoned { .. }
                         | CombatEnemyOrigin::SummonedReturned
+                        | CombatEnemyOrigin::FactionLeader { .. }
                         | CombatEnemyOrigin::VolkarePersonal { .. } => None,
                     };
                     keepable_tokens.push(KeptEnemyToken {

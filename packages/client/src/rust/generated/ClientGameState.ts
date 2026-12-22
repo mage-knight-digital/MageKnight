@@ -4,6 +4,7 @@ import type { ClientCooperativeAssaultProposal } from "./ClientCooperativeAssaul
 import type { ClientCooperativeAssaultState } from "./ClientCooperativeAssaultState";
 import type { ClientDeckCounts } from "./ClientDeckCounts";
 import type { ClientDummyPlayer } from "./ClientDummyPlayer";
+import type { ClientFactionLeaderState } from "./ClientFactionLeaderState";
 import type { ClientManaSource } from "./ClientManaSource";
 import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
@@ -57,4 +58,4 @@ pursuingEnemies: Array<ClientPursuingEnemy>,
 /**
  * True when the Shades of Tezla Pursuit Variant is enabled for this game.
  */
-pursuitVariant?: boolean, };
+pursuitVariant?: boolean, factionLeaders?: Array<ClientFactionLeaderState>, };

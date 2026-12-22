@@ -736,6 +736,15 @@ mod tests {
                 && !client_ruins.contains("tokenId?:"),
             "ClientRuinsToken must export required isRevealed and nullable tokenId:\n{client_ruins}"
         );
+        assert!(files["ClientGameState.ts"].contains("factionLeaders?: Array<ClientFactionLeaderState>"));
+        let leader = &files["ClientFactionLeaderState.ts"];
+        assert!(leader.contains("initialLevel: number,"));
+        assert!(leader.contains("currentLevel: number,"));
+        assert!(leader.contains("summons: Array<EnemyColor>,"));
+        let enemy = &files["ClientCombatEnemy.ts"];
+        assert!(enemy.contains("isFactionLeader: boolean,"));
+        assert!(enemy.contains("leaderLevel?: number,"));
+        assert!(enemy.contains("summons?: Array<EnemyColor>,"));
         let client_volkare = files
             .get("ClientVolkareState.ts")
             .expect("ClientVolkareState.ts must be exported");

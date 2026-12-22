@@ -92,6 +92,8 @@ pub struct ClientGameState {
     /// True when the Shades of Tezla Pursuit Variant is enabled for this game.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pursuit_variant: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faction_leaders: Vec<ClientFactionLeaderState>,
 }
 
 /// Client-visible pursuing enemy token marked with a Hero's shield.
@@ -502,6 +504,27 @@ pub struct ClientCombatState {
     pub enemy_assignments: Option<BTreeMap<String, Vec<String>>>,
 }
 
+/// Scenario marker and printed profile at its current level.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientFactionLeaderState {
+    pub leader_id: EnemyId,
+    pub faction: Faction,
+    pub initial_level: u8,
+    pub current_level: u8,
+    pub marked_levels: BTreeMap<u8, PlayerId>,
+    pub position: Option<HexCoord>,
+    pub defeated: bool,
+    pub armor: u32,
+    pub armor_elusive: Option<u32>,
+    pub fame_per_level: u32,
+    pub resistances: Vec<ResistanceElement>,
+    pub abilities: Vec<EnemyAbilityType>,
+    pub attacks: Vec<ClientEnemyAttack>,
+    pub summons: Vec<EnemyColor>,
+}
+
 /// Combat enemy with hydrated definition fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -543,6 +566,13 @@ pub struct ClientCombatEnemy {
     /// True when this combat participant is General Volkare's personal attack.
     #[serde(default)]
     pub is_volkare: bool,
+    #[serde(default)]
+    pub is_faction_leader: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub leader_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summons: Vec<EnemyColor>,
 }
 
 /// Per-attack damage assignment state exposed during `CombatPhase::AssignDamage`.
