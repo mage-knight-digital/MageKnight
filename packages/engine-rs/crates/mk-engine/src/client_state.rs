@@ -767,8 +767,10 @@ fn client_attacks(attacks: &[mk_data::enemies::EnemyAttack]) -> Vec<ClientEnemyA
 
 fn to_client_faction_leader(leader: &FactionLeaderState) -> ClientFactionLeaderState {
     let id = leader_id_for_faction(leader.faction);
-    let stats = get_faction_leader_level_stats(id, leader.current_level)
-        .expect("scenario setup validates faction leader levels");
+    let profile = |level| get_faction_leader_level_stats(id, level)
+        .expect("setup and snapshot loading validate printed leader levels");
+    let stats = profile(leader.current_level);
+    let rim = &profile(leader.initial_level).accompanying;
     let def = &stats.enemy_def;
     ClientFactionLeaderState {
         leader_id: id.into(),
@@ -783,14 +785,15 @@ fn to_client_faction_leader(leader: &FactionLeaderState) -> ClientFactionLeaderS
         fame_per_level: def.fame,
         resistances: def.resistances.to_vec(),
         abilities: def.abilities.to_vec(),
-        attacks: match def.attacks {
-            Some(attacks) => client_attacks(attacks),
-            None => vec![ClientEnemyAttack {
-                damage: def.attack,
-                element: def.attack_element,
-                ability: None,
-            }],
-        },
+        accompanying_enemies: [
+            (EnemyColor::Green, rim.green),
+            (EnemyColor::Brown, rim.brown),
+            (EnemyColor::Red, rim.red),
+        ]
+        .into_iter()
+        .flat_map(|(color, count)| std::iter::repeat_n(color, usize::from(count)))
+        .collect(),
+        attacks: client_attacks(stats.attacks),
         summons: stats.summons.to_vec(),
     }
 }

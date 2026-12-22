@@ -23,6 +23,8 @@ pub struct FactionLeaderLevelStats {
     pub level: u8,
     /// Fame here is per level reduced. Settlement is separate from token defeats.
     pub enemy_def: EnemyDefinition,
+    /// Printed sequence including single attacks, before the combat scalar conversion.
+    pub attacks: &'static [EnemyAttack],
     /// Each color replaces one printed attack with a faction draw at Block.
     pub summons: &'static [EnemyColor],
     pub accompanying: AccompanyingEnemies,
@@ -33,7 +35,6 @@ pub struct FactionLeaderDefinition {
     pub id: &'static str,
     pub name: &'static str,
     pub faction: Faction,
-    pub grants_faction_token: bool,
     pub levels: [FactionLeaderLevelStats; MAX_LEVEL as usize],
 }
 
@@ -49,7 +50,6 @@ macro_rules! leader {
             id: $id,
             name: $name,
             faction: Faction::$faction,
-            grants_faction_token: false,
             levels: [$({
                 let printed: &'static [EnemyAttack] = &[$(EnemyAttack {
                     damage: $damage,
@@ -81,6 +81,7 @@ macro_rules! leader {
                         reputation_bonus: None,
                         defend: None,
                     },
+                    attacks: printed,
                     summons: &[$(EnemyColor::$summon),*],
                     accompanying: AccompanyingEnemies { green: $green, brown: $brown, red: $red },
                 }

@@ -736,7 +736,7 @@ mod tests {
                 && !client_ruins.contains("tokenId?:"),
             "ClientRuinsToken must export required isRevealed and nullable tokenId:\n{client_ruins}"
         );
-        assert!(files["ClientGameState.ts"].contains("factionLeaders?: Array<ClientFactionLeaderState>"));
+        assert!(files["ClientGameState.ts"].contains("factionLeaders?: Array<ClientFactionLeaderState>,"));
         let leader = &files["ClientFactionLeaderState.ts"];
         assert!(leader.contains("initialLevel: number,"));
         assert!(leader.contains("currentLevel: number,"));

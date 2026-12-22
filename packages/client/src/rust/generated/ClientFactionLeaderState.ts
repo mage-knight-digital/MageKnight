@@ -11,4 +11,4 @@ import type { ResistanceElement } from "./ResistanceElement";
 /**
  * Scenario marker and printed profile at its current level.
  */
-export type ClientFactionLeaderState = { leaderId: EnemyId, faction: Faction, initialLevel: number, currentLevel: number, markedLevels: { [key in number]: PlayerId }, position: HexCoord | null, defeated: boolean, armor: number, armorElusive: number | null, famePerLevel: number, resistances: Array<ResistanceElement>, abilities: Array<EnemyAbilityType>, attacks: Array<ClientEnemyAttack>, summons: Array<EnemyColor>, };
+export type ClientFactionLeaderState = { leaderId: EnemyId, faction: Faction, initialLevel: number, currentLevel: number, markedLevels: { [key in number]: PlayerId }, position: HexCoord | null, defeated: boolean, armor: number, armorElusive: number | null, famePerLevel: number, accompanyingEnemies: Array<EnemyColor>, resistances: Array<ResistanceElement>, abilities: Array<EnemyAbilityType>, attacks: Array<ClientEnemyAttack>, summons: Array<EnemyColor>, };

@@ -111,6 +111,8 @@ import {
   SESSION_MODE_ONLINE,
   actionData,
   actionType,
+  type ClientFactionLeaderState,
+  type Faction,
   type LegalAction,
   type LiveSessionMode,
 } from "../types";
@@ -241,6 +243,8 @@ export type WireContractParityChecks = [
       { ApplyBlockBoost: { element: Element } }
     >
   >,
+  Assert<Equal<ClientGameState["factionLeaders"], ClientFactionLeaderState[] | undefined>>,
+  Assert<Equal<ClientFactionLeaderState["faction"], Faction>>,
   Assert<Equal<ClientGameState["winningPlayerId"], string | null>>,
   Assert<Equal<ClientGameState["finalScoreResult"], FinalScoreResult | undefined>>,
   Assert<Equal<ClientGameState["dayNightSequence"], DayNightSequence | undefined>>,

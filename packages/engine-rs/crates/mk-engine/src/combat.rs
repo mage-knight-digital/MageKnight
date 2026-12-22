@@ -250,14 +250,16 @@ impl CombatEnemyEntry {
     }
 
     pub(crate) fn definition(&self) -> Result<&'static mk_data::enemies::EnemyDefinition, CombatError> {
+        use crate::combat_resolution::enemy_definition_for_origin;
+
         if let CombatEnemyOrigin::FactionLeader { faction, level, .. } = self.origin {
-            use mk_data::faction_leaders::{get_faction_leader_enemy_def, leader_id_for_faction};
-            return get_faction_leader_enemy_def(leader_id_for_faction(faction), level)
+            let id = mk_data::faction_leaders::leader_id_for_faction(faction);
+            return enemy_definition_for_origin(&self.origin, id)
                 .ok_or(CombatError::InvalidLeaderLevel { faction, level });
         }
         let token = self.origin.token_id().ok_or(CombatError::MissingEnemyToken)?;
         let id = enemy_id_from_token(token);
-        get_enemy(&id).ok_or(CombatError::UnknownEnemy(id))
+        enemy_definition_for_origin(&self.origin, &id).ok_or(CombatError::UnknownEnemy(id))
     }
 
     /// Construct an entry linked to a specific map hex and token ID.

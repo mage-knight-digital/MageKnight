@@ -109,6 +109,11 @@ fn scenario_markers_round_trip_without_drawing_enemies_or_rolling_rng() {
             (12, 9)
         );
         assert_eq!(elementalist.armor_elusive, Some(6));
+        use EnemyColor::{Brown, Green, Red};
+        assert_eq!(
+            elementalist.accompanying_enemies,
+            [Green, Green, Green, Brown, Brown, Red, Red]
+        );
         assert_eq!(elementalist.attacks.len(), 3);
         assert_eq!(elementalist.position, Some(HexCoord::new(2, -1)));
         assert_eq!(elementalist.marked_levels[&12], state.players[0].id);
@@ -289,6 +294,20 @@ fn leader_cleanup_never_grants_token_rewards_or_discards_the_dial() {
         assert!(state.players[0].keepable_enemy_tokens.is_empty());
         assert!(state.players[0].faction_tokens.is_empty());
     }
+}
+
+#[test]
+fn combat_search_distinguishes_levels_with_identical_attack_counts() {
+    use crate::combat_search::combat_transposition_key;
+
+    let mut first = setup_playing_game(vec![]);
+    let mut second = first.clone();
+    enter(&mut first, Elementalist, 4);
+    enter(&mut second, Elementalist, 6);
+    assert_ne!(
+        combat_transposition_key(&first),
+        combat_transposition_key(&second)
+    );
 }
 
 #[test]

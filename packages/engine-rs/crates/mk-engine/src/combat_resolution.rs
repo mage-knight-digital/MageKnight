@@ -21,13 +21,21 @@ use mk_types::state::{
 ///
 /// Leaders use their combat-start level and Volkare uses his rolled die face.
 pub fn enemy_definition(enemy: &CombatEnemy) -> Option<&'static EnemyDefinition> {
-    match &enemy.origin {
+    enemy_definition_for_origin(&enemy.origin, enemy.enemy_id.as_str())
+}
+
+/// Shared by entry validation and live combat, before and after instance IDs exist.
+pub(crate) fn enemy_definition_for_origin(
+    origin: &CombatEnemyOrigin,
+    id: &str,
+) -> Option<&'static EnemyDefinition> {
+    match origin {
         CombatEnemyOrigin::VolkarePersonal { die_color } => Some(get_volkare_attack_def(*die_color)),
         CombatEnemyOrigin::FactionLeader { faction, level, .. } => {
-            mk_data::faction_leaders::get_faction_leader_enemy_def(enemy.enemy_id.as_str(), *level)
+            mk_data::faction_leaders::get_faction_leader_enemy_def(id, *level)
                 .filter(|def| def.faction == Some(*faction))
         }
-        _ => get_enemy(enemy.enemy_id.as_str()),
+        _ => get_enemy(id),
     }
 }
 

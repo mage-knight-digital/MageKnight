@@ -519,6 +519,8 @@ pub struct ClientFactionLeaderState {
     pub armor: u32,
     pub armor_elusive: Option<u32>,
     pub fame_per_level: u32,
+    // Printed accompaniment at the scenario's initial level, before any draws.
+    pub accompanying_enemies: Vec<EnemyColor>,
     pub resistances: Vec<ResistanceElement>,
     pub abilities: Vec<EnemyAbilityType>,
     pub attacks: Vec<ClientEnemyAttack>,

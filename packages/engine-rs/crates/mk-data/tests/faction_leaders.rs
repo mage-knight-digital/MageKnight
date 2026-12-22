@@ -41,7 +41,6 @@ fn all_profiles_match_printed_dials() {
         assert_eq!(leader_id_for_faction(faction), id);
         assert_eq!(leader.faction, faction);
         assert_eq!(leader.name, name);
-        assert!(!leader.grants_faction_token);
         assert!(get_enemy(id).is_none());
 
         for (level, row) in (1..=12).zip(&dials[&faction]) {
@@ -62,6 +61,10 @@ fn all_profiles_match_printed_dials() {
             assert_eq!(def.reputation_penalty, None);
             assert_eq!(def.reputation_bonus, None);
 
+            assert_eq!(profile.attacks.len(), row.attacks.len());
+            for (attack, expected) in profile.attacks.iter().zip(&row.attacks) {
+                assert_eq!((attack.element, attack.damage), *expected);
+            }
             if let [(element, damage)] = row.attacks.as_slice() {
                 assert!(def.attacks.is_none());
                 assert_eq!((def.attack_element, def.attack), (*element, *damage));
