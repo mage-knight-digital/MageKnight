@@ -665,13 +665,13 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
 
         for _ in 0..request.count {
             let token = match request.faction {
-                Some(faction) => mk_data::enemy_piles::draw_enemy_token_for_faction(
+                Some(faction) => mk_data::enemy_piles::draw_faction_enemy_or_substitute(
                     &mut state.enemy_tokens,
                     request.color,
                     faction,
                     &mut state.rng,
                 )
-                .or_else(|| state.enemy_tokens.draw_token(request.color, &mut state.rng)),
+                .map(|draw| draw.token_id),
                 None => state
                     .enemy_tokens
                     .draw_token(request.color, &mut state.rng),

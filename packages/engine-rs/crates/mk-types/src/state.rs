@@ -537,6 +537,29 @@ impl PlayerState {
 /// Canonical combat instance ID for General Volkare's personal attack participant.
 pub const VOLKARE_COMBAT_INSTANCE_ID: &str = "volkare_0";
 
+pub const MAX_FACTION_LEADER_LEVEL: u8 = 12;
+
+fn deserialize_leader_level<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let level = u8::deserialize(d)?;
+    if !(1..=MAX_FACTION_LEADER_LEVEL).contains(&level) {
+        return Err(serde::de::Error::custom(format!("invalid faction leader level {level}")));
+    }
+    Ok(level)
+}
+
+/// Persistent scenario marker. Combat snapshots its starting level in the origin.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FactionLeaderState {
+    pub faction: Faction,
+    #[serde(deserialize_with = "deserialize_leader_level")]
+    pub initial_level: u8,
+    #[serde(deserialize_with = "deserialize_leader_level")]
+    pub current_level: u8,
+    pub marked_levels: BTreeMap<u8, PlayerId>,
+    pub position: Option<HexCoord>,
+    pub defeated: bool,
+}
+
 /// Provenance of a combat enemy — keeps map-linked tokens, summoned tokens,
 /// Volkare troops/personal attack, and encounter-only enemies distinct during combat cleanup.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -558,6 +581,14 @@ pub enum CombatEnemyOrigin {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token_id: Option<EnemyTokenId>,
     },
+    /// Large scenario dial, never drawn from an enemy pile.
+    FactionLeader {
+        faction: Faction,
+        #[serde(deserialize_with = "deserialize_leader_level")]
+        level: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hex_coord: Option<HexCoord>,
+    },
     /// Enemy token drawn from `VolkareState.army`.
     VolkareTroop { token_id: EnemyTokenId },
     /// General Volkare's personal attack participant (untargetable, immune to special effects).
@@ -568,6 +599,22 @@ pub enum CombatEnemyOrigin {
         token_id: EnemyTokenId,
         color: EnemyColor,
     },
+}
+
+impl CombatEnemyOrigin {
+    /// Underlying enemy token identity, if this combat enemy originated from a concrete token.
+    pub fn token_id(&self) -> Option<&EnemyTokenId> {
+        match self {
+            CombatEnemyOrigin::MapToken { token_id, .. }
+            | CombatEnemyOrigin::Summoned { token_id, .. }
+            | CombatEnemyOrigin::VolkareTroop { token_id }
+            | CombatEnemyOrigin::Pursuer { token_id, .. } => Some(token_id),
+            CombatEnemyOrigin::EncounterOnly { token_id } => token_id.as_ref(),
+            CombatEnemyOrigin::SummonedReturned
+            | CombatEnemyOrigin::FactionLeader { .. }
+            | CombatEnemyOrigin::VolkarePersonal { .. } => None,
+        }
+    }
 }
 
 impl Default for CombatEnemyOrigin {
@@ -595,6 +642,10 @@ pub struct CombatEnemy {
 }
 
 impl CombatEnemy {
+    pub fn is_faction_leader(&self) -> bool {
+        matches!(self.origin, CombatEnemyOrigin::FactionLeader { .. })
+    }
+
     /// Whether this enemy was summoned during combat rather than originating on a hex/encounter.
     pub fn is_summoned(&self) -> bool {
         self.summoned_by_instance_id.is_some()
@@ -614,16 +665,8 @@ impl CombatEnemy {
         matches!(self.origin, CombatEnemyOrigin::VolkareTroop { .. })
     }
 
-    /// Underlying enemy token identity, if this combat enemy originated from a concrete token.
     pub fn token_id(&self) -> Option<&EnemyTokenId> {
-        match &self.origin {
-            CombatEnemyOrigin::MapToken { token_id, .. }
-            | CombatEnemyOrigin::Summoned { token_id, .. }
-            | CombatEnemyOrigin::VolkareTroop { token_id }
-            | CombatEnemyOrigin::Pursuer { token_id, .. } => Some(token_id),
-            CombatEnemyOrigin::EncounterOnly { token_id } => token_id.as_ref(),
-            CombatEnemyOrigin::SummonedReturned | CombatEnemyOrigin::VolkarePersonal { .. } => None,
-        }
+        self.origin.token_id()
     }
 
     /// Whether `attack_index` has been prevented (blocked or cancelled).
@@ -1404,6 +1447,8 @@ pub struct ScenarioConfig {
     /// Location overlay tiles placed onto revealed hexes during initial map setup.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub initial_overlays: Vec<ScenarioOverlayPlacement>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub initial_faction_leader_levels: BTreeMap<Faction, u8>,
     /// Controls how Volkare's Camp enters the tile deck.
     #[serde(default, skip_serializing_if = "VolkareCampTileMode::is_excluded")]
     pub volkare_camp_tile: VolkareCampTileMode,
@@ -1575,6 +1620,9 @@ pub struct GameState {
     // Lost Legion antagonist
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare: Option<VolkareState>,
+
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub faction_leaders: BTreeMap<Faction, FactionLeaderState>,
 
     // Shades of Tezla pursuing enemies
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

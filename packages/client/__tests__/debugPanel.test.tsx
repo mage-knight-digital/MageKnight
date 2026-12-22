@@ -242,6 +242,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             isBlocked: false,
             isDefeated: false,
             isVolkare: false,
+            isFactionLeader: false,
           },
         ],
         woundsThisCombat: 1,

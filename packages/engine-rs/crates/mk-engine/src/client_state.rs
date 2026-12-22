@@ -3,6 +3,7 @@
 //! Hides private information (other players' hands, deck contents, unrevealed
 //! enemies/tiles) and hydrates combat enemy definitions from `mk-data`.
 
+use mk_data::faction_leaders::{get_faction_leader_level_stats, leader_id_for_faction};
 use mk_types::client_state::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
@@ -107,6 +108,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         darkness_fallen: state.darkness_fallen,
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
         volkare: state.volkare.as_ref().map(to_client_volkare),
+        faction_leaders: state.faction_leaders.values().map(to_client_faction_leader).collect(),
         pending_cooperative_assault: state
             .pending_cooperative_assault
             .as_ref()
@@ -752,6 +754,50 @@ fn to_client_combat(
     }
 }
 
+fn client_attacks(attacks: &[mk_data::enemies::EnemyAttack]) -> Vec<ClientEnemyAttack> {
+    attacks
+        .iter()
+        .map(|a| ClientEnemyAttack {
+            damage: a.damage,
+            element: a.element,
+            ability: a.ability,
+        })
+        .collect()
+}
+
+fn to_client_faction_leader(leader: &FactionLeaderState) -> ClientFactionLeaderState {
+    let id = leader_id_for_faction(leader.faction);
+    let profile = |level| get_faction_leader_level_stats(id, level)
+        .expect("setup and snapshot loading validate printed leader levels");
+    let stats = profile(leader.current_level);
+    let rim = &profile(leader.initial_level).accompanying;
+    let def = &stats.enemy_def;
+    ClientFactionLeaderState {
+        leader_id: id.into(),
+        faction: leader.faction,
+        initial_level: leader.initial_level,
+        current_level: leader.current_level,
+        marked_levels: leader.marked_levels.clone(),
+        position: leader.position,
+        defeated: leader.defeated,
+        armor: def.armor,
+        armor_elusive: def.armor_elusive,
+        fame_per_level: def.fame,
+        resistances: def.resistances.to_vec(),
+        abilities: def.abilities.to_vec(),
+        accompanying_enemies: [
+            (EnemyColor::Green, rim.green),
+            (EnemyColor::Brown, rim.brown),
+            (EnemyColor::Red, rim.red),
+        ]
+        .into_iter()
+        .flat_map(|(color, count)| std::iter::repeat_n(color, usize::from(count)))
+        .collect(),
+        attacks: client_attacks(stats.attacks),
+        summons: stats.summons.to_vec(),
+    }
+}
+
 fn hydrate_combat_enemy(
     combat: &CombatState,
     state: &GameState,
@@ -759,6 +805,11 @@ fn hydrate_combat_enemy(
     current_player_id: &PlayerId,
 ) -> ClientCombatEnemy {
     let def = crate::combat_resolution::enemy_definition(enemy);
+    let leader = match enemy.origin {
+        CombatEnemyOrigin::FactionLeader { level, .. } =>
+            get_faction_leader_level_stats(enemy.enemy_id.as_str(), level),
+        _ => None,
+    };
     let armor = def.map(|d| d.armor).unwrap_or(0);
     let acting_player_id = if combat.enemy_assignments.is_some() {
         state
@@ -846,22 +897,15 @@ fn hydrate_combat_enemy(
             .unwrap_or_default(),
         effective_resistances,
         abilities: def.map(|d| d.abilities.to_vec()).unwrap_or_default(),
-        attacks: def.and_then(|d| {
-            d.attacks.map(|atks| {
-                atks.iter()
-                    .map(|a| ClientEnemyAttack {
-                        damage: a.damage,
-                        element: a.element,
-                        ability: a.ability,
-                    })
-                    .collect()
-            })
-        }),
+        attacks: def.and_then(|d| d.attacks.map(client_attacks)),
         attacks_damage_remaining,
 
         is_blocked: enemy.is_blocked,
         is_defeated: enemy.is_defeated,
         is_volkare: enemy.is_volkare(),
+        is_faction_leader: enemy.is_faction_leader(),
+        leader_level: leader.map(|stats| stats.level),
+        summons: leader.map(|stats| stats.summons.to_vec()).unwrap_or_default(),
     }
 }
 

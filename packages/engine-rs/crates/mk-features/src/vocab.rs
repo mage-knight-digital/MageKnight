@@ -29,7 +29,8 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v11: Maze & Labyrinth path commitment and abandon actions & sources (`#532`)
 /// - v12: Pursuit enemy ability actions, mode, and sources (`#515`)
 /// - v13: Control Over the Offers solo variant action, mode, and source (`#502`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 13;
+/// - v14: Shades of Tezla faction leader enemy IDs (`#529`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 14;
 
 pub(crate) const ACTION_ABANDON_MAZE_ENTRY: &str = "ABANDON_MAZE_ENTRY";
 pub(crate) const ACTION_ADD_RAMPAGING_HEX: &str = "ADD_RAMPAGING_HEX";
@@ -173,7 +174,11 @@ fn card_vocab_entries() -> Vec<&'static str> {
 
 define_vocab!(CARD_VOCAB, CARD_VOCAB_NAME, fn: card_vocab_entries);
 define_vocab!(UNIT_VOCAB, UNIT_VOCAB_NAME, fn: mk_data::units::all_unit_ids);
-define_vocab!(ENEMY_VOCAB, ENEMY_VOCAB_NAME, fn: mk_data::enemies::all_enemy_ids);
+define_vocab!(ENEMY_VOCAB, ENEMY_VOCAB_NAME, fn: || {
+    let mut ids = mk_data::enemies::all_enemy_ids();
+    ids.extend_from_slice(mk_data::faction_leaders::ALL_FACTION_LEADER_IDS);
+    ids
+});
 define_vocab!(SKILL_VOCAB, SKILL_VOCAB_NAME, fn: mk_data::skills::all_skill_ids);
 
 // =============================================================================
@@ -467,12 +472,12 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v13() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 13);
+    fn golden_vocab_fingerprints_match_v14() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 14);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
-            (ENEMY_VOCAB_NAME, 73, 0x85ff_04b0_d549_8f52),
+            (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
             (ACTION_TYPE_VOCAB_NAME, 86, 0x37d8_b2a9_6431_ba3c),
             (MODE_VOCAB_NAME, 30, 0x43da_7fa1_189d_d19e),
             (SOURCE_VOCAB_NAME, 146, 0x6054_ca04_bdfa_b56b),
@@ -593,7 +598,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 13);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 14);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

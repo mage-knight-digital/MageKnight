@@ -89,6 +89,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             pending_source_opening_returns: Vec::new(),
             dummy_player: None,
             volkare: None,
+            faction_leaders: Default::default(),
             pursuing_enemies: Vec::new(),
             turn_number: 0,
             event_buffer: Vec::new(),

@@ -7068,6 +7068,23 @@ fn sideways_and_unit_attacks_apply_coldfire_and_siege_modifiers_via_combat_helpe
 }
 
 #[test]
+fn summon_green_mixed_fallback_skips_the_opposing_faction() {
+    let mut state = setup_combat_game(&[ENEMY_SHROUDED_NECROMANCERS]);
+    let opposing = EnemyTokenId::from(format_enemy_token_id(
+        mk_data::enemies::ENEMY_CENTAUR_OUTRIDERS, 1,
+    ));
+    let regular = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    state.enemy_tokens.green_draw = vec![opposing.clone(), regular.clone()];
+    state.enemy_tokens.green_discard.clear();
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    let combat = state.combat.as_ref().unwrap();
+    let summon = combat.enemies.iter().find(|e| e.is_summoned()).unwrap();
+    assert_eq!(summon.token_id(), Some(&regular));
+    assert_eq!(state.enemy_tokens.green_draw, [opposing]);
+}
+
+#[test]
 fn summon_green_prefers_same_faction_returns_to_faction_discard_and_falls_back() {
     use mk_types::enums::Faction;
 

@@ -33,7 +33,7 @@ from .vocabularies import (
 )
 
 
-# v13 vocabulary / v4 encoding:
+# v14 vocabulary / v4 encoding:
 # - vocabulary v4 (#1253): removed legacy unused action-type, source, and mode rows;
 #   intentional checkpoint compatibility boundary (pre-v4 checkpoints are rejected).
 # - vocabulary v5 (#526): added Shades of Tezla faction token action types and sources;
@@ -45,10 +45,11 @@ from .vocabularies import (
 # - vocabulary v11 (#532): added Maze & Labyrinth path commitment and abandon actions & sources.
 # - vocabulary v12 (#515): added Pursuit enemy ability actions, mode, and sources.
 # - vocabulary v13 (#502): added Control Over the Offers solo variant action, mode, and source.
+# - vocabulary v14 (#529): added both Shades of Tezla faction leader enemy IDs.
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 13
+CHECKPOINT_VOCABULARY_VERSION = 14
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

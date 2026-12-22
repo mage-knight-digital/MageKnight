@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { getYoga, LayoutSystem } from "@pixi/layout";
 import { Container, Graphics, Text } from "pixi.js";
 import { act } from "react";
-import { ENEMY_ORC_TRACKER } from "@mage-knight/shared";
+import { ENEMY_COLOR_RED, ENEMY_DARK_CRUSADER_LEADER, ENEMY_ORC_TRACKER } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../src/rust";
 import { EnemyDetailPanel } from "../src/components/Combat/EnemyDetailPanel";
 import { PixiEnemyCard, type EnemyCardData } from "../src/components/Combat/PixiEnemyCard";
@@ -61,6 +61,30 @@ function expectStrikeCrossesText(strike: Graphics, baseText: Text): void {
 }
 
 describe("EnemyDetailPanel effective armor display", () => {
+  it("shows the leader's two summons without a zero-damage attack", () => {
+    const enemy = createCombatEnemy({
+      enemyId: ENEMY_DARK_CRUSADER_LEADER,
+      name: "Dark Crusader",
+      isFactionLeader: true,
+      leaderLevel: 10,
+      attack: 0,
+      attacks: [],
+      summons: [ENEMY_COLOR_RED, ENEMY_COLOR_RED],
+      fame: 3,
+    });
+    const mounted = mountInDom(<EnemyDetailPanel enemy={enemy} onClose={noop} />);
+    try {
+      const body = mounted.happyWindow.document.body;
+      expect(getEnemyAttacks(enemy)).toEqual([]);
+      expect(body.querySelector(".enemy-detail-stat--attacks")?.textContent).toContain("2 red");
+      expect(body.querySelector(".enemy-detail-attack-group")).toBeNull();
+      expect(body.textContent).toContain("Fame per level");
+      expect(body.textContent).toContain("Level 10");
+    } finally {
+      mounted.unmount();
+    }
+  });
+
   it("renders plain base armor when unmodified", () => {
     const mounted = mountInDom(
       <EnemyDetailPanel enemy={createCombatEnemy({ armor: 5, effectiveArmor: 5 })} onClose={noop} />

@@ -1,0 +1,30 @@
+{
+  "elementalist": [
+    [ 1, 3,    6, [["ice",2],["fire",2],["cold_fire",2]], ["fire"], ["arcane_immunity","elusive"], [], [2,0,0]],
+    [ 2, 5, null, [["ice",4]], ["ice"], ["arcane_immunity","paralyze"], [], [1,1,0]],
+    [ 3, 4, null, [["cold_fire",4]], ["fire","ice"], ["arcane_immunity","brutal"], [], [2,1,0]],
+    [ 4, 4, null, [["fire",4],["fire",4]], ["fire"], ["arcane_immunity"], [], [2,0,1]],
+    [ 5, 3,    6, [["ice",3],["fire",3],["cold_fire",3]], [], ["arcane_immunity","elusive"], [], [1,1,1]],
+    [ 6, 4, null, [["fire",5],["fire",5]], ["fire"], ["arcane_immunity"], [], [2,1,1]],
+    [ 7, 4, null, [["cold_fire",6]], ["fire","ice"], ["arcane_immunity","brutal"], [], [3,1,1]],
+    [ 8, 5, null, [["ice",7]], ["ice"], ["arcane_immunity","paralyze"], [], [2,2,1]],
+    [ 9, 3,    6, [["ice",4],["fire",4],["cold_fire",4]], [], ["arcane_immunity","elusive","swift"], [], [2,1,2]],
+    [10, 5, null, [["ice",8]], ["ice"], ["arcane_immunity","paralyze"], [], [3,1,2]],
+    [11, 4, null, [["cold_fire",8]], ["fire","ice"], ["arcane_immunity","brutal"], [], [2,2,2]],
+    [12, 4, null, [["fire",8],["fire",8]], ["fire"], ["arcane_immunity"], [], [3,2,2]]
+  ],
+  "dark_crusaders": [
+    [ 1, 5, null, [["physical",5]], ["physical"], ["arcane_immunity","brutal","vampiric"], [], [0,1,0]],
+    [ 2, 4, null, [["physical",6]], ["physical"], ["arcane_immunity","vampiric"], [], [0,0,1]],
+    [ 3, 3, null, [["physical",8]], ["physical"], ["arcane_immunity","vampiric"], [], [1,0,1]],
+    [ 4, 4, null, [], [], ["arcane_immunity"], ["green","green"], [0,1,1]],
+    [ 5, 4, null, [["physical",6]], [], ["arcane_immunity","poison"], [], [1,1,1]],
+    [ 6, 4, null, [["physical",6]], [], ["arcane_immunity","assassination","paralyze"], [], [2,1,1]],
+    [ 7, 4, null, [], [], ["arcane_immunity"], ["brown","brown"], [1,2,1]],
+    [ 8, 4, null, [["physical",8]], [], ["arcane_immunity","poison"], [], [1,1,2]],
+    [ 9, 4, null, [["physical",8]], [], ["arcane_immunity","assassination","paralyze"], [], [2,1,2]],
+    [10, 4, null, [], [], ["arcane_immunity"], ["red","red"], [1,2,2]],
+    [11, 4, null, [["physical",10]], [], ["arcane_immunity","poison"], [], [2,2,2]],
+    [12, 4, null, [["physical",10]], [], ["arcane_immunity","assassination","paralyze"], [], [3,2,2]]
+  ]
+}

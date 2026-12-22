@@ -24,6 +24,7 @@ export type { ClientDeckCounts } from "./ClientDeckCounts";
 export type { ClientDummyPlayer } from "./ClientDummyPlayer";
 export type { ClientEnemyAttack } from "./ClientEnemyAttack";
 export type { ClientEnemyAttackDamage } from "./ClientEnemyAttackDamage";
+export type { ClientFactionLeaderState } from "./ClientFactionLeaderState";
 export type { ClientFactionToken } from "./ClientFactionToken";
 export type { ClientGameState } from "./ClientGameState";
 export type { ClientHexEnemy } from "./ClientHexEnemy";

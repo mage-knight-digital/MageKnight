@@ -424,6 +424,57 @@ fn golden_sideways_card_play_pins_all_34_slots() {
 }
 
 #[test]
+fn faction_leader_observations_and_legal_blocks_use_the_combat_level() {
+    use mk_data::faction_leaders::{ENEMY_DARK_CRUSADER_LEADER, ENEMY_ELEMENTALIST_LEADER};
+    use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+    use mk_engine::legal_actions::enumerate_legal_actions;
+    use mk_types::enums::Faction;
+
+    let elementalist = known_enemy(ENEMY_ELEMENTALIST_LEADER);
+    let crusader = known_enemy(ENEMY_DARK_CRUSADER_LEADER);
+    let declare_block = known_action_type(ACTION_TYPE_DECLARE_BLOCK);
+    assert_ne!(elementalist, crusader);
+
+    // Each row pins armor, primary damage, element one-hot, Swift and number of blocks.
+    for (faction, level, id, armor, attack, element, swift, blocks) in [
+        (Faction::Elementalist, 9, elementalist, 3.0, 4.0, [0.0, 0.0, 1.0, 0.0], 1.0, 3),
+        (Faction::Elementalist, 12, elementalist, 4.0, 8.0, [0.0, 1.0, 0.0, 0.0], 0.0, 2),
+        (Faction::DarkCrusaders, 1, crusader, 5.0, 5.0, [1.0, 0.0, 0.0, 0.0], 0.0, 1),
+        (Faction::DarkCrusaders, 10, crusader, 4.0, 0.0, [0.0; 4], 0.0, 0),
+    ] {
+        let mut state = setup_base_state();
+        let entry = CombatEnemyEntry::faction_leader(faction, level, None, true);
+        execute_enter_combat_entries(
+            &mut state, 0, &[entry], false, None, EnterCombatOptions::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        state.players[0].combat_accumulator.block_elements.cold_fire = 8;
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let step = mk_features::encode_step(&state, 0, &legal);
+        assert_eq!(step.state.combat_enemy_ids, [id]);
+        let enemy = &step.state.combat_enemy_scalars[0];
+        assert_eq!(enemy[0], scale(armor, 20.0));
+        assert_eq!(enemy[1], scale(attack, 10.0));
+        assert_eq!(enemy[2..6], element);
+        assert_eq!(enemy[11], swift);
+        assert_eq!(enemy[18], scale(attack, 20.0));
+
+        let declarations: Vec<_> = step.actions.iter()
+            .filter(|action| action.action_type_id == declare_block)
+            .collect();
+        assert_eq!(declarations.len(), blocks);
+        for action in declarations {
+            assert_eq!(action.enemy_id, id);
+            assert_eq!(action.scalars[SLOT_ENEMY_ARMOR], scale(armor, 20.0));
+            assert_eq!(action.scalars[SLOT_ENEMY_ATTACK], scale(attack, 10.0));
+            assert_eq!(action.scalars[SLOT_ENEMY_SWIFT], swift);
+        }
+    }
+}
+
+#[test]
 fn golden_combat_declare_block_and_resolve_attack_pin_all_34_slots() {
     let mut state = setup_base_state();
     state.combat = Some(Box::new(CombatState {

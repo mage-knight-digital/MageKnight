@@ -115,6 +115,7 @@ export function createCombatEnemy(
     isBlocked: false,
     isDefeated: false,
     isVolkare: false,
+    isFactionLeader: false,
     ...overrides,
   };
 }

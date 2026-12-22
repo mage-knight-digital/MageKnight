@@ -89,7 +89,8 @@ export interface EnemyAttackGroup {
 }
 
 export function getEnemyAttacks(source: EnemyAttackSource): readonly EnemyAttackEntry[] {
-  if (source.attacks && source.attacks.length > 0) {
+  // An explicit empty list means the leader summons instead of attacking.
+  if (source.attacks) {
     return source.attacks;
   }
 
