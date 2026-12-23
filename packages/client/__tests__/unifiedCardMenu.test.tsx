@@ -338,7 +338,7 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
                 },
               },
               cards: {
-                basic_actions: { [CARD_IMPROVISATION]: { row: 0, col: 0 } },
+                basic_actions: { [CARD_IMPROVISATION]: { row: 0, col: 1 } },
                 advanced_actions: {},
                 spells: {},
                 artifacts: {},
@@ -425,10 +425,24 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
       const sidewaysCard = document.querySelector(".card-stage__sideways-card") as HTMLElement | null;
       expect(sidewaysCard).not.toBeNull();
       expect(sidewaysCard?.dataset["spriteSrc"]).toBe(SHEET_URL);
-      expect(sidewaysCard?.querySelector("canvas.card-stage__canvas")).not.toBeNull();
+      const canvas = sidewaysCard?.querySelector("canvas.card-stage__canvas") as HTMLCanvasElement | null;
+      expect(canvas).not.toBeNull();
       expect(sidewaysCard?.style.backgroundImage).toBe("");
       expect(drawCalls.length).toBe(1);
-      expect(drawCalls[0]?.[0]).toBe(sheetCanvas);
+      // Fixture card is in col=1, row=0 of a 2000x1400 sheet (1000x1400 card with 1.5% inset:
+      // insetX=15, insetY=21 -> sx=1015, sy=21, sw=970, sh=1358).
+      const [src, sx, sy, sw, sh, dx, dy, dw, dh] = drawCalls[0]!;
+      expect(src).toBe(sheetCanvas);
+      expect(sx).toBe(1015);
+      expect(sy).toBe(21);
+      expect(sw).toBe(970);
+      expect(sh).toBe(1358);
+      expect(dx).toBe(0);
+      expect(dy).toBe(0);
+      expect(dw).toBe(canvas!.width);
+      expect(dh).toBe(canvas!.height);
+      expect(dw).toBeGreaterThan(0);
+      expect(dh).toBeGreaterThan(0);
     } finally {
       ctxSpy.mockRestore();
       warmedTex.destroy(true);

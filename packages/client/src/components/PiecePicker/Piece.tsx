@@ -2,17 +2,10 @@
  * Piece - a card, unit or skill token on the table, with its terms under it.
  */
 
-import { useCallback, useState, type CSSProperties } from "react";
-import { getInsetSpriteSourceRect } from "../../utils/cardAtlas";
-import { getWarmedSheetSource } from "../../utils/pixiTextureLoader";
-import { drawWarmedSprite } from "../../utils/warmedSpriteCanvas";
+import type { CSSProperties } from "react";
+import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { getPieceSpriteData, getPieceStyle, getSkillArt, type PieceKind } from "./pieceFace";
 import "./Piece.css";
-
-interface FailedCanvasDraw {
-  readonly key: string;
-  readonly source: CanvasImageSource;
-}
 
 export interface PieceProps {
   readonly kind: PieceKind;
@@ -36,47 +29,16 @@ export interface PieceProps {
 export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId, ariaLabel, handIndex }: PieceProps) {
   const art = getSkillArt(kind, artId);
   const spriteData = getPieceSpriteData(kind, artId);
-  const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
-  const insetRect = spriteData ? getInsetSpriteSourceRect(spriteData) : null;
-  const drawKey = spriteData ? `${kind}:${artId}:${spriteData.src}` : null;
-  const [failedDraw, setFailedDraw] = useState<FailedCanvasDraw | null>(null);
-
-  const hasDrawFailure =
-    drawKey !== null &&
-    warmedSource !== null &&
-    failedDraw?.key === drawKey &&
-    failedDraw.source === warmedSource;
-  const useWarmedCanvas =
-    spriteData !== null && warmedSource !== null && insetRect !== null && !hasDrawFailure;
-
-  const sx = insetRect?.sx ?? 0;
-  const sy = insetRect?.sy ?? 0;
-  const sw = insetRect?.sw ?? 0;
-  const sh = insetRect?.sh ?? 0;
-  const aspectRatio = insetRect?.aspectRatio ?? 0;
-
-  const canvasRef = useCallback(
-    (canvas: HTMLCanvasElement | null) => {
-      if (!canvas || !useWarmedCanvas || !warmedSource || !drawKey) return;
-      const drawn = drawWarmedSprite(
-        canvas,
-        warmedSource,
-        sx,
-        sy,
-        sw,
-        sh,
-        height * aspectRatio,
-        height,
-      );
-      if (!drawn) {
-        setFailedDraw({ key: drawKey, source: warmedSource });
-      }
-    },
-    [useWarmedCanvas, warmedSource, drawKey, height, aspectRatio, sx, sy, sw, sh],
+  const { useWarmedCanvas, spriteSrc, displayWidth, canvasRef } = useWarmedSpriteCanvas(
+    spriteData,
+    `${kind}:${artId}`,
+    height,
+    0,
+    false,
   );
 
   const faceStyle: CSSProperties = useWarmedCanvas
-    ? { width: `${height * aspectRatio}px`, height: `${height}px` }
+    ? { width: `${displayWidth}px`, height: `${height}px` }
     : getPieceStyle(kind, artId, height);
 
   const face = (
@@ -85,7 +47,7 @@ export function Piece({ kind, artId, name, height, caption, detail, isPicked, on
       style={faceStyle}
       role="img"
       aria-label={name}
-      data-sprite-src={useWarmedCanvas && spriteData ? spriteData.src : undefined}
+      data-sprite-src={spriteSrc}
     >
       {useWarmedCanvas && <canvas ref={canvasRef} className="piece__canvas" />}
       {!useWarmedCanvas && art && <img src={art} alt="" />}

@@ -17,6 +17,8 @@ export class MiniDustBurstEffect {
   private particles: DustParticle[] = [];
   private graphics: Graphics;
   private isActive = true;
+  private readonly createdAt = performance.now();
+  private hasTicked = false;
   private onComplete?: () => void;
 
   constructor(
@@ -99,15 +101,27 @@ export class MiniDustBurstEffect {
     }
   }
 
-  update(deltaMs: number): boolean {
+  update(deltaMs: number, nowMs?: number): boolean {
     if (!this.isActive) return false;
 
-    const dt = Math.min(deltaMs, 100) / 1000;
+    let stepMs: number;
+    if (nowMs !== undefined) {
+      if (!this.hasTicked) {
+        this.hasTicked = true;
+        stepMs = Math.max(0, Math.min(deltaMs, nowMs - this.createdAt));
+      } else {
+        stepMs = Math.max(0, deltaMs);
+      }
+    } else {
+      stepMs = deltaMs;
+    }
+
+    const dt = Math.min(stepMs, 100) / 1000;
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       if (!p) continue;
-      p.life -= deltaMs;
+      p.life -= stepMs;
 
       if (p.life <= 0) {
         this.particles.splice(i, 1);
@@ -179,6 +193,8 @@ export class DustBurstEffect {
   private particles: DustParticle[] = [];
   private graphics: Graphics;
   private isActive = true;
+  private readonly createdAt = performance.now();
+  private hasTicked = false;
   private onComplete?: () => void;
 
   constructor(
@@ -293,15 +309,27 @@ export class DustBurstEffect {
     }
   }
 
-  update(deltaMs: number): boolean {
+  update(deltaMs: number, nowMs?: number): boolean {
     if (!this.isActive) return false;
 
-    const dt = Math.min(deltaMs, 100) / 1000;
+    let stepMs: number;
+    if (nowMs !== undefined) {
+      if (!this.hasTicked) {
+        this.hasTicked = true;
+        stepMs = Math.max(0, Math.min(deltaMs, nowMs - this.createdAt));
+      } else {
+        stepMs = Math.max(0, deltaMs);
+      }
+    } else {
+      stepMs = deltaMs;
+    }
+
+    const dt = Math.min(stepMs, 100) / 1000;
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       if (!p) continue;
-      p.life -= deltaMs;
+      p.life -= stepMs;
 
       if (p.life <= 0) {
         this.particles.splice(i, 1);

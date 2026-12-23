@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { Assets, Container, Sprite, Texture, TextureSource, type Ticker } from "pixi.js";
-import { act, useEffect } from "react";
+import { Application, Assets, Container, Sprite, Texture, TextureSource, type Ticker } from "pixi.js";
+import { act, useEffect, useRef } from "react";
 import {
   HERO_ARYTHEA,
   HERO_TOVAK,
@@ -11,9 +11,11 @@ import type { ClientMapState, LegalAction } from "../src/rust";
 import { AnimationDispatcherProvider, useAnimationDispatcher } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider, useGameIntro, type IntroPhase } from "../src/contexts/GameIntroContext";
 import { GameContext } from "../src/contexts/GameContext";
+import { usePixiAppLifecycle } from "../src/components/GameBoard/hooks/usePixiAppLifecycle";
 import { AnimationManager } from "../src/components/GameBoard/pixi/animations";
 import { BackgroundAtmosphere } from "../src/components/GameBoard/pixi/background";
 import {
+  MiniDustBurstEffect,
   PORTAL_HERO_EMERGE_DURATION_MS,
   PORTAL_HOLD_DURATION_MS,
   PORTAL_OPEN_DURATION_MS,
@@ -23,13 +25,17 @@ import {
   TILE_SLAM_DURATION_MS,
 } from "../src/components/GameBoard/pixi/particles";
 import { preloadIntroAssets } from "../src/components/GameBoard/pixi/preloadIntroAssets";
-import { applyTileEffects, computeWarmTintColor } from "../src/components/GameBoard/pixi/rendering/tileEffects";
+import { applyTileEffects } from "../src/components/GameBoard/pixi/rendering/tileEffects";
 import { renderTiles } from "../src/components/GameBoard/pixi/rendering/tiles";
 import type { WorldLayers } from "../src/components/GameBoard/pixi/types";
 import { TacticRow } from "../src/components/Hand/TacticRow";
 import { loadAtlas, resetAtlasCache } from "../src/utils/cardAtlas";
-import * as pixiTextureLoader from "../src/utils/pixiTextureLoader";
-import { disposeAllTextures } from "../src/utils/pixiTextureLoader";
+import {
+  armBackgroundSpriteWarming,
+  disposeAllTextures,
+  notifyIntroCompleteForSpriteWarming,
+} from "../src/utils/pixiTextureLoader";
+import { setSoftwareWebGLRendererForTests } from "../src/utils/webglCapabilities";
 import {
   createMinimalPlayer,
   createMinimalState,
@@ -127,32 +133,70 @@ describe("GameIntroContext monotonic phase progression", () => {
     }
   });
 
-  it("keeps a single warming suspension active across all non-complete intro phases", async () => {
+  it("keeps warming paused across non-complete intro transitions and replaces pending settle timers on repeated tactics-complete", async () => {
+    disposeAllTextures();
+    resetAtlasCache();
     const harness = createPixiDomHarness();
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async () =>
+          new Response(
+            JSON.stringify({
+              ...TACTICS_ATLAS_FIXTURE,
+              sheets: {
+                ...TACTICS_ATLAS_FIXTURE.sheets,
+                basic_actions: {
+                  file: "atlas/cards/basic_actions.jpg",
+                  width: 1000,
+                  height: 1400,
+                  cols: 1,
+                  rows: 1,
+                  cardWidth: 1000,
+                  cardHeight: 1400,
+                },
+              },
+            }),
+            { status: 200 },
+          ),
+        { preconnect: () => {} },
+      ) as unknown as typeof fetch,
+    );
+    const loaded: string[] = [];
+    const loadSpy = spyOn(Assets, "load").mockImplementation((async (url: unknown) => {
+      loaded.push(String(url));
+      return Texture.WHITE;
+    }) as typeof Assets.load);
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void) => number;
+    };
+    const prevIdle = win.requestIdleCallback;
+    win.requestIdleCallback = (cb: () => void) => {
+      globalThis.setTimeout(cb, 0);
+      return 1;
+    };
+
     let emitEvent: ReturnType<typeof useAnimationDispatcher>["emit"] | null = null;
     let triggerStartIntro: ((tiles: number, enemies: number) => void) | null = null;
-    let suspendCalls = 0;
-    let releaseCalls = 0;
-    const suspendSpy = spyOn(pixiTextureLoader, "suspendBackgroundSpriteWarming").mockImplementation(
-      () => {
-        suspendCalls += 1;
-        return () => {
-          releaseCalls += 1;
-        };
-      }
-    );
+    const phaseRef: { current: IntroPhase } = { current: "idle" };
 
     function Probe() {
       const { emit } = useAnimationDispatcher();
-      const { startIntro } = useGameIntro();
+      const { phase, startIntro } = useGameIntro();
       useEffect(() => {
         emitEvent = emit;
         triggerStartIntro = startIntro;
       }, [emit, startIntro]);
+      useEffect(() => {
+        phaseRef.current = phase;
+      }, [phase]);
       return null;
     }
 
     try {
+      setSoftwareWebGLRendererForTests(false);
+      await loadAtlas();
+
+      // Mount a second-game intro while background warming is already armed and notified.
       await act(async () => {
         harness.root.render(
           <AnimationDispatcherProvider>
@@ -162,21 +206,73 @@ describe("GameIntroContext monotonic phase progression", () => {
           </AnimationDispatcherProvider>
         );
       });
+      armBackgroundSpriteWarming({ initialDelayMs: 0, interSheetDelayMs: 0 });
+      notifyIntroCompleteForSpriteWarming();
 
-      expect(suspendCalls).toBe(1);
-      expect(releaseCalls).toBe(0);
-
+      // Step through every non-complete phase: warming must stay paused throughout.
       await act(async () => triggerStartIntro?.(3, 2));
+      await new Promise((r) => setTimeout(r, 20));
       await act(async () => emitEvent?.("tiles-complete"));
+      await new Promise((r) => setTimeout(r, 20));
       await act(async () => emitEvent?.("enemies-complete"));
+      await new Promise((r) => setTimeout(r, 20));
       await act(async () => emitEvent?.("hero-complete"));
+      await new Promise((r) => setTimeout(r, 20));
       await act(async () => emitEvent?.("mana-source-complete"));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(loaded).toEqual([]);
 
-      // Must NOT have released and re-acquired suspension across non-complete phases.
-      expect(suspendCalls).toBe(1);
-      expect(releaseCalls).toBe(0);
+      // Repeated tactics-complete events replace the settle timeout instead of scheduling duplicates.
+      const scheduledTimers: Array<{ id: number; cb: () => void; cleared: boolean }> = [];
+      let nextTimerId = 9000;
+      const origSetTimeout = globalThis.setTimeout;
+      const origClearTimeout = globalThis.clearTimeout;
+      globalThis.setTimeout = ((cb: () => void, ms?: number) => {
+        if (ms && ms >= 500) {
+          const entry = { id: ++nextTimerId, cb, cleared: false };
+          scheduledTimers.push(entry);
+          return entry.id as unknown as ReturnType<typeof setTimeout>;
+        }
+        return origSetTimeout(cb, ms);
+      }) as typeof setTimeout;
+      globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+        const entry = scheduledTimers.find((t) => t.id === (id as unknown as number));
+        if (entry) {
+          entry.cleared = true;
+          return;
+        }
+        origClearTimeout(id);
+      }) as typeof clearTimeout;
+
+      try {
+        await act(async () => emitEvent?.("tactics-complete"));
+        await act(async () => emitEvent?.("tactics-complete"));
+        expect(scheduledTimers).toHaveLength(2);
+        expect(scheduledTimers[0]!.cleared).toBe(true);
+        expect(scheduledTimers[1]!.cleared).toBe(false);
+        expect(phaseRef.current).toBe("ui-settle");
+
+        // Firing the active replacement timer completes the intro and releases warming.
+        await act(async () => scheduledTimers[1]!.cb());
+        expect(phaseRef.current).toBe("complete");
+      } finally {
+        globalThis.setTimeout = origSetTimeout;
+        globalThis.clearTimeout = origClearTimeout;
+      }
+
+      const deadline = Date.now() + 1_500;
+      while (loaded.length < 1 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(loaded).toEqual(["/assets/atlas/cards/basic_actions.jpg"]);
     } finally {
-      suspendSpy.mockRestore();
+      setSoftwareWebGLRendererForTests(null);
+      if (prevIdle === undefined) delete win.requestIdleCallback;
+      else win.requestIdleCallback = prevIdle;
+      loadSpy.mockRestore();
+      fetchSpy.mockRestore();
+      disposeAllTextures();
+      resetAtlasCache();
       await harness.cleanup();
     }
   });
@@ -337,12 +433,12 @@ describe("AnimationManager wall-clock elapsedMS progression", () => {
       });
 
       // First tick arrives only 20ms after tween creation, even though ticker.elapsedMS
-      // reports a stale 1000ms gap from before the tween existed -> must advance by 20ms, not 1000ms.
+      // reports a stale 1000ms gap from before the tween existed -> must advance by 20ms
+      // (easeOutQuad(20/500) = 0.0784), NOT 100ms (0.36) or 1000ms (1.0).
       fakeNow = 1_020;
       invokeTick({ elapsedMS: 1_000, deltaMS: 100 } as Ticker);
       expect(completed).toBe(false);
-      expect(target.alpha).toBeGreaterThan(0);
-      expect(target.alpha).toBeLessThan(0.5);
+      expect(target.alpha).toBeCloseTo(0.0784, 4);
 
       // Next slow software-WebGL frame takes 500ms wall-clock (deltaMS clamped to 100ms):
       // tween must finish in this single frame instead of stretching 5x.
@@ -392,9 +488,83 @@ describe("PortalEffect phase overshoot carryover", () => {
 
     portal.destroy();
   });
+
+  it("forwards nowMs through ParticleManager so newly created portals and mini dust effects bound their first slow tick and clamp physics", () => {
+    let tickerFn: ((t: Ticker) => void) | null = null;
+    const invokeTick = (t: Ticker) => {
+      tickerFn?.(t);
+    };
+    const fakeTicker = {
+      add: (fn: (t: Ticker) => void) => {
+        tickerFn = fn;
+      },
+      remove: () => {
+        tickerFn = null;
+      },
+    } as unknown as Ticker;
+
+    let fakeNow = 2_000;
+    const perfSpy = spyOn(performance, "now").mockImplementation(() => fakeNow);
+
+    try {
+      const pm = new ParticleManager();
+      pm.attach(fakeTicker);
+      const container = new Container();
+
+      // Create portal and mini dust burst at t=2000ms.
+      let portalEmerged = 0;
+      pm.createPortal(container, { x: 100, y: 100 }, {
+        heroId: HERO_ARYTHEA,
+        onHeroEmerge: () => {
+          portalEmerged += 1;
+        },
+      });
+      let dustDone = 0;
+      pm.miniDustBurst(container, { x: 50, y: 50 }, 20, () => {
+        dustDone += 1;
+      });
+
+      // Same-frame tick arrives 10ms after creation while ticker.elapsedMS is a huge 1000ms
+      // frame from prior work -> ParticleManager forwards nowMs, bounding first step to 10ms.
+      // Neither portal emergence nor the <=600ms mini dust burst may finish on this tick.
+      fakeNow = 2_010;
+      invokeTick({ elapsedMS: 1_000, deltaMS: 100 } as Ticker);
+      expect(portalEmerged).toBe(0);
+      expect(dustDone).toBe(0);
+
+      // Next real 650ms wall-clock frame expires the <=600ms mini dust burst in one step.
+      fakeNow = 2_660;
+      invokeTick({ elapsedMS: 650, deltaMS: 100 } as Ticker);
+      expect(dustDone).toBe(1);
+
+      // Direct MiniDustBurstEffect check: physics integration dt is clamped to 100ms while
+      // lifetime decrements by the full stepMs.
+      const randomSpy = spyOn(Math, "random").mockReturnValue(0.5);
+      try {
+        const dustA = new MiniDustBurstEffect(new Container(), { x: 0, y: 0 }, 20);
+        const dustB = new MiniDustBurstEffect(new Container(), { x: 0, y: 0 }, 20);
+        // 100ms step vs 300ms step: both clamp physics dt to 0.1s, so remaining particles
+        // land at the exact same position, while the 300ms step consumes 3x the lifetime.
+        expect(dustA.update(100)).toBe(true);
+        expect(dustB.update(300)).toBe(true);
+        const pA = (dustA as unknown as { particles: Array<{ x: number; y: number; life: number }> }).particles[0]!;
+        const pB = (dustB as unknown as { particles: Array<{ x: number; y: number; life: number }> }).particles[0]!;
+        expect(pB.x).toBeCloseTo(pA.x, 6);
+        expect(pB.y).toBeCloseTo(pA.y, 6);
+        expect(pA.life - pB.life).toBeCloseTo(200, 6);
+      } finally {
+        randomSpy.mockRestore();
+      }
+
+      pm.clear();
+      pm.detach();
+    } finally {
+      perfSpy.mockRestore();
+    }
+  });
 });
 
-describe("tileEffects and BackgroundAtmosphere GPU efficiency", () => {
+describe("tileEffects, BackgroundAtmosphere, and Pixi MSAA adaptation", () => {
   it("applies warm parchment tint via batched sprite.tint without per-tile filters", () => {
     const sprite = new Sprite(Texture.WHITE);
     const shadows = new Container();
@@ -406,17 +576,45 @@ describe("tileEffects and BackgroundAtmosphere GPU efficiency", () => {
       tintIntensity: 0.06,
     });
 
-    expect(result.tint).toBe(computeWarmTintColor(0.06));
-    expect(sprite.tint).toBe(computeWarmTintColor(0.06));
+    // Independent RGB check for intensity 0.06:
+    // r=0xff (255), g=round(255*(1-0.06*0.08))=254 (0xfe), b=round(255*(1-0.06*0.2))=252 (0xfc).
+    expect(result.tint).toBe(0xfffefc);
+    expect(sprite.tint).toBe(0xfffefc);
     expect(sprite.filters ?? []).toHaveLength(0);
     expect(shadows.children).toHaveLength(2);
   });
 
-  it("renders BackgroundAtmosphere dust motes as batched sprites sharing one texture", async () => {
+  it("renders BackgroundAtmosphere dust motes as batched sprites sharing one texture and respects prefers-reduced-motion", async () => {
     const harness = createPixiDomHarness();
+    let tickerFn: ((t: Ticker) => void) | null = null;
+    const invokeTick = (t: Ticker) => {
+      tickerFn?.(t);
+    };
+    const fakeTicker = {
+      add: (fn: (t: Ticker) => void) => {
+        tickerFn = fn;
+      },
+      remove: () => {
+        tickerFn = null;
+      },
+    } as unknown as Ticker;
+    const origMatchMedia = window.matchMedia;
+
     try {
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })) as typeof window.matchMedia;
+
       const atmosphere = new BackgroundAtmosphere({ dustCount: 12 });
       atmosphere.initialize(800, 600);
+      atmosphere.attach(fakeTicker);
 
       const dustLayer = atmosphere
         .getContainer()
@@ -428,9 +626,83 @@ describe("tileEffects and BackgroundAtmosphere GPU efficiency", () => {
       const sharedTexture = sprites[0]!.texture;
       expect(sprites.every((s) => s instanceof Sprite && s.texture === sharedTexture)).toBe(true);
 
+      // Under prefers-reduced-motion: dust sprites stay motionless on ticks.
+      const beforePositions = sprites.map((s) => ({ x: s.x, y: s.y }));
+      invokeTick({ deltaMS: 100, elapsedMS: 100 } as Ticker);
+      expect(sprites.map((s) => ({ x: s.x, y: s.y }))).toEqual(beforePositions);
+
+      // Day/night transition still updates sprite tints even under reduced motion.
+      const initialTint = sprites[0]!.tint;
+      atmosphere.setNight(true);
+      invokeTick({ deltaMS: 500, elapsedMS: 500 } as Ticker);
+      expect(sprites[0]!.tint).not.toBe(initialTint);
+
+      atmosphere.detach(fakeTicker);
       atmosphere.destroy();
       expect(sharedTexture.destroyed).toBe(true);
     } finally {
+      window.matchMedia = origMatchMedia;
+      await harness.cleanup();
+    }
+  });
+
+  it("disables PixiJS antialias on software WebGL renderers and keeps it enabled on hardware GPUs", async () => {
+    const harness = createPixiDomHarness();
+    const initOptions: Array<Record<string, unknown>> = [];
+    const initSpy = spyOn(Application.prototype, "init").mockImplementation(async function (
+      this: Application,
+      opts?: Record<string, unknown>,
+    ) {
+      initOptions.push(opts ?? {});
+      // Never resolve beyond the unmount guard — we only verify the init options passed.
+      return await new Promise<void>(() => {});
+    });
+    const destroySpy = spyOn(Application.prototype, "destroy").mockImplementation(() => {});
+
+    function LifecycleProbe() {
+      const containerRef = useRef<HTMLDivElement | null>(null);
+      const appRef = useRef<Application | null>(null);
+      const layersRef = useRef<WorldLayers | null>(null);
+      const worldRef = useRef<Container | null>(null);
+      const backgroundRef = useRef<BackgroundAtmosphere | null>(null);
+      const animationManagerRef = useRef<AnimationManager | null>(null);
+      const particleManagerRef = useRef<ParticleManager | null>(null);
+      const hasCenteredOnHeroRef = useRef(false);
+      const cameraReadyRef = useRef(false);
+      usePixiAppLifecycle({
+        containerRef,
+        appRef,
+        layersRef,
+        worldRef,
+        backgroundRef,
+        animationManagerRef,
+        particleManagerRef,
+        handlePointerDown: () => {},
+        handlePointerMove: () => {},
+        handlePointerUp: () => {},
+        updateCameraTick: () => {},
+        setApp: () => {},
+        setOverlayLayer: () => {},
+        hasCenteredOnHeroRef,
+        cameraReadyRef,
+      });
+      return <div ref={containerRef} />;
+    }
+
+    try {
+      setSoftwareWebGLRendererForTests(true);
+      await act(async () => harness.root.render(<LifecycleProbe />));
+      expect(initOptions.at(-1)?.["antialias"]).toBe(false);
+
+      await act(async () => harness.root.render(null));
+
+      setSoftwareWebGLRendererForTests(false);
+      await act(async () => harness.root.render(<LifecycleProbe />));
+      expect(initOptions.at(-1)?.["antialias"]).toBe(true);
+    } finally {
+      setSoftwareWebGLRendererForTests(null);
+      initSpy.mockRestore();
+      destroySpy.mockRestore();
       await harness.cleanup();
     }
   });
@@ -560,6 +832,7 @@ describe("TacticRow warmed canvas reuse", () => {
       const warmedTex = new Texture({ source });
 
       const drawCalls: unknown[][] = [];
+      let ctxMode: "ok" | "throw" | "null" = "ok";
       const origGetContext = HTMLCanvasElement.prototype.getContext as (
         this: HTMLCanvasElement,
         contextId: string,
@@ -567,11 +840,17 @@ describe("TacticRow warmed canvas reuse", () => {
       const ctxSpy = spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
         function (this: HTMLCanvasElement, type: string) {
           if (type === "2d") {
+            if (ctxMode === "null") return null;
             return {
               imageSmoothingEnabled: false,
               imageSmoothingQuality: "low",
               clearRect: () => {},
-              drawImage: (...args: unknown[]) => drawCalls.push(args),
+              drawImage: (...args: unknown[]) => {
+                if (ctxMode === "throw") {
+                  throw new Error("simulated drawImage failure");
+                }
+                drawCalls.push(args);
+              },
             } as unknown as CanvasRenderingContext2D;
           }
           return origGetContext.call(this, type);
@@ -593,7 +872,25 @@ describe("TacticRow warmed canvas reuse", () => {
         expect(warmedBtn?.querySelector("canvas.tactic-row__canvas")).not.toBeNull();
         expect(warmedBtn?.style.backgroundImage).toBe("");
         expect(drawCalls.length).toBe(2);
-        expect(drawCalls[0]?.[0]).toBe(sheetCanvas);
+        // Verify distinct fixture source rects (1000x1400 cards with 1.5% inset: insetX=15, insetY=21).
+        expect(drawCalls[0]?.slice(0, 5)).toEqual([sheetCanvas, 15, 21, 970, 1358]);
+        expect(drawCalls[1]?.slice(0, 5)).toEqual([sheetCanvas, 1015, 21, 970, 1358]);
+
+        // 3) drawImage throwing falls back cleanly to CSS background-image and removes canvas.
+        ctxMode = "throw";
+        await act(async () => harness.root.render(null));
+        await act(async () => harness.root.render(renderTactics()));
+        const throwFallbackBtn = document.querySelector<HTMLButtonElement>('[data-testid="tactic-early_bird"]');
+        expect(throwFallbackBtn?.querySelector("canvas")).toBeNull();
+        expect(throwFallbackBtn?.style.backgroundImage).toContain(TACTICS_SHEET);
+
+        // 4) getContext("2d") returning null falls back cleanly to CSS background-image.
+        ctxMode = "null";
+        await act(async () => harness.root.render(null));
+        await act(async () => harness.root.render(renderTactics()));
+        const nullCtxBtn = document.querySelector<HTMLButtonElement>('[data-testid="tactic-early_bird"]');
+        expect(nullCtxBtn?.querySelector("canvas")).toBeNull();
+        expect(nullCtxBtn?.style.backgroundImage).toContain(TACTICS_SHEET);
       } finally {
         ctxSpy.mockRestore();
         warmedTex.destroy(true);

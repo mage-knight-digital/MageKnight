@@ -10,6 +10,7 @@ import {
 import {
   isSoftwareWebGLRenderer,
   setSoftwareWebGLRendererForTests,
+  shouldSkipSpeculativeAssetWarming,
 } from "../src/utils/webglCapabilities";
 import { createPixiDomHarness } from "./helpers/pixiDomHarness";
 
@@ -91,34 +92,33 @@ describe("client startup preloading", () => {
       loaded.push(String(url));
       return Texture.WHITE;
     }) as typeof Assets.load);
-    const win = (globalThis as unknown as {
-      window?: { requestIdleCallback?: (cb: () => void) => number };
-    }).window;
-    const prevIdle = win?.requestIdleCallback;
-    if (win) {
-      win.requestIdleCallback = (cb: () => void) => {
-        globalThis.setTimeout(cb, 0);
-        return 1;
-      };
-    }
+    const harness = createPixiDomHarness();
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void) => number;
+    };
+    const prevIdle = win.requestIdleCallback;
+    win.requestIdleCallback = (cb: () => void) => {
+      globalThis.setTimeout(cb, 0);
+      return 1;
+    };
 
     try {
       await loadAtlas();
 
       // Calling notify before arming does nothing (keeps unit tests isolated).
       notifyIntroCompleteForSpriteWarming();
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 25));
       expect(loaded).toEqual([]);
 
       // Arming alone does not eagerly fetch sheets on lobby/setup screens.
       armBackgroundSpriteWarming({ initialDelayMs: 0, interSheetDelayMs: 0 });
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 25));
       expect(loaded).toEqual([]);
 
       // Suspending during an active intro holds warming until released.
       const release = suspendBackgroundSpriteWarming();
       notifyIntroCompleteForSpriteWarming();
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 25));
       expect(loaded).toEqual([]);
 
       release();
@@ -133,12 +133,11 @@ describe("client startup preloading", () => {
         "/assets/atlas/cards/spells.jpg",
       ]);
     } finally {
-      if (win) {
-        if (prevIdle === undefined) delete win.requestIdleCallback;
-        else win.requestIdleCallback = prevIdle;
-      }
+      if (prevIdle === undefined) delete win.requestIdleCallback;
+      else win.requestIdleCallback = prevIdle;
       loadSpy.mockRestore();
       fetchSpy.mockRestore();
+      await harness.cleanup();
     }
   });
 
@@ -327,6 +326,36 @@ describe("client startup preloading", () => {
 
       expect(loseContextCalls).toEqual([]);
     } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("skips speculative warming when navigator.connection.saveData is enabled", async () => {
+    const harness = createPixiDomHarness();
+    const nav = navigator as Navigator & { connection?: { saveData?: boolean } };
+    const origConnectionDescriptor = Object.getOwnPropertyDescriptor(nav, "connection");
+
+    try {
+      setSoftwareWebGLRendererForTests(false);
+      Object.defineProperty(nav, "connection", {
+        value: { saveData: false },
+        configurable: true,
+        writable: true,
+      });
+      expect(shouldSkipSpeculativeAssetWarming()).toBe(false);
+
+      Object.defineProperty(nav, "connection", {
+        value: { saveData: true },
+        configurable: true,
+        writable: true,
+      });
+      expect(shouldSkipSpeculativeAssetWarming()).toBe(true);
+    } finally {
+      if (origConnectionDescriptor) {
+        Object.defineProperty(nav, "connection", origConnectionDescriptor);
+      } else {
+        delete nav.connection;
+      }
       await harness.cleanup();
     }
   });

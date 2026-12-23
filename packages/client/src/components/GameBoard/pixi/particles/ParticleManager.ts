@@ -70,14 +70,14 @@ export class ParticleManager {
 
     // Update dust effects
     for (const dust of this.dustEffects) {
-      if (!dust.update(deltaMs)) {
+      if (!dust.update(deltaMs, nowMs)) {
         this.dustEffects.delete(dust);
       }
     }
 
     // Update mini dust effects
     for (const dust of this.miniDustEffects) {
-      if (!dust.update(deltaMs)) {
+      if (!dust.update(deltaMs, nowMs)) {
         this.miniDustEffects.delete(dust);
       }
     }

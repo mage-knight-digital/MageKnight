@@ -7,13 +7,14 @@
  * answers next to it.
  */
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import { formatEntityName, type BasicManaColor, type SidewaysAs } from "@mage-knight/shared";
 import { ACTION_UNDO, type CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
+import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractChoiceOptions, hasAction, type ChoiceOption } from "../../rust/legalActionUtils";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { playSound } from "../../utils/audioManager";
@@ -22,10 +23,7 @@ import {
   getCardCategory,
   getCardSpriteData,
   getCardSpriteStyle,
-  getInsetSpriteSourceRect,
 } from "../../utils/cardAtlas";
-import { getWarmedSheetSource } from "../../utils/pixiTextureLoader";
-import { drawWarmedSprite } from "../../utils/warmedSpriteCanvas";
 import { ChoicePlates, getChoiceQuestion, getOnlyPayment } from "../ChoicePlates";
 import { ManaPiece } from "../ManaPiece";
 import {
@@ -114,54 +112,19 @@ interface WarmedCardSpriteProps {
 
 function WarmedCardSprite({ cardId, height, className, ariaHidden }: WarmedCardSpriteProps) {
   const spriteData = getCardSpriteData(cardId);
-  const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
-  const insetRect = spriteData ? getInsetSpriteSourceRect(spriteData) : null;
-  const drawKey = spriteData ? `${cardId}:${spriteData.src}` : null;
-  const [failedDraw, setFailedDraw] = useState<{
-    readonly key: string;
-    readonly source: CanvasImageSource;
-  } | null>(null);
-
-  const hasDrawFailure =
-    drawKey !== null &&
-    warmedSource !== null &&
-    failedDraw?.key === drawKey &&
-    failedDraw.source === warmedSource;
-  const useWarmedCanvas =
-    spriteData !== null && warmedSource !== null && insetRect !== null && !hasDrawFailure;
-
-  const sx = insetRect?.sx ?? 0;
-  const sy = insetRect?.sy ?? 0;
-  const sw = insetRect?.sw ?? 0;
-  const sh = insetRect?.sh ?? 0;
-  const displayWidth = Math.round(height * (insetRect?.aspectRatio ?? CARD_ASPECT));
-
-  const canvasRef = useCallback(
-    (canvas: HTMLCanvasElement | null) => {
-      if (!canvas || !useWarmedCanvas || !warmedSource || !drawKey) return;
-      const drawn = drawWarmedSprite(
-        canvas,
-        warmedSource,
-        sx,
-        sy,
-        sw,
-        sh,
-        displayWidth,
-        height,
-      );
-      if (!drawn) {
-        setFailedDraw({ key: drawKey, source: warmedSource });
-      }
-    },
-    [useWarmedCanvas, warmedSource, drawKey, sx, sy, sw, sh, displayWidth, height],
+  const { useWarmedCanvas, spriteSrc, displayWidth, canvasRef } = useWarmedSpriteCanvas(
+    spriteData,
+    cardId,
+    height,
+    CARD_ASPECT,
   );
 
-  if (useWarmedCanvas && spriteData) {
+  if (useWarmedCanvas) {
     return (
       <span
         className={className}
         style={{ width: displayWidth, height }}
-        data-sprite-src={spriteData.src}
+        data-sprite-src={spriteSrc}
         aria-hidden={ariaHidden}
       >
         <canvas ref={canvasRef} className="card-stage__canvas" />

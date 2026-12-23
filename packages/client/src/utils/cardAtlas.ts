@@ -525,20 +525,26 @@ export function resetAtlasCache(): void {
   atlasLoaded = false;
 }
 
+function collectAtlasSheetFiles(includeSheet?: (sheetKey: string) => boolean): string[] {
+  if (!atlasLoaded || !storedAtlasData) return [];
+
+  const sheetFiles = Object.entries(storedAtlasData.sheets)
+    .filter(([sheetKey]) => includeSheet?.(sheetKey) ?? true)
+    .flatMap(([, sheet]) => {
+      if (sheet.parts && sheet.parts.length > 0) {
+        return areSheetPartsValid(sheet.parts) ? sheet.parts.map((part) => part.file) : [];
+      }
+      return [sheet.file];
+    });
+  return [...new Set(sheetFiles)];
+}
+
 /**
  * Return every atlas sheet file after atlas metadata has been loaded.
  * Sheets with non-empty valid `parts` emit their part files instead of the parent sheet.
  */
 export function getAtlasSheetFiles(): string[] {
-  if (!atlasLoaded || !storedAtlasData) return [];
-
-  const sheetFiles = Object.values(storedAtlasData.sheets).flatMap((sheet) => {
-    if (sheet.parts && sheet.parts.length > 0) {
-      return areSheetPartsValid(sheet.parts) ? sheet.parts.map((part) => part.file) : [];
-    }
-    return [sheet.file];
-  });
-  return [...new Set(sheetFiles)];
+  return collectAtlasSheetFiles();
 }
 
 /**
@@ -548,17 +554,7 @@ export function getAtlasSheetFiles(): string[] {
  * warming it into Pixi afterwards would redundantly decode a 38MB PNG.
  */
 export function getBackgroundWarmSheetFiles(): string[] {
-  if (!atlasLoaded || !storedAtlasData) return [];
-
-  const sheetFiles = Object.entries(storedAtlasData.sheets)
-    .filter(([sheetKey]) => sheetKey !== "tactics")
-    .flatMap(([, sheet]) => {
-      if (sheet.parts && sheet.parts.length > 0) {
-        return areSheetPartsValid(sheet.parts) ? sheet.parts.map((part) => part.file) : [];
-      }
-      return [sheet.file];
-    });
-  return [...new Set(sheetFiles)];
+  return collectAtlasSheetFiles((sheetKey) => sheetKey !== "tactics");
 }
 
 /**

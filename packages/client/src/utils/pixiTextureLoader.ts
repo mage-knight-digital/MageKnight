@@ -19,13 +19,11 @@ import { Texture, Rectangle, Assets } from "pixi.js";
 import type { CardId } from "../rust/types";
 import { assetUrl } from "../assets/assetPaths";
 import {
-  getAtlasSheetFiles,
   getBackgroundWarmSheetFiles,
   getCardSpriteData,
   loadAtlas,
   type SpriteData,
 } from "./cardAtlas";
-import { runWithConcurrency } from "./runWithConcurrency";
 import { shouldSkipSpeculativeAssetWarming } from "./webglCapabilities";
 
 // ============================================================================
@@ -51,7 +49,6 @@ let placeholderFallbackCount = 0;
 
 /** sRGB aligned with `index.css` `--surface-ground` for shared placeholder tiles. */
 const SURFACE_GROUND_PLACEHOLDER_HEX = "#1b1a17";
-const SPRITE_SHEET_PRELOAD_CONCURRENCY = 2;
 const BACKGROUND_WARM_IDLE_TIMEOUT_MS = 2500;
 const BACKGROUND_WARM_FALLBACK_DELAY_MS = 500;
 const DEFAULT_BACKGROUND_WARM_INITIAL_DELAY_MS = 2000;
@@ -283,16 +280,6 @@ async function warmSpriteSheetsPolitely(generation: number): Promise<void> {
     await Assets.load(url);
     loadedAny = true;
   }
-}
-
-/**
- * Preload all sprite sheets (loads entire sheets to GPU).
- */
-export async function preloadAllSpriteSheets(): Promise<void> {
-  await loadAtlas();
-
-  const sheetUrls = getAtlasSheetFiles().map(assetUrl);
-  await runWithConcurrency(sheetUrls, SPRITE_SHEET_PRELOAD_CONCURRENCY, (url) => Assets.load(url));
 }
 
 // ============================================================================

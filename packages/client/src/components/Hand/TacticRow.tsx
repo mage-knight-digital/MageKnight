@@ -5,7 +5,7 @@
  * and (by its tab) your hand stay in reach, since the choice depends on them.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatEntityName, ROUND_PHASE_TACTIC_REMOVAL, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import type { TacticId } from "../../rust/types";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
@@ -13,15 +13,10 @@ import { useGameIntro } from "../../contexts/GameIntroContext";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
+import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractTacticOptions, type TacticOption } from "../../rust/legalActionUtils";
 import { playSound } from "../../utils/audioManager";
-import {
-  getInsetSpriteSourceRect,
-  getTacticSpriteData,
-  getTacticSpriteStyle,
-} from "../../utils/cardAtlas";
-import { getWarmedSheetSource } from "../../utils/pixiTextureLoader";
-import { drawWarmedSprite } from "../../utils/warmedSpriteCanvas";
+import { getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getTableMiddle } from "../../utils/tableLayout";
@@ -69,47 +64,11 @@ function TacticCardButton({
 }: TacticCardButtonProps) {
   const name = formatEntityName(tacticId);
   const spriteData = getTacticSpriteData(tacticId);
-  const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
-  const insetRect = spriteData ? getInsetSpriteSourceRect(spriteData) : null;
-  const drawKey = spriteData ? `${tacticId}:${spriteData.src}` : null;
-  const [failedDraw, setFailedDraw] = useState<{
-    readonly key: string;
-    readonly source: CanvasImageSource;
-  } | null>(null);
-
-  const hasDrawFailure =
-    drawKey !== null &&
-    warmedSource !== null &&
-    failedDraw?.key === drawKey &&
-    failedDraw.source === warmedSource;
-  const useWarmedCanvas =
-    spriteData !== null && warmedSource !== null && insetRect !== null && !hasDrawFailure;
-
-  const sx = insetRect?.sx ?? 0;
-  const sy = insetRect?.sy ?? 0;
-  const sw = insetRect?.sw ?? 0;
-  const sh = insetRect?.sh ?? 0;
-  const aspectRatio = insetRect?.aspectRatio ?? CARD_ASPECT;
-  const displayWidth = Math.round(height * aspectRatio);
-
-  const canvasRef = useCallback(
-    (canvas: HTMLCanvasElement | null) => {
-      if (!canvas || !useWarmedCanvas || !warmedSource || !drawKey) return;
-      const drawn = drawWarmedSprite(
-        canvas,
-        warmedSource,
-        sx,
-        sy,
-        sw,
-        sh,
-        displayWidth,
-        height,
-      );
-      if (!drawn) {
-        setFailedDraw({ key: drawKey, source: warmedSource });
-      }
-    },
-    [useWarmedCanvas, warmedSource, drawKey, sx, sy, sw, sh, displayWidth, height],
+  const { useWarmedCanvas, spriteSrc, displayWidth, canvasRef } = useWarmedSpriteCanvas(
+    spriteData,
+    tacticId,
+    height,
+    CARD_ASPECT,
   );
 
   const style = {
@@ -130,7 +89,7 @@ function TacticCardButton({
       aria-label={name}
       aria-pressed={isPicked}
       data-testid={`tactic-${tacticId}`}
-      data-sprite-src={useWarmedCanvas && spriteData ? spriteData.src : undefined}
+      data-sprite-src={spriteSrc}
       onPointerEnter={() => !anyPicked && playSound("cardHover")}
       onClick={onPick}
     >
