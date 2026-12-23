@@ -5,10 +5,12 @@
  * Also manages floating dust particles for atmosphere.
  */
 
-import { Container, Graphics, Ticker, Sprite, Texture } from "pixi.js";
+import { Container, Ticker, Sprite, Texture } from "pixi.js";
+import { prefersReducedMotion } from "../../../../utils/reducedMotion";
 
 /** Individual dust mote particle */
 interface DustMote {
+  sprite: Sprite;
   x: number;
   y: number;
   baseX: number;
@@ -89,10 +91,35 @@ function createGradientCanvas(
   return canvas;
 }
 
+/**
+ * Create a reusable soft-glow circular texture so all dust motes render as a
+ * single batched sprite draw call instead of re-tessellating 200 Graphics circles/frame.
+ */
+const DUST_TEXTURE_SIZE = 32;
+
+function createDustMoteTexture(): Texture {
+  const canvas = document.createElement("canvas");
+  canvas.width = DUST_TEXTURE_SIZE;
+  canvas.height = DUST_TEXTURE_SIZE;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const half = DUST_TEXTURE_SIZE / 2;
+    const gradient = ctx.createRadialGradient(half, half, 0, half, half, half);
+    gradient.addColorStop(0, "rgba(255, 255, 255, 1)");
+    gradient.addColorStop(0.45, "rgba(255, 255, 255, 0.95)");
+    gradient.addColorStop(0.55, "rgba(255, 255, 255, 0.3)");
+    gradient.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, DUST_TEXTURE_SIZE, DUST_TEXTURE_SIZE);
+  }
+  return Texture.from(canvas, true);
+}
+
 export class BackgroundAtmosphere {
   private container: Container;
   private gradientSprite: Sprite | null = null;
-  private dustGraphics: Graphics;
+  private dustContainer: Container;
+  private dustTexture: Texture | null = null;
   private dustMotes: DustMote[] = [];
   private config: AtmosphereConfig;
   private width: number = 0;
@@ -109,10 +136,12 @@ export class BackgroundAtmosphere {
     this.container = new Container();
     this.container.label = "background-atmosphere";
 
-    // Dust layer
-    this.dustGraphics = new Graphics();
-    this.dustGraphics.label = "dust-motes";
-    this.container.addChild(this.dustGraphics);
+    // Batched dust sprite layer (non-interactive)
+    this.dustContainer = new Container();
+    this.dustContainer.label = "dust-motes";
+    this.dustContainer.eventMode = "none";
+    this.dustContainer.interactiveChildren = false;
+    this.container.addChild(this.dustContainer);
   }
 
   /** Get the container to add to stage */
@@ -137,7 +166,7 @@ export class BackgroundAtmosphere {
     this.createGradientSprite();
 
     // Respawn dust to fill new area
-    this.dustMotes = [];
+    this.clearDustSprites();
     this.spawnDustMotes();
   }
 
@@ -176,17 +205,45 @@ export class BackgroundAtmosphere {
     this.container.addChildAt(this.gradientSprite, 0);
   }
 
+  private clearDustSprites(): void {
+    for (const mote of this.dustMotes) {
+      if (!mote.sprite.destroyed) {
+        mote.sprite.destroy();
+      }
+    }
+    this.dustContainer.removeChildren();
+    this.dustMotes = [];
+  }
+
   /** Spawn ambient dust motes */
   private spawnDustMotes(): void {
     const palette = this.getCurrentPalette();
+    if (!this.dustTexture) {
+      this.dustTexture = createDustMoteTexture();
+    }
 
     for (let i = 0; i < this.config.dustCount; i++) {
       const x = Math.random() * this.width;
       const y = Math.random() * this.height;
       const size = 1 + Math.random() * 3;
       const maxAlpha = 0.1 + Math.random() * 0.3;
+      const colorIndex = i % palette.dust.length;
+      const color = palette.dust[colorIndex] ?? palette.dust[0] ?? 0xffffff;
+      const alpha = maxAlpha * Math.random();
+
+      const sprite = new Sprite(this.dustTexture);
+      sprite.anchor.set(0.5);
+      sprite.position.set(x, y);
+      // Outer glow radius is 2 * size, diameter is 4 * size.
+      const diameter = size * 4;
+      sprite.width = diameter;
+      sprite.height = diameter;
+      sprite.tint = color;
+      sprite.alpha = alpha;
+      this.dustContainer.addChild(sprite);
 
       const mote: DustMote = {
+        sprite,
         x,
         y,
         baseX: x,
@@ -194,14 +251,14 @@ export class BackgroundAtmosphere {
         vx: (Math.random() - 0.5) * 0.1,
         vy: (Math.random() - 0.5) * 0.06 - 0.02,
         size,
-        alpha: maxAlpha * Math.random(),
+        alpha,
         maxAlpha,
         phase: Math.random() * Math.PI * 2,
         phaseSpeed: 0.0003 + Math.random() * 0.0008,
         driftRadius: 40 + Math.random() * 60,
         twinklePhase: Math.random() * Math.PI * 2,
         twinkleSpeed: 0.001 + Math.random() * 0.002,
-        colorIndex: i % palette.dust.length,
+        colorIndex,
       };
 
       this.dustMotes.push(mote);
@@ -231,15 +288,25 @@ export class BackgroundAtmosphere {
   private update(deltaMs: number): void {
     // Smoothly transition day/night
     const blendSpeed = 0.002;
+    let paletteChanged = false;
     if (Math.abs(this.nightBlend - this.targetNightBlend) > 0.001) {
       this.nightBlend += (this.targetNightBlend - this.nightBlend) * blendSpeed * deltaMs;
       // Recreate gradient when blending
       this.createGradientSprite();
+      paletteChanged = true;
     }
 
-    const palette = this.getCurrentPalette();
-    const g = this.dustGraphics;
-    g.clear();
+    if (prefersReducedMotion()) {
+      if (paletteChanged) {
+        const palette = this.getCurrentPalette();
+        for (const mote of this.dustMotes) {
+          mote.sprite.tint = palette.dust[mote.colorIndex] ?? palette.dust[0] ?? 0xffffff;
+        }
+      }
+      return;
+    }
+
+    const palette = paletteChanged ? this.getCurrentPalette() : null;
 
     for (const mote of this.dustMotes) {
       // Update phase for organic movement
@@ -287,14 +354,11 @@ export class BackgroundAtmosphere {
       const twinkle = 0.6 + 0.4 * Math.sin(mote.twinklePhase);
       mote.alpha = mote.maxAlpha * twinkle;
 
-      // Get color from palette
-      const color = palette.dust[mote.colorIndex] ?? palette.dust[0] ?? 0xffffff;
-
-      // Draw mote with soft glow
-      g.circle(mote.x, mote.y, mote.size * 2);
-      g.fill({ color, alpha: mote.alpha * 0.3 });
-      g.circle(mote.x, mote.y, mote.size);
-      g.fill({ color, alpha: mote.alpha });
+      mote.sprite.position.set(mote.x, mote.y);
+      mote.sprite.alpha = mote.alpha;
+      if (palette) {
+        mote.sprite.tint = palette.dust[mote.colorIndex] ?? palette.dust[0] ?? 0xffffff;
+      }
     }
   }
 
@@ -317,7 +381,11 @@ export class BackgroundAtmosphere {
 
   /** Clean up */
   destroy(): void {
-    this.dustMotes = [];
+    this.clearDustSprites();
+    if (this.dustTexture) {
+      this.dustTexture.destroy(true);
+      this.dustTexture = null;
+    }
     if (this.gradientSprite) {
       this.gradientSprite.destroy({ texture: true, textureSource: true });
       this.gradientSprite = null;

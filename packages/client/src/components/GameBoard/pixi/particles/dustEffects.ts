@@ -102,7 +102,7 @@ export class MiniDustBurstEffect {
   update(deltaMs: number): boolean {
     if (!this.isActive) return false;
 
-    const dt = deltaMs / 1000;
+    const dt = Math.min(deltaMs, 100) / 1000;
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -296,7 +296,7 @@ export class DustBurstEffect {
   update(deltaMs: number): boolean {
     if (!this.isActive) return false;
 
-    const dt = deltaMs / 1000;
+    const dt = Math.min(deltaMs, 100) / 1000;
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];

@@ -754,3 +754,24 @@ export function getUnitSpriteData(unitId: UnitId): SpriteData | null {
 
   return buildSpriteData(sheet, resolved, position.col);
 }
+
+/**
+ * Get raw sprite data for a tactic card for canvas or image rendering.
+ */
+export function getTacticSpriteData(tacticId: TacticId): SpriteData | null {
+  if (!atlasLoaded || !storedAtlasData) return null;
+
+  const id = tacticId as string;
+  if (id.startsWith("_")) return null;
+
+  const sheet = storedAtlasData.sheets["tactics"];
+  const position = storedAtlasData.cards["tactics"]?.[id];
+  if (!sheet || !position || typeof position !== "object" || !("col" in position)) {
+    return null;
+  }
+
+  const resolved = resolveCardSheetAndRow(sheet, position.row, position.col);
+  if (!resolved) return null;
+
+  return buildSpriteData(sheet, resolved, position.col);
+}

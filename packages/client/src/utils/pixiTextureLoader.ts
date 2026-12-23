@@ -50,6 +50,17 @@ let placeholderFallbackCount = 0;
 /** sRGB aligned with `index.css` `--surface-ground` for shared placeholder tiles. */
 const SURFACE_GROUND_PLACEHOLDER_HEX = "#1b1a17";
 const SPRITE_SHEET_PRELOAD_CONCURRENCY = 2;
+const BACKGROUND_WARM_IDLE_TIMEOUT_MS = 2500;
+const BACKGROUND_WARM_FALLBACK_DELAY_MS = 500;
+
+// Background sprite-sheet warming state: armed by main.tsx after first paint,
+// started only once a live game finishes its board intro, and suspended during
+// any subsequent game's intro so 185MB of atlas decodes never starve startup.
+let backgroundWarmingArmed = false;
+let backgroundWarmingStarted = false;
+let backgroundWarmingGeneration = 0;
+let backgroundWarmingSuspendCount = 0;
+let backgroundWarmingResumeWaiters: Array<() => void> = [];
 
 // ============================================================================
 // Placeholder Texture
@@ -156,6 +167,90 @@ export async function getCardTexture(cardId: CardId): Promise<Texture> {
 // Preloading
 // ============================================================================
 
+function waitForBackgroundWarmingResume(generation: number): Promise<boolean> {
+  if (generation !== backgroundWarmingGeneration) return Promise.resolve(false);
+  if (backgroundWarmingSuspendCount === 0) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    backgroundWarmingResumeWaiters.push(() => {
+      resolve(generation === backgroundWarmingGeneration);
+    });
+  });
+}
+
+function waitForIdleSlot(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(() => resolve(), { timeout: BACKGROUND_WARM_IDLE_TIMEOUT_MS });
+      return;
+    }
+    globalThis.setTimeout(resolve, BACKGROUND_WARM_FALLBACK_DELAY_MS);
+  });
+}
+
+/**
+ * Arm post-intro background sprite-sheet warming for this browser session.
+ * Does NOT download sheets on the landing/setup/lobby screens; warming begins
+ * politely (one sheet per idle slot) once the board intro finishes.
+ */
+export function armBackgroundSpriteWarming(): void {
+  backgroundWarmingArmed = true;
+}
+
+/**
+ * Pause background sprite-sheet warming while high-priority work (such as a
+ * board intro sequence) is running. Returns an idempotent disposer that resumes.
+ */
+export function suspendBackgroundSpriteWarming(): () => void {
+  backgroundWarmingSuspendCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    backgroundWarmingSuspendCount = Math.max(0, backgroundWarmingSuspendCount - 1);
+    if (backgroundWarmingSuspendCount === 0 && backgroundWarmingResumeWaiters.length > 0) {
+      const waiters = backgroundWarmingResumeWaiters;
+      backgroundWarmingResumeWaiters = [];
+      for (const wake of waiters) {
+        wake();
+      }
+    }
+  };
+}
+
+/**
+ * Signal that a live game's intro has completed and idle background warming
+ * may run if armed by `main.tsx`.
+ */
+export function notifyIntroCompleteForSpriteWarming(): void {
+  if (!backgroundWarmingArmed || backgroundWarmingStarted) return;
+  backgroundWarmingStarted = true;
+  const generation = backgroundWarmingGeneration;
+  void warmSpriteSheetsPolitely(generation).catch((error) => {
+    console.warn("Failed to warm sprite sheets:", error);
+  });
+}
+
+async function warmSpriteSheetsPolitely(generation: number): Promise<void> {
+  await loadAtlas();
+  if (generation !== backgroundWarmingGeneration) return;
+
+  const sheetUrls = getAtlasSheetFiles().map(assetUrl);
+  for (const url of sheetUrls) {
+    if (generation !== backgroundWarmingGeneration) return;
+    if (Assets.cache.has(url)) continue;
+
+    if (!(await waitForBackgroundWarmingResume(generation))) return;
+    await waitForIdleSlot();
+    if (generation !== backgroundWarmingGeneration) return;
+    if (backgroundWarmingSuspendCount > 0) {
+      if (!(await waitForBackgroundWarmingResume(generation))) return;
+    }
+    if (Assets.cache.has(url)) continue;
+
+    await Assets.load(url);
+  }
+}
+
 /**
  * Preload all sprite sheets (loads entire sheets to GPU).
  */
@@ -198,6 +293,15 @@ export function disposeAllTextures(): void {
     placeholderCanvas = null;
   }
   placeholderFallbackCount = 0;
+  backgroundWarmingArmed = false;
+  backgroundWarmingStarted = false;
+  backgroundWarmingGeneration += 1;
+  backgroundWarmingSuspendCount = 0;
+  const waiters = backgroundWarmingResumeWaiters;
+  backgroundWarmingResumeWaiters = [];
+  for (const wake of waiters) {
+    wake();
+  }
 }
 
 /**
@@ -266,8 +370,9 @@ export function isTextureCached(cacheKey: string): boolean {
 // ============================================================================
 
 // Accept self-updates to prevent full page reloads
-if (import.meta.hot) {
-  import.meta.hot.accept();
+const hotMeta = (import.meta as ImportMeta & { hot?: { accept(): void } }).hot;
+if (hotMeta) {
+  hotMeta.accept();
 
   // Debug log for HMR acceptance
   console.log("[HMR] pixiTextureLoader module accepted update");

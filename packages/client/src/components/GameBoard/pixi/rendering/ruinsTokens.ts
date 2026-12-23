@@ -63,7 +63,8 @@ export async function renderRuinsTokens(
   isPendingFlip?: (hexKey: string) => boolean,
   onlyAnimateHexKeys?: Set<string>,
   isCancelled?: () => boolean,
-  isDropCancelled?: () => boolean
+  isDropCancelled?: () => boolean,
+  startIntroAfter?: Promise<void>
 ): Promise<RenderCircularTokenBatchResult> {
   const backUrl = getEnemyTokenBackUrl("yellow");
   const specs: CircularTokenSpec[] = [];
@@ -102,6 +103,7 @@ export async function renderRuinsTokens(
     animManager,
     particleManager,
     initialDelayMs,
+    startIntroAfter,
     onIntroComplete,
     isCancelled,
     isDropCancelled,

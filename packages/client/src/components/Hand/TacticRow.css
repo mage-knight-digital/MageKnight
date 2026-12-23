@@ -47,11 +47,19 @@
   padding: 0;
   border: 0;
   border-radius: 8px;
+  overflow: hidden;
   box-shadow: 0 0 0 2px var(--text-primary), var(--elev-2);
   cursor: pointer;
   transform-origin: var(--raise-from) 100%;
   transition: transform var(--dur-fast) var(--ease-out-expo), box-shadow var(--dur-fast);
   animation: tactic-deal 0.45s calc(var(--deal-order) * 70ms) var(--ease-out-expo) backwards;
+}
+
+.tactic-row__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 @keyframes tactic-deal {

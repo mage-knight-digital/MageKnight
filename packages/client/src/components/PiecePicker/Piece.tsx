@@ -5,10 +5,9 @@
 import { useCallback, useState, type CSSProperties } from "react";
 import { getInsetSpriteSourceRect } from "../../utils/cardAtlas";
 import { getWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import { drawWarmedSprite } from "../../utils/warmedSpriteCanvas";
 import { getPieceSpriteData, getPieceStyle, getSkillArt, type PieceKind } from "./pieceFace";
 import "./Piece.css";
-
-const MAX_CANVAS_DPR = 2;
 
 interface FailedCanvasDraw {
   readonly key: string;
@@ -32,38 +31,6 @@ export interface PieceProps {
   readonly testId?: string;
   readonly ariaLabel?: string;
   readonly handIndex?: number;
-}
-
-function drawWarmedSprite(
-  canvas: HTMLCanvasElement,
-  source: CanvasImageSource,
-  sx: number,
-  sy: number,
-  sw: number,
-  sh: number,
-  displayWidth: number,
-  displayHeight: number,
-): boolean {
-  const dpr = Math.min(window.devicePixelRatio || 1, MAX_CANVAS_DPR);
-  const maxWidth = Math.max(1, Math.round(sw));
-  const maxHeight = Math.max(1, Math.round(sh));
-  const targetWidth = Math.max(1, Math.min(maxWidth, Math.round(displayWidth * dpr)));
-  const targetHeight = Math.max(1, Math.min(maxHeight, Math.round(displayHeight * dpr)));
-
-  if (canvas.width !== targetWidth) canvas.width = targetWidth;
-  if (canvas.height !== targetHeight) canvas.height = targetHeight;
-
-  try {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return false;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.clearRect(0, 0, targetWidth, targetHeight);
-    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, targetWidth, targetHeight);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId, ariaLabel, handIndex }: PieceProps) {

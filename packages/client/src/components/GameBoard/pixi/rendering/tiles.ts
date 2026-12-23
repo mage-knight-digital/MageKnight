@@ -53,6 +53,7 @@ export function applyScreenShake(
   const startTime = performance.now();
 
   const shake = () => {
+    if (world.destroyed) return;
     const elapsed = performance.now() - startTime;
     if (elapsed >= duration) {
       world.position.set(originalX, originalY);
@@ -135,13 +136,36 @@ function animateTileIntro(
   world: Container,
   animManager: AnimationManager,
   particleManager: ParticleManager,
-  onIntroComplete?: () => void
+  onIntroComplete?: () => void,
+  isDropCancelled?: () => boolean
 ): void {
   const { sprite, targetScaleX, targetScaleY, position, tileId } = data;
   const TILE_STAGGER = 200;
   const delay = index * TILE_STAGGER;
+  let introSettled = false;
+  const notifyLastIntroComplete = (delayMs: number) => {
+    if (!isLast || !onIntroComplete || introSettled) return;
+    introSettled = true;
+    if (delayMs > 0) {
+      setTimeout(() => {
+        if (!isDropCancelled?.()) {
+          onIntroComplete();
+        }
+      }, delayMs);
+    } else if (!isDropCancelled?.()) {
+      onIntroComplete();
+    }
+  };
 
   setTimeout(() => {
+    if (isDropCancelled?.() || layers.particles.destroyed || layers.shadows.destroyed) {
+      return;
+    }
+    if (sprite.destroyed || !sprite.parent) {
+      notifyLastIntroComplete(0);
+      return;
+    }
+
     // Tile drops from above
     const shadow = new DropShadow(layers.particles, position, HEX_SIZE);
     shadow.alpha = 0;
@@ -179,28 +203,40 @@ function animateTileIntro(
           sprite.scale.y = targetScaleY * (1 - 0.08 * squashProgress);
         }
       },
+      onCancel: () => {
+        shadow.destroy();
+        notifyLastIntroComplete(0);
+      },
       onComplete: () => {
         // Tile has landed - destroy shadow, start bounce
         shadow.destroy();
+        if (isDropCancelled?.()) return;
+        if (sprite.destroyed || !sprite.parent) {
+          notifyLastIntroComplete(0);
+          return;
+        }
         sprite.scale.x = targetScaleX * 1.12;
         sprite.scale.y = targetScaleY * 0.92;
 
         // Apply tile effects now that tile is visible
-        applyTileEffects(sprite, layers.shadows, position, HEX_SIZE, {
-          enableShadow: true,
-          enableBorder: true,
-          enableWarmTint: true,
-          shadowAlpha: 0.1,
-          borderAlpha: 0.45,
-          tintIntensity: 0.06,
-        });
+        if (!layers.shadows.destroyed) {
+          applyTileEffects(sprite, layers.shadows, position, HEX_SIZE, {
+            enableShadow: true,
+            enableBorder: true,
+            enableWarmTint: true,
+            shadowAlpha: 0.1,
+            borderAlpha: 0.45,
+            tintIntensity: 0.06,
+          });
 
-        // Dust puff on impact
-        particleManager.dustBurst(layers.shadows, position);
+          // Dust puff on impact
+          particleManager.dustBurst(layers.shadows, position);
+        }
 
         // Bounce-back animation
         let bounceProgress = 0;
         const bounceStep = () => {
+          if (sprite.destroyed) return;
           bounceProgress += 0.08;
           if (bounceProgress >= 1) {
             sprite.scale.set(targetScaleX, targetScaleY);
@@ -215,13 +251,11 @@ function animateTileIntro(
         requestAnimationFrame(bounceStep);
 
         // Screen shake (only for first few tiles)
-        if (index < 3) {
+        if (index < 3 && !world.destroyed) {
           applyScreenShake(world, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION_MS);
         }
 
-        if (isLast && onIntroComplete) {
-          setTimeout(onIntroComplete, 200);
-        }
+        notifyLastIntroComplete(200);
       },
     });
   }, delay);
@@ -353,7 +387,8 @@ export async function renderTiles(
   playIntro: boolean,
   knownTileIds: Set<string>,
   onIntroComplete?: () => void,
-  onRevealComplete?: () => void
+  onRevealComplete?: () => void,
+  isDropCancelled?: () => boolean
 ): Promise<RenderTilesResult> {
   layers.tiles.removeChildren();
   layers.shadows.removeChildren();
@@ -432,8 +467,22 @@ export async function renderTiles(
   if (playIntro && animManager && particleManager && world && introTiles.length > 0) {
     introTiles.forEach((data, index) => {
       const isLast = index === introTiles.length - 1;
-      animateTileIntro(data, index, isLast, layers, world, animManager, particleManager, onIntroComplete);
+      animateTileIntro(
+        data,
+        index,
+        isLast,
+        layers,
+        world,
+        animManager,
+        particleManager,
+        onIntroComplete,
+        isDropCancelled
+      );
     });
+  } else if (playIntro && introTiles.length === 0 && onIntroComplete) {
+    if (!isDropCancelled?.()) {
+      onIntroComplete();
+    }
   }
 
   // Play exploration reveal animations

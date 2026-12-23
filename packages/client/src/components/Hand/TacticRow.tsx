@@ -5,7 +5,7 @@
  * and (by its tab) your hand stay in reach, since the choice depends on them.
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatEntityName, ROUND_PHASE_TACTIC_REMOVAL, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import type { TacticId } from "../../rust/types";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
@@ -15,7 +15,13 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { extractTacticOptions, type TacticOption } from "../../rust/legalActionUtils";
 import { playSound } from "../../utils/audioManager";
-import { getTacticSpriteStyle } from "../../utils/cardAtlas";
+import {
+  getInsetSpriteSourceRect,
+  getTacticSpriteData,
+  getTacticSpriteStyle,
+} from "../../utils/cardAtlas";
+import { getWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import { drawWarmedSprite } from "../../utils/warmedSpriteCanvas";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getTableMiddle } from "../../utils/tableLayout";
@@ -38,6 +44,99 @@ interface Pick {
   /** The deal it was picked from. A new round deals a new list. */
   readonly options: readonly TacticOption[];
   readonly tacticId: string;
+}
+
+interface TacticCardButtonProps {
+  readonly tacticId: TacticId;
+  readonly index: number;
+  readonly total: number;
+  readonly height: number;
+  readonly raiseBy: number;
+  readonly isPicked: boolean;
+  readonly anyPicked: boolean;
+  readonly onPick: () => void;
+}
+
+function TacticCardButton({
+  tacticId,
+  index,
+  total,
+  height,
+  raiseBy,
+  isPicked,
+  anyPicked,
+  onPick,
+}: TacticCardButtonProps) {
+  const name = formatEntityName(tacticId);
+  const spriteData = getTacticSpriteData(tacticId);
+  const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
+  const insetRect = spriteData ? getInsetSpriteSourceRect(spriteData) : null;
+  const drawKey = spriteData ? `${tacticId}:${spriteData.src}` : null;
+  const [failedDraw, setFailedDraw] = useState<{
+    readonly key: string;
+    readonly source: CanvasImageSource;
+  } | null>(null);
+
+  const hasDrawFailure =
+    drawKey !== null &&
+    warmedSource !== null &&
+    failedDraw?.key === drawKey &&
+    failedDraw.source === warmedSource;
+  const useWarmedCanvas =
+    spriteData !== null && warmedSource !== null && insetRect !== null && !hasDrawFailure;
+
+  const sx = insetRect?.sx ?? 0;
+  const sy = insetRect?.sy ?? 0;
+  const sw = insetRect?.sw ?? 0;
+  const sh = insetRect?.sh ?? 0;
+  const aspectRatio = insetRect?.aspectRatio ?? CARD_ASPECT;
+  const displayWidth = Math.round(height * aspectRatio);
+
+  const canvasRef = useCallback(
+    (canvas: HTMLCanvasElement | null) => {
+      if (!canvas || !useWarmedCanvas || !warmedSource || !drawKey) return;
+      const drawn = drawWarmedSprite(
+        canvas,
+        warmedSource,
+        sx,
+        sy,
+        sw,
+        sh,
+        displayWidth,
+        height,
+      );
+      if (!drawn) {
+        setFailedDraw({ key: drawKey, source: warmedSource });
+      }
+    },
+    [useWarmedCanvas, warmedSource, drawKey, sx, sy, sw, sh, displayWidth, height],
+  );
+
+  const style = {
+    width: displayWidth,
+    height,
+    ...(useWarmedCanvas ? {} : getTacticSpriteStyle(tacticId, height)),
+    "--deal-order": index,
+    "--raise-by": raiseBy,
+    // A raised card grows towards the middle, so the outer ones stay in the window.
+    "--raise-from": total > 1 ? `${(index / (total - 1)) * 100}%` : "50%",
+  } as CSSProperties;
+
+  return (
+    <button
+      type="button"
+      className={isPicked ? "tactic-row__card tactic-row__card--picked" : "tactic-row__card"}
+      style={style}
+      aria-label={name}
+      aria-pressed={isPicked}
+      data-testid={`tactic-${tacticId}`}
+      data-sprite-src={useWarmedCanvas && spriteData ? spriteData.src : undefined}
+      onPointerEnter={() => !anyPicked && playSound("cardHover")}
+      onClick={onPick}
+    >
+      {useWarmedCanvas && <canvas ref={canvasRef} className="tactic-row__canvas" />}
+    </button>
+  );
 }
 
 export function TacticRow({ viewMode, isActive }: TacticRowProps) {
@@ -121,28 +220,18 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
       </header>
       <ul className="tactic-row__cards" style={{ gap: TACTIC_GAP }}>
         {options.map((option, index) => {
-          const name = formatEntityName(option.tacticId);
           const isPicked = picked === option.tacticId;
-          const style = {
-            width: Math.round(height * CARD_ASPECT),
-            height,
-            ...getTacticSpriteStyle(option.tacticId as TacticId, height),
-            "--deal-order": index,
-            "--raise-by": raiseBy,
-            // A raised card grows towards the middle, so the outer ones stay in the window.
-            "--raise-from": options.length > 1 ? `${(index / (options.length - 1)) * 100}%` : "50%",
-          } as CSSProperties;
           return (
             <li key={option.tacticId} className={picked && !isPicked ? "tactic-row__place--left" : undefined}>
-              <button
-                type="button"
-                className={isPicked ? "tactic-row__card tactic-row__card--picked" : "tactic-row__card"}
-                style={style}
-                aria-label={name}
-                aria-pressed={isPicked}
-                data-testid={`tactic-${option.tacticId}`}
-                onPointerEnter={() => !picked && playSound("cardHover")}
-                onClick={() => handlePick(option)}
+              <TacticCardButton
+                tacticId={option.tacticId as TacticId}
+                index={index}
+                total={options.length}
+                height={height}
+                raiseBy={raiseBy}
+                isPicked={isPicked}
+                anyPicked={Boolean(picked)}
+                onPick={() => handlePick(option)}
               />
             </li>
           );

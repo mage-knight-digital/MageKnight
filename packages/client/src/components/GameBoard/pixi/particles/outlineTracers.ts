@@ -280,7 +280,7 @@ export class TileOutlineTracer {
     }
 
     // Update sparkles
-    const dt = deltaMs / 1000;
+    const dt = Math.min(deltaMs, 100) / 1000;
     for (let i = this.sparkles.length - 1; i >= 0; i--) {
       const s = this.sparkles[i];
       if (!s) continue;
@@ -529,7 +529,7 @@ export class HexOutlineTracer {
     }
 
     // Update sparkles
-    const dt = deltaMs / 1000;
+    const dt = Math.min(deltaMs, 100) / 1000;
     for (let i = this.sparkles.length - 1; i >= 0; i--) {
       const s = this.sparkles[i];
       if (!s) continue;

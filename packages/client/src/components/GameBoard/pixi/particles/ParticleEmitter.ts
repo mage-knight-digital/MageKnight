@@ -80,7 +80,7 @@ export class ParticleEmitter {
   update(deltaMs: number): boolean {
     if (!this.isActive) return false;
 
-    const dt = deltaMs / 1000; // Convert to seconds for physics
+    const dt = Math.min(deltaMs, 100) / 1000; // Convert to seconds for physics
 
     // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {

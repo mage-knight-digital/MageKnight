@@ -36,6 +36,10 @@ import {
 } from "react";
 import { useAnimationDispatcher } from "./AnimationDispatcherContext";
 import { ReplayContext } from "./ReplayContext";
+import {
+  notifyIntroCompleteForSpriteWarming,
+  suspendBackgroundSpriteWarming,
+} from "../utils/pixiTextureLoader";
 
 export type IntroPhase =
   | "idle" // Before game loads
@@ -46,6 +50,17 @@ export type IntroPhase =
   | "tactics" // Tactic cards are dealing
   | "ui-settle" // UI elements (deck, end turn) are animating in
   | "complete"; // Intro sequence finished, game interactive
+
+const INTRO_PHASE_ORDER: Readonly<Record<IntroPhase, number>> = {
+  idle: 0,
+  tiles: 1,
+  enemies: 2,
+  hero: 3,
+  "mana-source": 4,
+  tactics: 5,
+  "ui-settle": 6,
+  complete: 7,
+};
 
 /** UI element reveal timing (relative to ui-settle phase start) */
 export const UI_REVEAL_TIMING = {
@@ -111,36 +126,58 @@ export function GameIntroProvider({
   // Track UI settle timeout for cleanup
   const uiSettleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Monotonic phase transition so late/out-of-order animation events can never
+  // regress the intro sequence backwards (e.g. tiles-complete after hero-complete).
+  const advancePhase = useCallback((next: IntroPhase) => {
+    setPhase((current) =>
+      INTRO_PHASE_ORDER[next] > INTRO_PHASE_ORDER[current] ? next : current
+    );
+  }, []);
+
+  // Keep background sprite-sheet warming paused while a board intro is running,
+  // and signal readiness once the intro settles so warming never starves startup.
+  useEffect(() => {
+    if (phase === "complete") {
+      notifyIntroCompleteForSpriteWarming();
+      return;
+    }
+    return suspendBackgroundSpriteWarming();
+  }, [phase]);
+
   // Subscribe to animation events to drive phase transitions
   useEffect(() => {
     // When tiles animation completes, transition to enemies phase
     const unsubTiles = onAnimationEvent("tiles-complete", () => {
-      setPhase("enemies");
+      advancePhase("enemies");
     });
 
     // When enemies animation completes, transition to hero phase
     const unsubEnemies = onAnimationEvent("enemies-complete", () => {
-      setPhase("hero");
+      advancePhase("hero");
     });
 
     // When hero emerges through portal, transition to mana-source phase
     const unsubHero = onAnimationEvent("hero-complete", () => {
-      setPhase("mana-source");
+      advancePhase("mana-source");
     });
 
     // When mana source animation completes, transition to tactics phase
     const unsubManaSource = onAnimationEvent("mana-source-complete", () => {
-      setPhase("tactics");
+      advancePhase("tactics");
     });
 
     // When tactics animation completes, transition to ui-settle phase
     const unsubTactics = onAnimationEvent("tactics-complete", () => {
-      setPhase("ui-settle");
+      advancePhase("ui-settle");
       emitAnimationEvent("ui-settle-start");
 
       // After UI elements have settled + The Hold, complete the intro
+      if (uiSettleTimeoutRef.current !== null) {
+        clearTimeout(uiSettleTimeoutRef.current);
+      }
       uiSettleTimeoutRef.current = setTimeout(() => {
-        setPhase("complete");
+        uiSettleTimeoutRef.current = null;
+        advancePhase("complete");
         emitAnimationEvent("intro-complete");
       }, UI_SETTLE_TOTAL_MS);
     });
@@ -162,7 +199,7 @@ export function GameIntroProvider({
         uiSettleTimeoutRef.current = null;
       }
     };
-  }, [onAnimationEvent, emitAnimationEvent]);
+  }, [onAnimationEvent, emitAnimationEvent, advancePhase]);
 
   const startIntro = useCallback(
     (tileCount: number, enemyCount: number) => {
@@ -174,11 +211,11 @@ export function GameIntroProvider({
       // In this case, we still need to progress through phases
       if (tileCount === 0) {
         // Skip directly to enemies phase if no tiles
-        setPhase("enemies");
+        advancePhase("enemies");
         emitAnimationEvent("tiles-complete");
       } else {
         // Start with tiles phase
-        setPhase("tiles");
+        advancePhase("tiles");
       }
 
       // Handle edge case: no enemies to animate
@@ -201,7 +238,7 @@ export function GameIntroProvider({
         }
       }
     },
-    [emitAnimationEvent, onAnimationEvent]
+    [emitAnimationEvent, onAnimationEvent, advancePhase]
   );
 
   const getTileDelay = useCallback((index: number): number => {
