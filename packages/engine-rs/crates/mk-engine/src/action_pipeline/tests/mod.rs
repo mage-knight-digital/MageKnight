@@ -200,6 +200,8 @@ mod test_roster_events;
 mod test_pipeline_contracts;
 mod volkare_attack;
 mod graveyard;
+mod test_liberation_effects;
+mod test_liberate_location;
 mod test_maze_labyrinth;
 mod test_pursuit;
 mod test_control_over_offers;

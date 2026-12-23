@@ -242,6 +242,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         tile_slots: BTreeMap::new(),
         walls: BTreeSet::new(),
         overlay_tiles: BTreeMap::new(),
+        liberation_sites: BTreeMap::new(),
         maze_path_shields: BTreeMap::new(),
     }
 }
@@ -310,6 +311,7 @@ fn apply_scenario_skill_removals(player: &mut PlayerState, config: &ScenarioConf
 #[derive(Debug, PartialEq, Eq)]
 pub enum SetupError {
     Hero(HeroSelectionError),
+    Liberation(crate::liberation::LiberationSetupError),
     InvalidFactionLeaderLevel { faction: Faction, level: u8 },
 }
 
@@ -317,6 +319,7 @@ impl std::fmt::Display for SetupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Hero(err) => err.fmt(f),
+            Self::Liberation(err) => write!(f, "Invalid liberation rule {err:?}"),
             Self::InvalidFactionLeaderLevel { faction, level } =>
                 write!(f, "Invalid {faction:?} leader level {level}"),
         }
@@ -378,6 +381,7 @@ fn build_solo_game(
     scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> Result<GameState, SetupError> {
+    crate::liberation::validate_rules(&scenario_config.liberation_rules).map_err(SetupError::Liberation)?;
     let faction_leaders = create_faction_leaders_for_scenario(&scenario_config)?;
     let mut rng = RngState::new(seed);
 
@@ -583,6 +587,7 @@ fn build_multiplayer_game(
     mut scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> Result<GameState, SetupError> {
+    crate::liberation::validate_rules(&scenario_config.liberation_rules).map_err(SetupError::Liberation)?;
     let faction_leaders = create_faction_leaders_for_scenario(&scenario_config)?;
     let player_count = heroes.len();
     assert!(
@@ -946,6 +951,10 @@ pub fn place_initial_tiles(state: &mut GameState) {
     }
 
     apply_scenario_initial_overlays(state);
+    if !state.scenario_config.liberation_rules.is_empty() {
+        let coords: Vec<_> = state.map.hexes.values().map(|hex| hex.coord).collect();
+        crate::liberation::apply_liberation_rules_on_coords(state, &coords);
+    }
 }
 
 /// Apply scenario-configured initial location overlay tiles onto revealed map hexes.

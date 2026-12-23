@@ -12,7 +12,7 @@
 use arrayvec::ArrayVec;
 use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_SPACE_BENDING, CARD_WOUND};
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
-use mk_data::sites::acts_as_magical_glade;
+use mk_data::sites::{acts_as_magical_glade, is_dark_magic_site};
 use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_data::tactics::{
     get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
@@ -2071,7 +2071,7 @@ fn apply_magical_glade_wound(state: &mut GameState, player_idx: usize) -> bool {
             .and_then(|h| h.site.as_ref())
             .is_some_and(|s| s.is_burned);
 
-    if !on_glade {
+    if !on_glade || crate::liberation::player_location_unliberated(state, player_idx) {
         return false;
     }
 
@@ -2216,12 +2216,11 @@ pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usiz
         let is_burned = player_hex(state, player_idx)
             .and_then(|h| h.site.as_ref())
             .is_some_and(|s| s.is_burned);
-        if !is_burned {
+        if !is_burned && !crate::liberation::player_location_unliberated(state, player_idx) {
             let mana_color = match state.time_of_day {
                 TimeOfDay::Day if acts_as_magical_glade(site_type) => Some(ManaColor::Gold),
                 TimeOfDay::Night
-                    if acts_as_magical_glade(site_type)
-                        || matches!(site_type, SiteType::Necropolis | SiteType::Graveyard) =>
+                    if acts_as_magical_glade(site_type) || is_dark_magic_site(site_type) =>
                 {
                     Some(ManaColor::Black)
                 }

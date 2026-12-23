@@ -418,6 +418,9 @@ pub struct ClientSite {
     /// Per-path shield ownership for Maze/Labyrinth sites.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub maze_paths: std::collections::BTreeMap<MazePath, PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub requires_liberation: Option<bool>,
 }
 
 /// Filtered tile placement — tile_id hidden when unrevealed.

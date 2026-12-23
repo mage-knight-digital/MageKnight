@@ -550,6 +550,7 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                             .map(mk_data::sites::overlay_site_type)
                             .unwrap_or(s.site_type);
                         ClientSite {
+                            requires_liberation: map.liberation_sites.contains_key(&key).then_some(true),
                             site_type,
                             owner: s.owner.clone(),
                             is_conquered: s.is_conquered,

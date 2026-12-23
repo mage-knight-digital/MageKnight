@@ -80,6 +80,18 @@ pub(super) fn apply_enter_site(
 
     let site_type = site.site_type;
 
+    if crate::liberation::is_location_unliberated(state, player_pos) {
+        crate::liberation::enter(state, player_idx, player_pos)
+            .map_err(|e| ApplyError::InternalError(format!("EnterSite: liberation failed: {e:?}")))?;
+        state.players[player_idx].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        undo_stack.set_checkpoint();
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
+
     if matches!(site_type, SiteType::Maze | SiteType::Labyrinth) {
         let hex_key = player_pos.key();
         let path_shields = state.map.maze_path_shields.get(&hex_key);
@@ -1643,7 +1655,7 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
                 }
             } else {
                 // Draw draw_count, keep count, return rest to bottom
-                let mut choices = ArrayVec::<CardId, 4>::new();
+                let mut choices = ArrayVec::new();
                 for _ in 0..draw_count {
                     choices.push(state.decks.artifact_deck.remove(0));
                 }

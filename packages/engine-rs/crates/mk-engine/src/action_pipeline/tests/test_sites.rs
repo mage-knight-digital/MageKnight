@@ -4168,6 +4168,7 @@ fn city_color_populated_on_tile_placement() {
         tile_slots: std::collections::BTreeMap::new(),
         walls: std::collections::BTreeSet::new(),
         overlay_tiles: std::collections::BTreeMap::new(),
+        liberation_sites: std::collections::BTreeMap::new(),
         maze_path_shields: std::collections::BTreeMap::new(),
     };
 

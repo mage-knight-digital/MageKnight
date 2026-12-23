@@ -23,6 +23,7 @@ pub mod end_turn;
 pub mod example_map;
 pub mod faction_tokens;
 pub mod legal_actions;
+pub mod liberation;
 pub mod mana;
 pub mod modifiers;
 pub mod movement;

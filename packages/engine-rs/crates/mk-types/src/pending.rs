@@ -24,6 +24,8 @@ pub const MAX_UNITS: usize = 8;
 pub const MAX_DEFERRED: usize = 8;
 /// Max reward entries.
 pub const MAX_REWARDS: usize = 6;
+/// Maximum Artifact selection, including the extra card returned to the deck.
+pub const MAX_ARTIFACT_CHOICES: usize = 4;
 /// Max cards in a selection set.
 pub const MAX_CARD_SELECTION: usize = 16;
 /// Max level-up entries pending at once.
@@ -780,7 +782,7 @@ pub struct PendingCircletOfProficiency {
 /// Pending artifact selection — draw N+1 artifacts, keep N.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingArtifactSelection {
-    pub choices: ArrayVec<CardId, 4>,
+    pub choices: ArrayVec<CardId, MAX_ARTIFACT_CHOICES>,
     /// How many artifacts to keep (default 1).
     #[serde(default = "default_keep_count")]
     pub keep_count: usize,

@@ -1011,6 +1011,59 @@ pub struct TileDeck {
     pub city_colors: Vec<BasicManaColor>,
 }
 
+/// Enemy batch to draw when marking a location for liberation or on first entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiberationEnemySpawn {
+    pub color: EnemyColor,
+    /// Optional Shades of Tezla faction filter (via #513/#529).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction: Option<Faction>,
+    pub count: u8,
+    #[serde(default = "default_true_bool")]
+    pub is_revealed: bool,
+}
+
+/// Scenario-level automatic liberation rule applied on initial tile setup and explore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiberationLocationRule {
+    pub site_type: SiteType,
+    pub spawns: Vec<LiberationEnemySpawn>,
+    /// Missing uses the site default. Explicit null suppresses the reward.
+    #[serde(default, deserialize_with = "deserialize_reward_override", skip_serializing_if = "Option::is_none")]
+    pub reward_override: Option<Option<SiteReward>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reputation_bonus_override: Option<i8>,
+    #[serde(default = "default_true_bool")]
+    pub shield_on_liberate: bool,
+}
+
+/// Per-hex liberation state stored in `MapState::liberation_sites` (keyed by `HexCoord::key()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiberationSite {
+    pub coord: HexCoord,
+    pub site_type: SiteType,
+    pub is_liberated: bool,
+    pub liberated_by: Option<PlayerId>,
+    /// Remaining lazy spawns (if enemies were not pre-placed at reveal/setup).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_spawns: Vec<LiberationEnemySpawn>,
+    /// Reward granted on liberating the last guarding enemy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reward: Option<SiteReward>,
+    pub reputation_bonus: i8,
+    pub shield_on_liberate: bool,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+fn deserialize_reward_override<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<SiteReward>>, D::Error> {
+    Option::<SiteReward>::deserialize(deserializer).map(Some)
+}
+
 /// Full map state.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MapState {
@@ -1024,6 +1077,8 @@ pub struct MapState {
     /// Placed single-hex location overlay tiles, keyed by `HexCoord::key()`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub overlay_tiles: BTreeMap<String, OverlayTile>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub liberation_sites: BTreeMap<String, LiberationSite>,
     /// Per-path conquered shield ownership for Maze/Labyrinth hexes, keyed by `HexCoord::key()`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub maze_path_shields: BTreeMap<String, BTreeMap<MazePath, PlayerId>>,
@@ -1178,6 +1233,9 @@ pub struct GameDecks {
     pub spell_deck: Vec<CardId>,
     pub advanced_action_deck: Vec<CardId>,
     pub artifact_deck: Vec<CardId>,
+    /// An empty deck after initialization is exhausted, even if all marked sites are replaced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub artifact_deck_initialized: bool,
     pub unit_deck: Vec<UnitId>,
     pub elite_unit_deck: Vec<UnitId>,
 }
@@ -1447,6 +1505,8 @@ pub struct ScenarioConfig {
     /// Location overlay tiles placed onto revealed hexes during initial map setup.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub initial_overlays: Vec<ScenarioOverlayPlacement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub liberation_rules: Vec<LiberationLocationRule>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub initial_faction_leader_levels: BTreeMap<Faction, u8>,
     /// Controls how Volkare's Camp enters the tile deck.
