@@ -2,12 +2,43 @@ import { describe, expect, it } from "bun:test";
 import {
   SITE_GRAVEYARD,
   SITE_HIDDEN_VALLEY,
+  SITE_MAGICAL_GLADE,
   SITE_NECROPOLIS,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   getSitePanelInfo,
   getSiteTooltipInfo,
 } from "../src/index.js";
+
+describe("locations requiring liberation", () => {
+  for (const [siteType, reward, movement] of [
+    [SITE_MAGICAL_GLADE, "Artifact", null],
+    [SITE_HIDDEN_VALLEY, "Artifact", "Move cost: 2"],
+    [SITE_GRAVEYARD, "Spell", "Move cost: Underlying terrain"],
+    [SITE_NECROPOLIS, "Spell", "Move cost: 2"],
+  ] as const) {
+    it(`locks ${siteType} benefits until the last guard falls`, () => {
+      const locked = { siteType, requiresLiberation: true, isConquered: false };
+      const tooltip = getSiteTooltipInfo(locked);
+      const panel = getSitePanelInfo(locked);
+      for (const info of [tooltip, panel]) {
+        expect(info?.fight).toBe("Guarding faction enemies");
+        expect(info?.reward).toBe(`${reward} + 1 Reputation`);
+        expect(info?.special).toContain("Location effects locked until liberated");
+        expect(info?.special?.includes("Night rules apply")).toBe(reward === "Spell");
+        if (movement) expect(info?.special).toContain(movement);
+      }
+      expect(tooltip?.interaction).toBeUndefined();
+      expect(panel?.services).toBeUndefined();
+      expect(panel?.sections).toBeUndefined();
+
+      const liberated = { ...locked, isConquered: true };
+      const ordinary = { siteType, isConquered: false };
+      expect(getSiteTooltipInfo(liberated)).toEqual(getSiteTooltipInfo(ordinary));
+      expect(getSitePanelInfo(liberated)).toEqual(getSitePanelInfo(ordinary));
+    });
+  }
+});
 
 describe("overlay tile site metadata", () => {
   it("provides readable names and move-cost notes for overlay sites", () => {

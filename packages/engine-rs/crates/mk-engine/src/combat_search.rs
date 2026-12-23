@@ -1993,11 +1993,13 @@ impl KeyEncoder {
             spell_deck,
             advanced_action_deck,
             artifact_deck,
+            artifact_deck_initialized,
             unit_deck,
             elite_unit_deck,
         } = decks;
         self.write_slice(spell_deck, |e, id| e.write_str(id.as_str()));
         self.write_slice(advanced_action_deck, |e, id| e.write_str(id.as_str()));
+        self.write_bool(*artifact_deck_initialized);
         self.write_slice(artifact_deck, |e, id| e.write_str(id.as_str()));
         self.write_slice(unit_deck, |e, id| e.write_str(id.as_str()));
         self.write_slice(elite_unit_deck, |e, id| e.write_str(id.as_str()));
@@ -2734,6 +2736,7 @@ fn build_combat_transposition_key(
             CombatContext::Volkare => 5,
             CombatContext::MazeOrLabyrinth => 6,
             CombatContext::Pursuit => 7,
+            CombatContext::LiberateLocation => 8,
         });
 
         e.write_usize(per_enemy_attack.len());

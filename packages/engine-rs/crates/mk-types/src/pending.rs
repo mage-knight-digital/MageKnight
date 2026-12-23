@@ -22,8 +22,8 @@ use crate::state::ElementalValues;
 pub const MAX_UNITS: usize = 8;
 /// Max deferred entries at once.
 pub const MAX_DEFERRED: usize = 8;
-/// Max reward entries.
-pub const MAX_REWARDS: usize = 6;
+/// Maximum Artifact selection, including the extra card returned to the deck.
+pub const MAX_ARTIFACT_CHOICES: usize = 4;
 /// Max cards in a selection set.
 pub const MAX_CARD_SELECTION: usize = 16;
 /// Max level-up entries pending at once.
@@ -780,7 +780,7 @@ pub struct PendingCircletOfProficiency {
 /// Pending artifact selection — draw N+1 artifacts, keep N.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingArtifactSelection {
-    pub choices: ArrayVec<CardId, 4>,
+    pub choices: ArrayVec<CardId, MAX_ARTIFACT_CHOICES>,
     /// How many artifacts to keep (default 1).
     #[serde(default = "default_keep_count")]
     pub keep_count: usize,
@@ -1107,7 +1107,8 @@ impl ActivePending {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeferredPending {
-    Rewards(ArrayVec<SiteReward, MAX_REWARDS>),
+    /// A scenario's compound reward can contain arbitrarily many choices.
+    Rewards(std::collections::VecDeque<SiteReward>),
     LevelUps(ArrayVec<u8, MAX_PENDING_LEVEL_UPS>),
     LevelUpRewards(Vec<PendingLevelUpReward>),
     AttackDefeatFame(ArrayVec<AttackDefeatFameTracker, MAX_ATTACK_DEFEAT_FAME>),

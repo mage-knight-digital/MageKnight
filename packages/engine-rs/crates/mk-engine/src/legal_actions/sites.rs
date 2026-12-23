@@ -44,6 +44,12 @@ pub(super) fn enumerate_site_actions(
         return;
     }
 
+    if !player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        && crate::liberation::can_enter(state, pos)
+    {
+        actions.push(LegalAction::EnterSite);
+    }
+
     // EnterSite — adventure sites
     if is_adventure_site(site.site_type)
         && !player

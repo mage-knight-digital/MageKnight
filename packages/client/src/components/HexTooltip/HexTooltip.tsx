@@ -16,6 +16,7 @@ import {
   SITE_HIDDEN_VALLEY,
   SITE_NECROPOLIS,
   SITE_VOLKARES_CAMP,
+  getSiteTooltipInfo,
   isStartingTile,
 } from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
@@ -36,6 +37,10 @@ function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): num
   // fight, reward, interaction each add 1 if present
   // special rules add 1 each
   const type = site.siteType;
+  if (site.requiresLiberation && !site.isConquered) {
+    const info = getSiteTooltipInfo({ siteType: type, requiresLiberation: true, isConquered: false });
+    return count + 2 + (info?.special?.length ?? 0); // guards, reward and locked rules
+  }
 
   // Adventure sites typically have: fight + reward + special rules
   if (["dungeon", "tomb"].includes(type)) {

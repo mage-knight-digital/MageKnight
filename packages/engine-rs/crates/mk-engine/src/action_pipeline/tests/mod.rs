@@ -18,7 +18,7 @@ use mk_types::legal_action::{LegalAction, TacticDecisionData};
 use mk_types::state::*;
 use mk_types::pending::{
     ActivePending, BookOfWisdomPhase, DeferredPending, EffectMode,
-    PendingTacticDecision, SiteReward, MAX_REWARDS,
+    PendingTacticDecision, SiteReward,
 };
 use mk_types::TacticId;
 
@@ -201,6 +201,8 @@ mod test_roster_events;
 mod test_pipeline_contracts;
 mod volkare_attack;
 mod graveyard;
+mod test_liberation_effects;
+mod test_liberate_location;
 mod test_maze_labyrinth;
 mod test_pursuit;
 mod test_control_over_offers;

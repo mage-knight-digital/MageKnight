@@ -134,8 +134,11 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                     Some(*hex_coord) == combat.combat_hex_coord
                 }
                 CombatEnemyOrigin::EncounterOnly { .. } => true,
-                CombatEnemyOrigin::FactionLeader { .. }
-                | CombatEnemyOrigin::Pursuer { .. }
+                CombatEnemyOrigin::FactionLeader { hex_coord, .. } => {
+                    combat.combat_context == CombatContext::LiberateLocation
+                        && *hex_coord == combat.combat_hex_coord
+                }
+                CombatEnemyOrigin::Pursuer { .. }
                 | CombatEnemyOrigin::Summoned { .. }
                 | CombatEnemyOrigin::SummonedReturned
                 | CombatEnemyOrigin::VolkareTroop { .. }
@@ -465,6 +468,41 @@ fn resolve_site_conquest(
     let player_id = state.players[player_idx].id.clone();
 
     match summary.combat_context {
+        CombatContext::LiberateLocation => {
+            if summary.site_conquered {
+                let coord = summary.combat_hex_coord.expect("liberation combat location");
+                let key = coord.key();
+                let location = state.map.liberation_sites.get_mut(&key).expect("marked location");
+                // Existing map guards fight before any deferred batch. A leader
+                // fighting alone can still be defeated when the pile is empty.
+                if !location.pending_spawns.is_empty()
+                    && summary.defeated_map_tokens_by_hex.iter().any(|(hex, _)| *hex == coord)
+                {
+                    return outcomes;
+                }
+                let hex = state.map.hexes.get_mut(&key).expect("revealed location");
+                let site = hex.site.as_mut().expect("liberation site");
+                location.is_liberated = true;
+                location.pending_spawns.clear();
+                location.liberated_by = Some(player_id.clone());
+                site.is_conquered = true;
+                site.owner = Some(player_id.clone());
+                if location.shield_on_liberate {
+                    hex.shield_tokens.push(player_id.clone());
+                }
+                crate::effect_queue::change_reputation(
+                    &mut state.players[player_idx],
+                    i32::from(location.reputation_bonus),
+                );
+                state.event_buffer.push(mk_types::events::GameEvent::SiteConquered {
+                    player_id,
+                    site_type: location.site_type,
+                });
+                if let Some(reward) = location.reward.clone() {
+                    sites::queue_site_reward(state, player_idx, reward);
+                }
+            }
+        }
         CombatContext::BurnMonastery => {
             if summary.all_non_summoned_defeated {
                 if let Some(hex_coord) = summary.combat_hex_coord {

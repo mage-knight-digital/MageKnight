@@ -75,9 +75,6 @@
   font-size: 0.7em;
   padding: 0.15em 0.4em;
   border-radius: var(--radius-sm);
-}
-
-.site-tooltip__status--conquered {
   color: var(--text-primary);
   background: var(--table-lit);
 }

@@ -6,7 +6,7 @@
  */
 
 import type { TimeOfDay } from "@mage-knight/shared";
-import { getSiteTooltipInfo } from "@mage-knight/shared";
+import { getSiteStatus, getSiteTooltipInfo } from "@mage-knight/shared";
 import type { ClientHexEnemy, ClientPlayer, ClientSite } from "../../rust";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { MazePathSummary } from "../MazePathSummary";
@@ -70,6 +70,7 @@ function getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold }: GetSiteInfo
   const sharedInfo = getSiteTooltipInfo({
     siteType: site.siteType,
     isConquered: site.isConquered,
+    requiresLiberation: site.requiresLiberation,
     isBurned: site.isBurned,
     timeOfDay,
     hasUnrevealedEnemies,
@@ -131,6 +132,7 @@ export function SiteTooltipContent({
   isConquerAndHold,
 }: SiteTooltipContentProps) {
   const info = getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold });
+  const status = getSiteStatus(site);
   const fightIndex = startIndex + 2;
   const rewardIndex = fightIndex + (info.fight ? 1 : 0);
   const interactionIndex = rewardIndex + (info.reward ? 1 : 0);
@@ -141,11 +143,7 @@ export function SiteTooltipContent({
     <div className="site-tooltip">
       <div className="site-tooltip__header" style={getTooltipLineStyle(startIndex, isAnimating)}>
         <span className="site-tooltip__name">{info.name}</span>
-        {site.isConquered && (
-          <span className="site-tooltip__status site-tooltip__status--conquered">
-            Conquered
-          </span>
-        )}
+        {status && <span className="site-tooltip__status">{status}</span>}
       </div>
 
       <div className="site-tooltip__divider" style={getTooltipLineStyle(startIndex + 1, isAnimating)} />

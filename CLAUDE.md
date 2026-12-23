@@ -242,7 +242,7 @@ Consolidated from 20+ TS fields into:
 
 Site conquest queues rewards to `player.pending`. Player must select before ending turn.
 
-- Choice rewards (spell, artifact, AA): queued, resolved via `SelectReward` action
+- Choice rewards (spell, artifact, AA): one FIFO `DeferredPending::Rewards` queue per player keeps all outstanding choices, including compound site rewards.
 - Immediate rewards (fame, crystals): granted instantly
 - Selected cards go to **top of deed deck** (drawn next round)
 
@@ -299,6 +299,8 @@ Units (max 8) and banners (max 8) use `ArrayVec` to avoid heap allocation; `Play
 - Scenario rule flags (`ScenarioConfig`): `mines_require_liberation` (Mine guardians, Night+Units `EnterSite` liberation, +1/+2 Rep, Day/Night remote crystal grants, `Core1` exclusion), `cities_friendly_no_leader` (cities start conquered with no owner, 1 shield per player, +1 hand limit instead of +2 leader bonus), `fixed_city_tiles` (ordered city tiles instead of random shuffle), `random_cities` (shuffled 4-color `TileDeck::city_colors` pool popped via `movement::resolve_revealed_city_color()`, zero RNG calls when disabled), and `ScenarioEndTrigger::TilesRevealedAndMinesLiberated` (`N + 1` final turns once tile decks are empty and all mines conquered)
 - Day/Night scheduling (`ScenarioConfig::day_night_sequence: DayNightSequence`): `setup.rs` resolves Round 1 via `day_night_sequence.time_of_day_for_round(1)` (driving initial tactics, mana source depletion, and `place_initial_tiles` ruins reveal) and `create_mana_source(..., day_night_sequence.rerolls_initial_special_mana(), ...)` so `DayNightSequence::NightArrival { reroll_initial_mana: true }` enforces all-basic starting Source dice on Round 1 while `end_round()` keeps standard `ceil(dice_count / 2)` rules via `create_mana_source(..., false, ...)`; `end_turn::resolve_next_round_time_of_day(state)` is the canonical round-transition extension point for Day/Night variants (#480/#481/#482), `DayNightSequence::DarknessIsComing` rolls two mana dice via `mana::roll_die_color` before `create_mana_source` at the end of each non-final Day round (setting `GameState::darkness_fallen = true` for permanent Night once either die is Black, omitting `ClientGameState::round_schedule`, and emitting `GameEvent::DarknessCheck` between `RoundEnded` and `TurnStarted`), and `end_round()` recycles exhausted same-time tactics under `TacticRemovalMode::AllUsed` when 4+ Day or 4+ Night rounds occur.
 - Location overlay tiles (`MapState::overlay_tiles`, `OverlayTileType`, `ScenarioConfig::initial_overlays`): static definitions live in `mk_data::sites` (`OverlayMoveCost`, `OverlayProperties`, `get_overlay_properties`); `movement::place_overlay_tile()` replaces `hex.site` and clears `ruins_token`, `rampaging_enemies`, `enemies`, and `shield_tokens`; `movement::get_effective_hex_move_cost()` overrides base terrain cost and skips `TerrainOrAll::Specific` modifiers and `TerrainProhibition` for `OverlayMoveCost::Fixed(_)` (`HiddenValley`, `Necropolis`) while delegating `OverlayMoveCost::InheritTerrain` (`Graveyard`) to `hex.terrain`; `setup::apply_scenario_initial_overlays()` runs at the end of `place_initial_tiles()`.
+
+- Liberate Location (Shades of Tezla, #534) — `ScenarioConfig::liberation_rules` applies after initial overlays and on exploration. Use `liberation::mark_location_for_liberation` for dynamic placement. An empty spawn list reserves a locked site for scenario-supplied guards or a leader. Supply those opponents before players need to enter. `MapState::liberation_sites` tracks guards still to draw, reward overrides and liberation status. `EnterSite` starts `CombatContext::LiberateLocation`. Surviving guards persist, and final victory updates the site, owner and optional shield. Guard beneficial effects with `player_location_unliberated` while keeping dark-site Night mana rules active.
 
 ### Faction Leaders (Shades of Tezla)
 
@@ -411,6 +413,7 @@ When in doubt, fix the code to satisfy the linter rather than silencing the warn
 | Effect queue / resolvers | `packages/engine-rs/crates/mk-engine/src/effect_queue/` |
 | Action pipeline | `packages/engine-rs/crates/mk-engine/src/action_pipeline/` |
 | Combat logic | `packages/engine-rs/crates/mk-engine/src/combat.rs`, `packages/engine-rs/crates/mk-engine/src/combat_resolution.rs` |
+| Guarded locations and liberation | `packages/engine-rs/crates/mk-engine/src/liberation.rs` |
 | Movement | `packages/engine-rs/crates/mk-engine/src/movement.rs` |
 | Valid actions / legal actions | `packages/engine-rs/crates/mk-engine/src/legal_actions/` |
 | Card playability | `packages/engine-rs/crates/mk-engine/src/legal_actions/cards.rs` |

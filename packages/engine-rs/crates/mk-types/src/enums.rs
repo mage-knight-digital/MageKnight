@@ -424,6 +424,7 @@ pub enum CombatContext {
     Volkare,
     MazeOrLabyrinth,
     Pursuit,
+    LiberateLocation,
 }
 
 // =============================================================================

@@ -91,6 +91,7 @@ pub fn place_overlay_tile(
         return Err(OverlayPlacementError::AlreadyOccupied(coord));
     }
 
+    state.map.liberation_sites.remove(&key);
     let site_type = get_overlay_properties(overlay_type).site_type;
     state
         .map
@@ -2133,6 +2134,13 @@ pub(crate) fn execute_explore_with_params(
         rotation,
         Some(&exploring_player_id),
     );
+
+    if !state.scenario_config.liberation_rules.is_empty() {
+        let coords: Vec<_> = tile_hexes.iter()
+            .map(|hex| rotated_world_coord(new_center, hex.local, rotation))
+            .collect();
+        crate::liberation::apply_liberation_rules_on_coords(state, &coords);
+    }
 
     // Draw ruins tokens for ancient ruins hexes on the new tile
     draw_ruins_tokens_on_tile(state, new_center, tile_hexes, rotation);

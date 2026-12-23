@@ -1918,10 +1918,9 @@ fn select_reward_enumerated_for_aa_offer() {
 fn promote_site_reward_pops_first_deferred() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     // Set up deferred rewards
-    let mut arr = ArrayVec::<SiteReward, MAX_REWARDS>::new();
-    arr.push(SiteReward::Spell { count: 1 });
-    arr.push(SiteReward::AdvancedAction { count: 1 });
-    state.players[0].pending.deferred.push(DeferredPending::Rewards(arr));
+    state.players[0].pending.deferred.push(DeferredPending::Rewards(
+        [SiteReward::Spell { count: 1 }, SiteReward::AdvancedAction { count: 1 }].into(),
+    ));
 
     promote_site_reward(&mut state, 0);
 
@@ -1946,9 +1945,9 @@ fn promote_site_reward_pops_first_deferred() {
 fn promote_site_reward_noop_when_active_pending_exists() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
-    let mut arr = ArrayVec::<SiteReward, MAX_REWARDS>::new();
-    arr.push(SiteReward::Spell { count: 1 });
-    state.players[0].pending.deferred.push(DeferredPending::Rewards(arr));
+    state.players[0].pending.deferred.push(DeferredPending::Rewards(
+        [SiteReward::Spell { count: 1 }].into(),
+    ));
 
     promote_site_reward(&mut state, 0);
 
@@ -4168,6 +4167,7 @@ fn city_color_populated_on_tile_placement() {
         tile_slots: std::collections::BTreeMap::new(),
         walls: std::collections::BTreeSet::new(),
         overlay_tiles: std::collections::BTreeMap::new(),
+        liberation_sites: std::collections::BTreeMap::new(),
         maze_path_shields: std::collections::BTreeMap::new(),
     };
 

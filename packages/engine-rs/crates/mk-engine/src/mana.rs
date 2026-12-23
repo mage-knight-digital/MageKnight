@@ -416,10 +416,8 @@ pub(crate) fn is_night_mana_rules(state: &GameState, player_idx: usize) -> bool 
             .combat
             .as_ref()
             .is_some_and(|combat| combat.night_mana_rules)
-        || matches!(
-            crate::movement::player_site_type(state, player_idx),
-            Some(SiteType::Necropolis | SiteType::Graveyard)
-        )
+        || crate::movement::player_site_type(state, player_idx)
+            .is_some_and(mk_data::sites::is_dark_magic_site)
 }
 
 /// Whether Gold mana (token or Source die) may stand in for a basic mana color.

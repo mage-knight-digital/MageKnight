@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
-import { getSitePanelInfo, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
+import { getSitePanelInfo, getSiteStatus, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
@@ -58,7 +58,7 @@ export interface SitePanelProps {
 
 export function SitePanel({
   isOpen,
-  siteOptions,
+  siteOptions: arrivalOptions,
   hex,
   onClose,
   isArrivalMode = false,
@@ -95,6 +95,8 @@ export function SitePanel({
   }, [isOpen]);
 
   const site = hex?.site;
+  const isUnliberated = site?.requiresLiberation && !site.isConquered;
+  const siteOptions = isUnliberated ? null : arrivalOptions;
   const isEffectivelyOpen = isOpen && Boolean(siteOptions || site);
   const { isOverlayActive: isBlockedByOverlay } = useOverlay();
 
@@ -107,7 +109,10 @@ export function SitePanel({
 
   const siteType = siteOptions?.siteType ?? site?.siteType ?? "unknown";
   const siteName = siteOptions?.siteName ?? formatSiteName(siteType, site);
-  const isConquered = siteOptions?.isConquered ?? site?.isConquered ?? false;
+  const isConquered = site?.requiresLiberation
+    ? site.isConquered
+    : siteOptions?.isConquered ?? site?.isConquered ?? false;
+  const status = getSiteStatus({ isConquered, requiresLiberation: site?.requiresLiberation });
   const siteIconType = getSiteIconType(siteType, site?.cityColor);
   const isConquerAndHold = isConquerAndHoldScenario(state?.scenarioId);
   const hasVariantAmbush = Boolean(
@@ -121,6 +126,7 @@ export function SitePanel({
     ? getSitePanelInfo({
         siteType: site.siteType,
         isConquered: site.isConquered,
+        requiresLiberation: site.requiresLiberation,
         isBurned: site.isBurned,
         timeOfDay,
         hasUnrevealedEnemies: hex?.enemies?.some((e) => !e.isRevealed) ?? false,
@@ -140,7 +146,7 @@ export function SitePanel({
 
   const recruitSite = getRecruitSiteFromType(siteType);
   const recruitableUnits =
-    recruitSite && state?.offers.units
+    !isUnliberated && recruitSite && state?.offers.units
       ? getUnitsRecruitableAtSite(state.offers.units, recruitSite, isConquerAndHold)
       : null;
 
@@ -154,7 +160,7 @@ export function SitePanel({
             <span className="site-panel__icon">📍</span>
           )}
           <span className="site-panel__name">{siteName}</span>
-          {isConquered && <span className="site-panel__status">Conquered</span>}
+          {status && <span className="site-panel__status">{status}</span>}
         </div>
         <button className="site-panel__close" onClick={onClose} aria-label="Close panel">
           ✕

@@ -222,6 +222,26 @@ pub fn acts_as_magical_glade(site_type: SiteType) -> bool {
     matches!(site_type, SiteType::MagicalGlade | SiteType::HiddenValley)
 }
 
+pub const LIBERATION_REPUTATION_BONUS: i8 = 1;
+
+pub fn is_dark_magic_site(site_type: SiteType) -> bool {
+    matches!(site_type, SiteType::Graveyard | SiteType::Necropolis)
+}
+
+pub fn is_liberatable_site(site_type: SiteType) -> bool {
+    acts_as_magical_glade(site_type) || is_dark_magic_site(site_type)
+}
+
+pub fn liberation_reward(site_type: SiteType) -> Option<SiteReward> {
+    if acts_as_magical_glade(site_type) {
+        Some(SiteReward::Artifact { count: 1 })
+    } else if is_dark_magic_site(site_type) {
+        Some(SiteReward::Spell { count: 1 })
+    } else {
+        None
+    }
+}
+
 // =============================================================================
 // Adventure site enemy draws
 // =============================================================================
@@ -548,6 +568,20 @@ mod tests {
             serde_json::to_string(&OverlayTileType::Graveyard).unwrap(),
             format!("\"{OVERLAY_GRAVEYARD}\"")
         );
+    }
+
+    #[test]
+    fn liberation_defaults_cover_only_glades_and_dark_magic_sites() {
+        for site in [SiteType::MagicalGlade, SiteType::HiddenValley] {
+            assert!(is_liberatable_site(site));
+            assert_eq!(liberation_reward(site), Some(SiteReward::Artifact { count: 1 }));
+        }
+        for site in [SiteType::Graveyard, SiteType::Necropolis] {
+            assert!(is_liberatable_site(site));
+            assert_eq!(liberation_reward(site), Some(SiteReward::Spell { count: 1 }));
+        }
+        assert!(!is_liberatable_site(SiteType::Mine));
+        assert_eq!(liberation_reward(SiteType::Mine), None);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use mk_types::enums::*;
 use arrayvec::ArrayVec;
 use mk_types::events::GameEvent;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, UnitInstanceId};
-use mk_types::pending::{ActivePending, DeferredPending, SiteReward, MAX_REWARDS};
+use mk_types::pending::{ActivePending, DeferredPending, SiteReward};
 use mk_types::state::*;
 
 use crate::undo::UndoStack;
@@ -79,6 +79,18 @@ pub(super) fn apply_enter_site(
         .ok_or_else(|| ApplyError::InternalError("EnterSite: no site on hex".into()))?;
 
     let site_type = site.site_type;
+
+    if crate::liberation::is_location_unliberated(state, player_pos) {
+        crate::liberation::enter(state, player_idx, player_pos)
+            .map_err(|e| ApplyError::InternalError(format!("EnterSite: liberation failed: {e:?}")))?;
+        state.players[player_idx].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        undo_stack.set_checkpoint();
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
 
     if matches!(site_type, SiteType::Maze | SiteType::Labyrinth) {
         let hex_key = player_pos.key();
@@ -1557,43 +1569,28 @@ pub(super) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
 }
 
 fn push_deferred_reward(player: &mut PlayerState, reward: SiteReward) {
-    for d in player.pending.deferred.iter_mut() {
-        if let DeferredPending::Rewards(ref mut rewards) = d {
-            if !rewards.is_full() {
-                rewards.push(reward);
-            }
+    let deferred = &mut player.pending.deferred;
+    for entry in deferred.iter_mut() {
+        if let DeferredPending::Rewards(rewards) = entry {
+            rewards.push_back(reward);
             return;
         }
     }
-
-    let mut arr = ArrayVec::<SiteReward, MAX_REWARDS>::new();
-    arr.push(reward);
-    if !player.pending.deferred.is_full() {
-        player.pending.deferred.push(DeferredPending::Rewards(arr));
-    }
+    // One queue per player regardless of how many choices the reward contains.
+    deferred.push(DeferredPending::Rewards([reward].into()));
 }
 
 fn pop_next_deferred_reward(player: &mut PlayerState) -> Option<SiteReward> {
-    let mut popped: Option<SiteReward> = None;
-    let mut empty_deferred_idx: Option<usize> = None;
-
-    for (i, d) in player.pending.deferred.iter_mut().enumerate() {
-        if let DeferredPending::Rewards(ref mut rewards) = d {
-            if !rewards.is_empty() {
-                popped = Some(rewards.remove(0));
-                if rewards.is_empty() {
-                    empty_deferred_idx = Some(i);
-                }
-                break;
-            }
-        }
+    let deferred = &mut player.pending.deferred;
+    let (index, rewards) = deferred.iter_mut().enumerate().find_map(|(i, entry)| match entry {
+        DeferredPending::Rewards(rewards) if !rewards.is_empty() => Some((i, rewards)),
+        _ => None,
+    })?;
+    let reward = rewards.pop_front();
+    if rewards.is_empty() {
+        deferred.remove(index);
     }
-
-    if let Some(idx) = empty_deferred_idx {
-        player.pending.deferred.remove(idx);
-    }
-
-    popped
+    reward
 }
 
 fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
@@ -1643,7 +1640,7 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
                 }
             } else {
                 // Draw draw_count, keep count, return rest to bottom
-                let mut choices = ArrayVec::<CardId, 4>::new();
+                let mut choices = ArrayVec::new();
                 for _ in 0..draw_count {
                     choices.push(state.decks.artifact_deck.remove(0));
                 }

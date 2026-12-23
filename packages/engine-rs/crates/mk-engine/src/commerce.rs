@@ -14,6 +14,7 @@ use mk_data::sites::{
 use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
 use mk_types::enums::{BasicManaColor, RecruitSite, SiteType};
+use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::RuleOverride;
@@ -180,6 +181,7 @@ pub(crate) fn apply_interaction_bonus_if_needed(state: &mut GameState, player_id
 
 /// Validated site context for a commerce/recruitment action.
 pub(crate) struct CommerceSiteContext<'a> {
+    pub coord: HexCoord,
     pub site: &'a Site,
     pub effective_influence: u32,
 }
@@ -222,7 +224,11 @@ pub(crate) fn can_begin_interaction(state: &GameState, player: &PlayerState, sit
         .flags
         .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
     let site_supports_interaction = is_inhabited(site.site_type)
-        || (acts_as_magical_glade(site.site_type) && has_glade_recruitable_unit_in_offer(state));
+        || (acts_as_magical_glade(site.site_type)
+            && player.position.is_some_and(|pos| {
+                site_accessible_for_recruitment_at(state, pos, site, &player.id)
+            })
+            && has_glade_recruitable_unit_in_offer(state));
 
     !is_interacting
         && !is_healing
@@ -271,6 +277,7 @@ fn validate_commerce_context<'a>(
         .ok_or_else(|| format!("{action_name}: no site on hex"))?;
 
     Ok(CommerceSiteContext {
+        coord: pos,
         site,
         effective_influence: compute_effective_influence(state, player_idx),
     })
@@ -683,6 +690,17 @@ pub(crate) fn site_type_to_recruit_site(site_type: SiteType) -> Option<RecruitSi
     }
 }
 
+pub(crate) fn site_accessible_for_recruitment_at(
+    state: &GameState,
+    coord: HexCoord,
+    site: &Site,
+    player_id: &PlayerId,
+) -> bool {
+    let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    !crate::liberation::is_location_unliberated(state, coord)
+        && site_accessible_for_recruitment(site, player_id, allow_allied_keep)
+}
+
 /// Whether `site` is accessible for unit recruitment by `player_id`.
 pub(crate) fn site_accessible_for_recruitment(
     site: &Site,
@@ -891,8 +909,7 @@ pub(crate) fn validate_recruit_unit(
     let recruit_site = site_type_to_recruit_site(ctx.site.site_type)
         .ok_or_else(|| "RecruitUnit: site does not allow recruitment".to_string())?;
 
-    let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
-    if !site_accessible_for_recruitment(ctx.site, &player.id, allow_allied_keep) {
+    if !site_accessible_for_recruitment_at(state, ctx.coord, ctx.site, &player.id) {
         return Err("RecruitUnit: site is not accessible for recruitment".into());
     }
 

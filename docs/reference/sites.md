@@ -26,6 +26,7 @@ This document contains the text from all Site Description Cards in Mage Knight U
   - [Draconum](#draconum)
 - [Special Sites](#special-sites)
   - [Crystal Mines](#crystal-mines)
+  - [Liberate Location](#liberate-location)
   - [Magical Glade](#magical-glade)
   - [Deep Mines](#deep-mines)
   - [Refugee Camp](#refugee-camp)
@@ -231,6 +232,21 @@ This document contains the text from all Site Description Cards in Mage Knight U
 
 ---
 
+### Liberate Location
+
+A Shades of Tezla scenario can mark a printed location or overlay for liberation. Move onto the space at its usual cost. To fight, use **Enter Site** as your action while standing there, even at −7 Reputation. Units may participate. Reveal all guards and fight them together with any undefeated faction leader present. Surviving guards stay face up for another attempt on a later turn.
+
+| Location | Effects locked until liberation | Default reward |
+|---|---|---|
+| Magical Glade or Hidden Valley | Turn-start mana, end-of-turn Wound removal, Beguile’s glade bonus and recruitment | Draw two Artifacts and keep one |
+| Graveyard or Necropolis | The black mana token at the start of a Night turn | Choose one Spell from the offer |
+
+Night mana rules apply in a Graveyard or Necropolis even during the Day, including before liberation and in combat. Hidden Valley and Necropolis still cost 2 Move. The other locations retain the underlying terrain cost.
+
+Defeat all guards and any participating faction leader to unlock the location for everyone. The liberator places a Shield, gains 1 Reputation and collects the reward. A glade can remove a Wound at the end of that same turn. Scenarios may change or omit the reward, Reputation and Shield. Unmarked locations work normally.
+
+---
+
 ### Magical Glade
 
 **Healing Essence:** If you end your turn on a magical glade, you can throw away one Wound card from your hand or discard pile. This is not the same as Healing and the effect cannot be combined with other Healing effects.
@@ -260,7 +276,7 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 **Site Type:** Special terrain
 
 **Imbued With Dark Magic:**
-- **Necropolis:** If you start your turn on a necropolis during the day, night rules apply. If you start your turn on a necropolis during the night, you gain a black mana token.
+- **Necropolis:** Night mana rules apply while you occupy a necropolis during the day. If you start your turn on a necropolis during the night, you gain a black mana token.
 - **Graveyard:** During the day, night rules apply while you are in a graveyard (whether you started your turn there or moved onto it mid-turn, ending immediately if you leave). At night, if you start your turn in a graveyard, you gain a black mana token.
 
 **Move Cost:**
