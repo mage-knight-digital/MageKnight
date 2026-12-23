@@ -17,12 +17,18 @@ import {
   PORTAL_HERO_EMERGE_DURATION_MS,
   PORTAL_HOLD_DURATION_MS,
   PORTAL_OPEN_DURATION_MS,
+  ParticleManager,
   PortalEffect,
+  TILE_RISE_DURATION_MS,
+  TILE_SLAM_DURATION_MS,
 } from "../src/components/GameBoard/pixi/particles";
 import { preloadIntroAssets } from "../src/components/GameBoard/pixi/preloadIntroAssets";
 import { applyTileEffects, computeWarmTintColor } from "../src/components/GameBoard/pixi/rendering/tileEffects";
+import { renderTiles } from "../src/components/GameBoard/pixi/rendering/tiles";
+import type { WorldLayers } from "../src/components/GameBoard/pixi/types";
 import { TacticRow } from "../src/components/Hand/TacticRow";
 import { loadAtlas, resetAtlasCache } from "../src/utils/cardAtlas";
+import * as pixiTextureLoader from "../src/utils/pixiTextureLoader";
 import { disposeAllTextures } from "../src/utils/pixiTextureLoader";
 import {
   createMinimalPlayer,
@@ -117,6 +123,179 @@ describe("GameIntroContext monotonic phase progression", () => {
       expect(observedPhases.at(-1)).toBe("tactics");
       expect(latestShouldRevealUI).toBe(true);
     } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("keeps a single warming suspension active across all non-complete intro phases", async () => {
+    const harness = createPixiDomHarness();
+    let emitEvent: ReturnType<typeof useAnimationDispatcher>["emit"] | null = null;
+    let triggerStartIntro: ((tiles: number, enemies: number) => void) | null = null;
+    let suspendCalls = 0;
+    let releaseCalls = 0;
+    const suspendSpy = spyOn(pixiTextureLoader, "suspendBackgroundSpriteWarming").mockImplementation(
+      () => {
+        suspendCalls += 1;
+        return () => {
+          releaseCalls += 1;
+        };
+      }
+    );
+
+    function Probe() {
+      const { emit } = useAnimationDispatcher();
+      const { startIntro } = useGameIntro();
+      useEffect(() => {
+        emitEvent = emit;
+        triggerStartIntro = startIntro;
+      }, [emit, startIntro]);
+      return null;
+    }
+
+    try {
+      await act(async () => {
+        harness.root.render(
+          <AnimationDispatcherProvider>
+            <GameIntroProvider>
+              <Probe />
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        );
+      });
+
+      expect(suspendCalls).toBe(1);
+      expect(releaseCalls).toBe(0);
+
+      await act(async () => triggerStartIntro?.(3, 2));
+      await act(async () => emitEvent?.("tiles-complete"));
+      await act(async () => emitEvent?.("enemies-complete"));
+      await act(async () => emitEvent?.("hero-complete"));
+      await act(async () => emitEvent?.("mana-source-complete"));
+
+      // Must NOT have released and re-acquired suspension across non-complete phases.
+      expect(suspendCalls).toBe(1);
+      expect(releaseCalls).toBe(0);
+    } finally {
+      suspendSpy.mockRestore();
+      await harness.cleanup();
+    }
+  });
+});
+
+describe("renderTiles intro completion waits for landing bounce", () => {
+  it("reports onIntroComplete only after the tile bounce finishes, and settles on cancel", async () => {
+    const harness = createPixiDomHarness();
+    let tickerFn: ((t: Ticker) => void) | null = null;
+    const invokeTick = (t: Ticker) => {
+      tickerFn?.(t);
+    };
+    const fakeTicker = {
+      add: (fn: (t: Ticker) => void) => {
+        tickerFn = fn;
+      },
+      remove: () => {
+        tickerFn = null;
+      },
+    } as unknown as Ticker;
+
+    const loadSpy = spyOn(Assets, "load").mockImplementation((async () =>
+      Texture.WHITE) as typeof Assets.load);
+    const getSpy = spyOn(Assets, "get").mockImplementation((() =>
+      Texture.WHITE) as typeof Assets.get);
+    let fakeNow = 1_000;
+    const perfSpy = spyOn(performance, "now").mockImplementation(() => fakeNow);
+
+    const makeLayers = (): WorldLayers => ({
+      boardShape: new Container(),
+      tiles: new Container(),
+      cityMarkers: new Container(),
+      overlayTiles: new Container(),
+      shadows: new Container(),
+      particles: new Container(),
+      hexOverlays: new Container(),
+      pathPreview: new Container(),
+      enemies: new Container(),
+      shields: new Container(),
+      hero: new Container(),
+      ghostHexes: new Container(),
+      ui: new Container(),
+    });
+
+    try {
+      // 1) Normal bounce completion: waits for both drop and bounce before firing onIntroComplete.
+      const animManager = new AnimationManager();
+      animManager.attach(fakeTicker);
+      const particleManager = new ParticleManager();
+      const world = new Container();
+      const layers = makeLayers();
+      let introCompletedCount = 0;
+
+      await renderTiles(
+        layers,
+        [{ centerCoord: { q: 0, r: 0 }, revealed: true, tileId: "starting_a", rotation: 0 }],
+        animManager,
+        particleManager,
+        world,
+        true,
+        new Set(),
+        () => {
+          introCompletedCount += 1;
+        }
+      );
+
+      // Index 0 delay is 0ms; flush the setTimeout(0).
+      await new Promise((r) => setTimeout(r, 10));
+
+      // Complete the drop tween (starts bounce tween inside onComplete).
+      const dropDuration = TILE_RISE_DURATION_MS + TILE_SLAM_DURATION_MS;
+      fakeNow += dropDuration + 10;
+      invokeTick({ elapsedMS: dropDuration + 10, deltaMS: 100 } as Ticker);
+      expect(introCompletedCount).toBe(0);
+      expect(animManager.isAnimating("tile-bounce-starting_a")).toBe(true);
+
+      // Halfway through bounce (100ms): still not complete.
+      fakeNow += 100;
+      invokeTick({ elapsedMS: 100, deltaMS: 100 } as Ticker);
+      expect(introCompletedCount).toBe(0);
+
+      // Finish bounce (+150ms): completes exactly once.
+      fakeNow += 150;
+      invokeTick({ elapsedMS: 150, deltaMS: 100 } as Ticker);
+      expect(introCompletedCount).toBe(1);
+      expect(animManager.isAnimating("tile-bounce-starting_a")).toBe(false);
+      animManager.detach();
+
+      // 2) Cancellation mid-bounce still settles onIntroComplete once.
+      const animManagerCancel = new AnimationManager();
+      animManagerCancel.attach(fakeTicker);
+      const layersCancel = makeLayers();
+      let cancelCompletedCount = 0;
+
+      await renderTiles(
+        layersCancel,
+        [{ centerCoord: { q: 0, r: 0 }, revealed: true, tileId: "starting_b", rotation: 0 }],
+        animManagerCancel,
+        particleManager,
+        world,
+        true,
+        new Set(),
+        () => {
+          cancelCompletedCount += 1;
+        }
+      );
+
+      await new Promise((r) => setTimeout(r, 10));
+      fakeNow += dropDuration + 10;
+      invokeTick({ elapsedMS: dropDuration + 10, deltaMS: 100 } as Ticker);
+      expect(cancelCompletedCount).toBe(0);
+
+      animManagerCancel.cancelAll();
+      expect(cancelCompletedCount).toBe(1);
+      animManagerCancel.detach();
+    } finally {
+      perfSpy.mockRestore();
+      getSpy.mockRestore();
+      loadSpy.mockRestore();
       await harness.cleanup();
     }
   });

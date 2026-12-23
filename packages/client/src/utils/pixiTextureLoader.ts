@@ -178,14 +178,13 @@ export async function getCardTexture(cardId: CardId): Promise<Texture> {
 // Preloading
 // ============================================================================
 
-function waitForBackgroundWarmingResume(generation: number): Promise<boolean> {
-  if (generation !== backgroundWarmingGeneration) return Promise.resolve(false);
-  if (backgroundWarmingSuspendCount === 0) return Promise.resolve(true);
-  return new Promise<boolean>((resolve) => {
-    backgroundWarmingResumeWaiters.push(() => {
-      resolve(generation === backgroundWarmingGeneration);
+async function waitForBackgroundWarmingResume(generation: number): Promise<boolean> {
+  while (generation === backgroundWarmingGeneration && backgroundWarmingSuspendCount > 0) {
+    await new Promise<void>((resolve) => {
+      backgroundWarmingResumeWaiters.push(resolve);
     });
-  });
+  }
+  return generation === backgroundWarmingGeneration;
 }
 
 function waitForDelay(ms: number): Promise<void> {

@@ -1317,6 +1317,7 @@ describe("board renderer lifecycle integration", () => {
           if (
             id === "board-fade-in" ||
             id.startsWith("tile-drop-") ||
+            id.startsWith("tile-bounce-") ||
             id.startsWith("tile-reveal-") ||
             id.startsWith("enemy-drop-") ||
             id.startsWith("enemy-bounce-") ||

@@ -142,6 +142,61 @@ describe("client startup preloading", () => {
     }
   });
 
+  it("keeps warming suspended across back-to-back release and re-suspend before resumption", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async () => new Response(JSON.stringify(TEST_ATLAS), { status: 200 }),
+        { preconnect: () => {} },
+      ) as unknown as typeof fetch,
+    );
+    const loaded: string[] = [];
+    const loadSpy = spyOn(Assets, "load").mockImplementation((async (url: unknown) => {
+      loaded.push(String(url));
+      return Texture.WHITE;
+    }) as typeof Assets.load);
+    const harness = createPixiDomHarness();
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void) => number;
+    };
+    const prevIdle = win.requestIdleCallback;
+    win.requestIdleCallback = (cb: () => void) => {
+      globalThis.setTimeout(cb, 0);
+      return 1;
+    };
+
+    try {
+      await loadAtlas();
+      armBackgroundSpriteWarming({ initialDelayMs: 0, interSheetDelayMs: 0 });
+      const releaseFirst = suspendBackgroundSpriteWarming();
+      notifyIntroCompleteForSpriteWarming();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(loaded).toEqual([]);
+
+      // Simulate a transient release immediately followed by a new suspension
+      // before microtasks flush; the warmer must re-check suspendCount and stay paused.
+      releaseFirst();
+      const releaseSecond = suspendBackgroundSpriteWarming();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(loaded).toEqual([]);
+
+      releaseSecond();
+      const deadline = Date.now() + 1_500;
+      while (loaded.length < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(loaded).toEqual([
+        "/assets/atlas/cards/basic_actions.jpg",
+        "/assets/atlas/cards/spells.jpg",
+      ]);
+    } finally {
+      if (prevIdle === undefined) delete win.requestIdleCallback;
+      else win.requestIdleCallback = prevIdle;
+      loadSpy.mockRestore();
+      fetchSpy.mockRestore();
+      await harness.cleanup();
+    }
+  });
+
   it("skips speculative background warming on software WebGL renderers", async () => {
     const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
       Object.assign(
@@ -154,6 +209,17 @@ describe("client startup preloading", () => {
       loaded.push(String(url));
       return Texture.WHITE;
     }) as typeof Assets.load);
+    const harness = createPixiDomHarness();
+    let idleCallbacks = 0;
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void) => number;
+    };
+    const prevIdle = win.requestIdleCallback;
+    win.requestIdleCallback = (cb: () => void) => {
+      idleCallbacks += 1;
+      globalThis.setTimeout(cb, 0);
+      return idleCallbacks;
+    };
 
     try {
       await loadAtlas();
@@ -162,12 +228,31 @@ describe("client startup preloading", () => {
 
       armBackgroundSpriteWarming({ initialDelayMs: 0, interSheetDelayMs: 0 });
       notifyIntroCompleteForSpriteWarming();
+      // With requestIdleCallback stubbed to 0ms, an unguarded warmer loads within
+      // a few milliseconds; waiting 40ms makes this assertion genuinely falsifiable.
       await new Promise((r) => setTimeout(r, 40));
 
+      expect(idleCallbacks).toBe(0);
       expect(loaded).toEqual([]);
+
+      // Control check: disabling the software-WebGL flag in the same setup warms immediately.
+      setSoftwareWebGLRendererForTests(false);
+      notifyIntroCompleteForSpriteWarming();
+      const deadline = Date.now() + 1_500;
+      while (loaded.length < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(idleCallbacks).toBeGreaterThan(0);
+      expect(loaded).toEqual([
+        "/assets/atlas/cards/basic_actions.jpg",
+        "/assets/atlas/cards/spells.jpg",
+      ]);
     } finally {
+      if (prevIdle === undefined) delete win.requestIdleCallback;
+      else win.requestIdleCallback = prevIdle;
       loadSpy.mockRestore();
       fetchSpy.mockRestore();
+      await harness.cleanup();
     }
   });
 

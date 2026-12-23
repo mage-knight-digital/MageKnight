@@ -134,15 +134,18 @@ export function GameIntroProvider({
     );
   }, []);
 
-  // Keep background sprite-sheet warming paused while a board intro is running,
-  // and signal readiness once the intro settles so warming never starves startup.
+  const isIntroComplete = phase === "complete";
+
+  // Keep background sprite-sheet warming paused across all non-complete intro
+  // phases (one continuous suspension so intermediate transitions never briefly
+  // release the gate), and signal readiness once complete.
   useEffect(() => {
-    if (phase === "complete") {
+    if (isIntroComplete) {
       notifyIntroCompleteForSpriteWarming();
       return;
     }
     return suspendBackgroundSpriteWarming();
-  }, [phase]);
+  }, [isIntroComplete]);
 
   // Subscribe to animation events to drive phase transitions
   useEffect(() => {
@@ -263,14 +266,14 @@ export function GameIntroProvider({
   const value = useMemo<GameIntroContextValue>(
     () => ({
       phase,
-      isIntroComplete: phase === "complete",
+      isIntroComplete,
       shouldRevealManaSource,
       shouldRevealUI,
       startIntro,
       getTileDelay,
       getEnemyDelay,
     }),
-    [phase, shouldRevealManaSource, shouldRevealUI, startIntro, getTileDelay, getEnemyDelay]
+    [phase, isIntroComplete, shouldRevealManaSource, shouldRevealUI, startIntro, getTileDelay, getEnemyDelay]
   );
 
   return (

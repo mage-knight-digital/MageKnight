@@ -141,18 +141,13 @@ function animateTileIntro(
 ): void {
   const { sprite, targetScaleX, targetScaleY, position, tileId } = data;
   const TILE_STAGGER = 200;
+  const TILE_BOUNCE_DURATION_MS = 200;
   const delay = index * TILE_STAGGER;
   let introSettled = false;
-  const notifyLastIntroComplete = (delayMs: number) => {
+  const notifyLastIntroComplete = () => {
     if (!isLast || !onIntroComplete || introSettled) return;
     introSettled = true;
-    if (delayMs > 0) {
-      setTimeout(() => {
-        if (!isDropCancelled?.()) {
-          onIntroComplete();
-        }
-      }, delayMs);
-    } else if (!isDropCancelled?.()) {
+    if (!isDropCancelled?.()) {
       onIntroComplete();
     }
   };
@@ -162,7 +157,7 @@ function animateTileIntro(
       return;
     }
     if (sprite.destroyed || !sprite.parent) {
-      notifyLastIntroComplete(0);
+      notifyLastIntroComplete();
       return;
     }
 
@@ -205,14 +200,14 @@ function animateTileIntro(
       },
       onCancel: () => {
         shadow.destroy();
-        notifyLastIntroComplete(0);
+        notifyLastIntroComplete();
       },
       onComplete: () => {
         // Tile has landed - destroy shadow, start bounce
         shadow.destroy();
         if (isDropCancelled?.()) return;
         if (sprite.destroyed || !sprite.parent) {
-          notifyLastIntroComplete(0);
+          notifyLastIntroComplete();
           return;
         }
         sprite.scale.x = targetScaleX * 1.12;
@@ -233,29 +228,37 @@ function animateTileIntro(
           particleManager.dustBurst(layers.shadows, position);
         }
 
-        // Bounce-back animation
-        let bounceProgress = 0;
-        const bounceStep = () => {
-          if (sprite.destroyed) return;
-          bounceProgress += 0.08;
-          if (bounceProgress >= 1) {
-            sprite.scale.set(targetScaleX, targetScaleY);
-            sprite.position.set(position.x, position.y);
-            return;
-          }
-          const ease = 1 - Math.pow(1 - bounceProgress, 3);
-          sprite.scale.x = targetScaleX * (1.12 - 0.12 * ease);
-          sprite.scale.y = targetScaleY * (0.92 + 0.08 * ease);
-          requestAnimationFrame(bounceStep);
-        };
-        requestAnimationFrame(bounceStep);
-
         // Screen shake (only for first few tiles)
         if (index < 3 && !world.destroyed) {
           applyScreenShake(world, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION_MS);
         }
 
-        notifyLastIntroComplete(200);
+        // Bounce-back animation via AnimationManager so slow frames stay on
+        // wall-clock schedule and intro completion notifies right after the
+        // bounce settles (or on removal/cancellation).
+        const bounceId = `tile-bounce-${tileId}`;
+        animManager.animate(bounceId, sprite, {
+          duration: TILE_BOUNCE_DURATION_MS,
+          easing: Easing.easeOutCubic,
+          onUpdate: (ease) => {
+            if (!sprite.parent) {
+              animManager.cancel(bounceId);
+              return;
+            }
+            sprite.scale.x = targetScaleX * (1.12 - 0.12 * ease);
+            sprite.scale.y = targetScaleY * (0.92 + 0.08 * ease);
+          },
+          onCancel: () => {
+            notifyLastIntroComplete();
+          },
+          onComplete: () => {
+            if (!sprite.destroyed) {
+              sprite.scale.set(targetScaleX, targetScaleY);
+              sprite.position.set(position.x, position.y);
+            }
+            notifyLastIntroComplete();
+          },
+        });
       },
     });
   }, delay);
