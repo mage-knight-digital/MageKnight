@@ -18,7 +18,7 @@ use mk_types::legal_action::{LegalAction, TacticDecisionData};
 use mk_types::state::*;
 use mk_types::pending::{
     ActivePending, BookOfWisdomPhase, DeferredPending, EffectMode,
-    PendingTacticDecision, SiteReward, MAX_REWARDS,
+    PendingTacticDecision, SiteReward,
 };
 use mk_types::TacticId;
 

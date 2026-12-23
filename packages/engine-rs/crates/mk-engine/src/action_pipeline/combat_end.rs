@@ -470,8 +470,16 @@ fn resolve_site_conquest(
     match summary.combat_context {
         CombatContext::LiberateLocation => {
             if summary.site_conquered {
-                let key = summary.combat_hex_coord.expect("liberation combat location").key();
+                let coord = summary.combat_hex_coord.expect("liberation combat location");
+                let key = coord.key();
                 let location = state.map.liberation_sites.get_mut(&key).expect("marked location");
+                // Existing map guards fight before any deferred batch. A leader
+                // fighting alone can still be defeated when the pile is empty.
+                if !location.pending_spawns.is_empty()
+                    && summary.defeated_map_tokens_by_hex.iter().any(|(hex, _)| *hex == coord)
+                {
+                    return outcomes;
+                }
                 let hex = state.map.hexes.get_mut(&key).expect("revealed location");
                 let site = hex.site.as_mut().expect("liberation site");
                 location.is_liberated = true;

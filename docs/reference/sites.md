@@ -243,7 +243,7 @@ A Shades of Tezla scenario can mark a printed location or overlay for liberation
 
 Night mana rules apply in a Graveyard or Necropolis even during the Day, including before liberation and in combat. Hidden Valley and Necropolis still cost 2 Move. The other locations retain the underlying terrain cost.
 
-Defeating the last guard immediately unlocks the location for everyone. The liberator places a Shield, gains 1 Reputation and collects the reward. A glade can remove a Wound at the end of that same turn. Scenarios may change or omit the reward, Reputation and Shield. Unmarked locations work normally.
+Defeat all guards and any participating faction leader to unlock the location for everyone. The liberator places a Shield, gains 1 Reputation and collects the reward. A glade can remove a Wound at the end of that same turn. Scenarios may change or omit the reward, Reputation and Shield. Unmarked locations work normally.
 
 ---
 

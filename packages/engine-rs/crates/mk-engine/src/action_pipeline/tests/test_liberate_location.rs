@@ -403,3 +403,61 @@ fn impossible_artifact_choice_is_rejected_before_drawing_guards() {
     );
     assert_eq!(before, state.enemy_tokens);
 }
+
+#[test]
+fn compound_liberation_reward_promotes_every_choice_in_order() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let mut undo = UndoStack::new();
+    let pos = place_player_on_site(&mut state, SiteType::MagicalGlade);
+    state.enemy_tokens.green_draw = vec![format_enemy_token_id(ENEMY_PROWLERS, 1).into()];
+    let mut config = LiberationConfig::for_site(SiteType::MagicalGlade, vec![spawn(1)]);
+    let mut rewards = vec![SiteReward::CrystalChoice { count: 1 }; 7];
+    rewards.push(SiteReward::Spell { count: 1 });
+    config.reward = Some(SiteReward::Compound { rewards });
+    mark_location_for_liberation(&mut state, pos, config).unwrap();
+    enter(&mut state, &mut undo);
+    defeat_first(&mut state, &mut undo);
+    end_phase(&mut state, &mut undo);
+    for _ in 0..7 {
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::ResolveCrystalRollColor { .. })
+        });
+    }
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::SiteRewardChoice {
+            reward: SiteReward::Spell { count: 1 },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn existing_guards_must_be_followed_by_the_deferred_batch_before_liberation() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let mut undo = UndoStack::new();
+    let pos = place_player_on_site(&mut state, SiteType::Graveyard);
+    state.enemy_tokens.green_draw = (1..=2)
+        .map(|n| format_enemy_token_id(ENEMY_PROWLERS, n).into())
+        .collect();
+    let mut config = LiberationConfig::for_site(SiteType::Graveyard, vec![spawn(1)]);
+    mark_location_for_liberation(&mut state, pos, config.clone()).unwrap();
+    config.spawn_immediately = false;
+    mark_location_for_liberation(&mut state, pos, config).unwrap();
+    enter(&mut state, &mut undo);
+    defeat_first(&mut state, &mut undo);
+    end_phase(&mut state, &mut undo);
+    assert!(is_location_unliberated(&state, pos));
+    assert_eq!(state.players[0].reputation, 0);
+    assert!(state.players[0].pending.is_empty());
+    crate::end_turn::end_turn(&mut state, 0).unwrap();
+    enter(&mut state, &mut undo);
+    assert_eq!(
+        state.map.hexes[&pos.key()].enemies[0].token_id.as_str(),
+        format_enemy_token_id(ENEMY_PROWLERS, 2)
+    );
+    defeat_first(&mut state, &mut undo);
+    end_phase(&mut state, &mut undo);
+    assert!(is_location_liberated(&state, pos));
+    assert_eq!(state.players[0].reputation, 1);
+}
