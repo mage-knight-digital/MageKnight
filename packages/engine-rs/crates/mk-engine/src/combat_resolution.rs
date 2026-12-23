@@ -13,7 +13,7 @@ use mk_types::enums::*;
 use mk_types::ids::{CombatInstanceId, ModifierId, PlayerId, UnitInstanceId};
 use mk_types::state::{
     AccumulatedAttack, BannerAttachment, CombatAccumulator, CombatEnemy, CombatEnemyOrigin,
-    CombatState, ElementalValues, GameState, PlayerFlags, PlayerState, PlayerUnit,
+    CombatState, ElementalValues, FactionLeaderState, GameState, PlayerFlags, PlayerState, PlayerUnit,
     VOLKARE_COMBAT_INSTANCE_ID,
 };
 
@@ -685,8 +685,43 @@ fn finish_attack(effective_attack: u32, total_armor: u32) -> AttackResult {
     }
 }
 
+/// Shield marks and Fame a successful attack earns against a Faction Leader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FactionLeaderAttackOutcome {
+    pub enemy_index: usize,
+    pub faction: Faction,
+    pub leader_armor: u32,
+    pub marked_levels: Vec<u8>,
+    pub fame_gained: u32,
+    pub defeats_leader: bool,
+}
+
+/// Levels an attack may still mark, highest first. Synthetic fixtures may omit the
+/// scenario marker; they fall back to the level frozen at combat entry.
+pub(crate) fn leader_unmarked_levels(state: &GameState, faction: Faction, entry_level: u8) -> Vec<u8> {
+    state.faction_leaders.get(&faction).map_or_else(
+        || (1..=entry_level).rev().collect(),
+        FactionLeaderState::remaining_unmarked_levels,
+    )
+}
+
+/// Printed Fame for marking one level of `faction`'s leader dial.
+pub(crate) fn leader_level_fame(faction: Faction, level: u8) -> u32 {
+    let leader_id = mk_data::faction_leaders::leader_id_for_faction(faction);
+    mk_data::faction_leaders::get_faction_leader_level_stats(leader_id, level)
+        .map_or(0, |stats| stats.enemy_def.fame)
+}
+
+impl FactionLeaderAttackOutcome {
+    pub(crate) fn levels_reduced(&self) -> u8 {
+        self.marked_levels.len() as u8
+    }
+}
+
 pub(crate) struct AttackEvaluation {
     pub result: AttackResult,
+    /// At most one: an attack may not target two Faction Leaders.
+    pub leader_outcomes: Vec<FactionLeaderAttackOutcome>,
     pub target_indices: Vec<usize>,
     pub defend: Vec<DefendAssignment>,
     pub resistances: Vec<ResistanceElement>,
@@ -705,6 +740,7 @@ pub(crate) fn evaluate_attack(
     let mut target_indices = Vec::with_capacity(target_ids.len());
     let mut targets = Vec::with_capacity(target_ids.len());
     let mut siege_only = false;
+    let mut leader_target = None;
     for target_id in target_ids {
         let (index, enemy) = combat.enemies.iter().enumerate().find(|(_, enemy)| {
             enemy.instance_id == *target_id
@@ -713,6 +749,15 @@ pub(crate) fn evaluate_attack(
                 && player_faces_enemy(combat, player.id.as_str(), enemy)
         })?;
         let def = enemy_definition(enemy)?;
+        if enemy.is_faction_leader() {
+            // One leader per attack, and one attack per leader per phase.
+            if leader_target.is_some()
+                || combat.has_attacked_faction_leader_in_phase(&enemy.instance_id, &player.id)
+            {
+                return None;
+            }
+            leader_target = Some(index);
+        }
         if combat.phase == CombatPhase::RangedSiege {
             let fortification =
                 enemy_fortification(combat, enemy, def, modifiers, Some(&player.id));
@@ -774,6 +819,7 @@ pub(crate) fn evaluate_attack(
     let mut resistances = Vec::new();
     let mut cold_fire_resisted = false;
     let mut total_armor = 0;
+    let mut leader_armor = 0;
     for (enemy, def) in &targets {
         if let Some(bonus) = combat.per_enemy_attack.get(enemy.instance_id.as_str()) {
             available = add_elements(&available, &select_pool(bonus));
@@ -797,7 +843,7 @@ pub(crate) fn evaluate_attack(
             .iter()
             .find(|assignment| assignment.target == enemy.instance_id)
             .map_or(0, |assignment| assignment.bonus);
-        total_armor += effective_enemy_armor(
+        let armor = effective_enemy_armor(
             combat,
             enemy,
             def,
@@ -805,14 +851,49 @@ pub(crate) fn evaluate_attack(
             &player.id,
             new_defend,
         );
+        if enemy.is_faction_leader() {
+            leader_armor = armor;
+        }
+        total_armor += armor;
     }
 
     let result = finish_attack(
         effective_attack_against_group(&available, &resistances, cold_fire_resisted),
         total_armor,
     );
+    let mut leader_outcomes = Vec::new();
+    if let Some(index) = leader_target {
+        let enemy = &combat.enemies[index];
+        let CombatEnemyOrigin::FactionLeader { faction, level, .. } = enemy.origin else {
+            return None;
+        };
+        let unmarked = leader_unmarked_levels(state, faction, level);
+        if unmarked.is_empty() {
+            return None;
+        }
+        if result.success {
+            // The first level costs the leader's armor; each further level costs it again.
+            let other_armor = total_armor - leader_armor;
+            let affordable = (result.effective_attack - other_armor) / leader_armor.max(1);
+            let levels = (affordable as usize).clamp(1, unmarked.len());
+            let marked_levels = unmarked[..levels].to_vec();
+            let fame_gained = marked_levels
+                .iter()
+                .map(|&lvl| leader_level_fame(faction, lvl))
+                .sum();
+            leader_outcomes.push(FactionLeaderAttackOutcome {
+                enemy_index: index,
+                faction,
+                leader_armor,
+                defeats_leader: marked_levels.contains(&1),
+                marked_levels,
+                fame_gained,
+            });
+        }
+    }
     Some(AttackEvaluation {
         result,
+        leader_outcomes,
         target_indices,
         defend,
         resistances,

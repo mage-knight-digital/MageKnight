@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
-import type { ClientCombatEnemy, ClientCombatState } from "../../rust/types";
+import type { ClientCombatEnemy, ClientCombatState, ClientFactionLeaderState } from "../../rust/types";
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -38,6 +38,16 @@ export function shouldOpenDamageAssignmentPanel(
   thugsPaymentCount: number,
 ): boolean {
   return assignment.unitActions.length > 0 || thugsPaymentCount > 0;
+}
+
+/** Shield-marked levels of the leader this enemy represents, highest first. */
+export function getMarkedLeaderLevels(
+  leaders: readonly ClientFactionLeaderState[] | undefined,
+  enemy: ClientCombatEnemy,
+): readonly number[] {
+  if (!enemy.isFactionLeader) return [];
+  const leader = leaders?.find((candidate) => candidate.faction === enemy.faction);
+  return Object.keys(leader?.markedLevels ?? {}).map(Number).sort((a, b) => b - a);
 }
 
 function describeEnemy(enemy: ClientCombatEnemy, isTargeted: boolean): string {
@@ -168,7 +178,13 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
         ))}
       </ul>
 
-      {detailEnemy && <EnemyDetailPanel enemy={detailEnemy} onClose={() => setDetailEnemyId(null)} />}
+      {detailEnemy && (
+        <EnemyDetailPanel
+          enemy={detailEnemy}
+          markedLevels={getMarkedLeaderLevels(state?.factionLeaders, detailEnemy)}
+          onClose={() => setDetailEnemyId(null)}
+        />
+      )}
 
       {damage && damagingEnemy && (
         <DamageAssignmentPanel

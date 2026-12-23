@@ -26,7 +26,7 @@ use std::hash::{Hash, Hasher};
 use mk_data::cards::{CARD_STOUT_RESOLVE, CARD_WOUND};
 use mk_types::enums::{CombatPhase, CombatType, Element, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
-use mk_types::state::{ElementalValues, GameState};
+use mk_types::state::{CombatEnemy, CombatEnemyOrigin, ElementalValues, GameState};
 
 use crate::action_pipeline::{apply_legal_action, ApplyResult};
 use crate::legal_actions::enumerate_legal_actions;
@@ -1017,6 +1017,17 @@ fn selected_attack_targets(
     Some((target_ids, *attack_type))
 }
 
+/// Printed Fame for each level of a live Faction Leader that an attack may still mark.
+fn remaining_leader_level_fames(state: &GameState, enemy: &CombatEnemy) -> Vec<u32> {
+    let CombatEnemyOrigin::FactionLeader { faction, level, .. } = enemy.origin else {
+        return Vec::new();
+    };
+    crate::combat_resolution::leader_unmarked_levels(state, faction, level)
+        .into_iter()
+        .map(|lvl| crate::combat_resolution::leader_level_fame(faction, lvl))
+        .collect()
+}
+
 /// Estimate the best Attack-phase fame still enabled by cards in hand.
 ///
 /// This opportunity-cost term prevents a myopic block decision from consuming
@@ -1054,6 +1065,13 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
         } else {
             armor
         };
+        if enemy.is_faction_leader() {
+            // Each further level costs the leader's armor again.
+            for level_fame in remaining_leader_level_fames(state, enemy) {
+                candidates.push((f64::from(physical_cost.max(1)), f64::from(level_fame)));
+            }
+            continue;
+        }
         let enemy_fame =
             crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
         candidates.push((f64::from(physical_cost.max(1)), f64::from(enemy_fame)));
@@ -1105,7 +1123,20 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
             attack_type,
         )
     {
-        return candidate_ids.iter().try_fold(0.0, |total, instance_id| {
+        let leader_fame = crate::combat_resolution::evaluate_attack(
+            state,
+            player,
+            &candidate_ids,
+            attack_type,
+        )
+        .map_or(0, |evaluation| {
+            evaluation
+                .leader_outcomes
+                .iter()
+                .map(|outcome| outcome.fame_gained)
+                .sum::<u32>()
+        });
+        return candidate_ids.iter().try_fold(f64::from(leader_fame), |total, instance_id| {
             let enemy = combat
                 .enemies
                 .iter()
@@ -1149,6 +1180,18 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
         } else {
             (f64::from(effective_attack) / f64::from(armor)).min(1.0)
         };
+        if enemy.is_faction_leader() {
+            let level_fame = remaining_leader_level_fames(state, enemy)
+                .first()
+                .copied()
+                .unwrap_or(0);
+            let fame = evaluation
+                .leader_outcomes
+                .first()
+                .map_or(progress * f64::from(level_fame), |o| f64::from(o.fame_gained));
+            best = best.max(fame);
+            continue;
+        }
         let enemy_fame =
             crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
         best = best.max(progress * f64::from(enemy_fame));
@@ -2132,7 +2175,7 @@ fn build_combat_transposition_key(
         pending_cooperative_assault: _,
         cooperative_assault: _,
         pending_cooperative_assault_end_turn: _,
-        faction_leaders: _, // Combat uses the level frozen in each enemy's origin.
+        faction_leaders,
         pursuing_enemies: _,
         pending_volkare_attack: _,
         last_volkare_attack_outcome: _,
@@ -2593,6 +2636,26 @@ fn build_combat_transposition_key(
         });
         e.write_u32(entry.baseline_move_points);
     });
+    // Shield marks change mid-combat (the level marker itself only moves afterwards).
+    enc.write_usize(faction_leaders.len());
+    for (faction, leader) in faction_leaders {
+        let mk_types::state::FactionLeaderState {
+            faction: _,
+            initial_level: _,
+            current_level,
+            marked_levels,
+            position: _,
+            defeated,
+        } = leader;
+        enc.write_str(mk_data::faction_leaders::leader_id_for_faction(*faction));
+        enc.write_u8(*current_level);
+        enc.write_bool(*defeated);
+        enc.write_usize(marked_levels.len());
+        for (level, owner) in marked_levels {
+            enc.write_u8(*level);
+            enc.write_str(owner.as_str());
+        }
+    }
     enc.write_option(combat, |e, combat_state| {
         use mk_types::enums::CombatContext;
         let mk_types::state::CombatState {
@@ -2633,6 +2696,7 @@ fn build_combat_transposition_key(
             ranged_siege_defeats,
             city_color,
             defeat_order: _,
+            faction_leader_attacked_in_phase,
         } = combat_state.as_ref();
 
         e.write_u8(match phase {
@@ -2742,6 +2806,11 @@ fn build_combat_transposition_key(
             e.write_u32(*count);
         }
         e.write_u32(*ranged_siege_defeats);
+        e.write_usize(faction_leader_attacked_in_phase.len());
+        for (instance_id, player_id) in faction_leader_attacked_in_phase {
+            e.write_str(instance_id.as_str());
+            e.write_str(player_id.as_str());
+        }
         e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
         // Encode only the chronological player sequence for city-shield-eligible defeats via the
         // canonical `combat::collect_city_shield_owners` helper so transposition keys and city
@@ -3622,10 +3691,20 @@ fn upper_bound(
                 } else {
                     current_armor
                 };
+                if e.is_faction_leader() {
+                    // One item per unmarked level: each costs the leader's armor again.
+                    return Some(
+                        remaining_leader_level_fames(state, e)
+                            .into_iter()
+                            .map(|level_fame| (min_armor, level_fame))
+                            .collect::<Vec<_>>(),
+                    );
+                }
                 let enemy_fame =
                     crate::combat::combat_enemy_defeat_fame(e, def, &state.scenario_config);
-                Some((min_armor, enemy_fame))
+                Some(vec![(min_armor, enemy_fame)])
             })
+            .flatten()
             .collect();
 
         // Try all subsets of remaining enemies for small combats (N ≤ 12, max 4,096 subsets).
@@ -5111,6 +5190,59 @@ mod tests {
             combat_transposition_key(&with_source_return_1),
             "key must distinguish used_die_count_at_return in pending_source_opening_returns"
         );
+    }
+
+    #[test]
+    fn oracle_scores_every_level_a_leader_attack_marks_and_keys_on_shield_marks() {
+        use crate::combat::{execute_enter_combat_entries, CombatEnemyEntry};
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_types::enums::{CombatPhase, Faction};
+        use mk_types::ids::PlayerId;
+        use mk_types::state::FactionLeaderState;
+
+        // Dark Crusader level 5: Armor 4 per level, 3 Fame per level, no resistances.
+        let mut state = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
+        state.combat = None;
+        execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[CombatEnemyEntry::faction_leader(Faction::DarkCrusaders, 5, None, true)],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let attack = &mut state.players[0].combat_accumulator.attack;
+        attack.normal = 8;
+        attack.normal_elements.physical = 8;
+
+        let weights = CombatEvalWeights::default();
+        let config = CombatSearchConfig {
+            node_limit: 50_000,
+            seed_rollouts: 0,
+            ..CombatSearchConfig::default()
+        };
+        let pre = PreCombatSnapshot::from_state(&state);
+        let bound = upper_bound(&state, &pre, 0, &weights);
+        let result = search_combat(&state, &config);
+        assert_eq!(result.fame_gained, 6, "8 Attack marks two Armor-4 levels");
+        assert!(bound >= result.score, "bound {bound} must cover score {}", result.score);
+
+        // Shield marks change what an attack achieves, so they must change the key.
+        let mut marked = state.clone();
+        marked.faction_leaders.insert(
+            Faction::DarkCrusaders,
+            FactionLeaderState {
+                faction: Faction::DarkCrusaders,
+                initial_level: 5,
+                current_level: 5,
+                marked_levels: [(5, PlayerId::from("player_0"))].into(),
+                position: None,
+                defeated: false,
+            },
+        );
+        assert_ne!(combat_transposition_key(&state), combat_transposition_key(&marked));
     }
 
     #[test]

@@ -274,6 +274,11 @@ pub fn eligible_attack_targets(
     combat_resolution::active_faced_enemies(combat, player_id)
         .filter(|(enemy, def)| {
             combat_resolution::is_targetable_by_player_effects(enemy)
+                // A leader takes one attack per player per phase.
+                && !(enemy.is_faction_leader()
+                    && player_id_owned.as_ref().is_some_and(|pid| {
+                        combat.has_attacked_faction_leader_in_phase(&enemy.instance_id, pid)
+                    }))
                 && (combat.phase != CombatPhase::RangedSiege
                     || combat_resolution::enemy_fortification(
                         combat,

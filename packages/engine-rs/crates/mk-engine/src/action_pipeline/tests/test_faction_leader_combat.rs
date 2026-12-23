@@ -1,0 +1,322 @@
+//! Faction Leader combat (#530): multi-level reduction, Shield marks, per-phase
+//! attack lock, and post-combat level-marker settlement.
+//!
+//! Dark Crusader level 5 is the workhorse: Armor 4, no resistances, not fortified.
+
+use super::test_faction_leaders::{enter, game};
+use super::*;
+use crate::combat::{execute_enter_combat_entries, CombatEnemyEntry, CombatError};
+use crate::combat_resolution::evaluate_attack;
+use crate::legal_actions::combat::eligible_attack_targets;
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_types::enums::Faction::{DarkCrusaders, Elementalist};
+use mk_types::ids::{CombatInstanceId, EnemyTokenId, PlayerId};
+
+fn leader_game(faction: Faction, level: u8) -> GameState {
+    let mut state = game(false, &[(faction, level)]).unwrap();
+    state.round_phase = RoundPhase::PlayerTurns;
+    enter(&mut state, faction, level);
+    state
+}
+
+fn melee(state: &mut GameState, physical: u32) {
+    let attack = &mut state.players[0].combat_accumulator.attack;
+    attack.normal = physical;
+    attack.normal_elements.physical = physical;
+}
+
+fn ranged(state: &mut GameState, element: fn(&mut ElementalValues) -> &mut u32, amount: u32) {
+    let attack = &mut state.players[0].combat_accumulator.attack;
+    attack.ranged = amount;
+    *element(&mut attack.ranged_elements) = amount;
+}
+
+fn ids(raw: &[&str]) -> Vec<CombatInstanceId> {
+    raw.iter().map(|id| CombatInstanceId::from(*id)).collect()
+}
+
+fn marked(state: &GameState, faction: Faction) -> Vec<u8> {
+    state.faction_leaders[&faction].marked_levels.keys().copied().collect()
+}
+
+fn levels_reduced(state: &GameState, targets: &[&str], attack: CombatType) -> Option<Vec<u8>> {
+    let evaluation = evaluate_attack(state, &state.players[0], &ids(targets), attack)?;
+    assert_eq!(evaluation.result.success, !evaluation.leader_outcomes.is_empty());
+    Some(
+        evaluation
+            .leader_outcomes
+            .first()
+            .map_or_else(Vec::new, |outcome| outcome.marked_levels.clone()),
+    )
+}
+
+fn end_phase(state: &mut GameState, undo: &mut UndoStack) {
+    apply_enumerated(state, undo, |a| matches!(a, LegalAction::EndCombatPhase));
+}
+
+#[test]
+fn each_extra_level_costs_the_leaders_armor_again() {
+    let mut state = leader_game(DarkCrusaders, 5);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    for (attack, expected) in [
+        (3, None),
+        (4, Some(vec![5])),
+        (7, Some(vec![5])),
+        (8, Some(vec![5, 4])),
+        (100, Some(vec![5, 4, 3, 2, 1])),
+    ] {
+        melee(&mut state, attack);
+        let reduced = levels_reduced(&state, &["enemy_0"], CombatType::Melee);
+        match expected {
+            None => assert_eq!(reduced, Some(vec![]), "attack {attack} must fail"),
+            Some(levels) => assert_eq!(reduced, Some(levels), "attack {attack}"),
+        }
+    }
+}
+
+#[test]
+fn mixed_targets_pay_the_other_armor_once() {
+    let mut state = leader_game(DarkCrusaders, 5);
+    // Leader (Armor 4 per level) plus Prowlers (Armor 3).
+    let token = EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1"));
+    state.combat = None;
+    execute_enter_combat_entries(
+        &mut state,
+        0,
+        &[
+            CombatEnemyEntry::faction_leader(DarkCrusaders, 5, None, true),
+            CombatEnemyEntry::encounter_only(token, false),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    for (attack, expected) in [(6, vec![]), (7, vec![5]), (10, vec![5]), (11, vec![5, 4])] {
+        melee(&mut state, attack);
+        assert_eq!(
+            levels_reduced(&state, &["enemy_0", "enemy_1"], CombatType::Melee),
+            Some(expected),
+            "attack {attack}"
+        );
+    }
+}
+
+#[test]
+fn prior_marks_continue_from_the_settled_level() {
+    let mut state = game(false, &[(DarkCrusaders, 5)]).unwrap();
+    state.round_phase = RoundPhase::PlayerTurns;
+    let owner = PlayerId::from("someone_else");
+    let leader = state.faction_leaders.get_mut(&DarkCrusaders).unwrap();
+    // Level 5 was marked in an earlier combat, so the marker settled on 4.
+    leader.marked_levels.insert(5, owner);
+    leader.current_level = 4;
+    enter(&mut state, DarkCrusaders, 4);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    melee(&mut state, 8);
+    assert_eq!(
+        levels_reduced(&state, &["enemy_0"], CombatType::Melee),
+        Some(vec![4, 3])
+    );
+}
+
+#[test]
+fn elusive_armor_sets_the_cost_of_each_level() {
+    // Elementalist level 5: Armor 3, Elusive Armor 6 outside the Attack phase.
+    let mut state = leader_game(Elementalist, 5);
+    ranged(&mut state, |e| &mut e.physical, 5);
+    assert_eq!(levels_reduced(&state, &["enemy_0"], CombatType::Siege), Some(vec![]));
+    ranged(&mut state, |e| &mut e.physical, 12);
+    assert_eq!(levels_reduced(&state, &["enemy_0"], CombatType::Siege), Some(vec![5, 4]));
+}
+
+#[test]
+fn an_attack_may_not_target_two_leaders() {
+    let mut state = game(false, &[(DarkCrusaders, 5), (Elementalist, 1)]).unwrap();
+    state.round_phase = RoundPhase::PlayerTurns;
+    execute_enter_combat_entries(
+        &mut state,
+        0,
+        &[
+            CombatEnemyEntry::faction_leader(DarkCrusaders, 5, None, true),
+            CombatEnemyEntry::faction_leader(Elementalist, 1, None, true),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    melee(&mut state, 100);
+    assert!(levels_reduced(&state, &["enemy_0", "enemy_1"], CombatType::Melee).is_none());
+    assert!(levels_reduced(&state, &["enemy_0"], CombatType::Melee).is_some());
+}
+
+#[test]
+fn combat_entry_must_use_the_dials_live_level() {
+    let mut state = game(false, &[(DarkCrusaders, 5)]).unwrap();
+    for stale in [4, 6] {
+        let result = execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[CombatEnemyEntry::faction_leader(DarkCrusaders, stale, None, true)],
+            false,
+            None,
+            Default::default(),
+        );
+        assert_eq!(
+            result,
+            Err(CombatError::InvalidLeaderLevel { faction: DarkCrusaders, level: stale })
+        );
+        assert!(state.combat.is_none());
+    }
+    let leader = state.faction_leaders.get_mut(&DarkCrusaders).unwrap();
+    leader.defeated = true;
+    leader.current_level = 0;
+    assert!(execute_enter_combat_entries(
+        &mut state,
+        0,
+        &[CombatEnemyEntry::faction_leader(DarkCrusaders, 5, None, true)],
+        false,
+        None,
+        Default::default(),
+    )
+    .is_err());
+}
+
+#[test]
+fn ranged_partial_reduction_keeps_the_leader_fighting_until_combat_ends() {
+    let mut state = leader_game(DarkCrusaders, 5);
+    let pid = state.players[0].id.clone();
+    let fame = state.players[0].fame;
+    let mut undo = UndoStack::new();
+
+    // Ranged 8 against Armor 4 marks levels 5 and 4 and pays 3 Fame each.
+    ranged(&mut state, |e| &mut e.physical, 8);
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    let leader = &state.faction_leaders[&DarkCrusaders];
+    assert_eq!(marked(&state, DarkCrusaders), vec![4, 5]);
+    assert!(leader.marked_levels.values().all(|owner| *owner == pid));
+    assert_eq!((leader.current_level, leader.defeated), (5, false));
+    assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(state.players[0].fame, fame + 6);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 6);
+
+    // Same phase: the leader is locked out for this player, even with attack left over.
+    ranged(&mut state, |e| &mut e.physical, 16);
+    let combat = state.combat.as_ref().unwrap();
+    assert!(eligible_attack_targets(combat, CombatType::Siege, &[], Some(pid.as_str())).is_empty());
+    assert!(levels_reduced(&state, &["enemy_0"], CombatType::Siege).is_none());
+
+    // Block: still a level-5 attack. Advance to the Attack phase.
+    end_phase(&mut state, &mut undo);
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    let view = crate::client_state::to_client_state(&state, &pid);
+    assert_eq!(view.combat.unwrap().enemies[0].leader_level, Some(5));
+    while state.combat.as_ref().unwrap().phase != CombatPhase::Attack {
+        end_phase(&mut state, &mut undo);
+    }
+    assert!(state.combat.as_ref().unwrap().faction_leader_attacked_in_phase.is_empty());
+
+    // Attack phase: armor is still level 5's, and the next unmarked level is 3.
+    melee(&mut state, 4);
+    execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+    assert_eq!(marked(&state, DarkCrusaders), vec![3, 4, 5]);
+    assert_eq!(state.faction_leaders[&DarkCrusaders].current_level, 5);
+
+    // The marker only moves once combat is over.
+    end_phase(&mut state, &mut undo);
+    assert!(state.combat.is_none());
+    let leader = &state.faction_leaders[&DarkCrusaders];
+    assert_eq!((leader.current_level, leader.defeated), (2, false));
+    assert_eq!(marked(&state, DarkCrusaders), vec![3, 4, 5]);
+    assert_eq!(state.players[0].fame, fame + 9);
+}
+
+#[test]
+fn ranged_reduction_to_level_one_defeats_the_leader_once() {
+    let mut state = leader_game(DarkCrusaders, 2);
+    let pid = state.players[0].id.clone();
+    let fame = state.players[0].fame;
+    let mut undo = UndoStack::new();
+
+    // Armor 4 and Physical-resistant: use Fire to mark levels 2 and 1.
+    ranged(&mut state, |e| &mut e.fire, 8);
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    let combat = state.combat.as_ref().unwrap();
+    assert!(combat.enemies[0].is_defeated);
+    assert_eq!(combat.defeat_order.len(), 1);
+    assert_eq!(combat.ranged_siege_defeats, 1);
+    assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+    // Per-level Fame only: no printed token Fame on top.
+    assert_eq!(state.players[0].fame, fame + 6);
+
+    end_phase(&mut state, &mut undo);
+    assert!(state.combat.is_none());
+    let leader = &state.faction_leaders[&DarkCrusaders];
+    assert!(leader.defeated && leader.current_level == 0 && leader.position.is_none());
+    assert_eq!(marked(&state, DarkCrusaders), vec![1, 2]);
+    // A defeated leader still hydrates for the client.
+    let view = crate::client_state::to_client_state(&state, &pid);
+    assert!(view.faction_leaders[0].defeated);
+}
+
+#[test]
+fn undo_restores_marks_fame_and_the_phase_lock() {
+    let mut state = leader_game(DarkCrusaders, 5);
+    let fame = state.players[0].fame;
+    let mut undo = UndoStack::new();
+    ranged(&mut state, |e| &mut e.physical, 8);
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    assert_eq!(marked(&state, DarkCrusaders), vec![4, 5]);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(marked(&state, DarkCrusaders).is_empty());
+    assert_eq!(state.players[0].fame, fame);
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.fame_gained, 0);
+    assert!(combat.faction_leader_attacked_in_phase.is_empty());
+}
+
+#[test]
+fn other_enemies_stay_targetable_after_the_leader_is_locked() {
+    let mut state = leader_game(DarkCrusaders, 5);
+    let pid = state.players[0].id.clone();
+    let token = EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1"));
+    state.combat = None;
+    execute_enter_combat_entries(
+        &mut state,
+        0,
+        &[
+            CombatEnemyEntry::faction_leader(DarkCrusaders, 5, None, true),
+            CombatEnemyEntry::encounter_only(token, false),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let combat = state.combat.as_mut().unwrap();
+    combat.faction_leader_attacked_in_phase.insert(("enemy_0".into(), pid.clone()));
+    let eligible = eligible_attack_targets(combat, CombatType::Siege, &[], Some(pid.as_str()));
+    assert_eq!(eligible, ids(&["enemy_1"]));
+    // Another player's lock does not apply to this one.
+    combat.faction_leader_attacked_in_phase.clear();
+    combat
+        .faction_leader_attacked_in_phase
+        .insert(("enemy_0".into(), PlayerId::from("player_9")));
+    assert_eq!(
+        eligible_attack_targets(combat, CombatType::Siege, &[], Some(pid.as_str())),
+        ids(&["enemy_0", "enemy_1"])
+    );
+}
+
+#[test]
+fn combat_state_without_the_lock_loads() {
+    let json = serde_json::to_value(CombatState::default()).unwrap();
+    assert!(json.get("faction_leader_attacked_in_phase").is_none());
+    let loaded: CombatState = serde_json::from_value(json).unwrap();
+    assert!(loaded.faction_leader_attacked_in_phase.is_empty());
+}

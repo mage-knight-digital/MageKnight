@@ -44,10 +44,12 @@ function getAttackIconType(element: Element): GameIconType {
 
 interface EnemyDetailPanelProps {
   enemy: ClientCombatEnemy;
+  /** Faction Leader levels already marked with a Shield token, highest first. */
+  markedLevels?: readonly number[];
   onClose: () => void;
 }
 
-export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
+export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDetailPanelProps) {
   const definition = (ENEMIES as Partial<Record<string, EnemyDefinition>>)[enemy.enemyId];
   const attackSource = definition ?? enemy;
   const attacks = getEnemyAttacks(attackSource);
@@ -93,6 +95,7 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
             <div className="enemy-detail-header-text">
               <h2 className="enemy-detail-name">{enemy.name}</h2>
               {enemy.leaderLevel !== undefined && <span>Level {enemy.leaderLevel}</span>}
+              {markedLevels.length > 0 && <span>Shields on levels {markedLevels.join(", ")}</span>}
             </div>
           </div>
           <button className="enemy-detail-close" onClick={onClose} type="button" aria-label="Close" title="Close (Esc)">

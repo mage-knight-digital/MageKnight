@@ -13,7 +13,7 @@ use mk_types::hex::HexCoord;
 use mk_types::pending::SelectEnemyTemplate;
 use mk_types::scoring::ExpansionId;
 
-fn enter(state: &mut GameState, faction: Faction, level: u8) {
+pub(super) fn enter(state: &mut GameState, faction: Faction, level: u8) {
     execute_enter_combat_entries(
         state,
         0,
@@ -49,7 +49,7 @@ fn dark_crusader_summons_are_visible_and_excluded_from_attack_only_effects() {
     assert!(!eligible(true));
 }
 
-fn game(multiplayer: bool, levels: &[(Faction, u8)]) -> Result<GameState, SetupError> {
+pub(super) fn game(multiplayer: bool, levels: &[(Faction, u8)]) -> Result<GameState, SetupError> {
     let mut config = if multiplayer {
         mk_data::scenarios::first_reconnaissance_2p()
     } else {
@@ -273,8 +273,9 @@ fn leader_cleanup_never_grants_token_rewards_or_discards_the_dial() {
         combat.declared_attack_targets = Some(vec![combat.enemies[0].instance_id.clone()]);
         combat.declared_attack_type = Some(CombatType::Melee);
         let attack = &mut state.players[0].combat_accumulator.attack;
-        attack.normal = 5;
-        attack.normal_elements.physical = 5;
+        // Armor 5 per level: 10 marks both remaining levels of the level-2 leader.
+        attack.normal = 10;
+        attack.normal_elements.physical = 10;
         let mut undo = UndoStack::new();
         let result = apply_enumerated(&mut state, &mut undo, |a| {
             matches!(a, LegalAction::ResolveAttack)
@@ -290,7 +291,8 @@ fn leader_cleanup_never_grants_token_rewards_or_discards_the_dial() {
         assert!(state.combat.is_none());
         assert_eq!(state.enemy_tokens, enemies);
         assert_eq!(state.faction_tokens, rewards);
-        assert_eq!(state.players[0].fame, fame);
+        // Leaders pay printed Fame per marked level, never token or base Fame.
+        assert_eq!(state.players[0].fame, fame + 6);
         assert!(state.players[0].keepable_enemy_tokens.is_empty());
         assert!(state.players[0].faction_tokens.is_empty());
     }
@@ -313,8 +315,16 @@ fn combat_search_distinguishes_levels_with_identical_attack_counts() {
 #[test]
 fn saved_leader_rejects_invalid_dial_levels() {
     let state = game(false, &[(Elementalist, 12)]).unwrap();
+    // Level 0 is the removed marker of a defeated leader, valid only for `current_level`.
+    let mut defeated = serde_json::to_value(&state).unwrap();
+    defeated["faction_leaders"].as_object_mut().unwrap().values_mut().next().unwrap()
+        ["current_level"] = 0.into();
+    assert!(serde_json::from_value::<GameState>(defeated).is_ok());
     for field in ["initial_level", "current_level"] {
         for level in [0, 13] {
+            if field == "current_level" && level == 0 {
+                continue;
+            }
             let mut snapshot = serde_json::to_value(&state).unwrap();
             let leaders = snapshot["faction_leaders"].as_object_mut().unwrap();
             leaders.values_mut().next().unwrap()[field] = level.into();

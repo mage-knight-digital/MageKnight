@@ -547,17 +547,56 @@ fn deserialize_leader_level<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8
     Ok(level)
 }
 
+/// A defeated leader has no level marker, so the current level alone may be 0.
+fn deserialize_current_leader_level<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let level = u8::deserialize(d)?;
+    if level > MAX_FACTION_LEADER_LEVEL {
+        return Err(serde::de::Error::custom(format!("invalid faction leader level {level}")));
+    }
+    Ok(level)
+}
+
 /// Persistent scenario marker. Combat snapshots its starting level in the origin.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FactionLeaderState {
     pub faction: Faction,
     #[serde(deserialize_with = "deserialize_leader_level")]
     pub initial_level: u8,
-    #[serde(deserialize_with = "deserialize_leader_level")]
+    /// Level marker position; `0` once the leader is defeated and the marker removed.
+    #[serde(deserialize_with = "deserialize_current_leader_level")]
     pub current_level: u8,
     pub marked_levels: BTreeMap<u8, PlayerId>,
     pub position: Option<HexCoord>,
     pub defeated: bool,
+}
+
+impl FactionLeaderState {
+    /// Levels a new attack may still mark, highest first (reduction order).
+    /// Empty once the leader is defeated.
+    pub fn remaining_unmarked_levels(&self) -> Vec<u8> {
+        if self.defeated || self.current_level == 0 {
+            return Vec::new();
+        }
+        (1..=self.current_level)
+            .rev()
+            .filter(|level| !self.marked_levels.contains_key(level))
+            .collect()
+    }
+
+    /// Highest unmarked level at or below `current_level`: where the marker lands
+    /// when combat ends. `None` once level 1 is marked.
+    pub fn next_unmarked_level(&self) -> Option<u8> {
+        if self.defeated || self.current_level == 0 {
+            return None;
+        }
+        (1..=self.current_level)
+            .rev()
+            .find(|level| !self.marked_levels.contains_key(level))
+    }
+
+    pub fn is_level_1_marked(&self) -> bool {
+        self.marked_levels.contains_key(&1)
+    }
 }
 
 /// Provenance of a combat enemy — keeps map-linked tokens, summoned tokens,
@@ -768,6 +807,11 @@ pub struct CombatState {
     /// used to attribute city shields and tie-break City Leadership accurately.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defeat_order: Vec<(CombatInstanceId, PlayerId)>,
+
+    /// `(leader instance, player)` pairs that already made their one attack on that
+    /// Faction Leader this combat phase. Cleared when a new attack phase opens.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub faction_leader_attacked_in_phase: BTreeSet<(CombatInstanceId, PlayerId)>,
 }
 
 impl Default for CombatState {
@@ -810,11 +854,21 @@ impl Default for CombatState {
             ranged_siege_defeats: 0,
             city_color: None,
             defeat_order: Vec::new(),
+            faction_leader_attacked_in_phase: BTreeSet::new(),
         }
     }
 }
 
 impl CombatState {
+    pub fn has_attacked_faction_leader_in_phase(
+        &self,
+        instance_id: &CombatInstanceId,
+        player_id: &PlayerId,
+    ) -> bool {
+        self.faction_leader_attacked_in_phase
+            .contains(&(instance_id.clone(), player_id.clone()))
+    }
+
     /// Returns true if `unit_instance_id` is allowed under this combat's unit restriction.
     pub fn is_unit_allowed(&self, unit_instance_id: &UnitInstanceId) -> bool {
         if !self.units_allowed {

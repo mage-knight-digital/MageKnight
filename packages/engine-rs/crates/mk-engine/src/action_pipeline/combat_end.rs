@@ -1,6 +1,6 @@
 //! End-of-combat processing and modifier expiration.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mk_data::enemy_piles::{
     enemy_id_from_token, rampaging_enemy_color, rampaging_reputation_bonus,
@@ -675,6 +675,36 @@ fn resolve_site_conquest(
 }
 
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
+/// Move each fought Faction Leader's level marker now that combat is over: down to the
+/// highest level without a Shield, or off the dial once level 1 is marked. Shield marks
+/// are kept for later combats and end-of-game scoring.
+fn settle_faction_leaders_combat_end(state: &mut GameState) {
+    let Some(combat) = state.combat.as_deref() else {
+        return;
+    };
+    let factions: BTreeSet<Faction> = combat
+        .enemies
+        .iter()
+        .filter_map(|enemy| match enemy.origin {
+            CombatEnemyOrigin::FactionLeader { faction, .. } => Some(faction),
+            _ => None,
+        })
+        .collect();
+    for faction in factions {
+        let Some(leader) = state.faction_leaders.get_mut(&faction) else {
+            continue;
+        };
+        match leader.next_unmarked_level() {
+            Some(level) => leader.current_level = level,
+            None => {
+                leader.defeated = true;
+                leader.current_level = 0;
+                leader.position = None;
+            }
+        }
+    }
+}
+
 pub(super) fn end_combat(
     state: &mut GameState,
     player_idx: usize,
@@ -775,6 +805,8 @@ pub(super) fn end_combat(
 
     // Expire combat-duration modifiers
     crate::modifiers::expire_modifiers_combat(&mut state.active_modifiers);
+
+    settle_faction_leaders_combat_end(state);
 
     // Clear combat state
     state.combat = None;

@@ -354,6 +354,20 @@ pub fn execute_enter_combat_entries(
         return Err(CombatError::NoEnemies);
     }
 
+    // The level frozen into the entry must be the dial's live marker, or Shield marks
+    // would land on levels the leader's stats do not describe.
+    for entry in entries {
+        if let CombatEnemyOrigin::FactionLeader { faction, level, .. } = entry.origin {
+            let stale = state
+                .faction_leaders
+                .get(&faction)
+                .is_some_and(|leader| leader.defeated || leader.current_level != level);
+            if stale {
+                return Err(CombatError::InvalidLeaderLevel { faction, level });
+            }
+        }
+    }
+
     let enemies = build_entry_enemies(entries, 0, None)?;
 
     let combat = CombatState {

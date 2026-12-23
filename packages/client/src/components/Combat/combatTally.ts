@@ -78,6 +78,13 @@ function describeDefend(combat: ClientCombatState, armorNeeded: number): string 
   return isDefended && armorNeeded > printed ? `${printed} and ${armorNeeded - printed} from Defend` : undefined;
 }
 
+/** A Faction Leader loses one level per multiple of its armor you beat. */
+function describeLeaderLevels(combat: ClientCombatState): string | undefined {
+  const levels = combat.declaredAttackLevelsReduced;
+  if (levels === undefined) return undefined;
+  return `Marks ${levels} Faction Leader ${levels === 1 ? "level" : "levels"}`;
+}
+
 export function getCombatTally(combat: ClientCombatState, accumulator: ClientCombatAccumulator): readonly CombatTallyEntry[] {
   const { attack, block, blockElements } = accumulator;
   const armorNeeded = combat.declaredAttackArmorNeeded;
@@ -88,7 +95,9 @@ export function getCombatTally(combat: ClientCombatState, accumulator: ClientCom
           label: "Armor to beat",
           glyph: TABLE_GLYPH_BLOCK,
           points: armorNeeded,
-          detail: describeDefend(combat, armorNeeded),
+          detail: [describeDefend(combat, armorNeeded), describeLeaderLevels(combat)]
+            .filter((note) => note !== undefined)
+            .join(". ") || undefined,
         }];
 
   switch (combat.phase) {
