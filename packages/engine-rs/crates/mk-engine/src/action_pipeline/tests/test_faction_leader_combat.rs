@@ -320,3 +320,40 @@ fn combat_state_without_the_lock_loads() {
     let loaded: CombatState = serde_json::from_value(json).unwrap();
     assert!(loaded.faction_leader_attacked_in_phase.is_empty());
 }
+
+#[test]
+fn level_search_never_leaves_the_marker_range() {
+    let mut leader = game(false, &[(DarkCrusaders, 4)]).unwrap().faction_leaders[&DarkCrusaders].clone();
+    assert_eq!(leader.next_unmarked_level(), Some(4));
+    assert_eq!(leader.remaining_unmarked_levels(), vec![4, 3, 2, 1]);
+    let owner = PlayerId::from("player_0");
+    leader.marked_levels.insert(4, owner.clone());
+    leader.marked_levels.insert(3, owner);
+    assert_eq!(leader.next_unmarked_level(), Some(2));
+    assert_eq!(leader.remaining_unmarked_levels(), vec![2, 1]);
+}
+
+#[test]
+fn partial_reduction_is_reported_as_no_defeat() {
+    for (attack, defeated, fame) in [(4, false, 3), (20, true, 15)] {
+        let mut state = leader_game(DarkCrusaders, 5);
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        combat.declared_attack_targets = Some(ids(&["enemy_0"]));
+        combat.declared_attack_type = Some(CombatType::Melee);
+        melee(&mut state, attack);
+        let mut undo = UndoStack::new();
+        let result = apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::ResolveAttack)
+        });
+        assert!(
+            result.events.iter().any(|event| matches!(
+                event,
+                GameEvent::AttackResolved { defeated: d, fame_gained: f, .. }
+                    if *d == defeated && *f == fame
+            )),
+            "attack {attack}: {:?}",
+            result.events
+        );
+    }
+}

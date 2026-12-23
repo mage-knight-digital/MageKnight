@@ -394,6 +394,10 @@ pub(super) fn apply_resolve_attack(
 
     let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
 
+    // A reduced Faction Leader is still fighting, so the attack did not defeat every target.
+    let defeated_all_targets =
+        result.success && leader_outcomes.iter().all(|outcome| outcome.defeats_leader);
+
     // Phase 3: Apply mutations on success
     let mut total_fame_gained = 0u32;
     if result.success {
@@ -487,7 +491,7 @@ pub(super) fn apply_resolve_attack(
             enemy_ids,
             effective_attack: result.effective_attack,
             total_armor: result.total_armor,
-            defeated: result.success,
+            defeated: defeated_all_targets,
             fame_gained: total_fame_gained,
         }],
     })
