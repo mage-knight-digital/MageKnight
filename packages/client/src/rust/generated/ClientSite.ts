@@ -15,4 +15,4 @@ cityLevel?: number, mineColor: BasicManaColor | null,
 /**
  * Per-path shield ownership for Maze/Labyrinth sites.
  */
-mazePaths?: { [key in MazePath]?: PlayerId }, };
+mazePaths?: { [key in MazePath]?: PlayerId }, requiresLiberation?: boolean, };

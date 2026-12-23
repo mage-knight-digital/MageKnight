@@ -3,8 +3,10 @@ import { act } from "react";
 import {
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
+  SITE_HIDDEN_VALLEY,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  UNIT_MAGIC_FAMILIARS,
   type SiteOptions,
 } from "@mage-knight/shared";
 import { SiteTooltipContent } from "../src/components/HexTooltip/SiteTooltipContent";
@@ -42,6 +44,51 @@ function makeHex(site: ClientSite, overrides: Partial<ClientHexState> = {}): Cli
 }
 
 describe("SitePanel and SiteTooltipContent parity after shared siteInfo migration", () => {
+  it("replaces the liberation notice with active glade effects in both views", () => {
+    const state = createMinimalState();
+    state.offers.units = [UNIT_MAGIC_FAMILIARS];
+    const views = (isConquered: boolean, siteOptions: SiteOptions | null = null) => {
+      const site = makeSite(SITE_HIDDEN_VALLEY, { requiresLiberation: true, isConquered });
+      return (
+        <OverlayProvider>
+          <GameContext.Provider value={createMockGameContext(state, [])}>
+            <SitePanel isOpen siteOptions={siteOptions} hex={makeHex(site)} onClose={() => {}} />
+            <SiteTooltipContent site={site} isAnimating={false} />
+          </GameContext.Provider>
+        </OverlayProvider>
+      );
+    };
+    const dom = mountInDom(views(false));
+    try {
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        expect(dom.query(`${selector}__status`)?.textContent).toBe("Unliberated");
+        expect(dom.query(selector)?.textContent).toContain("Artifact + 1 Reputation");
+        expect(dom.query(selector)?.textContent).toContain("Location effects locked");
+      }
+      expect(dom.container.textContent).not.toContain("Healing Essence");
+      const arrival = {
+        siteType: SITE_HIDDEN_VALLEY, siteName: "Hidden Valley", owner: null,
+        isConquered: false, canEnter: false, canInteract: true,
+        interactOptions: {
+          canHeal: false, canRecruit: true, canBuySpells: false, canBuyAdvancedActions: false,
+        },
+      };
+      dom.render(views(false, arrival));
+      expect(dom.query(".site-panel")?.textContent).toContain("Location effects locked");
+      expect(dom.query(".site-panel")?.textContent).not.toContain("Recruit Units");
+      dom.render(views(true, { ...arrival, isConquered: true }));
+      expect(dom.query(".site-panel")?.textContent).toContain("Magic Familiars");
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        expect(dom.query(`${selector}__status`)?.textContent).toBe("Liberated");
+        expect(dom.query(selector)?.textContent).not.toContain("Guarding faction enemies");
+      }
+      expect(dom.query(".site-panel")?.textContent).toContain("Healing Essence");
+      expect(dom.query(".site-tooltip")?.textContent).toContain("Discard wound");
+    } finally {
+      dom.unmount();
+    }
+  });
+
   it("renders Rules special bullets for all migrated adventure sites in scouting mode", () => {
     const cases: Array<{
       siteType: ClientSite["siteType"];
@@ -143,6 +190,7 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
     );
     try {
       expect(domConquered.query(".site-panel__name")?.textContent).toBe("Red City");
+      expect(domConquered.query(".site-panel__status")?.textContent).toBe("Conquered");
       expect(domConquered.container.textContent).toContain("Full city services available");
     } finally {
       domConquered.unmount();

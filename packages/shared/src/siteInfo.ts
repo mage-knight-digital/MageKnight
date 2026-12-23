@@ -11,6 +11,7 @@ import { TIME_OF_DAY_NIGHT } from "./stateConstants.js";
 export interface SiteInfoContext {
   siteType: string;
   isConquered: boolean;
+  readonly requiresLiberation?: boolean;
   isBurned?: boolean;
   timeOfDay?: TimeOfDay;
   hasUnrevealedEnemies?: boolean;
@@ -87,6 +88,29 @@ export const SITE_MAGICAL_GLADE = "magical_glade" as const;
 export const SITE_HIDDEN_VALLEY = "hidden_valley" as const;
 export const SITE_NECROPOLIS = "necropolis" as const;
 export const SITE_GRAVEYARD = "graveyard" as const;
+
+export function getSiteStatus(
+  site: Pick<SiteInfoContext, "isConquered" | "requiresLiberation">
+): string | null {
+  if (site.requiresLiberation) return site.isConquered ? "Liberated" : "Unliberated";
+  return site.isConquered ? "Conquered" : null;
+}
+
+function getLockedLocationInfo({ siteType, requiresLiberation, isConquered }: SiteInfoContext) {
+  if (!requiresLiberation || isConquered) return null;
+  const darkMagic = siteType === SITE_GRAVEYARD || siteType === SITE_NECROPOLIS;
+  if (!darkMagic && siteType !== SITE_MAGICAL_GLADE && siteType !== SITE_HIDDEN_VALLEY) return null;
+
+  const special = ["Location effects locked until liberated"];
+  if (darkMagic) special.push("Night rules apply");
+  if (siteType === SITE_HIDDEN_VALLEY || siteType === SITE_NECROPOLIS) special.push("Move cost: 2");
+  if (siteType === SITE_GRAVEYARD) special.push("Move cost: Underlying terrain");
+  return {
+    fight: "Guarding faction enemies",
+    reward: darkMagic ? "Spell + 1 Reputation" : "Artifact + 1 Reputation",
+    special,
+  };
+}
 
 const SITE_UI: Record<string, SiteUiDefinition> = {
   [SITE_VOLKARES_CAMP]: {
@@ -464,7 +488,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
       };
     },
   },
-  magical_glade: {
+  [SITE_MAGICAL_GLADE]: {
     name: "Magical Glade",
     tooltip: () => ({
       interaction: "Start: Gold/black mana. End: Discard wound",
@@ -788,7 +812,7 @@ export function getSiteTooltipInfo(
   const name = typeof definition.name === "function"
     ? definition.name(context)
     : definition.name;
-  return { name, ...definition.tooltip(context) };
+  return { name, ...(getLockedLocationInfo(context) ?? definition.tooltip(context)) };
 }
 
 export function getSitePanelInfo(
@@ -796,5 +820,14 @@ export function getSitePanelInfo(
 ): SitePanelInfo | null {
   const definition = SITE_UI[context.siteType];
   if (!definition) return null;
-  return definition.panel(context);
+  const locked = getLockedLocationInfo(context);
+  if (!locked) return definition.panel(context);
+  return {
+    ...locked,
+    isFortified: false,
+    special: [
+      ...locked.special,
+      "Enter from this space as your action to fight the guards. Survivors stay until defeated.",
+    ],
+  };
 }
