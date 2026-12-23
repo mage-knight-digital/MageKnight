@@ -482,6 +482,7 @@ pub(super) fn apply_subset_select(
             }));
     }
 
+    let combat = state.combat.as_deref();
     let ss = match &mut state.players[player_idx].pending.active {
         Some(ActivePending::SubsetSelection(ss)) => ss,
         _ => {
@@ -495,6 +496,20 @@ pub(super) fn apply_subset_select(
         return Err(ApplyError::InternalError(format!(
             "SubsetSelect: invalid or duplicate index {index}"
         )));
+    }
+    if let (SubsetSelectionKind::AttackTargets { eligible_instance_ids, .. }, Some(combat)) =
+        (&ss.kind, combat)
+    {
+        if crate::combat_resolution::is_second_leader_selection(
+            combat,
+            eligible_instance_ids.as_slice(),
+            &ss.selected,
+            index,
+        ) {
+            return Err(ApplyError::InternalError(
+                "SubsetSelect: an attack may target only one Faction Leader".into(),
+            ));
+        }
     }
 
     ss.selected.push(index);

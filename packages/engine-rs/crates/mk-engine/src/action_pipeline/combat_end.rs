@@ -674,7 +674,6 @@ fn resolve_site_conquest(
     outcomes
 }
 
-/// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
 /// Move each fought Faction Leader's level marker now that combat is over: down to the
 /// highest level without a Shield, or off the dial once level 1 is marked. Shield marks
 /// are kept for later combats and end-of-game scoring.
@@ -705,6 +704,7 @@ fn settle_faction_leaders_combat_end(state: &mut GameState) {
     }
 }
 
+/// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
 pub(super) fn end_combat(
     state: &mut GameState,
     player_idx: usize,

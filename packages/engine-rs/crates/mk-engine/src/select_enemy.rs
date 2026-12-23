@@ -52,6 +52,10 @@ fn select_enemy_targets<'a>(
             if enemy.is_volkare() {
                 return None;
             }
+            // A Faction Leader loses levels only to attacks that mark its dial.
+            if template.defeat && enemy.is_faction_leader() {
+                return None;
+            }
             if template.exclude_fortified
                 && !combat_resolution::enemy_fortification(
                     combat,
@@ -360,6 +364,11 @@ pub(crate) fn apply_select_enemy_effects(
             .iter()
             .position(|e| e.instance_id.as_str() == enemy_instance_id);
         if let Some(idx) = enemy_idx {
+            if state.combat.as_deref().is_some_and(|c| c.enemies[idx].is_faction_leader()) {
+                return Err(ApplyError::InternalError(
+                    "SelectCombatEnemy: defeat effects cannot target a Faction Leader".into(),
+                ));
+            }
             let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &[idx])?;
             crate::combat::maybe_checkpoint_faction_draw(
                 undo_stack,

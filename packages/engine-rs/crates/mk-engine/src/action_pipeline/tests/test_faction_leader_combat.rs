@@ -352,8 +352,88 @@ fn partial_reduction_is_reported_as_no_defeat() {
                 GameEvent::AttackResolved { defeated: d, fame_gained: f, .. }
                     if *d == defeated && *f == fame
             )),
-            "attack {attack}: {:?}",
-            result.events
+            "attack {attack} did not report defeated={defeated}, fame={fame}"
         );
+    }
+}
+
+#[test]
+fn a_second_leader_cannot_be_selected_into_the_same_attack() {
+    let mut state = game(false, &[(DarkCrusaders, 5), (Elementalist, 1)]).unwrap();
+    state.round_phase = RoundPhase::PlayerTurns;
+    execute_enter_combat_entries(
+        &mut state,
+        0,
+        &[
+            CombatEnemyEntry::faction_leader(DarkCrusaders, 5, None, true),
+            CombatEnemyEntry::faction_leader(Elementalist, 1, None, true),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    melee(&mut state, 100);
+    let mut undo = UndoStack::new();
+    let selectable = |state: &GameState, undo: &UndoStack| {
+        enumerate_legal_actions_with_undo(state, 0, undo)
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::SubsetSelect { .. }))
+            .count()
+    };
+    assert_eq!(selectable(&state, &undo), 2);
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::SubsetSelect { index: 0 })
+    });
+    // The other leader is no longer offered, and the pick can still be confirmed and resolved.
+    assert_eq!(selectable(&state, &undo), 0);
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetConfirm));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::ResolveAttack));
+    assert_eq!(marked(&state, DarkCrusaders).len(), 5);
+    assert!(marked(&state, Elementalist).is_empty());
+}
+
+#[test]
+fn defeat_effects_cannot_target_a_leader() {
+    use crate::select_enemy::select_enemy_eligible_ids;
+    use mk_types::pending::SelectEnemyTemplate;
+
+    let mut state = leader_game(DarkCrusaders, 5);
+    let token = EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1"));
+    state.combat = None;
+    execute_enter_combat_entries(
+        &mut state,
+        0,
+        &[
+            CombatEnemyEntry::faction_leader(DarkCrusaders, 5, None, true),
+            CombatEnemyEntry::encounter_only(token, false),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    let defeat = SelectEnemyTemplate { defeat: true, ..Default::default() };
+    assert_eq!(select_enemy_eligible_ids(&state, 0, combat, &defeat), vec!["enemy_1".to_string()]);
+    // Effects that only weaken the leader still reach it.
+    let weaken = SelectEnemyTemplate { armor_change: -1, ..Default::default() };
+    assert_eq!(select_enemy_eligible_ids(&state, 0, combat, &weaken).len(), 2);
+}
+
+#[test]
+fn client_previews_the_levels_a_declared_attack_would_mark() {
+    let mut state = leader_game(DarkCrusaders, 5);
+    let pid = state.players[0].id.clone();
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.declared_attack_targets = Some(ids(&["enemy_0"]));
+    combat.declared_attack_type = Some(CombatType::Melee);
+    for (attack, expected) in [(8, Some(2)), (4, Some(1)), (3, None)] {
+        melee(&mut state, attack);
+        let view = crate::client_state::to_client_state(&state, &pid).combat.unwrap();
+        assert_eq!(view.declared_attack_levels_reduced, expected, "attack {attack}");
     }
 }

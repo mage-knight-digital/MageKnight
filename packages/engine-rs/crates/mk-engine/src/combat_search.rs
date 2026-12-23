@@ -5229,20 +5229,36 @@ mod tests {
         assert_eq!(result.fame_gained, 6, "8 Attack marks two Armor-4 levels");
         assert!(bound >= result.score, "bound {bound} must cover score {}", result.score);
 
-        // Shield marks change what an attack achieves, so they must change the key.
-        let mut marked = state.clone();
-        marked.faction_leaders.insert(
-            Faction::DarkCrusaders,
-            FactionLeaderState {
-                faction: Faction::DarkCrusaders,
-                initial_level: 5,
-                current_level: 5,
-                marked_levels: [(5, PlayerId::from("player_0"))].into(),
-                position: None,
-                defeated: false,
-            },
-        );
-        assert_ne!(combat_transposition_key(&state), combat_transposition_key(&marked));
+        // Same dial in every state; only the marks differ, and equal-sized mark maps with
+        // different levels or owners must not collide.
+        let keyed_by_marks = |level: u8, owner: &str| {
+            let mut variant = state.clone();
+            variant.faction_leaders.insert(
+                Faction::DarkCrusaders,
+                FactionLeaderState {
+                    faction: Faction::DarkCrusaders,
+                    initial_level: 5,
+                    current_level: 5,
+                    marked_levels: [(level, PlayerId::from(owner))].into(),
+                    position: None,
+                    defeated: false,
+                },
+            );
+            combat_transposition_key(&variant)
+        };
+        let base = keyed_by_marks(5, "player_0");
+        assert_eq!(base, keyed_by_marks(5, "player_0"));
+        assert_ne!(base, keyed_by_marks(4, "player_0"), "mark level must be keyed");
+        assert_ne!(base, keyed_by_marks(5, "player_1"), "mark owner must be keyed");
+
+        let mut locked = state.clone();
+        locked
+            .combat
+            .as_mut()
+            .unwrap()
+            .faction_leader_attacked_in_phase
+            .insert(("enemy_0".into(), PlayerId::from("player_0")));
+        assert_ne!(combat_transposition_key(&state), combat_transposition_key(&locked));
     }
 
     #[test]

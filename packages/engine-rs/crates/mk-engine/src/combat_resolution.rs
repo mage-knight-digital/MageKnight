@@ -696,6 +696,23 @@ pub(crate) struct FactionLeaderAttackOutcome {
     pub defeats_leader: bool,
 }
 
+/// Whether picking `index` from `eligible` would put a second Faction Leader in one
+/// attack declaration.
+pub(crate) fn is_second_leader_selection(
+    combat: &CombatState,
+    eligible: &[CombatInstanceId],
+    selected: &[usize],
+    index: usize,
+) -> bool {
+    let is_leader = |i: usize| {
+        combat
+            .enemies
+            .iter()
+            .any(|enemy| enemy.instance_id == eligible[i] && enemy.is_faction_leader())
+    };
+    is_leader(index) && selected.iter().any(|&other| other != index && is_leader(other))
+}
+
 /// Levels an attack may still mark, highest first. Synthetic fixtures may omit the
 /// scenario marker; they fall back to the level frozen at combat entry.
 pub(crate) fn leader_unmarked_levels(state: &GameState, faction: Faction, entry_level: u8) -> Vec<u8> {

@@ -539,21 +539,21 @@ pub const VOLKARE_COMBAT_INSTANCE_ID: &str = "volkare_0";
 
 pub const MAX_FACTION_LEADER_LEVEL: u8 = 12;
 
-fn deserialize_leader_level<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+fn leader_level_at_least<'de, D: serde::Deserializer<'de>>(d: D, min: u8) -> Result<u8, D::Error> {
     let level = u8::deserialize(d)?;
-    if !(1..=MAX_FACTION_LEADER_LEVEL).contains(&level) {
+    if !(min..=MAX_FACTION_LEADER_LEVEL).contains(&level) {
         return Err(serde::de::Error::custom(format!("invalid faction leader level {level}")));
     }
     Ok(level)
 }
 
+fn deserialize_leader_level<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    leader_level_at_least(d, 1)
+}
+
 /// A defeated leader has no level marker, so the current level alone may be 0.
 fn deserialize_current_leader_level<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
-    let level = u8::deserialize(d)?;
-    if level > MAX_FACTION_LEADER_LEVEL {
-        return Err(serde::de::Error::custom(format!("invalid faction leader level {level}")));
-    }
-    Ok(level)
+    leader_level_at_least(d, 0)
 }
 
 /// Persistent scenario marker. Combat snapshots its starting level in the origin.
@@ -592,10 +592,6 @@ impl FactionLeaderState {
         (1..=self.current_level)
             .rev()
             .find(|level| !self.marked_levels.contains_key(level))
-    }
-
-    pub fn is_level_1_marked(&self) -> bool {
-        self.marked_levels.contains_key(&1)
     }
 }
 
