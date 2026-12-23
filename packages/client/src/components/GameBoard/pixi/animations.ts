@@ -64,6 +64,8 @@ interface TweenState {
   endRotation: number;
   duration: number;
   elapsed: number;
+  startTime: number;
+  hasTicked: boolean;
   easing: EasingFunction;
   onComplete?: () => void;
   onUpdate?: (progress: number) => void;
@@ -86,7 +88,9 @@ export class AnimationManager {
       this.detach();
     }
     this.ticker = ticker;
-    this.tickerCallback = (t: Ticker) => this.update(t.deltaMS);
+    // Use unclamped wall-clock elapsedMS so slow frames (e.g. software WebGL)
+    // complete timed tweens on schedule instead of stretching 4x-10x.
+    this.tickerCallback = (t: Ticker) => this.update(t.elapsedMS, performance.now());
     ticker.add(this.tickerCallback);
   }
 
@@ -108,9 +112,13 @@ export class AnimationManager {
   }
 
   /**
-   * Update all active tweens
+   * Update all active tweens.
+   * When `nowMs` is provided (from a real PixiJS ticker), a tween's first tick
+   * is bounded by `nowMs - tween.startTime` so a pre-existing slow frame cannot
+   * instantaneously complete a newly started tween. Direct callers (e.g. tests)
+   * omit `nowMs` and advance deterministically by `deltaMs`.
    */
-  private update(deltaMs: number): void {
+  private update(deltaMs: number, nowMs?: number): void {
     const completed: string[] = [];
     const cancelled: Array<() => void> = [];
 
@@ -124,8 +132,20 @@ export class AnimationManager {
         continue;
       }
 
-      tween.elapsed += deltaMs;
-      const progress = Math.min(tween.elapsed / tween.duration, 1);
+      let stepMs: number;
+      if (nowMs !== undefined) {
+        if (!tween.hasTicked) {
+          tween.hasTicked = true;
+          stepMs = Math.max(0, Math.min(deltaMs, nowMs - tween.startTime));
+        } else {
+          stepMs = Math.max(0, deltaMs);
+        }
+      } else {
+        stepMs = deltaMs;
+      }
+
+      tween.elapsed += stepMs;
+      const progress = tween.duration > 0 ? Math.min(tween.elapsed / tween.duration, 1) : 1;
       const easedProgress = tween.easing(progress);
 
       // Update position
@@ -200,6 +220,8 @@ export class AnimationManager {
       endRotation: target.rotation,
       duration,
       elapsed: 0,
+      startTime: performance.now(),
+      hasTicked: false,
       easing,
       onComplete,
     });
@@ -241,6 +263,8 @@ export class AnimationManager {
       endRotation: options.endRotation ?? target.rotation,
       duration: options.duration,
       elapsed: 0,
+      startTime: performance.now(),
+      hasTicked: false,
       easing: options.easing ?? Easing.easeOutQuad,
       onComplete: options.onComplete,
       onUpdate: options.onUpdate,

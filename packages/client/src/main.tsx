@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { loadAtlas } from "./utils/cardAtlas";
-import { preloadAllSpriteSheets } from "./utils/pixiTextureLoader";
+import { armBackgroundSpriteWarming } from "./utils/pixiTextureLoader";
 import "./styles/fonts.css";
 import "./styles/index.css";
 import "./styles/animations/tile-reveal.css";
@@ -26,8 +26,9 @@ if (!rootElement) {
   throw new Error("Root element not found");
 }
 
-// Atlas metadata is small and needed for sprite lookups. The large sheets are
-// warmed after first render so setup is visible while the cache fills.
+// Atlas metadata is small and needed for sprite lookups. Large sprite sheets
+// are warmed politely one-by-one only after a game's board intro finishes so
+// landing/lobby screens and the intro sequence are never starved by 185MB of decodes.
 loadAtlas().then(() => {
   createRoot(rootElement).render(
     <StrictMode>
@@ -35,20 +36,5 @@ loadAtlas().then(() => {
     </StrictMode>
   );
 
-  warmSpriteSheetsAfterFirstPaint();
+  armBackgroundSpriteWarming();
 });
-
-function warmSpriteSheetsAfterFirstPaint(): void {
-  const warmSpriteSheets = () => {
-    preloadAllSpriteSheets().catch((error) => {
-      console.warn("Failed to warm sprite sheets:", error);
-    });
-  };
-
-  if ("requestIdleCallback" in window) {
-    window.requestIdleCallback(warmSpriteSheets, { timeout: 1500 });
-    return;
-  }
-
-  globalThis.setTimeout(warmSpriteSheets, 0);
-}

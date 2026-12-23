@@ -14,22 +14,15 @@ import { HERO_NAMES, hexKey, type HexCoord } from "@mage-knight/shared";
 import type { ClientMapState, ClientPlayer } from "../../../rust";
 import type { AnimationEvent } from "../../../contexts/AnimationDispatcherContext";
 import {
-  ENEMY_FLIP_STAGGER_MS,
   Easing,
-  INTRO_PHASE_GAP_MS,
   type AnimationManager,
 } from "../pixi/animations";
 import { hexToPixel } from "../pixi/hexMath";
 import {
-  HEX_OUTLINE_DURATION_MS,
   PORTAL_HERO_EMERGE_DURATION_MS,
-  TILE_RISE_DURATION_MS,
-  TILE_SLAM_DURATION_MS,
   type ParticleManager,
 } from "../pixi/particles";
 import {
-  TOKEN_BOUNCE_DURATION,
-  TOKEN_DROP_DURATION,
   getOrCreateHeroContainer,
   renderBoardShape,
   renderCityMarkers,
@@ -51,7 +44,6 @@ import { buildHerosByHex } from "./useHeroTokenRenderer";
 const BOARD_FADE_DURATION_MS = 800;
 const PAUSE_BEFORE_INTRO_MS = 450;
 const BOARD_SHAPE_STROKE_COLOR = 0x8b7355;
-const PHASE5_TILE_STAGGER_MS = 200;
 
 export interface RunBoardIntroStageParams {
   layers: WorldLayers;
@@ -213,6 +205,19 @@ export function runBoardIntroStage(
         );
 
         try {
+          // Chain intro phases causally (tiles -> enemies/ruins -> hero portal)
+          // instead of independent wall-clock timers that can fire out of order
+          // when frame times stretch on slow GPUs or software renderers.
+          let resolveTilesDone!: () => void;
+          let tilesDoneResolved = false;
+          const tilesDonePromise = new Promise<void>((resolve) => {
+            resolveTilesDone = () => {
+              if (tilesDoneResolved) return;
+              tilesDoneResolved = true;
+              resolve();
+            };
+          });
+
           await renderTiles(
             layers,
             currentMap.tiles,
@@ -225,7 +230,10 @@ export function runBoardIntroStage(
               if (!settler.isFallbackEmitted()) {
                 emitAnimationEvent("tiles-complete");
               }
-            }
+              resolveTilesDone();
+            },
+            undefined,
+            isSessionEnded
           );
           if (isCancelledOrReset()) return;
 
@@ -244,29 +252,25 @@ export function runBoardIntroStage(
           );
           if (isCancelledOrReset()) return;
 
-          const phase5SingleTileTime =
-            HEX_OUTLINE_DURATION_MS +
-            TILE_RISE_DURATION_MS +
-            TILE_SLAM_DURATION_MS +
-            200;
-          const tileAnimationTime =
-            (currentMap.tiles.length - 1) * PHASE5_TILE_STAGGER_MS +
-            phase5SingleTileTime +
-            INTRO_PHASE_GAP_MS;
+          let resolveEnemiesDone!: () => void;
+          let enemiesDoneResolved = false;
+          const enemiesDonePromise = new Promise<void>((resolve) => {
+            resolveEnemiesDone = () => {
+              if (enemiesDoneResolved) return;
+              enemiesDoneResolved = true;
+              resolve();
+            };
+          });
 
-          const ruinsCount = Object.values(currentMap.hexes).reduce(
-            (count, hex) => count + (hex.ruinsToken ? 1 : 0),
-            0
-          );
-          const maxTokenDropCount = Math.max(enemyCount, ruinsCount);
-          const estimatedEnemyDuration =
-            maxTokenDropCount > 0
-              ? (maxTokenDropCount - 1) * ENEMY_FLIP_STAGGER_MS +
-                TOKEN_DROP_DURATION +
-                TOKEN_BOUNCE_DURATION +
-                200
-              : 0;
-          const heroRevealTime = tileAnimationTime + estimatedEnemyDuration;
+          let resolveRuinsDone!: () => void;
+          let ruinsDoneResolved = false;
+          const ruinsDonePromise = new Promise<void>((resolve) => {
+            resolveRuinsDone = () => {
+              if (ruinsDoneResolved) return;
+              ruinsDoneResolved = true;
+              resolve();
+            };
+          });
 
           const introEnemiesResult = await renderEnemies(
             layers,
@@ -274,16 +278,18 @@ export function runBoardIntroStage(
             animManager,
             particleManager,
             true,
-            tileAnimationTime,
+            0,
             () => {
               if (!settler.isFallbackEmitted()) {
                 emitAnimationEvent("enemies-complete");
               }
+              resolveEnemiesDone();
             },
             undefined,
             undefined,
             isCancelledOrReset,
-            isSessionEnded
+            isSessionEnded,
+            tilesDonePromise
           );
           if (isCancelledOrReset()) return;
 
@@ -293,12 +299,15 @@ export function runBoardIntroStage(
             animManager,
             particleManager,
             true,
-            tileAnimationTime,
-            undefined,
+            0,
+            () => {
+              resolveRuinsDone();
+            },
             undefined,
             undefined,
             isCancelledOrReset,
-            isSessionEnded
+            isSessionEnded,
+            tilesDonePromise
           );
           if (isCancelledOrReset()) return;
 
@@ -379,13 +388,13 @@ export function runBoardIntroStage(
             );
           }
 
-          // Play portal animation at local hero position, emerge all heroes
+          // Play portal animation at local hero position once enemies and ruins finish dropping
           if (introHeroPosition) {
             const fallbackTargetPixel = hexToPixel(introHeroPosition);
             const fallbackHeroId = introLocalPlayer?.hero ?? null;
             settler.markPortalScheduled();
 
-            scheduleTimer(() => {
+            void Promise.all([enemiesDonePromise, ruinsDonePromise]).then(() => {
               if (isSessionEnded() || layers.particles.destroyed) return;
               const livePlayers = latestPlayersRef.current ?? [];
               const liveMyPlayerId = latestMyPlayerIdRef.current;
@@ -400,17 +409,31 @@ export function runBoardIntroStage(
                 .map(([playerId, container]) => ({ playerId, container }));
               const totalHeroes = liveHeroEntries.length;
               let heroesEmerged = 0;
+              let heroCompleteEmitted = false;
+              const emitHeroCompleteOnce = () => {
+                if (heroCompleteEmitted || settler.isFallbackEmitted()) return;
+                heroCompleteEmitted = true;
+                emitAnimationEvent("hero-complete");
+              };
 
               particleManager.createPortal(layers.particles, portalPixel, {
                 heroId: portalHeroId ?? undefined,
                 onHeroEmerge: () => {
+                  if (isSessionEnded()) return;
                   const activeEntries = liveHeroEntries.filter(
                     (entry) => !entry.container.destroyed
                   );
                   if (activeEntries.length === 0) {
-                    emitAnimationEvent("hero-complete");
+                    emitHeroCompleteOnce();
                     return;
                   }
+                  const markHeroSettled = () => {
+                    if (isSessionEnded()) return;
+                    heroesEmerged++;
+                    if (heroesEmerged >= activeEntries.length) {
+                      emitHeroCompleteOnce();
+                    }
+                  };
                   for (const entry of activeEntries) {
                     animManager.animate(
                       `hero-emerge-${entry.playerId}`,
@@ -420,23 +443,19 @@ export function runBoardIntroStage(
                         endScale: 1,
                         duration: PORTAL_HERO_EMERGE_DURATION_MS,
                         easing: Easing.easeOutCubic,
-                        onComplete: () => {
-                          heroesEmerged++;
-                          if (heroesEmerged >= activeEntries.length) {
-                            emitAnimationEvent("hero-complete");
-                          }
-                        },
+                        onComplete: markHeroSettled,
+                        onCancel: markHeroSettled,
                       }
                     );
                   }
                 },
                 onComplete: () => {
                   if (totalHeroes === 0) {
-                    emitAnimationEvent("hero-complete");
+                    emitHeroCompleteOnce();
                   }
                 },
               });
-            }, heroRevealTime);
+            });
           }
         } catch (error) {
           console.error("[boardIntroStage] Intro render failed:", error);

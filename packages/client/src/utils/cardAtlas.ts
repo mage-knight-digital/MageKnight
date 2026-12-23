@@ -525,20 +525,36 @@ export function resetAtlasCache(): void {
   atlasLoaded = false;
 }
 
+function collectAtlasSheetFiles(includeSheet?: (sheetKey: string) => boolean): string[] {
+  if (!atlasLoaded || !storedAtlasData) return [];
+
+  const sheetFiles = Object.entries(storedAtlasData.sheets)
+    .filter(([sheetKey]) => includeSheet?.(sheetKey) ?? true)
+    .flatMap(([, sheet]) => {
+      if (sheet.parts && sheet.parts.length > 0) {
+        return areSheetPartsValid(sheet.parts) ? sheet.parts.map((part) => part.file) : [];
+      }
+      return [sheet.file];
+    });
+  return [...new Set(sheetFiles)];
+}
+
 /**
  * Return every atlas sheet file after atlas metadata has been loaded.
  * Sheets with non-empty valid `parts` emit their part files instead of the parent sheet.
  */
 export function getAtlasSheetFiles(): string[] {
-  if (!atlasLoaded || !storedAtlasData) return [];
+  return collectAtlasSheetFiles();
+}
 
-  const sheetFiles = Object.values(storedAtlasData.sheets).flatMap((sheet) => {
-    if (sheet.parts && sheet.parts.length > 0) {
-      return areSheetPartsValid(sheet.parts) ? sheet.parts.map((part) => part.file) : [];
-    }
-    return [sheet.file];
-  });
-  return [...new Set(sheetFiles)];
+/**
+ * Return atlas sheet files worth warming into PixiJS's texture cache after the
+ * board intro finishes. Excludes `tactics`, which is pure-DOM (rendered by
+ * `TacticRow`/`HeroMat` before `phase === "complete"`) and never drawn by Pixi;
+ * warming it into Pixi afterwards would redundantly decode a 38MB PNG.
+ */
+export function getBackgroundWarmSheetFiles(): string[] {
+  return collectAtlasSheetFiles((sheetKey) => sheetKey !== "tactics");
 }
 
 /**
@@ -748,6 +764,27 @@ export function getUnitSpriteData(unitId: UnitId): SpriteData | null {
 
   const sheet = storedAtlasData.sheets[position.sheet];
   if (!sheet) return null;
+
+  const resolved = resolveCardSheetAndRow(sheet, position.row, position.col);
+  if (!resolved) return null;
+
+  return buildSpriteData(sheet, resolved, position.col);
+}
+
+/**
+ * Get raw sprite data for a tactic card for canvas or image rendering.
+ */
+export function getTacticSpriteData(tacticId: TacticId): SpriteData | null {
+  if (!atlasLoaded || !storedAtlasData) return null;
+
+  const id = tacticId as string;
+  if (id.startsWith("_")) return null;
+
+  const sheet = storedAtlasData.sheets["tactics"];
+  const position = storedAtlasData.cards["tactics"]?.[id];
+  if (!sheet || !position || typeof position !== "object" || !("col" in position)) {
+    return null;
+  }
 
   const resolved = resolveCardSheetAndRow(sheet, position.row, position.col);
   if (!resolved) return null;

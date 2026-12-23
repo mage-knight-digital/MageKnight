@@ -9,17 +9,19 @@
 
 import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import { formatEntityName, type BasicManaColor, type SidewaysAs } from "@mage-knight/shared";
-import { ACTION_UNDO } from "../../rust/types";
+import { ACTION_UNDO, type CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
+import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractChoiceOptions, hasAction, type ChoiceOption } from "../../rust/legalActionUtils";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { playSound } from "../../utils/audioManager";
 import {
   CARD_CATEGORY_WOUND,
   getCardCategory,
+  getCardSpriteData,
   getCardSpriteStyle,
 } from "../../utils/cardAtlas";
 import { ChoicePlates, getChoiceQuestion, getOnlyPayment } from "../ChoicePlates";
@@ -98,6 +100,44 @@ function CardStage({ label, children }: { readonly label: string; readonly child
     <div {...heldKeyboard} className="card-stage" role="dialog" aria-label={label}>
       {children}
     </div>
+  );
+}
+
+interface WarmedCardSpriteProps {
+  readonly cardId: CardId;
+  readonly height: number;
+  readonly className: string;
+  readonly ariaHidden?: boolean;
+}
+
+function WarmedCardSprite({ cardId, height, className, ariaHidden }: WarmedCardSpriteProps) {
+  const spriteData = getCardSpriteData(cardId);
+  const { useWarmedCanvas, spriteSrc, displayWidth, canvasRef } = useWarmedSpriteCanvas(
+    spriteData,
+    cardId,
+    height,
+    CARD_ASPECT,
+  );
+
+  if (useWarmedCanvas) {
+    return (
+      <span
+        className={className}
+        style={{ width: displayWidth, height }}
+        data-sprite-src={spriteSrc}
+        aria-hidden={ariaHidden}
+      >
+        <canvas ref={canvasRef} className="card-stage__canvas" />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={className}
+      style={getCardSpriteStyle(cardId, height) ?? undefined}
+      aria-hidden={ariaHidden}
+    />
   );
 }
 
@@ -243,7 +283,7 @@ export function UnifiedCardMenu() {
     return (
       <CardStage label={cardName}>
         <div className="card-stage__card" style={{ ...stage }}>
-          <div className="card-stage__face" style={getCardSpriteStyle(cardId, stage.height) ?? undefined} />
+          <WarmedCardSprite cardId={cardId} height={stage.height} className="card-stage__face" />
         </div>
       </CardStage>
     );
@@ -255,7 +295,7 @@ export function UnifiedCardMenu() {
     return (
       <CardStage label={cardName}>
         <div className="card-stage__card" style={{ ...stage }}>
-          <div className="card-stage__face" style={getCardSpriteStyle(cardId, stage.height) ?? undefined} />
+          <WarmedCardSprite cardId={cardId} height={stage.height} className="card-stage__face" />
         </div>
         <div className={asideClassName} style={asideStyle}>
           <ChoicePlates
@@ -347,10 +387,11 @@ export function UnifiedCardMenu() {
                   style={{ width: sidewaysWidth, height: sidewaysHeight }}
                   onClick={() => handlePlay(option)}
                 >
-                  <span
+                  <WarmedCardSprite
+                    cardId={cardId}
+                    height={sidewaysWidth}
                     className="card-stage__sideways-card"
-                    style={getCardSpriteStyle(cardId, sidewaysWidth) ?? undefined}
-                    aria-hidden="true"
+                    ariaHidden
                   />
                   <span className="card-stage__sideways-label">
                     <TableGlyph name={sideways.glyph} />

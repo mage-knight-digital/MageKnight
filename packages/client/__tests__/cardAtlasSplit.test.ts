@@ -3,6 +3,7 @@ import { Assets, Texture, TextureSource } from "pixi.js";
 import type { CardId, UnitId } from "../src/rust/types";
 import {
   getAtlasSheetFiles,
+  getBackgroundWarmSheetFiles,
   getCardSpriteData,
   getCardSpriteStyle,
   getInsetSpriteSourceRect,
@@ -12,10 +13,13 @@ import {
   resetAtlasCache,
 } from "../src/utils/cardAtlas";
 import {
+  armBackgroundSpriteWarming,
   disposeAllTextures,
   getCardTexture,
-  preloadAllSpriteSheets,
+  notifyIntroCompleteForSpriteWarming,
 } from "../src/utils/pixiTextureLoader";
+import { setSoftwareWebGLRendererForTests } from "../src/utils/webglCapabilities";
+import { createPixiDomHarness } from "./helpers/pixiDomHarness";
 
 const CARD_FIRE_BOLT = "fire_bolt" as CardId;
 const CARD_AMBUSH = "ambush" as CardId;
@@ -348,19 +352,30 @@ describe("advanced actions split sprite sheet", () => {
     }
   });
 
-  it("warms 11 split sheets under 8192px and excludes the oversized parent sheet", async () => {
+  it("warms split sheets under 8192px via background warming and excludes the oversized parent sheet", async () => {
     const atlas = createAtlasFixture(AA_SPLIT_PARTS);
     const fetchSpy = stubAtlas(atlas);
     const dims = sheetDimensionMap(atlas.sheets);
     const assetsSpy = mockAssetsLoad(
       new Map([...dims.entries()].map(([file, size]) => [`/assets/${file}`, size]))
     );
+    const harness = createPixiDomHarness();
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void) => number;
+    };
+    const prevIdle = win.requestIdleCallback;
+    win.requestIdleCallback = (cb: () => void) => {
+      globalThis.setTimeout(cb, 0);
+      return 1;
+    };
 
     try {
-      await preloadAllSpriteSheets();
-
+      setSoftwareWebGLRendererForTests(false);
+      await loadAtlas();
       const sheetFiles = getAtlasSheetFiles();
+      const warmFiles = getBackgroundWarmSheetFiles();
       expect(sheetFiles).toHaveLength(11);
+      expect(warmFiles).toHaveLength(10);
       expect(sheetFiles).toContain(SHEET_AA_PART_1);
       expect(sheetFiles).toContain(SHEET_AA_PART_2);
       expect(sheetFiles).not.toContain(SHEET_AA_FULL);
@@ -372,12 +387,23 @@ describe("advanced actions split sprite sheet", () => {
         expect(size!.height).toBeLessThanOrEqual(WEBGL_MAX_TEXTURE_SIZE);
       }
 
+      armBackgroundSpriteWarming({ initialDelayMs: 0, interSheetDelayMs: 0 });
+      notifyIntroCompleteForSpriteWarming();
+      const deadline = Date.now() + 2_000;
+      while (assetsSpy.mock.calls.length < warmFiles.length && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+
       const loadedUrls = assetsSpy.mock.calls.map((call) => String(call[0]));
-      expect(loadedUrls).toEqual(sheetFiles.map((file) => `/assets/${file}`));
+      expect(loadedUrls).toEqual(warmFiles.map((file) => `/assets/${file}`));
       expect(loadedUrls).not.toContain(`/assets/${SHEET_AA_FULL}`);
     } finally {
+      setSoftwareWebGLRendererForTests(null);
+      if (prevIdle === undefined) delete win.requestIdleCallback;
+      else win.requestIdleCallback = prevIdle;
       assetsSpy.mockRestore();
       fetchSpy.mockRestore();
+      await harness.cleanup();
     }
   });
 
@@ -392,15 +418,32 @@ describe("advanced actions split sprite sheet", () => {
       const assetsSpy = mockAssetsLoad(
         new Map([...dims.entries()].map(([file, size]) => [`/assets/${file}`, size]))
       );
+      const harness = createPixiDomHarness();
+      const win = window as unknown as {
+        requestIdleCallback?: (cb: () => void) => number;
+      };
+      const prevIdle = win.requestIdleCallback;
+      win.requestIdleCallback = (cb: () => void) => {
+        globalThis.setTimeout(cb, 0);
+        return 1;
+      };
 
       try {
-        await preloadAllSpriteSheets();
-
+        setSoftwareWebGLRendererForTests(false);
+        await loadAtlas();
         const sheetFiles = getAtlasSheetFiles();
+        const warmFiles = getBackgroundWarmSheetFiles();
         expect(sheetFiles).toHaveLength(10);
         expect(sheetFiles).toContain(SHEET_AA_FULL);
         expect(sheetFiles).not.toContain(SHEET_AA_PART_1);
         expect(sheetFiles).not.toContain(SHEET_AA_PART_2);
+
+        armBackgroundSpriteWarming({ initialDelayMs: 0, interSheetDelayMs: 0 });
+        notifyIntroCompleteForSpriteWarming();
+        const deadline = Date.now() + 2_000;
+        while (assetsSpy.mock.calls.length < warmFiles.length && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
 
         const loadedUrls = assetsSpy.mock.calls.map((call) => String(call[0]));
         expect(loadedUrls).toContain(`/assets/${SHEET_AA_FULL}`);
@@ -423,8 +466,12 @@ describe("advanced actions split sprite sheet", () => {
         expect(texture.frame.x).toBe(3000);
         expect(texture.frame.y).toBe(7000);
       } finally {
+        setSoftwareWebGLRendererForTests(null);
+        if (prevIdle === undefined) delete win.requestIdleCallback;
+        else win.requestIdleCallback = prevIdle;
         assetsSpy.mockRestore();
         fetchSpy.mockRestore();
+        await harness.cleanup();
       }
     }
   });

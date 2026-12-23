@@ -40,7 +40,8 @@ export async function renderEnemies(
   onlyAnimateHexKeys?: Set<string>,
   pendingFlipTokenIds?: Set<string>,
   isCancelled?: () => boolean,
-  isDropCancelled?: () => boolean
+  isDropCancelled?: () => boolean,
+  startIntroAfter?: Promise<void>
 ): Promise<RenderCircularTokenBatchResult> {
   const specs: CircularTokenSpec[] = [];
 
@@ -89,6 +90,7 @@ export async function renderEnemies(
     animManager,
     particleManager,
     initialDelayMs,
+    startIntroAfter,
     onIntroComplete,
     isCancelled,
     isDropCancelled,

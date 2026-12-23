@@ -8,7 +8,7 @@
  * - Warm sepia tint to match parchment tones
  */
 
-import { Graphics, Container, Sprite, ColorMatrixFilter } from "pixi.js";
+import { Graphics, Container, Sprite } from "pixi.js";
 import type { PixelPosition } from "../types";
 import { get7HexClusterVertices } from "../particles/outlineTracers";
 import { rotatePoint } from "../hexMath";
@@ -101,24 +101,16 @@ export function createTileBorder(
 }
 
 /**
- * Create a sepia/warm color filter to help tiles blend with parchment
+ * Compute a subtle warm multiplicative tint to help tiles blend with parchment.
+ * Uses `sprite.tint` instead of a per-sprite `ColorMatrixFilter` so tiles stay
+ * in PixiJS's standard sprite batch without allocating per-tile offscreen FBOs.
  */
-export function createWarmTintFilter(intensity: number = 0.15): ColorMatrixFilter {
-  const filter = new ColorMatrixFilter();
-
-  // Apply subtle sepia effect
-  // Sepia matrix with reduced intensity for subtlety
-  const sepia = intensity;
-
-  // Custom warm tint matrix that's more subtle than full sepia
-  filter.matrix = [
-    1 + sepia * 0.2, sepia * 0.1, sepia * 0.05, 0, 0,
-    sepia * 0.05, 1 + sepia * 0.1, sepia * 0.05, 0, 0,
-    sepia * 0.02, sepia * 0.05, 1 - sepia * 0.1, 0, 0,
-    0, 0, 0, 1, 0,
-  ];
-
-  return filter;
+export function computeWarmTintColor(intensity: number = 0.15): number {
+  const clamped = Math.max(0, Math.min(1, intensity));
+  const r = 0xff;
+  const g = Math.round(0xff * (1 - clamped * 0.08));
+  const b = Math.round(0xff * (1 - clamped * 0.2));
+  return (r << 16) | (g << 8) | b;
 }
 
 /**
@@ -137,7 +129,7 @@ export function applyTileEffects(
     borderAlpha?: number;
     tintIntensity?: number;
   } = {}
-): { shadow?: Graphics; border?: Graphics; filter?: ColorMatrixFilter } {
+): { shadow?: Graphics; border?: Graphics; tint?: number } {
   const {
     enableShadow = true,
     enableBorder = true,
@@ -147,7 +139,7 @@ export function applyTileEffects(
     tintIntensity = 0.08,
   } = options;
 
-  const result: { shadow?: Graphics; border?: Graphics; filter?: ColorMatrixFilter } = {};
+  const result: { shadow?: Graphics; border?: Graphics; tint?: number } = {};
 
   // Add subtle drop shadow (rendered first, behind border)
   if (enableShadow) {
@@ -167,10 +159,10 @@ export function applyTileEffects(
     });
   }
 
-  // Apply warm color filter
+  // Apply warm parchment tint via batched sprite tint (no offscreen FBO pass)
   if (enableWarmTint) {
-    result.filter = createWarmTintFilter(tintIntensity);
-    sprite.filters = [result.filter];
+    result.tint = computeWarmTintColor(tintIntensity);
+    sprite.tint = result.tint;
   }
 
   return result;

@@ -57,6 +57,8 @@ interface RenderCircularTokenBatchOptions {
   readonly animManager: AnimationManager | null;
   readonly particleManager: ParticleManager | null;
   readonly initialDelayMs: number;
+  /** Optional causal gate: wait for this signal before scheduling drop intro delays. */
+  readonly startIntroAfter?: Promise<void>;
   readonly onIntroComplete?: () => void;
   readonly isCancelled?: () => boolean;
   readonly isDropCancelled?: () => boolean;
@@ -115,13 +117,12 @@ interface TokenDropOptions {
   readonly container: Container;
   readonly position: PixelPosition;
   readonly index: number;
-  readonly isLast: boolean;
   readonly tokenSize: number;
   readonly layers: WorldLayers;
   readonly animManager: AnimationManager;
   readonly particleManager: ParticleManager;
   readonly initialDelayMs: number;
-  readonly onIntroComplete?: () => void;
+  readonly onTokenDone?: () => void;
   readonly isCancelled?: () => boolean;
 }
 
@@ -130,21 +131,34 @@ function animateTokenDrop({
   container,
   position,
   index,
-  isLast,
   tokenSize,
   layers,
   animManager,
   particleManager,
   initialDelayMs,
-  onIntroComplete,
+  onTokenDone,
   isCancelled,
 }: TokenDropOptions): void {
   const tokenRadius = tokenSize / 2;
   const jitter = (Math.random() - 0.5) * 80;
   const delay = Math.max(0, initialDelayMs + index * ENEMY_FLIP_STAGGER_MS + jitter);
+  let settled = false;
+  const finishOnce = () => {
+    if (settled) return;
+    settled = true;
+    if (!isCancelled?.()) {
+      onTokenDone?.();
+    }
+  };
 
   setTimeout(() => {
-    if (isCancelled?.() || container.destroyed || !container.parent || layers.particles.destroyed) {
+    if (isCancelled?.() || layers.particles.destroyed) {
+      return;
+    }
+    if (container.destroyed || !container.parent) {
+      // Individual token was removed/replaced by a mid-intro layer update while the
+      // session is still live: settle its slot so downstream intro phases never hang.
+      finishOnce();
       return;
     }
 
@@ -172,10 +186,14 @@ function animateTokenDrop({
       },
       onCancel: () => {
         shadow.destroy();
+        finishOnce();
       },
       onComplete: () => {
         shadow.destroy();
-        if (container.destroyed || !container.parent) return;
+        if (container.destroyed || !container.parent) {
+          finishOnce();
+          return;
+        }
         container.scale.set(1);
 
         if (!layers.particles.destroyed) {
@@ -191,13 +209,8 @@ function animateTokenDrop({
             const stretch = p < 0.5 ? 1 - 0.06 * (p * 2) : 1 - 0.06 * (2 - p * 2);
             container.scale.set(squash, stretch);
           },
-          onComplete: isLast
-            ? () => {
-                if (!isCancelled?.()) {
-                  onIntroComplete?.();
-                }
-              }
-            : undefined,
+          onCancel: finishOnce,
+          onComplete: finishOnce,
         });
       },
     });
@@ -212,6 +225,7 @@ interface TokenDropIntroOptions {
   readonly particleManager: ParticleManager | null;
   readonly layers: WorldLayers;
   readonly initialDelayMs: number;
+  readonly startIntroAfter?: Promise<void>;
   readonly onIntroComplete?: () => void;
   readonly isDropCancelled?: () => boolean;
 }
@@ -224,32 +238,54 @@ function playTokenDropIntro({
   particleManager,
   layers,
   initialDelayMs,
+  startIntroAfter,
   onIntroComplete,
   isDropCancelled,
 }: TokenDropIntroOptions): void {
-  if (playIntro && animManager && particleManager && tokens.length > 0) {
-    tokens.forEach(({ container, position, tokenSize }, index) => {
-      animateTokenDrop({
-        idPrefix,
-        container,
-        position,
-        index,
-        isLast: index === tokens.length - 1,
-        tokenSize,
-        layers,
-        animManager,
-        particleManager,
-        initialDelayMs,
-        onIntroComplete,
-        isCancelled: isDropCancelled,
+  const runDrops = () => {
+    if (isDropCancelled?.()) return;
+    if (playIntro && animManager && particleManager && tokens.length > 0) {
+      let completedCount = 0;
+      const onTokenDone = onIntroComplete
+        ? () => {
+            completedCount += 1;
+            if (completedCount >= tokens.length) {
+              onIntroComplete();
+            }
+          }
+        : undefined;
+      tokens.forEach(({ container, position, tokenSize }, index) => {
+        animateTokenDrop({
+          idPrefix,
+          container,
+          position,
+          index,
+          tokenSize,
+          layers,
+          animManager,
+          particleManager,
+          initialDelayMs,
+          onTokenDone,
+          isCancelled: isDropCancelled,
+        });
       });
-    });
-  } else if (playIntro && tokens.length === 0 && onIntroComplete) {
-    setTimeout(() => {
-      if (!isDropCancelled?.()) {
+    } else if (playIntro && tokens.length === 0 && onIntroComplete) {
+      if (initialDelayMs > 0) {
+        setTimeout(() => {
+          if (!isDropCancelled?.()) {
+            onIntroComplete();
+          }
+        }, initialDelayMs);
+      } else {
         onIntroComplete();
       }
-    }, initialDelayMs);
+    }
+  };
+
+  if (startIntroAfter) {
+    void startIntroAfter.then(runDrops);
+  } else {
+    runDrops();
   }
 }
 
@@ -269,6 +305,7 @@ export async function renderCircularTokenBatch({
   animManager,
   particleManager,
   initialDelayMs,
+  startIntroAfter,
   onIntroComplete,
   isCancelled,
   isDropCancelled,
@@ -276,39 +313,45 @@ export async function renderCircularTokenBatch({
   if (isCancelled?.()) return { complete: false };
 
   const shouldAnimateIntro = Boolean(playIntro && animManager && particleManager);
-  const staged: StagedCircularToken[] = [];
-  const pushStaged = (spec: CircularTokenSpec, loadedUrl: string, texture: Texture) => {
-    staged.push({
-      spec,
-      loadedUrl,
-      texture,
-      shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
-    });
-  };
   let complete = true;
 
-  for (const spec of specs) {
-    try {
-      const texture = await loadCachedTexture(spec.imageUrl);
-      if (isCancelled?.()) return { complete: false };
-      pushStaged(spec, spec.imageUrl, texture);
-    } catch (error) {
-      complete = false;
-      console.error(`Failed to load ${logLabel} texture: ${spec.imageUrl}`, error);
-      if (spec.fallbackImageUrl && spec.fallbackImageUrl !== spec.imageUrl) {
-        try {
-          const fallbackTexture = await loadCachedTexture(spec.fallbackImageUrl);
-          if (isCancelled?.()) return { complete: false };
-          pushStaged(spec, spec.fallbackImageUrl, fallbackTexture);
-        } catch (fallbackError) {
-          console.error(
-            `Failed to load fallback ${logLabel} texture: ${spec.fallbackImageUrl}`,
-            fallbackError
-          );
+  // Stage all token textures concurrently instead of sequentially.
+  const loadedEntries = await Promise.all(
+    specs.map(async (spec): Promise<StagedCircularToken | null> => {
+      try {
+        const texture = await loadCachedTexture(spec.imageUrl);
+        return {
+          spec,
+          loadedUrl: spec.imageUrl,
+          texture,
+          shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
+        };
+      } catch (error) {
+        complete = false;
+        console.error(`Failed to load ${logLabel} texture: ${spec.imageUrl}`, error);
+        if (spec.fallbackImageUrl && spec.fallbackImageUrl !== spec.imageUrl) {
+          try {
+            const fallbackTexture = await loadCachedTexture(spec.fallbackImageUrl);
+            return {
+              spec,
+              loadedUrl: spec.fallbackImageUrl,
+              texture: fallbackTexture,
+              shouldAnimate: shouldAnimateIntro && spec.shouldAnimate,
+            };
+          } catch (fallbackError) {
+            console.error(
+              `Failed to load fallback ${logLabel} texture: ${spec.fallbackImageUrl}`,
+              fallbackError
+            );
+          }
         }
+        return null;
       }
-    }
-  }
+    })
+  );
+  if (isCancelled?.()) return { complete: false };
+
+  const staged = loadedEntries.filter((entry): entry is StagedCircularToken => entry !== null);
 
   // Re-check live image URLs right before swapping containers so a pending flip that
   // completed while another token in this batch was loading is not overwritten by a stale back.
@@ -375,6 +418,7 @@ export async function renderCircularTokenBatch({
     particleManager,
     layers,
     initialDelayMs,
+    startIntroAfter,
     onIntroComplete,
     isDropCancelled,
   });

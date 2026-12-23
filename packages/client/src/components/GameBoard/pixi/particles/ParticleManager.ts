@@ -33,7 +33,10 @@ export class ParticleManager {
       this.detach();
     }
     this.ticker = ticker;
-    this.tickerCallback = (t: Ticker) => this.update(t.deltaMS);
+    // Pass real wall-clock elapsedMS so timed effects (especially PortalEffect
+    // driving hero-complete) stay on schedule under low FPS; each effect clamps
+    // its own physics integration step.
+    this.tickerCallback = (t: Ticker) => this.update(t.elapsedMS, performance.now());
     ticker.add(this.tickerCallback);
   }
 
@@ -50,7 +53,7 @@ export class ParticleManager {
     this.tickerCallback = null;
   }
 
-  private update(deltaMs: number): void {
+  private update(deltaMs: number, nowMs?: number): void {
     // Update emitters
     for (const emitter of this.emitters) {
       if (!emitter.update(deltaMs)) {
@@ -67,21 +70,21 @@ export class ParticleManager {
 
     // Update dust effects
     for (const dust of this.dustEffects) {
-      if (!dust.update(deltaMs)) {
+      if (!dust.update(deltaMs, nowMs)) {
         this.dustEffects.delete(dust);
       }
     }
 
     // Update mini dust effects
     for (const dust of this.miniDustEffects) {
-      if (!dust.update(deltaMs)) {
+      if (!dust.update(deltaMs, nowMs)) {
         this.miniDustEffects.delete(dust);
       }
     }
 
     // Update portal effects
     for (const portal of this.portalEffects) {
-      if (!portal.update(deltaMs)) {
+      if (!portal.update(deltaMs, nowMs)) {
         this.portalEffects.delete(portal);
       }
     }

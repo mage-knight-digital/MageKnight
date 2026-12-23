@@ -35,6 +35,8 @@ export class PortalEffect {
   private particles: Particle[] = [];
   private isActive = true;
   private elapsed = 0;
+  private readonly createdAt = performance.now();
+  private hasTicked = false;
 
   // Animation phases
   private phase: "opening" | "hold" | "emerging" | "breath" | "closing" =
@@ -182,38 +184,35 @@ export class PortalEffect {
       .stroke({ width: 3, color: this.colors.energy, alpha });
   }
 
-  update(deltaMs: number): boolean {
+  update(deltaMs: number, nowMs?: number): boolean {
     if (!this.isActive) return false;
+
+    let stepMs = deltaMs;
+    if (nowMs !== undefined) {
+      if (!this.hasTicked) {
+        this.hasTicked = true;
+        stepMs = Math.max(0, Math.min(deltaMs, nowMs - this.createdAt));
+      } else {
+        stepMs = Math.max(0, deltaMs);
+      }
+    }
 
     // DEBUG: Freeze animation if set
     if (this.debugFreezeUntil > 0 && this.elapsed < this.debugFreezeUntil) {
-      this.elapsed += deltaMs;
+      this.elapsed += stepMs;
       this.render(); // Still render, just don't update
       return true;
     }
 
-    this.elapsed += deltaMs;
-    this.phaseElapsed += deltaMs;
-    const dt = deltaMs / 1000;
+    this.elapsed += stepMs;
+    this.phaseElapsed += stepMs;
+    // Clamp physics integration step for visual stability on slow frames while
+    // advancing phase timelines and lifetimes by full real elapsed time.
+    const dt = Math.min(stepMs, 100) / 1000;
 
-    // Handle phases
-    switch (this.phase) {
-      case "opening":
-        this.updateOpening();
-        break;
-      case "hold":
-        this.updateHold();
-        break;
-      case "emerging":
-        this.updateEmerging();
-        break;
-      case "breath":
-        this.updateBreath();
-        break;
-      case "closing":
-        this.updateClosing();
-        break;
-    }
+    // Advance phases carrying overshoot across boundaries so a single slow frame
+    // never stretches opening -> hold -> emerging across multiple extra frames.
+    this.advancePhases();
 
     // Rotate the portal ring
     this.ringRotation += dt * 2;
@@ -225,7 +224,7 @@ export class PortalEffect {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       if (!p) continue;
-      p.life -= deltaMs;
+      p.life -= stepMs;
 
       if (p.life <= 0) {
         this.particles.splice(i, 1);
@@ -285,60 +284,83 @@ export class PortalEffect {
     return true;
   }
 
-  private updateOpening(): void {
+  private advancePhases(): void {
+    // At most 5 phase transitions can occur in a single tick.
+    for (let transitions = 0; transitions < 5; transitions += 1) {
+      switch (this.phase) {
+        case "opening":
+          if (!this.updateOpening()) return;
+          break;
+        case "hold":
+          if (!this.updateHold()) return;
+          break;
+        case "emerging":
+          if (!this.updateEmerging()) return;
+          break;
+        case "breath":
+          if (!this.updateBreath()) return;
+          break;
+        case "closing":
+          this.updateClosing();
+          return;
+      }
+    }
+  }
+
+  private updateOpening(): boolean {
     // Expand portal ring
     const progress = Math.min(this.phaseElapsed / PORTAL_OPEN_DURATION_MS, 1);
     // Ease out cubic for smooth deceleration
     const eased = 1 - Math.pow(1 - progress, 3);
     this.portalRadius = this.targetRadius * eased;
 
-    // Transition to hold when open
-    if (progress >= 1) {
+    // Transition to hold when open, carrying overshoot forward
+    if (this.phaseElapsed >= PORTAL_OPEN_DURATION_MS) {
+      this.phaseElapsed -= PORTAL_OPEN_DURATION_MS;
       this.phase = "hold";
-      this.phaseElapsed = 0;
+      return true;
     }
+    return false;
   }
 
-  private updateHold(): void {
+  private updateHold(): boolean {
     // Portal stays fully open, letting the vortex swirl
-    const progress = Math.min(this.phaseElapsed / PORTAL_HOLD_DURATION_MS, 1);
     this.portalRadius = this.targetRadius;
 
-    // Transition to emerging after hold
-    if (progress >= 1) {
+    // Transition to emerging after hold, carrying overshoot forward
+    if (this.phaseElapsed >= PORTAL_HOLD_DURATION_MS) {
+      this.phaseElapsed -= PORTAL_HOLD_DURATION_MS;
       this.phase = "emerging";
-      this.phaseElapsed = 0;
       // Trigger hero emergence callback
       if (this.onHeroEmerge) {
         this.onHeroEmerge();
       }
       this.spawnEnergyBurst();
+      return true;
     }
+    return false;
   }
 
-  private updateEmerging(): void {
-    const progress = Math.min(
-      this.phaseElapsed / PORTAL_HERO_EMERGE_DURATION_MS,
-      1
-    );
-
+  private updateEmerging(): boolean {
     // Portal stays open during emergence
     this.portalRadius = this.targetRadius;
 
-    // Transition to breath (anticipation before close)
-    if (progress >= 1) {
+    // Transition to breath (anticipation before close), carrying overshoot forward
+    if (this.phaseElapsed >= PORTAL_HERO_EMERGE_DURATION_MS) {
+      this.phaseElapsed -= PORTAL_HERO_EMERGE_DURATION_MS;
       this.phase = "breath";
-      this.phaseElapsed = 0;
       // Signal hero emergence complete - tactics can now appear
       // The portal will continue its closing animation independently
       if (this.onComplete) {
         this.onComplete();
         this.onComplete = undefined; // Only call once
       }
+      return true;
     }
+    return false;
   }
 
-  private updateBreath(): void {
+  private updateBreath(): boolean {
     // Quick inhale - portal expands slightly before closing
     const breathDuration = 200 * DEBUG_PORTAL_SLOWDOWN; // Short breath
     const progress = Math.min(this.phaseElapsed / breathDuration, 1);
@@ -348,11 +370,13 @@ export class PortalEffect {
     // Expand to 110% of target size
     this.portalRadius = this.targetRadius * (1 + 0.1 * eased);
 
-    // Transition to closing
-    if (progress >= 1) {
+    // Transition to closing, carrying overshoot forward
+    if (this.phaseElapsed >= breathDuration) {
+      this.phaseElapsed -= breathDuration;
       this.phase = "closing";
-      this.phaseElapsed = 0;
+      return true;
     }
+    return false;
   }
 
   private updateClosing(): void {

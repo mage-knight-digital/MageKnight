@@ -422,10 +422,18 @@ describe("useGameBoardRenderer shield layer behavior", () => {
       app.stage.addChild(world);
 
       const animationManager = new AnimationManager();
+      let completeTileDrop: (() => void) | null = null;
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, _target, opts) => {
-          if (id === "board-fade-in") {
+          if (
+            id === "board-fade-in" ||
+            id.startsWith("tile-bounce-") ||
+            id.startsWith("ruins-drop-") ||
+            id.startsWith("ruins-bounce-")
+          ) {
             opts.onComplete?.();
+          } else if (id.startsWith("tile-drop-")) {
+            completeTileDrop = () => opts.onComplete?.();
           }
         }
       );
@@ -840,7 +848,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       const pendingFlips = new Map<string, () => void>();
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, _target, opts) => {
-          if (id === "board-fade-in") {
+          if (id === "board-fade-in" || id.startsWith("tile-bounce-")) {
             opts.onComplete?.();
             return;
           }
@@ -1370,11 +1378,16 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
 
       const animationManager = new AnimationManager();
       const startedAnimations: string[] = [];
+      let completeTileDrop: (() => void) | null = null;
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, target, opts) => {
           startedAnimations.push(id);
-          if (id === "board-fade-in") {
+          if (id === "board-fade-in" || id.startsWith("tile-bounce-")) {
             opts.onComplete?.();
+            return;
+          }
+          if (id.startsWith("tile-drop-")) {
+            completeTileDrop = () => opts.onComplete?.();
             return;
           }
           if (id.startsWith("enemy-drop-")) {
@@ -1447,15 +1460,13 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         );
       });
 
-      // Wait past tileAnimationTime (outline + rise + slam + 200 + gap) + drop jitter: the enemy drop must STILL fire.
-      const waitPastEnemyDropMs =
-        HEX_OUTLINE_DURATION_MS +
-        TILE_RISE_DURATION_MS +
-        TILE_SLAM_DURATION_MS +
-        200 +
-        INTRO_PHASE_GAP_MS +
-        150;
-      await flushAsyncRender(waitPastEnemyDropMs);
+      // Complete the tile drop AFTER the ruins-only update triggered effect cleanup:
+      // the causally chained intro enemy drop must STILL fire.
+      expect(completeTileDrop).not.toBeNull();
+      await act(async () => {
+        completeTileDrop?.();
+      });
+      await flushAsyncRender(320);
       expect(startedAnimations).toContain("enemy-drop-0");
       expect(enemyContainer!.alpha).toBe(1);
       animateSpy.mockRestore();
@@ -2010,10 +2021,18 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       app.stage.addChild(world);
 
       const animationManager = new AnimationManager();
+      let completeTileDrop: (() => void) | null = null;
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, _target, opts) => {
-          if (id === "board-fade-in") {
+          if (
+            id === "board-fade-in" ||
+            id.startsWith("tile-bounce-") ||
+            id.startsWith("ruins-drop-") ||
+            id.startsWith("ruins-bounce-")
+          ) {
             opts.onComplete?.();
+          } else if (id.startsWith("tile-drop-")) {
+            completeTileDrop = () => opts.onComplete?.();
           }
         }
       );
@@ -2069,17 +2088,11 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         );
       });
 
-      const waitPastPortalMs =
-        HEX_OUTLINE_DURATION_MS +
-        TILE_RISE_DURATION_MS +
-        TILE_SLAM_DURATION_MS +
-        200 +
-        INTRO_PHASE_GAP_MS +
-        TOKEN_DROP_DURATION +
-        TOKEN_BOUNCE_DURATION +
-        200 +
-        250;
-      await flushAsyncRender(waitPastPortalMs);
+      expect(completeTileDrop).not.toBeNull();
+      await act(async () => {
+        completeTileDrop?.();
+      });
+      await flushAsyncRender(360);
 
       expect(portalCalls).toHaveLength(1);
       expect(portalCalls[0]).toEqual(hexToPixel(movedCoord));
@@ -2401,7 +2414,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       const pendingFlips = new Map<string, () => void>();
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, _target, opts) => {
-          if (id === "board-fade-in") {
+          if (id === "board-fade-in" || id.startsWith("tile-bounce-")) {
             opts.onComplete?.();
             return;
           }
@@ -2555,10 +2568,18 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       app.stage.addChild(world);
 
       const animationManager = new AnimationManager();
+      let completeTileDrop: (() => void) | null = null;
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, _target, opts) => {
-          if (id === "board-fade-in") {
+          if (
+            id === "board-fade-in" ||
+            id.startsWith("tile-bounce-") ||
+            id.startsWith("ruins-drop-") ||
+            id.startsWith("ruins-bounce-")
+          ) {
             opts.onComplete?.();
+          } else if (id.startsWith("tile-drop-")) {
+            completeTileDrop = () => opts.onComplete?.();
           }
         }
       );
@@ -2712,10 +2733,18 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       app.stage.addChild(world);
 
       const animationManager = new AnimationManager();
+      let completeTileDrop: (() => void) | null = null;
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, _target, opts) => {
-          if (id === "board-fade-in") {
+          if (
+            id === "board-fade-in" ||
+            id.startsWith("tile-bounce-") ||
+            id.startsWith("ruins-drop-") ||
+            id.startsWith("ruins-bounce-")
+          ) {
             opts.onComplete?.();
+          } else if (id.startsWith("tile-drop-")) {
+            completeTileDrop = () => opts.onComplete?.();
           }
         }
       );
@@ -2789,7 +2818,7 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
         (animationManager as unknown as { update: (ms: number) => void }).update(deltaMs);
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, target, opts) => {
-          if (id === "board-fade-in") {
+          if (id === "board-fade-in" || id.startsWith("tile-bounce-")) {
             opts.onComplete?.();
             return;
           }

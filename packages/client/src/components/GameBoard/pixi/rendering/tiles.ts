@@ -53,6 +53,7 @@ export function applyScreenShake(
   const startTime = performance.now();
 
   const shake = () => {
+    if (world.destroyed) return;
     const elapsed = performance.now() - startTime;
     if (elapsed >= duration) {
       world.position.set(originalX, originalY);
@@ -135,13 +136,31 @@ function animateTileIntro(
   world: Container,
   animManager: AnimationManager,
   particleManager: ParticleManager,
-  onIntroComplete?: () => void
+  onIntroComplete?: () => void,
+  isDropCancelled?: () => boolean
 ): void {
   const { sprite, targetScaleX, targetScaleY, position, tileId } = data;
   const TILE_STAGGER = 200;
+  const TILE_BOUNCE_DURATION_MS = 200;
   const delay = index * TILE_STAGGER;
+  let introSettled = false;
+  const notifyLastIntroComplete = () => {
+    if (!isLast || !onIntroComplete || introSettled) return;
+    introSettled = true;
+    if (!isDropCancelled?.()) {
+      onIntroComplete();
+    }
+  };
 
   setTimeout(() => {
+    if (isDropCancelled?.() || layers.particles.destroyed || layers.shadows.destroyed) {
+      return;
+    }
+    if (sprite.destroyed || !sprite.parent) {
+      notifyLastIntroComplete();
+      return;
+    }
+
     // Tile drops from above
     const shadow = new DropShadow(layers.particles, position, HEX_SIZE);
     shadow.alpha = 0;
@@ -179,49 +198,67 @@ function animateTileIntro(
           sprite.scale.y = targetScaleY * (1 - 0.08 * squashProgress);
         }
       },
+      onCancel: () => {
+        shadow.destroy();
+        notifyLastIntroComplete();
+      },
       onComplete: () => {
         // Tile has landed - destroy shadow, start bounce
         shadow.destroy();
+        if (isDropCancelled?.()) return;
+        if (sprite.destroyed || !sprite.parent) {
+          notifyLastIntroComplete();
+          return;
+        }
         sprite.scale.x = targetScaleX * 1.12;
         sprite.scale.y = targetScaleY * 0.92;
 
         // Apply tile effects now that tile is visible
-        applyTileEffects(sprite, layers.shadows, position, HEX_SIZE, {
-          enableShadow: true,
-          enableBorder: true,
-          enableWarmTint: true,
-          shadowAlpha: 0.1,
-          borderAlpha: 0.45,
-          tintIntensity: 0.06,
-        });
+        if (!layers.shadows.destroyed) {
+          applyTileEffects(sprite, layers.shadows, position, HEX_SIZE, {
+            enableShadow: true,
+            enableBorder: true,
+            enableWarmTint: true,
+            shadowAlpha: 0.1,
+            borderAlpha: 0.45,
+            tintIntensity: 0.06,
+          });
 
-        // Dust puff on impact
-        particleManager.dustBurst(layers.shadows, position);
-
-        // Bounce-back animation
-        let bounceProgress = 0;
-        const bounceStep = () => {
-          bounceProgress += 0.08;
-          if (bounceProgress >= 1) {
-            sprite.scale.set(targetScaleX, targetScaleY);
-            sprite.position.set(position.x, position.y);
-            return;
-          }
-          const ease = 1 - Math.pow(1 - bounceProgress, 3);
-          sprite.scale.x = targetScaleX * (1.12 - 0.12 * ease);
-          sprite.scale.y = targetScaleY * (0.92 + 0.08 * ease);
-          requestAnimationFrame(bounceStep);
-        };
-        requestAnimationFrame(bounceStep);
+          // Dust puff on impact
+          particleManager.dustBurst(layers.shadows, position);
+        }
 
         // Screen shake (only for first few tiles)
-        if (index < 3) {
+        if (index < 3 && !world.destroyed) {
           applyScreenShake(world, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION_MS);
         }
 
-        if (isLast && onIntroComplete) {
-          setTimeout(onIntroComplete, 200);
-        }
+        // Bounce-back animation via AnimationManager so slow frames stay on
+        // wall-clock schedule and intro completion notifies right after the
+        // bounce settles (or on removal/cancellation).
+        const bounceId = `tile-bounce-${tileId}`;
+        animManager.animate(bounceId, sprite, {
+          duration: TILE_BOUNCE_DURATION_MS,
+          easing: Easing.easeOutCubic,
+          onUpdate: (ease) => {
+            if (!sprite.parent) {
+              animManager.cancel(bounceId);
+              return;
+            }
+            sprite.scale.x = targetScaleX * (1.12 - 0.12 * ease);
+            sprite.scale.y = targetScaleY * (0.92 + 0.08 * ease);
+          },
+          onCancel: () => {
+            notifyLastIntroComplete();
+          },
+          onComplete: () => {
+            if (!sprite.destroyed) {
+              sprite.scale.set(targetScaleX, targetScaleY);
+              sprite.position.set(position.x, position.y);
+            }
+            notifyLastIntroComplete();
+          },
+        });
       },
     });
   }, delay);
@@ -353,7 +390,8 @@ export async function renderTiles(
   playIntro: boolean,
   knownTileIds: Set<string>,
   onIntroComplete?: () => void,
-  onRevealComplete?: () => void
+  onRevealComplete?: () => void,
+  isDropCancelled?: () => boolean
 ): Promise<RenderTilesResult> {
   layers.tiles.removeChildren();
   layers.shadows.removeChildren();
@@ -432,8 +470,22 @@ export async function renderTiles(
   if (playIntro && animManager && particleManager && world && introTiles.length > 0) {
     introTiles.forEach((data, index) => {
       const isLast = index === introTiles.length - 1;
-      animateTileIntro(data, index, isLast, layers, world, animManager, particleManager, onIntroComplete);
+      animateTileIntro(
+        data,
+        index,
+        isLast,
+        layers,
+        world,
+        animManager,
+        particleManager,
+        onIntroComplete,
+        isDropCancelled
+      );
     });
+  } else if (playIntro && introTiles.length === 0 && onIntroComplete) {
+    if (!isDropCancelled?.()) {
+      onIntroComplete();
+    }
   }
 
   // Play exploration reveal animations

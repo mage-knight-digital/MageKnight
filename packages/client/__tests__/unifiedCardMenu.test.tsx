@@ -1,11 +1,13 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { act, useEffect } from "react";
+import { Assets, Texture, TextureSource } from "pixi.js";
 import {
   CARD_MARCH,
   PLAY_SIDEWAYS_AS_MOVE,
   type CardId,
   type PlayableCard,
 } from "@mage-knight/shared";
+import { loadAtlas, resetAtlasCache } from "../src/utils/cardAtlas";
 import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { getHeldPlayedCardId } from "../src/components/CardInteraction/cardPlayAnswer";
@@ -27,6 +29,7 @@ import {
   createMockGameContext,
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
+import { createPixiDomHarness } from "./helpers/pixiDomHarness";
 
 const UNDO: LegalAction = "Undo";
 const CARD_IMPROVISATION = "improvisation" as CardId;
@@ -311,6 +314,143 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
       dom.unmount();
       globalThis.setTimeout = origSetTimeout;
       globalThis.clearTimeout = origClearTimeout;
+    }
+  });
+
+  it("reuses a warmed PixiJS card sheet via canvas for sideways previews instead of double-fetching via CSS", async () => {
+    resetAtlasCache();
+    const SHEET_FILE = "atlas/cards/basic_actions.jpg";
+    const SHEET_URL = `/assets/${SHEET_FILE}`;
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async () =>
+          new Response(
+            JSON.stringify({
+              sheets: {
+                basic_actions: {
+                  file: SHEET_FILE,
+                  width: 2000,
+                  height: 1400,
+                  cols: 2,
+                  rows: 1,
+                  cardWidth: 1000,
+                  cardHeight: 1400,
+                },
+              },
+              cards: {
+                basic_actions: { [CARD_IMPROVISATION]: { row: 0, col: 1 } },
+                advanced_actions: {},
+                spells: {},
+                artifacts: {},
+                wound: {},
+                tactics: {},
+              },
+              units: { elite: {}, regular: {} },
+              icons: { crystals: {} },
+            }),
+            { status: 200 },
+          ),
+        { preconnect: () => {} },
+      ) as unknown as typeof fetch,
+    );
+
+    const playSideways: LegalAction = {
+      PlayCardSideways: {
+        hand_index: 0,
+        card_id: CARD_IMPROVISATION,
+        sideways_as: PLAY_SIDEWAYS_AS_MOVE,
+      },
+    };
+    const handle: HarnessHandle = { state: { type: "idle" }, dispatch: () => {} };
+    const renderScene = () => (
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(
+            createMinimalState({ players: [createMinimalPlayer({ hand: [CARD_IMPROVISATION] })] }),
+            [playSideways],
+            mock(() => true),
+            { epoch: 1 },
+          )}
+        >
+          <CardInteractionProvider>
+            <Probe handle={handle} />
+            <UnifiedCardMenu />
+          </CardInteractionProvider>
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+
+    const harness = createPixiDomHarness();
+    const cacheHasSpy = spyOn(Assets.cache, "has");
+    const cacheGetSpy = spyOn(Assets.cache, "get");
+    const sheetCanvas = document.createElement("canvas");
+    sheetCanvas.width = 2000;
+    sheetCanvas.height = 1400;
+    const source = new TextureSource({ width: 2000, height: 1400 });
+    Object.defineProperty(source, "resource", {
+      value: sheetCanvas,
+      configurable: true,
+      writable: true,
+    });
+    const warmedTex = new Texture({ source });
+    const drawCalls: unknown[][] = [];
+    const origGetContext = HTMLCanvasElement.prototype.getContext as (
+      this: HTMLCanvasElement,
+      contextId: string,
+    ) => unknown;
+    const ctxSpy = spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      function (this: HTMLCanvasElement, type: string) {
+        if (type === "2d") {
+          return {
+            imageSmoothingEnabled: false,
+            imageSmoothingQuality: "low",
+            clearRect: () => {},
+            drawImage: (...args: unknown[]) => drawCalls.push(args),
+          } as unknown as CanvasRenderingContext2D;
+        }
+        return origGetContext.call(this, type);
+      } as unknown as typeof HTMLCanvasElement.prototype.getContext,
+    );
+
+    try {
+      await loadAtlas();
+      cacheHasSpy.mockImplementation((key: string) => key === SHEET_URL);
+      cacheGetSpy.mockImplementation(((key: string) =>
+        key === SHEET_URL ? warmedTex : undefined
+      ) as typeof Assets.cache.get);
+
+      await act(async () => harness.root.render(renderScene()));
+      openImprovisation(handle, 1, [playSideways]);
+
+      const sidewaysCard = document.querySelector(".card-stage__sideways-card") as HTMLElement | null;
+      expect(sidewaysCard).not.toBeNull();
+      expect(sidewaysCard?.dataset["spriteSrc"]).toBe(SHEET_URL);
+      const canvas = sidewaysCard?.querySelector("canvas.card-stage__canvas") as HTMLCanvasElement | null;
+      expect(canvas).not.toBeNull();
+      expect(sidewaysCard?.style.backgroundImage).toBe("");
+      expect(drawCalls.length).toBe(1);
+      // Fixture card is in col=1, row=0 of a 2000x1400 sheet (1000x1400 card with 1.5% inset:
+      // insetX=15, insetY=21 -> sx=1015, sy=21, sw=970, sh=1358).
+      const [src, sx, sy, sw, sh, dx, dy, dw, dh] = drawCalls[0]!;
+      expect(src).toBe(sheetCanvas);
+      expect(sx).toBe(1015);
+      expect(sy).toBe(21);
+      expect(sw).toBe(970);
+      expect(sh).toBe(1358);
+      expect(dx).toBe(0);
+      expect(dy).toBe(0);
+      expect(dw).toBe(canvas!.width);
+      expect(dh).toBe(canvas!.height);
+      expect(dw).toBeGreaterThan(0);
+      expect(dh).toBeGreaterThan(0);
+    } finally {
+      ctxSpy.mockRestore();
+      warmedTex.destroy(true);
+      cacheGetSpy.mockRestore();
+      cacheHasSpy.mockRestore();
+      fetchSpy.mockRestore();
+      resetAtlasCache();
+      await harness.cleanup();
     }
   });
 });
