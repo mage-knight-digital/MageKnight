@@ -478,6 +478,11 @@ pub struct ClientCombatState {
     pub declared_attack_type: Option<CombatType>,
     /// Total armor the player needs to overcome for the declared targets.
     pub declared_attack_armor_needed: Option<u32>,
+    /// Faction Leader levels the declared attack would mark, when it targets a leader
+    /// and is strong enough to reduce it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub declared_attack_levels_reduced: Option<u8>,
     /// Instance ID of the enemy whose unassigned attack is next to assign in AssignDamage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

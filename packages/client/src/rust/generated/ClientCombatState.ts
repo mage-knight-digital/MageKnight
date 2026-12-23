@@ -22,6 +22,11 @@ declaredAttackType: CombatType | null,
  */
 declaredAttackArmorNeeded: number | null, 
 /**
+ * Faction Leader levels the declared attack would mark, when it targets a leader
+ * and is strong enough to reduce it.
+ */
+declaredAttackLevelsReduced?: number, 
+/**
  * Instance ID of the enemy whose unassigned attack is next to assign in AssignDamage.
  */
 pendingDamageEnemyId?: CombatInstanceId, 

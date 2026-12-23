@@ -62,9 +62,10 @@ pub(super) fn enumerate_pending(
             // Auto-regressive subset selection: pick one item or confirm.
             if ss.selected.len() < ss.max_selections {
                 for i in 0..ss.pool_size {
-                    if !ss.selected.contains(&i) {
-                        actions.push(LegalAction::SubsetSelect { index: i });
+                    if ss.selected.contains(&i) || selects_second_leader(state, ss, i) {
+                        continue;
                     }
+                    actions.push(LegalAction::SubsetSelect { index: i });
                 }
             }
             // Kind-specific confirm gating
@@ -500,3 +501,25 @@ fn enumerate_site_reward_choice(
     }
 }
 
+
+/// An attack may target only one Faction Leader, so once one is picked the rest of
+/// the pool's leaders are not offered.
+fn selects_second_leader(
+    state: &mk_types::state::GameState,
+    ss: &mk_types::pending::SubsetSelectionState,
+    index: usize,
+) -> bool {
+    let mk_types::pending::SubsetSelectionKind::AttackTargets { eligible_instance_ids, .. } =
+        &ss.kind
+    else {
+        return false;
+    };
+    state.combat.as_deref().is_some_and(|combat| {
+        crate::combat_resolution::is_second_leader_selection(
+            combat,
+            eligible_instance_ids.as_slice(),
+            &ss.selected,
+            index,
+        )
+    })
+}

@@ -1,5 +1,7 @@
 //! Combat handlers: block, attack, damage assignment, burning shield, auto-damage.
 
+use std::collections::BTreeMap;
+
 use mk_data::cards::{CARD_SHIELD_BASH, CARD_WOUND};
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::enemy_id_from_token;
@@ -384,6 +386,7 @@ pub(super) fn apply_resolve_attack(
     }
     let result = evaluation.result;
     let target_indices = evaluation.target_indices;
+    let leader_outcomes = evaluation.leader_outcomes;
     let enemy_ids = target_indices
         .iter()
         .map(|&index| combat.enemies[index].enemy_id.clone())
@@ -391,11 +394,26 @@ pub(super) fn apply_resolve_attack(
 
     let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
 
+    // A reduced Faction Leader is still fighting, so the attack did not defeat every target.
+    let defeated_all_targets =
+        result.success && leader_outcomes.iter().all(|outcome| outcome.defeats_leader);
+
     // Phase 3: Apply mutations on success
     let mut total_fame_gained = 0u32;
     if result.success {
+        // A leader only counts as defeated once its level 1 is marked; until then it
+        // keeps fighting at its frozen level.
+        let defeated_indices: Vec<usize> = target_indices
+            .iter()
+            .copied()
+            .filter(|&index| {
+                leader_outcomes
+                    .iter()
+                    .all(|outcome| outcome.enemy_index != index || outcome.defeats_leader)
+            })
+            .collect();
         let settlement =
-            crate::combat::settle_defeated_enemies(state, player_idx, &target_indices)?;
+            crate::combat::settle_defeated_enemies(state, player_idx, &defeated_indices)?;
         crate::combat::maybe_checkpoint_faction_draw(
             Some(undo_stack),
             settlement.faction_tokens_drawn,
@@ -405,6 +423,7 @@ pub(super) fn apply_resolve_attack(
                 settlement.non_summoned_count;
         }
         total_fame_gained = settlement.total_fame_gained;
+        total_fame_gained += mark_faction_leader_levels(state, player_idx, &leader_outcomes)?;
 
         // Hook: SoulHarvesterCrystalTracking — award crystals per defeated enemy
         resolve_soul_harvester_crystals(state, player_idx, &settlement.defeated_summoned_flags);
@@ -472,12 +491,58 @@ pub(super) fn apply_resolve_attack(
             enemy_ids,
             effective_attack: result.effective_attack,
             total_armor: result.total_armor,
-            defeated: result.success,
+            defeated: defeated_all_targets,
             fame_gained: total_fame_gained,
         }],
     })
 }
 
+
+/// Record the attacker's Shield tokens on each reduced Faction Leader, pay the printed
+/// Fame per marked level, and lock the leader against a second attack by this player
+/// this phase. The level marker itself only moves in `combat_end`. Returns the Fame paid.
+fn mark_faction_leader_levels(
+    state: &mut GameState,
+    player_idx: usize,
+    outcomes: &[combat_resolution::FactionLeaderAttackOutcome],
+) -> Result<u32, ApplyError> {
+    let player_id = state.players[player_idx].id.clone();
+    let mut fame = 0;
+    for outcome in outcomes {
+        let (instance_id, origin) = {
+            let enemy = &combat_ref(state, "ResolveAttack")?.enemies[outcome.enemy_index];
+            (enemy.instance_id.clone(), enemy.origin.clone())
+        };
+        let CombatEnemyOrigin::FactionLeader { level, hex_coord, .. } = origin else {
+            return Err(ApplyError::InternalError(
+                "ResolveAttack: leader outcome for a non-leader".into(),
+            ));
+        };
+        // Scenario setup creates the marker; synthetic fixtures get one from the entry.
+        let leader = state
+            .faction_leaders
+            .entry(outcome.faction)
+            .or_insert_with(|| FactionLeaderState {
+                faction: outcome.faction,
+                initial_level: level,
+                current_level: level,
+                marked_levels: BTreeMap::new(),
+                position: hex_coord,
+                defeated: false,
+            });
+        for &marked in &outcome.marked_levels {
+            leader.marked_levels.insert(marked, player_id.clone());
+        }
+        state.players[player_idx].fame += outcome.fame_gained;
+        let combat = combat_mut(state, "ResolveAttack")?;
+        combat.fame_gained += outcome.fame_gained;
+        combat
+            .faction_leader_attacked_in_phase
+            .insert((instance_id, player_id.clone()));
+        fame += outcome.fame_gained;
+    }
+    Ok(fame)
+}
 
 pub(super) fn apply_spend_move_on_cumbersome(
     state: &mut GameState,
@@ -843,7 +908,9 @@ pub(super) fn apply_end_combat_phase(
                 }
             }
 
-            combat_mut(state, "EndCombatPhase")?.phase = CombatPhase::Block;
+            let combat = combat_mut(state, "EndCombatPhase")?;
+            combat.phase = CombatPhase::Block;
+            combat.faction_leader_attacked_in_phase.clear();
 
             // Resolve summons at the start of Block phase; checkpoint only if a hidden token was drawn.
             if resolve_summons(state, player_idx)? {
@@ -1094,6 +1161,7 @@ pub(super) fn apply_end_combat_phase(
                 }
 
                 combat.phase = CombatPhase::Attack;
+                combat.faction_leader_attacked_in_phase.clear();
             }
 
             for (token_id, color) in &discarded_summons {

@@ -11,6 +11,7 @@ import {
   RESIST_ICE,
   RESIST_PHYSICAL,
 } from "@mage-knight/shared";
+import { getMarkedLeaderLevels } from "../src/components/Combat/CombatOverlay";
 import { getEnemyRow } from "../src/components/Combat/combatLayout";
 import { getCombatTally, getResistanceNotes } from "../src/components/Combat/combatTally";
 import {
@@ -26,6 +27,7 @@ import { resolveCombatSealState } from "../src/components/TurnActions/TurnAction
 import type { CombatActions } from "../src/hooks/useCombatActions";
 import type {
   ClientCombatState,
+  ClientFactionLeaderState,
   LegalAction,
 } from "../src/rust/types";
 import {
@@ -231,6 +233,29 @@ describe("what your cards add up to in a fight", () => {
 
     const plain = getCombatTally({ ...combat, declaredAttackArmorNeeded: 4 }, createZeroCombatAccumulator());
     expect(plain.find(({ label }) => label === "Armor to beat")?.detail).toBeUndefined();
+  });
+
+  it("previews how many Faction Leader levels the declared attack marks", () => {
+    const combat = createCombatState({
+      declaredAttackTargets: ["enemy_0"],
+      declaredAttackArmorNeeded: 4,
+      declaredAttackLevelsReduced: 2,
+    });
+    const toBeat = getCombatTally(combat, createZeroCombatAccumulator()).at(-1);
+    expect(toBeat).toMatchObject({ points: 4, detail: "Marks 2 Faction Leader levels" });
+    const one = getCombatTally({ ...combat, declaredAttackLevelsReduced: 1 }, createZeroCombatAccumulator());
+    expect(one.at(-1)?.detail).toBe("Marks 1 Faction Leader level");
+  });
+
+  it("lists the Shield-marked levels of the leader being inspected, highest first", () => {
+    const leader = createCombatEnemy({ isFactionLeader: true, faction: "elementalist" });
+    const dial = {
+      faction: "elementalist",
+      markedLevels: { 3: "player_0", 5: "player_0", 4: "player_1" },
+    } as unknown as ClientFactionLeaderState;
+    expect(getMarkedLeaderLevels([dial], leader)).toEqual([5, 4, 3]);
+    expect(getMarkedLeaderLevels([dial], createCombatEnemy({ faction: "elementalist" }))).toEqual([]);
+    expect(getMarkedLeaderLevels(undefined, leader)).toEqual([]);
   });
 
   it("warns which elements a resistant enemy halves", () => {

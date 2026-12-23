@@ -680,13 +680,20 @@ fn to_client_combat(
         .iter()
         .find(|player| player.id == *current_player_id);
 
-    let declared_attack_armor_needed =
-        combat.declared_attack_targets.as_ref().and_then(|targets| {
-            let attack_type = combat.declared_attack_type?;
-            let player = active_player?;
-            crate::combat_resolution::evaluate_attack(state, player, targets, attack_type)
-                .map(|evaluation| evaluation.result.total_armor)
-        });
+    let declared_attack = combat.declared_attack_targets.as_ref().and_then(|targets| {
+        let attack_type = combat.declared_attack_type?;
+        let player = active_player?;
+        crate::combat_resolution::evaluate_attack(state, player, targets, attack_type)
+    });
+    let declared_attack_armor_needed = declared_attack
+        .as_ref()
+        .map(|evaluation| evaluation.result.total_armor);
+    let declared_attack_levels_reduced = declared_attack.as_ref().and_then(|evaluation| {
+        evaluation
+            .leader_outcomes
+            .first()
+            .map(|outcome| outcome.levels_reduced())
+    });
 
     let pending_damage_enemy_id = if combat.phase == CombatPhase::AssignDamage {
         crate::combat_resolution::unassigned_attacks(
@@ -741,6 +748,7 @@ fn to_client_combat(
         declared_attack_targets: combat.declared_attack_targets.clone(),
         declared_attack_type: combat.declared_attack_type,
         declared_attack_armor_needed,
+        declared_attack_levels_reduced,
         pending_damage_enemy_id,
         eligible_attack_targets,
         is_combat_won: combat.is_won(),
@@ -769,7 +777,8 @@ fn to_client_faction_leader(leader: &FactionLeaderState) -> ClientFactionLeaderS
     let id = leader_id_for_faction(leader.faction);
     let profile = |level| get_faction_leader_level_stats(id, level)
         .expect("setup and snapshot loading validate printed leader levels");
-    let stats = profile(leader.current_level);
+    // A defeated leader has no marker; show its starting dial rather than an empty profile.
+    let stats = profile(if leader.current_level == 0 { leader.initial_level } else { leader.current_level });
     let rim = &profile(leader.initial_level).accompanying;
     let def = &stats.enemy_def;
     ClientFactionLeaderState {
