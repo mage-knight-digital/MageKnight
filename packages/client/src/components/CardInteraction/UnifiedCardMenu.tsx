@@ -7,9 +7,9 @@
  * answers next to it.
  */
 
-import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { formatEntityName, type BasicManaColor, type SidewaysAs } from "@mage-knight/shared";
-import { ACTION_UNDO } from "../../rust/types";
+import { ACTION_UNDO, type CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -20,8 +20,12 @@ import { playSound } from "../../utils/audioManager";
 import {
   CARD_CATEGORY_WOUND,
   getCardCategory,
+  getCardSpriteData,
   getCardSpriteStyle,
+  getInsetSpriteSourceRect,
 } from "../../utils/cardAtlas";
+import { getWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import { drawWarmedSprite } from "../../utils/warmedSpriteCanvas";
 import { ChoicePlates, getChoiceQuestion, getOnlyPayment } from "../ChoicePlates";
 import { ManaPiece } from "../ManaPiece";
 import {
@@ -98,6 +102,79 @@ function CardStage({ label, children }: { readonly label: string; readonly child
     <div {...heldKeyboard} className="card-stage" role="dialog" aria-label={label}>
       {children}
     </div>
+  );
+}
+
+interface WarmedCardSpriteProps {
+  readonly cardId: CardId;
+  readonly height: number;
+  readonly className: string;
+  readonly ariaHidden?: boolean;
+}
+
+function WarmedCardSprite({ cardId, height, className, ariaHidden }: WarmedCardSpriteProps) {
+  const spriteData = getCardSpriteData(cardId);
+  const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
+  const insetRect = spriteData ? getInsetSpriteSourceRect(spriteData) : null;
+  const drawKey = spriteData ? `${cardId}:${spriteData.src}` : null;
+  const [failedDraw, setFailedDraw] = useState<{
+    readonly key: string;
+    readonly source: CanvasImageSource;
+  } | null>(null);
+
+  const hasDrawFailure =
+    drawKey !== null &&
+    warmedSource !== null &&
+    failedDraw?.key === drawKey &&
+    failedDraw.source === warmedSource;
+  const useWarmedCanvas =
+    spriteData !== null && warmedSource !== null && insetRect !== null && !hasDrawFailure;
+
+  const sx = insetRect?.sx ?? 0;
+  const sy = insetRect?.sy ?? 0;
+  const sw = insetRect?.sw ?? 0;
+  const sh = insetRect?.sh ?? 0;
+  const displayWidth = Math.round(height * (insetRect?.aspectRatio ?? CARD_ASPECT));
+
+  const canvasRef = useCallback(
+    (canvas: HTMLCanvasElement | null) => {
+      if (!canvas || !useWarmedCanvas || !warmedSource || !drawKey) return;
+      const drawn = drawWarmedSprite(
+        canvas,
+        warmedSource,
+        sx,
+        sy,
+        sw,
+        sh,
+        displayWidth,
+        height,
+      );
+      if (!drawn) {
+        setFailedDraw({ key: drawKey, source: warmedSource });
+      }
+    },
+    [useWarmedCanvas, warmedSource, drawKey, sx, sy, sw, sh, displayWidth, height],
+  );
+
+  if (useWarmedCanvas && spriteData) {
+    return (
+      <span
+        className={className}
+        style={{ width: displayWidth, height }}
+        data-sprite-src={spriteData.src}
+        aria-hidden={ariaHidden}
+      >
+        <canvas ref={canvasRef} className="card-stage__canvas" />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={className}
+      style={getCardSpriteStyle(cardId, height) ?? undefined}
+      aria-hidden={ariaHidden}
+    />
   );
 }
 
@@ -243,7 +320,7 @@ export function UnifiedCardMenu() {
     return (
       <CardStage label={cardName}>
         <div className="card-stage__card" style={{ ...stage }}>
-          <div className="card-stage__face" style={getCardSpriteStyle(cardId, stage.height) ?? undefined} />
+          <WarmedCardSprite cardId={cardId} height={stage.height} className="card-stage__face" />
         </div>
       </CardStage>
     );
@@ -255,7 +332,7 @@ export function UnifiedCardMenu() {
     return (
       <CardStage label={cardName}>
         <div className="card-stage__card" style={{ ...stage }}>
-          <div className="card-stage__face" style={getCardSpriteStyle(cardId, stage.height) ?? undefined} />
+          <WarmedCardSprite cardId={cardId} height={stage.height} className="card-stage__face" />
         </div>
         <div className={asideClassName} style={asideStyle}>
           <ChoicePlates
@@ -347,10 +424,11 @@ export function UnifiedCardMenu() {
                   style={{ width: sidewaysWidth, height: sidewaysHeight }}
                   onClick={() => handlePlay(option)}
                 >
-                  <span
+                  <WarmedCardSprite
+                    cardId={cardId}
+                    height={sidewaysWidth}
                     className="card-stage__sideways-card"
-                    style={getCardSpriteStyle(cardId, sidewaysWidth) ?? undefined}
-                    aria-hidden="true"
+                    ariaHidden
                   />
                   <span className="card-stage__sideways-label">
                     <TableGlyph name={sideways.glyph} />

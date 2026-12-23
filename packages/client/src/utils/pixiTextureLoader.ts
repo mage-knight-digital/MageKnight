@@ -20,11 +20,13 @@ import type { CardId } from "../rust/types";
 import { assetUrl } from "../assets/assetPaths";
 import {
   getAtlasSheetFiles,
+  getBackgroundWarmSheetFiles,
   getCardSpriteData,
   loadAtlas,
   type SpriteData,
 } from "./cardAtlas";
 import { runWithConcurrency } from "./runWithConcurrency";
+import { shouldSkipSpeculativeAssetWarming } from "./webglCapabilities";
 
 // ============================================================================
 // Types
@@ -52,6 +54,13 @@ const SURFACE_GROUND_PLACEHOLDER_HEX = "#1b1a17";
 const SPRITE_SHEET_PRELOAD_CONCURRENCY = 2;
 const BACKGROUND_WARM_IDLE_TIMEOUT_MS = 2500;
 const BACKGROUND_WARM_FALLBACK_DELAY_MS = 500;
+const DEFAULT_BACKGROUND_WARM_INITIAL_DELAY_MS = 2000;
+const DEFAULT_BACKGROUND_WARM_INTER_SHEET_DELAY_MS = 500;
+
+export interface BackgroundWarmingOptions {
+  readonly initialDelayMs?: number;
+  readonly interSheetDelayMs?: number;
+}
 
 // Background sprite-sheet warming state: armed by main.tsx after first paint,
 // started only once a live game finishes its board intro, and suspended during
@@ -61,6 +70,8 @@ let backgroundWarmingStarted = false;
 let backgroundWarmingGeneration = 0;
 let backgroundWarmingSuspendCount = 0;
 let backgroundWarmingResumeWaiters: Array<() => void> = [];
+let backgroundWarmInitialDelayMs = DEFAULT_BACKGROUND_WARM_INITIAL_DELAY_MS;
+let backgroundWarmInterSheetDelayMs = DEFAULT_BACKGROUND_WARM_INTER_SHEET_DELAY_MS;
 
 // ============================================================================
 // Placeholder Texture
@@ -177,6 +188,13 @@ function waitForBackgroundWarmingResume(generation: number): Promise<boolean> {
   });
 }
 
+function waitForDelay(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    globalThis.setTimeout(resolve, ms);
+  });
+}
+
 function waitForIdleSlot(): Promise<void> {
   return new Promise<void>((resolve) => {
     if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
@@ -190,10 +208,15 @@ function waitForIdleSlot(): Promise<void> {
 /**
  * Arm post-intro background sprite-sheet warming for this browser session.
  * Does NOT download sheets on the landing/setup/lobby screens; warming begins
- * politely (one sheet per idle slot) once the board intro finishes.
+ * politely (paced one sheet per idle slot) once the board intro finishes, and
+ * is skipped entirely on software WebGL renderers or Save-Data connections.
  */
-export function armBackgroundSpriteWarming(): void {
+export function armBackgroundSpriteWarming(options?: BackgroundWarmingOptions): void {
   backgroundWarmingArmed = true;
+  backgroundWarmInitialDelayMs =
+    options?.initialDelayMs ?? DEFAULT_BACKGROUND_WARM_INITIAL_DELAY_MS;
+  backgroundWarmInterSheetDelayMs =
+    options?.interSheetDelayMs ?? DEFAULT_BACKGROUND_WARM_INTER_SHEET_DELAY_MS;
 }
 
 /**
@@ -223,6 +246,7 @@ export function suspendBackgroundSpriteWarming(): () => void {
  */
 export function notifyIntroCompleteForSpriteWarming(): void {
   if (!backgroundWarmingArmed || backgroundWarmingStarted) return;
+  if (shouldSkipSpeculativeAssetWarming()) return;
   backgroundWarmingStarted = true;
   const generation = backgroundWarmingGeneration;
   void warmSpriteSheetsPolitely(generation).catch((error) => {
@@ -234,10 +258,20 @@ async function warmSpriteSheetsPolitely(generation: number): Promise<void> {
   await loadAtlas();
   if (generation !== backgroundWarmingGeneration) return;
 
-  const sheetUrls = getAtlasSheetFiles().map(assetUrl);
+  if (!(await waitForBackgroundWarmingResume(generation))) return;
+  await waitForDelay(backgroundWarmInitialDelayMs);
+  if (generation !== backgroundWarmingGeneration) return;
+
+  const sheetUrls = getBackgroundWarmSheetFiles().map(assetUrl);
+  let loadedAny = false;
   for (const url of sheetUrls) {
     if (generation !== backgroundWarmingGeneration) return;
     if (Assets.cache.has(url)) continue;
+
+    if (loadedAny) {
+      await waitForDelay(backgroundWarmInterSheetDelayMs);
+      if (generation !== backgroundWarmingGeneration) return;
+    }
 
     if (!(await waitForBackgroundWarmingResume(generation))) return;
     await waitForIdleSlot();
@@ -248,6 +282,7 @@ async function warmSpriteSheetsPolitely(generation: number): Promise<void> {
     if (Assets.cache.has(url)) continue;
 
     await Assets.load(url);
+    loadedAny = true;
   }
 }
 
@@ -297,6 +332,8 @@ export function disposeAllTextures(): void {
   backgroundWarmingStarted = false;
   backgroundWarmingGeneration += 1;
   backgroundWarmingSuspendCount = 0;
+  backgroundWarmInitialDelayMs = DEFAULT_BACKGROUND_WARM_INITIAL_DELAY_MS;
+  backgroundWarmInterSheetDelayMs = DEFAULT_BACKGROUND_WARM_INTER_SHEET_DELAY_MS;
   const waiters = backgroundWarmingResumeWaiters;
   backgroundWarmingResumeWaiters = [];
   for (const wake of waiters) {

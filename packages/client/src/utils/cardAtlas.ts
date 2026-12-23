@@ -542,6 +542,26 @@ export function getAtlasSheetFiles(): string[] {
 }
 
 /**
+ * Return atlas sheet files worth warming into PixiJS's texture cache after the
+ * board intro finishes. Excludes `tactics`, which is pure-DOM (rendered by
+ * `TacticRow`/`HeroMat` before `phase === "complete"`) and never drawn by Pixi;
+ * warming it into Pixi afterwards would redundantly decode a 38MB PNG.
+ */
+export function getBackgroundWarmSheetFiles(): string[] {
+  if (!atlasLoaded || !storedAtlasData) return [];
+
+  const sheetFiles = Object.entries(storedAtlasData.sheets)
+    .filter(([sheetKey]) => sheetKey !== "tactics")
+    .flatMap(([, sheet]) => {
+      if (sheet.parts && sheet.parts.length > 0) {
+        return areSheetPartsValid(sheet.parts) ? sheet.parts.map((part) => part.file) : [];
+      }
+      return [sheet.file];
+    });
+  return [...new Set(sheetFiles)];
+}
+
+/**
  * Get CSS styles to display a card from the sprite sheet.
  * Returns precomputed styles from cache - O(1) Map lookup.
  */

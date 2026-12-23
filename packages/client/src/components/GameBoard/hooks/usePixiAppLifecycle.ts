@@ -8,6 +8,7 @@ import { ParticleManager } from "../pixi/particles";
 import { BackgroundAtmosphere } from "../pixi/background";
 import { setGhostHexTicker, cleanupGhostHexEffects } from "../pixi/rendering";
 import { createWorldLayers } from "../pixi/worldLayers";
+import { isSoftwareWebGLRenderer } from "../../../utils/webglCapabilities";
 
 interface UsePixiAppLifecycleParams {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -62,7 +63,9 @@ export function usePixiAppLifecycle({
       await app.init({
         backgroundAlpha: 0, // Transparent background - BackgroundAtmosphere provides the color
         resizeTo: container,
-        antialias: true,
+        // Disable 4x MSAA on software WebGL rasterizers (SwiftShader/llvmpipe),
+        // where MSAA resolve nearly doubles CPU frame cost; hardware GPUs keep MSAA.
+        antialias: !isSoftwareWebGLRenderer(),
         resolution: window.devicePixelRatio || 1,
         autoDensity: true,
         // @pixi/layout v3 configuration

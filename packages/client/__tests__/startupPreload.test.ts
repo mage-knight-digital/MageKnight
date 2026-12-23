@@ -7,6 +7,11 @@ import {
   notifyIntroCompleteForSpriteWarming,
   suspendBackgroundSpriteWarming,
 } from "../src/utils/pixiTextureLoader";
+import {
+  isSoftwareWebGLRenderer,
+  setSoftwareWebGLRendererForTests,
+} from "../src/utils/webglCapabilities";
+import { createPixiDomHarness } from "./helpers/pixiDomHarness";
 
 const TEST_ATLAS = {
   sheets: {
@@ -21,6 +26,15 @@ const TEST_ATLAS = {
     },
     spells: {
       file: "atlas/cards/spells.jpg",
+      width: 1000,
+      height: 1400,
+      cols: 1,
+      rows: 1,
+      cardWidth: 1000,
+      cardHeight: 1400,
+    },
+    tactics: {
+      file: "atlas/tactics/tactics_spritesheet.png",
       width: 1000,
       height: 1400,
       cols: 1,
@@ -45,11 +59,13 @@ describe("client startup preloading", () => {
   beforeEach(() => {
     disposeAllTextures();
     resetAtlasCache();
+    setSoftwareWebGLRendererForTests(null);
   });
 
   afterEach(() => {
     disposeAllTextures();
     resetAtlasCache();
+    setSoftwareWebGLRendererForTests(null);
   });
 
   it("renders the app before arming post-intro sprite warming and avoids eager startup preloads", async () => {
@@ -63,7 +79,7 @@ describe("client startup preloading", () => {
     expect(source).not.toContain("preloadAllSpriteSheets(");
   });
 
-  it("defers background warming until intro completes and honors suspend/resume gates", async () => {
+  it("defers background warming until intro completes, excludes DOM-only tactics sheet, and honors suspend/resume gates", async () => {
     const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
       Object.assign(
         async () => new Response(JSON.stringify(TEST_ATLAS), { status: 200 }),
@@ -95,7 +111,7 @@ describe("client startup preloading", () => {
       expect(loaded).toEqual([]);
 
       // Arming alone does not eagerly fetch sheets on lobby/setup screens.
-      armBackgroundSpriteWarming();
+      armBackgroundSpriteWarming({ initialDelayMs: 0, interSheetDelayMs: 0 });
       await new Promise((r) => setTimeout(r, 20));
       expect(loaded).toEqual([]);
 
@@ -110,6 +126,8 @@ describe("client startup preloading", () => {
       while (loaded.length < 2 && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 20));
       }
+      // Give any accidental extra sheet load a moment to surface.
+      await new Promise((r) => setTimeout(r, 30));
       expect(loaded).toEqual([
         "/assets/atlas/cards/basic_actions.jpg",
         "/assets/atlas/cards/spells.jpg",
@@ -121,6 +139,110 @@ describe("client startup preloading", () => {
       }
       loadSpy.mockRestore();
       fetchSpy.mockRestore();
+    }
+  });
+
+  it("skips speculative background warming on software WebGL renderers", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async () => new Response(JSON.stringify(TEST_ATLAS), { status: 200 }),
+        { preconnect: () => {} },
+      ) as unknown as typeof fetch,
+    );
+    const loaded: string[] = [];
+    const loadSpy = spyOn(Assets, "load").mockImplementation((async (url: unknown) => {
+      loaded.push(String(url));
+      return Texture.WHITE;
+    }) as typeof Assets.load);
+
+    try {
+      await loadAtlas();
+      setSoftwareWebGLRendererForTests(true);
+      expect(isSoftwareWebGLRenderer()).toBe(true);
+
+      armBackgroundSpriteWarming({ initialDelayMs: 0, interSheetDelayMs: 0 });
+      notifyIntroCompleteForSpriteWarming();
+      await new Promise((r) => setTimeout(r, 40));
+
+      expect(loaded).toEqual([]);
+    } finally {
+      loadSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("detects software WebGL renderers via renderer string or failIfMajorPerformanceCaveat without calling loseContext", async () => {
+    const harness = createPixiDomHarness();
+    const loseContextCalls: number[] = [];
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const mockGetContext = (
+      mode: "swiftshader" | "hardware" | "caveat-only" | "none",
+    ) => {
+      return spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+        function (
+          this: HTMLCanvasElement,
+          type: string,
+          attrs?: WebGLContextAttributes,
+        ) {
+          if (type !== "webgl2" && type !== "webgl") return null;
+          if (mode === "none") return null;
+          if (mode === "caveat-only" && attrs?.failIfMajorPerformanceCaveat) return null;
+          return {
+            RENDERER: 0x1f01,
+            getExtension: (name: string) => {
+              if (name === "WEBGL_debug_renderer_info") {
+                return { UNMASKED_RENDERER_WEBGL: 0x9246 };
+              }
+              if (name === "WEBGL_lose_context") {
+                return { loseContext: () => loseContextCalls.push(1) };
+              }
+              return null;
+            },
+            getParameter: () =>
+              mode === "swiftshader"
+                ? "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader driver)"
+                : "ANGLE (Apple, Apple M3 Pro, OpenGL 4.1)",
+          } as unknown as WebGL2RenderingContext;
+        } as unknown as typeof origGetContext,
+      );
+    };
+
+    try {
+      let spy = mockGetContext("swiftshader");
+      try {
+        setSoftwareWebGLRendererForTests(null);
+        expect(isSoftwareWebGLRenderer()).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+
+      spy = mockGetContext("hardware");
+      try {
+        setSoftwareWebGLRendererForTests(null);
+        expect(isSoftwareWebGLRenderer()).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
+
+      spy = mockGetContext("caveat-only");
+      try {
+        setSoftwareWebGLRendererForTests(null);
+        expect(isSoftwareWebGLRenderer()).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+
+      spy = mockGetContext("none");
+      try {
+        setSoftwareWebGLRendererForTests(null);
+        expect(isSoftwareWebGLRenderer()).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
+
+      expect(loseContextCalls).toEqual([]);
+    } finally {
+      await harness.cleanup();
     }
   });
 });
