@@ -48,7 +48,7 @@ const BOUNDARY_COLOR_TERMINAL = 0xffa500; // Orange - triggers combat
  *
  * Map from direction index to the two vertex indices that form that edge:
  */
-const DIRECTION_TO_EDGE_VERTICES: readonly (readonly [number, number])[] = [
+export const DIRECTION_TO_EDGE_VERTICES: readonly (readonly [number, number])[] = [
   [5, 0], // NE: upper-right edge (vertices 5 and 0)
   [0, 1], // E: right edge (vertices 0 and 1)
   [1, 2], // SE: lower-right edge (vertices 1 and 2)

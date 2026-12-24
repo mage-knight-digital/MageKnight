@@ -24,7 +24,14 @@ export { renderShieldTokens } from "./shieldTokens";
 export { renderHeroIntoContainer, getOrCreateHeroContainer, cleanupStaleHeroContainers, type HeroRenderOptions } from "./hero";
 export { renderHexOverlays, type MoveHighlight, type MoveHighlightType, type HexHoverEvent } from "./overlays";
 export { renderPathPreview } from "./pathPreview";
-export { renderReachabilityBoundary } from "./boundaryOutline";
+export { renderReachabilityBoundary, DIRECTION_TO_EDGE_VERTICES } from "./boundaryOutline";
+export {
+  renderWalls,
+  computeWallEdgeSegments,
+  hasWallBetween,
+  WALL_GRAPHICS_LABEL,
+  type WallEdgeSegment,
+} from "./walls";
 export {
   renderGhostHexes,
   renderBoardShape,

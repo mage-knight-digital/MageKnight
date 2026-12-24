@@ -303,11 +303,16 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 ### Walls
 
-**Movement:** To cross a wall on the map, you have to pay 1 extra Move point. Terrain discounts cannot negate this extra cost. Walls have no effect on movement invoked directly by an effect (Flight etc.)
+**Tile Inventory (Lost Legion):** Walls sit strictly on interior hex edges of Lost Legion tiles:
+- **Countryside 12** (3 walls), **Countryside 13** (2 walls), **Countryside 14** (1 wall)
+- **Core 9** (5 walls), **Core Volkare** (3 walls)
+- **Core 10** and all base-game tiles have no walls.
 
-**Combat:** When challenging rampaging enemies across a wall, consider the enemies to be fortified (walls count as site fortifications). When attacking another player or Volkare across a wall, consider the target to be fortified. When assaulting a fortified site across a wall, consider the garrison to be double fortified.
+**Movement:** To cross a wall on the map, you have to pay 1 extra Move point. Terrain discounts cannot negate this extra cost. Walls have no effect on movement invoked directly by an effect (`Underground Travel`, `Underground Attack`, `Wings of Wind`, `Druidic Staff`, `Flight`, `Temporal Portal`) or when `Space Bending` is active.
 
-**Provoking:** Your move does not provoke rampaging enemies if the target space of that move is separated from the enemy by a wall (i.e. rampaging enemies never attack you across a wall).
+**Combat:** When challenging rampaging enemies across a wall, consider the enemies to be fortified (walls count as site fortifications, without treating the combat as a fortified-site assault for `Heroes`). When attacking another player or Volkare across a wall, consider the target to be fortified. When assaulting a fortified site across a wall, consider the garrison to be double fortified—or **triple fortified** if a defender also has the printed `Fortified` ability (so stripping printed `Fortified` alone via `Know Your Prey` still leaves double fortification, whereas `Expose` removes all fortification and `Underground Attack`/`Demolish` suppress site + wall).
+
+**Provoking:** Your move does not provoke rampaging enemies if the target space of that move is separated from the enemy by a wall (i.e. rampaging enemies never attack you across a wall). Starting behind a wall and moving to a space not separated from them by a wall provokes normally.
 
 ---
 

@@ -56,6 +56,8 @@ export interface WorldLayers {
   cityMarkers: Container;
   /** Single-hex location overlay tiles placed above base 7-hex tiles */
   overlayTiles: Container;
+  /** Lost Legion wall edge accents rendered above tiles/overlays and below interactive overlays */
+  walls: Container;
   /** Drop shadows below tiles */
   shadows: Container;
   /** Particle effects */

@@ -57,6 +57,7 @@ export type {
   FinalScoreResult,
   GameEvent,
   Hero,
+  HexEdge,
   HttpErrorResponse,
   JoinGameRequest,
   LegalAction,

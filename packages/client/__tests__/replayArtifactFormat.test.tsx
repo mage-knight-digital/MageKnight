@@ -1065,6 +1065,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
         woundsThisCombat: 0,
         fameGained: 0,
         isAtFortifiedSite: true,
+        isWallFortified: false,
         declaredAttackTargets: null,
         declaredAttackType: null,
         declaredAttackArmorNeeded: null,

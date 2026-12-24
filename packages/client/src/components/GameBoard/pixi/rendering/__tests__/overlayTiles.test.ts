@@ -29,18 +29,22 @@ function makeHex(
 }
 
 describe("overlayTiles", () => {
-  it("places overlayTiles layer above tiles and cityMarkers and directly below particles, non-interactive", () => {
+  it("places overlayTiles layer above tiles and cityMarkers and directly below walls/particles, non-interactive", () => {
     const { world, layers } = createWorldLayers();
     const tilesIdx = world.getChildIndex(layers.tiles);
     const cityMarkersIdx = world.getChildIndex(layers.cityMarkers);
     const overlayIdx = world.getChildIndex(layers.overlayTiles);
+    const wallsIdx = world.getChildIndex(layers.walls);
     const particlesIdx = world.getChildIndex(layers.particles);
 
     expect(cityMarkersIdx).toBe(tilesIdx + 1);
     expect(overlayIdx).toBe(cityMarkersIdx + 1);
-    expect(particlesIdx).toBe(overlayIdx + 1);
+    expect(wallsIdx).toBe(overlayIdx + 1);
+    expect(particlesIdx).toBe(wallsIdx + 1);
     expect(layers.overlayTiles.eventMode).toBe("none");
     expect(layers.overlayTiles.interactiveChildren).toBe(false);
+    expect(layers.walls.eventMode).toBe("none");
+    expect(layers.walls.interactiveChildren).toBe(false);
   });
 
   it("maps overlay sprite URLs and returns null for hidden_valley fallback", () => {

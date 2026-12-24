@@ -39,6 +39,7 @@ import {
   renderTiles,
   renderCityMarkers,
   renderOverlayTiles,
+  renderWalls,
   renderEnemies,
   renderPursuingEnemies,
   renderRuinsTokens,
@@ -563,12 +564,15 @@ export function useGameBoardRenderer({
                 );
                 if (isCancelledOrReset()) return;
 
+                renderWalls(layers, currentMap.walls);
+
                 if (prevMapSignaturesRef.current) {
                   prevMapSignaturesRef.current = {
                     ...prevMapSignaturesRef.current,
                     cityMarkers: revealCityMarkersResult.complete
                       ? currentSignatures.cityMarkers
                       : INCOMPLETE_LAYER_SIGNATURE,
+                    walls: currentSignatures.walls,
                   };
                 }
 
@@ -687,6 +691,16 @@ export function useGameBoardRenderer({
               overlays: overlayResult.complete
                 ? currentSignatures.overlays
                 : INCOMPLETE_LAYER_SIGNATURE,
+            };
+          }
+        }
+
+        if (layerPlan.renderWalls) {
+          renderWalls(layers, currentMap.walls, revealingHexKeysRef.current);
+          if (!deferredEnemiesToReveal && prevMapSignaturesRef.current) {
+            prevMapSignaturesRef.current = {
+              ...prevMapSignaturesRef.current,
+              walls: currentSignatures.walls,
             };
           }
         }

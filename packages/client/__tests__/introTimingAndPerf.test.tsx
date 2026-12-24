@@ -306,6 +306,7 @@ describe("renderTiles intro completion waits for landing bounce", () => {
       tiles: new Container(),
       cityMarkers: new Container(),
       overlayTiles: new Container(),
+      walls: new Container(),
       shadows: new Container(),
       particles: new Container(),
       hexOverlays: new Container(),

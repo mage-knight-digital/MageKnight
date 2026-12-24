@@ -46,6 +46,22 @@
   box-shadow: var(--elev-2);
 }
 
+.hex-tooltip__wall-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  margin-bottom: 0.45rem;
+  padding: 0.2em 0.55em;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: var(--table-lit);
+  color: var(--accent);
+  font-size: clamp(0.85rem, 1.1vw, 0.98rem);
+  font-weight: 700;
+  opacity: 0;
+  animation: line-appear 0.25s ease-out forwards;
+}
+
 /* ============================================
    Site Tooltip Content
    ============================================ */
@@ -360,6 +376,7 @@
 /* ============================================
    When animating, enable staggered delays
    ============================================ */
+.hex-tooltip--animating .hex-tooltip__wall-badge,
 .hex-tooltip--animating .site-tooltip__header,
 .hex-tooltip--animating .site-tooltip__line,
 .hex-tooltip--animating .enemy-tooltip__header,

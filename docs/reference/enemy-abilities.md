@@ -31,7 +31,7 @@ When `ScenarioConfig::pursuit_variant` is enabled (Shades of Tezla optional vari
 
 | Ability | Effect |
 |---------|--------|
-| **Fortified** | Only Siege Attacks can be used against this enemy in the Ranged and Siege Attacks phase. If also defending a fortified site, no attacks at all in that phase. |
+| **Fortified** | Only Siege Attacks can be used against this enemy in the Ranged and Siege Attacks phase. If also defending a fortified site, no attacks at all in that phase. In Lost Legion, walls add a third fortification layer (`Fortified` ability + fortified site + wall = triple fortified). |
 | **Physical Resistance** | All physical Attacks (including cards played sideways) are inefficient (halved, rounded down). |
 | **Fire Resistance** | All Fire Attacks are inefficient (halved). The enemy ignores any non-Attack effects of red cards or Unit abilities powered by red mana. |
 | **Ice Resistance** | All Ice Attacks are inefficient (halved). The enemy ignores any non-Attack effects of blue cards or Unit abilities powered by blue mana. |

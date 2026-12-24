@@ -147,7 +147,13 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   return (
     <div data-testid="combat-overlay">
       <PixiScreenEffects activeEffect={effect} effectKey={count} />
-      <CombatPhaseTrack phase={phase} isWon={combat.isCombatWon} activeFighterLabel={activeFighterLabel} />
+      <CombatPhaseTrack
+        phase={phase}
+        isWon={combat.isCombatWon}
+        activeFighterLabel={activeFighterLabel}
+        isAtFortifiedSite={combat.isAtFortifiedSite}
+        isWallFortified={combat.isWallFortified}
+      />
       <PixiEnemyTokens enemies={tokens} onEnemyClick={setDetailEnemyId} />
       <PixiEnemyCard enemies={cards} onEnemyClick={setDetailEnemyId} onMove={handleMove} />
 
